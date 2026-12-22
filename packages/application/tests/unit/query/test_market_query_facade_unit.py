@@ -20,6 +20,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _mock_market_service() -> MagicMock:
@@ -150,22 +151,39 @@ class TestMarketQueryFacadeGetIndexWeights:
                 (date(2026, 12, 1), True),
             ],
         )
+        ref_store.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=300001,
+                    ts_code="000300.SH",
+                    ticker="000300",
+                    name="沪深300",
+                    asset_class="index",
+                    exchange="SSE",
+                )
+            ]
+        )
         writer = LakePartitionWriter(
             lake_root=tmp_path / "lake", catalog_store=cat_store
         )
         writer.write_partition(
-            "idx_constituent_weights_monthly",
+            "idx_constituent_weight_monthly",
             pl.DataFrame(
                 {
-                    "index_code": ["000300.SH"] * 4,
+                    "index_instrument_id": [300001] * 4,
                     "obs_date": [
                         date(2026, 10, 30),
                         date(2026, 10, 30),
                         date(2026, 11, 30),
                         date(2026, 11, 30),
                     ],
+                    "available_date": [
+                        date(2026, 11, 2),
+                        date(2026, 11, 2),
+                        date(2026, 12, 1),
+                        date(2026, 12, 1),
+                    ],
                     "instrument_id": [1, 2, 1, 3],
-                    "ticker": ["600001.SH", "600002.SH", "600001.SH", "600003.SH"],
                     "weight": [65.0, 35.0, 25.0, 75.0],
                 }
             ),

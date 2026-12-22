@@ -212,7 +212,9 @@ def _seed_backtest_lake(
             }
         )
     write_equity_bars(fx.writer, pl.DataFrame(rows))
-    write_index_bars(fx.writer, pl.DataFrame(idx_rows))
+    write_index_bars(
+        fx.writer, pl.DataFrame(idx_rows), reference_store=fx.reference_store
+    )
     return fx
 
 
@@ -292,7 +294,7 @@ def test_lake_v2_backtest_produces_fills_persists_evidence_and_blocks_future_poi
         assert len(report_clean.fill_log) > 0
         assert report_clean.final_nav > 0
         assert runtime_clean.config.data_catalog_identities == (
-            fx_clean.lake_market.version_id("eq_bars_daily"),
+            fx_clean.lake_market.version_id("eq_bar_daily"),
         )
         # Future sentinel: poisoning 2026-01-21 produces bit-identical NAV & fills.
         assert report_clean.final_nav == pytest.approx(report_poison.final_nav)
@@ -311,7 +313,7 @@ def test_lake_v2_backtest_fails_closed_when_dataset_watermark_failed(
     tmp_path: Path,
 ) -> None:
     fx = _seed_backtest_lake(tmp_path)
-    fail_lake_dataset(fx, "eq_bars_daily")
+    fail_lake_dataset(fx, "eq_bar_daily")
     pool = SQLitePool(str(tmp_path / "artifacts.sqlite"))
     writer = SQLiteStrategyArtifactWriter(pool)
     writer.init_schema()

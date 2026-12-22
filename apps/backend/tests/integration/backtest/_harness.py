@@ -172,8 +172,9 @@ class BacktestAsgiEnv:
 
     def _seed_base_historical_runtime(self) -> None:
         """Seed shared baseline instruments, pool, and v2 draft."""
-        reset_fixture_lake_dataset(self.state, "etf_bars_nav_daily")
-        reset_fixture_lake_dataset(self.state, "idx_bars_daily")
+        reset_fixture_lake_dataset(self.state, "etf_bar_daily")
+        reset_fixture_lake_dataset(self.state, "etf_nav_daily")
+        reset_fixture_lake_dataset(self.state, "idx_bar_daily")
         today = datetime.now(UTC).date().isoformat()
         self.retain_empty_dividends(("1990-01-01", today), "etf_dividend")
         self.register_instrument(
@@ -415,9 +416,7 @@ class BacktestAsgiEnv:
         if not trading_days:
             raise ValueError("missing retained calendar")
 
-        dataset_key = (
-            "etf_bars_nav_daily" if prep.asset_class == "etf" else "eq_bars_daily"
-        )
+        dataset_key = "etf_bar_daily" if prep.asset_class == "etf" else "eq_bar_daily"
         member_ids = [m.instrument_id for m in members]
         raw_bars = read_fixture_meta(self.state, f"staged_{dataset_key}")
         if raw_bars is None or raw_bars.is_empty():
@@ -447,7 +446,7 @@ class BacktestAsgiEnv:
         )
 
         if prep.include_fundamentals:
-            fin = read_fixture_meta(self.state, "staged_fin_statements_pit")
+            fin = read_fixture_meta(self.state, "staged_fin_statement_vintages")
             if (
                 fin is None
                 or fin.is_empty()
@@ -634,7 +633,7 @@ class BacktestAsgiEnv:
         if periods_meta is not None and not periods_meta.is_empty():
             for row in periods_meta.filter(
                 pl.col("dataset").is_in(
-                    ["stock_daily", "equity_daily", "eq_bars_daily"]
+                    ["stock_daily", "equity_daily", "eq_bar_daily", "eq_bars_daily"]
                 )
             ).iter_rows(named=True):
                 stock_periods.append((row["period_start"], row["period_end"]))

@@ -106,7 +106,6 @@ def _seed_universe(
     bars = pl.DataFrame(
         {
             "instrument_id": [1] * len(bar_dates),
-            "ticker": ["000001.SZ"] * len(bar_dates),
             "trade_date": bar_dates,
             "open": [10.0] * len(bar_dates),
             "high": [10.5] * len(bar_dates),
@@ -119,17 +118,11 @@ def _seed_universe(
             "up_limit": [11.0] * len(bar_dates),
             "down_limit": [9.0] * len(bar_dates),
             "limit_rule": ["main_10pct"] * len(bar_dates),
-            "board": ["main"] * len(bar_dates),
             "is_suspended": [False] * len(bar_dates),
-            "is_st": [False] * len(bar_dates),
-            "is_limit_up": [False] * len(bar_dates),
-            "is_limit_down": [False] * len(bar_dates),
-            "is_one_word_limit": [False] * len(bar_dates),
             "adj_status": ["OK"] * len(bar_dates),
-            "source": ["test"] * len(bar_dates),
         }
     )
-    writer.write_partition("eq_bars_daily", bars, partition_key=str(dates[0].year))
+    writer.write_partition("eq_bar_daily", bars, partition_key=str(dates[0].year))
 
 
 def _seed_derived_spec(

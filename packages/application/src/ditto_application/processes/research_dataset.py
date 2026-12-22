@@ -175,13 +175,13 @@ class ResearchDatasetBuildProcess:
         )
         calendar_frame = self._read_calendar(start, end)
         universe_dataset_key = (
-            "etf_bars_nav_daily" if asset_kind == "etf" else "eq_bars_daily"
+            "etf_bar_daily" if asset_kind == "etf" else "eq_bar_daily"
         )
         universe_version_id = self._lake_market.version_id(universe_dataset_key)
         universe_source_ids = [universe_version_id]
         if index_id is not None:
             universe_source_ids.append(
-                self._lake_market.version_id("idx_constituent_weights_monthly")
+                self._lake_market.version_id("idx_constituent_weight_monthly")
             )
 
         spine_snapshot = self._build_spine_snapshot(

@@ -1,4 +1,4 @@
-"""CN/global/SW index bars, valuation, futures basis, weights & industry members."""
+"""CN/global/SW index bars, valuation, futures basis, weights & industry intervals."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from datetime import (
 from typing import Final
 
 import polars as pl
-from ditto_kernel.reference import ReferenceReaderPort
+from ditto_kernel.reference import (
+    FuturesProductRow,
+    MarketRegion,
+    ReferenceReaderPort,
+    TaxonomySectorRow,
+)
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
@@ -24,18 +29,24 @@ from ditto_data.ingestion.fetchers._common import (
     _PCT_TO_DECIMAL,
     _THOUSANDS_TO_YUAN,
     _WEEKDAY_SATURDAY,
+    _attach_available_date_next_open,
     _date_expr,
     _instrument_lookup_df,
     _opt_float,
     _opt_str,
     _query_each,
     _query_range_with_bisection,
+    _resolve_or_register_instruments,
     _safe_query,
     resolve_equity_instrument_ids,
 )
+from ditto_data.lake.intervals import build_sw_pit_industry_intervals
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.reference._writers import InstrumentRegistrationSpec
 from ditto_data.sources.fuyao.source import FuyaoSource
-from ditto_data.sources.tushare.adapters.futures_basis import FuturesBasisTushareAdapter
+from ditto_data.sources.tushare.adapters.futures_basis import (
+    FuturesBasisTushareAdapter,
+)
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -103,10 +114,6 @@ CORE_INDEX_VALUATION_CODES: Final[tuple[str, ...]] = (
 
 SW_DAILY_AVAILABLE_FROM: Final[date] = date(2012, 8, 1)
 
-_TUSHARE_INDEX_MEMBER_PAGE_CAP: Final[int] = 2000
-
-_TUSHARE_INDEX_MEMBER_MAX_OFFSET: Final[int] = 50_000
-
 _SW_DAILY_FIELDS: Final[str] = (
     "ts_code,trade_date,name,open,low,high,close,change,pct_change,"
     "vol,amount,pe,pb,float_mv,total_mv"
@@ -118,6 +125,18 @@ _SW_MARKET_BY_LEVEL: Final[dict[str, str]] = {
     "L3": "SW_L3",
 }
 
+_FUTURES_PRODUCT_META: Final[dict[str, tuple[str, float, float]]] = {
+    "IF": ("000300.SH", 300.0, 0.12),
+    "IH": ("000016.SH", 300.0, 0.12),
+    "IC": ("000905.SH", 200.0, 0.14),
+    "IM": ("000852.SH", 200.0, 0.14),
+}
+
+_US_GLOBAL_INDEX_CODES: Final[frozenset[str]] = frozenset(
+    {"SPX", "DJI", "IXIC", "RUT", "NDX", "SOX", "VIX"}
+)
+_HK_GLOBAL_INDEX_CODES: Final[frozenset[str]] = frozenset({"HSI", "HKTECH"})
+
 _SW_CACHE_LOCK: Final[threading.Lock] = threading.Lock()
 
 _SW_LEVEL_MAP_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, str]] = (
@@ -127,6 +146,80 @@ _SW_LEVEL_MAP_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, str]] = 
 _SW_DAILY_RESULT_CACHE: weakref.WeakKeyDictionary[
     TushareClient, dict[tuple[date, date], tuple[pl.DataFrame, pl.DataFrame]]
 ] = weakref.WeakKeyDictionary()
+
+
+def _infer_cn_index_exchange(code: str) -> str:
+    upper = code.strip().upper()
+    if upper.endswith(".SH"):
+        return "SSE"
+    if upper.endswith(".SZ"):
+        return "SZSE"
+    if upper.endswith(".CSI"):
+        return "CSI"
+    if upper.endswith(".SI"):
+        return "SW"
+    return "SSE"
+
+
+def _infer_global_index_meta(code: str) -> tuple[str, MarketRegion, str]:
+    upper = code.strip().upper()
+    if upper in _US_GLOBAL_INDEX_CODES:
+        return "US", "US", "USD"
+    if upper in _HK_GLOBAL_INDEX_CODES:
+        return "HKEX", "HK", "HKD"
+    return "GLOBAL", "GLOBAL", "USD"
+
+
+def _register_index_codes(
+    reference_store: ReferenceReaderPort | None,
+    codes: Sequence[str],
+    *,
+    is_global: bool = False,
+    names_by_code: Mapping[str, str] | None = None,
+) -> dict[str, int]:
+    specs: list[InstrumentRegistrationSpec] = []
+    for raw_code in codes:
+        code = str(raw_code).strip().upper()
+        if not code:
+            continue
+        name = (names_by_code or {}).get(code) or code
+        if is_global:
+            exchange, region, currency = _infer_global_index_meta(code)
+        else:
+            exchange, region, currency = _infer_cn_index_exchange(code), "CN", "CNY"
+        specs.append(
+            InstrumentRegistrationSpec(
+                asset_class="index",
+                vendor_code=code,
+                exchange=exchange,
+                ticker=code,
+                name=name,
+                market_region=region,
+                currency=currency,
+            )
+        )
+    return _resolve_or_register_instruments(reference_store, specs)
+
+
+def _bind_code_to_instrument_id(
+    frame: pl.DataFrame,
+    *,
+    code_col: str,
+    id_map: Mapping[str, int],
+    target_col: str = "instrument_id",
+) -> pl.DataFrame:
+    if frame.is_empty() or not id_map:
+        return frame.head(0)
+    map_df = pl.DataFrame(
+        {
+            code_col: list(id_map.keys()),
+            target_col: [int(v) for v in id_map.values()],
+        },
+        schema={code_col: pl.String, target_col: pl.Int64},
+    )
+    return frame.with_columns(
+        pl.col(code_col).cast(pl.String).str.strip_chars().str.to_uppercase()
+    ).join(map_df, on=code_col, how="inner")
 
 
 def _load_sw_level_market_map(client: TushareClient) -> dict[str, str]:
@@ -183,17 +276,7 @@ def _iter_sw_trade_dates(
 
 
 def _normalize_index_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
-    """
-    Drop null/non-positive ``close`` ghost rows and clamp upstream OHLC quirks.
-
-    Preserves ``close``, ``pre_close``, and ``pct_change`` verbatim while:
-    - Dropping discontinued-index ghost rows with ``close IS NULL`` or ``<= 0``
-      (e.g. ``sw_daily`` ``801144.SI`` in 2015).
-    - Replacing missing/non-positive ``open``/``high``/``low`` with ``close``
-      (e.g. ``index_global`` holiday carry rows such as ``IBOVESPA``).
-    - Enforcing ``high = max(high, open, close)`` and ``low = min(low, open, close)``
-      so minor vendor quote-rounding inversions never degrade ``index_daily``.
-    """
+    """Drop null/non-positive ``close`` ghost rows and clamp upstream OHLC quirks."""
     if frame.is_empty():
         return frame
     valid = frame.filter(pl.col("close").is_not_null() & (pl.col("close") > 0))
@@ -221,6 +304,25 @@ def _normalize_index_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _extract_sw_names_by_code(merged: pl.DataFrame) -> dict[str, str]:
+    names_by_code: dict[str, str] = {}
+    if "name" not in merged.columns:
+        return names_by_code
+    for code_v, name_v in (
+        merged.select("ts_code", "name")
+        .drop_nulls(subset=["ts_code"])
+        .unique(subset=["ts_code"], keep="last")
+        .iter_rows()
+    ):
+        if code_v and name_v:
+            names_by_code[str(code_v).strip().upper()] = str(name_v).strip()
+    return names_by_code
+
+
+def _empty_sw_pair() -> tuple[pl.DataFrame, pl.DataFrame]:
+    return empty_lake_frame("idx_bar_daily"), empty_lake_frame("idx_valuation_daily")
+
+
 def fetch_sw_daily_and_valuation_range(
     *,
     client: TushareClient,
@@ -228,13 +330,7 @@ def fetch_sw_daily_and_valuation_range(
     end_date: date,
     reference_store: ReferenceReaderPort | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """
-    Fetch all 439 Shenwan 2021 L1/L2/L3 industry indices in ONE ``sw_daily`` pass.
-
-    Returns ``(index_daily_frame, index_valuation_frame)`` and caches the result
-    on the shared ``TushareClient`` for the wave/year window so ``index_daily``
-    and ``index_valuation`` never issue duplicate ``sw_daily`` HTTP requests.
-    """
+    """Fetch SW 2021 indices into ``idx_bar_daily`` & ``idx_valuation_daily``."""
     cache_key = (start_date, end_date)
     if isinstance(client, TushareClient):
         with _SW_CACHE_LOCK:
@@ -247,11 +343,7 @@ def fetch_sw_daily_and_valuation_range(
         start_date=start_date, end_date=end_date, reference_store=reference_store
     )
     if not trade_dates:
-        empty_pair = (
-            empty_lake_frame("idx_bars_daily"),
-            empty_lake_frame("idx_valuation_daily"),
-        )
-        return empty_pair
+        return _empty_sw_pair()
 
     raw_parts = [
         part
@@ -268,10 +360,7 @@ def fetch_sw_daily_and_valuation_range(
         if not part.is_empty()
     ]
     if not raw_parts:
-        empty_pair = (
-            empty_lake_frame("idx_bars_daily"),
-            empty_lake_frame("idx_valuation_daily"),
-        )
+        empty_pair = _empty_sw_pair()
         if isinstance(client, TushareClient):
             with _SW_CACHE_LOCK:
                 _SW_DAILY_RESULT_CACHE.setdefault(client, {})[cache_key] = empty_pair
@@ -279,61 +368,74 @@ def fetch_sw_daily_and_valuation_range(
 
     merged = pl.concat(raw_parts, how="diagonal_relaxed")
     if not {"ts_code", "trade_date"}.issubset(merged.columns):
-        return (
-            empty_lake_frame("idx_bars_daily"),
-            empty_lake_frame("idx_valuation_daily"),
-        )
+        return _empty_sw_pair()
 
-    level_map = _load_sw_level_market_map(client)
-    close_expr = _opt_float(merged, "close")
-    change_expr = _opt_float(merged, "change")
+    _load_sw_level_market_map(client)
+    names_by_code = _extract_sw_names_by_code(merged)
+    sw_codes = [
+        str(c).strip().upper()
+        for c in merged.get_column("ts_code").drop_nulls().unique().to_list()
+    ]
+    id_map = _register_index_codes(
+        reference_store, sw_codes, is_global=False, names_by_code=names_by_code
+    )
+    bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
+    if bound.is_empty():
+        return _empty_sw_pair()
+
+    close_expr = _opt_float(bound, "close")
+    change_expr = _opt_float(bound, "change")
     pre_close_expr = (
-        _opt_float(merged, "pre_close")
-        if "pre_close" in merged.columns
+        _opt_float(bound, "pre_close")
+        if "pre_close" in bound.columns
         else (close_expr - change_expr)
     )
-    pct_col = "pct_change" if "pct_change" in merged.columns else "pct_chg"
-    market_expr = (
-        pl.col("ts_code")
-        .cast(pl.String)
-        .str.strip_chars()
-        .str.to_uppercase()
-        .replace_strict(level_map, default="SW_L1")
-        if level_map
-        else pl.lit("SW_L1", dtype=pl.String)
-    )
+    pct_col = "pct_change" if "pct_change" in bound.columns else "pct_chg"
 
     daily_df = _normalize_index_ohlc_envelope(
-        merged.select(
-            pl.col("ts_code").cast(pl.String).alias("index_code"),
+        bound.select(
+            pl.col("instrument_id").cast(pl.Int64),
             _date_expr("trade_date").alias("trade_date"),
-            market_expr.alias("market"),
-            _opt_float(merged, "open").alias("open"),
-            _opt_float(merged, "high").alias("high"),
-            _opt_float(merged, "low").alias("low"),
+            _opt_float(bound, "open").alias("open"),
+            _opt_float(bound, "high").alias("high"),
+            _opt_float(bound, "low").alias("low"),
             close_expr.alias("close"),
             pre_close_expr.alias("pre_close"),
-            _opt_float(merged, "vol", 100.0).alias("volume"),
-            _opt_float(merged, "amount", 10_000.0).alias("amount"),
-            _opt_float(merged, pct_col, 0.01).alias("change_rate"),
+            _opt_float(bound, "vol", 100.0).alias("volume"),
+            _opt_float(bound, "amount", 10_000.0).alias("amount"),
+            _opt_float(bound, pct_col, 0.01).alias("change_rate"),
         )
-        .drop_nulls(subset=["index_code", "trade_date"])
-        .unique(subset=["index_code", "trade_date"], keep="last")
+        .drop_nulls(subset=["instrument_id", "trade_date"])
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
     )
-    val_df = (
-        merged.select(
-            pl.col("ts_code").cast(pl.String).alias("index_code"),
+    val_base = (
+        bound.select(
+            pl.col("instrument_id").cast(pl.Int64),
             _date_expr("trade_date").alias("trade_date"),
-            _opt_float(merged, "total_mv", 10_000.0).alias("total_market_cap"),
-            _opt_float(merged, "float_mv", 10_000.0).alias("float_market_cap"),
-            _opt_float(merged, "pe").alias("pe"),
+            _opt_float(bound, "total_mv", 10_000.0).alias("total_market_cap"),
+            _opt_float(bound, "float_mv", 10_000.0).alias("float_market_cap"),
+            _opt_float(bound, "pe").alias("pe"),
             pl.lit(None, dtype=pl.Float64).alias("pe_ttm"),
-            _opt_float(merged, "pb").alias("pb"),
+            _opt_float(bound, "pb").alias("pb"),
             pl.lit(None, dtype=pl.Float64).alias("turnover_rate"),
             pl.lit(None, dtype=pl.Float64).alias("free_float_turnover_rate"),
         )
-        .drop_nulls(subset=["index_code", "trade_date"])
-        .unique(subset=["index_code", "trade_date"], keep="last")
+        .drop_nulls(subset=["instrument_id", "trade_date"])
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+    )
+    val_df = _attach_available_date_next_open(
+        val_base, date_col="trade_date", reference_store=reference_store
+    ).select(
+        "instrument_id",
+        "trade_date",
+        "available_date",
+        "total_market_cap",
+        "float_market_cap",
+        "pe",
+        "pe_ttm",
+        "pb",
+        "turnover_rate",
+        "free_float_turnover_rate",
     )
     result = (daily_df, val_df)
     if isinstance(client, TushareClient):
@@ -348,10 +450,11 @@ def fetch_index_global_range(
     start_date: date,
     end_date: date,
     index_codes: Sequence[str] = CORE_GLOBAL_INDICES,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Fetch 20 official global benchmark indices via ``index_global`` (no HSCEI)."""
+    """Fetch 20 official global benchmark indices into ``idx_global_bar_daily``."""
     if end_date < start_date:
-        return empty_lake_frame("idx_bars_daily")
+        return empty_lake_frame("idx_global_bar_daily")
     parts: list[pl.DataFrame] = []
     for code in index_codes:
         raw = _safe_query(
@@ -367,24 +470,48 @@ def fetch_index_global_range(
                 raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
     if not parts:
-        return empty_lake_frame("idx_bars_daily")
+        return empty_lake_frame("idx_global_bar_daily")
     merged = pl.concat(parts, how="diagonal_relaxed")
-    return _normalize_index_ohlc_envelope(
-        merged.select(
-            pl.col("ts_code").cast(pl.String).alias("index_code"),
+    codes_seen = [
+        str(c).strip().upper()
+        for c in merged.get_column("ts_code").drop_nulls().unique().to_list()
+    ]
+    id_map = _register_index_codes(reference_store, codes_seen, is_global=True)
+    bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
+    if bound.is_empty():
+        return empty_lake_frame("idx_global_bar_daily")
+    cleaned = _normalize_index_ohlc_envelope(
+        bound.select(
+            pl.col("instrument_id").cast(pl.Int64),
             _date_expr("trade_date").alias("trade_date"),
-            pl.lit("GLOBAL", dtype=pl.String).alias("market"),
-            _opt_float(merged, "open").alias("open"),
-            _opt_float(merged, "high").alias("high"),
-            _opt_float(merged, "low").alias("low"),
-            _opt_float(merged, "close").alias("close"),
-            _opt_float(merged, "pre_close").alias("pre_close"),
-            _opt_float(merged, "vol").alias("volume"),
-            _opt_float(merged, "amount").alias("amount"),
-            _opt_float(merged, "pct_chg", 0.01).alias("change_rate"),
+            _opt_float(bound, "open").alias("open"),
+            _opt_float(bound, "high").alias("high"),
+            _opt_float(bound, "low").alias("low"),
+            _opt_float(bound, "close").alias("close"),
+            _opt_float(bound, "pre_close").alias("pre_close"),
+            _opt_float(bound, "vol").alias("volume"),
+            _opt_float(bound, "amount").alias("amount"),
+            _opt_float(bound, "pct_chg", 0.01).alias("change_rate"),
         )
-        .drop_nulls(subset=["index_code", "trade_date"])
-        .unique(subset=["index_code", "trade_date"], keep="last")
+        .drop_nulls(subset=["instrument_id", "trade_date"])
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+    )
+    if cleaned.is_empty():
+        return empty_lake_frame("idx_global_bar_daily")
+    return _attach_available_date_next_open(
+        cleaned, date_col="trade_date", reference_store=reference_store
+    ).select(
+        "instrument_id",
+        "trade_date",
+        "available_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pre_close",
+        "volume",
+        "amount",
+        "change_rate",
     )
 
 
@@ -395,10 +522,9 @@ def fetch_index_daily_range(
     end_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
     include_sw_daily: bool = False,
-    include_global: bool = False,
     reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Fetch CN core indices + optional Shenwan L1/L2/L3 & global benchmarks."""
+    """Fetch CN core indices + optional Shenwan L1/L2/L3 into ``idx_bar_daily``."""
     parts: list[pl.DataFrame] = []
     for code in index_codes:
         raw = _query_range_with_bisection(
@@ -410,27 +536,37 @@ def fetch_index_daily_range(
             extra_params={"ts_code": code},
         )
         if not raw.is_empty():
+            if "ts_code" not in raw.columns:
+                raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
     output_frames: list[pl.DataFrame] = []
     if parts:
         merged = pl.concat(parts, how="diagonal_relaxed")
-        output_frames.append(
-            merged.select(
-                pl.col("ts_code").cast(pl.String).alias("index_code"),
-                _date_expr("trade_date").alias("trade_date"),
-                pl.lit("CN", dtype=pl.String).alias("market"),
-                _opt_float(merged, "open").alias("open"),
-                _opt_float(merged, "high").alias("high"),
-                _opt_float(merged, "low").alias("low"),
-                _opt_float(merged, "close").alias("close"),
-                _opt_float(merged, "pre_close").alias("pre_close"),
-                _opt_float(merged, "vol", 100.0).alias("volume"),
-                _opt_float(merged, "amount", 1000.0).alias("amount"),
-                _opt_float(merged, "pct_chg", 0.01).alias("change_rate"),
+        codes_seen = [
+            str(c).strip().upper()
+            for c in merged.get_column("ts_code").drop_nulls().unique().to_list()
+        ]
+        id_map = _register_index_codes(reference_store, codes_seen, is_global=False)
+        bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
+        if not bound.is_empty():
+            output_frames.append(
+                _normalize_index_ohlc_envelope(
+                    bound.select(
+                        pl.col("instrument_id").cast(pl.Int64),
+                        _date_expr("trade_date").alias("trade_date"),
+                        _opt_float(bound, "open").alias("open"),
+                        _opt_float(bound, "high").alias("high"),
+                        _opt_float(bound, "low").alias("low"),
+                        _opt_float(bound, "close").alias("close"),
+                        _opt_float(bound, "pre_close").alias("pre_close"),
+                        _opt_float(bound, "vol", 100.0).alias("volume"),
+                        _opt_float(bound, "amount", 1000.0).alias("amount"),
+                        _opt_float(bound, "pct_chg", 0.01).alias("change_rate"),
+                    )
+                    .drop_nulls(subset=["instrument_id", "trade_date"])
+                    .unique(subset=["instrument_id", "trade_date"], keep="last")
+                )
             )
-            .drop_nulls(subset=["index_code", "trade_date"])
-            .unique(subset=["index_code", "trade_date"], keep="last")
-        )
     if include_sw_daily:
         sw_daily_df, _ = fetch_sw_daily_and_valuation_range(
             client=client,
@@ -440,20 +576,12 @@ def fetch_index_daily_range(
         )
         if not sw_daily_df.is_empty():
             output_frames.append(sw_daily_df)
-    if include_global:
-        global_df = fetch_index_global_range(
-            client=client,
-            start_date=start_date,
-            end_date=end_date,
-        )
-        if not global_df.is_empty():
-            output_frames.append(global_df)
     if not output_frames:
-        return empty_lake_frame("idx_bars_daily")
+        return empty_lake_frame("idx_bar_daily")
     if len(output_frames) == 1:
         return output_frames[0]
     return pl.concat(output_frames, how="diagonal_relaxed").unique(
-        subset=["index_code", "trade_date"], keep="last"
+        subset=["instrument_id", "trade_date"], keep="last"
     )
 
 
@@ -466,7 +594,7 @@ def fetch_index_valuation_range(
     include_sw_daily: bool = False,
     reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Fetch ``index_dailybasic`` + optional Shenwan L1/L2/L3 PE/PB/MV valuation."""
+    """Fetch ``index_dailybasic`` + SW valuation into ``idx_valuation_daily``."""
     parts: list[pl.DataFrame] = []
     for code in index_codes:
         raw = _query_range_with_bisection(
@@ -479,27 +607,52 @@ def fetch_index_valuation_range(
             extra_params={"ts_code": code},
         )
         if not raw.is_empty():
+            if "ts_code" not in raw.columns:
+                raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
     output_frames: list[pl.DataFrame] = []
     if parts:
         merged = pl.concat(parts, how="diagonal_relaxed")
-        output_frames.append(
-            merged.select(
-                pl.col("ts_code").cast(pl.String).alias("index_code"),
-                _date_expr("trade_date").alias("trade_date"),
-                _opt_float(merged, "total_mv").alias("total_market_cap"),
-                _opt_float(merged, "float_mv").alias("float_market_cap"),
-                _opt_float(merged, "pe").alias("pe"),
-                _opt_float(merged, "pe_ttm").alias("pe_ttm"),
-                _opt_float(merged, "pb").alias("pb"),
-                _opt_float(merged, "turnover_rate", 0.01).alias("turnover_rate"),
-                _opt_float(merged, "turnover_rate_f", 0.01).alias(
-                    "free_float_turnover_rate"
-                ),
+        codes_seen = [
+            str(c).strip().upper()
+            for c in merged.get_column("ts_code").drop_nulls().unique().to_list()
+        ]
+        id_map = _register_index_codes(reference_store, codes_seen, is_global=False)
+        bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
+        if not bound.is_empty():
+            base = (
+                bound.select(
+                    pl.col("instrument_id").cast(pl.Int64),
+                    _date_expr("trade_date").alias("trade_date"),
+                    _opt_float(bound, "total_mv").alias("total_market_cap"),
+                    _opt_float(bound, "float_mv").alias("float_market_cap"),
+                    _opt_float(bound, "pe").alias("pe"),
+                    _opt_float(bound, "pe_ttm").alias("pe_ttm"),
+                    _opt_float(bound, "pb").alias("pb"),
+                    _opt_float(bound, "turnover_rate", 0.01).alias("turnover_rate"),
+                    _opt_float(bound, "turnover_rate_f", 0.01).alias(
+                        "free_float_turnover_rate"
+                    ),
+                )
+                .drop_nulls(subset=["instrument_id", "trade_date"])
+                .unique(subset=["instrument_id", "trade_date"], keep="last")
             )
-            .drop_nulls(subset=["index_code", "trade_date"])
-            .unique(subset=["index_code", "trade_date"], keep="last")
-        )
+            output_frames.append(
+                _attach_available_date_next_open(
+                    base, date_col="trade_date", reference_store=reference_store
+                ).select(
+                    "instrument_id",
+                    "trade_date",
+                    "available_date",
+                    "total_market_cap",
+                    "float_market_cap",
+                    "pe",
+                    "pe_ttm",
+                    "pb",
+                    "turnover_rate",
+                    "free_float_turnover_rate",
+                )
+            )
     if include_sw_daily:
         _, sw_val_df = fetch_sw_daily_and_valuation_range(
             client=client,
@@ -514,8 +667,37 @@ def fetch_index_valuation_range(
     if len(output_frames) == 1:
         return output_frames[0]
     return pl.concat(output_frames, how="diagonal_relaxed").unique(
-        subset=["index_code", "trade_date"], keep="last"
+        subset=["instrument_id", "trade_date"], keep="last"
     )
+
+
+def _prepare_spot_index_for_basis(
+    spot_index_daily: pl.DataFrame,
+    reference_store: ReferenceReaderPort | None,
+) -> pl.DataFrame:
+    """Ensure ``spot_index_daily`` carries ``index_code`` for basis adapter."""
+    if spot_index_daily.is_empty() or "index_code" in spot_index_daily.columns:
+        return spot_index_daily
+    if "instrument_id" not in spot_index_daily.columns or reference_store is None:
+        return spot_index_daily
+    ids = [
+        int(i)
+        for i in spot_index_daily.get_column("instrument_id")
+        .drop_nulls()
+        .unique()
+        .to_list()
+    ]
+    id_to_code = reference_store.get_ts_codes_by_ids(ids)
+    if not id_to_code:
+        return spot_index_daily
+    map_df = pl.DataFrame(
+        {
+            "instrument_id": list(id_to_code.keys()),
+            "index_code": list(id_to_code.values()),
+        },
+        schema={"instrument_id": pl.Int64, "index_code": pl.String},
+    )
+    return spot_index_daily.join(map_df, on="instrument_id", how="inner")
 
 
 def fetch_index_futures_basis_range(
@@ -528,7 +710,7 @@ def fetch_index_futures_basis_range(
     reference_store: ReferenceReaderPort | None = None,
     prior_dominant_contracts: Mapping[str, str] | None = None,
 ) -> pl.DataFrame:
-    """Fetch CFFEX IF/IC/IM/IH continuous futures basis against spot index closes."""
+    """Fetch CFFEX IF/IC/IM/IH continuous basis into ``fut_index_basis_daily``."""
     resolved_open_dates = (
         reference_store.list_trading_days(start_date, end_date + timedelta(days=90))
         or None
@@ -536,21 +718,68 @@ def fetch_index_futures_basis_range(
         else None
     )
     adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
+    spot_for_adapter = _prepare_spot_index_for_basis(spot_index_daily, reference_store)
     raw = adapter.fetch_basis(
         start_date=start_date,
         end_date=end_date,
-        spot_index_daily=spot_index_daily,
+        spot_index_daily=spot_for_adapter,
         open_dates=resolved_open_dates,
         prior_dominant_contracts=prior_dominant_contracts,
     )
     if raw.is_empty():
         return empty_lake_frame("fut_index_basis_daily")
-    return raw.select(
+
+    products = [
+        str(p).strip().upper()
+        for p in raw.get_column("product").drop_nulls().unique().to_list()
+    ]
+    fut_specs = [
+        InstrumentRegistrationSpec(
+            asset_class="futures",
+            vendor_code=prod,
+            exchange="CFFEX",
+            ticker=prod,
+            name=f"CFFEX {prod} Index Futures",
+            market_region="CN",
+            currency="CNY",
+        )
+        for prod in products
+        if prod
+    ]
+    fut_id_map = _resolve_or_register_instruments(reference_store, fut_specs)
+
+    upsert_fp = getattr(reference_store, "upsert_futures_products", None)
+    if callable(upsert_fp) and fut_id_map:
+        spot_codes = [
+            _FUTURES_PRODUCT_META[p][0] for p in products if p in _FUTURES_PRODUCT_META
+        ]
+        spot_ids = _register_index_codes(reference_store, spot_codes, is_global=False)
+        fp_rows: list[FuturesProductRow] = []
+        for prod, fut_iid in fut_id_map.items():
+            meta = _FUTURES_PRODUCT_META.get(prod)
+            if meta is None:
+                continue
+            spot_code, mult, margin = meta
+            fp_rows.append(
+                FuturesProductRow(
+                    product_code=prod,
+                    instrument_id=fut_iid,
+                    spot_instrument_id=spot_ids.get(spot_code),
+                    exchange="CFFEX",
+                    contract_multiplier=mult,
+                    default_margin_ratio=margin,
+                )
+            )
+        if fp_rows:
+            upsert_fp(fp_rows)
+
+    bound = _bind_code_to_instrument_id(raw, code_col="product", id_map=fut_id_map)
+    if bound.is_empty():
+        return empty_lake_frame("fut_index_basis_daily")
+    return bound.select(
+        pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("product").cast(pl.String),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("dominant_contract").cast(pl.String),
-        pl.col("spot_index_code").cast(pl.String),
         pl.col("futures_close").cast(pl.Float64),
         pl.col("futures_settle").cast(pl.Float64),
         pl.col("pre_settle").cast(pl.Float64),
@@ -562,7 +791,7 @@ def fetch_index_futures_basis_range(
         pl.col("is_roll_day").cast(pl.Boolean),
         pl.col("volume").cast(pl.Float64),
         pl.col("open_interest").cast(pl.Float64),
-    ).unique(subset=["product", "trade_date"], keep="last")
+    ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
 _INDEX_MEMBER_FIELDS: Final[str] = (
@@ -570,30 +799,51 @@ _INDEX_MEMBER_FIELDS: Final[str] = (
 )
 
 
-def _normalize_industry_half_open_boundaries(frame: pl.DataFrame) -> pl.DataFrame:
-    """
-    Ensure seamless half-open ``[effective_from, effective_to)`` intervals.
-
-    When Tushare ``out_date`` is the inclusive last day before an adjacent
-    ``in_date`` (``effective_to + 1d == next_effective_from``), advance
-    ``effective_to`` to ``next_effective_from`` so PIT queries never suffer a
-    1-day gap on transition days.
-    """
-    if frame.is_empty():
-        return frame
-    ordered = frame.sort(["instrument_id", "effective_from", "l3_code"])
-    next_from = pl.col("effective_from").shift(-1).over("instrument_id")
-    return ordered.with_columns(
-        pl.when(
-            pl.col("effective_to").is_not_null()
-            & next_from.is_not_null()
-            & ((pl.col("effective_to") + pl.duration(days=1)) == next_from)
-        )
-        .then(next_from)
-        .otherwise(pl.col("effective_to"))
-        .cast(pl.Date)
-        .alias("effective_to")
+def _sync_sw_taxonomy_sectors(
+    raw: pl.DataFrame,
+    reference_store: ReferenceReaderPort,
+    *,
+    taxonomy: str,
+) -> None:
+    upsert_fn = getattr(reference_store, "upsert_taxonomy_sectors", None)
+    if not callable(upsert_fn) or raw.is_empty():
+        return
+    rows: list[TaxonomySectorRow] = []
+    seen: set[tuple[str, str]] = set()
+    level_specs = (
+        (1, "l1_code", "l1_name", None),
+        (2, "l2_code", "l2_name", "l1_code"),
+        (3, "l3_code", "l3_name", "l2_code"),
     )
+    for level, code_col, name_col, parent_col in level_specs:
+        if code_col not in raw.columns or name_col not in raw.columns:
+            continue
+        cols = [code_col, name_col] + (
+            [parent_col] if parent_col and parent_col in raw.columns else []
+        )
+        subset = raw.select(cols).drop_nulls(subset=[code_col, name_col]).unique()
+        for item in subset.iter_rows(named=True):
+            code = str(item[code_col]).strip()
+            name = str(item[name_col]).strip()
+            if not code or not name or (taxonomy, code) in seen:
+                continue
+            seen.add((taxonomy, code))
+            parent = (
+                str(item[parent_col]).strip()
+                if parent_col and item.get(parent_col) is not None
+                else None
+            )
+            rows.append(
+                TaxonomySectorRow(
+                    taxonomy=taxonomy,
+                    sector_code=code,
+                    sector_name=name,
+                    level=level,
+                    parent_code=parent or None,
+                )
+            )
+    if rows:
+        upsert_fn(rows)
 
 
 def fetch_ref_industry_member(
@@ -602,21 +852,12 @@ def fetch_ref_industry_member(
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
-    """
-    Fetch full historical + current SW L1/L2/L3 industry membership (PIT half-open).
-
-    Per ``local-214`` D3:
-    - Uses ``client.query`` directly (relying on built-in offset pagination
-      instead of a redundant manual ``while`` loop).
-    - Preserves full ``l1_*``, ``l2_*``, ``l3_*``, and ``is_new`` columns.
-    - Sorts ``effective_to.is_null()`` descending before PK deduplication on
-      ``(instrument_id, l3_code, effective_from)`` so active records win.
-    """
+    """Fetch SW membership and build ``ref_industry_intervals`` (incl. ``sw_pit``)."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("ref_industry_membership_intervals")
+        return empty_lake_frame("ref_industry_intervals")
     parts: list[pl.DataFrame] = []
     for flag in ("Y", "N"):
         page = client.query(
@@ -625,12 +866,13 @@ def fetch_ref_industry_member(
             is_new=flag,
         )
         if not page.is_empty():
-            if "is_new" not in page.columns:
-                page = page.with_columns(pl.lit(flag, dtype=pl.String).alias("is_new"))
             parts.append(page)
     if not parts:
-        return empty_lake_frame("ref_industry_membership_intervals")
+        return empty_lake_frame("ref_industry_intervals")
     raw = pl.concat(parts, how="diagonal_relaxed")
+    for tax in ("sw_2021", "sw_pit"):
+        _sync_sw_taxonomy_sectors(raw, reference_store, taxonomy=tax)
+
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
@@ -638,62 +880,32 @@ def fetch_ref_industry_member(
             _date_expr("out_date").alias("effective_to"),
         ).drop_nulls(subset=["ts_code", "effective_from"]),
         reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
-        dataset_key="ref_industry_membership_intervals",
+        dataset_key="ref_industry_intervals",
     )
     if merged.is_empty():
-        return empty_lake_frame("ref_industry_membership_intervals")
+        return empty_lake_frame("ref_industry_intervals")
+
     l1_code = _opt_str(merged, "l1_code", "UNKNOWN")
-    l1_name = _opt_str(merged, "l1_name", "未分类")
     l2_code = _opt_str(merged, "l2_code")
-    l2_name = _opt_str(merged, "l2_name")
     l3_code = (
         pl.coalesce(_opt_str(merged, "l3_code"), l1_code)
         if "l3_code" in merged.columns
         else l1_code
     )
-    l3_name = (
-        pl.coalesce(_opt_str(merged, "l3_name"), l1_name)
-        if "l3_name" in merged.columns
-        else l1_name
-    )
-    is_new_raw = _opt_str(merged, "is_new").str.strip_chars().str.to_uppercase()
-    is_new_bool = (
-        pl.when(is_new_raw == "Y")
-        .then(pl.lit(True, dtype=pl.Boolean))
-        .when(is_new_raw == "N")
-        .then(pl.lit(False, dtype=pl.Boolean))
-        .otherwise(pl.lit(None, dtype=pl.Boolean))
-    )
-    shaped = merged.select(
+    sw2021_raw = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
-        l1_code.alias("industry_code"),
-        l1_name.alias("industry_name"),
         l1_code.alias("l1_code"),
-        l1_name.alias("l1_name"),
         l2_code.alias("l2_code"),
-        l2_name.alias("l2_name"),
         l3_code.alias("l3_code"),
-        l3_name.alias("l3_name"),
-        is_new_bool.alias("is_new"),
         pl.col("effective_from").cast(pl.Date),
         pl.col("effective_to").cast(pl.Date),
     )
-    deduped = (
-        shaped.with_columns(pl.col("effective_to").is_null().alias("_is_active_member"))
-        .sort(
-            ["instrument_id", "l3_code", "effective_from", "_is_active_member"],
-            descending=[False, False, False, True],
-        )
-        .unique(
-            subset=["instrument_id", "l3_code", "effective_from"],
-            keep="first",
-            maintain_order=True,
-        )
-        .drop("_is_active_member")
+    return build_sw_pit_industry_intervals(
+        sw_2014_frame=sw2021_raw.head(0),
+        sw_2021_frame=sw2021_raw,
     )
-    return _normalize_industry_half_open_boundaries(deduped)
 
 
 def fetch_index_weights_range(
@@ -705,12 +917,12 @@ def fetch_index_weights_range(
     end_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
 ) -> pl.DataFrame:
-    """Fetch monthly index constituent weights (normalized to decimal ``[0, 1]``)."""
+    """Fetch monthly index weights into ``idx_constituent_weight_monthly``."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("idx_constituent_weights_monthly")
+        return empty_lake_frame("idx_constituent_weight_monthly")
 
     parts: list[pl.DataFrame] = []
     for code in index_codes:
@@ -729,11 +941,17 @@ def fetch_index_weights_range(
         parts.append(raw)
 
     if not parts:
-        return empty_lake_frame("idx_constituent_weights_monthly")
+        return empty_lake_frame("idx_constituent_weight_monthly")
 
     combined = pl.concat(parts, how="diagonal_relaxed")
     if "con_code" not in combined.columns or "trade_date" not in combined.columns:
-        return empty_lake_frame("idx_constituent_weights_monthly")
+        return empty_lake_frame("idx_constituent_weight_monthly")
+
+    idx_codes_seen = [
+        str(c).strip().upper()
+        for c in combined.get_column("index_code").drop_nulls().unique().to_list()
+    ]
+    idx_id_map = _register_index_codes(reference_store, idx_codes_seen, is_global=False)
 
     merged = resolve_equity_instrument_ids(
         combined.select(
@@ -743,19 +961,41 @@ def fetch_index_weights_range(
             _opt_float(combined, "weight", _PCT_TO_DECIMAL).alias("weight"),
         ).drop_nulls(subset=["index_code", "ts_code", "obs_date"]),
         reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
-        dataset_key="idx_constituent_weights_monthly",
+        dataset_key="idx_constituent_weight_monthly",
     )
     if merged.is_empty():
-        return empty_lake_frame("idx_constituent_weights_monthly")
+        return empty_lake_frame("idx_constituent_weight_monthly")
 
-    return merged.select(
-        "index_code",
+    bound = _bind_code_to_instrument_id(
+        merged,
+        code_col="index_code",
+        id_map=idx_id_map,
+        target_col="index_instrument_id",
+    )
+    if bound.is_empty():
+        return empty_lake_frame("idx_constituent_weight_monthly")
+
+    with_avail = _attach_available_date_next_open(
+        bound.select(
+            pl.col("index_instrument_id").cast(pl.Int64),
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("obs_date").cast(pl.Date),
+            pl.col("weight").cast(pl.Float64),
+        ).unique(
+            subset=["index_instrument_id", "instrument_id", "obs_date"], keep="last"
+        ),
+        date_col="obs_date",
+        reference_store=reference_store,
+    )
+    return with_avail.select(
+        "index_instrument_id",
         "instrument_id",
-        pl.col("ts_code").alias("ticker"),
         "obs_date",
+        "available_date",
         "weight",
-    ).unique(subset=["index_code", "instrument_id", "obs_date"], keep="last")
+    )
 
 
 def fetch_index_daily_fuyao(
@@ -763,28 +1003,36 @@ def fetch_index_daily_fuyao(
     fuyao_source: FuyaoSource,
     target_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``idx_bars_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``idx_bar_daily`` via ``FuyaoSource``."""
     raw = fuyao_source.fetch_index_daily_bars(
         list(index_codes), target_date.isoformat()
     )
     if raw.is_empty():
-        return empty_lake_frame("idx_bars_daily")
+        return empty_lake_frame("idx_bar_daily")
     code_col = "ticker" if "ticker" in raw.columns else "index_code"
+    codes_seen = [
+        str(c).strip().upper()
+        for c in raw.get_column(code_col).drop_nulls().unique().to_list()
+    ]
+    id_map = _register_index_codes(reference_store, codes_seen, is_global=False)
+    bound = _bind_code_to_instrument_id(raw, code_col=code_col, id_map=id_map)
+    if bound.is_empty():
+        return empty_lake_frame("idx_bar_daily")
     return (
-        raw.select(
-            pl.col(code_col).cast(pl.String).alias("index_code"),
+        bound.select(
+            pl.col("instrument_id").cast(pl.Int64),
             pl.col("trade_date").cast(pl.Date),
-            pl.lit("CN", dtype=pl.String).alias("market"),
-            _opt_float(raw, "open").alias("open"),
-            _opt_float(raw, "high").alias("high"),
-            _opt_float(raw, "low").alias("low"),
-            _opt_float(raw, "close").alias("close"),
+            _opt_float(bound, "open").alias("open"),
+            _opt_float(bound, "high").alias("high"),
+            _opt_float(bound, "low").alias("low"),
+            _opt_float(bound, "close").alias("close"),
             pl.lit(None, dtype=pl.Float64).alias("pre_close"),
-            _opt_float(raw, "volume", _LOTS_TO_SHARES).alias("volume"),
-            _opt_float(raw, "amount", _THOUSANDS_TO_YUAN).alias("amount"),
+            _opt_float(bound, "volume", _LOTS_TO_SHARES).alias("volume"),
+            _opt_float(bound, "amount", _THOUSANDS_TO_YUAN).alias("amount"),
             pl.lit(None, dtype=pl.Float64).alias("change_rate"),
         )
-        .drop_nulls(subset=["index_code", "trade_date"])
-        .unique(subset=["index_code", "trade_date"], keep="last")
+        .drop_nulls(subset=["instrument_id", "trade_date"])
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
     )

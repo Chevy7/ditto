@@ -315,7 +315,7 @@ class TestCatalogQueryFacadeCoverage:
         for bad_date in ("not-a-date", "2026-01-05garbage", "2026-01-03garbage"):
             with pytest.raises(AppQueryError, match="Invalid ISO trade_date"):
                 facade.get_source_health_report(
-                    dataset_id="eq_bars_daily",
+                    dataset_id="eq_bar_daily",
                     trade_date=bad_date,
                     available_sources=("tushare",),
                 )
@@ -328,7 +328,7 @@ class TestCatalogQueryFacadeCoverage:
 
         # Also test LAKE_DATASET_SPECS ("lake_v2") and unregistered ("market").
         lake_report = facade.get_source_health_report(
-            dataset_id="eq_bars_daily",
+            dataset_id="eq_bar_daily",
             trade_date="2026-01-05",
             available_sources=("tushare",),
         )
@@ -352,7 +352,7 @@ class TestCatalogQueryFacadeCoverage:
         #    stale / pending_publication (375-377)
         fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 partition_key="2026",
                 wave="daily",
                 latest_business_date=date(2026, 1, 5),
@@ -366,7 +366,7 @@ class TestCatalogQueryFacadeCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="etf_bars_nav_daily",
+                dataset_key="etf_bar_daily",
                 status="success",
                 update_watermark_status="ready",
             )
@@ -393,7 +393,7 @@ class TestCatalogQueryFacadeCoverage:
         mock_market = MagicMock()
         mock_market.reference_store.is_trading_day.return_value = True
         mock_market.catalog_store.get_watermark.return_value = DatasetWatermarkRow(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             wave="daily",
             latest_business_date=date(2026, 1, 8),
             row_count=5,
@@ -487,14 +487,16 @@ class TestPublishedPaperInputsCoverage:
                 "trade_date": [date(2026, 1, 5), date(2026, 1, 5)],
                 "close": [4.0, 2.0],
                 "pre_close": [4.0, 2.0],
-                "price_limit_rate": [None, 0.0],
+                "up_limit": [None, None],
+                "down_limit": [None, None],
             },
             schema={
                 "instrument_id": pl.Int64,
                 "trade_date": pl.Date,
                 "close": pl.Float64,
                 "pre_close": pl.Float64,
-                "price_limit_rate": pl.Float64,
+                "up_limit": pl.Float64,
+                "down_limit": pl.Float64,
             },
         )
         write_etf_bars(fx.writer, bars)
@@ -558,7 +560,7 @@ class TestPublishedPaperInputsCoverage:
         custom.assert_usable()
 
         # 2. Malformed lake-v2 format (wrong parts & non-int gen) (121->122, 128-129)
-        for bad_ver in ("lake-v2:only-two", "lake-v2:etf_bars_nav_daily:gen-abc"):
+        for bad_ver in ("lake-v2:only-two", "lake-v2:etf_bar_daily:gen-abc"):
             bad_inputs = PublishedPaperInputs(
                 fx.lake_market,
                 data_version_id=bad_ver,
@@ -571,46 +573,44 @@ class TestPublishedPaperInputsCoverage:
         # 3. Pinned dataset has no watermark (133->134-138)
         no_wm = PublishedPaperInputs(
             fx.lake_market,
-            data_version_id="lake-v2:idx_bars_daily:gen-1",
+            data_version_id="lake-v2:idx_bar_daily:gen-1",
             day="2026-01-05",
             clock=clock,
         )
         with pytest.raises(AppProcessError, match="has no watermark"):
             no_wm.assert_usable()
 
-        # 4. Pinned dataset (eq_bars_daily) failed while etf_bars_nav_daily is ready
+        # 4. Pinned dataset (eq_bar_daily) failed while etf_bar_daily is ready
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 status="failed",
                 update_watermark_status="failed",
             )
         )
         pinned_failed = PublishedPaperInputs(
             fx.lake_market,
-            data_version_id="lake-v2:eq_bars_daily:gen-0",
+            data_version_id="lake-v2:eq_bar_daily:gen-0",
             day="2026-01-05",
             clock=clock,
         )
         with pytest.raises(AppProcessError, match="is failed or revoked"):
             pinned_failed.assert_usable()
 
-        # 5. Generation drift on etf_bars_nav_daily (143->144-148)
+        # 5. Generation drift on etf_bar_daily (143->144-148)
         drifted = PublishedPaperInputs(
             fx.lake_market,
-            data_version_id="lake-v2:etf_bars_nav_daily:gen-999",
+            data_version_id="lake-v2:etf_bar_daily:gen-999",
             day="2026-01-05",
             clock=clock,
         )
         with pytest.raises(AppProcessError, match="generation drifted"):
             drifted.assert_usable()
 
-        # 6. etf_bars_nav_daily itself failed (117->118)
-        fail_lake_dataset(fx, "etf_bars_nav_daily")
-        with pytest.raises(
-            AppProcessError, match="etf_bars_nav_daily is failed or revoked"
-        ):
+        # 6. etf_bar_daily itself failed (117->118)
+        fail_lake_dataset(fx, "etf_bar_daily")
+        with pytest.raises(AppProcessError, match="etf_bar_daily is failed or revoked"):
             custom.assert_usable()
 
     def test_prices_settlement_rules_market_limit_fallbacks_and_number_errors(
@@ -806,5 +806,5 @@ class TestPublishedEtfListingsCoverage:
         assert result["instrument_id"].to_list() == [10, 20]
         assert result["is_active"].to_list() == [True, True]
         assert result["data_version_id"].unique().to_list() == [
-            fx.lake_market.version_id("etf_bars_nav_daily")
+            fx.lake_market.version_id("etf_bar_daily")
         ]

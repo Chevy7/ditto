@@ -135,7 +135,7 @@ def _publish_lake_market(container, *, close_values: list[float]) -> str:
         }
     )
     write_equity_bars(writer, bars)
-    return lake_market.version_id("eq_bars_daily")
+    return lake_market.version_id("eq_bar_daily")
 
 
 def _seed_series_spec(
@@ -258,12 +258,12 @@ class TestDerivedMaterializationQueryRepairIntegration:
                 trade_date="2026-03-11", data_version_id=corrected, scope_key="equities"
             )
             store = verify_container.get(LakeCatalogStore)
-            wm = store.get_watermark("eq_bars_daily")
+            wm = store.get_watermark("eq_bar_daily")
             assert wm is not None
             store.record_ingestion_run(
                 IngestionRunInput(
                     wave=wm.wave,
-                    dataset_key="eq_bars_daily",
+                    dataset_key="eq_bar_daily",
                     status="failed",
                     source=wm.source,
                     error_message="input withdrawn",

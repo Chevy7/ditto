@@ -129,6 +129,23 @@ _CN_SERIES_META: tuple[dict[str, object], ...] = (
 )
 
 
+_CN_RATE_VENDOR_TO_CODE: dict[str, str] = {
+    "CN1Y": "CN_BOND_YIELD_1Y",
+    "CN2Y": "CN_BOND_YIELD_2Y",
+    "CN5Y": "CN_BOND_YIELD_5Y",
+    "CN10Y": "CN_BOND_YIELD_10Y",
+    "CN30Y": "CN_BOND_YIELD_30Y",
+}
+
+_US_RATE_VENDOR_TO_CODE: dict[str, str] = {
+    "US3M": "US_BOND_YIELD_3M",
+    "US2Y": "US_BOND_YIELD_2Y",
+    "US5Y": "US_BOND_YIELD_5Y",
+    "US10Y": "US_BOND_YIELD_10Y",
+    "US30Y": "US_BOND_YIELD_30Y",
+}
+
+
 def _parse_date_opt(value: date | str | None) -> date | None:
     if value is None:
         return None
@@ -159,7 +176,12 @@ class MacroService:
         asof_d = _parse_date_opt(asof)
         if asof_d is not None:
             return QueryClock.post_close(asof_d)
-        for key in ("macro_cn_indicators_pit", "macro_us_indicators_pit"):
+        for key in (
+            "macro_cn_indicator_vintages",
+            "rate_cn_yield_daily",
+            "macro_us_indicator_vintages",
+            "rate_us_yield_daily",
+        ):
             wm = self._store.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return QueryClock.post_close(wm.latest_business_date)
@@ -168,6 +190,51 @@ class MacroService:
             "explicit clock"
         )
         raise ValueError(msg)
+
+    def _rate_rows_as_macro(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_d: date | None,
+        end_d: date | None,
+        region: str,
+        vendor_to_code: dict[str, str],
+    ) -> pl.DataFrame | None:
+        df = self._lake.query(
+            dataset_key,
+            clock=clock,
+            start_date=start_d,
+            end_date=end_d,
+        )
+        if df.is_empty():
+            return None
+        ref = self._lake.reference_store
+        if ref is None or "instrument_id" not in df.columns:
+            return None
+        ids = [
+            int(i)
+            for i in df.get_column("instrument_id").drop_nulls().unique().to_list()
+        ]
+        id_to_vc = ref.get_ts_codes_by_ids(ids)
+        if not id_to_vc:
+            return None
+        map_df = pl.DataFrame(
+            {
+                "instrument_id": list(id_to_vc.keys()),
+                "code": [
+                    vendor_to_code.get(vc.upper(), vc.upper())
+                    for vc in id_to_vc.values()
+                ],
+            },
+            schema={"instrument_id": pl.Int64, "code": pl.String},
+        )
+        return df.join(map_df, on="instrument_id", how="inner").select(
+            pl.col("code").cast(pl.String),
+            pl.col("trade_date").cast(pl.Date).alias("date"),
+            pl.col("yield_rate").cast(pl.Float64).alias("value"),
+            pl.lit(region, dtype=pl.String).alias("region"),
+        )
 
     def find_indicators(
         self,
@@ -178,14 +245,14 @@ class MacroService:
         clock: QueryClock | None = None,
         asof: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query CN + US FRED/ALFRED macro observations truncated at ``clock``."""
+        """Query CN + US FRED/ALFRED macro & rate rows truncated at ``clock``."""
         resolved = self._resolve_clock(clock, asof or end)
         start_d = _parse_date_opt(start)
         end_d = _parse_date_opt(end)
         frames: list[pl.DataFrame] = []
 
         cn_df = self._lake.query(
-            "macro_cn_indicators_pit",
+            "macro_cn_indicator_vintages",
             clock=resolved,
             start_date=start_d,
             end_date=end_d,
@@ -202,9 +269,19 @@ class MacroService:
                     pl.lit("cn").alias("region"),
                 )
             )
+        cn_rates = self._rate_rows_as_macro(
+            "rate_cn_yield_daily",
+            clock=resolved,
+            start_d=start_d,
+            end_d=end_d,
+            region="cn",
+            vendor_to_code=_CN_RATE_VENDOR_TO_CODE,
+        )
+        if cn_rates is not None and not cn_rates.is_empty():
+            frames.append(cn_rates)
 
         us_df = self._lake.query(
-            "macro_us_indicators_pit",
+            "macro_us_indicator_vintages",
             clock=resolved,
             start_date=start_d,
             end_date=end_d,
@@ -221,6 +298,16 @@ class MacroService:
                     pl.lit("us").alias("region"),
                 )
             )
+        us_rates = self._rate_rows_as_macro(
+            "rate_us_yield_daily",
+            clock=resolved,
+            start_d=start_d,
+            end_d=end_d,
+            region="us",
+            vendor_to_code=_US_RATE_VENDOR_TO_CODE,
+        )
+        if us_rates is not None and not us_rates.is_empty():
+            frames.append(us_rates)
 
         if not frames:
             return pl.DataFrame(

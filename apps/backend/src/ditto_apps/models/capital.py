@@ -275,7 +275,7 @@ def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
     """
     top_inst 帧转画像行.
 
-    支持旧列与 Lake v2 ``eq_dragon_tiger_inst_daily`` 列，单边 null 保真.
+    支持旧列与 Lake v2 ``eq_dragon_tiger_seat_daily`` 列，单边 null 保真.
     """
     if df.is_empty():
         return []

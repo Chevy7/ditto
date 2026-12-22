@@ -1,5 +1,5 @@
 """
-Dual-protocol read views over Tier 1 Parquet Lake (local-221 G5B-1).
+Dual-protocol read views over Tier 1 Parquet Lake (local-221 G5B-1/G5B-2).
 
 - :class:`AlignedLakeReader`: narrow read-only protocol injected into feature panels,
   backtest engines, and research exports. Physically blocks raw ``query()`` bypasses
@@ -28,7 +28,7 @@ __all__ = [
     "RawLakeReader",
 ]
 
-type BarSpineDatasetKey = Literal["eq_bars_daily", "etf_bars_nav_daily"]
+type BarSpineDatasetKey = Literal["eq_bar_daily", "etf_bar_daily"]
 
 
 @runtime_checkable

@@ -710,36 +710,11 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
             {
                 "instrument_id": [510300],
                 "trade_date": [day],
-                "ticker": ["510300.SH"],
-                "etf_category": ["broad"],
-                "open": [4.0],
-                "high": [4.1],
-                "low": [3.95],
-                "close": [4.05],
-                "pre_close": [4.0],
-                "volume": [1_000_000.0],
-                "amount": [4_050_000.0],
-                "adj_factor": [1.0],
-                "adj_status": ["OK"],
+                "available_date": [day],
                 "unit_nav": [4.04],
                 "accum_nav": [4.04],
-                "nav_as_of_date": [day],
-                "nav_available_date": [day],
-                "nav_premium_rate": [0.0025],
-                "lagged_premium_rate": [0.001],
                 "fund_shares": [1_000_000_000.0],
-                "share_as_of_date": [day],
-                "share_change_1d": [0.0],
-                "est_net_flow_cny": [0.0],
-                "settlement_cycle": [1],
-                "price_limit_rate": [0.1],
-                "up_limit": [4.4],
-                "down_limit": [3.6],
-                "limit_rule": ["etf_10pct"],
-                "limit_source": ["exchange"],
-                "is_limit_up": [False],
-                "is_limit_down": [False],
-                "source": ["tushare"],
+                "share_available_date": [day],
             }
         )
         return WaveTaskPayload(
@@ -753,11 +728,10 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
             {
                 "indicator_code": ["CN_YIELD_10Y"],
                 "obs_date": [day],
-                "period_end": [day],
+                "period_end_date": [day],
                 "available_date": [day],
                 "value": [2.15],
                 "frequency": ["D"],
-                "source": ["chinabond"],
             }
         )
         return WaveTaskPayload(
@@ -777,8 +751,8 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         lake_reader=reader,
         backup_service=lambda: (_ for _ in ()).throw(RuntimeError("disk offline")),
         task_handlers={
-            "etf_bars_nav_daily": _etf_handler,
-            "macro_cn_indicators_pit": _cn_macro_handler,
+            "etf_nav_daily": _etf_handler,
+            "macro_cn_indicator_vintages": _cn_macro_handler,
         },
     )
     probe = WaveCatchupProbe(ref_store, cat_store, state_root=ws_root)
@@ -788,9 +762,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     assert fail_report.backup_status == "failed"
     runs_w3 = cat_store.list_ingestion_runs(wave="wave3", limit=10)
     assert any(
-        r.dataset_key == "etf_bars_nav_daily"
-        and r.wave == "wave3"
-        and r.status == "success"
+        r.dataset_key == "etf_nav_daily" and r.wave == "wave3" and r.status == "success"
         for r in runs_w3
     )
     # Without a successful backup receipt for target_date, wave3 MUST NOT be complete!
@@ -804,8 +776,8 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         lake_reader=reader,
         backup_service=lambda: backup_svc.backup(profile="core"),
         task_handlers={
-            "etf_bars_nav_daily": _etf_handler,
-            "macro_cn_indicators_pit": _cn_macro_handler,
+            "etf_nav_daily": _etf_handler,
+            "macro_cn_indicator_vintages": _cn_macro_handler,
         },
     )
     ok_report = ok_scheduler.run_wave("wave3", target_date=target)

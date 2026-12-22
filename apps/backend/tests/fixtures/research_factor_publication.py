@@ -68,7 +68,7 @@ def publish_factor_run(
         )
     )
     write_equity_bars(writer, bars)
-    version_id = lake_market.version_id("eq_bars_daily")
+    version_id = lake_market.version_id("eq_bar_daily")
 
     spec = DerivedSpec(
         id=derived_id,

@@ -10,12 +10,14 @@ import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_bar_daily_dates
 from ditto_data.lake.price_limits import (
     _is_unrestricted_sentinel,
     _opt_finite_float,
     apply_etf_price_limits,
     apply_stock_price_limits,
+    derive_etf_limit_flags,
+    derive_stock_limit_flags,
     normalize_cn_equity_board,
     resolve_etf_limit_rule,
     resolve_stock_limit_rule,
@@ -257,20 +259,24 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
         catalog_store=cat_store,
         trade_dates=[d_before, d_after],
     )
-    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
+    assert "ticker" not in frame.columns
+    assert "board" not in frame.columns
+    assert "is_limit_up" not in frame.columns
+    assert "is_limit_down" not in frame.columns
+    assert "is_one_word_limit" not in frame.columns
 
-    assert by_key[("600001.SH", d_before)]["board"] == "main"
-    assert by_key[("600001.SH", d_before)]["limit_rule"] == "st_5pct"
-    assert by_key[("600001.SH", d_before)]["limit_source"] == "exchange"
-    assert by_key[("600001.SH", d_after)]["limit_rule"] == "main_st_10pct"
-    assert by_key[("600001.SH", d_after)]["is_limit_up"] is True
+    derived = derive_stock_limit_flags(frame)
+    by_key = {(r["instrument_id"], r["trade_date"]): r for r in derived.to_dicts()}
 
-    assert by_key[("302001.SZ", d_after)]["board"] == "chinext"
-    assert by_key[("302001.SZ", d_after)]["limit_rule"] == "chinext_20pct"
-    assert by_key[("689009.SH", d_after)]["board"] == "star"
-    assert by_key[("689009.SH", d_after)]["limit_rule"] == "star_20pct"
+    assert by_key[(1, d_before)]["limit_rule"] == "st_5pct"
+    assert by_key[(1, d_before)]["limit_source"] == "exchange"
+    assert by_key[(1, d_after)]["limit_rule"] == "main_st_10pct"
+    assert by_key[(1, d_after)]["is_limit_up"] is True
 
-    ipo_row = by_key[("600999.SH", d_after)]
+    assert by_key[(2, d_after)]["limit_rule"] == "chinext_20pct"
+    assert by_key[(3, d_after)]["limit_rule"] == "star_20pct"
+
+    ipo_row = by_key[(4, d_after)]
     assert ipo_row["up_limit"] is None
     assert ipo_row["down_limit"] is None
     assert ipo_row["is_limit_up"] is False
@@ -278,7 +284,7 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
     assert ipo_row["limit_rule"] == "unrestricted"
     assert ipo_row["limit_source"] == "exchange"
 
-    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 
@@ -325,7 +331,7 @@ def test_stock_price_limits_pre_2007_rule_fallback(tmp_path: Path) -> None:
         trade_dates=[d_old],
         namechange=client._responses["namechange"],
     )
-    row = frame.to_dicts()[0]
+    row = derive_stock_limit_flags(frame).to_dicts()[0]
     assert row["limit_source"] == "rule_fallback"
     assert row["limit_rule"] == "main_10pct"
     assert row["up_limit"] == 11.00
@@ -385,28 +391,34 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
             "etf_limit": etf_lim_raw,
         }
     )
-    frame = fetch_etf_daily_dates(
+    frame = fetch_etf_bar_daily_dates(
         client=cast("TushareClient", client),
         reference_store=ref_store,
         catalog_store=cat_store,
         trade_dates=[d_2018, d_2026],
     )
-    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
+    assert "ticker" not in frame.columns
+    assert "is_limit_up" not in frame.columns
+    assert "unit_nav" not in frame.columns
+    assert "fund_shares" not in frame.columns
 
-    row_2018 = by_key[("510300.SH", d_2018)]
+    derived = derive_etf_limit_flags(frame)
+    by_key = {(r["instrument_id"], r["trade_date"]): r for r in derived.to_dicts()}
+
+    row_2018 = by_key[(10, d_2018)]
     assert row_2018["limit_source"] == "rule_fallback"
     assert row_2018["limit_rule"] == "etf_10pct"
     assert row_2018["up_limit"] == 3.850
     assert row_2018["down_limit"] == 3.150
     assert row_2018["is_limit_up"] is True
 
-    row_2026 = by_key[("510300.SH", d_2026)]
+    row_2026 = by_key[(10, d_2026)]
     assert row_2026["limit_source"] == "exchange"
     assert row_2026["up_limit"] == 4.400
     assert row_2026["down_limit"] == 3.600
     assert row_2026["is_limit_up"] is True
 
-    anomalies = cat_store.list_dq_anomalies(dataset_key="etf_bars_nav_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="etf_bar_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 

@@ -74,9 +74,9 @@ class MarketService:
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
         """Query A-share daily bars with optional QFQ/HFQ adjustment."""
-        resolved_clock = self._resolve_clock("eq_bars_daily", clock, end)
+        resolved_clock = self._resolve_clock("eq_bar_daily", clock, end)
         bars = self._lake.query(
-            "eq_bars_daily",
+            "eq_bar_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -96,10 +96,10 @@ class MarketService:
         adj: AdjType | str = AdjType.NONE,
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
-        """Query ETF daily bars (with PIT share D+1 & QDII NAV lag masking)."""
-        resolved_clock = self._resolve_clock("etf_bars_nav_daily", clock, end)
+        """Query ETF daily bars (``etf_bar_daily``)."""
+        resolved_clock = self._resolve_clock("etf_bar_daily", clock, end)
         bars = self._lake.query(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -109,6 +109,31 @@ class MarketService:
         adj_type = AdjType(adj) if isinstance(adj, str) else adj
         return apply_lake_adjustment(bars, adj=adj_type, asof=resolved_clock.as_of_date)
 
+    def _attach_vendor_code(self, frame: pl.DataFrame, *, alias: str) -> pl.DataFrame:
+        ref = self._lake.reference_store
+        if (
+            frame.is_empty()
+            or alias in frame.columns
+            or "instrument_id" not in frame.columns
+            or ref is None
+        ):
+            return frame
+        ids = [
+            int(i)
+            for i in frame.get_column("instrument_id").drop_nulls().unique().to_list()
+        ]
+        id_map = ref.get_ts_codes_by_ids(ids)
+        if not id_map:
+            return frame
+        map_df = pl.DataFrame(
+            {
+                "instrument_id": list(id_map.keys()),
+                alias: list(id_map.values()),
+            },
+            schema={"instrument_id": pl.Int64, alias: pl.String},
+        )
+        return frame.join(map_df, on="instrument_id", how="left")
+
     def get_index_bars(
         self,
         *,
@@ -117,14 +142,35 @@ class MarketService:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query CN & global index daily bars (cross-day global cutoff enforced)."""
-        resolved_clock = self._resolve_clock("idx_bars_daily", clock, end)
-        df = self._lake.query(
-            "idx_bars_daily",
-            clock=resolved_clock,
-            start_date=_parse_date_opt(start),
-            end_date=_parse_date_opt(end),
-        )
+        """Query CN (``idx_bar_daily``) & global (``idx_global_bar_daily``) bars."""
+        resolved_clock = self._resolve_clock("idx_bar_daily", clock, end)
+        ref = self._lake.reference_store
+        target_ids: list[int] | None = None
+        if index_codes is not None and ref is not None:
+            target_ids = [
+                iid
+                for c in index_codes
+                if (iid := ref.resolve_instrument_id(c)) is not None
+            ]
+            if not target_ids:
+                return pl.DataFrame()
+        start_d = _parse_date_opt(start)
+        end_d = _parse_date_opt(end)
+        parts: list[pl.DataFrame] = []
+        for ds in ("idx_bar_daily", "idx_global_bar_daily"):
+            part = self._lake.query(
+                ds,
+                clock=resolved_clock,
+                start_date=start_d,
+                end_date=end_d,
+                instrument_ids=target_ids,
+            )
+            if not part.is_empty():
+                parts.append(part)
+        if not parts:
+            return pl.DataFrame()
+        df = parts[0] if len(parts) == 1 else pl.concat(parts, how="diagonal_relaxed")
+        df = self._attach_vendor_code(df, alias="index_code")
         if not df.is_empty() and index_codes is not None and "index_code" in df.columns:
             df = df.filter(pl.col("index_code").is_in(list(index_codes)))
         return df
@@ -137,14 +183,26 @@ class MarketService:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query CFFEX IF/IC/IM/IH annualized basis (only retained futures dataset)."""
+        """Query CFFEX IF/IC/IM/IH annualized basis (``fut_index_basis_daily``)."""
         resolved_clock = self._resolve_clock("fut_index_basis_daily", clock, end)
+        ref = self._lake.reference_store
+        target_ids: list[int] | None = None
+        if symbols is not None and ref is not None:
+            target_ids = [
+                iid
+                for s in symbols
+                if (iid := ref.resolve_instrument_id(s)) is not None
+            ]
+            if not target_ids:
+                return pl.DataFrame()
         df = self._lake.query(
             "fut_index_basis_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
+            instrument_ids=target_ids,
         )
+        df = self._attach_vendor_code(df, alias="symbol")
         if not df.is_empty() and symbols is not None and "symbol" in df.columns:
             df = df.filter(pl.col("symbol").is_in(list(symbols)))
         return df
@@ -157,14 +215,40 @@ class MarketService:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query FX & macro commodity reference series from Tier 1 lake."""
-        resolved_clock = self._resolve_clock("mkt_fx_commodity_bars_daily", clock, end)
-        df = self._lake.query(
-            "mkt_fx_commodity_bars_daily",
-            clock=resolved_clock,
-            start_date=_parse_date_opt(start),
-            end_date=_parse_date_opt(end),
-        )
+        """Query FX (``fx_bar_daily``) & commodity spot bars."""
+        resolved_clock = self._resolve_clock("fx_bar_daily", clock, end)
+        ref = self._lake.reference_store
+        target_ids: list[int] | None = None
+        if symbols is not None and ref is not None:
+            target_ids = [
+                iid
+                for s in symbols
+                if (iid := ref.resolve_instrument_id(s)) is not None
+            ]
+            if not target_ids:
+                return pl.DataFrame()
+        start_d = _parse_date_opt(start)
+        end_d = _parse_date_opt(end)
+        parts: list[pl.DataFrame] = []
+        for ds, cat in (
+            ("fx_bar_daily", "fx"),
+            ("commodity_spot_bar_daily", "commodity"),
+        ):
+            part = self._lake.query(
+                ds,
+                clock=resolved_clock,
+                start_date=start_d,
+                end_date=end_d,
+                instrument_ids=target_ids,
+            )
+            if not part.is_empty():
+                parts.append(
+                    part.with_columns(pl.lit(cat, dtype=pl.String).alias("category"))
+                )
+        if not parts:
+            return pl.DataFrame()
+        df = parts[0] if len(parts) == 1 else pl.concat(parts, how="diagonal_relaxed")
+        df = self._attach_vendor_code(df, alias="symbol")
         if not df.is_empty() and symbols is not None and "symbol" in df.columns:
             df = df.filter(pl.col("symbol").is_in(list(symbols)))
         return df
@@ -195,31 +279,18 @@ class MarketService:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query PIT-safe ETF NAV columns from ``etf_daily``."""
-        df = self.get_etf_bars(
-            clock=clock,
+        """Query PIT-safe ETF NAV columns from ``etf_nav_daily``."""
+        resolved_clock = self._resolve_clock("etf_nav_daily", clock, end)
+        df = self._lake.query(
+            "etf_nav_daily",
+            clock=resolved_clock,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
             instrument_ids=instrument_ids,
-            start=start,
-            end=end,
-            adj=AdjType.NONE,
         )
         if df.is_empty():
             return df
-        nav_cols = [
-            c
-            for c in (
-                "instrument_id",
-                "trade_date",
-                "unit_nav",
-                "accum_nav",
-                "nav_as_of_date",
-                "nav_available_date",
-                "nav_premium_rate",
-                "lagged_premium_rate",
-            )
-            if c in df.columns
-        ]
-        return df.select(nav_cols).filter(pl.col("unit_nav").is_not_null())
+        return df.filter(pl.col("unit_nav").is_not_null())
 
     def get_fund_share(
         self,
@@ -229,26 +300,15 @@ class MarketService:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query PIT-safe ETF share columns (D+1 PRE_OPEN cutoff enforced)."""
-        df = self.get_etf_bars(
-            clock=clock,
+        """Query PIT-safe ETF share columns from ``etf_nav_daily``."""
+        resolved_clock = self._resolve_clock("etf_nav_daily", clock, end)
+        df = self._lake.query(
+            "etf_nav_daily",
+            clock=resolved_clock,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
             instrument_ids=instrument_ids,
-            start=start,
-            end=end,
-            adj=AdjType.NONE,
         )
-        if df.is_empty():
-            return df
-        cols = [
-            c
-            for c in (
-                "instrument_id",
-                "trade_date",
-                "fund_shares",
-                "share_as_of_date",
-                "share_change_1d",
-                "est_net_flow_cny",
-            )
-            if c in df.columns
-        ]
-        return df.select(cols).filter(pl.col("fund_shares").is_not_null())
+        if df.is_empty() or "fund_shares" not in df.columns:
+            return df.head(0)
+        return df.filter(pl.col("fund_shares").is_not_null())

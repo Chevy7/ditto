@@ -247,10 +247,10 @@ export function CommandPaletteWorkflow({
 				id: "action-wave1-refetch",
 				kind: "action",
 				label: "触发 Wave 1 补数",
-				description: "向后端发送真实 eq_bars_daily Wave 1 定点重拉请求",
+				description: "向后端发送真实 eq_bar_daily Wave 1 定点重拉请求",
 				keywords: ["wave1", "refetch", "bushu"],
 				onSelect: () => {
-					void triggerSystemRefetch({ dataset_key: "eq_bars_daily", wave: "wave1" })
+					void triggerSystemRefetch({ dataset_key: "eq_bar_daily", wave: "wave1" })
 						.then((receipt) => {
 							void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
 							if (!receipt.ok) {

@@ -74,7 +74,7 @@ def _published(
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
 def test_single_day_reads_lake_v2_execution_and_identity(tmp_path, asset_class):
     builder, fx, runtime = _published(tmp_path, asset_class=asset_class)
-    ds_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+    ds_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
     slice_ = builder.prepare("strategy", trade_date="2026-01-13", version=2)
     assert slice_.data_version_id == fx.lake_market.version_id(ds_key)
     assert slice_.trade_date == "2026-01-13"
@@ -98,7 +98,7 @@ def test_single_day_rejects_unavailable_lake_state(tmp_path, scenario):
     if scenario == "failed":
         fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="etf_bars_nav_daily",
+                dataset_key="etf_bar_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=None,
@@ -220,9 +220,7 @@ def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
         ),
     )
     prepared = builder.prepare_run("strategy", trade_date="2026-01-13", version=2)
-    assert prepared.slice_.data_version_id == fx.lake_market.version_id(
-        "etf_bars_nav_daily"
-    )
+    assert prepared.slice_.data_version_id == fx.lake_market.version_id("etf_bar_daily")
     assert prepared.factor_inputs is not None
     signals = prepared.factor_inputs.signal_values
     assert signals is not None

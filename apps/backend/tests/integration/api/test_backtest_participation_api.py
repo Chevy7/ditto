@@ -106,7 +106,7 @@ _ISSUER_NOTICE = {
 def _assert_revocation_visible(client, fx, version_id, artifacts, saved):
     assert saved["data_version_id"] == version_id
     assert saved["input_status"] == "ready"
-    fail_lake_dataset(fx, "eq_bars_daily")
+    fail_lake_dataset(fx, "eq_bar_daily")
     restricted = client.get("/api/v1/backtests/runs/bounded/request").json()["data"]
     assert restricted["input_status"] == "restricted"
     assert "watermark unavailable" in restricted["reason"]
@@ -217,7 +217,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
             }
         ),
     )
-    version_id = fx.lake_market.version_id("eq_bars_daily")
+    version_id = fx.lake_market.version_id("eq_bar_daily")
     artifacts.save_artifact(
         StrategyArtifactRecord(
             artifact_id="bounded:historical_inputs",

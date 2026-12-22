@@ -32,6 +32,8 @@ from ditto_data.lake.contracts import (
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _sha256(path: Path) -> str:
@@ -44,6 +46,43 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
     catalog_dir = state_root / "catalog"
     lake_root.mkdir(parents=True, exist_ok=True)
     store = LakeCatalogStore(state_root)
+    ref_store = ReferenceStore(state_root)
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(1991, 4, 3),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                list_date=date(2012, 5, 28),
+                is_active=True,
+            ),
+        ]
+    )
 
     d1 = date(2026, 3, 2)
     d2 = date(2026, 3, 3)
@@ -465,17 +504,17 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
         ),
         ("index_daily", "2026", "index/daily/2026.parquet"): pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
-                "trade_date": [d1],
-                "market": ["CN"],
-                "open": [3800.0],
-                "high": [3850.0],
-                "low": [3790.0],
-                "close": [3840.0],
-                "pre_close": [3800.0],
-                "volume": [1.5e10],
-                "amount": [2.5e11],
-                "pct_change": [0.0105],
+                "index_code": ["000300.SH", "SPX"],
+                "trade_date": [d1, d1],
+                "market": ["CN", "US"],
+                "open": [3800.0, 5800.0],
+                "high": [3850.0, 5850.0],
+                "low": [3790.0, 5790.0],
+                "close": [3840.0, 5840.0],
+                "pre_close": [3800.0, 5800.0],
+                "volume": [1.5e10, 2.0e9],
+                "amount": [2.5e11, 1.0e11],
+                "pct_change": [0.0105, 0.0069],
             }
         ),
         ("index_weights", "2026", "index/weights/2026.parquet"): pl.DataFrame(
@@ -522,27 +561,27 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
         ),
         ("macro_us_fred", "all", "macro/us_fred.parquet"): pl.DataFrame(
             {
-                "indicator_code": ["US_BOND_YIELD_10Y"],
-                "series_id": ["DGS10"],
-                "obs_date": [d1],
-                "realtime_start": [d1],
-                "realtime_end": [date(9999, 12, 31)],
-                "value": [0.042],
-                "need_pit": [False],
-                "frequency": ["daily"],
-                "unit": ["decimal"],
+                "indicator_code": ["US_BOND_YIELD_10Y", "UNRATE"],
+                "series_id": ["DGS10", "UNRATE"],
+                "obs_date": [d1, d1],
+                "realtime_start": [d1, d1],
+                "realtime_end": [date(9999, 12, 31), date(9999, 12, 31)],
+                "value": [0.042, 0.041],
+                "need_pit": [False, True],
+                "frequency": ["daily", "monthly"],
+                "unit": ["decimal", "decimal"],
             }
         ),
         ("macro_cn_macro", "all", "macro/cn_macro.parquet"): pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y"],
-                "obs_date": [d1],
-                "period_end": [d1],
-                "available_date": [d1],
-                "value": [0.019],
-                "frequency": ["daily"],
-                "unit": ["decimal"],
-                "source": ["tushare"],
+                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_CPI_YOY"],
+                "obs_date": [d1, d1],
+                "period_end": [d1, d1],
+                "available_date": [d1, d1],
+                "value": [0.019, 0.005],
+                "frequency": ["daily", "monthly"],
+                "unit": ["decimal", "decimal"],
+                "source": ["tushare", "tushare"],
             }
         ),
         # Multi-year single-file macro_fx_commodity splits into 2015 & 2026.
@@ -708,32 +747,26 @@ def _assert_all_27_tables_have_lineage(
 
 def _assert_split_and_casts(reader: LakePartitionReader) -> None:
     margin_df = reader.read_dataset("eq_margin_daily").sort("instrument_id")
+    elig_df = reader.read_dataset("ref_margin_eligibility_intervals").sort(
+        "instrument_id"
+    )
     pledge_df = reader.read_dataset("corp_equity_pledge_weekly")
-    assert margin_df.height == 2
+    assert margin_df.height == 1
     assert margin_df.filter(pl.col("instrument_id") == 1)[
         "margin_buy_balance"
     ].item() == pytest.approx(2.0e10)
-    assert (
-        margin_df.filter(pl.col("instrument_id") == 1)["is_margin_eligible"].item()
-        is True
-    )
-    assert (
-        margin_df.filter(pl.col("instrument_id") == 2)["is_margin_eligible"].item()
-        is True
-    )
-    assert (
-        margin_df.filter(pl.col("instrument_id") == 2)["margin_buy_balance"].item()
-        is None
-    )
+    assert elig_df.height == 2
+    assert elig_df["is_margin_buy_eligible"].to_list() == [True, True]
     assert pledge_df.height == 1
     assert pledge_df["pledge_ratio"].item() == pytest.approx(0.012)
 
-    assert reader.list_partitions("mkt_fx_commodity_bars_daily") == ("2015", "2026")
-    fx_df = reader.read_dataset("mkt_fx_commodity_bars_daily")
-    assert fx_df.height == 3
-    assert fx_df.filter(pl.col("symbol") == "XAUUSD")[
-        "change_rate"
-    ].item() == pytest.approx(0.0085)
+    assert reader.list_partitions("fx_bar_daily") == ("2015", "2026")
+    assert reader.list_partitions("commodity_spot_bar_daily") == ("2026",)
+    fx_df = reader.read_dataset("fx_bar_daily")
+    cmd_df = reader.read_dataset("commodity_spot_bar_daily")
+    assert fx_df.height == 2
+    assert cmd_df.height == 1
+    assert cmd_df["change_rate"].item() == pytest.approx(0.0085)
 
     holder_df = reader.read_dataset("corp_holder_count_events")
     assert holder_df.schema["holder_count"] == pl.Int64
@@ -746,7 +779,7 @@ def _assert_split_and_casts(reader: LakePartitionReader) -> None:
 def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
     tmp_path: Path,
 ) -> None:
-    """Scenario 1: Full 26->27 migration, split, casts, metadata, <5s, Doctor OK."""
+    """Scenario 1: Full 26->34 migration, splits, casts, metadata, <5s, Doctor OK."""
     _seed_legacy_lake(tmp_path)
 
     dry = dry_run_lake_schema_migration(tmp_path, min_free_bytes=1024)
@@ -762,8 +795,8 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
     assert report.doctor_errors == ()
     assert elapsed < 5.0
     assert report.legacy_files_found == 26
-    # 24 simple + 2 yearly FX + 2 split from smart_pledge_margin = 28 files
-    assert report.canonical_files_written == 28
+    # 34 canonical tables across 35 partitions (fx_bar_daily spans 2015 & 2026)
+    assert report.canonical_files_written == 35
     assert report.checkpoint_updated is True
 
     lake_dir = tmp_path / "lake"
@@ -803,17 +836,15 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
     finally:
         conn.close()
 
-    # Verify checkpoint translated cleanly (incl. yearly FX expansion)
+    # Verify checkpoint translated cleanly (incl. yearly FX/commodity split)
     ckpt = orjson.loads((catalog_dir / "bootstrap_v2_checkpoint.json").read_bytes())
-    assert "eq_bars_daily:2026" in ckpt["completed_partitions"]
+    assert "eq_bar_daily:2026" in ckpt["completed_partitions"]
     assert "eq_margin_daily:2026" in ckpt["completed_partitions"]
     assert "corp_equity_pledge_weekly:2026" in ckpt["completed_partitions"]
-    assert "mkt_fx_commodity_bars_daily:2015" in ckpt["completed_partitions"]
-    assert "mkt_fx_commodity_bars_daily:2026" in ckpt["completed_partitions"]
-    assert (
-        "mkt_fx_commodity_bars_daily:all:2015-2026"
-        not in (ckpt["completed_partitions"])
-    )
+    assert "fx_bar_daily:2015" in ckpt["completed_partitions"]
+    assert "fx_bar_daily:2026" in ckpt["completed_partitions"]
+    assert "commodity_spot_bar_daily:2026" in ckpt["completed_partitions"]
+    assert "fx_bar_daily:all:2015-2026" not in ckpt["completed_partitions"]
 
     # Verify no staging/backup leftovers remain
     assert not (lake_dir / ".migration_staging").exists()
@@ -852,10 +883,10 @@ def test_stage3_io_failure_rolls_back_100_percent(
         assert _sha256(restored) == expected_sha
 
     # No canonical target files left behind
-    assert not (lake_dir / "eq" / "bars_daily" / "2026.parquet").exists()
+    assert not (lake_dir / "eq" / "bar_daily" / "2026.parquet").exists()
     assert not (lake_dir / "eq" / "margin_daily" / "2026.parquet").exists()
     assert not (lake_dir / "corp" / "equity_pledge_weekly" / "2026.parquet").exists()
-    assert not (lake_dir / "mkt" / "fx_commodity_bars_daily" / "2026.parquet").exists()
+    assert not (lake_dir / "fx" / "bar_daily" / "2026.parquet").exists()
 
     # SQLite catalog & checkpoint restored to original legacy keys
     conn = sqlite3.connect(catalog_db)
@@ -868,7 +899,7 @@ def test_stage3_io_failure_rolls_back_100_percent(
         }
         assert "equity_daily" in wm_keys
         assert "smart_pledge_margin" in wm_keys
-        assert "eq_bars_daily" not in wm_keys
+        assert "eq_bar_daily" not in wm_keys
     finally:
         conn.close()
     assert (
@@ -887,7 +918,7 @@ def test_repeat_execution_is_idempotent_noop(tmp_path: Path) -> None:
     first = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
     assert first.status == "MIGRATED"
 
-    sample_file = tmp_path / "lake" / "eq" / "bars_daily" / "2026.parquet"
+    sample_file = tmp_path / "lake" / "eq" / "bar_daily" / "2026.parquet"
     mtime_before = sample_file.stat().st_mtime_ns
     sha_before = _sha256(sample_file)
 
@@ -1021,7 +1052,7 @@ def test_preexisting_canonical_target_fails_closed_without_overwrite(
 ) -> None:
     """Mixed legacy + existing canonical target fails closed without deleting it."""
     _seed_legacy_lake(tmp_path)
-    existing_target = tmp_path / "lake" / "eq" / "bars_daily" / "2026.parquet"
+    existing_target = tmp_path / "lake" / "eq" / "bar_daily" / "2026.parquet"
     existing_target.parent.mkdir(parents=True, exist_ok=True)
     existing_target.write_bytes(b"preexisting-canonical")
 
@@ -1126,8 +1157,8 @@ def test_pre_g5a_v1_catalog_detected_and_migrated_cleanly(tmp_path: Path) -> Non
 
     store = LakeCatalogStore(tmp_path)
     assert store.user_version() == 2
-    assert store.get_watermark("eq_bars_daily") is not None
+    assert store.get_watermark("eq_bar_daily") is not None
     assert store.get_watermark("equity_daily") is None
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "V1_RULE"

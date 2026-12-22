@@ -103,10 +103,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query chip-distribution metrics (``eq_chip_dist_daily``)."""
-        resolved = self._resolve_clock("eq_chip_dist_daily", clock, end)
+        """Query chip-distribution metrics (``eq_chip_distribution_daily``)."""
+        resolved = self._resolve_clock("eq_chip_distribution_daily", clock, end)
         return self._lake.query(
-            "eq_chip_dist_daily",
+            "eq_chip_distribution_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -178,25 +178,34 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query margin-eligible pool (``eq_margin_daily.is_margin_eligible``)."""
-        resolved = self._resolve_clock("eq_margin_daily", clock, end)
+        """Query margin-eligible pool (``ref_margin_eligibility_intervals``)."""
+        _ = start
+        resolved = self._resolve_clock("ref_margin_eligibility_intervals", clock, end)
         df = self._lake.query(
-            "eq_margin_daily",
+            "ref_margin_eligibility_intervals",
             clock=resolved,
-            start_date=_parse_date_opt(start),
-            end_date=_parse_date_opt(end),
             instrument_ids=instrument_ids,
         )
-        if df.is_empty() or "is_margin_eligible" not in df.columns:
+        if df.is_empty():
+            return df
+        flag_col = (
+            "is_margin_buy_eligible"
+            if "is_margin_buy_eligible" in df.columns
+            else ("is_margin_eligible" if "is_margin_eligible" in df.columns else None)
+        )
+        if flag_col is None:
             return df.head(0)
-        filtered = df.filter(pl.col("is_margin_eligible").fill_null(False))
+        filtered = df.filter(pl.col(flag_col).fill_null(False))
         if filtered.is_empty():
             return filtered
-        return filtered.sort(
-            ["trade_date", "instrument_id"],
-            descending=[True, False],
-            nulls_last=True,
-        )
+        if "is_margin_eligible" not in filtered.columns:
+            filtered = filtered.with_columns(
+                pl.col(flag_col).cast(pl.Boolean).alias("is_margin_eligible")
+            )
+        sort_cols = [
+            c for c in ("effective_from", "instrument_id") if c in filtered.columns
+        ]
+        return filtered.sort(sort_cols, descending=[True, False][: len(sort_cols)])
 
     def get_top_list_inst(
         self,
@@ -206,10 +215,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query dragon-tiger institutional seats (``eq_dragon_tiger_inst_daily``)."""
-        resolved = self._resolve_clock("eq_dragon_tiger_inst_daily", clock, end)
+        """Query dragon-tiger institutional seats (``eq_dragon_tiger_seat_daily``)."""
+        resolved = self._resolve_clock("eq_dragon_tiger_seat_daily", clock, end)
         return self._lake.query(
-            "eq_dragon_tiger_inst_daily",
+            "eq_dragon_tiger_seat_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -224,16 +233,49 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query PIT index constituent weights (``idx_constituent_weights_monthly``)."""
-        resolved = self._resolve_clock("idx_constituent_weights_monthly", clock, end)
+        """Query PIT index constituent weights (``idx_constituent_weight_monthly``)."""
+        resolved = self._resolve_clock("idx_constituent_weight_monthly", clock, end)
         df = self._lake.query(
-            "idx_constituent_weights_monthly",
+            "idx_constituent_weight_monthly",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
         )
-        if not df.is_empty() and index_code is not None and "index_code" in df.columns:
-            df = df.filter(pl.col("index_code") == index_code)
+        if df.is_empty():
+            return df
+        ref = self._lake.reference_store
+        if (
+            "index_code" not in df.columns
+            and "index_instrument_id" in df.columns
+            and ref is not None
+        ):
+            idx_ids = [
+                int(i)
+                for i in df.get_column("index_instrument_id")
+                .drop_nulls()
+                .unique()
+                .to_list()
+            ]
+            code_map = ref.get_ts_codes_by_ids(idx_ids)
+            if code_map:
+                map_df = pl.DataFrame(
+                    {
+                        "index_instrument_id": list(code_map.keys()),
+                        "index_code": list(code_map.values()),
+                    },
+                    schema={"index_instrument_id": pl.Int64, "index_code": pl.String},
+                )
+                df = df.join(map_df, on="index_instrument_id", how="left")
+        if index_code is not None:
+            if "index_code" in df.columns:
+                df = df.filter(pl.col("index_code") == index_code)
+            elif "index_instrument_id" in df.columns and ref is not None:
+                target_iid = ref.resolve_instrument_id(index_code)
+                df = (
+                    df.filter(pl.col("index_instrument_id") == target_iid)
+                    if target_iid is not None
+                    else df.head(0)
+                )
         return df
 
     def get_index_valuation(
@@ -246,12 +288,43 @@ class CapitalStore:
     ) -> pl.DataFrame:
         """Query index valuation history (``idx_valuation_daily``)."""
         resolved = self._resolve_clock("idx_valuation_daily", clock, end)
+        ref = self._lake.reference_store
+        target_ids: list[int] | None = None
+        if index_codes is not None and ref is not None:
+            target_ids = [
+                iid
+                for c in index_codes
+                if (iid := ref.resolve_instrument_id(c)) is not None
+            ]
+            if not target_ids:
+                return pl.DataFrame()
         df = self._lake.query(
             "idx_valuation_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
+            instrument_ids=target_ids,
         )
+        if (
+            not df.is_empty()
+            and "index_code" not in df.columns
+            and "instrument_id" in df.columns
+            and ref is not None
+        ):
+            ids = [
+                int(i)
+                for i in df.get_column("instrument_id").drop_nulls().unique().to_list()
+            ]
+            code_map = ref.get_ts_codes_by_ids(ids)
+            if code_map:
+                map_df = pl.DataFrame(
+                    {
+                        "instrument_id": list(code_map.keys()),
+                        "index_code": list(code_map.values()),
+                    },
+                    schema={"instrument_id": pl.Int64, "index_code": pl.String},
+                )
+                df = df.join(map_df, on="instrument_id", how="left")
         if not df.is_empty() and index_codes is not None and "index_code" in df.columns:
             df = df.filter(pl.col("index_code").is_in(list(index_codes)))
         return df

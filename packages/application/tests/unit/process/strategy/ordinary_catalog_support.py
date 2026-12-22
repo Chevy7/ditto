@@ -233,9 +233,8 @@ def _seed_lake_from_provider(
         benchmark = frame.filter(pl.col("instrument_id") == 3_000_001)
         if not benchmark.is_empty():
             idx_df = benchmark.select(
-                pl.col("ts_code").alias("index_code"),
+                "instrument_id",
                 "trade_date",
-                pl.lit("CN").alias("market"),
                 "open",
                 "high",
                 "low",
@@ -244,7 +243,7 @@ def _seed_lake_from_provider(
                 "volume",
                 "amount",
             )
-            write_index_bars(fx.writer, idx_df)
+            write_index_bars(fx.writer, idx_df, reference_store=fx.reference_store)
     return fx
 
 

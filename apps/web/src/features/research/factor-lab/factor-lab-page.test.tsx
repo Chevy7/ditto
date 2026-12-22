@@ -190,7 +190,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 					namespace: "eq",
 					label: "收盘价",
 					unit: "CNY",
-					dataset: "eq_bars_daily",
+					dataset: "eq_bar_daily",
 					wave: "W1",
 					pitRule: "POST_CLOSE",
 				},

@@ -141,8 +141,8 @@ def test_cn_macro_monthly_parser_drops_malformed_rows_with_polars() -> None:
     assert out.height == 1
     assert out["indicator_code"][0] == "CN_CPI"
     assert out["obs_date"][0] == date(2026, 3, 1)
-    assert out["period_end"][0] == date(2026, 3, 31)
-    assert out["available_date"][0] == date(2026, 4, 12)
+    assert out["period_end_date"][0] == date(2026, 3, 31)
+    assert out["available_date"][0] == date(2026, 4, 13)
     assert out["value"][0] == pytest.approx(0.006)
 
 

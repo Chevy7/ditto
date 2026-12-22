@@ -128,10 +128,10 @@ def test_st_fallback_tier2_bak_basic_when_stock_st_empty(tmp_path: Path) -> None
         catalog_store=cat_store,
         trade_dates=[day],
     )
-    by_code = {r["ticker"]: r for r in frame.to_dicts()}
-    assert by_code["600001.SH"]["is_st"] is True
-    assert by_code["600002.SH"]["is_st"] is False
-    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    by_id = {int(r["instrument_id"]): r for r in frame.to_dicts()}
+    assert by_id[1]["limit_rule"] == "main_st_10pct"
+    assert by_id[2]["limit_rule"] == "main_10pct"
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert any(a.rule_code == "STOCK_ST_FALLBACK_ACTIVATED" for a in anomalies)
 
 
@@ -188,9 +188,7 @@ def test_st_fallback_tier3_namechange_half_open_pre_2016(tmp_path: Path) -> None
         trade_dates=[d_in, d_end],
     )
     by_day = {r["trade_date"]: r for r in frame.to_dicts()}
-    assert by_day[d_in]["is_st"] is True
     assert by_day[d_in]["limit_rule"] == "st_5pct"
-    assert by_day[d_end]["is_st"] is False
     assert by_day[d_end]["limit_rule"] == "main_10pct"
 
 
@@ -297,31 +295,26 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
             "limit_rule": ["main_10pct"],
             "limit_source": ["exchange"],
             "is_suspended": [False],
-            "is_st": [False],
-            "is_limit_up": [False],
-            "is_limit_down": [False],
-            "is_one_word_limit": [False],
             "adj_status": ["OK"],
-            "source": ["tushare"],
         }
     )
     with pytest.raises(ValueError, match="strict cast"):
-        validate_and_align_frame("eq_bars_daily", dirty_numeric)
+        validate_and_align_frame("eq_bar_daily", dirty_numeric)
 
-    chinese_board = dirty_numeric.with_columns(
+    bad_adj_status = dirty_numeric.with_columns(
         pl.lit(10.5).alias("close"),
-        pl.lit("主板").alias("board"),
+        pl.lit("INVALID_STATUS").alias("adj_status"),
     )
-    with pytest.raises(ValueError, match="board"):
-        validate_and_align_frame("eq_bars_daily", chinese_board)
+    with pytest.raises(ValueError, match="adj_status"):
+        validate_and_align_frame("eq_bar_daily", bad_adj_status)
 
     bad_stmt = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ticker": ["600001.SH"],
             "period_end_date": [date(2026, 3, 31)],
             "first_ann_date": [date(2026, 4, 28)],
             "ann_date": [date(2026, 4, 28)],
+            "available_date": [date(2026, 4, 29)],
             "statement_type": ["balancesheet"],
             "report_type": [1],
             "update_flag": [0],
@@ -336,7 +329,7 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
         }
     )
     with pytest.raises(ValueError, match="statement_type"):
-        validate_and_align_frame("fin_statements_pit", bad_stmt)
+        validate_and_align_frame("fin_statement_vintages", bad_stmt)
 
 
 def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_l3(
@@ -404,8 +397,8 @@ def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_
         catalog_store=cat_store,
         trade_dates=[day],
     )
-    by_code = {r["ticker"]: r for r in frame.to_dicts()}
-    assert by_code["600999.SH"]["limit_rule"] == "unrestricted"
-    assert by_code["600999.SH"]["up_limit"] is None
-    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    by_id = {int(r["instrument_id"]): r for r in frame.to_dicts()}
+    assert by_id[3]["limit_rule"] == "unrestricted"
+    assert by_id[3]["up_limit"] is None
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert any(a.rule_code == "ST_SOURCE_UNCOVERED" for a in anomalies)

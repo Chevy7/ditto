@@ -67,7 +67,7 @@ def clock_from_cutoff(cutoff: datetime | date) -> QueryClock:
 def resolve_query_clock(
     catalog_store: LakeCatalogStore,
     *,
-    dataset_key: str = "eq_bars_daily",
+    dataset_key: str = "eq_bar_daily",
     clock: QueryClock | None = None,
     as_of_date: date | str | None = None,
     phase: Literal["PRE_OPEN", "POST_CLOSE"] = POST_CLOSE,
@@ -90,7 +90,7 @@ def resolve_query_clock(
 
 def lake_version_id(
     catalog_store: LakeCatalogStore,
-    dataset_key: str = "eq_bars_daily",
+    dataset_key: str = "eq_bar_daily",
 ) -> str:
     """Return deterministic Lake v2 generation identifier for API provenance."""
     wm = catalog_store.get_watermark(dataset_key)
@@ -166,13 +166,13 @@ class LakeMarketReader:
         """Underlying rebuildable data lake catalog store."""
         return self._catalog_store
 
-    def version_id(self, dataset_key: str = "eq_bars_daily") -> str:
+    def version_id(self, dataset_key: str = "eq_bar_daily") -> str:
         """Return deterministic Lake v2 generation token."""
         return lake_version_id(self._catalog_store, dataset_key)
 
     def resolve_clock(
         self,
-        dataset_key: str = "eq_bars_daily",
+        dataset_key: str = "eq_bar_daily",
         *,
         clock: QueryClock | None = None,
         as_of_date: date | str | None = None,
@@ -199,7 +199,7 @@ class LakeMarketReader:
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
         """Read PIT-truncated stock or ETF daily bars with optional adjustment."""
-        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
         frame = self._lake.query(
             dataset_key,
             clock=clock,

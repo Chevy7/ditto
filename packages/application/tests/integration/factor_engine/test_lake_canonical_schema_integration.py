@@ -96,7 +96,7 @@ def test_split_margin_and_pledge_strict_next_pre_open_pit_future_sentinel(
         {
             "instrument_id": [1, 1],
             "trade_date": [d1, d2],
-            "ticker": ["600519.SH", "600519.SH"],
+            "available_date": [d2, date(2026, 3, 4)],
             "margin_buy_balance": [2.0e10, 9.99e12],  # d2 is future sentinel
             "margin_buy_amount": [5.0e8, 9.99e11],
             "margin_repay_amount": [4.5e8, 1.0e8],
@@ -104,18 +104,16 @@ def test_split_margin_and_pledge_strict_next_pre_open_pit_future_sentinel(
             "short_sell_volume": [10_000.0, 20_000.0],
             "short_sell_balance_shares": [50_000.0, 60_000.0],
             "total_margin_short_balance": [2.01e10, 9.99e12],
-            "is_margin_eligible": [True, True],
         }
     )
     pledge_frame = pl.DataFrame(
         {
             "instrument_id": [1, 1],
             "trade_date": [d1, d2],
-            "ticker": ["600519.SH", "600519.SH"],
+            "available_date": [d2, date(2026, 3, 4)],
             "pledge_count": [3, 99],  # d2 is future sentinel
             "unrestricted_pledged_shares": [1.0e7, 9.0e8],
             "restricted_pledged_shares": [5.0e6, 1.0e8],
-            "total_shares": [1.25e9, 1.25e9],
             "pledge_ratio": [0.012, 0.80],
         }
     )
@@ -153,13 +151,11 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
     dates = [date(2026, 3, 2), date(2026, 3, 3), date(2026, 3, 4)]
 
     writer.write_yearly_frame(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1, 1, 2, 2, 2],
                 "trade_date": dates + dates,
-                "ticker": ["600519.SH"] * 3 + ["000001.SZ"] * 3,
-                "board": ["main"] * 6,
                 "open": [1500.0, 1510.0, 1520.0, 12.0, 12.1, 12.2],
                 "high": [1520.0, 1530.0, 1540.0, 12.3, 12.4, 12.5],
                 "low": [1490.0, 1500.0, 1510.0, 11.9, 12.0, 12.1],
@@ -174,12 +170,7 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
                 "limit_source": ["tushare_stk_limit"] * 6,
                 "is_suspended": [False] * 6,
                 "suspend_timing": [None] * 6,
-                "is_st": [False] * 6,
-                "is_limit_up": [False] * 6,
-                "is_limit_down": [False] * 6,
-                "is_one_word_limit": [False] * 6,
                 "adj_status": ["OK"] * 6,
-                "source": ["tushare"] * 6,
             },
             schema_overrides={"suspend_timing": pl.String},
         ),
@@ -230,12 +221,11 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
         ),
     )
     writer.write_yearly_frame(
-        "eq_chip_dist_daily",
+        "eq_chip_distribution_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1, 1, 2, 2, 2],
                 "trade_date": dates + dates,
-                "ticker": ["600519.SH"] * 3 + ["000001.SZ"] * 3,
                 "hist_low_price": [1200.0] * 3 + [9.0] * 3,
                 "hist_high_price": [1800.0] * 3 + [16.0] * 3,
                 "chip_cost_p05": [1350.0] * 3 + [10.0] * 3,
@@ -302,7 +292,7 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
     # Schema dictionary derives metadata from LakeFieldContract (0 legacy keys)
     schema_fields = build_schema_dictionary()
     field_datasets = {f.dataset for f in schema_fields}
-    assert "eq_bars_daily" in field_datasets
+    assert "eq_bar_daily" in field_datasets
     assert "eq_valuation_daily" in field_datasets
     assert "eq_margin_daily" in field_datasets
     assert "corp_equity_pledge_weekly" in field_datasets
@@ -399,9 +389,12 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         pl.DataFrame(
             {
                 "instrument_id": [1, 2],
-                "ticker": ["600519.SH", "000001.SZ"],
                 "event_type": ["express", "express"],
                 "ann_date": [d1, d1],
+                "available_date": [date(2026, 3, 3), date(2026, 3, 3)],
+                "event_key": ["express-1", "express-2"],
+                "is_cancelled": [False, False],
+                "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
                 "period_end_date": [date(2025, 12, 31), date(2025, 12, 31)],
                 "net_profit_yoy_min": [None, None],
                 "net_profit_yoy_max": [None, None],
@@ -410,13 +403,15 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
                 "total_revenue": [1.0e11, 2.0e10],
                 "net_profit_parent": [5.0e10, 1.0e10],
                 "summary": ["ok", "ok"],
-                "source": ["tushare", "tushare"],
             }
         ),
         partition_key="all",
     )
+    lake_market = LakeMarketReader(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     fund_store = FundamentalStore(lake_query=query, catalog_store=cat_store)
-    facade = FundamentalQueryFacade(fund_store, lake_market=None)
+    facade = FundamentalQueryFacade(fund_store, lake_market=lake_market)
     express_df = facade.get_earnings_express(
         "600519.SH",
         start="2025-01-01",
@@ -424,16 +419,14 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         allow_experimental_data=True,
         clock=QueryClock.post_close(date(2026, 3, 4)),
     )
-    assert express_df["ticker"].to_list() == ["600519.SH"]
+    assert express_df["instrument_id"].to_list() == [1]
 
     writer.write_partition(
-        "etf_bars_nav_daily",
+        "etf_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [101],
                 "trade_date": [d1],
-                "ticker": ["510300.SH"],
-                "etf_category": ["domestic_equity"],
                 "open": [4.0],
                 "high": [4.1],
                 "low": [3.9],
@@ -443,19 +436,21 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
                 "amount": [4e6],
                 "adj_factor": [1.0],
                 "adj_status": ["OK"],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "etf_nav_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [d1],
+                "available_date": [date(2026, 3, 3)],
                 "unit_nav": [4.04],
                 "accum_nav": [4.04],
-                "nav_as_of_date": [d1],
-                "nav_available_date": [d1],
-                "nav_premium_rate": [0.0025],
-                "lagged_premium_rate": [0.0025],
                 "fund_shares": [1e8],
-                "share_as_of_date": [d1],
-                "share_change_1d": [0.0],
-                "est_net_flow_cny": [0.0],
-                "settlement_cycle": [1],
-                "price_limit_rate": [0.1],
-                "source": ["tushare"],
+                "share_available_date": [date(2026, 3, 3)],
             }
         ),
         partition_key="2026",

@@ -1,5 +1,5 @@
 """
-Polars schemas and L1 pre-write validation for all 27 Tier 1 lake tables.
+Polars schemas and L1 pre-write validation for all 34 Tier 1 lake tables.
 
 Derived single-source from :mod:`ditto_data.lake.contracts`.
 
@@ -7,7 +7,7 @@ Physical unit invariants:
 - Monetary amounts & market values -> RMB yuan (Float64)
 - Share / unit quantities -> shares or fund units (Float64)
 - Ratios, yields, returns, turnover -> decimal fraction (Float64, e.g. 0.052 = 5.2%)
-- Identity -> stable ``instrument_id: Int64`` + ``ticker: String``
+- Identity -> pure ``instrument_id: Int64`` (zero redundant ``ticker``/``source``)
 """
 
 from __future__ import annotations
@@ -128,10 +128,17 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
     if any(c.optional_on_write for c in contracts)
 }
 
+_NON_NULL_NON_PK_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
+    dataset_key: tuple(
+        c.canonical_name
+        for c in contracts
+        if not c.nullable and not c.optional_on_write
+    )
+    for dataset_key, contracts in LAKE_FIELD_CONTRACTS.items()
+}
+
 
 NULLABLE_PK_COLUMNS: Final[dict[str, frozenset[str]]] = {
-    "fin_statements_pit": frozenset({"first_ann_date"}),
-    "fin_metrics_ttm": frozenset({"first_ann_date"}),
     "etf_dividend_events": frozenset({"ex_date", "stage"}),
     "corp_dividend_events": frozenset(
         {
@@ -193,6 +200,18 @@ def _validate_primary_keys(
                     + f"{col!r} contains null values"
                 )
                 raise ValueError(msg)
+        pk_set = set(pk_cols)
+        for col in _NON_NULL_NON_PK_COLUMNS.get(dataset_key, ()):
+            if (
+                col not in pk_set
+                and col in aligned.columns
+                and aligned.get_column(col).null_count() > 0
+            ):
+                msg = (
+                    f"L1 DQ reject for {dataset_key!r}: non-null contract column "
+                    + f"{col!r} contains null values"
+                )
+                raise ValueError(msg)
     unique_count = aligned.select(pk_cols).unique().height
     if unique_count != aligned.height:
         msg = (
@@ -238,7 +257,7 @@ def validate_and_align_frame(
     if aligned.height > 0:
         if dataset_key == "corp_dividend_events":
             aligned = attach_dividend_terms_hash(aligned)
-        elif dataset_key == "fin_statements_pit":
+        elif dataset_key == "fin_statement_vintages":
             aligned = aligned.with_columns(
                 pl.col("report_type").fill_null(1).alias("report_type")
             )
@@ -246,12 +265,9 @@ def validate_and_align_frame(
             aligned = aligned.with_columns(
                 pl.col("update_flag").fill_null(0).alias("update_flag")
             )
-        elif dataset_key == "ref_industry_membership_intervals":
+        elif dataset_key == "idx_sector_moneyflow_daily":
             aligned = aligned.with_columns(
-                pl.coalesce(["l1_code", "industry_code"]).alias("l1_code"),
-                pl.coalesce(["l1_name", "industry_name"]).alias("l1_name"),
-                pl.coalesce(["l3_code", "industry_code"]).alias("l3_code"),
-                pl.coalesce(["l3_name", "industry_name"]).alias("l3_name"),
+                pl.col("taxonomy").fill_null("ths").alias("taxonomy")
             )
         _validate_enum_domains(dataset_key, aligned)
         pk_cols = list(spec.primary_key_columns)

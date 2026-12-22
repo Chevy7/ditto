@@ -39,6 +39,8 @@ __all__ = [
     "apply_etf_price_limits",
     "apply_stock_price_limits",
     "compute_rule_limits",
+    "derive_etf_limit_flags",
+    "derive_stock_limit_flags",
     "normalize_cn_equity_board",
     "resolve_etf_limit_rule",
     "resolve_stock_limit_rule",
@@ -682,3 +684,78 @@ def apply_etf_price_limits(
         ),
     )
     return updated, divergences
+
+
+def derive_stock_limit_flags(frame: pl.DataFrame) -> pl.DataFrame:
+    """Vectorized on-read derivation of stock limit & one-word-limit flags."""
+    if frame.is_empty():
+        return frame.with_columns(
+            pl.lit(False, dtype=pl.Boolean).alias("is_limit_up"),
+            pl.lit(False, dtype=pl.Boolean).alias("is_limit_down"),
+            pl.lit(False, dtype=pl.Boolean).alias("is_one_word_limit"),
+        )
+    has_up = "up_limit" in frame.columns and "close" in frame.columns
+    has_down = "down_limit" in frame.columns and "close" in frame.columns
+    lim_up = (
+        (
+            pl.col("up_limit").is_not_null()
+            & pl.col("close").is_not_null()
+            & (pl.col("close") >= pl.col("up_limit") - _STOCK_LIMIT_EPS)
+        )
+        if has_up
+        else pl.lit(False)
+    )
+    lim_down = (
+        (
+            pl.col("down_limit").is_not_null()
+            & pl.col("close").is_not_null()
+            & (pl.col("close") <= pl.col("down_limit") + _STOCK_LIMIT_EPS)
+        )
+        if has_down
+        else pl.lit(False)
+    )
+    if "high" in frame.columns and "low" in frame.columns:
+        one_word = (
+            (lim_up | lim_down)
+            & pl.col("high").is_not_null()
+            & pl.col("low").is_not_null()
+            & ((pl.col("high") - pl.col("low")).abs() < _STOCK_LIMIT_EPS)
+        )
+    else:
+        one_word = pl.lit(False)
+    return frame.with_columns(
+        lim_up.fill_null(False).alias("is_limit_up"),
+        lim_down.fill_null(False).alias("is_limit_down"),
+        one_word.fill_null(False).alias("is_one_word_limit"),
+    )
+
+
+def derive_etf_limit_flags(frame: pl.DataFrame) -> pl.DataFrame:
+    """Vectorized on-read derivation of ETF ``is_limit_up`` / ``is_limit_down``."""
+    if frame.is_empty():
+        return frame.with_columns(
+            pl.lit(False, dtype=pl.Boolean).alias("is_limit_up"),
+            pl.lit(False, dtype=pl.Boolean).alias("is_limit_down"),
+        )
+    lim_up = (
+        (
+            pl.col("up_limit").is_not_null()
+            & pl.col("close").is_not_null()
+            & (pl.col("close") >= pl.col("up_limit") - _ETF_LIMIT_EPS)
+        )
+        if "up_limit" in frame.columns and "close" in frame.columns
+        else pl.lit(False)
+    )
+    lim_down = (
+        (
+            pl.col("down_limit").is_not_null()
+            & pl.col("close").is_not_null()
+            & (pl.col("close") <= pl.col("down_limit") + _ETF_LIMIT_EPS)
+        )
+        if "down_limit" in frame.columns and "close" in frame.columns
+        else pl.lit(False)
+    )
+    return frame.with_columns(
+        lim_up.fill_null(False).alias("is_limit_up"),
+        lim_down.fill_null(False).alias("is_limit_down"),
+    )

@@ -41,10 +41,10 @@ def _make_fin_raw(year: int) -> pl.DataFrame:
             rows.append(
                 {
                     "instrument_id": 1,
-                    "ticker": "600001.SH",
                     "period_end_date": date(year, q_month, q_day),
                     "first_ann_date": date(ann_year, ann_m, ann_d),
                     "ann_date": date(ann_year, ann_m, ann_d),
+                    "available_date": date(ann_year, ann_m, ann_d) + timedelta(days=1),
                     "statement_type": stmt,
                     "report_type": 1,
                     "update_flag": 0,
@@ -100,7 +100,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
         ]
 
     def _yearly_fetcher(dataset_key: str, year: int) -> pl.DataFrame:
-        if dataset_key == "fin_statements_pit":
+        if dataset_key == "fin_statement_vintages":
             requested_fin_years.append(year)
             return _make_fin_raw(year)
         return pl.DataFrame()
@@ -114,7 +114,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
             calendar_fetcher=_calendar_fetcher,
             instrument_fetcher=_instrument_fetcher,
             yearly_dataset_fetcher=_yearly_fetcher,
-            dataset_keys=("fin_statements_pit",),
+            dataset_keys=("fin_statement_vintages",),
         ),
         dq_gate=LakeDQGateService(catalog_store=cat_store),
     )
@@ -123,7 +123,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
 
 
 def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
-    assert "fin_metrics_ttm" in EXPECTED_NON_NULL_SLAS
+    assert "fin_metric_vintages" in EXPECTED_NON_NULL_SLAS
     ref_store = ReferenceStore(tmp_path / "state")
     cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
@@ -133,7 +133,6 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     all_null_ttm = pl.DataFrame(
         {
             "instrument_id": [1, 2],
-            "ticker": ["600001.SH", "600002.SH"],
             "period_end_date": [date(2026, 3, 31), date(2026, 3, 31)],
             "first_ann_date": [date(2026, 4, 28), date(2026, 4, 28)],
             "ann_date": [date(2026, 4, 28), date(2026, 4, 28)],
@@ -149,14 +148,14 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     )
 
     gate = LakeDQGateService(catalog_store=cat_store)
-    outcome = gate.evaluate("fin_metrics_ttm", all_null_ttm)
+    outcome = gate.evaluate("fin_metric_vintages", all_null_ttm)
     assert outcome.status == "degraded"
     assert outcome.degraded_reason is not None
     assert "revenue_ttm" in outcome.degraded_reason
-    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_metrics_ttm")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_metric_vintages")
     assert any(a.rule_code == "NON_NULL_SLA_BREACH" for a in anomalies)
 
-    writer.write_partition("fin_metrics_ttm", all_null_ttm, partition_key="all")
+    writer.write_partition("fin_metric_vintages", all_null_ttm, partition_key="all")
     doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
@@ -165,7 +164,7 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     sla_checks = [c for c in report.checks if c.name == "non_null_sla"]
     assert len(sla_checks) == 1
     assert sla_checks[0].status == "fail"
-    assert "fin_metrics_ttm" in sla_checks[0].detail
+    assert "fin_metric_vintages" in sla_checks[0].detail
 
 
 def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
@@ -177,29 +176,32 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
-    # Seed stale pseudo-vintage row in macro_us_fred/all.parquet
+    # Seed stale pseudo-vintage row in macro/us_indicator_vintages.parquet
     stale = pl.DataFrame(
         {
             "indicator_code": ["US_BOND_YIELD_10Y"],
             "series_id": ["DGS10"],
             "obs_date": [date(2026, 5, 11)],
+            "available_date": [date(2026, 5, 12)],
             "realtime_start": [date(2026, 5, 11)],
-            "realtime_end": [date(9999, 12, 31)],
             "value": [0.0425],
             "unit": ["decimal_rate"],
             "frequency": ["daily"],
             "is_pit_revised": [False],
         }
     )
-    writer.write_dataset_frame("macro_us_indicators_pit", stale)
+    writer.write_dataset_frame("macro_us_indicator_vintages", stale)
 
-    fresh = stale.with_columns(pl.lit(date(2026, 5, 12)).alias("realtime_start"))
+    fresh = stale.with_columns(
+        pl.lit(date(2026, 5, 12)).alias("realtime_start"),
+        pl.lit(date(2026, 5, 13)).alias("available_date"),
+    )
     scheduler = DataLakeWaveScheduler(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
         task_handlers={
-            "macro_us_indicators_pit": lambda _d: WaveTaskPayload(
+            "macro_us_indicator_vintages": lambda _d: WaveTaskPayload(
                 frame=fresh,
                 partition_key="all",
                 merge_existing=False,
@@ -207,11 +209,11 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
         },
     ).with_hooks(WaveSchedulerHooks(dq_gate=LakeDQGateService(catalog_store=cat_store)))
     outcome = scheduler.run_single_dataset(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         target_date=date(2026, 5, 15),
     )
     assert outcome.status == "success"
-    persisted = reader.read_dataset("macro_us_indicators_pit")
+    persisted = reader.read_dataset("macro_us_indicator_vintages")
     assert persisted.height == 1
     assert persisted["realtime_start"].item() == date(2026, 5, 12)
 
@@ -226,10 +228,10 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
     small_partial = pl.DataFrame(
         {
             "instrument_id": [101, 102],
-            "ticker": ["000001.SZ", "000002.SZ"],
             "period_end_date": [date(2026, 9, 30), date(2026, 9, 30)],
             "ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
             "first_ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
+            "available_date": [date(2026, 12, 19), date(2026, 12, 19)],
             "report_type": [1, 1],
             "statement_type": ["income", "income"],
             "update_flag": [0, 0],
@@ -243,7 +245,7 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
         }
     )
     inc_outcome = gate.evaluate(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         small_partial,
         options=LakeDQEvaluationOptions(incremental_merge=True),
     )
@@ -251,7 +253,7 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
 
     # Full-partition check (incremental_merge=False) stays strict
     full_outcome = gate.evaluate(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         small_partial,
         options=LakeDQEvaluationOptions(incremental_merge=False),
     )
@@ -264,7 +266,7 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
         pl.lit(None, dtype=pl.Float64).alias("net_profit_parent")
     )
     zero_outcome = gate.evaluate(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         all_null,
         options=LakeDQEvaluationOptions(incremental_merge=True),
     )
@@ -293,12 +295,11 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
             {
                 "indicator_code": ["CN_CPI"],
                 "obs_date": [date(year, 1, 1)],
-                "period_end": [date(year, 1, 31)],
+                "period_end_date": [date(year, 1, 31)],
                 "available_date": [date(year, 2, 12)],
                 "value": [0.02],
                 "frequency": ["monthly"],
                 "unit": ["decimal_rate"],
-                "source": ["tushare"],
             }
         )
 
@@ -314,26 +315,26 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
             ],
             instrument_fetcher=lambda: [],
             yearly_dataset_fetcher=_fetch,
-            dataset_keys=("macro_cn_indicators_pit",),
+            dataset_keys=("macro_cn_indicator_vintages",),
         ),
     )
 
     rep_2026 = bootstrap.run(start_year=2026, end_year=2026)
     assert rep_2026.skipped_from_checkpoint == 0
-    assert calls == [("macro_cn_indicators_pit", 2026)]
+    assert calls == [("macro_cn_indicator_vintages", 2026)]
 
     # Different historical range 2014-2015 MUST fetch instead of colliding on ':all'
     rep_hist = bootstrap.run(start_year=2014, end_year=2015)
     assert rep_hist.skipped_from_checkpoint == 0
     assert calls == [
-        ("macro_cn_indicators_pit", 2026),
-        ("macro_cn_indicators_pit", 2015),
+        ("macro_cn_indicator_vintages", 2026),
+        ("macro_cn_indicator_vintages", 2015),
     ]
 
     # Re-running the exact same 2014-2015 range skips cleanly via checkpoint
     rep_hist_repeat = bootstrap.run(start_year=2014, end_year=2015)
     assert rep_hist_repeat.skipped_from_checkpoint == 1
     assert calls == [
-        ("macro_cn_indicators_pit", 2026),
-        ("macro_cn_indicators_pit", 2015),
+        ("macro_cn_indicator_vintages", 2026),
+        ("macro_cn_indicator_vintages", 2015),
     ]

@@ -113,41 +113,52 @@ class MetadataQueryFacade:
         if self._lake_market is None:
             return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
         effective_clock = self._lake_market.resolve_clock(
-            "ref_industry_membership_intervals",
+            "ref_industry_intervals",
             clock=clock,
         )
         if effective_clock is None:
             return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
         raw = self._lake_market.query_dataset(
-            "ref_industry_membership_intervals",
+            "ref_industry_intervals",
             clock=effective_clock,
         )
         if raw.is_empty():
             return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
-        code_col = (
-            "industry_code" if "industry_code" in raw.columns else "industry_l1_code"
-        )
-        name_col = (
-            "industry_name" if "industry_name" in raw.columns else "industry_l1_name"
-        )
-        if code_col not in raw.columns or name_col not in raw.columns:
-            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        if "taxonomy" in raw.columns:
+            sw_raw = raw.filter(pl.col("taxonomy") == "sw_pit")
+            if not sw_raw.is_empty():
+                raw = sw_raw
         level_label = industry_level or "L1"
-        return (
-            raw.select(
-                pl.col(code_col).cast(pl.String).alias("industry_id"),
-                pl.col(name_col).cast(pl.String).alias("industry_name"),
-            )
+        code_col = (
+            "l3_code"
+            if level_label == "L3" and "l3_code" in raw.columns
+            else "l2_code"
+            if level_label == "L2" and "l2_code" in raw.columns
+            else "l1_code"
+        )
+        if code_col not in raw.columns:
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        sectors = self._lake_market.reference_store.list_taxonomy_sectors(
+            taxonomy="sw_pit"
+        ) or self._lake_market.reference_store.list_taxonomy_sectors(taxonomy="sw_2021")
+        name_map = {s.sector_code: s.sector_name for s in sectors}
+        codes_df = (
+            raw.select(pl.col(code_col).cast(pl.String).alias("industry_id"))
             .drop_nulls()
             .unique()
-            .with_columns(
-                pl.lit(level_label).alias("industry_level"),
-                pl.lit(None, dtype=pl.String).alias("parent_id"),
-                pl.lit("sw").alias("source"),
-                pl.lit(1, dtype=pl.Int64).alias("is_active"),
-            )
-            .sort("industry_id")
         )
+        name_expr = (
+            pl.col("industry_id").replace(name_map)
+            if name_map
+            else pl.col("industry_id")
+        )
+        return codes_df.with_columns(
+            name_expr.alias("industry_name"),
+            pl.lit(level_label).alias("industry_level"),
+            pl.lit(None, dtype=pl.String).alias("parent_id"),
+            pl.lit("sw").alias("source"),
+            pl.lit(1, dtype=pl.Int64).alias("is_active"),
+        ).sort("industry_id")
 
     def get_stock_names(
         self,
@@ -380,7 +391,7 @@ class MetadataQueryFacade:
         if asof is not None:
             return self._service.get_last_trading_day(asof)
         if self._lake_market is not None:
-            wm_day = self._lake_market.latest_business_date("eq_bars_daily")
+            wm_day = self._lake_market.latest_business_date("eq_bar_daily")
             if wm_day is not None:
                 return self._service.get_last_trading_day(wm_day)
             _min_d, max_d = self._lake_market.reference_store.calendar_bounds()

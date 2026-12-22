@@ -31,7 +31,7 @@ from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJou
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.panel.pipeline import FactorEvaluationRequest
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -159,12 +159,10 @@ def _make_ev(
     )
 
 
-def _eq_row(iid: int, ts_code: str, d: date, close: float) -> dict[str, object]:
+def _eq_row(iid: int, _ts_code: str, d: date, close: float) -> dict[str, object]:
     return {
         "instrument_id": iid,
         "trade_date": d,
-        "ticker": ts_code,
-        "board": "main",
         "open": close,
         "high": close * 1.02,
         "low": close * 0.98,
@@ -177,12 +175,7 @@ def _eq_row(iid: int, ts_code: str, d: date, close: float) -> dict[str, object]:
         "down_limit": round(close * 0.9, 2),
         "limit_rule": "10pct",
         "is_suspended": False,
-        "is_st": False,
-        "is_limit_up": False,
-        "is_limit_down": False,
-        "is_one_word_limit": False,
         "adj_status": "OK",
-        "source": "test",
     }
 
 
@@ -296,16 +289,48 @@ def _setup_stores(
                 board="MAIN",
                 list_date=date(2010, 1, 1),
             ),
+            InstrumentMasterRow(
+                instrument_id=300001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                exchange="SSE",
+                asset_class="index",
+            ),
+            InstrumentMasterRow(
+                instrument_id=300002,
+                ts_code="000905.SH",
+                ticker="000905",
+                name="中证500",
+                exchange="SSE",
+                asset_class="index",
+            ),
+            InstrumentMasterRow(
+                instrument_id=300003,
+                ts_code="000852.SH",
+                ticker="000852",
+                name="中证1000",
+                exchange="SSE",
+                asset_class="index",
+            ),
+        ]
+    )
+    control.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow("sw_pit", "SW_BANK", "银行", 1),
+            TaxonomySectorRow("sw_pit", "SW_ELEC", "电子", 1),
+            TaxonomySectorRow("sw_pit", "SW_FOOD", "食品饮料", 1),
+            TaxonomySectorRow("sw_pit", "SW_FUTURE", "未来行业哨兵", 1),
         ]
     )
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     for yr, rows in eq_rows_by_year.items():
-        writer.write_partition("eq_bars_daily", pl.DataFrame(rows), partition_key=yr)
-    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+        writer.write_partition("eq_bar_daily", pl.DataFrame(rows), partition_key=yr)
+    writer.write_partition("ref_industry_intervals", pl.DataFrame(ind_rows))
     if index_weight_rows_by_year:
         for yr, rows in index_weight_rows_by_year.items():
             writer.write_partition(
-                "idx_constituent_weights_monthly", pl.DataFrame(rows), partition_key=yr
+                "idx_constituent_weight_monthly", pl.DataFrame(rows), partition_key=yr
             )
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
@@ -330,20 +355,22 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
     ]
     ind_rows = [
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 1,
-            "ticker": "000001.SZ",
-            "industry_code": "SW_BANK",
-            "industry_name": "银行",
+            "l1_code": "SW_BANK",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         },
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 2,
-            "ticker": "600519.SH",
-            "industry_code": "SW_ELEC",
-            "industry_name": "电子",
+            "l1_code": "SW_ELEC",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         },
     ]
     control, lake_query, _w, journal, pool, strat_store, sig_store = _setup_stores(
@@ -511,20 +538,22 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
     ]
     ind_rows = [
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 1,
-            "ticker": "000001.SZ",
-            "industry_code": "SW_BANK",
-            "industry_name": "银行",
+            "l1_code": "SW_BANK",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         },
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 2,
-            "ticker": "600519.SH",
-            "industry_code": "SW_ELEC",
-            "industry_name": "电子",
+            "l1_code": "SW_ELEC",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         },
     ]
     control, lake_query, _w, journal, pool, strat_store, sig_store = _setup_stores(
@@ -759,81 +788,85 @@ def _seed_cross_year_brinson_data(
     ]
     ind_rows = [
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 1,
-            "ticker": "000001.SZ",
-            "industry_code": "SW_BANK",
-            "industry_name": "银行",
+            "l1_code": "SW_BANK",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         },
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 2,
-            "ticker": "600519.SH",
-            "industry_code": "SW_ELEC",
-            "industry_name": "电子",
+            "l1_code": "SW_ELEC",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
             "effective_to": d_26_08,
+            "available_date": date(2015, 1, 1),
         },
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 2,
-            "ticker": "600519.SH",
-            "industry_code": "SW_FOOD",
-            "industry_name": "食品饮料",
+            "l1_code": "SW_FOOD",
+            "raw_effective_from": d_26_08,
             "effective_from": d_26_08,
             "effective_to": d_26_12,
+            "available_date": d_26_08,
         },
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 2,
-            "ticker": "600519.SH",
-            "industry_code": "SW_FUTURE",
-            "industry_name": "未来行业哨兵",
+            "l1_code": "SW_FUTURE",
+            "raw_effective_from": d_26_12,
             "effective_from": d_26_12,
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": d_26_12,
         },
     ]
     iw_2025 = [
         {
-            "index_code": "000300.SH",
+            "index_instrument_id": 300001,
             "instrument_id": 1,
-            "ticker": "000001.SZ",
             "obs_date": d_25_31,
+            "available_date": date(2026, 1, 5),
             "weight": 0.70,
         },
         {
-            "index_code": "000300.SH",
+            "index_instrument_id": 300001,
             "instrument_id": 2,
-            "ticker": "600519.SH",
             "obs_date": d_25_31,
+            "available_date": date(2026, 1, 5),
             "weight": 0.30,
         },
         {
-            "index_code": "000905.SH",
+            "index_instrument_id": 300002,
             "instrument_id": 1,
-            "ticker": "000001.SZ",
             "obs_date": d_25_31,
+            "available_date": date(2026, 1, 5),
             "weight": 0.20,
         },
         {
-            "index_code": "000905.SH",
+            "index_instrument_id": 300002,
             "instrument_id": 2,
-            "ticker": "600519.SH",
             "obs_date": d_25_31,
+            "available_date": date(2026, 1, 5),
             "weight": 0.80,
         },
     ]
     iw_2026: list[dict[str, object]] = [
         {
-            "index_code": "000300.SH",
+            "index_instrument_id": 300001,
             "instrument_id": 1,
-            "ticker": "000001.SZ",
             "obs_date": d_26_06,
+            "available_date": date(2026, 1, 7),
             "weight": 0.60,
         },
         {
-            "index_code": "000300.SH",
+            "index_instrument_id": 300001,
             "instrument_id": 2,
-            "ticker": "600519.SH",
             "obs_date": d_26_06,
+            "available_date": date(2026, 1, 7),
             "weight": 0.40,
         },
     ]
@@ -960,22 +993,22 @@ def test_review_brinson_pit_index_weights_cross_year_carino_and_fallback(
 
         # 3. PIT future-sentinel: obs_date=Jan 9 (visible on Jan 12 > Jan 9)
         writer.write_partition(
-            "idx_constituent_weights_monthly",
+            "idx_constituent_weight_monthly",
             pl.DataFrame(
                 [
                     *iw_2026,
                     {
-                        "index_code": "000300.SH",
+                        "index_instrument_id": 300001,
                         "instrument_id": 1,
-                        "ticker": "000001.SZ",
                         "obs_date": d_26_09,
+                        "available_date": days[7],
                         "weight": 0.01,
                     },
                     {
-                        "index_code": "000300.SH",
+                        "index_instrument_id": 300001,
                         "instrument_id": 2,
-                        "ticker": "600519.SH",
                         "obs_date": d_26_09,
+                        "available_date": days[7],
                         "weight": 0.99,
                     },
                 ]
@@ -1090,12 +1123,13 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
     eq_rows = [_eq_row(1, "000001.SZ", d, prices[i]) for i, d in enumerate(days)]
     ind_rows = [
         {
+            "taxonomy": "sw_pit",
             "instrument_id": 1,
-            "ticker": "000001.SZ",
-            "industry_code": "SW_BANK",
-            "industry_name": "银行",
+            "l1_code": "SW_BANK",
+            "raw_effective_from": date(2015, 1, 1),
             "effective_from": date(2015, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2015, 1, 1),
         }
     ]
     control, lake_query, _w, journal, pool, strat_store, _sig = _setup_stores(

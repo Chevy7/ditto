@@ -442,7 +442,7 @@ class TestBacktestRuntimeBuilder:
         assert runtime.config.sample_pool["universe_id"] == "cn_etf"
         assert runtime.config.sample_pool["name"] == "cn_etf"
         assert str(runtime.config.sample_pool["source_ref"]).startswith(
-            "lake_v2:lake-v2:etf_bars_nav_daily:gen-"
+            "lake_v2:lake-v2:etf_bar_daily:gen-"
         )
         # data_feed 是 ProviderBackedDataFeed 实例
         assert isinstance(runtime.data_feed, ProviderBackedDataFeed)
@@ -527,7 +527,7 @@ class TestBacktestRuntimeBuilder:
             artifacts=artifacts,
         )
         assert builder._lake_market is not None
-        version = builder._lake_market.version_id("etf_bars_nav_daily")
+        version = builder._lake_market.version_id("etf_bar_daily")
         source_runtime = strategy.build_published_runtime.return_value
         original = MagicMock(
             strategy_id=spec.strategy_id,
@@ -594,7 +594,7 @@ class TestBacktestRuntimeBuilder:
             artifacts=artifacts,
         )
         assert builder._lake_market is not None
-        version = builder._lake_market.version_id("etf_bars_nav_daily")
+        version = builder._lake_market.version_id("etf_bar_daily")
         source_runtime = strategy.build_published_runtime.return_value
         metadata = {
             "data_version_id": version,
@@ -1125,7 +1125,7 @@ def test_qualify_publication_fails_closed_when_lake_missing_or_window_uncovered(
         )
     )
     assert cov.eligible is True
-    assert cov.data_version_id == fx.lake_market.version_id("etf_bars_nav_daily")
+    assert cov.data_version_id == fx.lake_market.version_id("etf_bar_daily")
     assert cov.start_date is not None
     assert cov.start_date >= date(2025, 9, 1)
 
@@ -1194,11 +1194,10 @@ def test_qualify_publication_verifies_pit_financial_coverage_and_holiday_cutoffs
     )
     # Announced on holiday 2026-10-07 + future sentinel on 2026-12-31.
     fx.writer.write_partition(
-        "fin_metrics_ttm",
+        "fin_metric_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001],
-                "ticker": ["000001.SH", "000001.SH"],
                 "period_end_date": [date(2026, 6, 30), date(2026, 9, 30)],
                 "ann_date": [date(2026, 10, 7), date(2026, 12, 31)],
                 "first_ann_date": [date(2026, 10, 7), date(2026, 12, 31)],

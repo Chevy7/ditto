@@ -214,13 +214,11 @@ def _exercise_market_workspace_edges(
         )
     )
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ticker": ["600519.SH"],
                 "trade_date": [date(2026, 12, 15)],
-                "board": ["main"],
                 "open": [1500.0],
                 "high": [1500.0],
                 "low": [1500.0],
@@ -233,12 +231,7 @@ def _exercise_market_workspace_edges(
                 "down_limit": [1350.0],
                 "limit_rule": ["10pct"],
                 "is_suspended": [True],
-                "is_st": [False],
-                "is_limit_up": [False],
-                "is_limit_down": [False],
-                "is_one_word_limit": [False],
                 "adj_status": ["OK"],
-                "source": ["tushare"],
             }
         ),
         partition_key="2026",
@@ -331,10 +324,13 @@ def _exercise_calendar_workspace_edges(
         pl.DataFrame(
             {
                 "instrument_id": [600519, 600519],
-                "ticker": ["600519.SH", "600519.SH"],
                 "event_type": ["forecast", "forecast"],
                 "period_end_date": [date(2026, 9, 30), date(2026, 6, 30)],
                 "ann_date": [date(2026, 12, 15), date(2026, 11, 1)],
+                "available_date": [date(2026, 12, 16), date(2026, 11, 2)],
+                "event_key": ["fe-1", "fe-2"],
+                "is_cancelled": [False, False],
+                "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
                 "net_profit_yoy_min": [10.0, 5.0],
                 "net_profit_yoy_max": [20.0, 10.0],
                 "net_profit_min": [1e9, 1e9],
@@ -351,8 +347,11 @@ def _exercise_calendar_workspace_edges(
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 15)],
+                "available_date": [date(2026, 12, 16)],
+                "event_key": ["cr-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "cutoff_date": [date(2026, 12, 31)],
                 "expiration_date": [date(2027, 6, 30)],
                 "stage": ["实施"],
@@ -367,8 +366,11 @@ def _exercise_calendar_workspace_edges(
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 15)],
+                "available_date": [date(2026, 12, 16)],
+                "event_key": ["ci-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "holder_name": ["大股东A"],
                 "holder_type": ["G"],
                 "trade_direction": ["decrease"],
@@ -377,7 +379,6 @@ def _exercise_calendar_workspace_edges(
                 "post_trade_shares": [1000000.0],
                 "post_trade_holding_ratio": [0.10],
                 "avg_price": [1500.0],
-                "total_shares": [10000000.0],
                 "begin_date": [date(2026, 12, 15)],
                 "close_date": [date(2026, 12, 15)],
             }
@@ -389,8 +390,11 @@ def _exercise_calendar_workspace_edges(
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 1)],
+                "available_date": [date(2026, 12, 2)],
+                "event_key": ["cu-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "unlock_date": [date(2026, 11, 1)],
                 "unlock_shares": [1000.0],
                 "unlock_share_ratio": [0.02],

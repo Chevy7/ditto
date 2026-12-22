@@ -12,6 +12,7 @@ from typing import Final, Literal
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.etf_rules import classify_etf_record
+from ditto_data.lake.price_limits import derive_stock_limit_flags
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_kernel.query_clock import QueryClock
@@ -94,11 +95,14 @@ _ETF_CATEGORY_CANONICAL_MAP: Final[dict[str, ETFAssetClassGroup]] = {
 }
 _MACRO_CLOCK_DATASETS: Final[tuple[str, ...]] = (
     "idx_valuation_daily",
-    "macro_cn_indicators_pit",
-    "macro_us_indicators_pit",
+    "rate_cn_yield_daily",
+    "rate_us_yield_daily",
+    "macro_cn_indicator_vintages",
+    "macro_us_indicator_vintages",
     "fut_index_basis_daily",
-    "idx_bars_daily",
-    "eq_bars_daily",
+    "idx_bar_daily",
+    "idx_global_bar_daily",
+    "eq_bar_daily",
 )
 _CSI300_CODE: Final[str] = "000300.SH"
 _CSI500_CODE: Final[str] = "000905.SH"
@@ -738,6 +742,47 @@ class MarketsQueryFacade:
     # View 1: Global Macro Quadrants
     # ------------------------------------------------------------------
 
+    def _attach_vendor_code_col(
+        self, frame: pl.DataFrame, *, alias: str
+    ) -> pl.DataFrame:
+        if frame.is_empty() or alias in frame.columns:
+            return frame
+        if "instrument_id" not in frame.columns:
+            return frame
+        iids = frame.get_column("instrument_id").drop_nulls().unique().to_list()
+        code_map = self._reference_store.get_ts_codes_by_ids(iids)
+        return frame.with_columns(
+            pl.col("instrument_id")
+            .replace_strict(code_map, default=None, return_dtype=pl.String)
+            .alias(alias)
+        )
+
+    def _rate_yield_points(
+        self,
+        dataset_key: str,
+        codes: Sequence[str],
+        *,
+        clock: QueryClock,
+    ) -> list[tuple[date, float]]:
+        for code in codes:
+            iid = self._reference_store.resolve_instrument_id(code)
+            if iid is None:
+                continue
+            df = self._lake.query(dataset_key, clock=clock, instrument_ids=[iid])
+            if df.is_empty() or "yield_rate" not in df.columns:
+                continue
+            valid = df.filter(
+                pl.col("trade_date").is_not_null() & pl.col("yield_rate").is_not_null()
+            ).sort("trade_date")
+            pts: list[tuple[date, float]] = []
+            for td, raw_v in valid.select(["trade_date", "yield_rate"]).iter_rows():
+                val = safe_float(raw_v)
+                if isinstance(td, date) and val is not None:
+                    pts.append((td, normalize_yield_decimal(val)))
+            if pts:
+                return pts
+        return []
+
     def get_macro_quadrants(
         self,
         *,
@@ -760,13 +805,53 @@ class MarketsQueryFacade:
             return _empty_macro_quadrants(lookback_years)
 
         lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
-        cn_df = self._lake.query("macro_cn_indicators_pit", clock=resolved_clock)
-        fred_df = self._lake.query("macro_us_indicators_pit", clock=resolved_clock)
-        fx_df = self._lake.query("mkt_fx_commodity_bars_daily", clock=resolved_clock)
-        idx_df = self._lake.query(
-            "idx_bars_daily", clock=resolved_clock, start_date=lookback_start
+        cn_points = self._rate_yield_points(
+            "rate_cn_yield_daily",
+            ("CN10Y", "CN_BOND_YIELD_10Y"),
+            clock=resolved_clock,
         )
-        cn_points = _cn_yield_points(cn_df)
+        if not cn_points:
+            cn_df = self._lake.query(
+                "macro_cn_indicator_vintages", clock=resolved_clock
+            )
+            cn_points = _cn_yield_points(cn_df)
+        us_rate_points = self._rate_yield_points(
+            "rate_us_yield_daily",
+            ("US10Y", "DGS10", "US_BOND_YIELD_10Y"),
+            clock=resolved_clock,
+        )
+        fred_df = self._lake.query("macro_us_indicator_vintages", clock=resolved_clock)
+        fx_part = self._attach_vendor_code_col(
+            self._lake.query("fx_bar_daily", clock=resolved_clock), alias="symbol"
+        )
+        comm_part = self._attach_vendor_code_col(
+            self._lake.query("commodity_spot_bar_daily", clock=resolved_clock),
+            alias="symbol",
+        )
+        fx_parts = [p for p in (fx_part, comm_part) if not p.is_empty()]
+        fx_df = (
+            pl.concat(fx_parts, how="diagonal_relaxed")
+            if len(fx_parts) > 1
+            else (fx_parts[0] if fx_parts else pl.DataFrame())
+        )
+        cn_idx_part = self._attach_vendor_code_col(
+            self._lake.query(
+                "idx_bar_daily", clock=resolved_clock, start_date=lookback_start
+            ),
+            alias="index_code",
+        )
+        global_idx_part = self._attach_vendor_code_col(
+            self._lake.query(
+                "idx_global_bar_daily", clock=resolved_clock, start_date=lookback_start
+            ),
+            alias="index_code",
+        )
+        idx_parts = [p for p in (cn_idx_part, global_idx_part) if not p.is_empty()]
+        idx_df = (
+            pl.concat(idx_parts, how="diagonal_relaxed")
+            if len(idx_parts) > 1
+            else (idx_parts[0] if idx_parts else pl.DataFrame())
+        )
 
         q1 = self._build_q1_erp_bands(
             resolved_clock,
@@ -776,6 +861,7 @@ class MarketsQueryFacade:
         q2 = self._build_q2_cn_us_spread(
             lookback_start=lookback_start,
             cn_points=cn_points,
+            us_rate_points=us_rate_points,
             fred_df=fred_df,
             fx_df=fx_df,
         )
@@ -817,8 +903,16 @@ class MarketsQueryFacade:
         lookback_start: date,
         cn_points: Sequence[tuple[date, float]],
     ) -> ErpBandQuadrantView:
-        val_df = self._lake.query(
-            "idx_valuation_daily", clock=clock, start_date=lookback_start
+        csi_iid = self._reference_store.resolve_instrument_id(_CSI300_CODE)
+        val_df = (
+            self._lake.query(
+                "idx_valuation_daily",
+                clock=clock,
+                start_date=lookback_start,
+                instrument_ids=[csi_iid],
+            )
+            if csi_iid is not None
+            else pl.DataFrame()
         )
         if val_df.is_empty() or not cn_points:
             return ErpBandQuadrantView(
@@ -836,8 +930,7 @@ class MarketsQueryFacade:
             )
         csi_val = (
             val_df.filter(
-                (pl.col("index_code") == _CSI300_CODE)
-                & pl.col("trade_date").is_not_null()
+                pl.col("trade_date").is_not_null()
                 & pl.col("pe_ttm").is_not_null()
                 & (pl.col("pe_ttm") > 0.0)
             )
@@ -942,13 +1035,18 @@ class MarketsQueryFacade:
         *,
         lookback_start: date,
         cn_points: Sequence[tuple[date, float]],
+        us_rate_points: Sequence[tuple[date, float]] = (),
         fred_df: pl.DataFrame,
         fx_df: pl.DataFrame,
     ) -> CnUsSpreadQuadrantView:
-        us_points = _fred_normalized_yield_points(
-            fred_df,
-            series_id="DGS10",
-            indicator_codes=("US_BOND_YIELD_10Y",),
+        us_points = (
+            list(us_rate_points)
+            if us_rate_points
+            else _fred_normalized_yield_points(
+                fred_df,
+                series_id="DGS10",
+                indicator_codes=("US_BOND_YIELD_10Y",),
+            )
         )
         fx_symbol, fx_points = _pick_first_matching_symbol(
             fx_df,
@@ -1118,9 +1216,7 @@ class MarketsQueryFacade:
         limit_df = self._lake.query(
             "eq_limit_hit_daily", clock=clock, start_date=lookback_start
         )
-        eq_df = self._lake.query(
-            "eq_bars_daily", clock=clock, start_date=lookback_start
-        )
+        eq_df = self._lake.query("eq_bar_daily", clock=clock, start_date=lookback_start)
         small_cap_by_date = self._compute_small_cap_turnover_share(idx_df, eq_df)
         sentiment_series = self._build_limit_sentiment_series(
             limit_df, eq_df, small_cap_by_date
@@ -1156,13 +1252,63 @@ class MarketsQueryFacade:
             alfred_vintages=alfred_vintages,
         )
 
-    @staticmethod
+    def _resolve_futures_product_maps(
+        self, iids: list[int]
+    ) -> tuple[dict[int, str], dict[int, str], dict[int, str]]:
+        products = self._reference_store.list_futures_products()
+        iid_to_prod = {p.instrument_id: p for p in products.values()}
+        spot_ids = [
+            p.spot_instrument_id
+            for p in products.values()
+            if p.spot_instrument_id is not None
+        ]
+        spot_code_map = (
+            self._reference_store.get_ts_codes_by_ids(spot_ids) if spot_ids else {}
+        )
+        ticker_map = self._reference_store.get_ts_codes_by_ids(iids)
+        prod_by_iid: dict[int, str] = {}
+        spot_by_iid: dict[int, str] = {}
+        for iid in iids:
+            fp = iid_to_prod.get(iid)
+            if fp is not None:
+                prod_by_iid[iid] = fp.product_code
+                if fp.spot_instrument_id is not None:
+                    spot_by_iid[iid] = spot_code_map.get(fp.spot_instrument_id, "")
+            else:
+                prefix = ticker_map.get(iid, "").upper().split(".", 1)[0]
+                if prefix in _FUTURES_PRODUCTS:
+                    prod_by_iid[iid] = prefix
+        return prod_by_iid, spot_by_iid, ticker_map
+
     def _extract_futures_basis(
+        self,
         basis_df: pl.DataFrame,
     ) -> tuple[tuple[FuturesBasisLatestView, ...], tuple[FuturesBasisPointView, ...]]:
         if basis_df.is_empty():
             return (), ()
-        filtered = basis_df.filter(
+        iids = [
+            int(iid)
+            for iid in basis_df.get_column("instrument_id")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        ]
+        prod_by_iid, spot_by_iid, ticker_map = self._resolve_futures_product_maps(iids)
+        if not prod_by_iid:
+            return (), ()
+
+        enriched = basis_df.with_columns(
+            pl.col("instrument_id")
+            .replace_strict(prod_by_iid, default=None, return_dtype=pl.String)
+            .alias("product"),
+            pl.col("instrument_id")
+            .replace_strict(ticker_map, default="", return_dtype=pl.String)
+            .alias("ticker"),
+            pl.col("instrument_id")
+            .replace_strict(spot_by_iid, default="", return_dtype=pl.String)
+            .alias("spot_index_code"),
+        )
+        filtered = enriched.filter(
             pl.col("product").is_in(list(_FUTURES_PRODUCTS))
             & pl.col("trade_date").is_not_null()
         ).sort(["trade_date", "product"])
@@ -1299,7 +1445,12 @@ class MarketsQueryFacade:
 
         eq_limit_counts: dict[date, tuple[int, int]] = {}
         if not eq_df.is_empty():
-            agg = eq_df.group_by("trade_date").agg(
+            eq_with_flags = (
+                eq_df
+                if {"is_limit_up", "is_limit_down"}.issubset(eq_df.columns)
+                else derive_stock_limit_flags(eq_df)
+            )
+            agg = eq_with_flags.group_by("trade_date").agg(
                 pl.col("is_limit_up").fill_null(False).sum().alias("up_c"),
                 pl.col("is_limit_down").fill_null(False).sum().alias("down_c"),
             )
@@ -1334,11 +1485,11 @@ class MarketsQueryFacade:
     ) -> pl.DataFrame:
         raw_df: pl.DataFrame | None = None
         if self._lake_reader is not None:
-            raw_df = self._lake_reader.read_dataset("macro_us_indicators_pit")
+            raw_df = self._lake_reader.read_dataset("macro_us_indicator_vintages")
         else:
             cache = getattr(self._lake, "_cache", None)
             if cache is not None and hasattr(cache, "get_dataset"):
-                raw_df = cache.get_dataset("macro_us_indicators_pit")
+                raw_df = cache.get_dataset("macro_us_indicator_vintages")
         source_df = (
             raw_df
             if isinstance(raw_df, pl.DataFrame) and not raw_df.is_empty()
@@ -1462,7 +1613,7 @@ class MarketsQueryFacade:
         """Assemble SW L1 industry treemap with explicit missing/suspended statuses."""
         resolved_clock = resolve_default_clock(
             self._catalog_store,
-            ("eq_bars_daily",),
+            ("eq_bar_daily",),
             clock=clock,
         )
         if resolved_clock is None:
@@ -1477,7 +1628,7 @@ class MarketsQueryFacade:
 
         eq_df = query_recent_with_fallback(
             self._lake,
-            "eq_bars_daily",
+            "eq_bar_daily",
             clock=resolved_clock,
             include_quarantined=True,
         )
@@ -1499,11 +1650,9 @@ class MarketsQueryFacade:
             start_date=trade_date,
             end_date=trade_date,
         )
-        ind_df = self._lake.query(
-            "ref_industry_membership_intervals", clock=resolved_clock
-        )
+        ind_df = self._lake.query("ref_industry_intervals", clock=resolved_clock)
         flow_df = self._lake.query(
-            "idx_ths_sector_moneyflow_daily",
+            "idx_sector_moneyflow_daily",
             clock=resolved_clock,
             start_date=trade_date,
             end_date=trade_date,
@@ -1557,38 +1706,65 @@ class MarketsQueryFacade:
             industries=groups,
         )
 
-    @staticmethod
     def _latest_industry_membership(
+        self,
         ind_df: pl.DataFrame,
     ) -> dict[int, tuple[str, str, str]]:
         if ind_df.is_empty():
             return {}
-        dedup = ind_df.sort(["instrument_id", "effective_from"]).unique(
+        scoped = (
+            ind_df.filter(pl.col("taxonomy") == "sw_pit")
+            if "taxonomy" in ind_df.columns
+            else ind_df
+        )
+        if scoped.is_empty():
+            scoped = ind_df
+        dedup = scoped.sort(["instrument_id", "effective_from"]).unique(
             subset=["instrument_id"], keep="last"
         )
+        sectors = self._reference_store.list_taxonomy_sectors(
+            taxonomy="sw_pit"
+        ) or self._reference_store.list_taxonomy_sectors(taxonomy="sw_2021")
+        name_map = {s.sector_code: s.sector_name for s in sectors}
         result: dict[int, tuple[str, str, str]] = {}
         for row in dedup.to_dicts():
             iid = int(row["instrument_id"])
-            code = str(row["industry_code"])
-            name = str(row["industry_name"])
+            code = str(row.get("l1_code") or row.get("industry_code") or "")
+            if not code:
+                continue
+            name = name_map.get(code) or str(row.get("industry_name") or code)
             ts_code = str(row.get("ticker") or iid)
             result[iid] = (code, name, ts_code)
         return result
 
-    @staticmethod
-    def _index_industry_flow(flow_df: pl.DataFrame) -> dict[str, float]:
+    def _index_industry_flow(self, flow_df: pl.DataFrame) -> dict[str, float]:
         flow_map: dict[str, float] = {}
         if flow_df.is_empty():
             return flow_map
+        all_sectors = self._reference_store.list_taxonomy_sectors()
+        name_by_tax_code = {
+            (s.taxonomy, s.sector_code): s.sector_name for s in all_sectors
+        }
+        name_by_code = {s.sector_code: s.sector_name for s in all_sectors}
         for row in flow_df.to_dicts():
             net_v = safe_float(row.get("net_amount"))
             if net_v is None:
                 continue
             sector_code = row.get("sector_code")
             sector_name = row.get("sector_name")
+            tax = str(row.get("taxonomy") or "")
             if sector_code:
-                flow_map[str(sector_code).strip()] = net_v
-            if sector_name:
+                code_str = str(sector_code).strip()
+                flow_map[code_str] = net_v
+                resolved_name = (
+                    str(sector_name).strip()
+                    if sector_name
+                    else name_by_tax_code.get((tax, code_str))
+                    or name_by_code.get(code_str)
+                )
+                if resolved_name:
+                    flow_map[resolved_name] = net_v
+            elif sector_name:
                 flow_map[str(sector_name).strip()] = net_v
         return flow_map
 
@@ -1780,7 +1956,7 @@ class MarketsQueryFacade:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
         resolved_clock = resolve_default_clock(
             self._catalog_store,
-            ("etf_bars_nav_daily", "eq_bars_daily"),
+            ("etf_bar_daily", "eq_bar_daily"),
             clock=clock,
         )
         if resolved_clock is None:
@@ -1814,10 +1990,15 @@ class MarketsQueryFacade:
             shift_date_clamped(resolved_clock.as_of_date, -_ETF_HISTORY_LOOKBACK_DAYS),
         )
         etf_df = self._lake.query(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             clock=resolved_clock,
             start_date=history_start,
             include_quarantined=True,
+        )
+        nav_df = self._lake.query(
+            "etf_nav_daily",
+            clock=resolved_clock,
+            start_date=history_start,
         )
         latest_trade_date = latest_visible_date(etf_df, "trade_date")
 
@@ -1825,6 +2006,10 @@ class MarketsQueryFacade:
         if not etf_df.is_empty():
             for row in etf_df.sort(["instrument_id", "trade_date"]).to_dicts():
                 rows_by_id[int(row["instrument_id"])].append(row)
+        nav_rows_by_id: dict[int, list[dict[str, object]]] = defaultdict(list)
+        if not nav_df.is_empty():
+            for row in nav_df.sort(["instrument_id", "trade_date"]).to_dicts():
+                nav_rows_by_id[int(row["instrument_id"])].append(row)
 
         all_etf_ids = sorted(set(meta_by_id) | set(rows_by_id))
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
@@ -1835,6 +2020,8 @@ class MarketsQueryFacade:
                 instrument_id=iid,
                 meta=meta_by_id.get(iid),
                 history=rows_by_id.get(iid, []),
+                nav_history=nav_rows_by_id.get(iid, []),
+                clock=resolved_clock,
             )
             bucketed[item.asset_class_group].append(item)
 
@@ -1902,6 +2089,8 @@ class MarketsQueryFacade:
         instrument_id: int,
         meta: InstrumentMasterRow | None,
         history: Sequence[dict[str, object]],
+        nav_history: Sequence[dict[str, object]] = (),
+        clock: QueryClock | None = None,
     ) -> ETFRotationItemView:
         latest = history[-1] if history else None
         ts_code = (
@@ -2005,24 +2194,45 @@ class MarketsQueryFacade:
         )
 
         prices_only = [p for _, p in dated_adj_prices]
-        flow_vals = [
-            v
-            for r in history
-            if (v := safe_float(r.get("est_net_flow_cny"))) is not None
-        ][-_ETF_FLOW_WINDOW:]
-        share_vals = [
-            v
-            for r in history
-            if (v := safe_float(r.get("share_change_1d"))) is not None
-        ][-_ETF_FLOW_WINDOW:]
+        share_vals: list[float] = []
+        flow_vals: list[float] = []
+        prev_share: float | None = None
+        for r in nav_history:
+            sh = safe_float(r.get("fund_shares"))
+            if sh is None:
+                continue
+            if prev_share is not None:
+                delta = sh - prev_share
+                share_vals.append(delta)
+                nav_v = safe_float(r.get("unit_nav"))
+                if nav_v is not None and nav_v > 0.0:
+                    flow_vals.append(delta * nav_v)
+            prev_share = sh
+        flow_vals = flow_vals[-_ETF_FLOW_WINDOW:]
+        share_vals = share_vals[-_ETF_FLOW_WINDOW:]
 
-        nav_prem = safe_float(latest.get("nav_premium_rate"))
         nav_as_of_date, lagged_prem = resolve_lagged_etf_premium(
-            history,
+            nav_history,
             latest_close=close_v,
             latest_trade_date=trade_date,
-            existing_lagged_premium=safe_float(latest.get("lagged_premium_rate")),
+            existing_lagged_premium=None,
+            clock=clock,
         )
+        nav_prem: float | None = None
+        if nav_lag_days == 0:
+            if lagged_prem is not None:
+                nav_prem = lagged_prem
+                lagged_prem = None
+            elif (
+                nav_history
+                and nav_as_of_date is not None
+                and trade_date is not None
+                and nav_as_of_date == trade_date
+                and close_v is not None
+            ):
+                latest_nav = safe_float(nav_history[-1].get("unit_nav"))
+                if latest_nav is not None and latest_nav > 0.0:
+                    nav_prem = (close_v - latest_nav) / latest_nav
 
         return ETFRotationItemView(
             instrument_id=instrument_id,

@@ -152,9 +152,9 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
     store = _seed_store(tmp_path)
     stock_meta = store.get_instrument(101)
     etf_meta = store.get_instrument(201)
-    assert _dataset_for_meta(stock_meta) == "eq_bars_daily"
-    assert _dataset_for_meta(etf_meta) == "etf_bars_nav_daily"
-    assert _dataset_for_meta(None) == "eq_bars_daily"
+    assert _dataset_for_meta(stock_meta) == "eq_bar_daily"
+    assert _dataset_for_meta(etf_meta) == "etf_bar_daily"
+    assert _dataset_for_meta(None) == "eq_bar_daily"
 
     # Lake error -> empty
     err_reader = LakeAdjFactorReader(
@@ -180,7 +180,7 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
         cast(
             LakeQueryService,
             _FakeLake(
-                {"eq_bars_daily": pl.DataFrame({"trade_date": [date(2026, 6, 1)]})}
+                {"eq_bar_daily": pl.DataFrame({"trade_date": [date(2026, 6, 1)]})}
             ),
         ),
         store,
@@ -200,7 +200,7 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
         }
     )
     etf_reader = LakeAdjFactorReader(
-        cast(LakeQueryService, _FakeLake({"etf_bars_nav_daily": etf_adj_df})),
+        cast(LakeQueryService, _FakeLake({"etf_bar_daily": etf_adj_df})),
         store,
     )
     assert etf_reader.read_adj_factors(
@@ -221,7 +221,7 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
             LakeQueryService,
             _FakeLake(
                 {
-                    "eq_bars_daily": pl.DataFrame(
+                    "eq_bar_daily": pl.DataFrame(
                         {"trade_date": [date(2026, 6, 8)], "close": [0.0]}
                     )
                 }
@@ -238,7 +238,7 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
             LakeQueryService,
             _FakeLake(
                 {
-                    "eq_bars_daily": pl.DataFrame(
+                    "eq_bar_daily": pl.DataFrame(
                         {
                             "trade_date": [date(2026, 6, 8), date(2026, 6, 9)],
                             "open": [10.0, 10.2],
@@ -285,7 +285,7 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
         }
     )
     pc, o, h, low, c = read_day_ohlc_from_lake(
-        cast(LakeQueryService, _FakeLake({"eq_bars_daily": ohlc_df})),
+        cast(LakeQueryService, _FakeLake({"eq_bar_daily": ohlc_df})),
         instrument_id=101,
         asset_class="stock",
         trade_date=date(2026, 6, 10),
@@ -298,13 +298,13 @@ def test_lake_adj_factor_reader_daily_metrics_and_day_ohlc(tmp_path: Path) -> No
         pytest.approx(10.9),
     )
     assert read_day_ohlc_from_lake(
-        cast(LakeQueryService, _FakeLake({"eq_bars_daily": ohlc_df})),
+        cast(LakeQueryService, _FakeLake({"eq_bar_daily": ohlc_df})),
         instrument_id=101,
         asset_class="stock",
         trade_date=date(2026, 6, 11),
     ) == (pytest.approx(10.9), None, None, None, None)
     assert read_day_ohlc_from_lake(
-        cast(LakeQueryService, _FakeLake({"eq_bars_daily": ohlc_df})),
+        cast(LakeQueryService, _FakeLake({"eq_bar_daily": ohlc_df})),
         instrument_id=101,
         asset_class="stock",
         trade_date=date(2026, 6, 8),

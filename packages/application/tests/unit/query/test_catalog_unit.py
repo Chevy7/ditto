@@ -176,7 +176,7 @@ class TestCatalogQueryFacadeSourceHealth:
         ref_store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
         cat_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=date(2026, 11, 27),
@@ -195,7 +195,7 @@ class TestCatalogQueryFacadeSourceHealth:
         assert report.selected_source == "tushare"
         assert report.selected_freshness_status == "fresh"
         assert report.selected_source_health.row_count == 5100
-        assert report.selected_source_health.storage_uri == "lake-v2://eq_bars_daily"
+        assert report.selected_source_health.storage_uri == "lake-v2://eq_bar_daily"
         assert report.unsupported_sources == ("fred",)
         assert report.attention_reasons == ("unsupported_sources_present",)
 
@@ -260,7 +260,7 @@ class TestCatalogQueryFacadeSourceHealth:
         ref_store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
         cat_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="eq_chip_dist_daily",
+                dataset_key="eq_chip_distribution_daily",
                 partition_key="2026",
                 wave="wave2",
                 latest_business_date=None,
@@ -272,7 +272,7 @@ class TestCatalogQueryFacadeSourceHealth:
         )
         cat_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="etf_bars_nav_daily",
+                dataset_key="etf_bar_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=date(2026, 11, 26),
@@ -349,7 +349,7 @@ class TestCatalogQueryFacadeSourceHealthSummary:
         ref_store.upsert_trading_calendar("SSE", [(date(2024, 12, 27), True)])
         cat_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 partition_key="2024",
                 wave="wave1",
                 latest_business_date=date(2024, 12, 27),

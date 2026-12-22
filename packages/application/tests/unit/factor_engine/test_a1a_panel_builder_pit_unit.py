@@ -53,6 +53,24 @@ def _seed_store(
                 exchange="SSE",
                 is_active=True,
             ),
+            InstrumentMasterRow(
+                instrument_id=301,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=401,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="中国10年期国债收益率",
+                asset_class="rate",
+                exchange="CGB",
+                is_active=True,
+            ),
         ]
     )
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
@@ -76,8 +94,6 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
         {
             "instrument_id": [101, 101],
             "trade_date": [d1, d2],
-            "ticker": ["000001.SZ", "000001.SZ"],
-            "board": ["main", "main"],
             "open": [10.0, 11.0],
             "high": [10.5, 10.6],
             "low": [9.9, 10.0],
@@ -91,34 +107,26 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "down_limit": [9.0, 9.0],
             "limit_rule": ["main_10pct", "main_10pct"],
             "is_suspended": [False, False],
-            "is_st": [False, False],
-            "is_limit_up": [False, False],
-            "is_limit_down": [False, False],
-            "is_one_word_limit": [False, False],
             "adj_status": ["OK", "MISSING"],
-            "source": ["tushare", "fuyao_fallback"],
         }
     )
-    writer.write_partition("eq_bars_daily", eq_df, partition_key="2025")
+    writer.write_partition("eq_bar_daily", eq_df, partition_key="2025")
 
-    cn_macro = pl.DataFrame(
+    cn_yield = pl.DataFrame(
         {
-            "indicator_code": ["CN_BOND_YIELD_10Y"],
-            "obs_date": [d1],
-            "period_end": [d1],
-            "available_date": [d1],
+            "instrument_id": [401, 401],
+            "trade_date": [d1, d2],
             # Percentage format (2.30%) must normalize to 0.023 decimal
-            "value": [2.30],
-            "frequency": ["daily"],
-            "source": ["eastmoney"],
+            "yield_rate": [2.30, 2.30],
         }
     )
-    writer.write_partition("macro_cn_indicators_pit", cn_macro, partition_key="all")
+    writer.write_partition("rate_cn_yield_daily", cn_yield, partition_key="all")
 
     idx_val = pl.DataFrame(
         {
-            "index_code": ["000300.SH", "000300.SH"],
+            "instrument_id": [301, 301],
             "trade_date": [d1, d2],
+            "available_date": [d2, date(2025, 1, 6)],
             "pe": [12.5, 12.5],
             "pe_ttm": [12.5, 12.5],  # earnings yield = 0.08
             "pb": [1.3, 1.3],

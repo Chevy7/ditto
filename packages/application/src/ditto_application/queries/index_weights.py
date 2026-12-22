@@ -27,26 +27,49 @@ def read_index_weight_observations(
     Read PIT-visible index weight observations for one index.
 
     ``LakeQueryService`` enforces ``PRE_OPEN(next_trading_day(obs_date))``
-    visibility for ``idx_constituent_weights_monthly``.
+    visibility for ``idx_constituent_weight_monthly``.
     """
     frame = lake_market.query_dataset(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         clock=clock,
         start=start,
         end=clock.as_of_date,
     )
+    version_id = lake_market.version_id("idx_constituent_weight_monthly")
     if frame.is_empty():
-        return frame.with_columns(
-            pl.lit(lake_market.version_id("idx_constituent_weights_monthly")).alias(
-                "data_version_id"
+        return frame.with_columns(pl.lit(version_id).alias("data_version_id"))
+    idx_iid = lake_market.reference_store.resolve_instrument_id(index_id)
+    if "index_instrument_id" in frame.columns:
+        if idx_iid is None:
+            return frame.head(0).with_columns(
+                pl.lit(index_id).alias("index_id"),
+                pl.col("obs_date").alias("trade_date"),
+                pl.lit("", dtype=pl.String).alias("source_ticker"),
+                pl.lit(version_id).alias("data_version_id"),
             )
+        filtered = frame.filter(pl.col("index_instrument_id") == idx_iid)
+    else:
+        filtered = frame.filter(pl.col("index_code") == index_id)
+    if filtered.is_empty():
+        return filtered.with_columns(
+            pl.lit(index_id).alias("index_id"),
+            pl.col("obs_date").alias("trade_date"),
+            pl.lit("", dtype=pl.String).alias("source_ticker"),
+            pl.lit(version_id).alias("data_version_id"),
         )
-    filtered = frame.filter(pl.col("index_code") == index_id)
-    version_id = lake_market.version_id("idx_constituent_weights_monthly")
+    if "ticker" in filtered.columns:
+        ticker_expr = pl.col("ticker").cast(pl.String)
+    else:
+        iids = filtered.get_column("instrument_id").drop_nulls().unique().to_list()
+        code_map = lake_market.reference_store.get_ts_codes_by_ids(iids)
+        ticker_expr = pl.col("instrument_id").replace_strict(
+            code_map, default="", return_dtype=pl.String
+        )
     return filtered.with_columns(
-        pl.col("index_code").alias("index_id"),
+        pl.lit(index_id).alias("index_id"),
         pl.col("obs_date").alias("trade_date"),
-        pl.col("ticker").alias("source_ticker"),
+        ticker_expr.alias("source_ticker"),
+        ticker_expr.alias("ticker"),
         pl.lit(version_id).alias("data_version_id"),
     )
 

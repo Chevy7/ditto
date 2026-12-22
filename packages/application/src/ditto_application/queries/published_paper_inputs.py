@@ -81,9 +81,7 @@ class PublishedPaperInputs:
                 "Paper execution date is not yet visible at the requested QueryClock"
             )
 
-        self._version_id = data_version_id or lake_market.version_id(
-            "etf_bars_nav_daily"
-        )
+        self._version_id = data_version_id or lake_market.version_id("etf_bar_daily")
         etfs = lake_market.reference_store.list_instruments(asset_class="etf")
         if not etfs:
             raise AppProcessError("Control store lacks ETF instrument identities")
@@ -115,10 +113,10 @@ class PublishedPaperInputs:
 
     def assert_usable(self) -> None:
         """Verify pinned Lake v2 dataset is usable and not drifted before writing."""
-        wm = self._lake_market.catalog_store.get_watermark("etf_bars_nav_daily")
+        wm = self._lake_market.catalog_store.get_watermark("etf_bar_daily")
         if wm is not None and wm.status == "failed":
             raise AppProcessError(
-                "Paper input dataset etf_bars_nav_daily is failed or revoked"
+                "Paper input dataset etf_bar_daily is failed or revoked"
             )
         if self._version_id.startswith("lake-v2:"):
             parts = self._version_id.split(":")
@@ -260,7 +258,7 @@ class PublishedPaperInputs:
         volume = _number(row.get("volume"), "volume")
         source = str(row.get("source") or "tushare")
         return PaperMarketSnapshotInput(
-            dataset_id="etf_bars_nav_daily",
+            dataset_id="etf_bar_daily",
             source=source,
             source_snapshot_id=self._version_id,
             observed_at=self._observed_at,

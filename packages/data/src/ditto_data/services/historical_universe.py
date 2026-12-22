@@ -185,6 +185,35 @@ def _master_frame_from_rows(rows: Sequence[InstrumentMasterRow]) -> pl.DataFrame
     )
 
 
+def _load_latest_index_membership(
+    lake_query: LakeQueryService,
+    reference_store: ReferenceReaderPort,
+    clock: QueryClock,
+    index_id: str,
+) -> pl.DataFrame:
+    empty = pl.DataFrame(schema={"instrument_id": pl.Int64, "index_code": pl.String})
+    weights = lake_query.query("idx_constituent_weight_monthly", clock=clock)
+    if weights.is_empty():
+        return empty
+    if "index_code" in weights.columns:
+        weights_for_idx = weights.filter(pl.col("index_code") == index_id)
+    elif "index_instrument_id" in weights.columns:
+        idx_iid = reference_store.resolve_instrument_id(index_id)
+        if idx_iid is None:
+            return empty
+        weights_for_idx = weights.filter(
+            pl.col("index_instrument_id") == idx_iid
+        ).with_columns(pl.lit(index_id, dtype=pl.String).alias("index_code"))
+    else:
+        return empty
+    if weights_for_idx.is_empty():
+        return empty
+    latest_obs = weights_for_idx["obs_date"].max()
+    return weights_for_idx.filter(pl.col("obs_date") == latest_obs).select(
+        "instrument_id", "index_code"
+    )
+
+
 def project_historical_universe_from_lake(
     *,
     lake_query: LakeQueryService,
@@ -198,8 +227,8 @@ def project_historical_universe_from_lake(
 
     Uses ``QueryClock`` visibility exclusively:
     - Listing intervals from ``instrument_master`` (filtered by ``list_date <= as_of``)
-    - Trading/suspension status from ``equity_daily`` or ``etf_daily`` at ``clock``
-    - Index constituents from ``index_weights`` at ``clock`` (latest visible obs_date)
+    - Trading/suspension status from ``eq_bar_daily`` or ``etf_bar_daily`` at ``clock``
+    - Index constituents from ``idx_constituent_weight_monthly`` at ``clock``
     """
     validated_clock = _require_clock(clock)
     instruments = reference_store.list_instruments(asset_class=asset_class)
@@ -218,7 +247,7 @@ def project_historical_universe_from_lake(
             }
         )
 
-    dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+    dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
     bars = lake_query.query(dataset_key, clock=validated_clock)
     if bars.is_empty():
         status = pl.DataFrame(
@@ -227,37 +256,23 @@ def project_historical_universe_from_lake(
     else:
         latest_day = bars["trade_date"].max()
         day_bars = bars.filter(pl.col("trade_date") == latest_day)
-        if "is_suspended" in day_bars.columns:
-            status = day_bars.select(
-                pl.col("instrument_id").cast(pl.Int64),
-                pl.col("is_suspended").fill_null(False).cast(pl.Boolean),
-            ).unique(subset=["instrument_id"], keep="last")
-        else:
-            status = day_bars.select(
-                pl.col("instrument_id").cast(pl.Int64),
-                (pl.col("volume").fill_null(0.0) <= 0.0).alias("is_suspended"),
-            ).unique(subset=["instrument_id"], keep="last")
-
-    membership: pl.DataFrame | None = None
-    if index_id is not None:
-        weights = lake_query.query(
-            "idx_constituent_weights_monthly", clock=validated_clock
+        susp_expr = (
+            pl.col("is_suspended").fill_null(False).cast(pl.Boolean)
+            if "is_suspended" in day_bars.columns
+            else (pl.col("volume").fill_null(0.0) <= 0.0).alias("is_suspended")
         )
-        if not weights.is_empty():
-            weights_for_idx = weights.filter(pl.col("index_code") == index_id)
-            if not weights_for_idx.is_empty():
-                latest_obs = weights_for_idx["obs_date"].max()
-                membership = weights_for_idx.filter(
-                    pl.col("obs_date") == latest_obs
-                ).select("instrument_id", "index_code")
-            else:
-                membership = pl.DataFrame(
-                    schema={"instrument_id": pl.Int64, "index_code": pl.String}
-                )
-        else:
-            membership = pl.DataFrame(
-                schema={"instrument_id": pl.Int64, "index_code": pl.String}
-            )
+        status = day_bars.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            susp_expr,
+        ).unique(subset=["instrument_id"], keep="last")
+
+    membership = (
+        _load_latest_index_membership(
+            lake_query, reference_store, validated_clock, index_id
+        )
+        if index_id is not None
+        else None
+    )
 
     return project_historical_universe(
         master,

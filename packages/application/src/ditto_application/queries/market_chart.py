@@ -361,7 +361,7 @@ class MarketChartQueryFacade:
         """Return candles visible at the request's QueryClock / cutoff."""
         bounded, as_of, clock = _bounded_chart_request(request)
         dataset_key = (
-            "etf_bars_nav_daily" if bounded.asset_class == "etf" else "eq_bars_daily"
+            "etf_bar_daily" if bounded.asset_class == "etf" else "eq_bar_daily"
         )
         version_id = self._lake_market.version_id(dataset_key)
         calendar_id = f"lake-v2:trading_calendar:{bounded.exchange}"

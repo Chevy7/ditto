@@ -19,6 +19,7 @@ import polars as pl
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.quality.protocols import ReferenceCodeLookupProtocol
 
 __all__ = [
     "EldtxDailyBarProtocol",
@@ -161,13 +162,13 @@ def _record_quote_mismatch(
 ) -> None:
     catalog_store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             trade_date=mm.trade_date,
             instrument_id=iid,
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="ELTDX_QUOTE_MISMATCH",
             reason=(
-                f"eq_bars_daily {mm.ts_code} {mm.trade_date} "
+                f"eq_bar_daily {mm.ts_code} {mm.trade_date} "
                 f"{mm.field}={mm.lake_value:.4f} vs eltdx={mm.eltdx_value:.4f} "
                 f"(rel_diff={mm.relative_diff:.2%})"
             ),
@@ -288,12 +289,12 @@ def _check_active_stock_count(
     if mismatch:
         catalog_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 trade_date=actual_latest,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="ELTDX_ACTIVE_COUNT_MISMATCH",
                 reason=(
-                    f"eq_bars_daily active count on {actual_latest} is {lake_count} "
+                    f"eq_bar_daily active count on {actual_latest} is {lake_count} "
                     f"vs eltdx total_count={raw_total} (rel_diff={rel_cnt:.2%})"
                 ),
                 disposition="open",
@@ -319,12 +320,13 @@ def audit_market_sample_with_eltdx(
     lake_reader: LakePartitionReader,
     catalog_store: LakeCatalogStore,
     eltdx_adapter: EldtxMarketAuditProtocol,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
     target_date: date | None = None,
     priority_ts_codes: Sequence[str] = (),
     options: MarketSampleAuditOptions | None = None,
 ) -> MarketSampleAuditReport:
     """
-    Compare recent ``equity_daily`` bars & active stock count against ``eltdx``.
+    Compare recent ``eq_bar_daily`` bars & active stock count against ``eltdx``.
 
     Checks ``priority_ts_codes`` (held/watchlist) plus up to ``sample_size``
     deterministically strided active stocks over the last ``lookback_bars``
@@ -333,15 +335,14 @@ def audit_market_sample_with_eltdx(
     """
     opts = options or MarketSampleAuditOptions()
     effective_priority = tuple(priority_ts_codes) or opts.priority_ts_codes
-    parts = lake_reader.list_partitions("eq_bars_daily")
+    parts = lake_reader.list_partitions("eq_bar_daily")
     if not parts:
         return _empty_sample_report()
     eq = lake_reader.read_dataset(
-        "eq_bars_daily",
+        "eq_bar_daily",
         partition_keys=parts[-_RECENT_PARTITION_TAIL:],
         columns=[
             "instrument_id",
-            "ticker",
             "trade_date",
             "close",
             "pre_close",
@@ -350,6 +351,28 @@ def audit_market_sample_with_eltdx(
     )
     if eq.is_empty():
         return _empty_sample_report()
+    if "ticker" not in eq.columns:
+        ids = [
+            int(i)
+            for i in eq.get_column("instrument_id").drop_nulls().unique().to_list()
+        ]
+        id_map = (
+            reference_store.get_ts_codes_by_ids(ids)
+            if reference_store is not None
+            else {}
+        )
+        if not id_map:
+            return _empty_sample_report()
+        map_df = pl.DataFrame(
+            {
+                "instrument_id": list(id_map.keys()),
+                "ticker": list(id_map.values()),
+            },
+            schema={"instrument_id": pl.Int64, "ticker": pl.String},
+        )
+        eq = eq.join(map_df, on="instrument_id", how="inner")
+        if eq.is_empty():
+            return _empty_sample_report()
 
     raw_max = eq.get_column("trade_date").max()
     latest_date = target_date or (raw_max if isinstance(raw_max, date) else None)

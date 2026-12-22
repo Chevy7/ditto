@@ -88,7 +88,12 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
     df = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1, 1],
-            "ticker": ["601088.SH"] * 4,
+            "event_key": [
+                "1:2017-07-07:2016-12-31:0.46",
+                "1:2017-07-07:2016-12-31:0.46",
+                "1:2017-07-07:2016-12-31:2.51",
+                "1:2017-07-07:2016-12-31:2.97",
+            ],
             "ann_date": [
                 date(2017, 3, 18),
                 date(2017, 7, 3),
@@ -100,6 +105,12 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
                 date(2017, 7, 3),
                 date(2017, 7, 3),
                 date(2017, 7, 3),
+            ],
+            "available_date": [
+                date(2017, 3, 20),
+                date(2017, 7, 4),
+                date(2017, 7, 4),
+                date(2017, 7, 4),
             ],
             "ex_date": [date(2017, 7, 7)] * 4,
             "period_end_date": [
@@ -114,6 +125,8 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
             "cash_div_per_share_pretax": [0.46, 0.46, 2.51, 2.97],
             "stock_div_per_share": [0.0, 0.0, 0.0, 0.0],
             "stage": ["预案", "实施", "实施", "实施"],
+            "is_cancelled": [False] * 4,
+            "superseded_date": [date(9999, 12, 31)] * 4,
         }
     )
     receipt = writer.write_partition("corp_dividend_events", df, partition_key="all")
@@ -341,15 +354,18 @@ def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ticker": ["600519.SH", "600519.SH"],
+                "event_key": ["1:2026-05-20:proposal", "1:2026-05-20:impl"],
                 "ann_date": [date(2026, 4, 1), date(2026, 4, 1)],
                 "imp_ann_date": [None, date(2026, 5, 11)],
+                "available_date": [date(2026, 4, 2), date(2026, 5, 12)],
                 "ex_date": [date(2026, 5, 20), date(2026, 5, 20)],
                 "record_date": [date(2026, 5, 19), date(2026, 5, 19)],
                 "pay_date": [date(2026, 5, 20), date(2026, 5, 20)],
                 "cash_div_per_share_pretax": [10.0, 10.0],
                 "stock_div_per_share": [0.0, 0.0],
                 "stage": ["预案", "实施"],
+                "is_cancelled": [False, False],
+                "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
             }
         ),
         partition_key="all",
@@ -397,15 +413,18 @@ def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
     initial = pl.DataFrame(
         {
             "instrument_id": [1, 1],
-            "ticker": ["000001.SZ", "000001.SZ"],
+            "event_key": ["1:2025-05-20", "1:2026-05-20"],
             "ann_date": [date(2025, 4, 1), date(2026, 4, 1)],
             "imp_ann_date": [date(2025, 5, 10), date(2026, 5, 12)],
+            "available_date": [date(2025, 5, 12), date(2026, 5, 13)],
             "ex_date": [date(2025, 5, 20), date(2026, 5, 20)],
             "record_date": [date(2025, 5, 19), date(2026, 5, 19)],
             "pay_date": [date(2025, 5, 20), date(2026, 5, 20)],
             "cash_div_per_share_pretax": [0.5, 0.8],
             "stock_div_per_share": [0.0, 0.0],
             "stage": ["实施", "实施"],
+            "is_cancelled": [False, False],
+            "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
         }
     )
     writer.write_partition("corp_dividend_events", initial, partition_key="all")
@@ -414,15 +433,18 @@ def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
     rescheduled = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ticker": ["000001.SZ"],
+            "event_key": ["1:2026-05-25"],
             "ann_date": [date(2026, 4, 1)],
             "imp_ann_date": [date(2026, 5, 12)],
+            "available_date": [date(2026, 5, 13)],
             "ex_date": [date(2026, 5, 25)],
             "record_date": [date(2026, 5, 24)],
             "pay_date": [date(2026, 5, 25)],
             "cash_div_per_share_pretax": [0.8],
             "stock_div_per_share": [0.0],
             "stage": ["实施"],
+            "is_cancelled": [False],
+            "superseded_date": [date(9999, 12, 31)],
         }
     )
     writer.write_partition(
@@ -603,8 +625,9 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
     legacy = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ticker": ["000001.SZ"],
+            "event_key": ["1:2025-05-20"],
             "ann_date": [date(2025, 4, 1)],
+            "available_date": [date(2025, 4, 2)],
             "ex_date": [date(2025, 5, 20)],
             "record_date": [date(2025, 5, 19)],
             "pay_date": [date(2025, 5, 20)],
@@ -614,6 +637,8 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
             "transfer_share_ratio": [0.0],
             "share_listing_date": [None],
             "stage": ["实施"],
+            "is_cancelled": [False],
+            "superseded_date": [date(9999, 12, 31)],
         },
         schema_overrides={"share_listing_date": pl.Date},
     )
@@ -622,15 +647,18 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
     incoming = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ticker": ["000001.SZ"],
+            "event_key": ["1:2026-05-20"],
             "ann_date": [date(2026, 4, 1)],
             "imp_ann_date": [date(2026, 5, 10)],
+            "available_date": [date(2026, 5, 11)],
             "ex_date": [date(2026, 5, 20)],
             "record_date": [date(2026, 5, 19)],
             "pay_date": [date(2026, 5, 20)],
             "cash_div_per_share_pretax": [0.8],
             "stock_div_per_share": [0.0],
             "stage": ["实施"],
+            "is_cancelled": [False],
+            "superseded_date": [date(9999, 12, 31)],
         }
     )
     # Merge + replace_window must succeed without ColumnNotFoundError on drift.
@@ -766,14 +794,14 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
     # Empty corp_dividend_events returns empty frame.
     assert _svc().query_raw_dividends(clock=clock).is_empty()
 
-    # Legacy 12-col parquet without imp_ann_date falls back to ann_date.
+    # Parquet without imp_ann_date uses canonical available_date for PIT gating.
     target = lake_root / "corp" / "dividend_events.parquet"
     target.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(
         {
             "instrument_id": [1],
-            "ticker": ["600519.SH"],
             "ann_date": [date(2026, 5, 12)],
+            "available_date": [date(2026, 5, 13)],
             "ex_date": [date(2026, 5, 20)],
             "cash_div_per_share_pretax": [1.0],
             "stage": ["实施"],

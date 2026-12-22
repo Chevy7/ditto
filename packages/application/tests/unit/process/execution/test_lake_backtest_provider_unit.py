@@ -39,13 +39,21 @@ def test_load_lake_cash_dividends_filters_implemented_and_deduplicates_latest_an
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001, 100001],
-                "ticker": ["000001.SH"] * 4,
                 "ann_date": [
                     date(2026, 3, 20),
                     date(2026, 4, 15),
                     date(2026, 5, 10),
                     date(2026, 5, 12),
                 ],
+                "available_date": [
+                    date(2026, 3, 20),
+                    date(2026, 4, 15),
+                    date(2026, 5, 10),
+                    date(2026, 5, 12),
+                ],
+                "event_key": ["div-1", "div-2", "div-3", "div-4"],
+                "is_cancelled": [False, False, False, False],
+                "superseded_date": [date(9999, 12, 31)] * 4,
                 "imp_ann_date": [
                     None,
                     None,
@@ -104,12 +112,12 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [10.0]}
         ),
     )
-    gen1 = fx.lake_market.version_id("eq_bars_daily")
-    assert assert_lake_version_usable(fx.lake_market, gen1) == ("eq_bars_daily", 1)
+    gen1 = fx.lake_market.version_id("eq_bar_daily")
+    assert assert_lake_version_usable(fx.lake_market, gen1) == ("eq_bar_daily", 1)
 
     # Future pinned generation (> current) -> fail closed
     with pytest.raises(BacktestError, match="drifted"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-99")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-99")
 
     # Overwrite in place -> advances current_gen to 2; gen-1 pin MUST now fail closed!
     write_equity_bars(
@@ -118,9 +126,9 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [11.0]}
         ),
     )
-    gen2 = fx.lake_market.version_id("eq_bars_daily")
-    assert gen2 == "lake-v2:eq_bars_daily:gen-2"
-    assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bars_daily", 2)
+    gen2 = fx.lake_market.version_id("eq_bar_daily")
+    assert gen2 == "lake-v2:eq_bar_daily:gen-2"
+    assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bar_daily", 2)
     with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, gen1)
 
@@ -155,11 +163,10 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
     )
     # Holiday 2026-10-07 announcement, Sunday 2026-10-11 revision, 2026-12-31 sentinel.
     fx.writer.write_partition(
-        "fin_metrics_ttm",
+        "fin_metric_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001],
-                "ticker": ["000001.SZ"] * 3,
                 "period_end_date": [
                     date(2026, 6, 30),
                     date(2026, 6, 30),
@@ -239,8 +246,11 @@ def test_load_lake_cash_dividends_applies_bonus_share_tax_and_listing_date(
         pl.DataFrame(
             {
                 "instrument_id": [100001],
-                "ticker": ["600000.SH"],
                 "ann_date": [date(2014, 1, 10)],
+                "available_date": [date(2014, 1, 10)],
+                "event_key": ["bonus-div-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "imp_ann_date": [date(2014, 1, 10)],
                 "ex_date": [date(2014, 1, 22)],
                 "record_date": [date(2014, 1, 21)],

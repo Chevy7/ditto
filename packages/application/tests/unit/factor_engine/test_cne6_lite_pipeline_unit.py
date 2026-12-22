@@ -199,6 +199,18 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             )
             for i in range(1, n_stocks + 1)
         ]
+        + [
+            InstrumentMasterRow(
+                instrument_id=300001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                list_date=date(2005, 1, 1),
+                is_active=True,
+            )
+        ]
     )
 
     rng = np.random.default_rng(2025)
@@ -212,9 +224,8 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         idx_px *= 1.0 + float(rng.normal(0.0003, 0.01))
         idx_rows.append(
             {
-                "index_code": "000300.SH",
+                "instrument_id": 300001,
                 "trade_date": d,
-                "market": "CSI",
                 "open": prev_idx,
                 "high": max(prev_idx, idx_px) * 1.005,
                 "low": min(prev_idx, idx_px) * 0.995,
@@ -235,8 +246,6 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"6000{i:02d}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": pre,
                     "high": max(pre, px) * 1.01,
@@ -250,18 +259,12 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
                     "down_limit": round(pre * 0.9, 2),
                     "limit_rule": "10pct",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"6000{i:02d}.SH",
                     "trade_date": d,
                     "pe": 10.0 + i,
                     "pe_ttm": 10.0 + i,
@@ -279,22 +282,23 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             )
         ind_rows.append(
             {
+                "taxonomy": "sw_pit",
                 "instrument_id": i,
-                "ticker": f"6000{i:02d}.SH",
-                "industry_code": "SW_A" if i <= 8 else "SW_B",
-                "industry_name": "银行" if i <= 8 else "电子",
+                "l1_code": "SW_A" if i <= 8 else "SW_B",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
 
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2024")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2024")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2024"
     )
-    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition("ref_industry_intervals", pl.DataFrame(ind_rows))
     writer.write_partition(
-        "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2024"
+        "idx_bar_daily", pl.DataFrame(idx_rows), partition_key="2024"
     )
 
     cutoff = days[69]
@@ -324,7 +328,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         .otherwise(pl.col("close"))
         .alias("close")
     )
-    writer.write_partition("eq_bars_daily", poisoned_eq_df, partition_key="2024")
+    writer.write_partition("eq_bar_daily", poisoned_eq_df, partition_key="2024")
     out_after = svc.evaluate(req)
     assert out_after.diagnostics.mean_rank_ic == pytest.approx(
         out_before.diagnostics.mean_rank_ic, abs=1e-12

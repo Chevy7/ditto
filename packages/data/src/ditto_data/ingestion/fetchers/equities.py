@@ -24,6 +24,7 @@ from ditto_data.ingestion.fetchers._common import (
     _instrument_lookup_df,
     _left_join_ts_date,
     _opt_float,
+    _query_each,
     _safe_query,
     assert_exchange_coverage,
     resolve_equity_instrument_ids,
@@ -33,6 +34,7 @@ from ditto_data.ingestion.fetchers.equities_pit import (
     _assert_equity_companion_coverage,
     _attach_pit_names,
     _attach_stock_st_flags,
+    _fetch_namechange_cached,
     _fetch_stock_st_keys,
     _fetch_suspended_keys,
     _load_dividend_ex_dates,
@@ -40,6 +42,7 @@ from ditto_data.ingestion.fetchers.equities_pit import (
     _price_limit_rule_expr,
     _record_price_limit_divergences,
 )
+from ditto_data.lake.intervals import build_security_status_intervals
 from ditto_data.lake.price_limits import (
     PriceLimitDivergence,
     apply_stock_price_limits,
@@ -60,30 +63,37 @@ __all__ = [
     "fetch_equity_daily_dates",
     "fetch_equity_daily_fuyao",
     "fetch_equity_moneyflow_dates",
+    "fetch_ref_security_status_intervals",
 ]
 
 
-def build_equity_adj_refetcher(
-    client: TushareClient,
-    *,
-    start_date: date | None = None,
-    end_date: date | None = None,
-) -> Callable[[str], pl.DataFrame]:
-    """Return a single-instrument ``adj_factor`` refetcher for ``LakeDQGateService``."""
+class _EquityAdjRefetcher:
+    """Single-symbol and multi-lane ``_query_each`` ``adj_factor`` refetcher."""
 
-    def _refetch(ts_code: str) -> pl.DataFrame:
-        if start_date is not None and end_date is not None:
+    def __init__(
+        self,
+        client: TushareClient,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> None:
+        self._client = client
+        self._start_date = start_date
+        self._end_date = end_date
+
+    def _query_one(self, worker: TushareClient, ts_code: str) -> pl.DataFrame:
+        if self._start_date is not None and self._end_date is not None:
             refetched = _safe_query(
-                client,
+                worker,
                 "adj_factor",
                 "ts_code,trade_date,adj_factor",
                 ts_code=ts_code,
-                start_date=start_date.strftime("%Y%m%d"),
-                end_date=end_date.strftime("%Y%m%d"),
+                start_date=self._start_date.strftime("%Y%m%d"),
+                end_date=self._end_date.strftime("%Y%m%d"),
             )
         else:
             refetched = _safe_query(
-                client,
+                worker,
                 "adj_factor",
                 "ts_code,trade_date,adj_factor",
                 ts_code=ts_code,
@@ -95,7 +105,25 @@ def build_equity_adj_refetcher(
             pl.col("adj_factor").cast(pl.Float64, strict=False).alias("adj_factor"),
         )
 
-    return _refetch
+    def __call__(self, ts_code: str) -> pl.DataFrame:
+        return self._query_one(self._client, ts_code)
+
+    def refetch_batch(self, ts_codes: Sequence[str]) -> dict[str, pl.DataFrame]:
+        unique_codes = list(dict.fromkeys(ts_codes))
+        if not unique_codes:
+            return {}
+        frames = _query_each(self._client, unique_codes, self._query_one)
+        return dict(zip(unique_codes, frames, strict=True))
+
+
+def build_equity_adj_refetcher(
+    client: TushareClient,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> Callable[[str], pl.DataFrame]:
+    """Return a multi-lane ``adj_factor`` refetcher for ``LakeDQGateService``."""
+    return _EquityAdjRefetcher(client, start_date=start_date, end_date=end_date)
 
 
 def fetch_equity_daily_dates(
@@ -110,12 +138,12 @@ def fetch_equity_daily_dates(
 ) -> pl.DataFrame:
     """Fetch A-share daily OHLCV + suspend_d + adj_factor + stk_limit with L2 gate."""
     if not trade_dates:
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board", "list_date", "delist_date"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     bars_raw = _collect_daily_parts(
         client,
@@ -124,7 +152,7 @@ def fetch_equity_daily_dates(
         trade_dates,
     )
     if bars_raw.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     bars_all = (
         bars_raw.with_columns(
@@ -171,7 +199,7 @@ def fetch_equity_daily_dates(
         reference_store=reference_store,
         catalog_store=catalog_store,
         inst_df=inst_df,
-        dataset_key="eq_bars_daily",
+        dataset_key="eq_bar_daily",
     )
     # Exclude pre-listing NEEQ OTC quotes for BSE stocks (trade_date < list_date),
     # which lack exchange adj_factor and daily price limits prior to listing.
@@ -183,7 +211,7 @@ def fetch_equity_daily_dates(
         )
         joined = joined.filter(~pre_listing_bse)
     if joined.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     if namechange is not None:
         joined = _attach_pit_names(joined, namechange)
@@ -227,12 +255,30 @@ def fetch_equity_daily_dates(
     _assert_equity_companion_coverage(normalized)
     assert_exchange_coverage(
         normalized,
-        dataset_key="eq_bars_daily",
+        dataset_key="eq_bar_daily",
         reference_store=reference_store,
         asset_class="stock",
     )
-    _record_price_limit_divergences(catalog_store, "eq_bars_daily", limit_divergences)
-    return normalized
+    _record_price_limit_divergences(catalog_store, "eq_bar_daily", limit_divergences)
+    return normalized.select(
+        "instrument_id",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pre_close",
+        "volume",
+        "amount",
+        "adj_factor",
+        "up_limit",
+        "down_limit",
+        "limit_rule",
+        "limit_source",
+        "is_suspended",
+        "suspend_timing",
+        "adj_status",
+    )
 
 
 def _normalize_equity_daily(
@@ -320,7 +366,6 @@ def _normalize_equity_daily(
         applied.select(
             "instrument_id",
             "trade_date",
-            "ticker",
             "board",
             "open",
             "high",
@@ -336,46 +381,73 @@ def _normalize_equity_daily(
             "limit_source",
             "is_suspended",
             "suspend_timing",
-            "is_st",
-            "is_limit_up",
-            "is_limit_down",
-            "is_one_word_limit",
             "adj_status",
-            "source",
         ),
         divergences,
     )
 
 
+def _collect_suspended_codes_from_partition(
+    part: pl.DataFrame,
+    target_days: Sequence[date],
+    *,
+    reference_store: ReferenceReaderPort | None,
+    out: dict[date, set[str]],
+) -> None:
+    if part.is_empty() or not {"trade_date", "is_suspended"}.issubset(part.columns):
+        return
+    susp_mask = pl.col("is_suspended").fill_null(False) & pl.col("trade_date").is_in(
+        list(target_days)
+    )
+    code_col = (
+        "ticker"
+        if "ticker" in part.columns
+        else ("ts_code" if "ts_code" in part.columns else None)
+    )
+    if code_col is not None:
+        for day_val, code_val in (
+            part.filter(susp_mask).select("trade_date", code_col).iter_rows()
+        ):
+            if isinstance(day_val, date) and code_val:
+                out.setdefault(day_val, set()).add(str(code_val).strip().upper())
+        return
+    if "instrument_id" not in part.columns or reference_store is None:
+        return
+    susp = part.filter(susp_mask).select("trade_date", "instrument_id")
+    if susp.is_empty():
+        return
+    ids = [
+        int(i) for i in susp.get_column("instrument_id").drop_nulls().unique().to_list()
+    ]
+    id_to_code = reference_store.get_ts_codes_by_ids(ids)
+    for day_val, iid_val in susp.iter_rows():
+        if isinstance(day_val, date) and iid_val is not None:
+            code = id_to_code.get(int(iid_val))
+            if code:
+                out.setdefault(day_val, set()).add(code.strip().upper())
+
+
 def _load_suspended_equity_codes(
     lake_reader: LakePartitionReader | None,
     trade_dates: Sequence[date],
+    *,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> dict[date, set[str]]:
-    """Load persisted suspended ``ticker`` sets by ``trade_date``."""
+    """Load persisted suspended ``ts_code`` sets by ``trade_date``."""
     if lake_reader is None or not trade_dates:
         return {}
     target_days = sorted(set(trade_dates))
     years = sorted({str(d.year) for d in target_days})
-    available = set(lake_reader.list_partitions("eq_bars_daily"))
+    available = set(lake_reader.list_partitions("eq_bar_daily"))
     out: dict[date, set[str]] = {}
     for yr in years:
-        if yr not in available:
-            continue
-        part = lake_reader.read_partition("eq_bars_daily", yr)
-        code_col = "ticker" if "ticker" in part.columns else "ts_code"
-        if part.is_empty() or not {
-            "trade_date",
-            code_col,
-            "is_suspended",
-        }.issubset(part.columns):
-            continue
-        susp = part.filter(
-            pl.col("is_suspended").fill_null(False)
-            & pl.col("trade_date").is_in(target_days)
-        ).select("trade_date", code_col)
-        for day_val, code_val in susp.iter_rows():
-            if isinstance(day_val, date) and code_val:
-                out.setdefault(day_val, set()).add(str(code_val).strip().upper())
+        if yr in available:
+            _collect_suspended_codes_from_partition(
+                lake_reader.read_partition("eq_bar_daily", yr),
+                target_days,
+                reference_store=reference_store,
+                out=out,
+            )
     return out
 
 
@@ -418,7 +490,6 @@ def fetch_equity_daily_basic_dates(
     out = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_float(merged, "pe").alias("pe"),
         _opt_float(merged, "pe_ttm").alias("pe_ttm"),
         _opt_float(merged, "pb").alias("pb"),
@@ -434,7 +505,9 @@ def fetch_equity_daily_basic_dates(
         _opt_float(merged, "turnover_rate_f", 0.01).alias("free_float_turnover_rate"),
         _opt_float(merged, "volume_ratio").alias("volume_ratio"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
-    suspended_by_date = _load_suspended_equity_codes(lake_reader, trade_dates)
+    suspended_by_date = _load_suspended_equity_codes(
+        lake_reader, trade_dates, reference_store=reference_store
+    )
     assert_exchange_coverage(
         out,
         dataset_key="eq_valuation_daily",
@@ -512,7 +585,6 @@ def fetch_equity_moneyflow_dates(
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.lit("tushare_standard", dtype=pl.String).alias("source_caliber"),
         net_amt.alias("net_amount"),
         buy_elg.alias("buy_elg_amount"),
@@ -539,7 +611,7 @@ def fetch_equity_cyq_perf_dates(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
-        return empty_lake_frame("eq_chip_dist_daily")
+        return empty_lake_frame("eq_chip_distribution_daily")
 
     raw = _collect_daily_parts(
         client,
@@ -549,7 +621,7 @@ def fetch_equity_cyq_perf_dates(
         trade_dates,
     )
     if raw.is_empty():
-        return empty_lake_frame("eq_chip_dist_daily")
+        return empty_lake_frame("eq_chip_distribution_daily")
 
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
@@ -558,15 +630,14 @@ def fetch_equity_cyq_perf_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         reference_store=reference_store,
         inst_df=inst_df,
-        dataset_key="eq_chip_dist_daily",
+        dataset_key="eq_chip_distribution_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("eq_chip_dist_daily")
+        return empty_lake_frame("eq_chip_distribution_daily")
 
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_float(merged, "his_low").alias("hist_low_price"),
         _opt_float(merged, "his_high").alias("hist_high_price"),
         _opt_float(merged, "cost_5pct").alias("chip_cost_p05"),
@@ -586,16 +657,16 @@ def fetch_equity_daily_fuyao(
     catalog_store: LakeCatalogStore | None = None,
     target_date: date,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``eq_bars_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``eq_bar_daily`` via ``FuyaoSource``."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     raw = fuyao_source.fetch_stock_daily(trade_date=target_date.isoformat())
     if raw.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     code_col = "source_ticker" if "source_ticker" in raw.columns else "ts_code"
     joined = resolve_equity_instrument_ids(
@@ -605,10 +676,10 @@ def fetch_equity_daily_fuyao(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         reference_store=reference_store,
         inst_df=inst_df,
-        dataset_key="eq_bars_daily",
+        dataset_key="eq_bar_daily",
     )
     if joined.is_empty():
-        return empty_lake_frame("eq_bars_daily")
+        return empty_lake_frame("eq_bar_daily")
 
     vol_shares = _opt_float(joined, "volume", _LOTS_TO_SHARES)
     amt_yuan = _opt_float(joined, "amount", _THOUSANDS_TO_YUAN)
@@ -622,8 +693,6 @@ def fetch_equity_daily_fuyao(
     return joined.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
-        pl.col("board").cast(pl.String).fill_null("main").alias("board"),
         _opt_float(joined, "open").alias("open"),
         _opt_float(joined, "high").alias("high"),
         _opt_float(joined, "low").alias("low"),
@@ -635,11 +704,102 @@ def fetch_equity_daily_fuyao(
         pl.lit(None, dtype=pl.Float64).alias("up_limit"),
         pl.lit(None, dtype=pl.Float64).alias("down_limit"),
         _price_limit_rule_expr(is_st_expr).alias("limit_rule"),
+        pl.lit("rule_fallback", dtype=pl.String).alias("limit_source"),
         (vol_shares.fill_null(0.0) <= 0.0).alias("is_suspended"),
-        is_st_expr.alias("is_st"),
-        pl.lit(False, dtype=pl.Boolean).alias("is_limit_up"),
-        pl.lit(False, dtype=pl.Boolean).alias("is_limit_down"),
-        pl.lit(False, dtype=pl.Boolean).alias("is_one_word_limit"),
+        pl.lit(None, dtype=pl.String).alias("suspend_timing"),
         pl.lit(ADJ_STATUS_MISSING, dtype=pl.String).alias("adj_status"),
-        pl.lit("fuyao_fallback", dtype=pl.String).alias("source"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
+
+
+def fetch_ref_security_status_intervals(
+    *,
+    client: TushareClient,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
+    trade_dates: Sequence[date] = (),
+) -> pl.DataFrame:
+    """Build SCD2 ``ref_security_status_intervals`` from namechange & stock_st."""
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
+        "ts_code", "instrument_id", "name", "list_date"
+    )
+    if inst_df.is_empty():
+        return empty_lake_frame("ref_security_status_intervals")
+    nc_raw = _fetch_namechange_cached(client)
+    parts: list[pl.DataFrame] = []
+    if not nc_raw.is_empty() and {"ts_code", "name", "start_date"}.issubset(
+        nc_raw.columns
+    ):
+        nc_resolved = resolve_equity_instrument_ids(
+            nc_raw.with_columns(
+                pl.col("ts_code").cast(pl.String),
+                pl.col("name").cast(pl.String).alias("_sec_name"),
+                _date_expr("start_date").alias("effective_from"),
+                (
+                    _date_expr("end_date").alias("effective_to")
+                    if "end_date" in nc_raw.columns
+                    else pl.lit(None, dtype=pl.Date).alias("effective_to")
+                ),
+            ).drop_nulls(subset=["ts_code", "effective_from"]),
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            inst_df=inst_df.select("ts_code", "instrument_id"),
+            dataset_key="ref_security_status_intervals",
+        )
+        if not nc_resolved.is_empty():
+            parts.append(
+                nc_resolved.select(
+                    pl.col("instrument_id").cast(pl.Int64),
+                    pl.col("effective_from").cast(pl.Date).alias("trade_date"),
+                    pl.col("_sec_name").cast(pl.String).alias("sec_name"),
+                    pl.col("_sec_name")
+                    .cast(pl.String)
+                    .fill_null("")
+                    .str.to_uppercase()
+                    .str.contains("ST")
+                    .alias("is_st"),
+                )
+            )
+    if trade_dates:
+        st_dates = [d for d in trade_dates if d >= _STOCK_ST_AVAILABLE_FROM]
+        if st_dates:
+            st_keys, _ = _fetch_stock_st_keys(
+                client, st_dates, catalog_store=catalog_store
+            )
+            if not st_keys.is_empty():
+                st_resolved = resolve_equity_instrument_ids(
+                    st_keys,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
+                    inst_df=inst_df.select("ts_code", "instrument_id", "name"),
+                    dataset_key="ref_security_status_intervals",
+                )
+                if not st_resolved.is_empty():
+                    parts.append(
+                        st_resolved.select(
+                            pl.col("instrument_id").cast(pl.Int64),
+                            pl.col("trade_date").cast(pl.Date),
+                            pl.col("name").cast(pl.String).alias("sec_name"),
+                            pl.lit(True, dtype=pl.Boolean).alias("is_st"),
+                        )
+                    )
+    if not parts:
+        # Fallback to current master snapshot if namechange/stock_st returned empty.
+        fallback_date = min(trade_dates) if trade_dates else date(2010, 1, 1)
+        obs = inst_df.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.coalesce("list_date", pl.lit(fallback_date, dtype=pl.Date)).alias(
+                "trade_date"
+            ),
+            pl.col("name").cast(pl.String).alias("sec_name"),
+            pl.col("name")
+            .cast(pl.String)
+            .fill_null("")
+            .str.to_uppercase()
+            .str.contains("ST")
+            .alias("is_st"),
+        )
+    else:
+        obs = pl.concat(parts, how="diagonal_relaxed").unique(
+            subset=["instrument_id", "trade_date"], keep="last"
+        )
+    return build_security_status_intervals(obs)

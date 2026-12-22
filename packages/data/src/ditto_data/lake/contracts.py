@@ -1,7 +1,8 @@
 """
 OpenBB-style declarative ``LakeFieldContract`` registry and Parquet lineage metadata.
 
-Single source of truth for all 27 canonical Data Lake v2 tables:
+Single source of truth for all 34 canonical Data Lake v2 tables (local-221 G5B-2):
+- Pure ``instrument_id: Int64`` identity (zero ``ticker``/``source`` columns)
 - Canonical financial English column names (zero pinyin/typos/AIP-140 ``_pct`` bugs)
 - Polars column types, physical dimensions, nullable & enum domains
 - Upstream vendor endpoint, raw field name, and physical scaling factor
@@ -52,7 +53,7 @@ type FieldDimension = Literal[
 PARQUET_METADATA_SCHEMA_VERSION_KEY: Final[str] = "ditto.schema_version"
 PARQUET_METADATA_DATASET_KEY: Final[str] = "ditto.dataset_key"
 PARQUET_METADATA_FIELD_CONTRACTS_KEY: Final[str] = "ditto.field_contracts"
-PARQUET_SCHEMA_VERSION: Final[str] = "lake-v2-canonical-1"
+PARQUET_SCHEMA_VERSION: Final[str] = "lake-v2-canonical-2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,37 +113,114 @@ def _fc(
     )
 
 
-_BOARD_ENUM: Final[frozenset[str]] = frozenset({"main", "chinext", "star", "bse"})
+def _iid(endpoint: str = "reference.instrument") -> LakeFieldContract:
+    return _fc(
+        "instrument_id", pl.Int64, "id", endpoint, "instrument_id", nullable=False
+    )
+
+
+def _event_lifecycle_fields(
+    endpoint: str, *, include_stage: bool = False
+) -> tuple[LakeFieldContract, ...]:
+    fields: list[LakeFieldContract] = [
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            endpoint,
+            "available_date",
+            nullable=False,
+        ),
+        _fc("event_key", pl.String, "code", endpoint, "event_key", nullable=False),
+    ]
+    if include_stage:
+        fields.append(
+            _fc(
+                "event_stage",
+                pl.String,
+                "enum",
+                endpoint,
+                "event_stage",
+                optional=True,
+            )
+        )
+    fields.extend(
+        (
+            _fc(
+                "is_cancelled",
+                pl.Boolean,
+                "boolean",
+                endpoint,
+                "is_cancelled",
+                nullable=False,
+            ),
+            _fc(
+                "superseded_date",
+                pl.Date,
+                "date",
+                endpoint,
+                "superseded_date",
+                nullable=False,
+            ),
+        )
+    )
+    return tuple(fields)
+
+
+def _interval_boundary_fields(endpoint: str) -> tuple[LakeFieldContract, ...]:
+    return (
+        _fc(
+            "raw_effective_from",
+            pl.Date,
+            "date",
+            endpoint,
+            "raw_effective_from",
+            nullable=False,
+        ),
+        _fc(
+            "effective_from",
+            pl.Date,
+            "date",
+            endpoint,
+            "effective_from",
+            nullable=False,
+        ),
+        _fc(
+            "effective_to",
+            pl.Date,
+            "date",
+            endpoint,
+            "effective_to",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            endpoint,
+            "available_date",
+            nullable=False,
+        ),
+    )
+
+
 _ADJ_STATUS_ENUM: Final[frozenset[str]] = frozenset({"OK", "SUSPECT_JUMP", "MISSING"})
 _STATEMENT_TYPE_ENUM: Final[frozenset[str]] = frozenset(
     {"income", "balance", "cashflow"}
 )
 _LIMIT_TYPE_ENUM: Final[frozenset[str]] = frozenset({"U", "D", "Z"})
 _TRADE_DIRECTION_ENUM: Final[frozenset[str]] = frozenset({"increase", "decrease"})
+_INDUSTRY_TAXONOMY_ENUM: Final[frozenset[str]] = frozenset(
+    {"sw_2014", "sw_2021", "sw_pit"}
+)
 
 
 LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
-    "eq_bars_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+    # 1. eq_bar_daily
+    "eq_bar_daily": (
+        _iid(),
         _fc(
             "trade_date", pl.Date, "date", "tushare.daily", "trade_date", nullable=False
-        ),
-        _fc("ticker", pl.String, "code", "tushare.daily", "ts_code", nullable=False),
-        _fc(
-            "board",
-            pl.String,
-            "enum",
-            "reference.instrument_master",
-            "board",
-            nullable=False,
-            allowed=_BOARD_ENUM,
         ),
         _fc("open", pl.Float64, "price_cny", "tushare.daily", "open"),
         _fc("high", pl.Float64, "price_cny", "tushare.daily", "high"),
@@ -172,24 +250,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "suspend_timing",
             optional=True,
         ),
-        _fc("is_st", pl.Boolean, "boolean", "tushare.stock_st", "ts_code"),
-        _fc(
-            "is_limit_up", pl.Boolean, "boolean", "derived.price_limits", "is_limit_up"
-        ),
-        _fc(
-            "is_limit_down",
-            pl.Boolean,
-            "boolean",
-            "derived.price_limits",
-            "is_limit_down",
-        ),
-        _fc(
-            "is_one_word_limit",
-            pl.Boolean,
-            "boolean",
-            "derived.price_limits",
-            "is_one_word_limit",
-        ),
         _fc(
             "adj_status",
             pl.String,
@@ -198,31 +258,16 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "adj_status",
             allowed=_ADJ_STATUS_ENUM,
         ),
-        _fc("source", pl.String, "text", "derived.ingestion", "source"),
     ),
+    # 2. eq_valuation_daily
     "eq_valuation_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
             "date",
             "tushare.daily_basic",
             "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.daily_basic",
-            "ts_code",
             nullable=False,
         ),
         _fc("pe", pl.Float64, "multiple", "tushare.daily_basic", "pe"),
@@ -304,15 +349,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "volume_ratio",
         ),
     ),
+    # 3. eq_moneyflow_daily
     "eq_moneyflow_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
@@ -320,9 +359,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "tushare.moneyflow",
             "trade_date",
             nullable=False,
-        ),
-        _fc(
-            "ticker", pl.String, "code", "tushare.moneyflow", "ts_code", nullable=False
         ),
         _fc(
             "source_caliber",
@@ -412,15 +448,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "net_amount_rate",
         ),
     ),
-    "eq_chip_dist_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+    # 4. eq_chip_distribution_daily
+    "eq_chip_distribution_daily": (
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
@@ -429,7 +459,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "trade_date",
             nullable=False,
         ),
-        _fc("ticker", pl.String, "code", "tushare.cyq_perf", "ts_code", nullable=False),
         _fc("hist_low_price", pl.Float64, "price_cny", "tushare.cyq_perf", "his_low"),
         _fc("hist_high_price", pl.Float64, "price_cny", "tushare.cyq_perf", "his_high"),
         _fc("chip_cost_p05", pl.Float64, "price_cny", "tushare.cyq_perf", "cost_5pct"),
@@ -453,29 +482,15 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             0.01,
         ),
     ),
+    # 5. eq_limit_hit_daily
     "eq_limit_hit_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
             "date",
             "tushare.limit_list_d",
             "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.limit_list_d",
-            "ts_code",
             nullable=False,
         ),
         _fc(
@@ -487,16 +502,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             nullable=False,
             allowed=_LIMIT_TYPE_ENUM,
         ),
-        _fc("close", pl.Float64, "price_cny", "tushare.limit_list_d", "close"),
-        _fc(
-            "change_rate",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.limit_list_d",
-            "pct_chg",
-            0.01,
-        ),
-        _fc("amount", pl.Float64, "currency_cny", "tushare.limit_list_d", "amount"),
         _fc(
             "limit_turnover_amount",
             pl.Float64,
@@ -538,25 +543,10 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
         _fc("limit_times", pl.Int64, "count", "tushare.limit_list_d", "limit_times"),
-        _fc(
-            "turnover_ratio",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.limit_list_d",
-            "turnover_ratio",
-            0.01,
-            optional=True,
-        ),
     ),
-    "eq_dragon_tiger_inst_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+    # 6. eq_dragon_tiger_seat_daily
+    "eq_dragon_tiger_seat_daily": (
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
@@ -565,7 +555,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "trade_date",
             nullable=False,
         ),
-        _fc("ticker", pl.String, "code", "tushare.top_inst", "ts_code", nullable=False),
         _fc("side", pl.String, "enum", "tushare.top_inst", "side", nullable=False),
         _fc(
             "seat_name",
@@ -582,15 +571,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "net_buy_amount", pl.Float64, "currency_cny", "tushare.top_inst", "net_buy"
         ),
     ),
+    # 7. eq_margin_daily
     "eq_margin_daily": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
@@ -600,11 +583,11 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             nullable=False,
         ),
         _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.margin_detail",
-            "ts_code",
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.margin_detail",
+            "available_date",
             nullable=False,
         ),
         _fc(
@@ -655,38 +638,685 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "rzrqye",
             optional=True,
         ),
+    ),
+    # 8. etf_bar_daily
+    "etf_bar_daily": (
+        _iid(),
         _fc(
-            "is_margin_eligible",
-            pl.Boolean,
-            "boolean",
-            "tushare.margin_secs",
-            "ts_code",
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.fund_daily",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc("open", pl.Float64, "price_cny", "tushare.fund_daily", "open"),
+        _fc("high", pl.Float64, "price_cny", "tushare.fund_daily", "high"),
+        _fc("low", pl.Float64, "price_cny", "tushare.fund_daily", "low"),
+        _fc("close", pl.Float64, "price_cny", "tushare.fund_daily", "close"),
+        _fc("pre_close", pl.Float64, "price_cny", "tushare.fund_daily", "pre_close"),
+        _fc("volume", pl.Float64, "shares", "tushare.fund_daily", "vol", 100.0),
+        _fc(
+            "amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.fund_daily",
+            "amount",
+            1_000.0,
+        ),
+        _fc("adj_factor", pl.Float64, "multiple", "tushare.fund_adj", "adj_factor"),
+        _fc(
+            "up_limit",
+            pl.Float64,
+            "price_cny",
+            "tushare.etf_limit",
+            "up_limit",
+            optional=True,
+        ),
+        _fc(
+            "down_limit",
+            pl.Float64,
+            "price_cny",
+            "tushare.etf_limit",
+            "down_limit",
+            optional=True,
+        ),
+        _fc(
+            "limit_rule",
+            pl.String,
+            "enum",
+            "derived.price_limits",
+            "limit_rule",
+            optional=True,
+        ),
+        _fc(
+            "limit_source",
+            pl.String,
+            "enum",
+            "derived.price_limits",
+            "limit_source",
+            optional=True,
+        ),
+        _fc(
+            "adj_status",
+            pl.String,
+            "enum",
+            "derived.adj_quarantine",
+            "adj_status",
+            allowed=_ADJ_STATUS_ENUM,
+        ),
+    ),
+    # 9. etf_nav_daily
+    "etf_nav_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.fund_nav",
+            "nav_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.etf_nav",
+            "available_date",
+            nullable=False,
+        ),
+        _fc("unit_nav", pl.Float64, "price_cny", "tushare.fund_nav", "unit_nav"),
+        _fc("accum_nav", pl.Float64, "price_cny", "tushare.fund_nav", "accum_nav"),
+        _fc(
+            "fund_shares",
+            pl.Float64,
+            "shares",
+            "tushare.etf_share_size",
+            "total_share",
+            10_000.0,
+            optional=True,
+        ),
+        _fc(
+            "share_available_date",
+            pl.Date,
+            "date",
+            "derived.etf_share",
+            "share_available_date",
             optional=True,
         ),
     ),
-    "fin_statements_pit": (
+    # 10. etf_dividend_events
+    "etf_dividend_events": (
+        _iid(),
         _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
+            "ann_date", pl.Date, "date", "tushare.fund_div", "ann_date", nullable=False
+        ),
+        *_event_lifecycle_fields("derived.fund_div"),
+        _fc(
+            "imp_ann_date",
+            pl.Date,
+            "date",
+            "tushare.fund_div",
+            "imp_anndate",
+            optional=True,
+        ),
+        _fc(
+            "base_date", pl.Date, "date", "tushare.fund_div", "base_date", optional=True
+        ),
+        _fc("stage", pl.String, "enum", "tushare.fund_div", "div_proc", optional=True),
+        _fc("ex_date", pl.Date, "date", "tushare.fund_div", "ex_date"),
+        _fc("record_date", pl.Date, "date", "tushare.fund_div", "record_date"),
+        _fc("pay_date", pl.Date, "date", "tushare.fund_div", "pay_date"),
+        _fc(
+            "earnings_pay_date",
+            pl.Date,
+            "date",
+            "tushare.fund_div",
+            "earpay_date",
+            optional=True,
+        ),
+        _fc(
+            "net_ex_date",
+            pl.Date,
+            "date",
+            "tushare.fund_div",
+            "net_ex_date",
+            optional=True,
+        ),
+        _fc(
+            "cash_div_per_unit", pl.Float64, "price_cny", "tushare.fund_div", "div_cash"
+        ),
+        _fc(
+            "base_unit",
+            pl.Float64,
+            "shares",
+            "tushare.fund_div",
+            "base_unit",
+            optional=True,
+        ),
+        _fc(
+            "distributable_earnings",
+            pl.Float64,
+            "currency_cny",
+            "tushare.fund_div",
+            "ear_distr",
+            optional=True,
+        ),
+        _fc(
+            "distributed_amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.fund_div",
+            "ear_amount",
+            optional=True,
+        ),
+        _fc(
+            "account_date",
+            pl.Date,
+            "date",
+            "tushare.fund_div",
+            "account_date",
+            optional=True,
+        ),
+        _fc(
+            "base_year",
+            pl.String,
+            "text",
+            "tushare.fund_div",
+            "base_year",
+            optional=True,
+        ),
+    ),
+    # 11. idx_bar_daily (domestic CN indices only)
+    "idx_bar_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.index_daily",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc("open", pl.Float64, "index_level", "tushare.index_daily", "open"),
+        _fc("high", pl.Float64, "index_level", "tushare.index_daily", "high"),
+        _fc("low", pl.Float64, "index_level", "tushare.index_daily", "low"),
+        _fc("close", pl.Float64, "index_level", "tushare.index_daily", "close"),
+        _fc("pre_close", pl.Float64, "index_level", "tushare.index_daily", "pre_close"),
+        _fc("volume", pl.Float64, "shares", "tushare.index_daily", "vol", 100.0),
+        _fc(
+            "amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.index_daily",
+            "amount",
+            1_000.0,
+        ),
+        _fc(
+            "change_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.index_daily",
+            "pct_chg",
+            0.01,
+        ),
+    ),
+    # 12. idx_global_bar_daily (global/overseas indices)
+    "idx_global_bar_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.index_global",
+            "trade_date",
             nullable=False,
         ),
         _fc(
-            "ticker",
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.index_global",
+            "available_date",
+            nullable=False,
+        ),
+        _fc("open", pl.Float64, "index_level", "tushare.index_global", "open"),
+        _fc("high", pl.Float64, "index_level", "tushare.index_global", "high"),
+        _fc("low", pl.Float64, "index_level", "tushare.index_global", "low"),
+        _fc("close", pl.Float64, "index_level", "tushare.index_global", "close"),
+        _fc(
+            "pre_close", pl.Float64, "index_level", "tushare.index_global", "pre_close"
+        ),
+        _fc(
+            "volume", pl.Float64, "shares", "tushare.index_global", "vol", optional=True
+        ),
+        _fc(
+            "amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.index_global",
+            "amount",
+            optional=True,
+        ),
+        _fc(
+            "change_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.index_global",
+            "pct_chg",
+            0.01,
+        ),
+    ),
+    # 13. idx_valuation_daily
+    "idx_valuation_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.index_dailybasic",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.index_dailybasic",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
+            "total_market_cap",
+            pl.Float64,
+            "currency_cny",
+            "tushare.index_dailybasic",
+            "total_mv",
+            10_000.0,
+        ),
+        _fc(
+            "float_market_cap",
+            pl.Float64,
+            "currency_cny",
+            "tushare.index_dailybasic",
+            "float_mv",
+            10_000.0,
+        ),
+        _fc("pe", pl.Float64, "multiple", "tushare.index_dailybasic", "pe"),
+        _fc("pe_ttm", pl.Float64, "multiple", "tushare.index_dailybasic", "pe_ttm"),
+        _fc("pb", pl.Float64, "multiple", "tushare.index_dailybasic", "pb"),
+        _fc(
+            "turnover_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.index_dailybasic",
+            "turnover_rate",
+            0.01,
+        ),
+        _fc(
+            "free_float_turnover_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.index_dailybasic",
+            "turnover_rate_f",
+            0.01,
+            optional=True,
+        ),
+    ),
+    # 14. idx_constituent_weight_monthly
+    "idx_constituent_weight_monthly": (
+        _fc(
+            "index_instrument_id",
+            pl.Int64,
+            "id",
+            "reference.instrument",
+            "instrument_id",
+            nullable=False,
+        ),
+        _iid(),
+        _fc(
+            "obs_date",
+            pl.Date,
+            "date",
+            "tushare.index_weight",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.index_weight",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
+            "weight",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.index_weight",
+            "weight",
+            0.01,
+            nullable=False,
+        ),
+    ),
+    # 15. idx_sector_moneyflow_daily
+    "idx_sector_moneyflow_daily": (
+        _fc(
+            "taxonomy",
+            pl.String,
+            "enum",
+            "derived.sector_moneyflow",
+            "taxonomy",
+            nullable=False,
+        ),
+        _fc(
+            "sector_code",
             pl.String,
             "code",
-            "tushare.financial_vip",
+            "tushare.moneyflow_ind_ths",
             "ts_code",
             nullable=False,
         ),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.moneyflow_ind_ths",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "change_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.moneyflow_ind_ths",
+            "pct_change",
+            0.01,
+        ),
+        _fc(
+            "constituent_count",
+            pl.Int64,
+            "count",
+            "tushare.moneyflow_ind_ths",
+            "company_num",
+        ),
+        _fc(
+            "net_buy_amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.moneyflow_ind_ths",
+            "net_buy_amount",
+            100_000_000.0,
+        ),
+        _fc(
+            "net_sell_amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.moneyflow_ind_ths",
+            "net_sell_amount",
+            100_000_000.0,
+        ),
+        _fc(
+            "net_amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.moneyflow_ind_ths",
+            "net_amount",
+            100_000_000.0,
+        ),
+    ),
+    # 16. fut_index_basis_daily
+    "fut_index_basis_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.fut_daily",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "dominant_contract",
+            pl.String,
+            "code",
+            "tushare.fut_mapping",
+            "mapping_ts_code",
+            optional=True,
+        ),
+        _fc("futures_close", pl.Float64, "index_level", "tushare.fut_daily", "close"),
+        _fc("futures_settle", pl.Float64, "index_level", "tushare.fut_daily", "settle"),
+        _fc(
+            "pre_settle",
+            pl.Float64,
+            "index_level",
+            "tushare.fut_daily",
+            "pre_settle",
+            optional=True,
+        ),
+        _fc("spot_close", pl.Float64, "index_level", "tushare.index_daily", "close"),
+        _fc("basis", pl.Float64, "index_level", "derived.futures_basis", "basis"),
+        _fc(
+            "basis_rate",
+            pl.Float64,
+            "decimal_rate",
+            "derived.futures_basis",
+            "basis_rate",
+        ),
+        _fc(
+            "annualized_basis_rate",
+            pl.Float64,
+            "decimal_rate",
+            "derived.futures_basis",
+            "annualized_basis_rate",
+        ),
+        _fc(
+            "days_to_expiry",
+            pl.Int32,
+            "count",
+            "derived.futures_basis",
+            "days_to_expiry",
+            optional=True,
+        ),
+        _fc(
+            "is_roll_day",
+            pl.Boolean,
+            "boolean",
+            "derived.futures_basis",
+            "is_roll_day",
+            optional=True,
+        ),
+        _fc("volume", pl.Float64, "shares", "tushare.fut_daily", "vol"),
+        _fc("open_interest", pl.Float64, "shares", "tushare.fut_daily", "oi"),
+    ),
+    # 17. rate_cn_yield_daily
+    "rate_cn_yield_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.yc_cb",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "yield_rate",
+            pl.Float64,
+            "decimal_rate",
+            "tushare.yc_cb",
+            "yield",
+            0.01,
+            nullable=False,
+        ),
+    ),
+    # 18. rate_us_yield_daily
+    "rate_us_yield_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "fred.observations",
+            "date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.us_yield",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
+            "yield_rate",
+            pl.Float64,
+            "decimal_rate",
+            "fred.observations",
+            "value",
+            0.01,
+            nullable=False,
+        ),
+    ),
+    # 19. fx_bar_daily
+    "fx_bar_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.fx_daily",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.fx_daily",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
+            "open",
+            pl.Float64,
+            "price_native",
+            "tushare.fx_daily",
+            "bid_open",
+            optional=True,
+        ),
+        _fc(
+            "high",
+            pl.Float64,
+            "price_native",
+            "tushare.fx_daily",
+            "bid_high",
+            optional=True,
+        ),
+        _fc(
+            "low",
+            pl.Float64,
+            "price_native",
+            "tushare.fx_daily",
+            "bid_low",
+            optional=True,
+        ),
+        _fc("close", pl.Float64, "price_native", "tushare.fx_daily", "bid_close"),
+        _fc(
+            "pre_close",
+            pl.Float64,
+            "price_native",
+            "derived.fx_daily",
+            "pre_close",
+            optional=True,
+        ),
+        _fc(
+            "change_rate", pl.Float64, "decimal_rate", "derived.fx_daily", "change_rate"
+        ),
+    ),
+    # 20. commodity_spot_bar_daily
+    "commodity_spot_bar_daily": (
+        _iid(),
+        _fc(
+            "trade_date",
+            pl.Date,
+            "date",
+            "tushare.sge_daily",
+            "trade_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.commodity_spot",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
+            "open",
+            pl.Float64,
+            "price_native",
+            "tushare.sge_daily",
+            "open",
+            optional=True,
+        ),
+        _fc(
+            "high",
+            pl.Float64,
+            "price_native",
+            "tushare.sge_daily",
+            "high",
+            optional=True,
+        ),
+        _fc(
+            "low", pl.Float64, "price_native", "tushare.sge_daily", "low", optional=True
+        ),
+        _fc("close", pl.Float64, "price_native", "tushare.sge_daily", "close"),
+        _fc(
+            "pre_close",
+            pl.Float64,
+            "price_native",
+            "derived.commodity_spot",
+            "pre_close",
+            optional=True,
+        ),
+        _fc("volume", pl.Float64, "shares", "tushare.sge_daily", "vol", optional=True),
+        _fc(
+            "amount",
+            pl.Float64,
+            "currency_cny",
+            "tushare.sge_daily",
+            "amount",
+            optional=True,
+        ),
+        _fc(
+            "change_rate",
+            pl.Float64,
+            "decimal_rate",
+            "derived.commodity_spot",
+            "change_rate",
+        ),
+    ),
+    # 21. fin_statement_vintages
+    "fin_statement_vintages": (
+        _iid(),
         _fc(
             "period_end_date",
             pl.Date,
             "date",
             "tushare.financial_vip",
             "end_date",
+            nullable=False,
+        ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.financial_vip",
+            "available_date",
             nullable=False,
         ),
         _fc("first_ann_date", pl.Date, "date", "tushare.financial_vip", "f_ann_date"),
@@ -848,23 +1478,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
     ),
-    "fin_metrics_ttm": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "derived.financial_ttm",
-            "ts_code",
-            nullable=False,
-        ),
+    # 22. fin_metric_vintages
+    "fin_metric_vintages": (
+        _iid(),
         _fc(
             "period_end_date",
             pl.Date,
@@ -873,11 +1489,16 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "end_date",
             nullable=False,
         ),
+        _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.financial_ttm",
+            "available_date",
+            nullable=False,
+        ),
         _fc("first_ann_date", pl.Date, "date", "derived.financial_ttm", "f_ann_date"),
         _fc("ann_date", pl.Date, "date", "derived.financial_ttm", "ann_date"),
-        _fc(
-            "available_date", pl.Date, "date", "derived.financial_ttm", "available_date"
-        ),
         _fc(
             "revenue_q",
             pl.Float64,
@@ -979,30 +1600,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "price_cny",
             "derived.financial_ttm",
             "eps_ttm",
-            optional=True,
-        ),
-        _fc(
-            "total_assets",
-            pl.Float64,
-            "currency_cny",
-            "tushare.balancesheet_vip",
-            "total_assets",
-            optional=True,
-        ),
-        _fc(
-            "total_liabilities",
-            pl.Float64,
-            "currency_cny",
-            "tushare.balancesheet_vip",
-            "total_liab",
-            optional=True,
-        ),
-        _fc(
-            "parent_equity",
-            pl.Float64,
-            "currency_cny",
-            "tushare.balancesheet_vip",
-            "total_hldr_eqy_exc_min_int",
             optional=True,
         ),
         _fc(
@@ -1150,23 +1747,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
     ),
+    # 23. fin_earnings_events
     "fin_earnings_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.earnings_events",
-            "ts_code",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "event_type",
             pl.String,
@@ -1191,6 +1774,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "ann_date",
             nullable=False,
         ),
+        *_event_lifecycle_fields("derived.earnings_events", include_stage=True),
         _fc(
             "update_flag",
             pl.Int64,
@@ -1329,19 +1913,13 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         ),
         _fc("summary", pl.String, "text", "tushare.earnings_events", "summary"),
     ),
+    # 24. corp_dividend_events
     "corp_dividend_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc("ticker", pl.String, "code", "tushare.dividend", "ts_code", nullable=False),
+        _iid(),
         _fc(
             "ann_date", pl.Date, "date", "tushare.dividend", "ann_date", nullable=False
         ),
+        *_event_lifecycle_fields("derived.dividend"),
         _fc(
             "imp_ann_date",
             pl.Date,
@@ -1426,18 +2004,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
     ),
+    # 25. corp_repurchase_events
     "corp_repurchase_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker", pl.String, "code", "tushare.repurchase", "ts_code", nullable=False
-        ),
+        _iid(),
         _fc(
             "ann_date",
             pl.Date,
@@ -1446,6 +2015,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "ann_date",
             nullable=False,
         ),
+        *_event_lifecycle_fields("derived.repurchase"),
         _fc("cutoff_date", pl.Date, "date", "tushare.repurchase", "end_date"),
         _fc("expiration_date", pl.Date, "date", "tushare.repurchase", "exp_date"),
         _fc("stage", pl.String, "enum", "tushare.repurchase", "proc", nullable=False),
@@ -1468,23 +2038,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
     ),
+    # 26. corp_share_unlock_events
     "corp_share_unlock_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.share_float",
-            "ts_code",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "ann_date",
             pl.Date,
@@ -1493,6 +2049,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "ann_date",
             nullable=False,
         ),
+        *_event_lifecycle_fields("derived.share_float"),
         _fc(
             "unlock_date",
             pl.Date,
@@ -1520,23 +2077,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         _fc("holder_name", pl.String, "text", "tushare.share_float", "holder_name"),
         _fc("share_type", pl.String, "text", "tushare.share_float", "share_type"),
     ),
+    # 27. corp_insider_trade_events
     "corp_insider_trade_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.stk_holdertrade",
-            "ts_code",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "ann_date",
             pl.Date,
@@ -1545,6 +2088,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "ann_date",
             nullable=False,
         ),
+        *_event_lifecycle_fields("derived.stk_holdertrade", include_stage=True),
         _fc(
             "holder_name",
             pl.String,
@@ -1597,13 +2141,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "avg_price", pl.Float64, "price_cny", "tushare.stk_holdertrade", "avg_price"
         ),
         _fc(
-            "total_shares",
-            pl.Float64,
-            "shares",
-            "tushare.stk_holdertrade",
-            "total_share",
-        ),
-        _fc(
             "begin_date",
             pl.Date,
             "date",
@@ -1618,33 +2155,11 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "tushare.stk_holdertrade",
             "close_date",
             nullable=False,
-        ),
-        _fc(
-            "disclosure_stage",
-            pl.String,
-            "text",
-            "tushare.stk_holdertrade",
-            "cur_stage",
-            optional=True,
         ),
     ),
+    # 28. corp_holder_count_events
     "corp_holder_count_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.stk_holdernumber",
-            "ts_code",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "ann_date",
             pl.Date,
@@ -1653,6 +2168,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "ann_date",
             nullable=False,
         ),
+        *_event_lifecycle_fields("derived.stk_holdernumber"),
         _fc(
             "record_date",
             pl.Date,
@@ -1670,15 +2186,9 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             nullable=False,
         ),
     ),
+    # 29. corp_equity_pledge_weekly
     "corp_equity_pledge_weekly": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
+        _iid(),
         _fc(
             "trade_date",
             pl.Date,
@@ -1688,11 +2198,11 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             nullable=False,
         ),
         _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.pledge_stat",
-            "ts_code",
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.pledge_stat",
+            "available_date",
             nullable=False,
         ),
         _fc(
@@ -1722,15 +2232,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
         _fc(
-            "total_shares",
-            pl.Float64,
-            "shares",
-            "tushare.pledge_stat",
-            "total_share",
-            10_000.0,
-            optional=True,
-        ),
-        _fc(
             "pledge_ratio",
             pl.Float64,
             "decimal_rate",
@@ -1739,560 +2240,25 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             0.01,
         ),
     ),
-    "etf_bars_nav_daily": (
+    # 30. ref_industry_intervals
+    "ref_industry_intervals": (
         _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.fund_daily",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "ticker", pl.String, "code", "tushare.fund_daily", "ts_code", nullable=False
-        ),
-        _fc("etf_category", pl.String, "enum", "derived.etf_rules", "etf_category"),
-        _fc("open", pl.Float64, "price_cny", "tushare.fund_daily", "open"),
-        _fc("high", pl.Float64, "price_cny", "tushare.fund_daily", "high"),
-        _fc("low", pl.Float64, "price_cny", "tushare.fund_daily", "low"),
-        _fc("close", pl.Float64, "price_cny", "tushare.fund_daily", "close"),
-        _fc("pre_close", pl.Float64, "price_cny", "tushare.fund_daily", "pre_close"),
-        _fc("volume", pl.Float64, "shares", "tushare.fund_daily", "vol", 100.0),
-        _fc(
-            "amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.fund_daily",
-            "amount",
-            1_000.0,
-        ),
-        _fc("adj_factor", pl.Float64, "multiple", "tushare.fund_adj", "adj_factor"),
-        _fc(
-            "adj_status",
+            "taxonomy",
             pl.String,
             "enum",
-            "derived.adj_quarantine",
-            "adj_status",
-            allowed=_ADJ_STATUS_ENUM,
-        ),
-        _fc("unit_nav", pl.Float64, "price_cny", "tushare.fund_nav", "unit_nav"),
-        _fc("accum_nav", pl.Float64, "price_cny", "tushare.fund_nav", "accum_nav"),
-        _fc("nav_as_of_date", pl.Date, "date", "tushare.fund_nav", "nav_date"),
-        _fc(
-            "nav_available_date",
-            pl.Date,
-            "date",
-            "derived.etf_nav",
-            "nav_available_date",
-        ),
-        _fc(
-            "nav_premium_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.etf_nav",
-            "nav_premium_rate",
-        ),
-        _fc(
-            "lagged_premium_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.etf_nav",
-            "lagged_premium_rate",
-        ),
-        _fc(
-            "fund_shares",
-            pl.Float64,
-            "shares",
-            "tushare.etf_share_size",
-            "total_share",
-            10_000.0,
-        ),
-        _fc(
-            "share_as_of_date", pl.Date, "date", "tushare.etf_share_size", "trade_date"
-        ),
-        _fc(
-            "share_change_1d",
-            pl.Float64,
-            "shares",
-            "derived.etf_share",
-            "share_change_1d",
-        ),
-        _fc(
-            "est_net_flow_cny",
-            pl.Float64,
-            "currency_cny",
-            "derived.etf_share",
-            "est_net_flow_cny",
-        ),
-        _fc(
-            "settlement_cycle",
-            pl.Int64,
-            "count",
-            "derived.etf_rules",
-            "settlement_cycle",
-        ),
-        _fc(
-            "price_limit_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.etf_rules",
-            "price_limit_rate",
-        ),
-        _fc(
-            "up_limit",
-            pl.Float64,
-            "price_cny",
-            "tushare.etf_limit",
-            "up_limit",
-            optional=True,
-        ),
-        _fc(
-            "down_limit",
-            pl.Float64,
-            "price_cny",
-            "tushare.etf_limit",
-            "down_limit",
-            optional=True,
-        ),
-        _fc(
-            "limit_rule",
-            pl.String,
-            "enum",
-            "derived.price_limits",
-            "limit_rule",
-            optional=True,
-        ),
-        _fc(
-            "limit_source",
-            pl.String,
-            "enum",
-            "derived.price_limits",
-            "limit_source",
-            optional=True,
-        ),
-        _fc(
-            "is_limit_up",
-            pl.Boolean,
-            "boolean",
-            "derived.price_limits",
-            "is_limit_up",
-            optional=True,
-        ),
-        _fc(
-            "is_limit_down",
-            pl.Boolean,
-            "boolean",
-            "derived.price_limits",
-            "is_limit_down",
-            optional=True,
-        ),
-        _fc("source", pl.String, "text", "derived.ingestion", "source"),
-    ),
-    "etf_dividend_events": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
+            "derived.index_member_all",
+            "taxonomy",
             nullable=False,
+            allowed=_INDUSTRY_TAXONOMY_ENUM,
         ),
-        _fc("ticker", pl.String, "code", "tushare.fund_div", "ts_code", nullable=False),
-        _fc(
-            "ann_date", pl.Date, "date", "tushare.fund_div", "ann_date", nullable=False
-        ),
-        _fc(
-            "imp_ann_date",
-            pl.Date,
-            "date",
-            "tushare.fund_div",
-            "imp_anndate",
-            optional=True,
-        ),
-        _fc(
-            "base_date", pl.Date, "date", "tushare.fund_div", "base_date", optional=True
-        ),
-        _fc("stage", pl.String, "enum", "tushare.fund_div", "div_proc", optional=True),
-        _fc("ex_date", pl.Date, "date", "tushare.fund_div", "ex_date"),
-        _fc("record_date", pl.Date, "date", "tushare.fund_div", "record_date"),
-        _fc("pay_date", pl.Date, "date", "tushare.fund_div", "pay_date"),
-        _fc(
-            "earnings_pay_date",
-            pl.Date,
-            "date",
-            "tushare.fund_div",
-            "earpay_date",
-            optional=True,
-        ),
-        _fc(
-            "net_ex_date",
-            pl.Date,
-            "date",
-            "tushare.fund_div",
-            "net_ex_date",
-            optional=True,
-        ),
-        _fc(
-            "cash_div_per_unit", pl.Float64, "price_cny", "tushare.fund_div", "div_cash"
-        ),
-        _fc(
-            "base_unit",
-            pl.Float64,
-            "shares",
-            "tushare.fund_div",
-            "base_unit",
-            optional=True,
-        ),
-        _fc(
-            "distributable_earnings",
-            pl.Float64,
-            "currency_cny",
-            "tushare.fund_div",
-            "ear_distr",
-            optional=True,
-        ),
-        _fc(
-            "distributed_amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.fund_div",
-            "ear_amount",
-            optional=True,
-        ),
-        _fc(
-            "account_date",
-            pl.Date,
-            "date",
-            "tushare.fund_div",
-            "account_date",
-            optional=True,
-        ),
-        _fc(
-            "base_year",
-            pl.String,
-            "text",
-            "tushare.fund_div",
-            "base_year",
-            optional=True,
-        ),
-    ),
-    "idx_bars_daily": (
-        _fc(
-            "index_code",
-            pl.String,
-            "code",
-            "tushare.index_daily",
-            "ts_code",
-            nullable=False,
-        ),
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.index_daily",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc("market", pl.String, "enum", "derived.index_daily", "market"),
-        _fc("open", pl.Float64, "index_level", "tushare.index_daily", "open"),
-        _fc("high", pl.Float64, "index_level", "tushare.index_daily", "high"),
-        _fc("low", pl.Float64, "index_level", "tushare.index_daily", "low"),
-        _fc("close", pl.Float64, "index_level", "tushare.index_daily", "close"),
-        _fc("pre_close", pl.Float64, "index_level", "tushare.index_daily", "pre_close"),
-        _fc("volume", pl.Float64, "shares", "tushare.index_daily", "vol", 100.0),
-        _fc(
-            "amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.index_daily",
-            "amount",
-            1_000.0,
-        ),
-        _fc(
-            "change_rate",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.index_daily",
-            "pct_chg",
-            0.01,
-        ),
-    ),
-    "idx_valuation_daily": (
-        _fc(
-            "index_code",
-            pl.String,
-            "code",
-            "tushare.index_dailybasic",
-            "ts_code",
-            nullable=False,
-        ),
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.index_dailybasic",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "total_market_cap",
-            pl.Float64,
-            "currency_cny",
-            "tushare.index_dailybasic",
-            "total_mv",
-            10_000.0,
-        ),
-        _fc(
-            "float_market_cap",
-            pl.Float64,
-            "currency_cny",
-            "tushare.index_dailybasic",
-            "float_mv",
-            10_000.0,
-        ),
-        _fc("pe", pl.Float64, "multiple", "tushare.index_dailybasic", "pe"),
-        _fc("pe_ttm", pl.Float64, "multiple", "tushare.index_dailybasic", "pe_ttm"),
-        _fc("pb", pl.Float64, "multiple", "tushare.index_dailybasic", "pb"),
-        _fc(
-            "turnover_rate",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.index_dailybasic",
-            "turnover_rate",
-            0.01,
-        ),
-        _fc(
-            "free_float_turnover_rate",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.index_dailybasic",
-            "turnover_rate_f",
-            0.01,
-            optional=True,
-        ),
-    ),
-    "idx_constituent_weights_monthly": (
-        _fc(
-            "index_code",
-            pl.String,
-            "code",
-            "tushare.index_weight",
-            "index_code",
-            nullable=False,
-        ),
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.index_weight",
-            "con_code",
-            nullable=False,
-        ),
-        _fc(
-            "obs_date",
-            pl.Date,
-            "date",
-            "tushare.index_weight",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "weight",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.index_weight",
-            "weight",
-            0.01,
-            nullable=False,
-        ),
-    ),
-    "idx_ths_sector_moneyflow_daily": (
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.moneyflow_ind_ths",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "sector_code",
-            pl.String,
-            "code",
-            "tushare.moneyflow_ind_ths",
-            "ts_code",
-            nullable=False,
-        ),
-        _fc("sector_name", pl.String, "text", "tushare.moneyflow_ind_ths", "industry"),
-        _fc("lead_stock", pl.String, "text", "tushare.moneyflow_ind_ths", "lead_stock"),
-        _fc(
-            "change_rate",
-            pl.Float64,
-            "decimal_rate",
-            "tushare.moneyflow_ind_ths",
-            "pct_change",
-            0.01,
-        ),
-        _fc(
-            "constituent_count",
-            pl.Int64,
-            "count",
-            "tushare.moneyflow_ind_ths",
-            "company_num",
-        ),
-        _fc(
-            "net_buy_amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.moneyflow_ind_ths",
-            "net_buy_amount",
-            100_000_000.0,
-        ),
-        _fc(
-            "net_sell_amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.moneyflow_ind_ths",
-            "net_sell_amount",
-            100_000_000.0,
-        ),
-        _fc(
-            "net_amount",
-            pl.Float64,
-            "currency_cny",
-            "tushare.moneyflow_ind_ths",
-            "net_amount",
-            100_000_000.0,
-        ),
-    ),
-    "fut_index_basis_daily": (
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.fut_daily",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc(
-            "product",
-            pl.String,
-            "code",
-            "tushare.fut_mapping",
-            "ts_code",
-            nullable=False,
-        ),
-        _fc("ticker", pl.String, "code", "tushare.fut_daily", "ts_code"),
-        _fc(
-            "dominant_contract",
-            pl.String,
-            "code",
-            "tushare.fut_mapping",
-            "mapping_ts_code",
-            optional=True,
-        ),
-        _fc(
-            "spot_index_code",
-            pl.String,
-            "code",
-            "derived.futures_basis",
-            "spot_index_code",
-        ),
-        _fc("futures_close", pl.Float64, "index_level", "tushare.fut_daily", "close"),
-        _fc("futures_settle", pl.Float64, "index_level", "tushare.fut_daily", "settle"),
-        _fc(
-            "pre_settle",
-            pl.Float64,
-            "index_level",
-            "tushare.fut_daily",
-            "pre_settle",
-            optional=True,
-        ),
-        _fc("spot_close", pl.Float64, "index_level", "tushare.index_daily", "close"),
-        _fc("basis", pl.Float64, "index_level", "derived.futures_basis", "basis"),
-        _fc(
-            "basis_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.futures_basis",
-            "basis_rate",
-        ),
-        _fc(
-            "annualized_basis_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.futures_basis",
-            "annualized_basis_rate",
-        ),
-        _fc(
-            "days_to_expiry",
-            pl.Int32,
-            "count",
-            "derived.futures_basis",
-            "days_to_expiry",
-            optional=True,
-        ),
-        _fc(
-            "is_roll_day",
-            pl.Boolean,
-            "boolean",
-            "derived.futures_basis",
-            "is_roll_day",
-            optional=True,
-        ),
-        _fc("volume", pl.Float64, "shares", "tushare.fut_daily", "vol"),
-        _fc("open_interest", pl.Float64, "shares", "tushare.fut_daily", "oi"),
-    ),
-    "ref_industry_membership_intervals": (
-        _fc(
-            "instrument_id",
-            pl.Int64,
-            "id",
-            "reference.instrument_master",
-            "instrument_id",
-            nullable=False,
-        ),
-        _fc(
-            "ticker",
-            pl.String,
-            "code",
-            "tushare.index_member_all",
-            "ts_code",
-            nullable=False,
-        ),
-        _fc("industry_code", pl.String, "code", "tushare.index_member_all", "l1_code"),
-        _fc("industry_name", pl.String, "text", "tushare.index_member_all", "l1_name"),
+        _iid(),
         _fc(
             "l1_code",
             pl.String,
             "code",
             "tushare.index_member_all",
             "l1_code",
-            optional=True,
-        ),
-        _fc(
-            "l1_name",
-            pl.String,
-            "text",
-            "tushare.index_member_all",
-            "l1_name",
-            optional=True,
+            nullable=False,
         ),
         _fc(
             "l2_code",
@@ -2303,49 +2269,62 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             optional=True,
         ),
         _fc(
-            "l2_name",
-            pl.String,
-            "text",
-            "tushare.index_member_all",
-            "l2_name",
-            optional=True,
-        ),
-        _fc(
             "l3_code",
             pl.String,
             "code",
             "tushare.index_member_all",
             "l3_code",
-            nullable=False,
             optional=True,
         ),
+        *_interval_boundary_fields("tushare.index_member_all"),
+    ),
+    # 31. ref_security_status_intervals
+    "ref_security_status_intervals": (
+        _iid(),
         _fc(
-            "l3_name",
+            "historical_name",
             pl.String,
             "text",
-            "tushare.index_member_all",
-            "l3_name",
+            "tushare.namechange",
+            "name",
             optional=True,
         ),
         _fc(
-            "is_new",
+            "is_st", pl.Boolean, "boolean", "tushare.stock_st", "is_st", nullable=False
+        ),
+        _fc(
+            "status_reason",
+            pl.String,
+            "text",
+            "tushare.namechange",
+            "change_reason",
+            optional=True,
+        ),
+        *_interval_boundary_fields("derived.security_status"),
+    ),
+    # 32. ref_margin_eligibility_intervals
+    "ref_margin_eligibility_intervals": (
+        _iid(),
+        _fc(
+            "is_margin_buy_eligible",
             pl.Boolean,
             "boolean",
-            "tushare.index_member_all",
-            "is_new",
-            optional=True,
-        ),
-        _fc(
-            "effective_from",
-            pl.Date,
-            "date",
-            "tushare.index_member_all",
-            "in_date",
+            "tushare.margin_secs",
+            "is_margin_buy_eligible",
             nullable=False,
         ),
-        _fc("effective_to", pl.Date, "date", "tushare.index_member_all", "out_date"),
+        _fc(
+            "is_short_sell_eligible",
+            pl.Boolean,
+            "boolean",
+            "tushare.margin_secs",
+            "is_short_sell_eligible",
+            nullable=False,
+        ),
+        *_interval_boundary_fields("tushare.margin_secs"),
     ),
-    "macro_us_indicators_pit": (
+    # 33. macro_us_indicator_vintages
+    "macro_us_indicator_vintages": (
         _fc(
             "indicator_code",
             pl.String,
@@ -2364,6 +2343,14 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         ),
         _fc("obs_date", pl.Date, "date", "fred.observations", "date", nullable=False),
         _fc(
+            "available_date",
+            pl.Date,
+            "date",
+            "derived.fred",
+            "available_date",
+            nullable=False,
+        ),
+        _fc(
             "realtime_start",
             pl.Date,
             "date",
@@ -2371,13 +2358,13 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
             "realtime_start",
             nullable=False,
         ),
-        _fc("realtime_end", pl.Date, "date", "fred.observations", "realtime_end"),
         _fc("value", pl.Float64, "decimal_rate", "fred.observations", "value"),
         _fc("is_pit_revised", pl.Boolean, "boolean", "derived.fred", "is_pit_revised"),
         _fc("frequency", pl.String, "enum", "derived.fred", "frequency"),
         _fc("unit", pl.String, "text", "derived.fred", "unit"),
     ),
-    "macro_cn_indicators_pit": (
+    # 34. macro_cn_indicator_vintages
+    "macro_cn_indicator_vintages": (
         _fc(
             "indicator_code",
             pl.String,
@@ -2389,13 +2376,28 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         _fc(
             "obs_date", pl.Date, "date", "tushare.cn_macro", "obs_date", nullable=False
         ),
-        _fc("period_end", pl.Date, "date", "derived.cn_macro", "period_end"),
+        _fc(
+            "period_end_date",
+            pl.Date,
+            "date",
+            "derived.cn_macro",
+            "period_end_date",
+            optional=True,
+        ),
+        _fc(
+            "ann_date",
+            pl.Date,
+            "date",
+            "tushare.cn_schedule",
+            "ann_date",
+            optional=True,
+        ),
         _fc(
             "available_date",
             pl.Date,
             "date",
             "tushare.cn_schedule",
-            "publish_date",
+            "available_date",
             nullable=False,
         ),
         _fc(
@@ -2408,28 +2410,6 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         ),
         _fc("frequency", pl.String, "enum", "derived.cn_macro", "frequency"),
         _fc("unit", pl.String, "text", "derived.cn_macro", "unit", optional=True),
-        _fc("source", pl.String, "text", "derived.ingestion", "source"),
-    ),
-    "mkt_fx_commodity_bars_daily": (
-        _fc("symbol", pl.String, "code", "tushare.fx_daily", "ts_code", nullable=False),
-        _fc(
-            "trade_date",
-            pl.Date,
-            "date",
-            "tushare.fx_daily",
-            "trade_date",
-            nullable=False,
-        ),
-        _fc("category", pl.String, "enum", "derived.fx_commodity", "category"),
-        _fc("close", pl.Float64, "price_native", "tushare.fx_daily", "bid_close"),
-        _fc(
-            "change_rate",
-            pl.Float64,
-            "decimal_rate",
-            "derived.fx_commodity",
-            "change_rate",
-        ),
-        _fc("source", pl.String, "text", "derived.ingestion", "source"),
     ),
 }
 

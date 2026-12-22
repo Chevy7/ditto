@@ -18,6 +18,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
+    _attach_available_date_next_open,
     _date_expr,
     _instrument_lookup_df,
     _opt_bool,
@@ -29,11 +30,12 @@ from ditto_data.ingestion.fetchers._common import (
     _safe_query,
     resolve_equity_instrument_ids,
 )
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
     deduplicate_financial_disclosures,
 )
-from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -149,7 +151,7 @@ def _normalize_fina_indicator_parts(
             reference_store=reference_store,
             catalog_store=catalog_store,
             inst_df=inst_df,
-            dataset_key="fin_statements_pit",
+            dataset_key="fin_statement_vintages",
         )
     return prepared.join(inst_df, on="ts_code", how="inner")
 
@@ -251,7 +253,7 @@ def fetch_equity_financial_raw_year(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("fin_statements_pit"), pl.DataFrame()
+        return empty_lake_frame("fin_statement_vintages"), pl.DataFrame()
 
     quarters = (f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231")
     stmt_specs = (
@@ -297,7 +299,7 @@ def fetch_equity_financial_raw_year(
         catalog_store=catalog_store,
     )
     if not raw_parts:
-        return empty_lake_frame("fin_statements_pit"), fina_df
+        return empty_lake_frame("fin_statement_vintages"), fina_df
 
     raw_joined = resolve_equity_instrument_ids(
         pl.concat(raw_parts, how="diagonal_relaxed")
@@ -308,22 +310,73 @@ def fetch_equity_financial_raw_year(
         .drop_nulls(subset=["ts_code", "period_end_date", "first_ann_date"]),
         reference_store=reference_store,
         inst_df=inst_df,
-        dataset_key="fin_statements_pit",
+        dataset_key="fin_statement_vintages",
     )
     if raw_joined.is_empty():
-        return empty_lake_frame("fin_statements_pit"), fina_df
-    raw_joined = raw_joined.rename({"ts_code": "ticker"})
+        return empty_lake_frame("fin_statement_vintages"), fina_df
+    raw_joined = raw_joined.drop("ts_code")
 
-    # Preserve distinct report_type (1/4/5) rows on the 5-column natural PK while
-    # coalescing duplicate update_flag receipts (never filtering update_flag == 0).
     raw_df = deduplicate_financial_disclosures(
         raw_joined,
         catalog_store=catalog_store,
-        dataset_key="fin_statements_pit",
+        dataset_key="fin_statement_vintages",
         include_statement_type=True,
         include_report_type=True,
     ).frame
+    raw_df = _attach_statement_available_date(raw_df, reference_store=reference_store)
     return raw_df, fina_df
+
+
+def _attach_statement_available_date(
+    frame: pl.DataFrame,
+    *,
+    reference_store: ReferenceReaderPort | None,
+) -> pl.DataFrame:
+    """Attach non-null ``available_date`` (strict > eff_ann_date) & strip ``ticker``."""
+    if frame.is_empty():
+        return empty_lake_frame("fin_statement_vintages")
+    eff_ann = (
+        pl.when(
+            (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
+            & pl.col("first_ann_date").is_not_null()
+            & pl.col("ann_date").is_not_null()
+            & (pl.col("ann_date") > pl.col("first_ann_date"))
+        )
+        .then(pl.col("ann_date"))
+        .otherwise(pl.coalesce("first_ann_date", "ann_date"))
+        if "update_flag" in frame.columns
+        else pl.coalesce("first_ann_date", "ann_date")
+    )
+    with_anchor = frame.with_columns(eff_ann.cast(pl.Date).alias("_eff_ann"))
+    with_avail = _attach_available_date_next_open(
+        with_anchor, date_col="_eff_ann", reference_store=reference_store
+    ).drop("_eff_ann")
+    target_cols = list(LAKE_SCHEMAS["fin_statement_vintages"].keys())
+    return (
+        with_avail.select([col for col in target_cols if col in with_avail.columns])
+        .sort(
+            [
+                "instrument_id",
+                "period_end_date",
+                "available_date",
+                "statement_type",
+                "report_type",
+                "first_ann_date",
+                "ann_date",
+                "update_flag",
+            ]
+        )
+        .unique(
+            subset=[
+                "instrument_id",
+                "period_end_date",
+                "available_date",
+                "statement_type",
+                "report_type",
+            ],
+            keep="last",
+        )
+    )
 
 
 def fetch_equity_financial_ttm_from_raw(
@@ -333,10 +386,10 @@ def fetch_equity_financial_ttm_from_raw(
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
-    """Build causal PIT ``fin_metrics_ttm`` from accumulated raw disclosures."""
+    """Build causal PIT ``fin_metric_vintages`` from accumulated raw disclosures."""
     non_empty_raw = [f for f in raw_frames if not f.is_empty()]
     if not non_empty_raw:
-        return empty_lake_frame("fin_metrics_ttm")
+        return empty_lake_frame("fin_metric_vintages")
     raw_all = pl.concat(non_empty_raw, how="diagonal_relaxed")
     non_empty_fina = [f for f in fina_frames if not f.is_empty()]
     fina_all = (
@@ -595,7 +648,7 @@ def fetch_equity_earnings_events_range(
     )
     if resolved.is_empty():
         return empty_lake_frame("fin_earnings_events")
-    return resolved.rename({"ts_code": "ticker"}).unique(
+    deduped = resolved.drop("ts_code").unique(
         subset=[
             "instrument_id",
             "event_type",
@@ -604,4 +657,7 @@ def fetch_equity_earnings_events_range(
             "update_flag",
         ],
         keep="last",
+    )
+    return enrich_event_lifecycle_columns(
+        "fin_earnings_events", deduped, reference_store=reference_store
     )

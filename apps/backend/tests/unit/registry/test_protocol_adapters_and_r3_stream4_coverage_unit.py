@@ -42,8 +42,8 @@ class TestLakeFinancialReconcileContext:
         raw = pl.DataFrame(
             {
                 "instrument_id": [1, 1, 2, 2],
-                "ticker": ["000001.SH", "000001.SH", "000002.SH", "000002.SH"],
                 "period_end_date": [date(2024, 12, 31)] * 4,
+                "available_date": [date(2025, 4, 15)] * 4,
                 "first_ann_date": [date(2025, 4, 15)] * 4,
                 "ann_date": [date(2025, 4, 15)] * 4,
                 "statement_type": [
@@ -63,8 +63,8 @@ class TestLakeFinancialReconcileContext:
             },
             schema={
                 "instrument_id": pl.Int64,
-                "ticker": pl.String,
                 "period_end_date": pl.Date,
+                "available_date": pl.Date,
                 "first_ann_date": pl.Date,
                 "ann_date": pl.Date,
                 "statement_type": pl.String,
@@ -78,7 +78,7 @@ class TestLakeFinancialReconcileContext:
                 "operating_cash_flow": pl.Float64,
             },
         )
-        fx.writer.write_partition("fin_statements_pit", raw, partition_key="2025")
+        fx.writer.write_partition("fin_statement_vintages", raw, partition_key="2025")
         return fx
 
     def test_rejects_unsupported_financial_dataset(self, tmp_path: Path) -> None:
@@ -139,7 +139,7 @@ class TestLakeFinancialReconcileContext:
                 clock: object,
                 instrument_ids: list[int] | None = None,
             ) -> pl.DataFrame:
-                assert dataset_key == "fin_statements_pit"
+                assert dataset_key == "fin_statement_vintages"
                 assert clock is not None
                 assert instrument_ids is None
                 return payload
@@ -163,13 +163,13 @@ class TestLakeComparisonAndInstrumentStores:
         store = LakeCatalogStore(tmp_path / "state")
         adapter = LakeComparisonStore(store)
 
-        adapter.write_comparison("2025-05-01", pl.DataFrame(), "eq_bars_daily")
-        assert store.list_dq_anomalies(dataset_key="eq_bars_daily") == []
+        adapter.write_comparison("2025-05-01", pl.DataFrame(), "eq_bar_daily")
+        assert store.list_dq_anomalies(dataset_key="eq_bar_daily") == []
 
         diff = pl.DataFrame({"instrument_id": [1, 2], "diff": [0.05, -0.03]})
-        adapter.write_comparison("2025-05-01T15:00:00Z", diff, "eq_bars_daily")
+        adapter.write_comparison("2025-05-01T15:00:00Z", diff, "eq_bar_daily")
 
-        anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+        anomalies = store.list_dq_anomalies(dataset_key="eq_bar_daily")
         assert len(anomalies) == 1
         assert anomalies[0].trade_date == date(2025, 5, 1)
         assert anomalies[0].severity == "L3_DEGRADE_WITH_BADGE"

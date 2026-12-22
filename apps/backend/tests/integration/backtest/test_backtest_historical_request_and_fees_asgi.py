@@ -493,16 +493,16 @@ async def test_historical_request_preparation_idempotency_mainboard_and_benchmar
             },
         )
         idx_frame = LakePartitionReader(env.state / "lake").read_dataset(
-            "idx_bars_daily"
+            "idx_bar_daily"
         )
         assert idx_frame is not None
         write_fixture_dataset(
             env.state,
-            "idx_bars_daily",
+            "idx_bar_daily",
             idx_frame.filter(pl.col("trade_date") != date(2026, 10, 15)),
             merge=False,
         )
-        gap_ver = lake_version_id(env.state, "idx_bars_daily")
+        gap_ver = lake_version_id(env.state, "idx_bar_daily")
         assert gap_ver != full_ver
 
         preview = await client.get(

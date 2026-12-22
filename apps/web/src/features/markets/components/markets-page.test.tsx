@@ -165,7 +165,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 						regime_label: "balanced",
 						feature_version: "v2",
 						source_snapshot_ids: [],
-						missing_inputs: ["eq_bars_daily"],
+						missing_inputs: ["eq_bar_daily"],
 					},
 				}),
 			),

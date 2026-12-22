@@ -19,7 +19,6 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_data.lake.layout import LakeDatasetSpec
 
 __all__ = [
-    "CN_INDEX_MARKETS",
     "OPEN_ENDED_SENTINEL",
     "AlignmentContext",
     "apply_date_map_column",
@@ -31,10 +30,6 @@ __all__ = [
 ]
 
 OPEN_ENDED_SENTINEL: Final[date] = date(9999, 12, 31)
-
-CN_INDEX_MARKETS: Final[frozenset[str]] = frozenset(
-    {"CN", "SSE", "SZSE", "BSE", "CSI", "SW", "SW_L1", "SW_L2", "SW_L3"}
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,9 +110,8 @@ def _extract_spine_key_columns(
     if "instrument_id" in out.columns:
         out = out.with_columns(pl.col("instrument_id").cast(pl.Int64))
         key_cols.append("instrument_id")
-    for extra_entity in ("index_code", "product", "sector_code", "symbol"):
-        if extra_entity in out.columns:
-            key_cols.append(extra_entity)
+    if "sector_code" in out.columns:
+        key_cols.append("sector_code")
     key_cols.append("trade_date")
     return out.select(key_cols).with_row_index("_spine_row_id"), tuple(key_cols)
 
@@ -163,6 +157,27 @@ def validate_spine_and_clock(
     return _extract_spine_key_columns(df)
 
 
+def _filter_column_equals(
+    frame: pl.DataFrame,
+    *,
+    dataset_key: str,
+    col: str,
+    val: str,
+    col_dtype: pl.DataType | type[pl.DataType] | None,
+) -> pl.DataFrame:
+    if col_dtype not in {pl.Int64, pl.Int32}:
+        return frame.filter(pl.col(col) == val)
+    try:
+        int_val = int(val)
+    except ValueError as exc:
+        msg = (
+            f"partition_filter[{col!r}] must be an integer string for "
+            f"{dataset_key!r}, got {val!r}"
+        )
+        raise LakeAlignmentContractError(msg) from exc
+    return frame.filter(pl.col(col) == int_val)
+
+
 def validate_and_apply_partition_filter(
     spec: LakeDatasetSpec,
     frame: pl.DataFrame,
@@ -202,7 +217,13 @@ def validate_and_apply_partition_filter(
             )
             raise LakeAlignmentContractError(msg)
         if col in out.columns:
-            out = out.filter(pl.col(col) == val)
+            out = _filter_column_equals(
+                out,
+                dataset_key=spec.dataset_key,
+                col=col,
+                val=val,
+                col_dtype=schema.get(col),
+            )
     return out
 
 

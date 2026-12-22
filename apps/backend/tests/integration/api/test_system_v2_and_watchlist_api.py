@@ -304,11 +304,10 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
                 {
                     "indicator_code": ["CN_BOND_YIELD_10Y"],
                     "obs_date": [day],
-                    "period_end": [day],
+                    "period_end_date": [day],
                     "available_date": [day],
                     "value": [0.0155],
                     "frequency": ["daily"],
-                    "source": ["eastmoney"],
                 }
             ),
             partition_key="all",
@@ -320,7 +319,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         catalog_store=cat_store,
         lake_writer=writer,
         backup_service=backup,
-        task_handlers={"macro_cn_indicators_pit": _cn_bond_handler},
+        task_handlers={"macro_cn_indicator_vintages": _cn_bond_handler},
     )
     operator_actions = SystemOperatorActions(
         wave_scheduler=scheduler,
@@ -474,7 +473,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     r_health = client.get("/api/v1/system/data-health")
     assert r_health.status_code == 200
     health_body = r_health.json()["data"]
-    assert len(health_body["datasets"]) == 27
+    assert len(health_body["datasets"]) == 34
     # The outlook mirrors the nightly core backup's own 2x-estimate breaker.
     assert health_body["core_backup_estimated_bytes"] > 0
     assert (
@@ -517,7 +516,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     # Unconfigured dataset returns skipped + ok=False (never silently ok=True)
     r_ref_skip = client.post(
         "/api/v1/system/actions/refetch",
-        json={"dataset_key": "eq_bars_daily", "target_date": "2026-06-10"},
+        json={"dataset_key": "eq_bar_daily", "target_date": "2026-06-10"},
     )
     assert r_ref_skip.status_code == 200
     assert r_ref_skip.json()["data"]["status"] == "skipped"
@@ -527,7 +526,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     r_ref_range = client.post(
         "/api/v1/system/actions/refetch",
         json={
-            "dataset_key": "macro_cn_indicators_pit",
+            "dataset_key": "macro_cn_indicator_vintages",
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
         },
@@ -540,7 +539,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     r_ref_bad = client.post(
         "/api/v1/system/actions/refetch",
         json={
-            "dataset_key": "macro_cn_indicators_pit",
+            "dataset_key": "macro_cn_indicator_vintages",
             "start_date": "2026-06-10",
             "end_date": "2026-06-08",
         },

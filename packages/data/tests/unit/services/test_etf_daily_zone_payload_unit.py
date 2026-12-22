@@ -9,7 +9,10 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import (
+    fetch_etf_bar_daily_dates,
+    fetch_etf_nav_daily_dates,
+)
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
@@ -77,40 +80,57 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     store.upsert_instruments(rows)
     client = _RetainedClient(payload)
 
-    frame = fetch_etf_daily_dates(
+    bars = fetch_etf_bar_daily_dates(
         client=cast(TushareClient, client), reference_store=store, trade_dates=(_DAY,)
     )
-    by_code = {r["ticker"]: r for r in frame.to_dicts()}
-    assert set(by_code) == {"510300.SH", "513010.SH", "159501.SZ", "180101.SZ"}
+    assert "ticker" not in bars.columns
+    assert "unit_nav" not in bars.columns
+    assert "fund_shares" not in bars.columns
+    assert "is_limit_up" not in bars.columns
+    bars_by_id = {r["instrument_id"]: r for r in bars.to_dicts()}
+    assert set(bars_by_id) == {2_001_034, 2_001_299, 2_001_218, 2_002_233}
+    assert bars_by_id[2_001_034]["close"] == pytest.approx(4.818)
+    assert bars_by_id[2_001_034]["adj_factor"] == pytest.approx(1.2671)
+    assert bars_by_id[2_001_034]["adj_status"] == "OK"
+
+    navs = fetch_etf_nav_daily_dates(
+        client=cast(TushareClient, client), reference_store=store, trade_dates=(_DAY,)
+    )
+    assert "ticker" not in navs.columns
+    assert "close" not in navs.columns
+    navs_by_id = {r["instrument_id"]: r for r in navs.to_dicts()}
+    assert set(navs_by_id) == {2_001_034, 2_001_299, 2_001_218, 2_002_233}
     # Zone nav is the session's own unit NAV: it equals fund_nav's same-day value.
     reference = {r["ts_code"]: r["unit_nav"] for r in payload["fund_nav_by_date"]}
-    plain = by_code["510300.SH"]
+    plain = navs_by_id[2_001_034]
     assert plain["unit_nav"] == reference["510300.SH"] == pytest.approx(4.8077)
-    assert plain["nav_as_of_date"] == _DAY
+    assert plain["trade_date"] == _DAY
+    assert plain["available_date"] == date(2026, 6, 15)
     # total_share arrives in 万份, the same unit as fund_share's fd_share.
     assert plain["fund_shares"] == pytest.approx(2_862_408.77 * 10_000.0)
-    assert plain["share_as_of_date"] == _DAY
+    assert plain["share_available_date"] == date(2026, 6, 15)
     assert plain["accum_nav"] is None
-    assert plain["close"] == pytest.approx(4.818)
-    assert plain["adj_factor"] == pytest.approx(1.2671)
-    assert plain["adj_status"] == "OK"
 
-    hk = by_code["513010.SH"]
+    hk = navs_by_id[2_001_299]
     assert hk["unit_nav"] == reference["513010.SH"] == pytest.approx(0.619)
-    # 2026-06-12 is Friday; +2 trading days (not calendar days) = Tue 2026-06-16.
-    assert hk["nav_available_date"] == date(2026, 6, 16)
+    # Fri 2026-06-12 + (nav_lag_days=2 + 1) trading days -> PRE_OPEN Wed 2026-06-17.
+    assert hk["available_date"] == date(2026, 6, 17)
+    assert hk["share_available_date"] == date(2026, 6, 15)
 
     # Zone nav stays null for this cross-border ETF: fund_nav per code supplies it.
-    us = by_code["159501.SZ"]
+    us = navs_by_id[2_001_218]
     assert us["unit_nav"] == pytest.approx(1.8919)
-    assert us["nav_as_of_date"] == _DAY
+    assert us["trade_date"] == _DAY
+    assert us["available_date"] == date(2026, 6, 17)
     assert us["fund_shares"] == pytest.approx(631_498.6575 * 10_000.0)
+    assert us["share_available_date"] == date(2026, 6, 15)
 
     # REIT absent from the zone: share per code, no NAV from either source.
-    reit = by_code["180101.SZ"]
+    reit = navs_by_id[2_002_233]
     assert reit["unit_nav"] is None
-    assert reit["nav_as_of_date"] is None
     assert reit["fund_shares"] == pytest.approx(142_113.0866 * 10_000.0)
+    assert reit["available_date"] == date(2026, 6, 15)
+    assert reit["share_available_date"] == date(2026, 6, 15)
 
     assert client.by_code_calls == [
         ("fund_nav", "159501.SZ,180101.SZ"),

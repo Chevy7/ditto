@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ditto_data.lake._align.common import (
-    CN_INDEX_MARKETS,
     OPEN_ENDED_SENTINEL,
     AlignmentContext,
     financial_effective_ann_expr,
@@ -24,7 +23,6 @@ from ditto_data.lake._align.vintages import (
 )
 
 __all__ = [
-    "CN_INDEX_MARKETS",
     "OPEN_ENDED_SENTINEL",
     "AlignmentContext",
     "AlignmentLoadRequest",

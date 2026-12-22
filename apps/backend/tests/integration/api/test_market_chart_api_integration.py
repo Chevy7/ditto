@@ -160,7 +160,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
         },
     ]
     app, fx, pool = _build_chart_app(tmp_path, stock_bars=bars)
-    version_id = fx.lake_market.version_id("eq_bars_daily")
+    version_id = fx.lake_market.version_id("eq_bar_daily")
     try:
         with TestClient(app) as client:
             pre_open = client.get(

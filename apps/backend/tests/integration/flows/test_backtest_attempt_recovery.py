@@ -67,7 +67,7 @@ def _seed_lake_backtest_inputs() -> str:
     ]
     index_rows = [
         {
-            "index_code": "000300.SH",
+            "instrument_id": 3_000_001,
             "trade_date": day,
             "open": 2200.0 + i * 0.5,
             "high": 2210.0 + i * 0.5,
@@ -76,6 +76,7 @@ def _seed_lake_backtest_inputs() -> str:
             "pre_close": 2204.5 + i * 0.5,
             "volume": 100_000_000.0,
             "amount": 1_000_000_000.0,
+            "change_rate": 0.0,
         }
         for i, day in enumerate(open_days)
     ]
@@ -167,7 +168,7 @@ def _seed_lake_backtest_inputs() -> str:
             ),
             state="draft",
         )
-        return container.get(LakeMarketReader).version_id("etf_bars_nav_daily")
+        return container.get(LakeMarketReader).version_id("etf_bar_daily")
 
 
 def _execution_facts(run_id: str):

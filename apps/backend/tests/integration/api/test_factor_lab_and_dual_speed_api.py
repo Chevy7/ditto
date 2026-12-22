@@ -123,8 +123,6 @@ def _seed_synthetic_lake(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -139,32 +137,28 @@ def _seed_synthetic_lake(
                     "up_limit": round(pre_close * 1.10, 2),
                     "down_limit": round(pre_close * 0.90, 2),
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
-                    "source": "test",
                 }
             )
             price = close
         ind_rows.append(
             {
+                "taxonomy": "sw_2021",
                 "instrument_id": i,
-                "ticker": f"60000{i}.SH",
-                "industry_code": "SW_TECH" if i <= 4 else "SW_FIN",
-                "industry_name": "Tech" if i <= 4 else "Finance",
+                "l1_code": "SW_TECH" if i <= 4 else "SW_FIN",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
 
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(eq_rows),
         partition_key="2024",
     )
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(ind_rows),
     )
     return lake_query, ref_store, cat_store

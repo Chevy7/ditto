@@ -24,7 +24,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_features.panel.panel_builder import FactorPanelBuilder
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -66,6 +66,7 @@ def _build_env(
     *,
     days: list[date],
     mutate_future_day: date | None = None,
+    one_word_stock4_day: date | None = None,
 ) -> tuple[
     Wave2EodSignalAutomation,
     SQLiteStrategySpecStore,
@@ -99,32 +100,48 @@ def _build_env(
         for i in range(1, 5)
     ]
     ref_store.upsert_instruments(masters)
+    ref_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit", sector_code="SW_TECH", sector_name="Tech", level=1
+            )
+        ]
+    )
 
     eq_rows: list[dict[str, object]] = []
     for i in range(1, 5):
         # Monotonic slopes yield deterministic rank: Stock4 > Stock3 > Stock2 > Stock1
         px = 10.0 + i
-        for idx, d in enumerate(days):
+        for d in days:
             pre_close = px
             growth = 1.002 + 0.004 * i
             if mutate_future_day is not None and d > mutate_future_day:
                 # Future mutation MUST NOT leak into signal_date <= mutate_future_day
                 growth = 1.09 if i == 1 else 0.91
-            close = round(pre_close * growth, 4)
-            open_p = round(pre_close * 1.001, 4)
-            # Deliberately differentiate VWAP (amount / volume) from open_p
-            vwap_p = round(open_p * 1.02, 4)
+            up_lim = round(pre_close * 1.10, 2)
+            down_lim = round(pre_close * 0.90, 2)
+            one_word = (
+                i == 4 and one_word_stock4_day is not None and d == one_word_stock4_day
+            )
+            if one_word:
+                open_p = high_p = low_p = close = up_lim
+                vwap_p = up_lim
+            else:
+                close = round(pre_close * growth, 4)
+                open_p = round(pre_close * 1.001, 4)
+                # Deliberately differentiate VWAP (amount / volume) from open_p
+                vwap_p = round(open_p * 1.02, 4)
+                high_p = round(max(open_p, close, vwap_p) * 1.01, 4)
+                low_p = round(min(open_p, close, vwap_p) * 0.99, 4)
             vol = 1_000_000.0
             amt = round(vwap_p * vol, 2)
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
-                    "high": round(max(open_p, close, vwap_p) * 1.01, 4),
-                    "low": round(min(open_p, close, vwap_p) * 0.99, 4),
+                    "high": high_p,
+                    "low": low_p,
                     "close": close,
                     "pre_close": pre_close,
                     "volume": vol,
@@ -132,30 +149,26 @@ def _build_env(
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "up_limit": round(pre_close * 1.10, 2),
-                    "down_limit": round(pre_close * 0.90, 2),
+                    "up_limit": up_lim,
+                    "down_limit": down_lim,
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": (i == 4 and idx == len(days) - 2),
-                    "source": "test",
                 }
             )
             px = close
 
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             [
                 {
+                    "taxonomy": "sw_pit",
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "industry_code": "SW_TECH",
-                    "industry_name": "Tech",
+                    "l1_code": "SW_TECH",
+                    "raw_effective_from": date(2020, 1, 1),
                     "effective_from": date(2020, 1, 1),
-                    "effective_to": None,
+                    "effective_to": date(9999, 12, 31),
+                    "available_date": date(2020, 1, 1),
                 }
                 for i in range(1, 5)
             ]
@@ -283,7 +296,7 @@ def test_wave2_signal_generation_and_paper_auto_follow_next_open_vs_vwap_idempot
         journal,
         _paper_store,
         pools,
-    ) = _build_env(tmp_path, days=days)
+    ) = _build_env(tmp_path, days=days, one_word_stock4_day=signal_day)
     try:
         spec = _active_strategy()
         strategy_store.save(spec)

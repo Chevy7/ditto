@@ -1,4 +1,4 @@
-"""Point-in-time selection from Tier 1 ``fin_statements_pit`` statements."""
+"""Point-in-time selection from Tier 1 ``fin_statement_vintages`` statements."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def read_financial_history(
     statement_type = _DATASET_TO_STATEMENT_TYPE.get(dataset, dataset)
     try:
         versions = lake_market.query_dataset(
-            "fin_statements_pit",
+            "fin_statement_vintages",
             clock=clock,
             instrument_ids=[instrument_id],
         )
@@ -60,7 +60,7 @@ def read_financial_history(
     if versions.is_empty():
         return None
 
-    version_id = lake_market.version_id("fin_statements_pit")
+    version_id = lake_market.version_id("fin_statement_vintages")
     knowledge_expr = pl.coalesce(["first_ann_date", "ann_date"])
     return (
         versions.with_columns(knowledge_expr.alias("_knowledge_date"))

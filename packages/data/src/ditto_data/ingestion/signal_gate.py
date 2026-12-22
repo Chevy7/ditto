@@ -72,10 +72,10 @@ __all__ = [
 # (hard-blocking on both transient errors and permission denials).
 BASE_TIER1_SIGNAL_DATASETS: Final[frozenset[str]] = frozenset(
     {
-        "eq_bars_daily",
+        "eq_bar_daily",
         "eq_valuation_daily",
-        "etf_bars_nav_daily",
-        "idx_bars_daily",
+        "etf_bar_daily",
+        "idx_bar_daily",
         "eq_limit_hit_daily",
     }
 )
@@ -92,35 +92,35 @@ _DSL_PREFIX_TO_DATASET: Final[tuple[tuple[str, str], ...]] = (
     ("sell_lg", "eq_moneyflow_daily"),
     ("moneyflow", "eq_moneyflow_daily"),
     ("mf_", "eq_moneyflow_daily"),
-    ("winner_rate", "eq_chip_dist_daily"),
-    ("chip_cost_", "eq_chip_dist_daily"),
-    ("weighted_avg_cost", "eq_chip_dist_daily"),
-    ("hist_low_price", "eq_chip_dist_daily"),
-    ("hist_high_price", "eq_chip_dist_daily"),
-    ("cost_50pct", "eq_chip_dist_daily"),
-    ("weight_avg", "eq_chip_dist_daily"),
-    ("cyq_", "eq_chip_dist_daily"),
-    ("roe_", "fin_metrics_ttm"),
-    ("roa_", "fin_metrics_ttm"),
-    ("revenue_", "fin_metrics_ttm"),
-    ("net_profit_", "fin_metrics_ttm"),
-    ("deducted_net_profit_", "fin_metrics_ttm"),
-    ("profit_dedt", "fin_metrics_ttm"),
-    ("fcff_", "fin_metrics_ttm"),
-    ("ocf_", "fin_metrics_ttm"),
-    ("op_profit_", "fin_metrics_ttm"),
-    ("eps_", "fin_metrics_ttm"),
-    ("gross_margin", "fin_metrics_ttm"),
-    ("net_margin", "fin_metrics_ttm"),
-    ("debt_to_assets", "fin_metrics_ttm"),
-    ("current_ratio", "fin_metrics_ttm"),
-    ("bps", "fin_metrics_ttm"),
-    ("ocfps", "fin_metrics_ttm"),
+    ("winner_rate", "eq_chip_distribution_daily"),
+    ("chip_cost_", "eq_chip_distribution_daily"),
+    ("weighted_avg_cost", "eq_chip_distribution_daily"),
+    ("hist_low_price", "eq_chip_distribution_daily"),
+    ("hist_high_price", "eq_chip_distribution_daily"),
+    ("cost_50pct", "eq_chip_distribution_daily"),
+    ("weight_avg", "eq_chip_distribution_daily"),
+    ("cyq_", "eq_chip_distribution_daily"),
+    ("roe_", "fin_metric_vintages"),
+    ("roa_", "fin_metric_vintages"),
+    ("revenue_", "fin_metric_vintages"),
+    ("net_profit_", "fin_metric_vintages"),
+    ("deducted_net_profit_", "fin_metric_vintages"),
+    ("profit_dedt", "fin_metric_vintages"),
+    ("fcff_", "fin_metric_vintages"),
+    ("ocf_", "fin_metric_vintages"),
+    ("op_profit_", "fin_metric_vintages"),
+    ("eps_", "fin_metric_vintages"),
+    ("gross_margin", "fin_metric_vintages"),
+    ("net_margin", "fin_metric_vintages"),
+    ("debt_to_assets", "fin_metric_vintages"),
+    ("current_ratio", "fin_metric_vintages"),
+    ("bps", "fin_metric_vintages"),
+    ("ocfps", "fin_metric_vintages"),
     ("delayed_disclosure_flag", "fin_earnings_events"),
     ("has_non_standard_audit", "fin_earnings_events"),
     ("margin_buy", "eq_margin_daily"),
     ("short_sell", "eq_margin_daily"),
-    ("is_margin_eligible", "eq_margin_daily"),
+    ("is_margin_eligible", "ref_margin_eligibility_intervals"),
     ("pledge_ratio", "corp_equity_pledge_weekly"),
     ("holder_count", "corp_holder_count_events"),
     ("holder_num", "corp_holder_count_events"),
@@ -129,23 +129,24 @@ _DSL_PREFIX_TO_DATASET: Final[tuple[tuple[str, str], ...]] = (
     ("limit_turnover_amount", "eq_limit_hit_daily"),
     ("seal_order_amount", "eq_limit_hit_daily"),
     ("limit_amount", "eq_limit_hit_daily"),
-    ("inst_net_buy", "eq_dragon_tiger_inst_daily"),
-    ("top_list", "eq_dragon_tiger_inst_daily"),
-    ("ind_net_amount", "idx_ths_sector_moneyflow_daily"),
-    ("industry_flow", "idx_ths_sector_moneyflow_daily"),
+    ("inst_net_buy", "eq_dragon_tiger_seat_daily"),
+    ("top_list", "eq_dragon_tiger_seat_daily"),
+    ("ind_net_amount", "idx_sector_moneyflow_daily"),
+    ("industry_flow", "idx_sector_moneyflow_daily"),
     ("basis_rate", "fut_index_basis_daily"),
     ("futures_basis", "fut_index_basis_daily"),
-    ("cn_cpi", "macro_cn_indicators_pit"),
-    ("cn_ppi", "macro_cn_indicators_pit"),
-    ("cn_pmi", "macro_cn_indicators_pit"),
-    ("cn_m2", "macro_cn_indicators_pit"),
-    ("cn_bond_yield", "macro_cn_indicators_pit"),
-    ("shibor", "macro_cn_indicators_pit"),
-    ("lpr_", "macro_cn_indicators_pit"),
-    ("us_", "macro_us_indicators_pit"),
-    ("vix", "macro_us_indicators_pit"),
-    ("dxy", "macro_us_indicators_pit"),
-    ("fed_", "macro_us_indicators_pit"),
+    ("cn_cpi", "macro_cn_indicator_vintages"),
+    ("cn_ppi", "macro_cn_indicator_vintages"),
+    ("cn_pmi", "macro_cn_indicator_vintages"),
+    ("cn_m2", "macro_cn_indicator_vintages"),
+    ("cn_bond_yield", "rate_cn_yield_daily"),
+    ("shibor", "macro_cn_indicator_vintages"),
+    ("lpr_", "macro_cn_indicator_vintages"),
+    ("us_bond_yield", "rate_us_yield_daily"),
+    ("us_", "macro_us_indicator_vintages"),
+    ("vix", "macro_us_indicator_vintages"),
+    ("dxy", "macro_us_indicator_vintages"),
+    ("fed_", "macro_us_indicator_vintages"),
 )
 
 _DAILY_RUN_SCAN_LIMIT: Final[int] = 40
@@ -185,9 +186,9 @@ def extract_strategy_dsl_datasets(
         if u.exclude_recent_earnings_loss_30d or u.exclude_non_standard_audit:
             deps.add("fin_earnings_events")
         if u.asset_class == "etf":
-            deps.add("etf_bars_nav_daily")
+            deps.add("etf_bar_daily")
         else:
-            deps.add("eq_bars_daily")
+            deps.add("eq_bar_daily")
             deps.add("eq_valuation_daily")
 
         for term in spec.alpha.factors:
@@ -197,9 +198,9 @@ def extract_strategy_dsl_datasets(
             deps.update(_infer_datasets_from_text(rule.column))
 
         if spec.regime.macro_regime_filter != "none":
-            deps.add("macro_cn_indicators_pit")
+            deps.add("macro_cn_indicator_vintages")
         if spec.regime.benchmark_ma_window is not None:
-            deps.add("idx_bars_daily")
+            deps.add("idx_bar_daily")
     return frozenset(deps)
 
 

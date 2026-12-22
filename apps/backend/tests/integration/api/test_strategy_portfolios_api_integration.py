@@ -103,8 +103,6 @@ def _seed_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -119,18 +117,12 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ticker": f"60000{i}.SH",
                     "pe": 12.0 + i * 2.0,
                     "pe_ttm": 12.0 + i * 2.0,
                     "pb": 2.0,
@@ -148,21 +140,22 @@ def _seed_lake(state_root: Path) -> list[date]:
             px = close
         ind_rows.append(
             {
+                "taxonomy": "sw_2021",
                 "instrument_id": i,
-                "ticker": f"60000{i}.SH",
-                "industry_code": "SW_ELEC" if i <= 2 else "SW_BANK",
-                "industry_name": "电子" if i <= 2 else "银行",
+                "l1_code": "SW_ELEC" if i <= 2 else "SW_BANK",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
 
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     return days
 

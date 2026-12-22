@@ -532,11 +532,22 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
         frame=pl.DataFrame(
             {
                 "instrument_id": [1001, 1001, 1001],
-                "ticker": ["600519.SH", "600519.SH", "600519.SH"],
                 "ann_date": [
                     date(2026, 6, 10),
                     date(2026, 6, 10),
                     date(2026, 6, 15),
+                ],
+                "available_date": [
+                    date(2026, 6, 10),
+                    date(2026, 6, 10),
+                    date(2026, 6, 15),
+                ],
+                "event_key": ["unlock-1", "unlock-2", "unlock-3"],
+                "is_cancelled": [False, False, False],
+                "superseded_date": [
+                    date(9999, 12, 31),
+                    date(9999, 12, 31),
+                    date(9999, 12, 31),
                 ],
                 "unlock_date": [
                     date(2026, 6, 16),
@@ -561,8 +572,11 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
         frame=pl.DataFrame(
             {
                 "instrument_id": [1001],
-                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 6, 10)],
+                "available_date": [date(2026, 6, 10)],
+                "event_key": ["div-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "imp_ann_date": [date(2026, 6, 10)],
                 "ex_date": [date(2026, 6, 15)],
                 "record_date": [date(2026, 6, 12)],

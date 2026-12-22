@@ -171,6 +171,21 @@ class ETFTrackingResponse(BaseModel):
         )
 
 
+_REF_TO_HTTP_ASSET_CLASS: dict[str, AssetClass] = {
+    "stock": AssetClass.STOCK,
+    "etf": AssetClass.ETF,
+    "index": AssetClass.INDEX,
+    "future": AssetClass.FUTURE,
+    "futures": AssetClass.FUTURE,
+    "bond": AssetClass.BOND,
+    "cb": AssetClass.BOND,
+    "fund": AssetClass.FUND,
+}
+_NON_HTTP_REFERENCE_ASSET_CLASSES: frozenset[str] = frozenset(
+    {"rate", "fx", "commodity", "crypto"}
+)
+
+
 def to_instrument(row: dict[str, Any]) -> Instrument:
     """
     将数据库行转换为 Instrument 模型.
@@ -186,12 +201,16 @@ def to_instrument(row: dict[str, Any]) -> Instrument:
     # 处理 is_active 字段：数据库中可能存储为 0/1 或 True/False
     is_active_raw = row.get("is_active")
     is_active = bool(is_active_raw) if is_active_raw is not None else True
+    raw_asset = str(row["asset_class"]).strip().lower()
+    asset_class = _REF_TO_HTTP_ASSET_CLASS.get(raw_asset) or AssetClass(
+        row["asset_class"]
+    )
 
     return Instrument(
         instrument_id=InstrumentId(row["instrument_id"]),
         ticker=row["ticker"],
         name=row["name"],
-        asset_class=AssetClass(row["asset_class"]),
+        asset_class=asset_class,
         exchange=row["exchange"],
         list_date=row.get("list_date"),
         is_active=is_active,
@@ -214,6 +233,9 @@ def to_instrument_list(df: pl.DataFrame) -> list[Instrument]:
 
     result: list[Instrument] = []
     for row in df.to_dicts():
+        raw_asset = str(row.get("asset_class") or "").strip().lower()
+        if raw_asset in _NON_HTTP_REFERENCE_ASSET_CLASSES:
+            continue
         result.append(to_instrument(row))
 
     return result

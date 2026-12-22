@@ -36,6 +36,7 @@ from ditto_data.ingestion.fetchers._common import (
     _split_date_windows,
 )
 from ditto_data.ingestion.guards import DEFAULT_PROVIDER_PAGE_CAPS
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.sources.tushare.adapters.smart_money import (
     SmartMoneyTushareAdapter,
@@ -98,13 +99,13 @@ def _clean_smart_holder_frame(
     joined: pl.DataFrame,
     *,
     dataset_key: str,
+    reference_store: ReferenceReaderPort | None = None,
     catalog_store: LakeCatalogStore | None = None,
     target_date: date,
 ) -> pl.DataFrame:
     if dataset_key == "corp_insider_trade_events":
         shaped = joined.select(
             pl.col("instrument_id").cast(pl.Int64),
-            pl.col("ts_code").cast(pl.String).alias("ticker"),
             pl.col("ann_date").cast(pl.Date),
             _opt_str(joined, "holder_name").alias("holder_name"),
             _opt_str(joined, "holder_type").alias("holder_type"),
@@ -114,10 +115,9 @@ def _clean_smart_holder_frame(
             _opt_float(joined, "after_share").alias("post_trade_shares"),
             _opt_float(joined, "after_ratio").alias("post_trade_holding_ratio"),
             _opt_float(joined, "avg_price").alias("avg_price"),
-            _opt_float(joined, "total_share").alias("total_shares"),
             _opt_date(joined, "begin_date").alias("begin_date"),
             _opt_date(joined, "close_date").alias("close_date"),
-            _opt_str(joined, "cur_stage").alias("disclosure_stage"),
+            _opt_str(joined, "cur_stage").alias("event_stage"),
         )
         required_pk = (
             "instrument_id",
@@ -148,9 +148,21 @@ def _clean_smart_holder_frame(
                 )
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
-        # Only drop verbatim full-row duplicates (same-page upstream echoes);
-        # never collapse distinct events on a narrower key.
-        return cleaned.unique(maintain_order=True)
+        deduped = cleaned.unique(
+            subset=[
+                "instrument_id",
+                "ann_date",
+                "holder_name",
+                "trade_direction",
+                "begin_date",
+                "close_date",
+            ],
+            keep="last",
+            maintain_order=True,
+        )
+        return enrich_event_lifecycle_columns(
+            dataset_key, deduped, reference_store=reference_store
+        )
     if dataset_key == "corp_holder_count_events":
         required_cols = ("instrument_id", "ann_date", "end_date", "holder_num")
         cleaned, dropped_count = _filter_required_columns(
@@ -183,9 +195,8 @@ def _clean_smart_holder_frame(
                 )
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
-        return cleaned.select(
+        deduped = cleaned.select(
             pl.col("instrument_id").cast(pl.Int64),
-            pl.col("ts_code").cast(pl.String).alias("ticker"),
             pl.col("ann_date").cast(pl.Date),
             pl.col("end_date").cast(pl.Date).alias("record_date"),
             pl.col("holder_num")
@@ -194,9 +205,12 @@ def _clean_smart_holder_frame(
             .cast(pl.Int64)
             .alias("holder_count"),
         ).unique(
-            subset=["instrument_id", "ann_date", "record_date"],
+            subset=["instrument_id", "record_date", "ann_date"],
             keep="last",
             maintain_order=True,
+        )
+        return enrich_event_lifecycle_columns(
+            dataset_key, deduped, reference_store=reference_store
         )
     return joined
 
@@ -425,6 +439,7 @@ def fetch_smart_holder_window(
     return _clean_smart_holder_frame(
         joined,
         dataset_key=dataset_key,
+        reference_store=reference_store,
         catalog_store=catalog_store,
         target_date=target_date,
     )

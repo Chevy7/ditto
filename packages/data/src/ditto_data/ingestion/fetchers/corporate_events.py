@@ -22,6 +22,7 @@ from ditto_data.catalog.lake_catalog_store import (
 from ditto_data.errors.network import OffsetLimitExceededError
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
+    _attach_available_date_offset,
     _collect_daily_parts,
     _DailyCollectOptions,
     _date_expr,
@@ -35,6 +36,7 @@ from ditto_data.ingestion.fetchers._common import (
     _query_range_with_bisection,
     resolve_equity_instrument_ids,
 )
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.schemas import (
     attach_dividend_terms_hash,
     empty_lake_frame,
@@ -122,18 +124,30 @@ def fetch_corp_equity_pledge_weekly_dates(
     if merged.is_empty():
         return empty_lake_frame("corp_equity_pledge_weekly")
     raw_ratio = _opt_float(merged, "pledge_ratio", 0.01)
-    return merged.select(
+    base = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_int(merged, "pledge_count").alias("pledge_count"),
         _opt_float(merged, "unrest_pledge", 10_000.0).alias(
             "unrestricted_pledged_shares"
         ),
         _opt_float(merged, "rest_pledge", 10_000.0).alias("restricted_pledged_shares"),
-        _opt_float(merged, "total_share", 10_000.0).alias("total_shares"),
         raw_ratio.alias("pledge_ratio"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
+    return _attach_available_date_offset(
+        base,
+        date_col="trade_date",
+        offset_days=2,
+        reference_store=reference_store,
+    ).select(
+        "instrument_id",
+        "trade_date",
+        "available_date",
+        "pledge_count",
+        "unrestricted_pledged_shares",
+        "restricted_pledged_shares",
+        "pledge_ratio",
+    )
 
 
 _SHARE_FLOAT_SINGLE_PAGE_LIMIT: Final[int] = 6000
@@ -471,7 +485,6 @@ def fetch_smart_share_float_range(
         return empty_lake_frame("corp_share_unlock_events")
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
         pl.col("unlock_date").cast(pl.Date),
         _opt_float(merged, "float_share", 10_000.0).alias("unlock_shares"),
@@ -481,13 +494,12 @@ def fetch_smart_share_float_range(
     )
     pk_cols = [
         "instrument_id",
-        "ticker",
         "ann_date",
         "unlock_date",
         "holder_name",
         "share_type",
     ]
-    return (
+    aggregated = (
         shaped.group_by(pk_cols, maintain_order=True)
         .agg(
             pl.when(pl.col("unlock_shares").is_not_null().any())
@@ -503,7 +515,6 @@ def fetch_smart_share_float_range(
         )
         .select(
             "instrument_id",
-            "ticker",
             "ann_date",
             "unlock_date",
             "unlock_shares",
@@ -511,6 +522,9 @@ def fetch_smart_share_float_range(
             "holder_name",
             "share_type",
         )
+    )
+    return enrich_event_lifecycle_columns(
+        "corp_share_unlock_events", aggregated, reference_store=reference_store
     )
 
 
@@ -584,9 +598,8 @@ def fetch_smart_repurchase_range(
         merged = merged.filter(pl.col("ann_date") <= end_date)
     if merged.is_empty():
         return empty_lake_frame("corp_repurchase_events")
-    return merged.select(
+    deduped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
         pl.col("cutoff_date").cast(pl.Date),
         pl.col("expiration_date").cast(pl.Date),
@@ -604,6 +617,9 @@ def fetch_smart_repurchase_range(
             "expiration_date",
         ],
         keep="last",
+    )
+    return enrich_event_lifecycle_columns(
+        "corp_repurchase_events", deduped, reference_store=reference_store
     )
 
 
@@ -681,7 +697,6 @@ def _shape_ref_dividend(
     shaped = attach_dividend_terms_hash(
         merged.select(
             pl.col("instrument_id").cast(pl.Int64),
-            pl.col("ts_code").cast(pl.String).alias("ticker"),
             pl.col("ann_date").cast(pl.Date),
             pl.col("imp_ann_date").cast(pl.Date),
             pl.col("ex_date").cast(pl.Date),
@@ -699,7 +714,7 @@ def _shape_ref_dividend(
             _opt_str(merged, "update_flag").alias("update_flag"),
         )
     )
-    return shaped.unique(
+    deduped = shaped.unique(
         subset=[
             "instrument_id",
             "ann_date",
@@ -712,6 +727,9 @@ def _shape_ref_dividend(
         ],
         keep="last",
         maintain_order=True,
+    )
+    return enrich_event_lifecycle_columns(
+        "corp_dividend_events", deduped, reference_store=reference_store
     )
 
 

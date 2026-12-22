@@ -226,22 +226,26 @@ def _limit_number(value: object) -> float | None:
 
 
 def _bar_price_limits(
-    dataset: str, row: dict[str, object]
+    dataset: str,
+    row: dict[str, object],
+    *,
+    master_limit_pct: float | None = None,
 ) -> tuple[float | None, float | None]:
     """
     Exchange limit prices for one lake bar.
 
-    ``eq_bars_daily`` stores ``up_limit``/``down_limit``. ``etf_bars_nav_daily``
-    only stores ``pre_close`` and ``price_limit_rate``, so its limits come from
-    the shared ``etf_price_limits`` rule; a missing ratio falls back to the 10%
-    main board ETF default instead of switching interception off.
+    Both ``eq_bar_daily`` and ``etf_bar_daily`` persist ``up_limit``/``down_limit``;
+    ETF bars without persisted limits fall back to the shared ``etf_price_limits``
+    rule with ``master_limit_pct`` from ``reference.etf_profile``.
     """
-    if dataset == "eq_bars_daily":
-        return _limit_number(row.get("up_limit")), _limit_number(row.get("down_limit"))
+    up_lim = _limit_number(row.get("up_limit"))
+    down_lim = _limit_number(row.get("down_limit"))
+    if dataset == "eq_bar_daily" or (up_lim is not None and down_lim is not None):
+        return up_lim, down_lim
     pre_close = _limit_number(row.get("pre_close"))
     if pre_close is None:
         return None, None
-    return etf_price_limits(pre_close, row.get("price_limit_rate"))
+    return etf_price_limits(pre_close, row.get("price_limit_rate"), master_limit_pct)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1061,7 +1065,7 @@ class Wave2EodSignalAutomation:
         start_d = as_of_date - timedelta(days=int(lookback_days * 1.8) + 10)
         clock = QueryClock.post_close(as_of_date)
         frames: list[pl.DataFrame] = []
-        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+        for dataset in ("eq_bar_daily", "etf_bar_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1111,7 +1115,7 @@ class Wave2EodSignalAutomation:
         """Load strictly PIT-visible close price on or before ``signal_date``."""
         clock = QueryClock.post_close(signal_date)
         start = signal_date - timedelta(days=15)
-        for dataset in ("etf_bars_nav_daily", "eq_bars_daily"):
+        for dataset in ("etf_bar_daily", "eq_bar_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1807,7 +1811,7 @@ class Wave2EodSignalAutomation:
                     decision_at=decision_at,
                     execution_at=execution_at,
                     market=PaperMarketSnapshotInput(
-                        dataset_id="etf_bars_nav_daily" if is_etf else "eq_bars_daily",
+                        dataset_id="etf_bar_daily" if is_etf else "eq_bar_daily",
                         source="lake_v2",
                         source_snapshot_id=f"lake-v2:{trade_date.isoformat()}",
                         observed_at=execution_at,
@@ -1863,22 +1867,23 @@ class Wave2EodSignalAutomation:
         signal_date: date,
         window: int,
     ) -> tuple[float, ...] | None:
+        csi_iid = self._reference_store.resolve_instrument_id("000300.SH")
+        if csi_iid is None:
+            return None
         try:
             idx_df = self._lake_query.query(
-                "idx_bars_daily",
+                "idx_bar_daily",
                 clock=QueryClock.post_close(signal_date),
                 start_date=signal_date - timedelta(days=int(window * 2) + 30),
                 end_date=signal_date,
+                instrument_ids=[csi_iid],
             )
         except Exception:
             return None
-        if idx_df.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
-            idx_df.columns
-        ):
+        if idx_df.is_empty() or not {"trade_date", "close"}.issubset(idx_df.columns):
             return None
         sub = (
-            idx_df.filter(pl.col("index_code") == "000300.SH")
-            .sort("trade_date")
+            idx_df.sort("trade_date")
             .unique(subset=["trade_date"], keep="last")
             .sort("trade_date")
         )
@@ -1908,7 +1913,13 @@ class Wave2EodSignalAutomation:
         clock = QueryClock.post_close(trade_date)
         bars: dict[int, _ExecBar] = {}
         without_limits: list[int] = []
-        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+        ref_store = getattr(self, "_reference_store", None)
+        etf_profiles = (
+            ref_store.list_etf_profiles()
+            if ref_store is not None and hasattr(ref_store, "list_etf_profiles")
+            else {}
+        )
+        for dataset in ("eq_bar_daily", "etf_bar_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1924,7 +1935,14 @@ class Wave2EodSignalAutomation:
                 open_p = float(row.get("open") or close_p)
                 vol = float(row.get("volume") or 0.0)
                 amt = float(row.get("amount") or 0.0)
-                limit_up, limit_down = _bar_price_limits(dataset, row)
+                prof = etf_profiles.get(iid) if dataset == "etf_bar_daily" else None
+                limit_up, limit_down = _bar_price_limits(
+                    dataset,
+                    row,
+                    master_limit_pct=prof.price_limit_rate
+                    if prof is not None
+                    else None,
+                )
                 if limit_up is None or limit_down is None:
                     without_limits.append(iid)
                 bars[iid] = _ExecBar(
@@ -2035,7 +2053,7 @@ def _load_daily_closes_by_date(
     if not instrument_ids:
         return prices_by_date
     clock = QueryClock.post_close(end_date)
-    for ds in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for ds in ("eq_bar_daily", "etf_bar_daily"):
         try:
             df = lake_query.query(
                 ds,
@@ -2144,7 +2162,7 @@ def _load_peak_and_latest_closes(
     peak_by_iid: dict[int, float] = {}
     latest_by_iid: dict[int, float] = {}
     clock = QueryClock.post_close(signal_date)
-    for ds in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for ds in ("eq_bar_daily", "etf_bar_daily"):
         try:
             hist_df = lake_query.query(
                 ds,

@@ -63,35 +63,42 @@ class SetupDiagnosis:
     probe_error: str | None = None
 
 
-# Explicit Tushare points requirement per lake dataset (authoritative 27 tables)
+# Explicit Tushare points requirement per lake dataset (authoritative 34 tables)
 TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
-    "eq_bars_daily": (120, "日线行情与复权因子"),
+    "eq_bar_daily": (120, "日线行情与复权因子"),
     "eq_valuation_daily": (2000, "PE/PB/换手率/总市值"),
-    "etf_bars_nav_daily": (2000, "ETF 日线/份额/复权"),
+    "etf_bar_daily": (2000, "ETF 日线行情与复权"),
+    "etf_nav_daily": (2000, "ETF 单位净值与场内份额"),
     "etf_dividend_events": (2000, "ETF 分红"),
-    "idx_bars_daily": (2000, "宽基与申万指数行情"),
+    "idx_bar_daily": (2000, "A 股宽基与申万指数行情"),
+    "idx_global_bar_daily": (2000, "全球主要指数行情"),
     "idx_valuation_daily": (2000, "指数估值 PE/PB"),
     "fut_index_basis_daily": (2000, "股指期货主力贴水/升水"),
     "eq_moneyflow_daily": (2000, "个股资金流"),
-    "eq_chip_dist_daily": (5000, "筹码胜率与分布"),
+    "eq_chip_distribution_daily": (5000, "筹码胜率与分布"),
     "eq_limit_hit_daily": (2000, "涨跌停与连板统计"),
-    "eq_dragon_tiger_inst_daily": (2000, "龙虎榜及机构席位"),
-    "idx_ths_sector_moneyflow_daily": (2000, "行业资金流"),
-    "fin_statements_pit": (2000, "PIT 原始三表与快报"),
-    "fin_metrics_ttm": (2000, "PIT TTM 派生财务"),
+    "eq_dragon_tiger_seat_daily": (2000, "龙虎榜及机构席位"),
+    "idx_sector_moneyflow_daily": (2000, "行业资金流"),
+    "fin_statement_vintages": (2000, "PIT 原始三表与快报"),
+    "fin_metric_vintages": (2000, "PIT TTM 派生财务"),
     "fin_earnings_events": (2000, "业绩预告/快报事件"),
     "corp_share_unlock_events": (2000, "限售股解禁排雷"),
     "corp_repurchase_events": (2000, "上市公司回购"),
     "corp_insider_trade_events": (2000, "重要股东增减持"),
     "corp_holder_count_events": (2000, "股东户数筹码集中度"),
-    "eq_margin_daily": (2000, "个股两融余额与标的资格"),
+    "eq_margin_daily": (2000, "个股两融余额"),
     "corp_equity_pledge_weekly": (2000, "上市公司股权质押比例"),
     "corp_dividend_events": (2000, "分红送转参考表"),
-    "ref_industry_membership_intervals": (2000, "申万行业 PIT 历史归属"),
-    "idx_constituent_weights_monthly": (2000, "指数成分股权重"),
-    "macro_cn_indicators_pit": (2000, "中国宏观利率与社融/PMI"),
-    "macro_us_indicators_pit": (0, "FRED 海外宏观 (无需 Tushare 积分)"),
-    "mkt_fx_commodity_bars_daily": (0, "汇率与大宗商品 (无需 Tushare 积分)"),
+    "ref_industry_intervals": (2000, "申万行业 PIT 历史归属"),
+    "ref_security_status_intervals": (2000, "ST 与证券简称变更区间"),
+    "ref_margin_eligibility_intervals": (2000, "两融标的资格区间"),
+    "idx_constituent_weight_monthly": (2000, "指数成分股权重"),
+    "rate_cn_yield_daily": (0, "中国国债收益率曲线 (无需 Tushare 积分)"),
+    "rate_us_yield_daily": (0, "美国国债收益率曲线 (无需 Tushare 积分)"),
+    "fx_bar_daily": (0, "汇率日线 (无需 Tushare 积分)"),
+    "commodity_spot_bar_daily": (0, "大宗商品现货日线 (无需 Tushare 积分)"),
+    "macro_cn_indicator_vintages": (2000, "中国宏观指标与社融/PMI"),
+    "macro_us_indicator_vintages": (0, "FRED 海外宏观 (无需 Tushare 积分)"),
 }
 
 
@@ -106,7 +113,7 @@ def _tier_label(points: int) -> Literal["free_or_120", "standard_2000", "pro_500
 def build_tushare_tier_matrix(
     detected_points: int | None,
 ) -> tuple[DatasetTierSpec, ...]:
-    """Build exact 26-table capability & degradation matrix for detected points."""
+    """Build exact 34-table capability & degradation matrix for detected points."""
     effective_pts = detected_points if detected_points is not None else 0
     rows: list[DatasetTierSpec] = []
     for ds_key in REGISTERED_LAKE_DATASETS:
@@ -198,7 +205,7 @@ def run_setup_diagnosis(
     save_token: bool = True,
     probe_fn: Callable[[str], tuple[int | None, str | None]] = probe_tushare_points,
 ) -> SetupDiagnosis:
-    """Resolve/save token, probe Tushare tier, and compute 26-table degradation."""
+    """Resolve/save token, probe Tushare tier, and compute 34-table degradation."""
     resolved_token = (token or "").strip()
     credential_origin = "none"
     if resolved_token:
@@ -265,7 +272,7 @@ def setup(
     ] = None,
     check_only: Annotated[
         bool,
-        typer.Option("--check-only", help="仅检测积分档位与 26 表降级矩阵, 不写入配置"),
+        typer.Option("--check-only", help="仅检测积分档位与 34 表降级矩阵, 不写入配置"),
     ] = False,
     start_date: Annotated[
         str | None,
@@ -276,7 +283,7 @@ def setup(
         typer.Option("--json", help="输出机器可读 JSON 诊断结果"),
     ] = False,
 ) -> None:
-    """冷启动引导: 校验 Tushare 积分档位、输出 26 表降级矩阵与首日回补指引。"""
+    """冷启动引导: 校验 Tushare 积分档位、输出 34 表降级矩阵与首日回补指引。"""
     ctx_root = ctx.obj.get("data_root") if ctx.obj else None
     raw_root = data_root or (
         str(ctx_root) if isinstance(ctx_root, str) and ctx_root else None
@@ -332,15 +339,15 @@ def setup(
     if diag.probe_error:
         typer.echo(f"Probe: {diag.probe_error}", err=True)
     typer.echo(
-        f"\n26 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
+        f"\n34 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
     )
     for row in diag.matrix:
         mark = "OK  " if row.available else "DEGR"
         typer.echo(
-            f"  [{mark}] {row.dataset_key:<24} "
+            f"  [{mark}] {row.dataset_key:<32} "
             f">= {row.required_points:<4} pts | {row.note}"
         )
     typer.echo(
-        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 26 表历史回补」"
+        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 34 表历史回补」"
         f"(建议起始日 {suggested_start})。"
     )

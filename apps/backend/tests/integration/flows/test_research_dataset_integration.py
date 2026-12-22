@@ -104,7 +104,7 @@ def _seed_lake_history(
     writer = container.get(LakePartitionWriter)
     lake_market = container.get(LakeMarketReader)
     is_etf = asset_kind == "etf"
-    dataset_key = "etf_bars_nav_daily" if is_etf else "eq_bars_daily"
+    dataset_key = "etf_bar_daily" if is_etf else "eq_bar_daily"
 
     rows = [
         InstrumentMasterRow(
@@ -190,7 +190,7 @@ def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
     if "universe_sources" not in kwargs:
         with closing(_make_test_container()) as container:
             lake_market = container.get(LakeMarketReader)
-            version_id = lake_market.version_id("eq_bars_daily")
+            version_id = lake_market.version_id("eq_bar_daily")
             kwargs["universe_sources"] = HistoricalUniverseSources(
                 universe_id="universe.cn.all",
                 asset_kind="stock",
@@ -770,7 +770,7 @@ class TestResearchDatasetBuildFlowIntegration:
         frame = pl.read_parquet(research_state / included["results"][0]["data_path"])
         assert frame["factor.alpha"].to_list() == [1e9, 1e9]
         assert any(
-            sid.startswith("lake-v2:eq_bars_daily:gen-")
+            sid.startswith("lake-v2:eq_bar_daily:gen-")
             for sid in included["results"][0]["source_snapshot_ids"]
         )
         # The same instant expressed in UTC produces the same values.
@@ -1030,7 +1030,7 @@ def test_research_revocation_before_completion_is_rejected(
                 revoke_after_insert,
             )
         before = catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
-        lake_ver = container.get(LakeMarketReader).version_id("eq_bars_daily")
+        lake_ver = container.get(LakeMarketReader).version_id("eq_bar_daily")
         with pytest.raises(AppQueryError, match="失败状态"):
             container.get(ResearchDatasetBuildProcess).build(
                 dataset_id=export_snapshot.dataset_id,
@@ -1108,7 +1108,7 @@ def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
             return frame
 
         monkeypatch.setattr(artifacts, "read_parquet", publish_after_spine_read)
-        lake_ver = container.get(LakeMarketReader).version_id("eq_bars_daily")
+        lake_ver = container.get(LakeMarketReader).version_id("eq_bar_daily")
         snapshot = container.get(ResearchDatasetBuildProcess).build(
             dataset_id="research.alpha_flow",
             start="2026-03-10",

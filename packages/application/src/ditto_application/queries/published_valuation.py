@@ -105,14 +105,14 @@ class PublishedValuation:
         unique_ids = tuple(sorted(set(instrument_ids)))
         if not unique_ids:
             if not self.data_version_ids:
-                self.data_version_ids = (self._lake_market.version_id("eq_bars_daily"),)
+                self.data_version_ids = (self._lake_market.version_id("eq_bar_daily"),)
             return
 
         by_asset = self._group_instruments(unique_ids)
         used_versions: list[str] = []
         for asset_class, ds_key in (
-            ("stock", "eq_bars_daily"),
-            ("etf", "etf_bars_nav_daily"),
+            ("stock", "eq_bar_daily"),
+            ("etf", "etf_bar_daily"),
         ):
             if by_asset[asset_class]:
                 used_versions.append(self._lake_market.version_id(ds_key))
@@ -125,7 +125,7 @@ class PublishedValuation:
                     cutoff=publication_cutoff,
                 )
         if by_asset["index"]:
-            used_versions.append(self._lake_market.version_id("idx_bars_daily"))
+            used_versions.append(self._lake_market.version_id("idx_bar_daily"))
             self._load_index_bars(
                 by_asset["index"],
                 clock=clock,
@@ -190,7 +190,7 @@ class PublishedValuation:
         end: date,
         cutoff: datetime,
     ) -> None:
-        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
         version_id = self._lake_market.version_id(dataset_key)
         ids = [row.instrument_id for row in instruments]
         exits = {row.instrument_id: row.delist_date for row in instruments}
@@ -229,28 +229,28 @@ class PublishedValuation:
         end: date,
         cutoff: datetime,
     ) -> None:
-        version_id = self._lake_market.version_id("idx_bars_daily")
-        code_to_row = {row.ts_code: row for row in instruments}
-        frame = self._lake_market.query_dataset(
-            "idx_bars_daily",
-            clock=clock,
-            start=start,
-            end=end,
-        )
-        loaded: dict[int, list[ValuationBar]] = {
-            row.instrument_id: [] for row in instruments
-        }
-        if not frame.is_empty():
-            filtered = frame.filter(pl.col("index_code").is_in(list(code_to_row))).sort(
-                "trade_date"
+        id_to_row = {row.instrument_id: row for row in instruments}
+        ids = list(id_to_row)
+        loaded: dict[int, list[ValuationBar]] = {iid: [] for iid in ids}
+        for ds_key in ("idx_bar_daily", "idx_global_bar_daily"):
+            version_id = self._lake_market.version_id(ds_key)
+            frame = self._lake_market.query_dataset(
+                ds_key,
+                clock=clock,
+                start=start,
+                end=end,
+                instrument_ids=ids,
             )
-            for row in filtered.iter_rows(named=True):
-                master = code_to_row.get(str(row["index_code"]))
+            if frame.is_empty():
+                continue
+            for row in frame.sort("trade_date").iter_rows(named=True):
+                iid = int(row["instrument_id"])
+                master = id_to_row.get(iid)
                 if master is None:
                     continue
                 bar = _bar(row, version_id, master.delist_date, cutoff)
                 if bar is not None:
-                    loaded[master.instrument_id].append(bar)
+                    loaded[iid].append(bar)
         for iid, rows in loaded.items():
             self.bars[iid] = tuple(rows)
 

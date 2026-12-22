@@ -57,13 +57,11 @@ def _setup_lake(
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1],
                 "trade_date": [date(2026, 5, 11)],
-                "ticker": ["600001.SH"],
-                "board": ["main"],
                 "open": [10.0],
                 "high": [10.5],
                 "low": [9.8],
@@ -77,12 +75,7 @@ def _setup_lake(
                 "limit_rule": ["main_10pct"],
                 "limit_source": ["exchange"],
                 "is_suspended": [False],
-                "is_st": [False],
-                "is_limit_up": [False],
-                "is_limit_down": [False],
-                "is_one_word_limit": [False],
                 "adj_status": ["OK"],
-                "source": ["tushare"],
             }
         ),
         partition_key="2026",
@@ -141,8 +134,12 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["600001.SH"],
                 "ann_date": [date(2026, 3, 1)],
+                "available_date": [date(2026, 3, 2)],
+                "event_key": ["insider-1"],
+                "event_stage": ["实施完成"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "holder_name": ["旧股东"],
                 "holder_type": ["C"],
                 "trade_direction": ["decrease"],
@@ -151,10 +148,8 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
                 "post_trade_shares": [10000.0],
                 "post_trade_holding_ratio": [0.01],
                 "avg_price": [10.0],
-                "total_shares": [1_000_000.0],
                 "begin_date": [date(2026, 2, 1)],
                 "close_date": [date(2026, 2, 20)],
-                "disclosure_stage": ["实施完成"],
             }
         ),
         partition_key="all",

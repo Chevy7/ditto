@@ -29,6 +29,8 @@ from ditto_data.intraday_cache.protocols import (
     LiveFullQuote,
     OrderBookLevel,
 )
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
+from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
@@ -42,7 +44,7 @@ from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -224,7 +226,29 @@ def _seed_lake(
         )
         for iid, ts_code, symbol, name, exchange, board, _ind, _mv, _base in _STOCKS
     ]
+    instruments.append(
+        InstrumentMasterRow(
+            instrument_id=3000001,
+            ts_code="000300.SH",
+            ticker="000300",
+            name="沪深300",
+            asset_class="index",
+            exchange="SSE",
+            list_date=date(2005, 4, 8),
+        )
+    )
     store.upsert_instruments(instruments)
+    store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code=code,
+                sector_name=name,
+                level=1,
+            )
+            for name, code in _IND_CODE.items()
+        ]
+    )
 
     # Exact OHLC overrides for 000001.SZ & 600519.SH around 2026-05-27..2026-06-05:
     # - 000001.SZ forms a clean 3-bar bullish FVG (May 27 high 9.40 < May 29 low 9.80)
@@ -332,20 +356,21 @@ def _seed_lake(
             )
             pre_close = cl
 
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit"] * len(_STOCKS),
                 "instrument_id": [s[0] for s in _STOCKS],
-                "ticker": [s[1] for s in _STOCKS],
-                "industry_code": [_IND_CODE[s[6]] for s in _STOCKS],
-                "industry_name": [s[6] for s in _STOCKS],
+                "l1_code": [_IND_CODE[s[6]] for s in _STOCKS],
+                "raw_effective_from": [date(2020, 1, 1)] * len(_STOCKS),
                 "effective_from": [date(2020, 1, 1)] * len(_STOCKS),
-                "effective_to": [None] * len(_STOCKS),
+                "effective_to": [OPEN_ENDED_SENTINEL] * len(_STOCKS),
+                "available_date": [date(2020, 1, 1)] * len(_STOCKS),
             }
         ),
     )
@@ -356,9 +381,8 @@ def _seed_lake(
         idx_close = round(3500.0 + day_idx * 1.2, 2)
         idx_rows.append(
             {
-                "index_code": "000300.SH",
+                "instrument_id": 3000001,
                 "trade_date": td,
-                "market": "CN",
                 "open": idx_prev,
                 "high": round(max(idx_prev, idx_close) + 8.0, 2),
                 "low": round(min(idx_prev, idx_close) - 8.0, 2),
@@ -371,68 +395,76 @@ def _seed_lake(
         )
         idx_prev = idx_close
     writer.write_partition(
-        "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2026"
+        "idx_bar_daily", pl.DataFrame(idx_rows), partition_key="2026"
     )
     # Seed ready minefield tables with aged benign rows so strict readiness guard passes
     # without excluding any active test stocks in the 30-day window.
     aged_date = date(2025, 1, 15)
     writer.write_partition(
         "corp_share_unlock_events",
-        pl.DataFrame(
-            {
-                "instrument_id": [_STOCKS[0][0]],
-                "ticker": [_STOCKS[0][1]],
-                "ann_date": [aged_date],
-                "unlock_date": [date(2025, 2, 1)],
-                "unlock_shares": [100_000.0],
-                "unlock_share_ratio": [0.001],
-                "holder_name": ["历史解禁样本"],
-                "share_type": ["首发原股东限售股份"],
-            }
+        enrich_event_lifecycle_columns(
+            "corp_share_unlock_events",
+            pl.DataFrame(
+                {
+                    "instrument_id": [_STOCKS[0][0]],
+                    "ann_date": [aged_date],
+                    "unlock_date": [date(2025, 2, 1)],
+                    "unlock_shares": [100_000.0],
+                    "unlock_share_ratio": [0.001],
+                    "holder_name": ["历史解禁样本"],
+                    "share_type": ["首发原股东限售股份"],
+                }
+            ),
+            reference_store=store,
         ),
     )
     writer.write_partition(
         "corp_insider_trade_events",
-        pl.DataFrame(
-            {
-                "instrument_id": [_STOCKS[0][0]],
-                "ticker": [_STOCKS[0][1]],
-                "ann_date": [aged_date],
-                "holder_name": ["历史增持样本"],
-                "holder_type": ["C"],
-                "trade_direction": ["increase"],
-                "change_shares": [50_000.0],
-                "change_ratio": [0.001],
-                "post_trade_shares": [1_000_000.0],
-                "post_trade_holding_ratio": [0.05],
-                "avg_price": [10.0],
-                "total_shares": [20_000_000.0],
-                "begin_date": [aged_date],
-                "close_date": [aged_date],
-            }
+        enrich_event_lifecycle_columns(
+            "corp_insider_trade_events",
+            pl.DataFrame(
+                {
+                    "instrument_id": [_STOCKS[0][0]],
+                    "ann_date": [aged_date],
+                    "holder_name": ["历史增持样本"],
+                    "holder_type": ["C"],
+                    "trade_direction": ["increase"],
+                    "change_shares": [50_000.0],
+                    "change_ratio": [0.001],
+                    "post_trade_shares": [1_000_000.0],
+                    "post_trade_holding_ratio": [0.05],
+                    "avg_price": [10.0],
+                    "begin_date": [aged_date],
+                    "close_date": [aged_date],
+                }
+            ),
+            reference_store=store,
         ),
     )
     writer.write_partition(
         "fin_earnings_events",
-        pl.DataFrame(
-            {
-                "instrument_id": [_STOCKS[0][0]],
-                "ticker": [_STOCKS[0][1]],
-                "event_type": ["forecast"],
-                "period_end_date": [date(2024, 12, 31)],
-                "ann_date": [aged_date],
-                "net_profit_yoy_min": [0.15],
-                "net_profit_yoy_max": [0.25],
-                "net_profit_min": [5e8],
-                "net_profit_max": [6e8],
-                "total_revenue": [None],
-                "net_profit_parent": [None],
-                "summary": ["历史预增样本"],
-            },
-            schema_overrides={
-                "total_revenue": pl.Float64,
-                "net_profit_parent": pl.Float64,
-            },
+        enrich_event_lifecycle_columns(
+            "fin_earnings_events",
+            pl.DataFrame(
+                {
+                    "instrument_id": [_STOCKS[0][0]],
+                    "event_type": ["forecast"],
+                    "period_end_date": [date(2024, 12, 31)],
+                    "ann_date": [aged_date],
+                    "net_profit_yoy_min": [0.15],
+                    "net_profit_yoy_max": [0.25],
+                    "net_profit_min": [5e8],
+                    "net_profit_max": [6e8],
+                    "total_revenue": [None],
+                    "net_profit_parent": [None],
+                    "summary": ["历史预增样本"],
+                },
+                schema_overrides={
+                    "total_revenue": pl.Float64,
+                    "net_profit_parent": pl.Float64,
+                },
+            ),
+            reference_store=store,
         ),
     )
 

@@ -358,7 +358,7 @@ def _seed_market() -> dict[InstrumentId, pl.DataFrame]:
         # trade_date 统一转回字符串（引擎 Provider 与 golden E2E 同一口径）。
         seeded = (
             LakePartitionReader(_state / "lake")
-            .read_dataset("etf_bars_nav_daily")
+            .read_dataset("etf_bar_daily")
             .with_columns(pl.col("trade_date").cast(pl.String))
         )
         # 最近完整交易日的摄取证据（#748 计划面板锚点）：calendar 数据集在样本

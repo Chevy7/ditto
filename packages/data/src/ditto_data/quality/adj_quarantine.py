@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Final
@@ -31,6 +31,7 @@ import polars as pl
 from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
+from ditto_data.quality.protocols import ReferenceCodeLookupProtocol
 
 __all__ = [
     "ADJ_JUMP_TOLERANCE",
@@ -226,7 +227,10 @@ def _build_scan_frame(
 
 
 def _group_adj_series_by_instrument(
-    frame: pl.DataFrame, *, adj_col: str
+    frame: pl.DataFrame,
+    *,
+    adj_col: str,
+    id_to_code: Mapping[int, str] | None = None,
 ) -> dict[int, list[tuple[date, str, float | None, bool]]]:
     ordered = frame.sort(["instrument_id", "trade_date"])
     code_col = (
@@ -258,7 +262,12 @@ def _group_adj_series_by_instrument(
             else None
         )
         idx = 3
-        code = str(row[idx]) if has_code and row[idx] is not None else str(iid)
+        if has_code and row[idx] is not None:
+            code = str(row[idx])
+        elif id_to_code is not None and iid in id_to_code:
+            code = id_to_code[iid]
+        else:
+            code = str(iid)
         if has_code:
             idx += 1
         is_suspended = (
@@ -408,6 +417,7 @@ def detect_unexplained_adj_jumps(
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
     adj_col: str = "adj_factor",
     tolerance: float = ADJ_JUMP_TOLERANCE,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
 ) -> list[AdjJumpAnomaly]:
     """Scan per-instrument adjacent trading-day ``adj_factor`` ratios for jumps."""
     if frame.is_empty() or adj_col not in frame.columns:
@@ -421,7 +431,24 @@ def detect_unexplained_adj_jumps(
         if dividend_ex_dates is None
         else _extract_ex_dividend_pairs(dividend_ex_dates)
     )
-    by_inst = _group_adj_series_by_instrument(scan_frame, adj_col=adj_col)
+    id_to_code: dict[int, str] | None = None
+    if (
+        reference_store is not None
+        and "ticker" not in scan_frame.columns
+        and "ts_code" not in scan_frame.columns
+        and "instrument_id" in scan_frame.columns
+    ):
+        ids = [
+            int(i)
+            for i in scan_frame.get_column("instrument_id")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        ]
+        id_to_code = reference_store.get_ts_codes_by_ids(ids)
+    by_inst = _group_adj_series_by_instrument(
+        scan_frame, adj_col=adj_col, id_to_code=id_to_code
+    )
 
     anomalies: list[AdjJumpAnomaly] = []
     for iid in sorted(by_inst):
@@ -473,57 +500,102 @@ def _merge_refetched_adj(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _RefetchHealContext:
+    prior_frame: pl.DataFrame | None
+    refetch_instrument: Callable[[str], pl.DataFrame]
+    dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None
+    adj_col: str
+    tolerance: float
+    reference_store: ReferenceCodeLookupProtocol | None = None
+
+
+def _run_batch_refetch(
+    refetch_instrument: Callable[[str], pl.DataFrame],
+    refetched_codes: list[str],
+) -> dict[str, pl.DataFrame]:
+    batch_fn = getattr(refetch_instrument, "refetch_batch", None)
+    if not (callable(batch_fn) and len(refetched_codes) > 1):
+        return {}
+    try:
+        batch_res = batch_fn(refetched_codes)
+    except Exception as exc:
+        logger.warning(
+            "batch adj_factor refetch failed; falling back to per-symbol",
+            count=len(refetched_codes),
+            error=str(exc),
+        )
+        return {}
+    if not isinstance(batch_res, Mapping):
+        return {}
+    return {
+        str(code_k): df_v
+        for code_k, df_v in batch_res.items()
+        if isinstance(df_v, pl.DataFrame)
+    }
+
+
+def _fetch_single_refetch(
+    refetch_instrument: Callable[[str], pl.DataFrame],
+    ts_code: str,
+    refetched_by_code: Mapping[str, pl.DataFrame],
+) -> pl.DataFrame | None:
+    if ts_code in refetched_by_code:
+        return refetched_by_code[ts_code]
+    try:
+        return refetch_instrument(ts_code)
+    except Exception as exc:
+        logger.warning(
+            "adj_factor refetch failed; keeping quarantine status",
+            ts_code=ts_code,
+            error=str(exc),
+        )
+        return None
+
+
 def _attempt_refetch_healing(
     frame: pl.DataFrame,
     initial: list[AdjJumpAnomaly],
     *,
-    prior_frame: pl.DataFrame | None,
-    refetch_instrument: Callable[[str], pl.DataFrame],
-    dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None,
-    adj_col: str,
-    tolerance: float,
+    ctx: _RefetchHealContext,
 ) -> tuple[pl.DataFrame, list[AdjJumpAnomaly], list[str], list[str]]:
     working = frame
-    prior_working = prior_frame
+    prior_working = ctx.prior_frame
     suspect_by_inst: dict[int, str] = {}
     for item in initial:
         suspect_by_inst.setdefault(item.instrument_id, item.ts_code)
 
-    refetched_codes: list[str] = []
-    for iid, ts_code in sorted(suspect_by_inst.items()):
-        refetched_codes.append(ts_code)
-        try:
-            refetched = refetch_instrument(ts_code)
-        except Exception as exc:
-            logger.warning(
-                "adj_factor refetch failed; keeping quarantine status",
-                ts_code=ts_code,
-                error=str(exc),
-            )
+    sorted_suspects = sorted(suspect_by_inst.items())
+    refetched_codes = [ts_code for _, ts_code in sorted_suspects]
+    refetched_by_code = _run_batch_refetch(ctx.refetch_instrument, refetched_codes)
+
+    for iid, ts_code in sorted_suspects:
+        refetched = _fetch_single_refetch(
+            ctx.refetch_instrument, ts_code, refetched_by_code
+        )
+        if refetched is None or refetched.is_empty():
             continue
-        if not refetched.is_empty():
-            working = _merge_refetched_adj(working, iid, refetched, adj_col=adj_col)
-            if (
-                prior_working is not None
-                and not prior_working.is_empty()
-                and adj_col in prior_working.columns
-            ):
-                prior_working = _merge_refetched_adj(
-                    prior_working, iid, refetched, adj_col=adj_col
-                )
+        working = _merge_refetched_adj(working, iid, refetched, adj_col=ctx.adj_col)
+        if (
+            prior_working is not None
+            and not prior_working.is_empty()
+            and ctx.adj_col in prior_working.columns
+        ):
+            prior_working = _merge_refetched_adj(
+                prior_working, iid, refetched, adj_col=ctx.adj_col
+            )
 
     final_anomalies = detect_unexplained_adj_jumps(
         working,
         prior_frame=prior_working,
-        dividend_ex_dates=dividend_ex_dates,
-        adj_col=adj_col,
-        tolerance=tolerance,
+        dividend_ex_dates=ctx.dividend_ex_dates,
+        adj_col=ctx.adj_col,
+        tolerance=ctx.tolerance,
+        reference_store=ctx.reference_store,
     )
     still_bad_ids = {item.instrument_id for item in final_anomalies}
     healed_codes = [
-        ts_code
-        for iid, ts_code in sorted(suspect_by_inst.items())
-        if iid not in still_bad_ids
+        ts_code for iid, ts_code in sorted_suspects if iid not in still_bad_ids
     ]
     return working, final_anomalies, refetched_codes, healed_codes
 
@@ -531,12 +603,12 @@ def _attempt_refetch_healing(
 def quarantine_adj_factor_jumps(
     frame: pl.DataFrame,
     *,
-    dataset_key: str = "eq_bars_daily",
+    dataset_key: str = "eq_bar_daily",
     prior_frame: pl.DataFrame | None = None,
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
-    adj_col: str = "adj_factor",
     refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     catalog_store: LakeCatalogStore | None = None,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
 ) -> AdjQuarantineResult:
     """
     Detect unexplained ``adj_factor`` jumps and quarantine persistent anomalies.
@@ -546,6 +618,7 @@ def quarantine_adj_factor_jumps(
     When ``prior_frame`` is provided, incoming day ``D`` is compared against
     prior sessions while returning only the incoming ``frame`` rows.
     """
+    adj_col = "adj_factor"
     tolerance = ADJ_JUMP_TOLERANCE
     status_col = _ADJ_STATUS_COL
     if frame.is_empty():
@@ -571,6 +644,7 @@ def quarantine_adj_factor_jumps(
         dividend_ex_dates=dividend_ex_dates,
         adj_col=adj_col,
         tolerance=tolerance,
+        reference_store=reference_store,
     )
 
     if initial and refetch_instrument is not None:
@@ -578,11 +652,14 @@ def quarantine_adj_factor_jumps(
             _attempt_refetch_healing(
                 working,
                 initial,
-                prior_frame=prior_frame,
-                refetch_instrument=refetch_instrument,
-                dividend_ex_dates=dividend_ex_dates,
-                adj_col=adj_col,
-                tolerance=tolerance,
+                ctx=_RefetchHealContext(
+                    prior_frame=prior_frame,
+                    refetch_instrument=refetch_instrument,
+                    dividend_ex_dates=dividend_ex_dates,
+                    adj_col=adj_col,
+                    tolerance=tolerance,
+                    reference_store=reference_store,
+                ),
             )
         )
     else:

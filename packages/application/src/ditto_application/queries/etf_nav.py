@@ -50,25 +50,93 @@ def read_etf_nav(
     end: date | None = None,
 ) -> pl.DataFrame:
     """
-    Read PIT-visible ETF NAV rows from ``etf_bars_nav_daily`` at ``clock``.
+    Read PIT-visible ETF NAV rows from ``etf_nav_daily`` joined with ``etf_bar_daily``.
 
-    ``LakeQueryService`` already enforces domestic D+0 vs QDII D+lag NAV masking.
+    ``LakeQueryService`` enforces domestic D+1 vs QDII D+lag+1 ``available_date``.
     """
-    frame = lake_market.query_dataset(
-        "etf_bars_nav_daily",
+    nav_frame = lake_market.query_dataset(
+        "etf_nav_daily",
         clock=clock,
         start=start,
         end=end,
         instrument_ids=instrument_ids,
     )
-    if frame.is_empty():
-        return frame
-    cols = [c for c in _NAV_COLUMNS if c in frame.columns]
-    return (
-        frame.select(cols)
-        .filter(pl.col("unit_nav").is_not_null())
-        .sort(["trade_date", "instrument_id"])
+    if nav_frame.is_empty():
+        return nav_frame
+    nav_frame = nav_frame.filter(pl.col("unit_nav").is_not_null())
+    if nav_frame.is_empty():
+        return nav_frame
+
+    bar_frame = lake_market.query_dataset(
+        "etf_bar_daily",
+        clock=clock,
+        start=start,
+        end=end,
+        instrument_ids=instrument_ids,
     )
+    if not bar_frame.is_empty() and "close" in bar_frame.columns:
+        nav_frame = nav_frame.join(
+            bar_frame.select(
+                "instrument_id",
+                "trade_date",
+                pl.col("close").cast(pl.Float64, strict=False).alias("_bar_close"),
+            ),
+            on=["instrument_id", "trade_date"],
+            how="left",
+        )
+    else:
+        nav_frame = nav_frame.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("_bar_close")
+        )
+
+    iids = nav_frame.get_column("instrument_id").unique().to_list()
+    summaries = lake_market.reference_store.get_instrument_summaries(iids)
+    profiles = lake_market.reference_store.list_etf_profiles()
+    meta_rows = [
+        {
+            "instrument_id": int(iid),
+            "ticker": summaries[int(iid)].vendor_code if int(iid) in summaries else "",
+            "etf_category": (
+                profiles[int(iid)].etf_category if int(iid) in profiles else "equity"
+            ),
+            "_nav_lag_days": (
+                profiles[int(iid)].nav_lag_days if int(iid) in profiles else 0
+            ),
+        }
+        for iid in iids
+    ]
+    meta_df = pl.DataFrame(
+        meta_rows,
+        schema={
+            "instrument_id": pl.Int64,
+            "ticker": pl.String,
+            "etf_category": pl.String,
+            "_nav_lag_days": pl.Int64,
+        },
+    )
+    nav_col = pl.col("unit_nav").cast(pl.Float64, strict=False)
+    close_col = pl.col("_bar_close")
+    raw_prem = (
+        pl.when(nav_col.is_not_null() & (nav_col > 0.0) & close_col.is_not_null())
+        .then((close_col - nav_col) / nav_col)
+        .otherwise(None)
+    )
+    enriched = nav_frame.join(meta_df, on="instrument_id", how="left").with_columns(
+        pl.col("trade_date").alias("nav_as_of_date"),
+        pl.col("available_date").alias("nav_available_date"),
+        pl.when(pl.col("_nav_lag_days").fill_null(0) == 0)
+        .then(raw_prem)
+        .otherwise(None)
+        .cast(pl.Float64)
+        .alias("nav_premium_rate"),
+        pl.when(pl.col("_nav_lag_days").fill_null(0) > 0)
+        .then(raw_prem)
+        .otherwise(None)
+        .cast(pl.Float64)
+        .alias("lagged_premium_rate"),
+    )
+    cols = [c for c in _NAV_COLUMNS if c in enriched.columns]
+    return enriched.select(cols).sort(["trade_date", "instrument_id"])
 
 
 def read_etf_nav_display(
@@ -83,7 +151,11 @@ def read_etf_nav_display(
     if lake_market is None:
         return _empty_etf_nav_display(COVERAGE_MEASURED_AT)
     effective_clock = lake_market.resolve_clock(
-        "etf_bars_nav_daily",
+        "etf_nav_daily",
+        clock=clock,
+        as_of_date=end,
+    ) or lake_market.resolve_clock(
+        "etf_bar_daily",
         clock=clock,
         as_of_date=end,
     )
@@ -97,14 +169,14 @@ def read_etf_nav_display(
         start=start,
         end=end,
     )
-    version_id = lake_market.version_id("etf_bars_nav_daily")
+    version_id = lake_market.version_id("etf_nav_daily")
     if not rows.is_empty():
         min_d = rows["trade_date"].min()
         max_d = rows["trade_date"].max()
         measured_start = min_d.isoformat() if isinstance(min_d, date) else None
         measured_end = max_d.isoformat() if isinstance(max_d, date) else None
     else:
-        wm_day = lake_market.latest_business_date("etf_bars_nav_daily")
+        wm_day = lake_market.latest_business_date("etf_nav_daily")
         measured_start = None
         measured_end = wm_day.isoformat() if wm_day is not None else None
 

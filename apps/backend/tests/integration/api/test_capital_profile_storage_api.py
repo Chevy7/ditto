@@ -70,7 +70,6 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
                 {
                     "instrument_id": [1],
                     "trade_date": [date(2026, 10, 26)],
-                    "ticker": ["000001.SZ"],
                     "source_caliber": ["tushare"],
                     "net_amount": [123.4],
                     "buy_elg_amount": [100.0],
@@ -87,12 +86,11 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             partition_key="2026",
         )
         fx.writer.write_partition(
-            "eq_dragon_tiger_inst_daily",
+            "eq_dragon_tiger_seat_daily",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1, 1],
                     "trade_date": [date(2026, 10, 26)] * 3,
-                    "ticker": ["000001.SZ"] * 3,
                     "side": ["0", "0", "0"],
                     "seat_name": ["机构专用1", "机构专用2", "机构专用3"],
                     "reason": ["日涨幅偏离值达到7%"] * 3,
@@ -114,7 +112,7 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
         {
             "instrument_id": [1, 1],
             "trade_date": [date(2026, 10, 26), date(2026, 10, 27)],
-            "ticker": ["000001.SZ", "000001.SZ"],
+            "available_date": [date(2026, 10, 27), date(2026, 10, 28)],
             "margin_buy_balance": [None, 1.0],
             "short_sell_balance": [2.0, None],
             "margin_buy_amount": [None, 3.0],
@@ -137,13 +135,11 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             {
                 "instrument_id": [1],
                 "trade_date": [date(2026, 10, 16)],
-                "ticker": ["000001.SZ"],
+                "available_date": [date(2026, 10, 19)],
                 "pledge_ratio": [0.0963],
-                "total_shares": [1000.0],
             },
             schema_overrides={
                 "pledge_ratio": pl.Float64,
-                "total_shares": pl.Float64,
             },
         )
         fx.writer.write_partition(

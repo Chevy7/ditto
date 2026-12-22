@@ -255,9 +255,7 @@ class FactorEvaluationFacade:
             asset_class: Literal["stock", "etf"] = (
                 "etf" if str(raw_asset or "stock").lower() == "etf" else "stock"
             )
-            dataset_key = (
-                "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
-            )
+            dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
             data_version_id = published.manifest.get(
                 "data_version_id"
             ) or self._lake_market.version_id(dataset_key)

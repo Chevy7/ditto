@@ -31,7 +31,6 @@ _CONSOLIDATED_REPORT_TYPES: Final[tuple[int, ...]] = (1, 2, 3, 4, 5, 11)
 _FINANCIAL_META_COLUMNS: Final[frozenset[str]] = frozenset(
     {
         "instrument_id",
-        "ticker",
         "period_end_date",
         "first_ann_date",
         "ann_date",
@@ -39,7 +38,6 @@ _FINANCIAL_META_COLUMNS: Final[frozenset[str]] = frozenset(
         "statement_type",
         "report_type",
         "update_flag",
-        "source",
     }
 )
 
@@ -298,10 +296,7 @@ def align_vintages_to_spine(
 
     schema = get_lake_schema(spec.dataset_key)
     vspec = vintage_spec or VintageAlignSpec()
-    use_dual_ttm = vspec.dual_ttm_anchor and spec.dataset_key in {
-        "fin_metrics_ttm",
-        "fin_metric_vintages",
-    }
+    use_dual_ttm = vspec.dual_ttm_anchor and spec.dataset_key == "fin_metric_vintages"
     base_cols = (
         list(ctx.columns)
         if ctx.columns is not None
@@ -337,7 +332,10 @@ def align_vintages_to_spine(
             schema=expanded_schema,
         )
 
-    if spec.dataset_key == "fin_statements_pit" and "report_type" in filtered.columns:
+    if (
+        spec.dataset_key == "fin_statement_vintages"
+        and "report_type" in filtered.columns
+    ):
         filtered = filtered.filter(
             pl.col("report_type")
             .cast(pl.Int64, strict=False)
@@ -346,9 +344,12 @@ def align_vintages_to_spine(
 
     with_eff = filtered.with_columns(
         financial_effective_ann_expr(filtered).alias("_eff_ann")
-    ).filter(pl.col("_eff_ann").is_not_null() & pl.col("period_end_date").is_not_null())
+    ).filter(pl.col("period_end_date").is_not_null())
     if vspec.max_announcement_date is not None:
-        with_eff = with_eff.filter(pl.col("_eff_ann") <= vspec.max_announcement_date)
+        with_eff = with_eff.filter(
+            pl.col("_eff_ann").is_not_null()
+            & (pl.col("_eff_ann") <= vspec.max_announcement_date)
+        )
     if with_eff.is_empty():
         return finalize_aligned_output(
             ctx.spine_indexed,
@@ -358,15 +359,32 @@ def align_vintages_to_spine(
             schema=expanded_schema,
         )
 
-    dmap = map_dates_strictly_after(
-        with_eff.get_column("_eff_ann"), ctx.reference_store, exchange=ctx.exchange
-    )
-    with_avail = apply_date_map_column(
-        with_eff, "_eff_ann", "_avail_date", dmap
-    ).filter(
-        pl.col("_avail_date").is_not_null()
-        & (pl.col("_avail_date") <= ctx.clock.as_of_date)
-    )
+    if (
+        "available_date" in with_eff.columns
+        and with_eff.get_column("available_date").null_count() == 0
+    ):
+        with_avail = with_eff.with_columns(
+            pl.col("available_date").cast(pl.Date).alias("_avail_date")
+        ).filter(pl.col("_avail_date") <= ctx.clock.as_of_date)
+    else:
+        with_eff = with_eff.filter(pl.col("_eff_ann").is_not_null())
+        if with_eff.is_empty():
+            return finalize_aligned_output(
+                ctx.spine_indexed,
+                spine_height=ctx.spine_indexed.height,
+                key_cols=ctx.key_cols,
+                payload_cols=expanded_out_cols,
+                schema=expanded_schema,
+            )
+        dmap = map_dates_strictly_after(
+            with_eff.get_column("_eff_ann"), ctx.reference_store, exchange=ctx.exchange
+        )
+        with_avail = apply_date_map_column(
+            with_eff, "_eff_ann", "_avail_date", dmap
+        ).filter(
+            pl.col("_avail_date").is_not_null()
+            & (pl.col("_avail_date") <= ctx.clock.as_of_date)
+        )
     cfg = _VintageFoldConfig(
         value_cols=value_cols,
         audit_cols=audit_cols,
@@ -575,7 +593,14 @@ def align_macro_vintages_to_spine(
         )
         raise LakeAlignmentContractError(msg)
 
-    if spec.visibility_rule == "us_fred_alfred":
+    if (
+        "available_date" in filtered.columns
+        and filtered.get_column("available_date").null_count() == 0
+    ):
+        with_avail = filtered.with_columns(
+            pl.col("available_date").cast(pl.Date).alias("_avail_date")
+        ).filter(pl.col("_avail_date") <= ctx.clock.as_of_date)
+    elif spec.visibility_rule == "us_fred_alfred":
         with_rel = filtered.with_columns(
             pl.max_horizontal(
                 pl.col("obs_date").cast(pl.Date),

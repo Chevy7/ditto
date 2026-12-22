@@ -52,11 +52,10 @@ def _equity_bar_row(
     ts_code: str,
     is_suspended: bool = False,
 ) -> dict[str, object]:
+    _ = ts_code
     return {
         "instrument_id": instrument_id,
         "trade_date": trade_date,
-        "ticker": ts_code,
-        "board": "main",
         "open": 10.0,
         "high": 10.5,
         "low": 9.8,
@@ -69,12 +68,7 @@ def _equity_bar_row(
         "down_limit": 9.0,
         "limit_rule": "MAIN_10",
         "is_suspended": is_suspended,
-        "is_st": False,
-        "is_limit_up": False,
-        "is_limit_down": False,
-        "is_one_word_limit": False,
         "adj_status": "OK",
-        "source": "tushare",
     }
 
 
@@ -85,11 +79,10 @@ def _etf_bar_row(
     ts_code: str,
     volume: float = 500_000.0,
 ) -> dict[str, object]:
+    _ = ts_code
     return {
         "instrument_id": instrument_id,
         "trade_date": trade_date,
-        "ticker": ts_code,
-        "etf_category": "broad_cn",
         "open": 4.0,
         "high": 4.1,
         "low": 3.95,
@@ -99,19 +92,9 @@ def _etf_bar_row(
         "amount": volume * 4.0,
         "adj_factor": 1.0,
         "adj_status": "OK",
-        "unit_nav": 4.04,
-        "accum_nav": 4.04,
-        "nav_as_of_date": trade_date,
-        "nav_available_date": trade_date,
-        "nav_premium_rate": 0.0025,
-        "lagged_premium_rate": 0.0025,
-        "fund_shares": 1_000_000.0,
-        "share_as_of_date": trade_date,
-        "share_change_1d": 0.0,
-        "est_net_flow_cny": 0.0,
-        "settlement_cycle": 1,
-        "price_limit_rate": 0.1,
-        "source": "tushare",
+        "up_limit": 4.4,
+        "down_limit": 3.6,
+        "limit_rule": "etf_10pct",
     }
 
 
@@ -147,7 +130,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
         ]
     )
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             [
                 _equity_bar_row(
@@ -258,7 +241,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
         ]
     )
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             [
                 _equity_bar_row(instrument_id=iid, trade_date=day, ts_code=code)
@@ -272,17 +255,35 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
     # - obs_date=Jan 13 ({1}) visible from PRE_OPEN(Jan 14)
     # - obs_date=Jan 14 ({3}, neither 1 nor 2) visible from PRE_OPEN(Jan 15)
     # - obs_date=Jan 15 ({2}) visible from PRE_OPEN(Jan 16)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=3_000_001,
+                ts_code="csi300",
+                ticker="csi300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                list_date=date(2005, 4, 8),
+                is_active=True,
+            )
+        ]
+    )
     writer.write_partition(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         pl.DataFrame(
             {
-                "index_code": ["csi300", "csi300", "csi300"],
+                "index_instrument_id": [3_000_001, 3_000_001, 3_000_001],
                 "instrument_id": [1_000_001, 1_000_003, 1_000_002],
-                "ticker": ["000001.SZ", "000003.SZ", "000002.SZ"],
                 "obs_date": [
                     date(2026, 1, 13),
                     date(2026, 1, 14),
                     date(2026, 1, 15),
+                ],
+                "available_date": [
+                    date(2026, 1, 14),
+                    date(2026, 1, 15),
+                    date(2026, 1, 16),
                 ],
                 "weight": [0.5, 0.5, 0.5],
             }
@@ -353,7 +354,7 @@ def test_unknown_status_is_excluded_and_unproven_history_is_rejected(
     )
     # Only instrument 1 has trading status bar; instrument 2 must fail closed.
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             [
                 _equity_bar_row(
@@ -431,7 +432,7 @@ def test_master_gap_cannot_silently_remove_a_failed_security(tmp_path: Path) -> 
         ]
     )
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             [
                 _equity_bar_row(
@@ -568,7 +569,7 @@ def test_etf_tracking_change_obeys_effective_and_knowledge_boundaries(
         ]
     )
     writer.write_partition(
-        "etf_bars_nav_daily",
+        "etf_bar_daily",
         pl.DataFrame(
             [
                 _etf_bar_row(

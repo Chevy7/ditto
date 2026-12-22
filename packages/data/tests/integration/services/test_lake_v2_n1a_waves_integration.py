@@ -202,7 +202,8 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
         namechange=pl.DataFrame(),
     )
 
-    by_code = {row["ticker"]: row for row in frame.to_dicts()}
+    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    by_code = {ts_by_id[int(row["instrument_id"])]: row for row in frame.to_dicts()}
     assert set(by_code) == {"000001.SZ", "600519.SH", "000002.SZ"}
     assert by_code["000001.SZ"]["is_suspended"] is True
     assert by_code["000001.SZ"]["volume"] == pytest.approx(100_000.0)
@@ -212,8 +213,8 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
     assert by_code["000002.SZ"]["close"] is None
 
     # Full-day suspended rows must NOT cause false-positive L3 DQ degradation
-    dq_gate = LakeDQGateService(catalog_store=cat_store)
-    outcome = dq_gate.evaluate("eq_bars_daily", frame, target_date=day)
+    dq_gate = LakeDQGateService(catalog_store=cat_store, reference_store=ref_store)
+    outcome = dq_gate.evaluate("eq_bar_daily", frame, target_date=day)
     assert outcome.status == "ready"
     assert outcome.degraded_reason is None
 
@@ -264,14 +265,19 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         source_settings=DataSourceSettings(tushare_token="tok"),
         lake_reader=reader,
     )
-    batch = handlers["macro_cn_indicators_pit"](date(2026, 6, 5))
+    rate_batch = handlers["rate_cn_yield_daily"](date(2026, 6, 5))
     writer.write_partition(
-        "macro_cn_indicators_pit", batch.frame, partition_key=batch.partition_key
+        "rate_cn_yield_daily", rate_batch.frame, partition_key=rate_batch.partition_key
+    )
+    assert rate_batch.frame.height >= 1
+
+    batch = handlers["macro_cn_indicator_vintages"](date(2026, 6, 5))
+    writer.write_partition(
+        "macro_cn_indicator_vintages", batch.frame, partition_key=batch.partition_key
     )
 
     rows = {r["indicator_code"]: r for r in batch.frame.to_dicts()}
     assert {
-        "CN_BOND_YIELD_10Y",
         "CN_CPI",
         "CN_PPI",
         "CN_PMI",
@@ -281,15 +287,22 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         "LPR_5Y",
     }.issubset(set(rows))
 
-    # Empirical lags from Data Layer v2 spec:
+    # Empirical release dates (`ann_date`):
     # PMI +1d (2026-06-01), CPI/PPI +12d (2026-06-12), M2 +15d (2026-06-15),
-    # SHIBOR/LPR +0d.
-    assert rows["CN_PMI"]["available_date"] == date(2026, 6, 1)
-    assert rows["CN_CPI"]["available_date"] == date(2026, 6, 12)
-    assert rows["CN_PPI"]["available_date"] == date(2026, 6, 12)
-    assert rows["CN_M2"]["available_date"] == date(2026, 6, 15)
-    assert rows["SHIBOR_ON"]["available_date"] == date(2026, 6, 5)
-    assert rows["LPR_1Y"]["available_date"] == date(2026, 5, 20)
+    # and strict next-trading-day PRE_OPEN `available_date`
+    # (2026-06-02, 2026-06-15, 2026-06-16).
+    assert rows["CN_PMI"]["ann_date"] == date(2026, 6, 1)
+    assert rows["CN_PMI"]["available_date"] == date(2026, 6, 2)
+    assert rows["CN_CPI"]["ann_date"] == date(2026, 6, 12)
+    assert rows["CN_CPI"]["available_date"] == date(2026, 6, 15)
+    assert rows["CN_PPI"]["ann_date"] == date(2026, 6, 12)
+    assert rows["CN_PPI"]["available_date"] == date(2026, 6, 15)
+    assert rows["CN_M2"]["ann_date"] == date(2026, 6, 15)
+    assert rows["CN_M2"]["available_date"] == date(2026, 6, 16)
+    assert rows["SHIBOR_ON"]["ann_date"] == date(2026, 6, 5)
+    assert rows["SHIBOR_ON"]["available_date"] == date(2026, 6, 8)
+    assert rows["LPR_1Y"]["ann_date"] == date(2026, 5, 20)
+    assert rows["LPR_1Y"]["available_date"] == date(2026, 5, 21)
 
     # Units: percentage series converted to decimal; PMI index preserved as-is
     assert rows["CN_CPI"]["value"] == pytest.approx(0.004)
@@ -299,32 +312,34 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
     assert rows["LPR_1Y"]["value"] == pytest.approx(0.03)
     assert rows["CN_PMI"]["value"] == pytest.approx(50.3)
 
-    # Future-sentinel PIT check: on 2026-06-11 POST_CLOSE, CPI/PPI/M2 must NOT leak;
-    # on 2026-06-12 POST_CLOSE, CPI/PPI appear while M2 remains hidden until 2026-06-15.
-    jun11 = set(
-        lake_query.query(
-            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 11))
-        )["indicator_code"].to_list()
-    )
-    assert {"CN_BOND_YIELD_10Y", "CN_PMI", "SHIBOR_ON", "LPR_1Y"}.issubset(jun11)
-    assert "CN_CPI" not in jun11
-    assert "CN_PPI" not in jun11
-    assert "CN_M2" not in jun11
-
+    # Future-sentinel PIT check: on 2026-06-12 POST_CLOSE, CPI/PPI (ann_date=Jun 12)
+    # are NOT yet available until next trading day PRE_OPEN (Mon Jun 15);
+    # M2 (ann_date=Jun 15) remains hidden until Tue Jun 16.
     jun12 = set(
         lake_query.query(
-            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 12))
+            "macro_cn_indicator_vintages",
+            clock=QueryClock.post_close(date(2026, 6, 12)),
         )["indicator_code"].to_list()
     )
-    assert {"CN_CPI", "CN_PPI"}.issubset(jun12)
+    assert {"CN_PMI", "SHIBOR_ON", "LPR_1Y"}.issubset(jun12)
+    assert "CN_CPI" not in jun12
+    assert "CN_PPI" not in jun12
     assert "CN_M2" not in jun12
 
     jun15 = set(
         lake_query.query(
-            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 15))
+            "macro_cn_indicator_vintages", clock=QueryClock.pre_open(date(2026, 6, 15))
         )["indicator_code"].to_list()
     )
-    assert "CN_M2" in jun15
+    assert {"CN_CPI", "CN_PPI"}.issubset(jun15)
+    assert "CN_M2" not in jun15
+
+    jun16 = set(
+        lake_query.query(
+            "macro_cn_indicator_vintages", clock=QueryClock.pre_open(date(2026, 6, 16))
+        )["indicator_code"].to_list()
+    )
+    assert "CN_M2" in jun16
 
 
 def _seven_new_tables_stub_handler(
@@ -477,11 +492,10 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     dq_gate = LakeDQGateService(catalog_store=cat_store)
 
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_002, 1_000_001, 1_000_002],
-                "ticker": ["000001.SZ", "600519.SH", "000001.SZ", "600519.SH"],
                 "period_end_date": [
                     date(2025, 3, 31),
                     date(2025, 3, 31),
@@ -499,6 +513,12 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
                     date(2025, 4, 25),
                     date(2026, 3, 20),
                     date(2026, 3, 25),
+                ],
+                "available_date": [
+                    date(2025, 4, 21),
+                    date(2025, 4, 28),
+                    date(2026, 3, 23),
+                    date(2026, 3, 26),
                 ],
                 "statement_type": ["income"] * 4,
                 "report_type": [1, 1, 1, 1],
@@ -529,23 +549,23 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert len(handlers) == 27
+    assert len(handlers) == 34
 
     day = date(2026, 4, 20)
-    fin_raw_batch = handlers["fin_statements_pit"](day)
+    fin_raw_batch = handlers["fin_statement_vintages"](day)
     fin_raw_dq = dq_gate.evaluate(
-        "fin_statements_pit", fin_raw_batch.frame, target_date=day
+        "fin_statement_vintages", fin_raw_batch.frame, target_date=day
     )
     assert fin_raw_dq.status == "ready"
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         fin_raw_dq.frame,
         partition_key=fin_raw_batch.partition_key,
         merge_existing=True,
     )
 
-    ttm_batch = handlers["fin_metrics_ttm"](day)
-    ttm_dq = dq_gate.evaluate("fin_metrics_ttm", ttm_batch.frame, target_date=day)
+    ttm_batch = handlers["fin_metric_vintages"](day)
+    ttm_dq = dq_gate.evaluate("fin_metric_vintages", ttm_batch.frame, target_date=day)
     assert ttm_dq.status == "ready"
     q1_row = ttm_dq.frame.filter(
         (pl.col("instrument_id") == 1_000_001)
@@ -556,8 +576,8 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     assert q1_row["roe_q"][0] == pytest.approx(0.018)
 
     top_dq = dq_gate.evaluate(
-        "eq_dragon_tiger_inst_daily",
-        handlers["eq_dragon_tiger_inst_daily"](day).frame,
+        "eq_dragon_tiger_seat_daily",
+        handlers["eq_dragon_tiger_seat_daily"](day).frame,
         target_date=day,
     )
     assert top_dq.status == "ready"
@@ -566,7 +586,9 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     assert top_dq.frame["sell_amount"][0] is None
 
     cyq_dq = dq_gate.evaluate(
-        "eq_chip_dist_daily", handlers["eq_chip_dist_daily"](day).frame, target_date=day
+        "eq_chip_distribution_daily",
+        handlers["eq_chip_distribution_daily"](day).frame,
+        target_date=day,
     )
     assert cyq_dq.status == "ready"
     assert cyq_dq.frame["winner_rate"][0] == pytest.approx(0.625)
@@ -581,7 +603,12 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     assert div_dq.frame.height == 2
     imp_div = div_dq.frame.filter(pl.col("stage") == "实施")
     assert imp_div.height == 1
-    assert imp_div["ticker"][0] == "510300.SH"
+    assert (
+        ref_store.get_ts_codes_by_ids(imp_div["instrument_id"].to_list())[
+            int(imp_div["instrument_id"][0])
+        ]
+        == "510300.SH"
+    )
     assert imp_div["cash_div_per_unit"][0] == pytest.approx(0.052)
 
 
@@ -623,65 +650,83 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     day = date(2026, 4, 20)
 
     wt_dq = dq_gate.evaluate(
-        "idx_constituent_weights_monthly",
-        handlers["idx_constituent_weights_monthly"](day).frame,
+        "idx_constituent_weight_monthly",
+        handlers["idx_constituent_weight_monthly"](day).frame,
         target_date=day,
     )
     assert wt_dq.status == "ready"
     assert wt_dq.frame.height == 2
-    wt_by_code = dict(
-        zip(
-            wt_dq.frame["ticker"].to_list(),
+    ts_by_id = ref_store.get_ts_codes_by_ids(wt_dq.frame["instrument_id"].to_list())
+    wt_by_code = {
+        ts_by_id[int(iid)]: float(w)
+        for iid, w in zip(
+            wt_dq.frame["instrument_id"].to_list(),
             wt_dq.frame["weight"].to_list(),
             strict=True,
         )
-    )
+    }
     assert wt_by_code["000001.SZ"] == pytest.approx(0.45)
     assert wt_by_code["600519.SH"] == pytest.approx(0.55)
     writer.write_partition(
-        "idx_constituent_weights_monthly", wt_dq.frame, partition_key="2026"
+        "idx_constituent_weight_monthly", wt_dq.frame, partition_key="2026"
     )
     assert lake_query.query(
-        "idx_constituent_weights_monthly", clock=QueryClock.post_close(day)
+        "idx_constituent_weight_monthly", clock=QueryClock.post_close(day)
     ).is_empty()
     assert (
         lake_query.query(
-            "idx_constituent_weights_monthly",
+            "idx_constituent_weight_monthly",
             clock=QueryClock.pre_open(date(2026, 4, 21)),
         ).height
         == 2
     )
 
     fx_dq = dq_gate.evaluate(
-        "mkt_fx_commodity_bars_daily",
-        handlers["mkt_fx_commodity_bars_daily"](day).frame,
+        "fx_bar_daily",
+        handlers["fx_bar_daily"](day).frame,
         target_date=day,
     )
     assert fx_dq.status == "ready"
     fx_day = fx_dq.frame.filter(pl.col("trade_date") == day)
-    fx_by_sym = {r["symbol"]: r for r in fx_day.to_dicts()}
-    assert set(fx_by_sym) == {"USDCNH", "XAUUSD"}
-    assert fx_by_sym["USDCNH"]["category"] == "fx"
-    assert fx_by_sym["USDCNH"]["change_rate"] == pytest.approx(0.005)
-    assert fx_by_sym["XAUUSD"]["category"] == "commodity"
-    assert fx_by_sym["XAUUSD"]["change_rate"] == pytest.approx(0.01)
-    writer.write_partition(
-        "mkt_fx_commodity_bars_daily", fx_dq.frame, partition_key="2026"
+    assert fx_day.height == 1
+    assert fx_day["change_rate"][0] == pytest.approx(0.005)
+    writer.write_partition("fx_bar_daily", fx_dq.frame, partition_key="2026")
+    assert (
+        lake_query.query("fx_bar_daily", clock=QueryClock.post_close(day))
+        .filter(pl.col("trade_date") == day)
+        .is_empty()
     )
     assert (
-        lake_query.query(
-            "mkt_fx_commodity_bars_daily", clock=QueryClock.post_close(day)
-        )
+        lake_query.query("fx_bar_daily", clock=QueryClock.pre_open(date(2026, 4, 21)))
+        .filter(pl.col("trade_date") == day)
+        .height
+        == 1
+    )
+
+    comm_dq = dq_gate.evaluate(
+        "commodity_spot_bar_daily",
+        handlers["commodity_spot_bar_daily"](day).frame,
+        target_date=day,
+    )
+    assert comm_dq.status == "ready"
+    comm_day = comm_dq.frame.filter(pl.col("trade_date") == day)
+    assert comm_day.height == 1
+    assert comm_day["change_rate"][0] == pytest.approx(0.01)
+    writer.write_partition(
+        "commodity_spot_bar_daily", comm_dq.frame, partition_key="2026"
+    )
+    assert (
+        lake_query.query("commodity_spot_bar_daily", clock=QueryClock.post_close(day))
         .filter(pl.col("trade_date") == day)
         .is_empty()
     )
     assert (
         lake_query.query(
-            "mkt_fx_commodity_bars_daily", clock=QueryClock.pre_open(date(2026, 4, 21))
+            "commodity_spot_bar_daily", clock=QueryClock.pre_open(date(2026, 4, 21))
         )
         .filter(pl.col("trade_date") == day)
         .height
-        == 2
+        == 1
     )
 
 
@@ -802,33 +847,31 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     )
 
     # Toggle OFF -> uses Tushare
-    ts_batch = handlers["eq_bars_daily"](day)
+    ts_batch = handlers["eq_bar_daily"](day)
     assert ts_batch.source == "tushare"
     assert ts_batch.degraded_reason is None
     assert "daily" in tushare_calls
     assert not fuyao_calls
 
-    # Toggle ON live -> routes eq_bars_daily and idx_bars_daily to Fuyao without rebuild
+    # Toggle ON live -> routes eq_bar_daily and idx_bar_daily to Fuyao without rebuild
     tushare_calls.clear()
     fb_guard.set_enabled(True, reason="tushare_outage")
-    fy_eq = handlers["eq_bars_daily"](day)
+    fy_eq = handlers["eq_bar_daily"](day)
     assert fy_eq.source == "fuyao_fallback"
     assert fy_eq.degraded_reason is not None
     assert "tushare_outage" in fy_eq.degraded_reason
-    assert fy_eq.frame["source"].to_list() == ["fuyao_fallback"]
     assert fy_eq.frame["volume"][0] == pytest.approx(100_000.0)
     assert fy_eq.frame["amount"][0] == pytest.approx(10_200_000.0)
     assert not tushare_calls
 
-    fy_idx = handlers["idx_bars_daily"](day)
+    fy_idx = handlers["idx_bar_daily"](day)
     assert fy_idx.source == "fuyao_fallback"
-    assert fy_idx.frame["index_code"].to_list() == ["000300.SH"]
     assert fy_idx.frame["volume"][0] == pytest.approx(500_000.0)
     assert fuyao_calls == ["stock:2026-06-05", "index:2026-06-05"]
 
     # Toggle OFF again -> back to Tushare
     fb_guard.set_enabled(False, reason="recovered")
-    ts_again = handlers["eq_bars_daily"](day)
+    ts_again = handlers["eq_bar_daily"](day)
     assert ts_again.source == "tushare"
     assert "daily" in tushare_calls
 
@@ -927,20 +970,20 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
 
-    cyq_batch = handlers["eq_chip_dist_daily"](day)
+    cyq_batch = handlers["eq_chip_distribution_daily"](day)
     assert cyq_batch.optional_skip is True
     assert cyq_batch.frame.is_empty()
     assert cyq_batch.degraded_reason is not None
     assert "tushare_permission_denied" in cyq_batch.degraded_reason
 
-    top_batch = handlers["eq_dragon_tiger_inst_daily"](day)
+    top_batch = handlers["eq_dragon_tiger_seat_daily"](day)
     assert top_batch.optional_skip is True
     assert top_batch.frame.is_empty()
     assert top_batch.degraded_reason is not None
     assert "tushare_permission_denied" in top_batch.degraded_reason
 
     # Unconfigured FRED key yields explicit optional_skip instead of missing handler
-    fred_batch = handlers["macro_us_indicators_pit"](day)
+    fred_batch = handlers["macro_us_indicator_vintages"](day)
     assert fred_batch.optional_skip is True
     assert fred_batch.degraded_reason == "fred_api_key_unconfigured"
 
@@ -982,14 +1025,14 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     # 2. With pre-window raw + persisted TTM on disk, incremental output only emits
     # rows announced in window (>= 2026-04-06) so historical fina_indicator stays safe!
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001],
-                "ticker": ["000001.SZ", "000001.SZ"],
                 "period_end_date": [date(2025, 12, 31), date(2026, 3, 31)],
                 "first_ann_date": [date(2026, 3, 20), date(2026, 4, 20)],
                 "ann_date": [date(2026, 3, 20), date(2026, 4, 20)],
+                "available_date": [date(2026, 3, 23), date(2026, 4, 21)],
                 "statement_type": ["income", "income"],
                 "report_type": [1, 1],
                 "update_flag": [0, 0],
@@ -1006,11 +1049,10 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
         partition_key="2026",
     )
     writer.write_partition(
-        "fin_metrics_ttm",
+        "fin_metric_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ticker": ["000001.SZ"],
                 "period_end_date": [date(2025, 12, 31)],
                 "first_ann_date": [date(2026, 3, 20)],
                 "ann_date": [date(2026, 3, 20)],
@@ -1035,9 +1077,9 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     )
     assert inc["first_ann_date"].to_list() == [date(2026, 4, 20)]
     writer.write_partition(
-        "fin_metrics_ttm", inc, partition_key="all", merge_existing=True
+        "fin_metric_vintages", inc, partition_key="all", merge_existing=True
     )
-    merged = reader.read_partition("fin_metrics_ttm", "all")
+    merged = reader.read_partition("fin_metric_vintages", "all")
     old_row = merged.filter(pl.col("period_end_date") == date(2025, 12, 31))
     assert old_row["deducted_net_profit_ttm"][0] == pytest.approx(888.0)
 
@@ -1065,7 +1107,10 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
         fetch_index_daily_fuyao,
         fetch_index_weights_range,
     )
-    from ditto_data.ingestion.fetchers.macro_fx import fetch_macro_fx_commodity_range
+    from ditto_data.ingestion.fetchers.macro_fx import (
+        fetch_commodity_spot_bar_daily_range,
+        fetch_fx_bar_daily_range,
+    )
     from ditto_data.sources.fuyao.source import FuyaoSource
     from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -1159,8 +1204,11 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
     assert fetch_index_weights_range(
         client=unk_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
-    assert fetch_macro_fx_commodity_range(
-        client=empty_client, start_date=day, end_date=day
+    assert fetch_fx_bar_daily_range(
+        client=empty_client, reference_store=ref_store, start_date=day, end_date=day
+    ).is_empty()
+    assert fetch_commodity_spot_bar_daily_range(
+        client=empty_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
 
     # Malformed CN macro rows (bad month, out-of-range month, non-numeric, missing col)
@@ -1256,14 +1304,14 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ticker": ["000001.SZ"],
                 "period_end_date": [date(2026, 3, 31)],
                 "first_ann_date": [date(2026, 4, 20)],
                 "ann_date": [date(2026, 4, 20)],
+                "available_date": [date(2026, 4, 21)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
@@ -1310,7 +1358,7 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     assert out["total_revenue"][0] == pytest.approx(1150.0)
     assert out["operating_profit"][0] == pytest.approx(350.0)
     assert out["net_profit_parent"][0] == pytest.approx(260.0)
-    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statements_pit")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statement_vintages")
     assert any(a.rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED" for a in anomalies)
 
 
@@ -1338,11 +1386,10 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001, 1_000_001],
-                "ticker": ["000001.SZ", "000001.SZ", "000001.SZ"],
                 "period_end_date": [
                     date(2025, 3, 31),
                     date(2025, 12, 31),
@@ -1354,6 +1401,11 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
                     date(2026, 4, 20),
                 ],
                 "ann_date": [date(2025, 4, 20), date(2026, 3, 20), date(2026, 4, 20)],
+                "available_date": [
+                    date(2025, 4, 21),
+                    date(2026, 3, 23),
+                    date(2026, 4, 21),
+                ],
                 "statement_type": ["income", "income", "income"],
                 "report_type": [1, 1, 1],
                 "update_flag": [0, 0, 0],
@@ -1627,14 +1679,14 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
     )
 
     with pytest.raises(DataSourceError, match="standby"):
-        handlers["eq_bars_daily"](day)
+        handlers["eq_bar_daily"](day)
     with pytest.raises(DataSourceError, match="standby"):
-        handlers["idx_bars_daily"](day)
+        handlers["idx_bar_daily"](day)
     assert fuyao_called is False
 
     fb_guard.set_enabled(True, reason="primary_down")
-    eq_batch = handlers["eq_bars_daily"](day)
-    idx_batch = handlers["idx_bars_daily"](day)
+    eq_batch = handlers["eq_bar_daily"](day)
+    idx_batch = handlers["idx_bar_daily"](day)
     assert fuyao_called is True
     assert eq_batch.source == "fuyao_fallback"
     assert idx_batch.source == "fuyao_fallback"

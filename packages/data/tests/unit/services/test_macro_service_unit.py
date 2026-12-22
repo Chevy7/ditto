@@ -42,51 +42,84 @@ def _build_env(
     return reference_store, writer, service
 
 
-def _seed_macro_partitions(writer: LakePartitionWriter) -> None:
+def _seed_macro_partitions(
+    writer: LakePartitionWriter, reference_store: ReferenceStore
+) -> None:
+    from ditto_kernel.reference import InstrumentMasterRow
+
+    reference_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=8_000_001,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="CN 10Y Treasury Yield",
+                asset_class="rate",
+                exchange="CFETS",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=8_000_002,
+                ts_code="US_BOND_YIELD_10Y",
+                ticker="US_BOND_YIELD_10Y",
+                name="US 10Y Treasury Yield",
+                asset_class="rate",
+                exchange="FRED",
+                is_active=True,
+            ),
+        ]
+    )
     writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_CPI", "CN_GDP"],
-                "obs_date": [date(2026, 6, 5), date(2026, 5, 31), date(2026, 6, 30)],
-                "period_end": [date(2026, 6, 5), date(2026, 5, 31), date(2026, 6, 30)],
-                "available_date": [
-                    date(2026, 6, 5),
-                    date(2026, 6, 12),
-                    date(2026, 7, 20),
-                ],
-                "value": [0.0215, 0.004, 0.051],
-                "frequency": ["daily", "monthly", "quarterly"],
-                "source": ["cn_bond", "tushare", "tushare"],
+                "instrument_id": [8_000_001],
+                "trade_date": [date(2026, 6, 5)],
+                "yield_rate": [0.0215],
             }
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "macro_us_indicators_pit",
+        "rate_us_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": [
-                    "US_BOND_YIELD_10Y",
-                    "US_CPI_INDEX",
-                    "US_CPI_INDEX",
-                ],
-                "series_id": ["DGS10", "CPIAUCSL", "CPIAUCSL"],
-                "obs_date": [date(2026, 6, 5), date(2026, 5, 1), date(2026, 5, 1)],
-                "realtime_start": [
-                    date(2026, 6, 5),
-                    date(2026, 6, 5),
-                    date(2026, 6, 8),
-                ],
-                "realtime_end": [
-                    date(2026, 6, 5),
-                    date(2026, 6, 7),
-                    date(2026, 6, 8),
-                ],
-                "value": [0.0425, 315.1, 315.9],
-                "is_pit_revised": [False, True, True],
-                "frequency": ["daily", "monthly", "monthly"],
-                "unit": ["%", "index", "index"],
+                "instrument_id": [8_000_002],
+                "trade_date": [date(2026, 6, 5)],
+                "available_date": [date(2026, 6, 8)],
+                "yield_rate": [0.0425],
+            }
+        ),
+        partition_key="all",
+    )
+    writer.write_partition(
+        "macro_cn_indicator_vintages",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_CPI", "CN_GDP"],
+                "obs_date": [date(2026, 5, 31), date(2026, 6, 30)],
+                "period_end_date": [date(2026, 5, 31), date(2026, 6, 30)],
+                "available_date": [date(2026, 6, 12), date(2026, 7, 20)],
+                "value": [0.004, 0.051],
+                "frequency": ["monthly", "quarterly"],
+            }
+        ),
+        partition_key="all",
+    )
+    writer.write_partition(
+        "macro_us_indicator_vintages",
+        pl.DataFrame(
+            {
+                "indicator_code": ["US_CPI_INDEX", "US_CPI_INDEX"],
+                "series_id": ["CPIAUCSL", "CPIAUCSL"],
+                "obs_date": [date(2026, 5, 1), date(2026, 5, 1)],
+                "realtime_start": [date(2026, 6, 5), date(2026, 6, 8)],
+                "realtime_end": [date(2026, 6, 7), date(2026, 6, 8)],
+                "available_date": [date(2026, 6, 8), date(2026, 6, 9)],
+                "value": [315.1, 315.9],
+                "is_pit_revised": [True, True],
+                "frequency": ["monthly", "monthly"],
+                "unit": ["index", "index"],
             }
         ),
         partition_key="all",
@@ -98,8 +131,8 @@ class TestMacroServiceFindIndicators:
     def test_combines_cn_and_us_series_with_strict_pit_visibility(
         self, tmp_path: Path
     ) -> None:
-        _, writer, service = _build_env(tmp_path)
-        _seed_macro_partitions(writer)
+        ref_store, writer, service = _build_env(tmp_path)
+        _seed_macro_partitions(writer, ref_store)
 
         # Friday 2026-06-05 POST_CLOSE: only CN 10Y bond visible;
         # US Fri close arrives Monday PRE_OPEN; CN CPI arrives Jun 12.
@@ -139,8 +172,8 @@ class TestMacroServiceFindIndicators:
         assert "CN_GDP" not in codes_jun12
 
     def test_filters_by_codes_and_date_range(self, tmp_path: Path) -> None:
-        _, writer, service = _build_env(tmp_path)
-        _seed_macro_partitions(writer)
+        ref_store, writer, service = _build_env(tmp_path)
+        _seed_macro_partitions(writer, ref_store)
 
         filtered = service.find_indicators(
             codes=["CN_CPI", "US_CPI_INDEX", "UNKNOWN_CODE"],
@@ -161,7 +194,7 @@ class TestMacroServiceFindIndicators:
     def test_resolves_clock_from_asof_or_watermark_and_fails_closed_when_empty(
         self, tmp_path: Path
     ) -> None:
-        _, writer, service = _build_env(tmp_path)
+        ref_store, writer, service = _build_env(tmp_path)
 
         # Empty lake + no watermark + no clock -> fail closed
         with pytest.raises(ValueError, match="QueryClock"):
@@ -178,7 +211,7 @@ class TestMacroServiceFindIndicators:
         }
 
         # Once partitions are committed, watermark resolves default clock automatically
-        _seed_macro_partitions(writer)
+        _seed_macro_partitions(writer, ref_store)
         auto_df = service.find_indicators()
         assert not auto_df.is_empty()
         assert "CN_BOND_YIELD_10Y" in auto_df["code"].to_list()

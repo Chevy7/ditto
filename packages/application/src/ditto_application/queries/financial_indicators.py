@@ -1,4 +1,4 @@
-"""Read PIT-visible financial indicators from ``fin_metrics_ttm``."""
+"""Read PIT-visible financial indicators from ``fin_metric_vintages``."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def financial_indicators_as_of(
     disclosure days rolled to ``PRE_OPEN(next_trading_day)``).
     """
     rows = lake_market.query_dataset(
-        "fin_metrics_ttm",
+        "fin_metric_vintages",
         clock=clock,
         start=start,
         end=end,
@@ -40,7 +40,7 @@ def financial_indicators_as_of(
             "financial indicators have no disclosure known at this cutoff"
         )
     anchor_expr = pl.coalesce(["available_date", "first_ann_date", "ann_date"])
-    version_id = lake_market.version_id("fin_metrics_ttm")
+    version_id = lake_market.version_id("fin_metric_vintages")
     latest = (
         rows.with_columns(
             anchor_expr.alias("knowledge_date"),

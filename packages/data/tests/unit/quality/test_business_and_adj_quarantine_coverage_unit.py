@@ -403,6 +403,6 @@ class TestAdjQuarantineEdgeCases:
             refetch_instrument=_refetch,
             catalog_store=store,
         )
-        recorded = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+        recorded = store.list_dq_anomalies(dataset_key="eq_bar_daily")
         assert len(recorded) == 1
         assert recorded[0].instrument_id == 2

@@ -235,12 +235,7 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         target_date=date(2025, 5, 10),
         since=date(2025, 5, 10),
     )
-    assert sorted(
-        zip(df["instrument_id"].to_list(), df["ticker"].to_list(), strict=True)
-    ) == [
-        (101, "920799.BJ"),
-        (102, "833874.BJ"),
-    ]
+    assert sorted(df["instrument_id"].to_list()) == [101, 102]
     anomalies = catalog_store.list_dq_anomalies(
         dataset_key="corp_dividend_events", limit=10
     )
@@ -379,21 +374,23 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
 ) -> None:
     """PR-2: available_from clamping, Wave 4 3-day etf_daily, and B24 macro_cn_macro."""
     # available_from prevents pre-inception bootstrap fetches.
-    assert LAKE_DATASET_SPECS["idx_ths_sector_moneyflow_daily"].available_from == date(
+    assert LAKE_DATASET_SPECS["idx_sector_moneyflow_daily"].available_from == date(
         2024, 9, 11
     )
-    assert LAKE_DATASET_SPECS["eq_chip_dist_daily"].available_from == date(2018, 1, 2)
+    assert LAKE_DATASET_SPECS["eq_chip_distribution_daily"].available_from == date(
+        2018, 1, 2
+    )
     assert (
         lake_runtime._clamped_bootstrap_range(
-            "idx_ths_sector_moneyflow_daily", date(2015, 1, 1), date(2024, 9, 10)
+            "idx_sector_moneyflow_daily", date(2015, 1, 1), date(2024, 9, 10)
         )
         is None
     )
     assert lake_runtime._clamped_bootstrap_range(
-        "idx_ths_sector_moneyflow_daily", date(2024, 1, 1), date(2025, 12, 31)
+        "idx_sector_moneyflow_daily", date(2024, 1, 1), date(2025, 12, 31)
     ) == (date(2024, 9, 11), date(2025, 12, 31))
 
-    # Wave 4 etf_daily re-reads previous 3 trading days.
+    # Wave 4 etf_nav_daily re-reads 3 trading days (etf_bar_daily never rewritten).
     state_root = tmp_path / "state"
     ref_store = ReferenceStore(state_root)
     catalog_store = LakeCatalogStore(state_root)
@@ -413,7 +410,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
         lake_runtime,
-        "fetch_etf_daily_dates",
+        "fetch_etf_nav_daily_dates",
         lambda **kw: seen_dates.append(tuple(kw["trade_dates"])) or pl.DataFrame(),
     )
     w4 = lake_runtime.build_lake_wave4_handlers(
@@ -421,7 +418,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         catalog_store=catalog_store,
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    w4["etf_bars_nav_daily"](date(2026, 6, 10))
+    w4["etf_nav_daily"](date(2026, 6, 10))
     assert seen_dates == [(date(2026, 6, 5), date(2026, 6, 8), date(2026, 6, 9))]
 
     # B24: empty lake first evening -> optional_skip instead of crashing Wave 1.
@@ -461,38 +458,48 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
-    batch_empty = handlers["macro_cn_indicators_pit"](date(2026, 6, 10))
+    batch_empty = handlers["rate_cn_yield_daily"](date(2026, 6, 10))
     assert batch_empty.optional_skip is True
     assert (
         batch_empty.degraded_reason
-        == "macro_cn_indicators_pit_empty_lake_curve_not_published"
+        == "rate_cn_yield_daily_empty_lake_curve_not_published"
     )
 
     # Spec (c)3: Wave 3 override does NOT skip on empty lake (fails closed).
     w3 = lake_runtime.build_lake_wave3_handlers(
+        reference_store=ref_store,
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
     with pytest.raises(EmptyLakeBondCurveUnavailableError):
-        w3["macro_cn_indicators_pit"](date(2026, 6, 10))
+        w3["rate_cn_yield_daily"](date(2026, 6, 10))
 
     # Once lake has a prior partition, prior_frame IS passed to cn_bond_provider.fetch!
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=8_000_001,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="CN 10Y Treasury Yield",
+                asset_class="rate",
+                exchange="CFETS",
+                is_active=True,
+            )
+        ]
+    )
     writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_YIELD_10Y"],
-                "obs_date": [date(2026, 6, 9)],
-                "period_end": [date(2026, 6, 9)],
-                "available_date": [date(2026, 6, 9)],
-                "value": [2.15],
-                "frequency": ["D"],
-                "source": ["chinabond"],
+                "instrument_id": [8_000_001],
+                "trade_date": [date(2026, 6, 9)],
+                "yield_rate": [0.0215],
             }
         ),
         partition_key="all",
     )
-    batch_prior = handlers["macro_cn_indicators_pit"](date(2026, 6, 10))
+    batch_prior = handlers["rate_cn_yield_daily"](date(2026, 6, 10))
     assert batch_prior.optional_skip is False
     assert bond.saw_prior == [False, False, True]
 
@@ -560,7 +567,7 @@ def test_correctness_stock_st_never_leaks_live_master_name_into_history(
         trade_dates=(date(2015, 6, 1),),
     )
     assert df.height == 1
-    assert df["is_st"].to_list() == [False]
+    assert df["limit_rule"].to_list() == ["main_10pct"]
 
 
 @pytest.mark.unit

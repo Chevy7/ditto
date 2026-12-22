@@ -472,7 +472,7 @@ class MarketQueryFacade:
         allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """Query stock up/down limit prices from ``eq_bars_daily``."""
+        """Query stock up/down limit prices from ``eq_bar_daily``."""
         blocked = blocked_catalog_datasets(
             ("stock_limit",),
             allow_experimental_data=allow_experimental_data,

@@ -286,14 +286,12 @@ def _build_test_harness(
     )
     writer = LakePartitionWriter(lake_root=state_root / "lake", catalog_store=cat_store)
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 101,
                     "trade_date": date(2026, 12, 10),
-                    "ticker": "000001.SZ",
-                    "board": "main",
                     "open": 9.9,
                     "high": 10.2,
                     "low": 9.8,
@@ -306,18 +304,11 @@ def _build_test_harness(
                     "down_limit": 8.91,
                     "limit_rule": "10%",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "tushare",
                 },
                 {
                     "instrument_id": 101,
                     "trade_date": date(2026, 12, 11),
-                    "ticker": "000001.SZ",
-                    "board": "main",
                     "open": 10.1,
                     "high": 10.5,
                     "low": 10.0,
@@ -330,12 +321,7 @@ def _build_test_harness(
                     "down_limit": 9.00,
                     "limit_rule": "10%",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "tushare",
                 },
             ]
         ),

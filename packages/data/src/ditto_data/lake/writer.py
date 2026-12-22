@@ -601,11 +601,7 @@ class LakePartitionWriter:
         validated = validate_and_align_frame(dataset_key, frame)
         if validated.height == 0:
             return []
-        year_expr = (
-            pl.coalesce(["first_ann_date", "ann_date"]).dt.year()
-            if spec.date_column == "first_ann_date" and "ann_date" in validated.columns
-            else pl.col(spec.date_column).dt.year()
-        )
+        year_expr = pl.col(spec.date_column).dt.year()
         with_year = validated.with_columns(year_expr.alias("_partition_year"))
         years = sorted(
             int(y)

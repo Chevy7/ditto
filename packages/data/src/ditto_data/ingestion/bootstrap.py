@@ -67,7 +67,12 @@ _BOOTSTRAP_COALESCE_COLUMNS: dict[str, tuple[str, ...]] = {
         "short_sell_volume",
         "short_sell_balance_shares",
         "total_margin_short_balance",
-        "is_margin_eligible",
+    ),
+    "etf_nav_daily": (
+        "unit_nav",
+        "accum_nav",
+        "fund_shares",
+        "share_available_date",
     ),
 }
 
@@ -164,7 +169,7 @@ class DataLakeBootstrap:
         skipped = 0
         eff_start_year = (
             max(2007, start_year - 2)
-            if dataset_key == "fin_statements_pit"
+            if dataset_key == "fin_statement_vintages"
             else start_year
         )
         for year in range(eff_start_year, end_year + 1):

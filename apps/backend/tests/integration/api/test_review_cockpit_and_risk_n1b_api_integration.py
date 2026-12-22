@@ -74,6 +74,15 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                 list_date=date(2020, 1, 1),
                 is_active=True,
             ),
+            InstrumentMasterRow(
+                instrument_id=300300,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                is_active=True,
+            ),
         ]
     )
 
@@ -90,12 +99,10 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
         else:
             px1 = 19.0 + (idx - 15) * 0.25
         px2 = 10.0 + idx * 0.4
-        for iid, ts, px in ((1, "600001.SH", px1), (2, "600002.SH", px2)):
+        for iid, _ts, px in ((1, "600001.SH", px1), (2, "600002.SH", px2)):
             eq_rows.append(
                 {
                     "instrument_id": iid,
-                    "ticker": ts,
-                    "board": "main",
                     "trade_date": d,
                     "open": round(px, 4),
                     "high": round(px * 1.02, 4),
@@ -110,54 +117,51 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                     "up_limit": round(px * 1.1, 2),
                     "down_limit": round(px * 0.9, 2),
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
-                    "source": "test",
                 }
             )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             [
                 {
+                    "taxonomy": "sw_2021",
                     "instrument_id": 1,
-                    "ticker": "600001.SH",
-                    "industry_code": "SW_BANK",
-                    "industry_name": "银行",
+                    "l1_code": "SW_BANK",
+                    "raw_effective_from": date(2020, 1, 1),
                     "effective_from": date(2020, 1, 1),
-                    "effective_to": None,
+                    "effective_to": date(9999, 12, 31),
+                    "available_date": date(2020, 1, 1),
                 },
                 {
+                    "taxonomy": "sw_2021",
                     "instrument_id": 2,
-                    "ticker": "600002.SH",
-                    "industry_code": "SW_ELEC",
-                    "industry_name": "电子",
+                    "l1_code": "SW_ELEC",
+                    "raw_effective_from": date(2020, 1, 1),
                     "effective_from": date(2020, 1, 1),
-                    "effective_to": None,
+                    "effective_to": date(9999, 12, 31),
+                    "available_date": date(2020, 1, 1),
                 },
             ]
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         pl.DataFrame(
             [
                 {
-                    "index_code": "000300.SH",
+                    "index_instrument_id": 300300,
                     "instrument_id": 1,
-                    "ticker": "600001.SH",
                     "obs_date": days[0],
+                    "available_date": days[0],
                     "weight": 0.60,
                 },
                 {
-                    "index_code": "000300.SH",
+                    "index_instrument_id": 300300,
                     "instrument_id": 2,
-                    "ticker": "600002.SH",
                     "obs_date": days[0],
+                    "available_date": days[0],
                     "weight": 0.40,
                 },
             ]

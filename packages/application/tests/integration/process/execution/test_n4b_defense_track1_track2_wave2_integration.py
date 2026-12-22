@@ -55,7 +55,7 @@ from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJou
 from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_risk.kill_switch import KillSwitchLevel, KillSwitchPolicy
 from ditto_strategy.specs import (
@@ -262,8 +262,6 @@ def _build_fixture_rows(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -278,18 +276,12 @@ def _build_fixture_rows(
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ticker": f"60000{i}.SH",
                     "pe": 15.0,
                     "pe_ttm": 15.0,
                     "pb": 2.0,
@@ -307,12 +299,13 @@ def _build_fixture_rows(
             px = close
         ind_rows.append(
             {
+                "taxonomy": "sw_pit",
                 "instrument_id": i,
-                "ticker": f"60000{i}.SH",
-                "industry_code": "SW_ELEC" if i <= 3 else "SW_BANK",
-                "industry_name": "电子" if i <= 3 else "银行",
+                "l1_code": "SW_ELEC" if i <= 3 else "SW_BANK",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
 
@@ -330,7 +323,6 @@ def _build_fixture_rows(
         etf_rows.append(
             {
                 "instrument_id": _DEF_ETF_ID,
-                "ticker": "511010.SH",
                 "trade_date": d,
                 "open": o,
                 "high": round(max(o, c) * 1.001, 3),
@@ -341,20 +333,9 @@ def _build_fixture_rows(
                 "amount": round(c * 5_000_000.0, 2),
                 "adj_factor": 1.0,
                 "adj_status": "OK",
-                "etf_category": "bond",
-                "price_limit_rate": 0.10,
-                "settlement_cycle": 0,
-                "unit_nav": c,
-                "accum_nav": c,
-                "nav_as_of_date": d,
-                "nav_premium_rate": 0.0,
-                "lagged_premium_rate": 0.0,
-                "nav_available_date": d,
-                "fund_shares": 1_000_000.0,
-                "share_change_1d": 0.0,
-                "est_net_flow_cny": 0.0,
-                "share_as_of_date": d - timedelta(days=1),
-                "source": "test",
+                "up_limit": round(pre_c * 1.10, 3),
+                "down_limit": round(pre_c * 0.90, 3),
+                "limit_rule": "etf_10pct",
             }
         )
         etf_px = c
@@ -422,19 +403,29 @@ def _seed_cross_asset_lake(
         )
     )
     ref_store.upsert_instruments(masters)
+    ref_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit", sector_code="SW_ELEC", sector_name="电子", level=1
+            ),
+            TaxonomySectorRow(
+                taxonomy="sw_pit", sector_code="SW_BANK", sector_name="银行", level=1
+            ),
+        ]
+    )
 
     eq_rows, basic_rows, ind_rows, etf_rows = _build_fixture_rows(
         days, mode=mode, mutate_after_date=mutate_after_date
     )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     writer.write_partition(
-        "etf_bars_nav_daily", pl.DataFrame(etf_rows), partition_key="2025"
+        "etf_bar_daily", pl.DataFrame(etf_rows), partition_key="2025"
     )
 
     panel_builder = FactorPanelBuilder(
@@ -888,7 +879,7 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
         # prices and doubles adj_factor so adj_close stays identical!
         split_day = fx.days[25]
         raw_eq = fx.lake_query.query(
-            "eq_bars_daily",
+            "eq_bar_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -908,16 +899,13 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
                 row["up_limit"] = round(px * 1.10, 2)
                 row["down_limit"] = round(px * 0.90, 2)
                 row["adj_factor"] = factor
-                row["is_limit_up"] = False
-                row["is_limit_down"] = False
-                row["is_one_word_limit"] = False
         eq_df = pl.DataFrame(rows, schema=raw_eq.schema)
         writer = LakePartitionWriter(
             lake_root=root / "lake", catalog_store=fx.catalog_store
         )
         for yr in sorted({d.year for d in fx.days}):
             yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
-            writer.write_partition("eq_bars_daily", yr_df, partition_key=str(yr))
+            writer.write_partition("eq_bar_daily", yr_df, partition_key=str(yr))
         return fx
 
     fx_plain = _seed_split_lake(tmp_path / "plain", with_split=False)
@@ -987,7 +975,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
     try:
         d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
         raw_etf = fx.lake_query.query(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -1006,7 +994,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
         writer = LakePartitionWriter(
             lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
-        writer.write_partition("etf_bars_nav_daily", etf_df, partition_key=str(d1.year))
+        writer.write_partition("etf_bar_daily", etf_df, partition_key=str(d1.year))
 
         series = load_adjusted_close_series(
             fx.lake_query,
@@ -1033,7 +1021,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
     try:
         d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
         raw_etf = fx.lake_query.query(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -1055,7 +1043,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
             lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
         writer.write_partition(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             pl.DataFrame(rows, schema=raw_etf.schema),
             partition_key=str(d1.year),
         )

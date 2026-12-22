@@ -70,7 +70,7 @@ class PublishedTechnicalAnalysisSource:
         del instrument_code
         iid = int(instrument_id)
         asset_class = self._resolve_asset_class(iid)
-        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
         clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
         start_date = window[0] if window is not None else None
         end_date = (

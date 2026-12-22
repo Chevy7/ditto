@@ -712,7 +712,7 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
                 "close": [10.0, 12.0],
             }
         )
-        if ds == "eq_bars_daily"
+        if ds == "eq_bar_daily"
         else pl.DataFrame()
     )
     ctrl = MagicMock()
@@ -847,7 +847,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
             revision_events=(
                 DataRevisionLogInput(
                     drift_id=1,
-                    dataset_key="eq_bars_daily",
+                    dataset_key="eq_bar_daily",
                     partition_key="2026",
                     business_date_min=date(2026, 6, 2),
                     business_date_max=date(2026, 6, 2),
@@ -880,7 +880,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
     )
     eq_row = HistoricalDriftRow(
         drift_id=2,
-        dataset_key="eq_bars_daily",
+        dataset_key="eq_bar_daily",
         partition_key="2026",
         business_date_min=date(2026, 6, 1),
         business_date_max=date(2026, 6, 5),
@@ -1047,7 +1047,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
                     "close": [100.0, 120.0, 100.0],
                 }
             )
-            if ds == "eq_bars_daily"
+            if ds == "eq_bar_daily"
             else pl.DataFrame()
         )
         wave2 = Wave2EodSignalAutomation(
@@ -1919,7 +1919,7 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
                 "close": [100.0, 110.0],
             }
         )
-        if ds == "eq_bars_daily"
+        if ds == "eq_bar_daily"
         else pl.DataFrame()
     )
     svc_eq = BacktestDivergenceQueryService(

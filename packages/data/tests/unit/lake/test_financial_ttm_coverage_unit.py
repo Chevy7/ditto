@@ -152,7 +152,7 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert res.frame.filter(pl.col("instrument_id") == 1)["ann_date"][0] == date(
             2025, 4, 25
         )
-        anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit")
+        anomalies = store.list_dq_anomalies(dataset_key="fin_statement_vintages")
         assert len(anomalies) == 1
         assert anomalies[0].trade_date == date(2025, 4, 25)
 

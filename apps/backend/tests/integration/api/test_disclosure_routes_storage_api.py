@@ -66,8 +66,9 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [3_000_149],
                 "trade_date": [date(2026, 10, 26)],
+                "available_date": [date(2026, 10, 27)],
                 "total_market_cap": [5.0e13],
                 "float_market_cap": [3.5e13],
                 "pe": [12.5],
@@ -83,10 +84,13 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["000001.SZ"],
                 "event_type": ["express"],
                 "period_end_date": [date(2025, 12, 31)],
                 "ann_date": [date(2026, 3, 15)],
+                "available_date": [date(2026, 3, 16)],
+                "event_key": ["express-1-20251231"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "net_profit_yoy_min": [None],
                 "net_profit_yoy_max": [None],
                 "net_profit_min": [None],
@@ -106,15 +110,14 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         partition_key="all",
     )
     fx.writer.write_partition(
-        "fin_metrics_ttm",
+        "fin_metric_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ticker": ["000001.SZ", "000001.SZ"],
                 "period_end_date": [date(2025, 12, 31), date(2026, 9, 30)],
                 "first_ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
                 "ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
-                "available_date": [date(2026, 3, 16), date(2026, 10, 31)],
+                "available_date": [date(2026, 3, 16), date(2026, 11, 2)],
                 "revenue_q": [2.5e9, 2.8e9],
                 "net_profit_q": [4.0e8, 4.5e8],
                 "revenue_ttm": [1.0e10, 1.1e10],
@@ -259,7 +262,7 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
 ) -> None:
     """PIT financial indicators become visible strictly from their available_date."""
     fx = _seed_disclosure_lake(tmp_path)
-    version = fx.lake_market.version_id("fin_metrics_ttm")
+    version = fx.lake_market.version_id("fin_metric_vintages")
     app, container = _build_app(fx)
     try:
         async with AsyncClient(

@@ -85,8 +85,6 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
         {
             "instrument_id": [510300, 510300],
             "trade_date": [d1, d2],
-            "ticker": ["510300.SH", "510300.SH"],
-            "board": ["main", "main"],
             "open": [4.0, 4.05],
             "high": [4.1, 4.12],
             "low": [3.95, 4.0],
@@ -99,17 +97,12 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
             "down_limit": [3.6, 3.65],
             "limit_rule": ["NORMAL", "NORMAL"],
             "is_suspended": [False, False],
-            "is_st": [False, False],
-            "is_limit_up": [False, False],
-            "is_limit_down": [False, False],
-            "is_one_word_limit": [False, False],
             "adj_status": ["OK", "OK"],
-            "source": ["tushare", "tushare"],
         }
     )
-    writer.write_partition("eq_bars_daily", daily_df, partition_key="2026")
-    gen_before = catalog.latest_generation_id("eq_bars_daily")
-    part_gens_before = catalog.partition_generations("eq_bars_daily")
+    writer.write_partition("eq_bar_daily", daily_df, partition_key="2026")
+    gen_before = catalog.latest_generation_id("eq_bar_daily")
+    part_gens_before = catalog.partition_generations("eq_bar_daily")
     hashes_before = _lake_file_hashes(lake_root)
     assert hashes_before
     assert gen_before > 0
@@ -125,7 +118,7 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
             self, instrument_id: int, *, start_date: date, end_date: date
         ) -> dict[date, float]:
             frame = lake_query.query(
-                "eq_bars_daily",
+                "eq_bar_daily",
                 clock=QueryClock.post_close(end_date),
                 instrument_ids=[instrument_id],
                 start_date=start_date,
@@ -275,5 +268,5 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
 
     # Assert ZERO mutation to Tier-1 Lake SHA-256 and lake_generation_id!
     assert _lake_file_hashes(lake_root) == hashes_before
-    assert catalog.latest_generation_id("eq_bars_daily") == gen_before
-    assert catalog.partition_generations("eq_bars_daily") == part_gens_before
+    assert catalog.latest_generation_id("eq_bar_daily") == gen_before
+    assert catalog.partition_generations("eq_bar_daily") == part_gens_before

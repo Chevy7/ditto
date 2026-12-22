@@ -20,7 +20,7 @@ Two zero-Tushare-quota verification paths:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Final, Protocol, runtime_checkable
@@ -30,6 +30,7 @@ import polars as pl
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.quality.protocols import ReferenceCodeLookupProtocol
 
 __all__ = [
     "AdjResidualAuditOptions",
@@ -113,7 +114,7 @@ class AdjResidualAuditOptions:
     """Configuration knobs for adjustment-factor residual auditing."""
 
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS
-    datasets: tuple[str, ...] = ("eq_bars_daily", "etf_bars_nav_daily")
+    datasets: tuple[str, ...] = ("eq_bar_daily", "etf_bar_daily")
     adj_jump_tol: float = _ADJ_JUMP_TOL
     residual_tol: float = _RESIDUAL_TOL
 
@@ -168,7 +169,7 @@ def _load_recent_bars(
             )
             or selected
         )
-    cols = ["instrument_id", "ticker", "trade_date", "close", adj_col]
+    cols = ["instrument_id", "trade_date", "close", adj_col]
     frame = lake_reader.read_dataset(dataset_key, partition_keys=selected, columns=cols)
     if frame.is_empty():
         return frame
@@ -193,7 +194,7 @@ def _load_dividend_ratios_map(
     """Return ``{(instrument_id, ex_date): (cash_per_share, stock_ratio)}``."""
     div_key = (
         "corp_dividend_events"
-        if dataset_key == "eq_bars_daily"
+        if dataset_key == "eq_bar_daily"
         else "etf_dividend_events"
     )
     if "all" not in lake_reader.list_partitions(div_key):
@@ -229,6 +230,7 @@ def _detect_dataset_residuals(
     *,
     target_date: date | None,
     opts: AdjResidualAuditOptions,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
 ) -> list[tuple[str, int, str, date, float, float, float]]:
     adj_col = "adj_factor"
     bars = _load_recent_bars(
@@ -272,10 +274,18 @@ def _detect_dataset_residuals(
     if ordered.is_empty():
         return []
 
+    id_to_code: dict[int, str] = {}
+    if "ticker" not in ordered.columns and reference_store is not None:
+        ids = [
+            int(i)
+            for i in ordered.get_column("instrument_id").drop_nulls().unique().to_list()
+        ]
+        id_to_code = reference_store.get_ts_codes_by_ids(ids)
+
     suspects: list[tuple[str, int, str, date, float, float, float]] = []
     for row in ordered.iter_rows(named=True):
         iid = int(row["instrument_id"])
-        ticker = str(row["ticker"])
+        ticker = str(row.get("ticker") or id_to_code.get(iid) or iid)
         td = row["trade_date"]
         if not isinstance(td, date):
             continue
@@ -311,7 +321,7 @@ def _classify_xdxr_match(
         if rec.category in _CAT_SPLIT_CONSOLIDATION:
             label = (
                 "ETF_SHARE_CONVERSION"
-                if dataset_key == "etf_bars_nav_daily"
+                if dataset_key == "etf_bar_daily"
                 else "SHARE_SPLIT_OR_CONSOLIDATION"
             )
             return label, rec.category
@@ -371,9 +381,9 @@ def audit_adj_factor_residuals_with_eltdx(
     lake_reader: LakePartitionReader,
     catalog_store: LakeCatalogStore,
     xdxr_fetcher: EldtxXdxrFetcherProtocol,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
     target_date: date | None = None,
-    equity_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
-    etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
+    refetchers: Mapping[str, Callable[[str], pl.DataFrame] | None] | None = None,
     options: AdjResidualAuditOptions | None = None,
 ) -> AdjResidualAuditReport:
     """
@@ -385,13 +395,17 @@ def audit_adj_factor_residuals_with_eltdx(
     """
     opts = options or AdjResidualAuditOptions()
     valid_datasets = tuple(
-        ds for ds in opts.datasets if ds in {"eq_bars_daily", "etf_bars_nav_daily"}
+        ds for ds in opts.datasets if ds in {"eq_bar_daily", "etf_bar_daily"}
     )
     all_suspects: list[tuple[str, int, str, date, float, float, float]] = []
     for ds in valid_datasets:
         all_suspects.extend(
             _detect_dataset_residuals(
-                lake_reader, ds, target_date=target_date, opts=opts
+                lake_reader,
+                ds,
+                target_date=target_date,
+                opts=opts,
+                reference_store=reference_store,
             )
         )
     if not all_suspects:
@@ -447,11 +461,7 @@ def audit_adj_factor_residuals_with_eltdx(
             )
             continue
 
-        refetch_fn = (
-            equity_refetch_instrument
-            if ds == "eq_bars_daily"
-            else etf_refetch_instrument
-        )
+        refetch_fn = refetchers.get(ds) if refetchers is not None else None
         did_refetch = False
         refetch_resolved = False
         refetch_note = "no_refetcher"
