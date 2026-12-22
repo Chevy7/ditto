@@ -56,7 +56,7 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_features.panel.pipeline import FactorLabService
@@ -87,7 +87,7 @@ _NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
 def _seed_workspace(tmp_path: Path):
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.executescript(EXECUTION_DDL)
     trading_client.commit()
     journal = SqliteAccountEventJournal(trading_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False)

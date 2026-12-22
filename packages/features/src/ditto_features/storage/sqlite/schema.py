@@ -1,4 +1,4 @@
-"""Centralized canonical v6 STRICT DDL fragments for features workstation tables."""
+"""Centralized canonical v7 STRICT DDL fragments for features workstation tables."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ __all__ = [
 ]
 
 CUSTOM_FACTORS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS custom_factors (
+CREATE TABLE IF NOT EXISTS custom_factor (
     factor_id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     expression TEXT NOT NULL,
@@ -24,12 +24,12 @@ CREATE TABLE IF NOT EXISTS custom_factors (
     updated_at TEXT NOT NULL
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_custom_factors_updated_at
-    ON custom_factors(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_custom_factor_updated_at
+    ON custom_factor(updated_at DESC);
 """
 
 EXTERNAL_ALPHA_SIGNALS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS external_alpha_signals (
+CREATE TABLE IF NOT EXISTS external_alpha_signal (
     signal_name TEXT PRIMARY KEY,
     storage_path TEXT NOT NULL,
     file_format TEXT NOT NULL CHECK (file_format IN ('parquet', 'csv')),

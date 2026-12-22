@@ -555,7 +555,7 @@ def _assert_v6_backfills_and_types(conn: sqlite3.Connection) -> None:
         """
         SELECT ticker, planned_entry, planned_stop, planned_target,
                invalidation_condition, created_at, updated_at
-        FROM watchlist_items WHERE instrument_id = 600519
+        FROM watchlist_item WHERE instrument_id = 600519
         """
     ).fetchone()
     assert wl[0] == "600519.SH"
@@ -568,14 +568,14 @@ def _assert_v6_backfills_and_types(conn: sqlite3.Connection) -> None:
 
     assert (
         conn.execute(
-            "SELECT ticker FROM signal_execution_plans WHERE plan_id = 'plan-1'"
+            "SELECT ticker FROM signal_execution_plan WHERE plan_id = 'plan-1'"
         ).fetchone()[0]
         == "600519.SH"
     )
     assert (
         conn.execute(
             """
-            SELECT ticker FROM instrument_observations
+            SELECT ticker FROM instrument_observation
             WHERE observation_id = 'obs-1'
             """
         ).fetchone()[0]
@@ -584,21 +584,21 @@ def _assert_v6_backfills_and_types(conn: sqlite3.Connection) -> None:
     assert tuple(
         conn.execute(
             """
-            SELECT ticker, notes FROM calendar_custom_events
+            SELECT ticker, notes FROM calendar_custom_event
             WHERE event_id = 'cal-1'
             """
         ).fetchone()
     ) == ("600519.SH", None)
     assert (
         conn.execute(
-            "SELECT ticker FROM blind_replay_sessions WHERE session_id = 'br-1'"
+            "SELECT ticker FROM blind_replay_session WHERE session_id = 'br-1'"
         ).fetchone()[0]
         == "600519.SH"
     )
     veto = conn.execute(
         """
         SELECT ticker, reference_price, note, created_at
-        FROM signal_vetoes WHERE veto_id = 'veto-1'
+        FROM signal_veto WHERE veto_id = 'veto-1'
         """
     ).fetchone()
     assert veto[0] == "600519.SH"
@@ -610,7 +610,7 @@ def _assert_v6_backfills_and_types(conn: sqlite3.Connection) -> None:
     bt_run = conn.execute(
         """
         SELECT strategy_version, error_message, parent_run_id, started_at
-        FROM backtest_runs WHERE run_id = 'run-1'
+        FROM backtest_run WHERE run_id = 'run-1'
         """
     ).fetchone()
     assert isinstance(bt_run[0], int)
@@ -624,7 +624,7 @@ def _assert_v6_strict_and_query_plans(conn: sqlite3.Connection) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
             """
-            INSERT INTO watchlist_items (
+            INSERT INTO watchlist_item (
                 instrument_id, ticker, sort_order, created_at, updated_at
             ) VALUES (
                 'not-an-int', '000001.SZ', 0,
@@ -635,14 +635,14 @@ def _assert_v6_strict_and_query_plans(conn: sqlite3.Connection) -> None:
     with pytest.raises((sqlite3.IntegrityError, sqlite3.OperationalError)):
         conn.execute(
             """
-            INSERT INTO paper_sessions (session_id, revision, payload_json)
+            INSERT INTO paper_session (session_id, revision, payload_json)
             VALUES ('bad-json', 1, '{broken json')
             """
         )
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
             """
-            INSERT INTO next_day_plans (
+            INSERT INTO next_day_plan (
                 plan_id, observation_date, created_at, payload_json
             ) VALUES (
                 'bad-plan', '2026-05-06', '2026-05-06T00:00:00Z', '{broken json'
@@ -655,14 +655,14 @@ def _assert_v6_strict_and_query_plans(conn: sqlite3.Connection) -> None:
         for r in conn.execute(
             """
             EXPLAIN QUERY PLAN
-            SELECT event_seq FROM ledger_events
+            SELECT event_seq FROM ledger_event
             WHERE account_id = 'manual-1' AND trade_date > '2026-05-04'
             LIMIT 1
             """
         ).fetchall()
     )
     assert "USING" in ledger_date_plan
-    assert "idx_ledger_events_account_trade_date" in ledger_date_plan
+    assert "idx_ledger_event_account_trade_date" in ledger_date_plan
     assert "SCAN" not in ledger_date_plan
 
     ledger_inst_plan = " ".join(
@@ -670,12 +670,12 @@ def _assert_v6_strict_and_query_plans(conn: sqlite3.Connection) -> None:
         for r in conn.execute(
             """
             EXPLAIN QUERY PLAN
-            SELECT event_seq FROM ledger_events
+            SELECT event_seq FROM ledger_event
             WHERE account_id = 'manual-1' AND instrument_id = 600519
             """
         ).fetchall()
     )
-    assert "idx_ledger_events_account_instrument" in ledger_inst_plan
+    assert "idx_ledger_event_account_instrument" in ledger_inst_plan
     assert "SCAN" not in ledger_inst_plan
 
     paper_plan = " ".join(
@@ -683,12 +683,12 @@ def _assert_v6_strict_and_query_plans(conn: sqlite3.Connection) -> None:
         for r in conn.execute(
             """
             EXPLAIN QUERY PLAN
-            SELECT session_id FROM paper_sessions
+            SELECT session_id FROM paper_session
             WHERE account_id = 'paper:strat-a' AND trade_date = '2026-05-05'
             """
         ).fetchall()
     )
-    assert "idx_paper_sessions_account_date" in paper_plan
+    assert "idx_paper_session_account_date" in paper_plan
     assert "SCAN" not in paper_plan
 
 
@@ -704,7 +704,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
 
         # 1. Pre-migration online backup + SHA-256 sidecar verified
         backup_dir = ws_path.parent / "pre_migration_backups"
-        backups = sorted(backup_dir.glob("workstation_v5_to_v6_*.sqlite"))
+        backups = sorted(backup_dir.glob("workstation_v5_to_v7_*.sqlite"))
         assert len(backups) == 1
         backup_file = backups[0]
         sha_file = Path(f"{backup_file}.sha256")
@@ -718,7 +718,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
         conn = pool.get_connection()
 
         # 2. Schema version, integrity_check, foreign_key_check
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
         assert [
             str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
         ] == ["ok"]
@@ -735,7 +735,12 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
             ).fetchall()
         }
         assert len(table_defs) == 51
-        assert _RETIRED_PRE_0021_TABLES.isdisjoint(table_defs)
+        assert (_RETIRED_PRE_0021_TABLES - {"strategy_spec"}).isdisjoint(table_defs)
+        # In v7, strategy_spec is the canonical singular 5-block spec table (not v1).
+        spec_cols = {
+            str(r[1]) for r in conn.execute("PRAGMA table_info(strategy_spec)")
+        }
+        assert {"strategy_id", "version", "state", "payload_json"} <= spec_cols
         non_strict = [
             name for name, sql in table_defs.items() if "STRICT" not in sql.upper()
         ]
@@ -743,26 +748,26 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
 
         # 4. Row counts conserved & lossless ledger replay
         for table_name, expected_count in (
-            ("ledger_accounts", 1),
-            ("ledger_events", 2),
-            ("paper_sessions", 1),
-            ("watchlist_items", 1),
-            ("signal_execution_plans", 1),
-            ("instrument_observations", 1),
-            ("calendar_custom_events", 1),
-            ("blind_replay_sessions", 1),
-            ("signal_vetoes", 1),
-            ("strategy_specs", 1),
-            ("eod_signal_packages", 1),
-            ("strategy_portfolios", 0),
+            ("ledger_account", 1),
+            ("ledger_event", 2),
+            ("paper_session", 1),
+            ("watchlist_item", 1),
+            ("signal_execution_plan", 1),
+            ("instrument_observation", 1),
+            ("calendar_custom_event", 1),
+            ("blind_replay_session", 1),
+            ("signal_veto", 1),
+            ("strategy_spec", 1),
+            ("eod_signal_package", 1),
+            ("strategy_portfolio", 0),
             ("saved_comparison_evidence", 1),
-            ("next_day_plans", 1),
-            ("research_judgments", 1),
-            ("account_period_reviews", 1),
-            ("backtest_runs", 1),
-            ("backtest_artifacts", 1),
-            ("universes", 1),
-            ("universe_constituents", 1),
+            ("next_day_plan", 1),
+            ("research_judgment", 1),
+            ("account_period_review", 1),
+            ("backtest_run", 1),
+            ("backtest_artifact", 1),
+            ("universe", 1),
+            ("universe_constituent", 1),
         ):
             actual = int(
                 conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0]
@@ -774,7 +779,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
         ev2_row = conn.execute(
             """
             SELECT event_hash, trade_date, event_type, instrument_id, ticker
-            FROM ledger_events WHERE event_id = 'ev-002'
+            FROM ledger_event WHERE event_id = 'ev-002'
             """
         ).fetchone()
         assert tuple(ev2_row) == (
@@ -913,7 +918,7 @@ def test_execute_storage_migration_v2_backfills_real_tickers_from_staged_referen
     ws_conn = sqlite3.connect(str(tmp_path / "workstation" / "workstation.sqlite"))
     try:
         row = ws_conn.execute(
-            "SELECT instrument_id, ticker FROM watchlist_items "
+            "SELECT instrument_id, ticker FROM watchlist_item "
             "WHERE instrument_id = 600519"
         ).fetchone()
         assert tuple(row) == (600519, "600519.SH")
@@ -1005,7 +1010,7 @@ def test_v6_merge_preexisting_renamed_table_preserves_colliding_autoincrement_ro
         run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
         event_ids = {
             str(r[0])
-            for r in conn.execute("SELECT event_id FROM ledger_events").fetchall()
+            for r in conn.execute("SELECT event_id FROM ledger_event").fetchall()
         }
         assert event_ids == {"evt-v5", "evt-v6"}
     finally:

@@ -9,8 +9,14 @@ import pytest
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
-_V6_UNIVERSE_DDL = """
-CREATE TABLE IF NOT EXISTS universes (
+_V7_UNIVERSE_DDL = """
+DROP TABLE IF EXISTS universe_membership_observation;
+DROP TABLE IF EXISTS universe_constituent_prior_metadata;
+DROP TABLE IF EXISTS universe_constituent;
+DROP TABLE IF EXISTS universe_rebalance;
+DROP TABLE IF EXISTS universe;
+
+CREATE TABLE universe (
     universe_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     description TEXT,
@@ -20,7 +26,7 @@ CREATE TABLE IF NOT EXISTS universes (
     updated_at TEXT
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS universe_constituents (
+CREATE TABLE universe_constituent (
     universe_id TEXT NOT NULL,
     instrument_id INTEGER NOT NULL,
     ticker TEXT,
@@ -31,10 +37,10 @@ CREATE TABLE IF NOT EXISTS universe_constituents (
     source_ticker TEXT,
     created_at TEXT NOT NULL,
     PRIMARY KEY (universe_id, instrument_id, effective_from),
-    FOREIGN KEY (universe_id) REFERENCES universes(universe_id)
-) STRICT;
+    FOREIGN KEY (universe_id) REFERENCES universe(universe_id)
+) STRICT, WITHOUT ROWID;
 
-CREATE TABLE IF NOT EXISTS universe_membership_observations (
+CREATE TABLE universe_membership_observation (
     universe_id TEXT NOT NULL,
     instrument_id INTEGER NOT NULL,
     effective_from TEXT NOT NULL,
@@ -47,7 +53,7 @@ CREATE TABLE IF NOT EXISTS universe_membership_observations (
         CHECK (json_valid(same_day_history) AND json_type(same_day_history) = 'array'),
     PRIMARY KEY (universe_id, instrument_id, effective_from),
     FOREIGN KEY (universe_id, instrument_id, effective_from)
-        REFERENCES universe_constituents(universe_id, instrument_id, effective_from)
+        REFERENCES universe_constituent(universe_id, instrument_id, effective_from)
         ON DELETE CASCADE,
     CHECK ((known_at IS NULL) = (known_at_source IS NULL)),
     CHECK ((effective_to_known_at IS NULL) = (effective_to_known_at_source IS NULL)),
@@ -55,7 +61,7 @@ CREATE TABLE IF NOT EXISTS universe_membership_observations (
         OR roster_asof IS NOT NULL)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS universe_constituent_prior_metadata (
+CREATE TABLE universe_constituent_prior_metadata (
     universe_id TEXT NOT NULL,
     instrument_id INTEGER NOT NULL,
     membership_from TEXT NOT NULL,
@@ -65,29 +71,35 @@ CREATE TABLE IF NOT EXISTS universe_constituent_prior_metadata (
     source_ticker TEXT,
     PRIMARY KEY (universe_id, instrument_id, membership_from, effective_to),
     FOREIGN KEY (universe_id, instrument_id, membership_from)
-        REFERENCES universe_constituents(universe_id, instrument_id, effective_from)
+        REFERENCES universe_constituent(universe_id, instrument_id, effective_from)
         ON DELETE CASCADE,
     CHECK (effective_to > membership_from)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 
-CREATE TABLE IF NOT EXISTS universe_rebalances (
+CREATE TABLE universe_rebalance (
     universe_id TEXT NOT NULL,
     rebalance_date TEXT NOT NULL,
     description TEXT,
     PRIMARY KEY (universe_id, rebalance_date),
-    FOREIGN KEY (universe_id) REFERENCES universes(universe_id)
-) STRICT;
+    FOREIGN KEY (universe_id) REFERENCES universe(universe_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_universe_constituent_current
+    ON universe_constituent(universe_id, instrument_id)
+    WHERE effective_to IS NULL;
+CREATE INDEX idx_universe_constituent_pit
+    ON universe_constituent(universe_id, effective_from, effective_to);
 """
 
 
 @pytest.fixture
 def sqlite_memory_pool(sqlite_schema_path: Path) -> Generator[SQLitePool]:
-    """提供内存 SQLite 数据库池（legacy derived + v6 universes）。"""
+    """提供内存 SQLite 数据库池（legacy derived + v7 singular universes）。"""
     pool = SQLitePool(":memory:", schema_path=sqlite_schema_path)
     try:
         pool.init_schema()
         with pool.get_connection() as conn:
-            conn.executescript(_V6_UNIVERSE_DDL)
+            conn.executescript(_V7_UNIVERSE_DDL)
         yield pool
     finally:
         pool.close()

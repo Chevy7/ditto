@@ -27,7 +27,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 _INSERT_IF_ABSENT_SQL = """
-INSERT OR IGNORE INTO backtest_artifacts (
+INSERT OR IGNORE INTO backtest_artifact (
     artifact_id, strategy_id, run_id, artifact_type,
     file_path, metadata, status, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -36,36 +36,36 @@ INSERT OR IGNORE INTO backtest_artifacts (
 _GET_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM backtest_artifacts
+FROM backtest_artifact
 WHERE artifact_id = ?
 """
 
 _LIST_ALL_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM backtest_artifacts
+FROM backtest_artifact
 ORDER BY created_at DESC
 """
 
 _LIST_BY_STRATEGY_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM backtest_artifacts
+FROM backtest_artifact
 WHERE strategy_id = ?
 ORDER BY created_at DESC
 """
 
-_UPDATE_STATUS_SQL = "UPDATE backtest_artifacts SET status = ? WHERE artifact_id = ?"
+_UPDATE_STATUS_SQL = "UPDATE backtest_artifact SET status = ? WHERE artifact_id = ?"
 
 _GET_LIFECYCLE_SQL = """
 SELECT strategy_id, run_id, artifact_type, status
-FROM backtest_artifacts
+FROM backtest_artifact
 WHERE artifact_id = ?
 """
 
 _LIST_STATUS_BY_IDENTITY_SQL = """
 SELECT artifact_id
-FROM backtest_artifacts
+FROM backtest_artifact
 WHERE strategy_id = ? AND run_id = ? AND artifact_type = ? AND status = ?
 ORDER BY artifact_id
 """
@@ -131,12 +131,12 @@ class SQLiteStrategyArtifactWriter:
 
     @traced("store.artifact_writer.init_schema")
     def init_schema(self) -> None:
-        """Create backtest_artifacts table and indexes (idempotent)."""
+        """Create backtest_artifact table and indexes (idempotent)."""
         conn = self._pool.get_connection()
         conn.executescript(BACKTEST_ARTIFACTS_DDL)
         self._pool.commit()
         logger.debug(
-            "backtest_artifacts schema initialized",
+            "backtest_artifact schema initialized",
             event="artifact_schema_init",
         )
 
@@ -360,7 +360,7 @@ class SQLiteStrategyArtifactReader:
         keys = orjson.dumps(run_ids).decode()
         conn = self._pool.get_connection()
         rows = conn.execute(
-            """SELECT * FROM backtest_artifacts
+            """SELECT * FROM backtest_artifact
                WHERE run_id IN (SELECT value FROM json_each(?))
                AND (? IS NULL OR artifact_type = ?)
                ORDER BY created_at DESC, artifact_id""",

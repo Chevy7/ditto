@@ -308,21 +308,21 @@ def _assert_d1_physical_sqlite_placement(state_root: Path) -> None:
     assert not (state_root / "metadata" / "metadata.sqlite").exists()
     with sqlite3.connect(ws_db) as t_conn:
         assert t_conn.execute(
-            "SELECT cooldown_minutes FROM alert_preferences "
+            "SELECT cooldown_minutes FROM alert_preference "
             "WHERE rule_key = 'p1_trailing_stop'"
         ).fetchone() == (45,)
         assert t_conn.execute(
-            "SELECT COUNT(*) FROM strategy_specs WHERE strategy_id = 'strat-d1-rpo0'"
+            "SELECT COUNT(*) FROM strategy_spec WHERE strategy_id = 'strat-d1-rpo0'"
         ).fetchone() == (1,)
         assert t_conn.execute(
-            "SELECT COUNT(*) FROM strategy_portfolios WHERE portfolio_id = 'sp-d1-rpo0'"
+            "SELECT COUNT(*) FROM strategy_portfolio WHERE portfolio_id = 'sp-d1-rpo0'"
         ).fetchone() == (1,)
         assert t_conn.execute(
-            "SELECT COUNT(*) FROM screener_watched_filters "
+            "SELECT COUNT(*) FROM screener_watched_filter "
             "WHERE screener_id = 'scr-d1-rpo0'"
         ).fetchone() == (1,)
         assert t_conn.execute(
-            "SELECT COUNT(*) FROM screener_saved_runs WHERE run_id = 'run-d1-meta-only'"
+            "SELECT COUNT(*) FROM screener_saved_run WHERE run_id = 'run-d1-meta-only'"
         ).fetchone() == (1,)
 
 
@@ -338,7 +338,7 @@ def _assert_d1_restored_workstation_db(restored_db: Path) -> None:
 
     restored_pool = SQLitePool(str(restored_db))
     try:
-        assert restored_pool.user_version() == 6
+        assert restored_pool.user_version() == 7
         r_prefs = SQLiteAlertPreferencesStore(restored_pool).get_alert_preference(
             "p1_trailing_stop"
         )
@@ -447,7 +447,7 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
 
     container = make_app_container()
     try:
-        assert container.get(WorkstationDatabase).pool.user_version() == 6
+        assert container.get(WorkstationDatabase).pool.user_version() == 7
         _ = container.get(ReferenceStore)
         container.get(AlertPreferencesStorePort).upsert_alert_preferences(
             [
@@ -541,7 +541,7 @@ def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
             assert settings.resolved_locks_dir == dir_b / "runtime" / "locks"
 
             # Touch all 3 active SQLite databases via DI container
-            assert container.get(WorkstationDatabase).pool.user_version() == 6
+            assert container.get(WorkstationDatabase).pool.user_version() == 7
             ref_store = container.get(ReferenceStore)
             cat_store = container.get(LakeCatalogStore)
             ref_store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
@@ -613,7 +613,7 @@ def test_standalone_get_data_providers_opens_v5_workstation_without_error(
     seed_pool = SQLitePool(str(ws_path))
     try:
         initialize_workstation_storage(seed_pool)
-        assert seed_pool.user_version() == 6
+        assert seed_pool.user_version() == 7
     finally:
         seed_pool.close_all()
 
@@ -630,7 +630,7 @@ def test_standalone_get_data_providers_opens_v5_workstation_without_error(
     )
     try:
         client = container.get(SQLiteClient)
-        assert int(client.conn.execute("PRAGMA user_version").fetchone()[0]) == 6
+        assert int(client.conn.execute("PRAGMA user_version").fetchone()[0]) == 7
         assert isinstance(container.get(ReferenceStore), ReferenceStore)
         assert isinstance(container.get(LakeCatalogStore), LakeCatalogStore)
         assert isinstance(container.get(MetadataService), MetadataService)

@@ -46,9 +46,9 @@ def test_fresh_runtime_creates_all_isolated_current_schemas(tmp_path: Path) -> N
             )
         }
     assert {
-        "ledger_events",
+        "ledger_event",
         "execution_audit",
-        "paper_sessions",
+        "paper_session",
     } <= tables
     assert "trade_intents" not in tables
     assert (data_root / "features" / "technical" / "price").is_dir()

@@ -2,8 +2,8 @@
 Business control-plane SQLite store for user-defined universes and rebalance schedules.
 
 Lives in ``data/metadata/metadata.sqlite`` (business tables: ``universe``,
-``universe_constituent``, ``universe_membership_observations``,
-``universe_constituent_prior_metadata``, ``universe_rebalances``).
+``universe_constituent``, ``universe_membership_observation``,
+``universe_constituent_prior_metadata``, ``universe_rebalance``).
 Replaces the legacy 4-file ``ditto_data.storage.metadata.universe`` package.
 """
 
@@ -95,7 +95,7 @@ class UniverseReader:
         if cached is not None:
             return cached
         row = self._client.fetchone(
-            "SELECT * FROM universes WHERE universe_id = ?",
+            "SELECT * FROM universe WHERE universe_id = ?",
             [universe_id],
         )
         if row is not None:
@@ -104,7 +104,7 @@ class UniverseReader:
 
     def list_universes(self, universe_type: str | None = None) -> pl.DataFrame:
         """List all defined universes optionally filtered by ``universe_type``."""
-        sql = "SELECT * FROM universes"
+        sql = "SELECT * FROM universe"
         params: list[Any] = []
         if universe_type:
             sql += " WHERE universe_type = ?"
@@ -119,8 +119,8 @@ class UniverseReader:
                       evidence.effective_to_known_at,
                       evidence.effective_to_known_at_source,
                       evidence.same_day_history
-            FROM universe_constituents AS members
-            LEFT JOIN universe_membership_observations AS evidence
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
                 USING (universe_id, instrument_id, effective_from)
             WHERE members.universe_id = ?
             ORDER BY members.instrument_id, members.effective_from""",
@@ -159,7 +159,7 @@ class UniverseReader:
                           CASE WHEN prior.effective_to IS NULL THEN m.source_ticker
                               ELSE prior.source_ticker END AS source_ticker,
                           m.created_at
-                FROM universe_constituents AS m
+                FROM universe_constituent AS m
                 LEFT JOIN universe_constituent_prior_metadata AS prior
                     ON prior.universe_id = m.universe_id
                     AND prior.instrument_id = m.instrument_id
@@ -180,7 +180,7 @@ class UniverseReader:
             )
         else:
             rows = self._client.fetchall(
-                """SELECT * FROM universe_constituents
+                """SELECT * FROM universe_constituent
                 WHERE universe_id = ? AND effective_to IS NULL
                 ORDER BY instrument_id""",
                 [universe_id],
@@ -215,7 +215,7 @@ class UniverseWriter:
     ) -> None:
         """Create a new user-defined universe."""
         self._client.execute(
-            """INSERT INTO universes
+            """INSERT INTO universe
             (universe_id, name, description, universe_type, source_ref, created_at)
             VALUES (?, ?, ?, ?, ?, ?)""",
             [universe_id, name, description, universe_type, source_ref, utc_iso_now()],
@@ -232,7 +232,7 @@ class UniverseWriter:
     ) -> bool:
         """Update universe display name and description."""
         cursor = self._client.execute(
-            """UPDATE universes
+            """UPDATE universe
             SET name = ?, description = ?, updated_at = ?
             WHERE universe_id = ?""",
             [name, description, utc_iso_now(), universe_id],
@@ -245,11 +245,11 @@ class UniverseWriter:
     def delete_universe(self, universe_id: str) -> None:
         """Delete a universe and all of its membership rows."""
         self._client.execute(
-            "DELETE FROM universe_constituents WHERE universe_id = ?",
+            "DELETE FROM universe_constituent WHERE universe_id = ?",
             [universe_id],
         )
         self._client.execute(
-            "DELETE FROM universes WHERE universe_id = ?",
+            "DELETE FROM universe WHERE universe_id = ?",
             [universe_id],
         )
         self._client.commit()
@@ -270,15 +270,15 @@ class UniverseWriter:
         """Atomically replace a universe definition and all of its intervals."""
         try:
             self._client.execute(
-                "DELETE FROM universe_constituents WHERE universe_id = ?",
+                "DELETE FROM universe_constituent WHERE universe_id = ?",
                 [universe_id],
             )
             self._client.execute(
-                "DELETE FROM universes WHERE universe_id = ?",
+                "DELETE FROM universe WHERE universe_id = ?",
                 [universe_id],
             )
             self._client.execute(
-                """INSERT INTO universes
+                """INSERT INTO universe
                 (universe_id, name, description, universe_type, source_ref, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)""",
                 [
@@ -311,7 +311,7 @@ class UniverseWriter:
         self._client.execute("BEGIN IMMEDIATE")
         try:
             kind = self._client.fetchval(
-                "SELECT universe_type FROM universes WHERE universe_id = ?",
+                "SELECT universe_type FROM universe WHERE universe_id = ?",
                 [universe_id],
             )
             local = (
@@ -380,8 +380,8 @@ class UniverseWriter:
                 """SELECT MAX(MAX(members.effective_from,
                                   COALESCE(members.effective_to, ''),
                                   COALESCE(evidence.roster_asof, '')))
-                FROM universe_constituents AS members
-                LEFT JOIN universe_membership_observations AS evidence
+                FROM universe_constituent AS members
+                LEFT JOIN universe_membership_observation AS evidence
                     USING (universe_id, instrument_id, effective_from)
                 WHERE members.universe_id = ?""",
                 [universe_id],
@@ -447,13 +447,13 @@ class UniverseWriter:
                 previous,
             )
         self._client.executemany(
-            """UPDATE universe_constituents
+            """UPDATE universe_constituent
             SET weight = ?, source = ?, source_ticker = ?
             WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
             retained,
         )
         self._client.executemany(
-            """INSERT INTO universe_membership_observations (
+            """INSERT INTO universe_membership_observation (
                 universe_id, instrument_id, effective_from, roster_asof
             ) VALUES (?, ?, ?, ?)
             ON CONFLICT (universe_id, instrument_id, effective_from) DO UPDATE
@@ -518,7 +518,7 @@ class UniverseWriter:
         if rows:
             now_iso = utc_iso_now()
             self._client.executemany(
-                """INSERT INTO universe_constituents (
+                """INSERT INTO universe_constituent (
                     universe_id, instrument_id, effective_from, effective_to,
                     weight, source, source_ticker, ticker, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -526,7 +526,7 @@ class UniverseWriter:
             )
         if evidence:
             self._client.executemany(
-                """INSERT INTO universe_membership_observations (
+                """INSERT INTO universe_membership_observation (
                     universe_id, instrument_id, effective_from, known_at,
                     known_at_source, effective_to_known_at, effective_to_known_at_source
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -546,8 +546,8 @@ class UniverseWriter:
             """SELECT members.*, evidence.known_at, evidence.known_at_source,
                       evidence.effective_to_known_at,
                       evidence.effective_to_known_at_source
-            FROM universe_constituents AS members
-            LEFT JOIN universe_membership_observations AS evidence
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
                 USING (universe_id, instrument_id, effective_from)
             WHERE members.universe_id = ? AND members.instrument_id IN (
                 SELECT value FROM json_each(?)
@@ -580,7 +580,7 @@ class UniverseWriter:
                 "same-day membership re-entry lacks a disjoint observed exit"
             )
         self._client.execute(
-            """UPDATE universe_membership_observations SET
+            """UPDATE universe_membership_observation SET
                    same_day_history = json_insert(same_day_history, '$[#]', json(?)),
                    known_at = ?, known_at_source = ?,
                    effective_to_known_at = ?, effective_to_known_at_source = ?
@@ -593,7 +593,7 @@ class UniverseWriter:
             key,
         )
         self._client.execute(
-            """UPDATE universe_constituents SET
+            """UPDATE universe_constituent SET
                    effective_to = ?, weight = ?, source = ?, source_ticker = ?,
                    created_at = CURRENT_TIMESTAMP
             WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
@@ -606,8 +606,8 @@ class UniverseWriter:
         return self._client.fetchall(
             """SELECT members.instrument_id, members.effective_from, members.weight,
                       members.source, members.source_ticker, evidence.known_at
-            FROM universe_constituents AS members
-            LEFT JOIN universe_membership_observations AS evidence
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
                 USING (universe_id, instrument_id, effective_from)
             WHERE members.universe_id = ? AND members.effective_to IS NULL
                 AND (? IS NULL OR members.instrument_id = ?)""",
@@ -630,12 +630,12 @@ class UniverseWriter:
             raise ValueError("same-day membership exit observation predates entry")
         key = universe_id, row["instrument_id"], row["effective_from"]
         self._client.execute(
-            """UPDATE universe_constituents SET effective_to = ?
+            """UPDATE universe_constituent SET effective_to = ?
             WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
             (effective_date, *key),
         )
         self._client.execute(
-            """INSERT INTO universe_membership_observations (
+            """INSERT INTO universe_membership_observation (
                 universe_id, instrument_id, effective_from,
                 effective_to_known_at, effective_to_known_at_source
             ) VALUES (?, ?, ?, ?, ?)
@@ -660,7 +660,7 @@ class RebalanceReader:
     ) -> dict[str, Any] | None:
         """Return next scheduled rebalance after ``after_date``."""
         row = self._client.fetchone(
-            """SELECT * FROM universe_rebalances
+            """SELECT * FROM universe_rebalance
             WHERE universe_id = ? AND rebalance_date > ?
             ORDER BY rebalance_date ASC LIMIT 1""",
             [universe_id, after_date],
@@ -670,7 +670,7 @@ class RebalanceReader:
     def list_rebalances(self, universe_id: str) -> list[dict[str, Any]]:
         """List all scheduled rebalances for ``universe_id`` newest-first."""
         rows = self._client.fetchall(
-            """SELECT * FROM universe_rebalances
+            """SELECT * FROM universe_rebalance
             WHERE universe_id = ?
             ORDER BY rebalance_date DESC""",
             [universe_id],
@@ -700,7 +700,7 @@ class RebalanceWriter:
             rebalance_date=rebalance_date,
         )
         self._client.execute(
-            """INSERT INTO universe_rebalances
+            """INSERT INTO universe_rebalance
             (universe_id, rebalance_date, description)
             VALUES (?, ?, ?)""",
             [universe_id, rebalance_date, description],

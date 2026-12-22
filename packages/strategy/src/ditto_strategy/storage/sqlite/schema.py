@@ -1,4 +1,4 @@
-"""Centralized canonical v6 STRICT DDL fragments for strategy workstation tables."""
+"""Centralized canonical v7 STRICT DDL fragments for strategy workstation tables."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS strategy_trial_counter (
 """
 
 BACKTEST_RUNS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS backtest_runs (
+CREATE TABLE IF NOT EXISTS backtest_run (
     run_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     strategy_version INTEGER,
@@ -52,12 +52,15 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     config_json TEXT CHECK (config_json IS NULL OR json_valid(config_json))
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy_id ON backtest_runs(strategy_id);
-CREATE INDEX IF NOT EXISTS idx_backtest_runs_status ON backtest_runs(status);
-CREATE INDEX IF NOT EXISTS idx_backtest_runs_parent_run_id
-    ON backtest_runs(parent_run_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_strategy_id ON backtest_run(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_status ON backtest_run(status);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_parent_run_id
+    ON backtest_run(parent_run_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_inflight
+    ON backtest_run(started_at ASC)
+    WHERE status IN ('pending', 'running');
 
-CREATE TABLE IF NOT EXISTS backtest_run_checkpoints (
+CREATE TABLE IF NOT EXISTS backtest_run_checkpoint (
     run_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     strategy_version INTEGER,
@@ -81,14 +84,14 @@ CREATE TABLE IF NOT EXISTS backtest_run_checkpoints (
     updated_at TEXT
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_backtest_run_checkpoints_strategy_id
-    ON backtest_run_checkpoints(strategy_id);
-CREATE INDEX IF NOT EXISTS idx_backtest_run_checkpoints_completed_trade_date
-    ON backtest_run_checkpoints(completed_trade_date);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_checkpoint_strategy_id
+    ON backtest_run_checkpoint(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_checkpoint_completed_trade_date
+    ON backtest_run_checkpoint(completed_trade_date);
 """
 
 BACKTEST_ARTIFACTS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS backtest_artifacts (
+CREATE TABLE IF NOT EXISTS backtest_artifact (
     artifact_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
@@ -99,10 +102,10 @@ CREATE TABLE IF NOT EXISTS backtest_artifacts (
     created_at TEXT NOT NULL
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_backtest_artifacts_strategy_id
-    ON backtest_artifacts(strategy_id);
-CREATE INDEX IF NOT EXISTS idx_backtest_artifacts_status
-    ON backtest_artifacts(status);
-CREATE INDEX IF NOT EXISTS idx_backtest_artifacts_run_kind
-    ON backtest_artifacts(run_id, artifact_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_backtest_artifact_strategy_id
+    ON backtest_artifact(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_artifact_status
+    ON backtest_artifact(status);
+CREATE INDEX IF NOT EXISTS idx_backtest_artifact_run_kind
+    ON backtest_artifact(run_id, artifact_type, created_at DESC);
 """

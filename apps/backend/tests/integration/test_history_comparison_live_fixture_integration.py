@@ -340,19 +340,19 @@ def _store_state(root: Path) -> tuple[tuple[str, ...], ...]:
 
     ws_db = root / "workstation/workstation.sqlite"
     trading = (
-        table_rows(ws_db, "SELECT * FROM paper_sessions"),
+        table_rows(ws_db, "SELECT * FROM paper_session"),
         table_rows(
             ws_db,
-            "SELECT event_id FROM ledger_events",
+            "SELECT event_id FROM ledger_event",
         ),
         table_rows(
             ws_db,
-            "SELECT account_id FROM ledger_accounts",
+            "SELECT account_id FROM ledger_account",
         ),
     )
     metadata = table_rows(
         ws_db,
-        "SELECT artifact_id, status FROM backtest_artifacts",
+        "SELECT artifact_id, status FROM backtest_artifact",
     )
     return (*trading, metadata, payload_files(root / "payloads"))
 

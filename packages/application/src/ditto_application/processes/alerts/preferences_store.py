@@ -29,14 +29,14 @@ __all__ = [
 from ditto_platform.foundation.db.workstation import utc_iso_now
 
 ALERT_PREFERENCES_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS alert_preferences (
+CREATE TABLE IF NOT EXISTS alert_preference (
     rule_key TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     macos_enabled INTEGER NOT NULL CHECK (macos_enabled IN (0, 1)),
     email_enabled INTEGER NOT NULL CHECK (email_enabled IN (0, 1)),
     cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes >= 0),
     updated_at TEXT NOT NULL
-) STRICT;
+) STRICT, WITHOUT ROWID;
 """
 
 
@@ -53,7 +53,7 @@ class AlertPreferenceInput:
 
 @dataclass(frozen=True, slots=True)
 class AlertPreferenceRow:
-    """Persisted or default alert rule preference in ``alert_preferences``."""
+    """Persisted or default alert rule preference in ``alert_preference``."""
 
     rule_key: str
     enabled: bool
@@ -216,7 +216,7 @@ class SQLiteAlertPreferencesStore:
                     conn.commit()
 
     def init_schema(self) -> None:
-        """Ensure ``alert_preferences`` table exists on the bound workstation DB."""
+        """Ensure ``alert_preference`` table exists on the bound workstation DB."""
         if self._pool is not None:
             client = SQLiteClient(self._pool)
             client.executescript(ALERT_PREFERENCES_DDL)
@@ -241,7 +241,7 @@ class SQLiteAlertPreferencesStore:
                 """
                 SELECT rule_key, enabled, macos_enabled, email_enabled,
                        cooldown_minutes, updated_at
-                FROM alert_preferences
+                FROM alert_preference
                 WHERE rule_key = ?
                 """,
                 (cleaned_key,),
@@ -267,7 +267,7 @@ class SQLiteAlertPreferencesStore:
                 """
                 SELECT rule_key, enabled, macos_enabled, email_enabled,
                        cooldown_minutes, updated_at
-                FROM alert_preferences
+                FROM alert_preference
                 ORDER BY rule_key ASC
                 """
             ).fetchall()
@@ -326,7 +326,7 @@ class SQLiteAlertPreferencesStore:
         with self._write_transaction() as conn:
             conn.executemany(
                 """
-                INSERT INTO alert_preferences (
+                INSERT INTO alert_preference (
                     rule_key, enabled, macos_enabled, email_enabled,
                     cooldown_minutes, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -343,7 +343,7 @@ class SQLiteAlertPreferencesStore:
                 """
                 SELECT rule_key, enabled, macos_enabled, email_enabled,
                        cooldown_minutes, updated_at
-                FROM alert_preferences
+                FROM alert_preference
                 WHERE rule_key IN (SELECT value FROM json_each(?))
                 """,
                 (json.dumps(list(dict.fromkeys(keys_in_order))),),

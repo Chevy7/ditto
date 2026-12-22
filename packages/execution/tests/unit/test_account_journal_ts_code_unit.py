@@ -65,7 +65,7 @@ def test_legacy_event_without_ts_code_keeps_payload_and_hash_byte_stable(
 
     with closing(sqlite3.connect(str(db_path))) as conn:
         raw_json = conn.execute(
-            "SELECT payload_json FROM ledger_events WHERE event_id = 'ev-legacy'"
+            "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-legacy'"
         ).fetchone()[0]
     payload = orjson.loads(raw_json)
     assert "ts_code" not in payload
@@ -105,13 +105,13 @@ def test_new_event_with_ts_code_persists_normalizes_and_detects_tampering(
     # Mutating ts_code directly in SQLite must trigger hash verification failure.
     with closing(sqlite3.connect(str(db_path))) as conn:
         raw_json = conn.execute(
-            "SELECT payload_json FROM ledger_events WHERE event_id = 'ev-with-code'"
+            "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-with-code'"
         ).fetchone()[0]
         tampered = orjson.loads(raw_json)
         tampered["ts_code"] = "600519.SH"
         with conn:
             conn.execute(
-                "UPDATE ledger_events SET payload_json = ? "
+                "UPDATE ledger_event SET payload_json = ? "
                 "WHERE event_id = 'ev-with-code'",
                 (orjson.dumps(tampered).decode(),),
             )

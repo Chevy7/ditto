@@ -1,4 +1,4 @@
-"""SQLite stores for ``custom_factors`` and ``external_alpha_signals``."""
+"""SQLite stores for ``custom_factor`` and ``external_alpha_signal``."""
 
 from __future__ import annotations
 
@@ -144,10 +144,10 @@ class _WorkstationSQLiteBase:
 
 
 class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
-    """RPO=0 SQLite store for ``custom_factors`` in ``workstation.sqlite``."""
+    """RPO=0 SQLite store for ``custom_factor`` in ``workstation.sqlite``."""
 
     def init_schema(self) -> None:
-        """Ensure ``custom_factors`` table exists."""
+        """Ensure ``custom_factor`` table exists."""
         self._apply_ddl(CUSTOM_FACTORS_DDL)
 
     def upsert_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
@@ -169,12 +169,12 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
             has_explicit_id = bool(entry.factor_id and entry.factor_id.strip())
             if has_explicit_id:
                 existing = conn.execute(
-                    "SELECT factor_id, created_at FROM custom_factors "
+                    "SELECT factor_id, created_at FROM custom_factor "
                     "WHERE factor_id = ?",
                     (factor_id,),
                 ).fetchone()
                 name_conflict = conn.execute(
-                    "SELECT factor_id FROM custom_factors "
+                    "SELECT factor_id FROM custom_factor "
                     "WHERE name = ? AND factor_id != ?",
                     (cleaned_name, factor_id),
                 ).fetchone()
@@ -184,7 +184,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                     )
             else:
                 existing = conn.execute(
-                    "SELECT factor_id, created_at FROM custom_factors WHERE name = ?",
+                    "SELECT factor_id, created_at FROM custom_factor WHERE name = ?",
                     (cleaned_name,),
                 ).fetchone()
             resolved_id = (
@@ -193,7 +193,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
             created_at = str(existing["created_at"]) if existing is not None else now
             conn.execute(
                 """
-                INSERT INTO custom_factors (
+                INSERT INTO custom_factor (
                     factor_id, name, expression, asset_class, category,
                     description, tags_json, last_ic, last_icir, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -204,8 +204,8 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                     category = excluded.category,
                     description = excluded.description,
                     tags_json = excluded.tags_json,
-                    last_ic = COALESCE(excluded.last_ic, custom_factors.last_ic),
-                    last_icir = COALESCE(excluded.last_icir, custom_factors.last_icir),
+                    last_ic = COALESCE(excluded.last_ic, custom_factor.last_ic),
+                    last_icir = COALESCE(excluded.last_icir, custom_factor.last_icir),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -227,7 +227,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                 SELECT factor_id, name, expression, asset_class, category,
                        description, tags_json, last_ic, last_icir,
                        created_at, updated_at
-                FROM custom_factors
+                FROM custom_factor
                 WHERE factor_id = ?
                 """,
                 (resolved_id,),
@@ -244,7 +244,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                 SELECT factor_id, name, expression, asset_class, category,
                        description, tags_json, last_ic, last_icir,
                        created_at, updated_at
-                FROM custom_factors
+                FROM custom_factor
                 WHERE factor_id = ?
                 """,
                 (factor_id.strip(),),
@@ -263,7 +263,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                 SELECT factor_id, name, expression, asset_class, category,
                        description, tags_json, last_ic, last_icir,
                        created_at, updated_at
-                FROM custom_factors
+                FROM custom_factor
                 WHERE (? IS NULL OR asset_class = ?)
                 ORDER BY updated_at DESC, name ASC
                 """,
@@ -275,17 +275,17 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
         """Delete one persisted custom factor by id."""
         with self._write_transaction() as conn:
             cursor = conn.execute(
-                "DELETE FROM custom_factors WHERE factor_id = ?",
+                "DELETE FROM custom_factor WHERE factor_id = ?",
                 (factor_id.strip(),),
             )
             return cursor.rowcount > 0
 
 
 class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
-    """RPO=0 SQLite store for ``external_alpha_signals`` in ``workstation.sqlite``."""
+    """RPO=0 SQLite store for ``external_alpha_signal`` in ``workstation.sqlite``."""
 
     def init_schema(self) -> None:
-        """Ensure ``external_alpha_signals`` table exists."""
+        """Ensure ``external_alpha_signal`` table exists."""
         self._apply_ddl(EXTERNAL_ALPHA_SIGNALS_DDL)
 
     def upsert_external_signal(
@@ -302,8 +302,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
         now = _now_iso()
         with self._write_transaction() as conn:
             existing = conn.execute(
-                "SELECT registered_at FROM external_alpha_signals "
-                "WHERE signal_name = ?",
+                "SELECT registered_at FROM external_alpha_signal WHERE signal_name = ?",
                 (cleaned_name,),
             ).fetchone()
             registered_at = (
@@ -311,7 +310,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
             )
             conn.execute(
                 """
-                INSERT INTO external_alpha_signals (
+                INSERT INTO external_alpha_signal (
                     signal_name, storage_path, file_format, asset_class, description,
                     row_count, instrument_count, min_trade_date, max_trade_date,
                     has_available_at, checksum_sha256, registered_at, updated_at
@@ -354,7 +353,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
                 SELECT signal_name, storage_path, file_format, asset_class, description,
                        row_count, instrument_count, min_trade_date, max_trade_date,
                        has_available_at, checksum_sha256, registered_at, updated_at
-                FROM external_alpha_signals
+                FROM external_alpha_signal
                 WHERE signal_name = ?
                 """,
                 (cleaned_name,),
@@ -373,7 +372,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
                 SELECT signal_name, storage_path, file_format, asset_class, description,
                        row_count, instrument_count, min_trade_date, max_trade_date,
                        has_available_at, checksum_sha256, registered_at, updated_at
-                FROM external_alpha_signals
+                FROM external_alpha_signal
                 WHERE signal_name = ?
                 """,
                 (signal_name.strip(),),
@@ -388,7 +387,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
                 SELECT signal_name, storage_path, file_format, asset_class, description,
                        row_count, instrument_count, min_trade_date, max_trade_date,
                        has_available_at, checksum_sha256, registered_at, updated_at
-                FROM external_alpha_signals
+                FROM external_alpha_signal
                 ORDER BY signal_name ASC
                 """
             ).fetchall()
@@ -398,7 +397,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
         """Unregister an external alpha signal without deleting user files on disk."""
         with self._write_transaction() as conn:
             cursor = conn.execute(
-                "DELETE FROM external_alpha_signals WHERE signal_name = ?",
+                "DELETE FROM external_alpha_signal WHERE signal_name = ?",
                 (signal_name.strip(),),
             )
             return cursor.rowcount > 0

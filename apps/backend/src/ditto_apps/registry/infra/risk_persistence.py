@@ -36,7 +36,7 @@ __all__ = [
 ]
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS risk_events (
+CREATE TABLE IF NOT EXISTS risk_event (
     event_id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS risk_events (
     occurred_at TEXT NOT NULL,
     UNIQUE(account_id, sleeve_id, event_sequence)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS risk_state_snapshots (
+CREATE TABLE IF NOT EXISTS risk_state_snapshot (
     snapshot_version INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS risk_state_snapshots (
     snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
     UNIQUE(account_id, sleeve_id, event_sequence)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS daily_risk_reports (
+CREATE TABLE IF NOT EXISTS daily_risk_report (
     report_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     account_id TEXT NOT NULL,
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS daily_risk_reports (
     created_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_daily_risk_report_identity
-ON daily_risk_reports(strategy_id, trade_date, account_id, created_at, report_id);
+ON daily_risk_report(strategy_id, trade_date, account_id, created_at, report_id);
 """
 _PAIR_SIZE = 2
 
@@ -127,10 +127,10 @@ class SQLiteRiskPersistence:
             select_sql="""
                 SELECT account_id, sleeve_id, event_sequence, event_type,
                        payload_json, occurred_at
-                FROM risk_events WHERE event_id = ?
+                FROM risk_event WHERE event_id = ?
                 """,
             insert_sql="""
-                INSERT INTO risk_events(
+                INSERT INTO risk_event(
                     event_id, account_id, sleeve_id, event_sequence,
                     event_type, payload_json, occurred_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -167,7 +167,7 @@ class SQLiteRiskPersistence:
                 connection.execute("BEGIN IMMEDIATE")
                 current = connection.execute(
                     """
-                    SELECT event_sequence FROM risk_state_snapshots
+                    SELECT event_sequence FROM risk_state_snapshot
                     WHERE account_id = ? AND sleeve_id = ?
                     ORDER BY snapshot_version DESC LIMIT 1
                     """,
@@ -189,7 +189,7 @@ class SQLiteRiskPersistence:
                 try:
                     connection.execute(
                         """
-                        INSERT INTO risk_state_snapshots(
+                        INSERT INTO risk_state_snapshot(
                             account_id, sleeve_id, event_sequence, snapshot_json
                         ) VALUES (?, ?, ?, ?)
                         """,
@@ -219,7 +219,7 @@ class SQLiteRiskPersistence:
         with self._borrow_connection() as connection:
             row = connection.execute(
                 """
-                SELECT snapshot_json FROM risk_state_snapshots
+                SELECT snapshot_json FROM risk_state_snapshot
                 WHERE account_id = ? AND sleeve_id = ?
                 ORDER BY snapshot_version DESC LIMIT 1
                 """,
@@ -254,10 +254,10 @@ class SQLiteRiskPersistence:
             select_sql="""
                 SELECT strategy_id, account_id, sleeve_id, trade_date,
                        projection_json, created_at
-                FROM daily_risk_reports WHERE report_id = ?
+                FROM daily_risk_report WHERE report_id = ?
                 """,
             insert_sql="""
-                INSERT INTO daily_risk_reports(
+                INSERT INTO daily_risk_report(
                     report_id, strategy_id, account_id, sleeve_id,
                     trade_date, projection_json, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -289,7 +289,7 @@ class SQLiteRiskPersistence:
             try:
                 row = connection.execute(
                     """
-                    SELECT projection_json FROM daily_risk_reports
+                    SELECT projection_json FROM daily_risk_report
                     WHERE strategy_id = ?
                       AND (? IS NULL OR trade_date = ?)
                       AND (? IS NULL OR account_id = ?)

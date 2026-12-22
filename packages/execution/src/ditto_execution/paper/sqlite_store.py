@@ -88,7 +88,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             self._db.execute("BEGIN IMMEDIATE")
             self._db.execute(
                 """
-                INSERT INTO paper_sessions (session_id, revision, payload_json)
+                INSERT INTO paper_session (session_id, revision, payload_json)
                 VALUES (?, ?, ?)
                 """,
                 (session.session_id, session.revision, _dump(session)),
@@ -107,7 +107,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
     def get_session(self, session_id: str) -> PaperSession | None:
         """Read and validate one persisted session."""
         row = self._db.execute(
-            "SELECT payload_json FROM paper_sessions WHERE session_id = ?",
+            "SELECT payload_json FROM paper_session WHERE session_id = ?",
             (session_id,),
         ).fetchone()
         return _session(_load(row[0])) if row is not None else None
@@ -117,7 +117,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         rows = self._db.execute(
             """
             SELECT payload_json
-            FROM paper_sessions
+            FROM paper_session
             WHERE account_id = ?
             ORDER BY trade_date ASC, session_id ASC
             """,
@@ -137,7 +137,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             self._db.execute("BEGIN IMMEDIATE")
             cursor = self._db.execute(
                 """
-                UPDATE paper_sessions
+                UPDATE paper_session
                 SET revision = ?, payload_json = ?
                 WHERE session_id = ? AND revision = ?
                 """,
@@ -165,7 +165,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
     def _insert_mutation(self, mutation: PaperSessionMutation) -> None:
         self._db.execute(
             """
-            INSERT INTO paper_session_mutations
+            INSERT INTO paper_session_mutation
                 (session_id, idempotency_key, action, request_hash, payload_json)
             VALUES (?, ?, ?, ?, ?)
             """,
@@ -186,7 +186,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Read one exact persisted lifecycle receipt."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_session_mutations
+            SELECT payload_json FROM paper_session_mutation
             WHERE session_id = ? AND idempotency_key = ?
             """,
             (session_id, idempotency_key),
@@ -210,7 +210,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             )
             self._db.execute(
                 """
-                INSERT INTO paper_executions
+                INSERT INTO paper_execution
                     (execution_id, session_id, idempotency_key, request_hash,
                      ledger_event_id, payload_json)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -243,7 +243,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Resolve one persisted execution idempotency key."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_executions
+            SELECT payload_json FROM paper_execution
             WHERE session_id = ? AND idempotency_key = ?
             """,
             (session_id, idempotency_key),
@@ -254,7 +254,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """List persisted executions in append order."""
         rows = self._db.execute(
             """
-            SELECT payload_json FROM paper_executions
+            SELECT payload_json FROM paper_execution
             WHERE session_id = ? ORDER BY execution_seq ASC
             """,
             (session_id,),
@@ -269,7 +269,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Attach one exact account event to a persisted execution."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_executions WHERE execution_id = ?
+            SELECT payload_json FROM paper_execution WHERE execution_id = ?
             """,
             (execution_id,),
         ).fetchone()
@@ -279,7 +279,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         updated = existing.with_ledger_event(event_id)
         cursor = self._db.execute(
             """
-            UPDATE paper_executions
+            UPDATE paper_execution
             SET ledger_event_id = ?, payload_json = ?
             WHERE execution_id = ? AND (ledger_event_id IS NULL OR ledger_event_id = ?)
             """,
@@ -300,7 +300,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Retract one persisted execution that never reached the account ledger."""
         cursor = self._db.execute(
             """
-            DELETE FROM paper_executions
+            DELETE FROM paper_execution
             WHERE execution_id = ? AND request_hash = ? AND ledger_event_id IS NULL
             """,
             (execution_id, request_hash),
@@ -317,7 +317,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Append or exactly replay one EOD reconciliation."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_reconciliations
+            SELECT payload_json FROM paper_reconciliation
             WHERE reconciliation_id = ?
             """,
             (reconciliation.reconciliation_id,),
@@ -332,7 +332,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         try:
             self._db.execute(
                 """
-                INSERT INTO paper_reconciliations
+                INSERT INTO paper_reconciliation
                     (reconciliation_id, session_id, payload_json)
                 VALUES (?, ?, ?)
                 """,
@@ -354,7 +354,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Read the latest persisted reconciliation for a session."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_reconciliations
+            SELECT payload_json FROM paper_reconciliation
             WHERE session_id = ? ORDER BY reconciliation_seq DESC LIMIT 1
             """,
             (session_id,),
@@ -368,7 +368,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Read a persisted reconciliation by identity."""
         row = self._db.execute(
             """
-            SELECT payload_json FROM paper_reconciliations
+            SELECT payload_json FROM paper_reconciliation
             WHERE reconciliation_id = ?
             """,
             (reconciliation_id,),
@@ -382,7 +382,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         """Persist or update one PAPER account's auto-follow configuration."""
         self._db.execute(
             """
-            INSERT INTO paper_auto_follow_bindings (
+            INSERT INTO paper_auto_follow_binding (
                 account_id, strategy_id, auto_follow, price_mode,
                 slippage_bps, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?)
@@ -414,7 +414,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             """
             SELECT account_id, strategy_id, auto_follow, price_mode,
                    slippage_bps, updated_at
-            FROM paper_auto_follow_bindings
+            FROM paper_auto_follow_binding
             WHERE account_id = ?
             """,
             (account_id,),
@@ -432,7 +432,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             """
             SELECT account_id, strategy_id, auto_follow, price_mode,
                    slippage_bps, updated_at
-            FROM paper_auto_follow_bindings
+            FROM paper_auto_follow_binding
             WHERE (? = 0 OR auto_follow = 1)
               AND (? IS NULL OR strategy_id = ?)
             ORDER BY account_id ASC

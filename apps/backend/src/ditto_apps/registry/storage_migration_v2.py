@@ -73,7 +73,7 @@ _AUXILIARY_FILE_MAP: Final[tuple[tuple[str, str], ...]] = (
 )
 _COPY_BATCH_SIZE: Final[int] = 2000
 _INTERNAL_WORKSTATION_TABLES: Final[frozenset[str]] = frozenset(
-    {"workstation_maintenance_markers"}
+    {"workstation_maintenance_markers", "workstation_maintenance_marker"}
 )
 _LEGACY_REFERENCE_TABLES: Final[tuple[str, ...]] = (
     "instrument_master",
@@ -671,10 +671,6 @@ def _stage_workstation_db(
             target_tables,
             existing_portfolio_ids=existing_portfolio_ids,
         )
-        with dst_conn:
-            record_workstation_maintenance_marker(
-                dst_conn, _LEGACY_USER_BACKFILL_MARKER
-            )
         v5_rows = {
             tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
         }
@@ -685,6 +681,10 @@ def _stage_workstation_db(
                     f"expected >= {expected}, got {v5_rows.get(tbl, 0)}"
                 )
         run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS)
+        with dst_conn:
+            record_workstation_maintenance_marker(
+                dst_conn, _LEGACY_USER_BACKFILL_MARKER
+            )
         ws_rows = {
             tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
         }

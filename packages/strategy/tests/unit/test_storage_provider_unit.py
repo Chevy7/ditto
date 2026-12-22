@@ -12,7 +12,7 @@ def _seed_v6_backtest_run_row(pool: SQLitePool) -> None:
     conn = pool.get_connection()
     conn.execute(
         """
-        INSERT INTO backtest_runs (run_id, strategy_id, strategy_version, status)
+        INSERT INTO backtest_run (run_id, strategy_id, strategy_version, status)
         VALUES ('v6-run', 'stock-selection', 1, 'completed')
         """
     )

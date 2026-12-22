@@ -145,7 +145,7 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     # 不同内容，重放必须 fail closed 而不是静默覆盖。
     other = _judgment(judgment="被篡改的判断正文")
     store._sqlite_client.execute(
-        "UPDATE research_judgments SET payload_json = ? WHERE judgment_id = ?",
+        "UPDATE research_judgment SET payload_json = ? WHERE judgment_id = ?",
         (
             orjson.dumps(other.canonical_payload).decode(),
             judgment.judgment_id,

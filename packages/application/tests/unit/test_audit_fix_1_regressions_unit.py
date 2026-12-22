@@ -87,7 +87,7 @@ from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.statements import parse_statement
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.risk_estimation.cne6_lite import (
@@ -124,7 +124,7 @@ from ditto_strategy.specs.store import (
 def _make_trading_pool(tmp_path: Path) -> SQLitePool:
     pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     client = SQLiteClient(pool)
-    client.executescript(EXECUTION_V6_DDL)
+    client.executescript(EXECUTION_DDL)
     client.commit()
     SQLiteStrategySpecStore(pool).init_schema()
     return pool

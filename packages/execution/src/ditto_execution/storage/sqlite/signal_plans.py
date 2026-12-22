@@ -35,7 +35,7 @@ class SignalPlanStorageError(ExecutionError):
 
 
 _INSERT_PLAN = """
-INSERT INTO signal_execution_plans (
+INSERT INTO signal_execution_plan (
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
     instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
@@ -44,7 +44,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _UPDATE_PLAN_CAS = """
-UPDATE signal_execution_plans
+UPDATE signal_execution_plan
 SET
     account_id = ?,
     signal_date = ?,
@@ -67,18 +67,18 @@ WHERE plan_id = ? AND plan_version = ?
 
 _SELECT_PLAN_VERSION = """
 SELECT plan_version
-FROM signal_execution_plans
+FROM signal_execution_plan
 WHERE plan_id = ?
 """
 
 _SELECT_LEG_STATE = """
 SELECT status, reversal_entry_id
-FROM signal_plan_fill_legs
+FROM signal_plan_fill_leg
 WHERE leg_id = ?
 """
 
 _UPSERT_FILL_LEG = """
-INSERT INTO signal_plan_fill_legs (
+INSERT INTO signal_plan_fill_leg (
     leg_id, plan_id, leg_seq, manual_entry_id, shares, price, executed_at,
     status, reversal_entry_id, created_at
 )
@@ -86,7 +86,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(leg_id) DO UPDATE SET
     status = excluded.status,
     reversal_entry_id = excluded.reversal_entry_id
-WHERE signal_plan_fill_legs.status != 'reversed'
+WHERE signal_plan_fill_leg.status != 'reversed'
 """
 
 _SELECT_PLAN = """
@@ -94,7 +94,7 @@ SELECT
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
     instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
-FROM signal_execution_plans
+FROM signal_execution_plan
 WHERE plan_id = ?
 """
 
@@ -103,7 +103,7 @@ SELECT
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
     instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
-FROM signal_execution_plans
+FROM signal_execution_plan
 WHERE (? IS NULL OR account_id = ?)
   AND (? IS NULL OR signal_date = ?)
   AND (? IS NULL OR instrument_id = ?)
@@ -115,13 +115,13 @@ _SELECT_LEGS_FOR_PLAN = """
 SELECT
     leg_id, plan_id, leg_seq, manual_entry_id, shares, price, executed_at,
     status, reversal_entry_id, created_at
-FROM signal_plan_fill_legs
+FROM signal_plan_fill_leg
 WHERE plan_id = ?
 ORDER BY leg_seq ASC
 """
 
 _UPSERT_DRAFT_BATCH = """
-INSERT INTO order_draft_batches (
+INSERT INTO order_draft_batch (
     batch_id, account_id, signal_date, items_json, cash_summary_json,
     created_at, updated_at
 )
@@ -138,7 +138,7 @@ _SELECT_DRAFT_BATCH = """
 SELECT
     batch_id, account_id, signal_date, items_json, cash_summary_json,
     created_at, updated_at
-FROM order_draft_batches
+FROM order_draft_batch
 WHERE batch_id = ?
 """
 
@@ -146,7 +146,7 @@ _LIST_DRAFT_BATCHES = """
 SELECT
     batch_id, account_id, signal_date, items_json, cash_summary_json,
     created_at, updated_at
-FROM order_draft_batches
+FROM order_draft_batch
 WHERE (? IS NULL OR account_id = ?)
   AND (? IS NULL OR signal_date = ?)
 ORDER BY updated_at DESC, batch_id ASC
@@ -512,13 +512,13 @@ class SqliteSignalExecutionPlanStore:
         with self._write_tx():
             conn = self._client.conn
             exists = conn.execute(
-                "SELECT 1 FROM signal_execution_plans WHERE plan_id = ?",
+                "SELECT 1 FROM signal_execution_plan WHERE plan_id = ?",
                 (plan_id,),
             ).fetchone()
             if exists is None:
                 return False
             legs = conn.execute(
-                "SELECT COUNT(*) FROM signal_plan_fill_legs WHERE plan_id = ?",
+                "SELECT COUNT(*) FROM signal_plan_fill_leg WHERE plan_id = ?",
                 (plan_id,),
             ).fetchone()
             if legs is not None and int(legs[0]) > 0:
@@ -526,7 +526,7 @@ class SqliteSignalExecutionPlanStore:
                     f"cannot delete signal plan {plan_id} with booked fill legs"
                 )
             conn.execute(
-                "DELETE FROM signal_execution_plans WHERE plan_id = ?",
+                "DELETE FROM signal_execution_plan WHERE plan_id = ?",
                 (plan_id,),
             )
         return True

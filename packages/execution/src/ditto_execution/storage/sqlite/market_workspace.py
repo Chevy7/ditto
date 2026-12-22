@@ -141,7 +141,7 @@ class SqliteMarketWorkspaceStore:
             SELECT instrument_id, ticker, sort_order, planned_entry, planned_stop,
                    planned_target, thesis, invalidation_condition,
                    created_at, updated_at
-            FROM watchlist_items
+            FROM watchlist_item
             ORDER BY sort_order ASC, instrument_id ASC
             """
         )
@@ -156,7 +156,7 @@ class SqliteMarketWorkspaceStore:
             SELECT instrument_id, ticker, sort_order, planned_entry, planned_stop,
                    planned_target, thesis, invalidation_condition,
                    created_at, updated_at
-            FROM watchlist_items
+            FROM watchlist_item
             WHERE instrument_id = ?
             """,
             (instrument_id,),
@@ -168,7 +168,7 @@ class SqliteMarketWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO watchlist_items (
+                INSERT INTO watchlist_item (
                     instrument_id, ticker, sort_order, planned_entry, planned_stop,
                     planned_target, thesis, invalidation_condition,
                     created_at, updated_at
@@ -222,7 +222,7 @@ class SqliteMarketWorkspaceStore:
             for item in items:
                 conn.execute(
                     """
-                    INSERT INTO watchlist_items (
+                    INSERT INTO watchlist_item (
                         instrument_id, ticker, sort_order, planned_entry, planned_stop,
                         planned_target, thesis, invalidation_condition,
                         created_at, updated_at
@@ -263,7 +263,7 @@ class SqliteMarketWorkspaceStore:
         if not is_sqlite_int64(instrument_id):
             return False
         cursor = self._client.execute(
-            "DELETE FROM watchlist_items WHERE instrument_id = ?",
+            "DELETE FROM watchlist_item WHERE instrument_id = ?",
             (instrument_id,),
         )
         self._client.commit()
@@ -287,7 +287,7 @@ class SqliteMarketWorkspaceStore:
                 seen_in_batch.add(item.instrument_id)
                 cur = conn.execute(
                     """
-                    INSERT OR IGNORE INTO watchlist_items (
+                    INSERT OR IGNORE INTO watchlist_item (
                         instrument_id, ticker, sort_order, planned_entry, planned_stop,
                         planned_target, thesis, invalidation_condition,
                         created_at, updated_at
@@ -335,7 +335,7 @@ class SqliteMarketWorkspaceStore:
                 SELECT observation_id, instrument_id, ticker, observation_ts,
                        basis_close_date, earliest_executable_date,
                        source_view, thesis, invalidation_condition
-                FROM instrument_observations
+                FROM instrument_observation
                 WHERE instrument_id = ?
                 ORDER BY observation_ts DESC, observation_id ASC
                 LIMIT ?
@@ -348,7 +348,7 @@ class SqliteMarketWorkspaceStore:
                 SELECT observation_id, instrument_id, ticker, observation_ts,
                        basis_close_date, earliest_executable_date,
                        source_view, thesis, invalidation_condition
-                FROM instrument_observations
+                FROM instrument_observation
                 ORDER BY observation_ts DESC, observation_id ASC
                 LIMIT ?
                 """,
@@ -365,7 +365,7 @@ class SqliteMarketWorkspaceStore:
             SELECT observation_id, instrument_id, ticker, observation_ts,
                    basis_close_date, earliest_executable_date,
                    source_view, thesis, invalidation_condition
-            FROM instrument_observations
+            FROM instrument_observation
             WHERE observation_id = ?
             """,
             (observation_id,),
@@ -379,7 +379,7 @@ class SqliteMarketWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO instrument_observations (
+                INSERT INTO instrument_observation (
                     observation_id, instrument_id, ticker, observation_ts,
                     basis_close_date, earliest_executable_date,
                     source_view, thesis, invalidation_condition
@@ -416,7 +416,7 @@ class SqliteMarketWorkspaceStore:
     def delete_observation(self, observation_id: str) -> bool:
         """Delete one observation; return True if a row was removed."""
         cursor = self._client.execute(
-            "DELETE FROM instrument_observations WHERE observation_id = ?",
+            "DELETE FROM instrument_observation WHERE observation_id = ?",
             (observation_id,),
         )
         self._client.commit()
@@ -436,7 +436,7 @@ class SqliteMarketWorkspaceStore:
             """
             SELECT event_id, event_date, title, category, instrument_id, ticker,
                    notes, created_at, updated_at
-            FROM calendar_custom_events
+            FROM calendar_custom_event
             WHERE (? IS NULL OR event_date >= ?)
               AND (? IS NULL OR event_date <= ?)
               AND (? IS NULL OR instrument_id = ?)
@@ -461,7 +461,7 @@ class SqliteMarketWorkspaceStore:
             """
             SELECT event_id, event_date, title, category, instrument_id, ticker,
                    notes, created_at, updated_at
-            FROM calendar_custom_events
+            FROM calendar_custom_event
             WHERE event_id = ?
             """,
             (event_id,),
@@ -480,7 +480,7 @@ class SqliteMarketWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO calendar_custom_events (
+                INSERT INTO calendar_custom_event (
                     event_id, event_date, title, category, instrument_id, ticker,
                     notes, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -521,7 +521,7 @@ class SqliteMarketWorkspaceStore:
     def delete_calendar_custom_event(self, event_id: str) -> bool:
         """Delete one custom calendar event; return True if a row was removed."""
         cursor = self._client.execute(
-            "DELETE FROM calendar_custom_events WHERE event_id = ?",
+            "DELETE FROM calendar_custom_event WHERE event_id = ?",
             (event_id,),
         )
         self._client.commit()

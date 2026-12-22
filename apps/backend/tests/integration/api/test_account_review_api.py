@@ -284,8 +284,7 @@ def test_http_reopen_fails_closed_on_a_poisoned_evidence_row(
 
             client = SQLiteClient(pool)
             client.execute(
-                "UPDATE account_period_reviews SET payload_json = ? "
-                "WHERE review_id = ?",
+                "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
                 (
                     orjson.dumps(
                         {

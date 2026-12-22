@@ -24,7 +24,7 @@ _PRIORITIES: tuple[Literal["low", "medium", "high"], ...] = (
 )
 
 _INSERT_REPAIR_ACTION = """
-INSERT OR IGNORE INTO reconciliation_repair_actions
+INSERT OR IGNORE INTO reconciliation_repair_action
     (action_id, report_id, account_id, trade_date, action_index,
      action_type, mismatch_type, status, order_id, fill_id, client_order_id,
      broker_order_id, priority, requires_manual_review, reason, created_at)
@@ -32,29 +32,29 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _SELECT_ACTION_BY_ID = """
-SELECT * FROM reconciliation_repair_actions WHERE action_id = ?
+SELECT * FROM reconciliation_repair_action WHERE action_id = ?
 """
 
 _LIST_ACTIONS_BY_REPORT = """
-SELECT * FROM reconciliation_repair_actions
+SELECT * FROM reconciliation_repair_action
 WHERE report_id = ?
 ORDER BY action_index ASC
 """
 
 _APPROVE_ACTION = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = ?, reviewer = ?, review_reason = ?, reviewed_at = ?
 WHERE action_id = ? AND status = ?
 """
 
 _REJECT_ACTION = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = ?, reviewer = ?, review_reason = ?, reviewed_at = ?
 WHERE action_id = ? AND status = ?
 """
 
 _CLAIM_FOR_EXECUTION = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = ?, executor = ?, claimed_at = ?, execution_result = NULL,
     executed_at = NULL
 WHERE action_id = ? AND status IN (?, ?)
@@ -63,23 +63,23 @@ WHERE action_id = ? AND status IN (?, ?)
     OR fill_id IS NULL
     OR NOT EXISTS (
       SELECT 1
-      FROM reconciliation_repair_actions AS competing
+      FROM reconciliation_repair_action AS competing
       WHERE competing.action_id <> ?
         AND competing.status = ?
         AND competing.action_type IN (?, ?)
         AND competing.account_id = (
           SELECT target.account_id
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
         AND competing.trade_date = (
           SELECT target.trade_date
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
         AND competing.fill_id = (
           SELECT target.fill_id
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
     )
@@ -87,7 +87,7 @@ WHERE action_id = ? AND status IN (?, ?)
 """
 
 _CLAIM_FOR_EXECUTION_OR_RECLAIM_STALE = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = ?, executor = ?, claimed_at = ?, execution_result = NULL,
     executed_at = NULL
 WHERE action_id = ?
@@ -103,23 +103,23 @@ WHERE action_id = ?
     OR fill_id IS NULL
     OR NOT EXISTS (
       SELECT 1
-      FROM reconciliation_repair_actions AS competing
+      FROM reconciliation_repair_action AS competing
       WHERE competing.action_id <> ?
         AND competing.status = ?
         AND competing.action_type IN (?, ?)
         AND competing.account_id = (
           SELECT target.account_id
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
         AND competing.trade_date = (
           SELECT target.trade_date
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
         AND competing.fill_id = (
           SELECT target.fill_id
-          FROM reconciliation_repair_actions AS target
+          FROM reconciliation_repair_action AS target
           WHERE target.action_id = ?
         )
     )
@@ -127,7 +127,7 @@ WHERE action_id = ?
 """
 
 _RELEASE_STALE_COMPETING_FILL_MUTATION_CLAIMS = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = CASE WHEN requires_manual_review = 1 THEN ? ELSE ? END,
     executor = NULL,
     claimed_at = NULL
@@ -137,13 +137,13 @@ WHERE action_id <> ?
   AND (claimed_at IS NULL OR claimed_at = '' OR claimed_at < ?)
   AND EXISTS (
     SELECT 1
-    FROM reconciliation_repair_actions AS target
+    FROM reconciliation_repair_action AS target
     WHERE target.action_id = ?
       AND target.action_type IN (?, ?)
       AND target.fill_id IS NOT NULL
-      AND target.account_id = reconciliation_repair_actions.account_id
-      AND target.trade_date = reconciliation_repair_actions.trade_date
-      AND target.fill_id = reconciliation_repair_actions.fill_id
+      AND target.account_id = reconciliation_repair_action.account_id
+      AND target.trade_date = reconciliation_repair_action.trade_date
+      AND target.fill_id = reconciliation_repair_action.fill_id
       AND (
         target.status IN (?, ?)
         OR (
@@ -159,7 +159,7 @@ WHERE action_id <> ?
 """
 
 _RELEASE_EXECUTION_CLAIM = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = CASE WHEN requires_manual_review = 1 THEN ? ELSE ? END,
     executor = NULL,
     claimed_at = NULL
@@ -167,7 +167,7 @@ WHERE action_id = ? AND status = ? AND executor = ?
 """
 
 _MARK_EXECUTED = """
-UPDATE reconciliation_repair_actions
+UPDATE reconciliation_repair_action
 SET status = ?, executor = ?, execution_result = ?, executed_at = ?
 WHERE action_id = ?
   AND status = ?
@@ -389,12 +389,12 @@ class SQLiteRepairWorkflowStore:
         columns = {
             str(row["name"])
             for row in self._client.fetchall(
-                "PRAGMA table_info(reconciliation_repair_actions)"
+                "PRAGMA table_info(reconciliation_repair_action)"
             )
         }
         if "claimed_at" not in columns:
             self._client.execute(
-                "ALTER TABLE reconciliation_repair_actions ADD COLUMN claimed_at TEXT"
+                "ALTER TABLE reconciliation_repair_action ADD COLUMN claimed_at TEXT"
             )
 
     def mark_executed(

@@ -374,29 +374,29 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     assert payload["skipped_legacy_metadata_tables"] == {"legacy_v1_zombie_bars": 25}
     assert payload["attachment_files_copied"] == 1
 
-    # Verify workstation.sqlite v6 has trading + repatriated + active metadata ONLY.
+    # Verify workstation.sqlite v7 has trading + repatriated + active metadata ONLY.
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     assert ws_db.is_file()
     with closing(sqlite3.connect(str(ws_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 6
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 7
         tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         assert "legacy_v1_zombie_bars" not in tables
-        assert conn.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0] == 1
-        assert conn.execute("SELECT COUNT(*) FROM custom_factors").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM ledger_event").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM custom_factor").fetchone()[0] == 1
         assert (
             conn.execute("SELECT trial_count FROM strategy_trial_counter").fetchone()[0]
             == 7
         )
-        assert conn.execute("SELECT COUNT(*) FROM universes").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 1
         assert (
-            conn.execute("SELECT COUNT(*) FROM eod_signal_packages").fetchone()[0] == 1
+            conn.execute("SELECT COUNT(*) FROM eod_signal_package").fetchone()[0] == 1
         )
         # trading.sqlite alert_preferences row won over stale ditto.sqlite row
         cooldown = conn.execute(
-            "SELECT cooldown_minutes FROM alert_preferences "
+            "SELECT cooldown_minutes FROM alert_preference "
             "WHERE rule_key='wave_failure'"
         ).fetchone()[0]
         assert cooldown == 15
