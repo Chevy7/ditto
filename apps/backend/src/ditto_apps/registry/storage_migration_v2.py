@@ -55,6 +55,8 @@ __all__ = [
     "StorageMigrationTargetExistsError",
     "dry_run_storage_migration_v2",
     "execute_storage_migration_v2",
+    "migrate_workstation_db_to_v7",
+    "record_workstation_maintenance_marker_on_path",
 ]
 
 DITTO_TO_WORKSTATION_TABLES: Final[tuple[str, ...]] = (
@@ -954,3 +956,31 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
         existing_targets=(),
         legacy_preserved=True,
     )
+
+
+def migrate_workstation_db_to_v7(db_path: Path) -> int:
+    """Apply ordered ``WORKSTATION_SQLITE_MIGRATIONS`` up to v7 on ``db_path``."""
+    pool = SQLitePool(str(db_path))
+    try:
+        conn = pool.get_connection()
+        run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+        row = conn.execute("PRAGMA user_version").fetchone()
+        version = int(row[0]) if row is not None else 0
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return version
+    finally:
+        pool.close_all()
+
+
+def record_workstation_maintenance_marker_on_path(
+    db_path: Path,
+    marker_key: str,
+) -> None:
+    """Persist ``marker_key`` into ``workstation_maintenance_marker`` on ``db_path``."""
+    pool = SQLitePool(str(db_path))
+    try:
+        conn = pool.get_connection()
+        with conn:
+            record_workstation_maintenance_marker(conn, marker_key)
+    finally:
+        pool.close_all()

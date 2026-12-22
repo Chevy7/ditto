@@ -693,10 +693,42 @@ def _apply_workstation_v6_migration(conn: sqlite3.Connection) -> None:
             conn.create_function(fn_name, nargs, None)
 
 
+_RETIRED_EMPTY_PRE_V6_TABLES: tuple[str, ...] = (
+    "account_snapshots",
+    "actual_positions",
+    "execution_fill_adjustments",
+    "execution_fills",
+    "trade_intents",
+)
+
+
+def _prune_retired_empty_pre_v6_tables(conn: sqlite3.Connection) -> None:
+    """Drop retired pre-ADR-0024 tables only when empty; fail closed if non-empty."""
+    existing = {
+        str(r[0])
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    for tbl in _RETIRED_EMPTY_PRE_V6_TABLES:
+        if tbl not in existing:
+            continue
+        row = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()  # noqa: S608
+        count = int(row[0]) if row is not None else 0
+        if count > 0:
+            msg = (
+                f"Refusing to drop non-empty retired pre-v6 table {tbl!r} "
+                f"({count} row(s)) during v7 migration"
+            )
+            raise SQLiteMigrationError(msg)
+        conn.execute(f"DROP TABLE {tbl}")
+
+
 def _apply_workstation_v7_migration(conn: sqlite3.Connection) -> None:
     """Apply local-221 G5C v7 singular STRICT, WITHOUT ROWID & index migration."""
     prior_sequences = _snapshot_sqlite_sequences(conn)
     _merge_preexisting_renamed_tables(conn, _V6_TO_V7_RENAMED_TABLES)
+    _prune_retired_empty_pre_v6_tables(conn)
     schema_sql = (
         files("ditto_apps.registry.infra") / "workstation_v7_schema.sql"
     ).read_text(encoding="utf-8")

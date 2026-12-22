@@ -36,6 +36,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_platform.foundation import (
     SQLiteClient,
+    SQLiteMigrationError,
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
@@ -1031,3 +1032,49 @@ def test_v7_migration_preserves_sqlite_sequence_watermarks_after_deletes(
         assert int(next_snap_ver) == 2
     finally:
         pool.close_all()
+
+
+def test_v7_migration_prunes_empty_retired_pre_v6_tables_and_fails_if_non_empty(
+    tmp_path: Path,
+) -> None:
+    """Empty retired pre-v6 tables are pruned to 51 STRICT; non-empty fails closed."""
+    ws_empty = tmp_path / "empty_retired" / "workstation.sqlite"
+    _seed_v6_workstation(ws_empty)
+    pool = SQLitePool(str(ws_empty))
+    try:
+        conn = pool.get_connection()
+        for tbl in (
+            "account_snapshots",
+            "actual_positions",
+            "execution_fill_adjustments",
+            "execution_fills",
+            "trade_intents",
+        ):
+            conn.execute(f"CREATE TABLE {tbl} (id TEXT PRIMARY KEY)")
+        conn.commit()
+        run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+        tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        assert len(tables) == 51
+        assert "trade_intents" not in tables
+        assert "account_snapshots" not in tables
+    finally:
+        pool.close_all()
+
+    ws_non_empty = tmp_path / "non_empty_retired" / "workstation.sqlite"
+    _seed_v6_workstation(ws_non_empty)
+    pool2 = SQLitePool(str(ws_non_empty))
+    try:
+        conn2 = pool2.get_connection()
+        conn2.execute("CREATE TABLE trade_intents (id TEXT PRIMARY KEY)")
+        conn2.execute("INSERT INTO trade_intents (id) VALUES ('ti-1')")
+        conn2.commit()
+        with pytest.raises(SQLiteMigrationError, match="non-empty retired pre-v6"):
+            run_sqlite_migrations(conn2, WORKSTATION_SQLITE_MIGRATIONS)
+    finally:
+        pool2.close_all()
