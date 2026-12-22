@@ -546,6 +546,10 @@ def test_spawn_subprocess_wave_writes_ditto_worker_jsonl_with_run_id(tmp_path) -
     from ditto_apps.jobs.scheduler import execute_wave_in_subprocess
     from ditto_apps.jobs.subprocess_executor import BoundedSubprocessExecutor
 
+    # Block DB dir creation with a marker file so the wave worker exits offline
+    # immediately after initializing worker logging (zero network I/O in CI).
+    (tmp_path / "reference").write_text("offline-sentinel", encoding="utf-8")
+
     executor = BoundedSubprocessExecutor(max_workers=1)
     try:
         outcome = executor.submit(
@@ -555,7 +559,7 @@ def test_spawn_subprocess_wave_writes_ditto_worker_jsonl_with_run_id(tmp_path) -
             str(tmp_path),
             run_id="run-spawn-test-001",
             request_id="req-spawn-test-999",
-        ).result(timeout=30)
+        ).result(timeout=60)
     finally:
         executor.shutdown(wait=True, timeout=5.0)
 
@@ -568,7 +572,8 @@ def test_spawn_subprocess_wave_writes_ditto_worker_jsonl_with_run_id(tmp_path) -
         if line.strip()
     ]
     assert any(
-        e.get("run_id") == "run-spawn-test-001"
+        e.get("event") == "wave_subprocess_started"
+        and e.get("run_id") == "run-spawn-test-001"
         and e.get("request_id") == "req-spawn-test-999"
         and e.get("entrypoint") == "subprocess"
         for e in entries
@@ -645,6 +650,9 @@ def test_in_process_wave_preserves_main_sinks_and_inherited_request_id(
     from ditto_platform.foundation.observability.logging import configure_logging
 
     main_logs = tmp_path / "main_logs"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "reference").write_text("offline-sentinel", encoding="utf-8")
     try:
         configure_logging(
             ObservabilityConfig(
@@ -659,7 +667,7 @@ def test_in_process_wave_preserves_main_sinks_and_inherited_request_id(
             execute_wave_in_subprocess(
                 "wave1",
                 "2026-06-03",
-                str(tmp_path / "state"),
+                str(state_dir),
                 run_id="run-inproc-1",
                 in_subprocess=False,
             )

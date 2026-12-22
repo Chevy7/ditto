@@ -36,11 +36,11 @@ from ditto_execution.trade_builder import (
 from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.synchronizer import TimeSlice
-from ditto_platform.foundation import logger
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk.post_trade import CheckpointablePostTradeGuard
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
+from loguru import logger
 
 from ditto_backtest._checkpoint_codec import payload_mapping
 from ditto_backtest.audit.records import DecisionCoverageRecord
