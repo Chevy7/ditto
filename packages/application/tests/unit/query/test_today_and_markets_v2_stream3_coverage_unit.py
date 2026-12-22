@@ -517,7 +517,6 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
             dataset_key="eq_bars_daily",
             trade_date=d2,
             instrument_id=1_000_004,
-            ts_code="000004.SH",
             severity="L2_QUARANTINE_ROW",
             rule_code="ADJ_JUMP",
             reason="jump",

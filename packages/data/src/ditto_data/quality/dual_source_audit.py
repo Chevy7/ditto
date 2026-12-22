@@ -435,7 +435,6 @@ def audit_adj_factor_residuals_with_eltdx(
                     dataset_key=ds,
                     trade_date=td,
                     instrument_id=iid,
-                    ts_code=ts_code,
                     severity="L3_DEGRADE_WITH_BADGE",
                     rule_code=f"ADJ_RESIDUAL_{cls_label}",
                     reason=(
@@ -504,7 +503,6 @@ def audit_adj_factor_residuals_with_eltdx(
                 dataset_key=ds,
                 trade_date=td,
                 instrument_id=iid,
-                ts_code=ts_code,
                 severity=(
                     "L3_DEGRADE_WITH_BADGE" if refetch_resolved else "L2_QUARANTINE_ROW"
                 ),

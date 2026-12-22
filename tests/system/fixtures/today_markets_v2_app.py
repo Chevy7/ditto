@@ -846,7 +846,6 @@ def _seed_risk_and_fundamentals(
             dataset_key="eq_bars_daily",
             trade_date=D_CURR,
             instrument_id=STOCK_C_ID,
-            ts_code="920627.BJ",
             severity="L2_QUARANTINE_ROW",
             rule_code="ADJ_SUSPECT_JUMP",
             reason="BSE anchor reset to 1.0",

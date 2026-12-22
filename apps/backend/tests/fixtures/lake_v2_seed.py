@@ -977,7 +977,7 @@ def reset_fixture_lake_dataset(state_root: Path, dataset_key: str) -> None:
     conn = sqlite3.connect(store.db_path, timeout=30.0)
     try:
         conn.execute(
-            "DELETE FROM dataset_watermarks WHERE dataset_key = ?",
+            "DELETE FROM dataset_watermark WHERE dataset_key = ?",
             (dataset_key,),
         )
         conn.commit()

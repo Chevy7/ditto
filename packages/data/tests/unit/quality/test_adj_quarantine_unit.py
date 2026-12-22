@@ -138,7 +138,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     assert len(anomalies) == 2
     assert all(a.severity == "L2_QUARANTINE_ROW" for a in anomalies)
     assert all(a.rule_code == "ADJ_SUSPECT_JUMP" for a in anomalies)
-    assert all(a.ts_code == "920627.BJ" for a in anomalies)
+    assert all(a.instrument_id == 3 for a in anomalies)
 
     # Write full frame to Tier 1 Lake: default query excludes SUSPECT_JUMP rows,
     # while healthy stocks and healed BSE stock remain visible!

@@ -164,7 +164,6 @@ def _record_quote_mismatch(
             dataset_key="eq_bars_daily",
             trade_date=mm.trade_date,
             instrument_id=iid,
-            ts_code=mm.ts_code,
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="ELTDX_QUOTE_MISMATCH",
             reason=(

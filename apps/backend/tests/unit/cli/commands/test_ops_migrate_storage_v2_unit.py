@@ -405,9 +405,9 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     ref_db = tmp_path / "reference" / "reference.sqlite"
     assert ref_db.is_file()
     with closing(sqlite3.connect(str(ref_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
         row = conn.execute(
-            "SELECT instrument_id, ts_code FROM instrument_master"
+            "SELECT instrument_id, vendor_code FROM instrument"
         ).fetchone()
         assert row == (10042, "000001.SZ")
         assert conn.execute("SELECT COUNT(*) FROM trading_calendar").fetchone()[0] == 1
@@ -416,9 +416,9 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     cat_db = tmp_path / "catalog" / "lake_catalog.sqlite"
     assert cat_db.is_file()
     with closing(sqlite3.connect(str(cat_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 1
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
         wm = conn.execute(
-            "SELECT dataset_key, latest_business_date FROM dataset_watermarks"
+            "SELECT dataset_key, latest_business_date FROM dataset_watermark"
         ).fetchone()
         assert wm == ("equity_daily", "2026-12-18")
 
@@ -727,3 +727,57 @@ def test_migrate_storage_v2_fails_closed_on_constraint_violation(
     with pytest.raises(StorageMigrationError, match="strategy_spec_state"):
         execute_storage_migration_v2(root_b)
     assert not (root_b / "workstation" / "workstation.sqlite").exists()
+
+
+def test_migrate_storage_v2_succeeds_when_catalog_v2_prunes_orphan_all_generation(
+    tmp_path: Path,
+) -> None:
+    """Legacy lake_generations with orphan 'all' prunes cleanly without abort."""
+    from ditto_apps.registry.storage_migration_v2 import execute_storage_migration_v2
+
+    _seed_legacy_workstation(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "state" / "ditto.sqlite")) as conn:
+        with conn:
+            conn.execute("DROP TABLE lake_generations")
+            conn.execute(
+                """
+                CREATE TABLE lake_generations (
+                    lake_generation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    dataset_key TEXT NOT NULL,
+                    partition_key TEXT NOT NULL,
+                    row_count INTEGER NOT NULL CHECK (row_count >= 0),
+                    checksum_sha256 TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'tushare',
+                    committed_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO lake_generations (
+                    dataset_key, partition_key, row_count, checksum_sha256,
+                    source, committed_at
+                ) VALUES
+                    ('idx_valuation_daily', 'all', 50, 'orphan_sha',
+                     'tushare', '2026-01-01T00:00:00Z'),
+                    ('idx_valuation_daily', '2026', 120, 'year_sha',
+                     'tushare', '2026-06-12T00:00:00Z'),
+                    ('corp_dividend_events', 'all', 80, 'single_sha',
+                     'tushare', '2026-06-12T00:00:00Z')
+                """
+            )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    report = execute_storage_migration_v2(tmp_path)
+    assert report.catalog_tables_rows["lake_generation"] == 2
+
+    cat_db = tmp_path / "catalog" / "lake_catalog.sqlite"
+    with closing(sqlite3.connect(str(cat_db))) as conn:
+        rows = conn.execute(
+            "SELECT dataset_key, partition_key FROM lake_generation "
+            "ORDER BY dataset_key, partition_key"
+        ).fetchall()
+        assert rows == [
+            ("corp_dividend_events", "all"),
+            ("idx_valuation_daily", "2026"),
+        ]

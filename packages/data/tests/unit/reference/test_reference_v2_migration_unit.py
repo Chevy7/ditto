@@ -70,7 +70,7 @@ def test_reference_v2_migration_normalizes_non_utc_offset_timestamps(
     try:
         rows = dict(
             check_conn.execute(
-                "SELECT instrument_id, updated_at FROM instrument_master"
+                "SELECT instrument_id, updated_at FROM instrument"
             ).fetchall()
         )
         assert rows[600519] == "2026-06-01T07:30:00Z"

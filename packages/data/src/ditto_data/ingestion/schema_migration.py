@@ -31,8 +31,12 @@ from typing import Any, Final, Literal
 import orjson
 import polars as pl
 from ditto_kernel.exceptions import DataError
+from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    LakeCatalogStore,
+    lake_catalog_migrations,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
@@ -545,18 +549,21 @@ def _check_free_space(path: Path, min_free_bytes: int) -> int:
 _YEAR_PARTITION_LEN = 4
 
 _CATALOG_SELECT_DISTINCT_SQL: dict[str, str] = {
+    "lake_generation": "SELECT DISTINCT dataset_key FROM lake_generation",
+    "dataset_watermark": "SELECT DISTINCT dataset_key FROM dataset_watermark",
+    "ingestion_run": "SELECT DISTINCT dataset_key FROM ingestion_run",
+    "dq_anomaly": "SELECT DISTINCT dataset_key FROM dq_anomaly",
+    "historical_drift_log": "SELECT DISTINCT dataset_key FROM historical_drift_log",
+    # Pre-G5A v1 plural table names (read-only detection during --dry-run)
     "lake_generations": "SELECT DISTINCT dataset_key FROM lake_generations",
     "dataset_watermarks": "SELECT DISTINCT dataset_key FROM dataset_watermarks",
     "ingestion_runs": "SELECT DISTINCT dataset_key FROM ingestion_runs",
     "dq_anomalies": "SELECT DISTINCT dataset_key FROM dq_anomalies",
-    "historical_drift_log": "SELECT DISTINCT dataset_key FROM historical_drift_log",
 }
 
 _CATALOG_HISTORY_UPDATE_SQL: dict[str, str] = {
-    "ingestion_runs": (
-        "UPDATE ingestion_runs SET dataset_key = ? WHERE dataset_key = ?"
-    ),
-    "dq_anomalies": ("UPDATE dq_anomalies SET dataset_key = ? WHERE dataset_key = ?"),
+    "ingestion_run": ("UPDATE ingestion_run SET dataset_key = ? WHERE dataset_key = ?"),
+    "dq_anomaly": ("UPDATE dq_anomaly SET dataset_key = ? WHERE dataset_key = ?"),
     "historical_drift_log": (
         "UPDATE historical_drift_log SET dataset_key = ? WHERE dataset_key = ?"
     ),
@@ -1029,18 +1036,18 @@ def _update_catalog_history_and_generations(
 
     for old_key, new_key in simple_map.items():
         cur = conn.execute(
-            "UPDATE lake_generations SET dataset_key = ? WHERE dataset_key = ?",
+            "UPDATE lake_generation SET dataset_key = ? WHERE dataset_key = ?",
             (new_key, old_key),
         )
-        counts["lake_generations"] += max(0, cur.rowcount)
+        counts["lake_generation"] += max(0, cur.rowcount)
     # Remove composite smart_pledge_margin generation rows; fresh authoritative
     # generation rows are inserted below for each actually staged split target.
     cur = conn.execute(
-        "DELETE FROM lake_generations WHERE dataset_key = 'smart_pledge_margin'"
+        "DELETE FROM lake_generation WHERE dataset_key = 'smart_pledge_margin'"
     )
-    counts["lake_generations"] += max(0, cur.rowcount)
+    counts["lake_generation"] += max(0, cur.rowcount)
     conn.execute(
-        "DELETE FROM lake_generations "
+        "DELETE FROM lake_generation "
         "WHERE dataset_key = 'mkt_fx_commodity_bars_daily' "
         "AND partition_key = 'all'"
     )
@@ -1050,7 +1057,7 @@ def _update_catalog_history_and_generations(
         for sp in parts:
             cur = conn.execute(
                 """
-                INSERT INTO lake_generations (
+                INSERT INTO lake_generation (
                     dataset_key, partition_key, row_count, checksum_sha256,
                     source, committed_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -1066,7 +1073,7 @@ def _update_catalog_history_and_generations(
             )
             if cur.lastrowid is not None:
                 latest_gen_by_ds[ds_key] = int(cur.lastrowid)
-            counts["lake_generations"] += 1
+            counts["lake_generation"] += 1
     return latest_gen_by_ds
 
 
@@ -1076,8 +1083,8 @@ def _migrate_catalog_watermarks(
     latest_gen_by_ds: dict[str, int],
     now_iso: str,
 ) -> int:
-    """Rewrite ``dataset_watermarks`` rows including the pledge/margin split."""
-    existing_wm_rows = conn.execute("SELECT * FROM dataset_watermarks").fetchall()
+    """Rewrite ``dataset_watermark`` rows including the pledge/margin split."""
+    existing_wm_rows = conn.execute("SELECT * FROM dataset_watermark").fetchall()
     existing_wm_by_key = {str(r["dataset_key"]): dict(r) for r in existing_wm_rows}
     updated = 0
 
@@ -1085,7 +1092,7 @@ def _migrate_catalog_watermarks(
         old_wm = existing_wm_by_key.get(old_key)
         if old_wm is not None:
             conn.execute(
-                "DELETE FROM dataset_watermarks WHERE dataset_key = ?",
+                "DELETE FROM dataset_watermark WHERE dataset_key = ?",
                 (old_key,),
             )
         requires_staged = len(targets) > 1 or old_key == "macro_fx_commodity"
@@ -1112,7 +1119,7 @@ def _migrate_catalog_watermarks(
             gen_id = latest_gen_by_ds.get(target_key, fallback_gen)
             conn.execute(
                 """
-                INSERT INTO dataset_watermarks (
+                INSERT INTO dataset_watermark (
                     dataset_key, wave, latest_business_date, row_count,
                     lake_generation_id, status, source, degraded_reason,
                     optional_skip, updated_at
@@ -1153,10 +1160,10 @@ def _rewrite_catalog_sqlite(
 ) -> dict[str, int]:
     """Rewrite all 5 dataset-keyed tables in ``lake_catalog.sqlite`` in one TX."""
     counts: dict[str, int] = {
-        "lake_generations": 0,
-        "dataset_watermarks": 0,
-        "ingestion_runs": 0,
-        "dq_anomalies": 0,
+        "lake_generation": 0,
+        "dataset_watermark": 0,
+        "ingestion_run": 0,
+        "dq_anomaly": 0,
         "historical_drift_log": 0,
     }
     if not catalog_db.is_file():
@@ -1176,12 +1183,15 @@ def _rewrite_catalog_sqlite(
     conn = sqlite3.connect(catalog_db, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
+        # Ensure pre-G5A v1 lake_catalog.sqlite is migrated to v2 singular tables
+        # before rewriting dataset_key rows (backup already taken in Stage 2).
+        run_sqlite_migrations(conn, lake_catalog_migrations())
         conn.execute("BEGIN IMMEDIATE")
         try:
             latest_gen_by_ds = _update_catalog_history_and_generations(
                 conn, simple_map, staged_by_ds, now_iso, counts
             )
-            counts["dataset_watermarks"] = _migrate_catalog_watermarks(
+            counts["dataset_watermark"] = _migrate_catalog_watermarks(
                 conn, staged_by_ds, latest_gen_by_ds, now_iso
             )
             if fault_injector is not None:

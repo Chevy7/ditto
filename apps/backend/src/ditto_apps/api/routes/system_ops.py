@@ -297,7 +297,11 @@ async def get_system_data_health(
                     dataset_key=a.dataset_key,
                     trade_date=a.trade_date.isoformat() if a.trade_date else None,
                     instrument_id=a.instrument_id,
-                    ticker=a.ts_code,
+                    ticker=(
+                        view.anomaly_tickers.get(a.instrument_id)
+                        if a.instrument_id is not None
+                        else None
+                    ),
                     severity=a.severity,
                     rule_code=a.rule_code,
                     reason=a.reason,

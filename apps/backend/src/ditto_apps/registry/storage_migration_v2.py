@@ -75,6 +75,28 @@ _COPY_BATCH_SIZE: Final[int] = 2000
 _INTERNAL_WORKSTATION_TABLES: Final[frozenset[str]] = frozenset(
     {"workstation_maintenance_markers"}
 )
+_LEGACY_REFERENCE_TABLES: Final[tuple[str, ...]] = (
+    "instrument_master",
+    "instrument_alias",
+    "trading_calendar",
+)
+_LEGACY_REFERENCE_RENAMES: Final[dict[str, str]] = {
+    "instrument_master": "instrument",
+}
+_LEGACY_CATALOG_TABLES: Final[tuple[str, ...]] = (
+    "lake_generations",
+    "dataset_watermarks",
+    "ingestion_runs",
+    "dq_anomalies",
+    "historical_drift_log",
+    "alert_dispatch_log",
+)
+_LEGACY_CATALOG_RENAMES: Final[dict[str, str]] = {
+    "lake_generations": "lake_generation",
+    "dataset_watermarks": "dataset_watermark",
+    "ingestion_runs": "ingestion_run",
+    "dq_anomalies": "dq_anomaly",
+}
 
 
 class StorageMigrationError(AppsError):
@@ -473,9 +495,9 @@ def _inventory_ditto_db(
         return ref_rows, cat_rows
     with closing(_open_readonly(legacy_ditto)) as conn:
         ditto_tables = _list_tables(conn)
-        for tbl in sorted(set(REFERENCE_TABLE_NAMES) & ditto_tables):
+        for tbl in sorted(set(_LEGACY_REFERENCE_TABLES) & ditto_tables):
             ref_rows[tbl] = _count_rows(conn, tbl)
-        for tbl in sorted(set(CATALOG_TABLE_NAMES) & ditto_tables):
+        for tbl in sorted(set(_LEGACY_CATALOG_TABLES) & ditto_tables):
             cat_rows[tbl] = _count_rows(conn, tbl)
         for tbl in DITTO_TO_WORKSTATION_TABLES:
             if tbl in ditto_tables:
@@ -678,7 +700,9 @@ def _stage_split_ditto_db(
     *,
     stage_db: Path,
     legacy_ditto: Path,
+    source_tables: tuple[str, ...],
     expected_tables: tuple[str, ...],
+    table_renames: dict[str, str],
     migrations: tuple[SQLiteMigration, ...],
 ) -> dict[str, int]:
     stage_db.parent.mkdir(parents=True, exist_ok=True)
@@ -688,8 +712,8 @@ def _stage_split_ditto_db(
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        # Legacy ditto.sqlite predates v2+ renames (e.g. limit_pct -> price_limit_rate):
-        # stage at v1, copy rows verbatim, then apply any subsequent migrations.
+        # Legacy ditto.sqlite predates v2+/v3 renames (instrument_master -> instrument):
+        # stage at v1, copy rows verbatim, then apply all subsequent migrations.
         run_sqlite_migrations(conn, migrations[:1])
 
         expected_counts: dict[str, int] = {}
@@ -699,17 +723,27 @@ def _stage_split_ditto_db(
                 conn.execute("PRAGMA foreign_keys = OFF")
                 try:
                     with conn:
-                        for tbl in sorted(expected_tables):
+                        for tbl in sorted(source_tables):
+                            target_tbl = table_renames.get(tbl, tbl)
                             if tbl in src_tables:
-                                expected_counts[tbl] = _count_rows(src_conn, tbl)
+                                src_count = _count_rows(src_conn, tbl)
+                                expected_counts[target_tbl] = src_count
                                 _copy_table_rows_strict(
                                     src_conn,
                                     conn,
                                     tbl,
                                     source_label="state/ditto.sqlite",
                                 )
+                                copied_count = _count_rows(conn, tbl)
+                                if copied_count != src_count:
+                                    msg = (
+                                        f"Copy row-count mismatch for "
+                                        f"{stage_db.name}.{tbl}: "
+                                        f"expected {src_count}, got {copied_count}"
+                                    )
+                                    raise StorageMigrationError(msg)
                             else:
-                                expected_counts[tbl] = 0
+                                expected_counts[target_tbl] = 0
                 finally:
                     conn.execute("PRAGMA foreign_keys = ON")
 
@@ -719,10 +753,14 @@ def _stage_split_ditto_db(
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         actual_counts = {tbl: _count_rows(conn, tbl) for tbl in sorted(expected_tables)}
         for tbl, expected in expected_counts.items():
-            if actual_counts[tbl] != expected:
+            actual = actual_counts[tbl]
+            # catalog v2 prunes orphan partition_key rows in lake_generation.
+            if tbl == "lake_generation" and actual <= expected:
+                continue
+            if actual != expected:
                 raise StorageMigrationError(
                     f"Row-count mismatch for {stage_db.name}.{tbl}: "
-                    f"expected {expected}, got {actual_counts[tbl]}"
+                    f"expected {expected}, got {actual}"
                 )
     finally:
         conn.close()
@@ -846,7 +884,9 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
             ref_rows = _stage_split_ditto_db(
                 stage_db=stage_ref,
                 legacy_ditto=legacy_ditto,
+                source_tables=_LEGACY_REFERENCE_TABLES,
                 expected_tables=REFERENCE_TABLE_NAMES,
+                table_renames=_LEGACY_REFERENCE_RENAMES,
                 migrations=reference_store_migrations(),
             )
             ws_rows, skipped_meta = _stage_workstation_db(
@@ -858,7 +898,9 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
             cat_rows = _stage_split_ditto_db(
                 stage_db=stage_cat,
                 legacy_ditto=legacy_ditto,
+                source_tables=_LEGACY_CATALOG_TABLES,
                 expected_tables=CATALOG_TABLE_NAMES,
+                table_renames=_LEGACY_CATALOG_RENAMES,
                 migrations=lake_catalog_migrations(),
             )
 

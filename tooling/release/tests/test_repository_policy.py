@@ -744,7 +744,9 @@ def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> N
     assert {
         "ditto_data/reference/reference_schema.sql",
         "ditto_data/reference/reference_v2_schema.sql",
+        "ditto_data/reference/reference_v3_schema.sql",
         "ditto_data/catalog/catalog_schema.sql",
+        "ditto_data/catalog/catalog_v2_schema.sql",
         "ditto_apps/registry/infra/workstation_v5_schema.sql",
         "ditto_apps/registry/infra/workstation_v6_schema.sql",
     } <= names
