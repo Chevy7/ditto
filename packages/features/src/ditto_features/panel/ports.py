@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
-from typing import Protocol
+from typing import Literal, Protocol
 
 import polars as pl
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    VintageAlignSpec,
+)
 from ditto_kernel.query_clock import QueryClock
 
 __all__ = [
+    "FactorBarSpineDatasetKey",
     "FactorCatalogPort",
     "FactorLakePort",
     "FactorWatermarkLike",
@@ -17,6 +23,12 @@ __all__ = [
 ]
 
 type FieldDimensionLookup = Callable[[str, str], str]
+type FactorBarSpineDatasetKey = Literal[
+    "eq_bars_daily",
+    "etf_bars_nav_daily",
+    "eq_bar_daily",
+    "etf_bar_daily",
+]
 
 
 class FactorWatermarkLike(Protocol):
@@ -42,11 +54,38 @@ class FactorCatalogPort(Protocol):
 
 
 class FactorLakePort(Protocol):
-    """Narrow PIT data-lake reader port injected into ``ditto_features.panel``."""
+    """Narrow ``AlignedLakeReader`` port injected into ``ditto_features.panel``."""
 
-    def query(
+    def query_aligned(
         self,
         dataset_key: str,
+        *,
+        spine: EvaluationSpine[pl.DataFrame],
+        clock: QueryClock,
+        columns: Sequence[str] | None = None,
+        partition_filter: Mapping[str, str] | None = None,
+        vintage_spec: VintageAlignSpec | None = None,
+        event_window: EventWindowSpec[pl.Expr] | None = None,
+    ) -> pl.DataFrame:
+        """Align ``dataset_key`` onto ``spine`` under ``clock`` with 1:1 row parity."""
+        ...
+
+    def query_active_events(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pl.DataFrame:
+        """Read PIT-visible event rows with ``superseded_date`` clamped at ``clock``."""
+        ...
+
+    def query_bar_spine(
+        self,
+        dataset_key: FactorBarSpineDatasetKey,
         *,
         clock: QueryClock,
         start_date: date | None = None,
@@ -55,18 +94,5 @@ class FactorLakePort(Protocol):
         include_quarantined: bool = False,
         columns: Sequence[str] | None = None,
     ) -> pl.DataFrame:
-        """Run a PIT-visible lake query for ``dataset_key``."""
-        ...
-
-    def query_industry_history(
-        self,
-        *,
-        clock: QueryClock,
-        instrument_ids: Sequence[int] | None = None,
-    ) -> pl.DataFrame:
-        """Query PIT-visible industry membership intervals."""
-        ...
-
-    def classify_holder_trade_stage(self, frame: pl.DataFrame) -> pl.DataFrame:
-        """Annotate holder-trade rows with canonical execution stage labels."""
+        """Read canonical equity/ETF bar grid to construct an ``EvaluationSpine``."""
         ...

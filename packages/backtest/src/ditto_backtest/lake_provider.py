@@ -29,12 +29,17 @@ from ditto_execution.reality.ordinary_etf import etf_rule_history
 from ditto_execution.reality.price import round_to_tick
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    VintageAlignSpec,
+)
 from ditto_kernel.microstructure import (
     DEFAULT_ETF_LIMIT_PCT,
     normalize_board,
     resolve_instrument_microstructure,
 )
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
@@ -193,17 +198,31 @@ class LakeBacktestMarketPort(Protocol):
         """Return trading calendar rows in ``[start, end]``."""
         ...
 
-    def query_dataset(
+    def query_aligned(
+        self,
+        dataset_key: str,
+        *,
+        spine: EvaluationSpine[pl.DataFrame],
+        clock: QueryClock,
+        columns: Sequence[str] | None = None,
+        partition_filter: Mapping[str, str] | None = None,
+        vintage_spec: VintageAlignSpec | None = None,
+        event_window: EventWindowSpec[pl.Expr] | None = None,
+    ) -> pl.DataFrame:
+        """Align ``dataset_key`` onto ``spine`` under ``clock`` with 1:1 row parity."""
+        ...
+
+    def query_active_events(
         self,
         dataset_key: str,
         *,
         clock: QueryClock,
-        start: date | None = None,
-        end: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         instrument_ids: Sequence[int] | None = None,
-        include_quarantined: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> pl.DataFrame:
-        """Query one PIT-visible lake dataset."""
+        """Read PIT-visible active event rows clamped at ``clock``."""
         ...
 
     def resolve_implemented_dividends(
@@ -1508,7 +1527,7 @@ def load_lake_cash_dividends(
     dataset_key = (
         "etf_dividend_events" if asset_class == "etf" else "corp_dividend_events"
     )
-    frame = lake_market.query_dataset(
+    frame = lake_market.query_active_events(
         dataset_key,
         clock=clock,
         instrument_ids=instrument_ids,
@@ -2159,17 +2178,14 @@ class LakeBacktestDataProvider:
         instrument_ids: list[int],
         adj: _AdjMode,
     ) -> pl.DataFrame:
-        frame = self._lake_market.query_dataset(
-            "etf_bars_nav_daily",
+        frame = self._lake_market.bars(
+            asset_class="etf",
             clock=clock,
             start=start,
             end=end,
             instrument_ids=instrument_ids,
+            adj=adj,
         )
-        if not frame.is_empty() and adj != "none":
-            frame = self._lake_market.apply_adjustment(
-                frame, adj=adj, asof=clock.as_of_date
-            )
         return _scale_hfq_limits(frame, adj=adj)
 
     def _load_asset_bars(
@@ -2205,18 +2221,37 @@ class LakeBacktestDataProvider:
         end: date,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        frame = self._lake_market.query_dataset(
-            "idx_bars_daily",
-            clock=clock,
-            start=start,
-            end=end,
+        effective_end = min(end, clock.as_of_date)
+        if start > effective_end or not query.instruments:
+            return pl.DataFrame()
+        open_days = [
+            d
+            for d in self._lake_market.open_trading_dates(start, effective_end)
+            if QueryClock.post_close(d) <= clock
+        ]
+        if not open_days:
+            return pl.DataFrame()
+        date_spine = EvaluationSpine(
+            frame=pl.DataFrame(
+                {"trade_date": open_days}, schema={"trade_date": pl.Date}
+            ),
+            decision_phase=ClockPhase.POST_CLOSE,
         )
-        if frame.is_empty():
-            return frame
-        codes = list(query.instruments)
-        filtered = frame.filter(pl.col("index_code").is_in(codes))
-        if filtered.is_empty():
-            return filtered
+        parts: list[pl.DataFrame] = []
+        for code in dict.fromkeys(query.instruments):
+            aligned = self._lake_market.query_aligned(
+                "idx_bars_daily",
+                spine=date_spine,
+                clock=clock,
+                partition_filter={"index_code": code},
+            )
+            if "close" in aligned.columns:
+                part = aligned.filter(pl.col("close").is_not_null())
+                if not part.is_empty():
+                    parts.append(part)
+        if not parts:
+            return pl.DataFrame()
+        filtered = pl.concat(parts, how="vertical") if len(parts) > 1 else parts[0]
         bench_id = int(self._benchmark_id) if self._benchmark_id is not None else 0
         version_id = self._lake_market.version_id("idx_bars_daily")
         return filtered.with_columns(
@@ -2391,20 +2426,39 @@ class LakeBacktestDataProvider:
             financial_knowledge_clock(self._lake_market.reference_store, as_of_date),
             self._clock,
         )
-        frame = self._lake_market.query_dataset(
+        spine = EvaluationSpine(
+            frame=pl.DataFrame(
+                {
+                    "instrument_id": ids,
+                    "trade_date": [clock.as_of_date] * len(ids),
+                },
+                schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+            ),
+            decision_phase=clock.clock_phase,
+        )
+        aligned = self._lake_market.query_aligned(
             "fin_metrics_ttm",
+            spine=spine,
             clock=clock,
-            instrument_ids=ids,
+            columns=(
+                "roe_ttm",
+                "roe_q",
+                "net_margin",
+                "eps_ttm",
+                "eps_q",
+                "_anchor_period_end",
+            ),
+            vintage_spec=VintageAlignSpec(
+                fiscal_lags=(0,),
+                prevent_period_regression=True,
+                dual_ttm_anchor=True,
+                max_announcement_date=as_of_date,
+            ),
         )
-        frame = _filter_effective_ann_cutoff(frame, as_of_date)
-        if frame.is_empty():
+        populated = aligned.filter(pl.col("_anchor_period_end").is_not_null())
+        if populated.is_empty():
             return pl.DataFrame(schema=empty_schema)
-        latest = (
-            frame.sort(["instrument_id", "available_date", "period_end_date"])
-            .group_by("instrument_id", maintain_order=True)
-            .tail(1)
-        )
-        return latest.with_columns(
+        return populated.with_columns(
             pl.coalesce(["roe_ttm", "roe_q"]).alias("roe"),
             pl.col("net_margin").cast(pl.Float64),
             pl.coalesce(["eps_ttm", "eps_q"]).alias("eps"),
@@ -2421,20 +2475,26 @@ class LakeBacktestDataProvider:
         if not ids:
             return pl.DataFrame(schema=empty_schema)
         clock = min(QueryClock.post_close(as_of_date), self._clock)
-        frame = self._lake_market.query_dataset(
+        spine = EvaluationSpine(
+            frame=pl.DataFrame(
+                {
+                    "instrument_id": ids,
+                    "trade_date": [clock.as_of_date] * len(ids),
+                },
+                schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+            ),
+            decision_phase=clock.clock_phase,
+        )
+        frame = self._lake_market.query_aligned(
             "ref_industry_membership_intervals",
+            spine=spine,
             clock=clock,
-            instrument_ids=ids,
+            columns=("industry_code",),
         )
-        if frame.is_empty():
+        populated = frame.filter(pl.col("industry_code").is_not_null())
+        if populated.is_empty():
             return pl.DataFrame(schema=empty_schema)
-        return (
-            frame.sort(["instrument_id", "effective_from"])
-            .group_by("instrument_id", maintain_order=True)
-            .tail(1)
-            .select(
-                pl.col("instrument_id").cast(pl.Int64),
-                pl.col("industry_code").cast(pl.String).alias("sector_id"),
-            )
-            .sort("instrument_id")
-        )
+        return populated.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("industry_code").cast(pl.String).alias("sector_id"),
+        ).sort("instrument_id")

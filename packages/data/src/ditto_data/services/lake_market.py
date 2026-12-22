@@ -9,13 +9,18 @@ and ``LakeCatalogStore``. Wall-clock ``date.today()`` is never substituted.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_kernel.exceptions import DataError
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    VintageAlignSpec,
+)
 from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 
@@ -247,6 +252,48 @@ class LakeMarketReader:
             end_date=end,
             instrument_ids=instrument_ids,
             include_quarantined=include_quarantined,
+        )
+
+    def query_aligned(
+        self,
+        dataset_key: str,
+        *,
+        spine: EvaluationSpine[pl.DataFrame],
+        clock: QueryClock,
+        columns: Sequence[str] | None = None,
+        partition_filter: Mapping[str, str] | None = None,
+        vintage_spec: VintageAlignSpec | None = None,
+        event_window: EventWindowSpec[pl.Expr] | None = None,
+    ) -> pl.DataFrame:
+        """Align ``dataset_key`` onto ``spine`` via ``AlignedLakeReader``."""
+        return self._lake.query_aligned(
+            dataset_key,
+            spine=spine,
+            clock=clock,
+            columns=columns,
+            partition_filter=partition_filter,
+            vintage_spec=vintage_spec,
+            event_window=event_window,
+        )
+
+    def query_active_events(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pl.DataFrame:
+        """Read PIT-visible active events via ``AlignedLakeReader``."""
+        return self._lake.query_active_events(
+            dataset_key,
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+            instrument_ids=instrument_ids,
+            columns=columns,
         )
 
     def resolve_implemented_dividends(

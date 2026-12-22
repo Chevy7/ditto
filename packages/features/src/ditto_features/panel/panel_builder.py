@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
+from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Literal
+from typing import Final, Literal
 
 import polars as pl
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    VintageAlignSpec,
+)
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_features.custom_factors import ExternalAlphaSignalStorePort
@@ -108,6 +115,212 @@ _STANDARD_AUDIT_OPINION = "标准无保留意见"
 _DISCLOSURE_POSTPONE_DAYS = 7
 _DISCLOSURE_OVERDUE_MAX_DAYS = 180
 _COMPACT_DATE_LEN = 8
+_OPEN_ENDED_DATE: Final[date] = date(9999, 12, 31)
+_CN_10Y_CODES: Final[tuple[str, ...]] = (
+    "CN_BOND_YIELD_10Y",
+    "cn_10y",
+    "cn_bond_10y",
+    "cn_bond_yield_10y",
+    "cgb_10y",
+)
+_US_10Y_SERIES_FILTERS: Final[tuple[tuple[str, str], ...]] = (
+    ("series_id", "DGS10"),
+    ("series_id", "GS10"),
+    ("indicator_code", "US_BOND_YIELD_10Y"),
+    ("indicator_code", "us_10y"),
+)
+
+
+def _interval_any_on_panel(
+    panel: pl.DataFrame,
+    intervals: Sequence[tuple[int, date, date]],
+    *,
+    flag_col: str,
+) -> pl.DataFrame:
+    """
+    Map per-instrument half-open ``[eff_from, eff_to)`` intervals onto ``panel``.
+
+    Uses ``O(N_panel + N_intervals)`` sparse difference-array prefix sums and
+    backward ``join_asof`` — completely avoiding Cartesian ``panel × events`` joins.
+    """
+    if panel.is_empty() or not intervals:
+        return panel.with_columns(pl.lit(False, dtype=pl.Boolean).alias(flag_col))
+
+    grid_dates = panel.get_column("trade_date").unique().sort().to_list()
+    if not grid_dates:
+        return panel.with_columns(pl.lit(False, dtype=pl.Boolean).alias(flag_col))
+
+    delta_inst: list[int] = []
+    delta_idx: list[int] = []
+    delta_val: list[int] = []
+    for iid, eff_from, eff_to in intervals:
+        if eff_from >= eff_to:
+            continue
+        lo = bisect_left(grid_dates, eff_from)
+        hi = bisect_left(grid_dates, eff_to)
+        if lo >= hi:
+            continue
+        delta_inst.append(iid)
+        delta_idx.append(lo)
+        delta_val.append(1)
+        delta_inst.append(iid)
+        delta_idx.append(hi)
+        delta_val.append(-1)
+
+    if not delta_inst:
+        return panel.with_columns(pl.lit(False, dtype=pl.Boolean).alias(flag_col))
+
+    step = (
+        pl.DataFrame(
+            {
+                "instrument_id": delta_inst,
+                "_idx": delta_idx,
+                "_delta": delta_val,
+            },
+            schema={
+                "instrument_id": pl.Int64,
+                "_idx": pl.Int64,
+                "_delta": pl.Int64,
+            },
+        )
+        .group_by(["instrument_id", "_idx"])
+        .agg(pl.col("_delta").sum().alias("_delta"))
+        .sort(["instrument_id", "_idx"])
+        .with_columns(
+            (pl.col("_delta").cum_sum().over("instrument_id") > 0).alias(flag_col)
+        )
+        .select("instrument_id", "_idx", flag_col)
+        .sort(["instrument_id", "_idx"])
+    )
+
+    date_to_idx = pl.DataFrame(
+        {"trade_date": grid_dates, "_date_idx": list(range(len(grid_dates)))},
+        schema={"trade_date": pl.Date, "_date_idx": pl.Int64},
+    )
+    indexed = (
+        panel.with_row_index("_panel_row_id")
+        .join(date_to_idx, on="trade_date", how="left")
+        .sort(["instrument_id", "_date_idx"])
+    )
+    joined = (
+        indexed.join_asof(
+            step,
+            left_on="_date_idx",
+            right_on="_idx",
+            by="instrument_id",
+            strategy="backward",
+        )
+        .sort("_panel_row_id")
+        .drop(["_panel_row_id", "_date_idx", "_idx"])
+        .with_columns(pl.col(flag_col).fill_null(False).cast(pl.Boolean))
+    )
+    return joined
+
+
+def _build_holder_reduction_intervals(
+    reductions: pl.DataFrame,
+    *,
+    window_days: int,
+) -> list[tuple[int, date, date]]:
+    """Build half-open ``[eff_from, eff_to)`` intervals for holder reductions."""
+    sel_cols = [
+        "instrument_id",
+        "available_date",
+        "ann_date",
+        "trade_stage",
+        *(c for c in ("begin_date", "close_date") if c in reductions.columns),
+    ]
+    intervals: list[tuple[int, date, date]] = []
+    for row in reductions.select(sel_cols).iter_rows(named=True):
+        iid = int(row["instrument_id"])
+        avail = row.get("available_date")
+        if not isinstance(avail, date):
+            continue
+        stage = str(row.get("trade_stage") or "")
+        begin_d = row.get("begin_date")
+        close_d = row.get("close_date")
+        ann_d = row.get("ann_date")
+        if stage == "plan" and isinstance(close_d, date):
+            eff_from = (
+                max(avail, begin_d - timedelta(days=window_days))
+                if isinstance(begin_d, date)
+                else avail
+            )
+            eff_to = close_d + timedelta(days=1)
+            if eff_from < eff_to:
+                intervals.append((iid, eff_from, eff_to))
+        elif stage == "actual":
+            eff_close = (
+                close_d
+                if isinstance(close_d, date)
+                else (ann_d if isinstance(ann_d, date) else None)
+            )
+            if eff_close is not None:
+                eff_to = eff_close + timedelta(days=window_days + 1)
+                if avail < eff_to:
+                    intervals.append((iid, avail, eff_to))
+    return intervals
+
+
+def _build_delayed_disclosure_intervals(
+    discs: pl.DataFrame,
+) -> list[tuple[int, date, date]]:
+    """Build half-open delayed-disclosure intervals from active disclosure rows."""
+    by_period: dict[tuple[int, date | None], list[dict[str, object]]] = defaultdict(
+        list
+    )
+    sel = [
+        "instrument_id",
+        "period_end_date",
+        "available_date",
+        "pre_date",
+        *(c for c in ("actual_date", "modify_date") if c in discs.columns),
+    ]
+    for row in (
+        discs.sort(["instrument_id", "available_date"])
+        .select(sel)
+        .iter_rows(named=True)
+    ):
+        if not isinstance(row.get("pre_date"), date) or not isinstance(
+            row.get("available_date"), date
+        ):
+            continue
+        pe = row.get("period_end_date")
+        key = (int(row["instrument_id"]), pe if isinstance(pe, date) else None)
+        by_period[key].append(row)
+
+    intervals: list[tuple[int, date, date]] = []
+    for (iid, pe), rows in by_period.items():
+        cycle_end = (
+            pe + timedelta(days=_DISCLOSURE_OVERDUE_MAX_DAYS + 1)
+            if pe is not None
+            else _OPEN_ENDED_DATE
+        )
+        first_pre = rows[0]["pre_date"]
+        if not isinstance(first_pre, date):
+            continue
+        for row in rows:
+            avail = row["available_date"]
+            pre_d = row["pre_date"]
+            if not isinstance(avail, date) or not isinstance(pre_d, date):
+                continue
+            act = row.get("actual_date")
+            act_end = (
+                act + timedelta(days=1) if isinstance(act, date) else _OPEN_ENDED_DATE
+            )
+            hi = min(cycle_end, act_end)
+            overdue_lo = max(avail, pre_d + timedelta(days=1))
+            if overdue_lo < hi:
+                intervals.append((iid, overdue_lo, hi))
+            if (pre_d - first_pre).days >= _DISCLOSURE_POSTPONE_DAYS and avail < hi:
+                intervals.append((iid, avail, hi))
+            if (
+                _disclosure_postpone_days(pre_d, row.get("modify_date"))
+                >= _DISCLOSURE_POSTPONE_DAYS
+                and overdue_lo < hi
+            ):
+                intervals.append((iid, overdue_lo, hi))
+    return intervals
 
 
 def _disclosure_postpone_days(pre_d: date, raw_mod: object) -> int:
@@ -142,16 +355,6 @@ _PLEDGE_DEPS = frozenset({"eq.pledge_ratio"})
 _EARNINGS_SEVERE_DROP_RATE = -0.50
 _PRICE_EQ_TOL = 1e-6
 _YIELD_DECIMAL_THRESHOLD = 0.25
-
-
-@dataclass(frozen=True, slots=True)
-class _RecentEventFlagSpec:
-    """Configuration for joining a recent-event minefield boolean flag."""
-
-    dataset_key: str
-    flag_col: str
-    filter_expr: pl.Expr
-    window_days: int = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +484,27 @@ class FactorPanelBuilder:
             dimension=dimension,
         )
 
+    def _visible_date_spine(
+        self,
+        *,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+    ) -> EvaluationSpine[pl.DataFrame] | None:
+        effective_end = min(end_date, clock.as_of_date)
+        if start_date > effective_end:
+            return None
+        days = self._reference_store.list_trading_days(start_date, effective_end)
+        visible_days = [d for d in days if QueryClock.post_close(d) <= clock]
+        if not visible_days:
+            return None
+        return EvaluationSpine(
+            frame=pl.DataFrame(
+                {"trade_date": visible_days}, schema={"trade_date": pl.Date}
+            ),
+            decision_phase=ClockPhase.POST_CLOSE,
+        )
+
     def load_market_daily_returns(
         self,
         *,
@@ -290,27 +514,31 @@ class FactorPanelBuilder:
         end_date: date,
     ) -> pl.DataFrame:
         """Load strictly causal 1d backward market returns bounded by QueryClock."""
-        effective_end = min(end_date, clock.as_of_date)
-        idx_df = self._lake.query(
-            "idx_bars_daily",
-            clock=clock,
-            start_date=start_date,
-            end_date=effective_end,
+        spine = self._visible_date_spine(
+            clock=clock, start_date=start_date, end_date=end_date
         )
-        if not idx_df.is_empty() and "index_code" in idx_df.columns:
-            sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort(
-                "trade_date"
+        if spine is None:
+            return pl.DataFrame(
+                schema={"trade_date": pl.Date, "market_return": pl.Float64}
             )
-            if not sub.is_empty():
-                close = pl.col("close").cast(pl.Float64, strict=False)
-                prev = close.shift(1)
-                return sub.select(
-                    "trade_date",
-                    pl.when(close.is_finite() & prev.is_finite() & (prev > 0.0))
-                    .then(close / prev - 1.0)
-                    .otherwise(None)
-                    .alias("market_return"),
-                )
+        idx_df = self._lake.query_aligned(
+            "idx_bars_daily",
+            spine=spine,
+            clock=clock,
+            columns=("close",),
+            partition_filter={"index_code": benchmark_code},
+        )
+        sub = idx_df.filter(pl.col("close").is_not_null()).sort("trade_date")
+        if not sub.is_empty():
+            close = pl.col("close").cast(pl.Float64, strict=False)
+            prev = close.shift(1)
+            return sub.select(
+                "trade_date",
+                pl.when(close.is_finite() & prev.is_finite() & (prev > 0.0))
+                .then(close / prev - 1.0)
+                .otherwise(None)
+                .alias("market_return"),
+            )
         return pl.DataFrame(schema={"trade_date": pl.Date, "market_return": pl.Float64})
 
     def load_benchmark_close_series(
@@ -322,21 +550,22 @@ class FactorPanelBuilder:
         end_date: date,
     ) -> dict[date, float]:
         """Load PIT-safe benchmark daily close map bounded by QueryClock."""
-        effective_end = min(end_date, clock.as_of_date)
-        idx_df = self._lake.query(
-            "idx_bars_daily",
-            clock=clock,
-            start_date=start_date,
-            end_date=effective_end,
+        spine = self._visible_date_spine(
+            clock=clock, start_date=start_date, end_date=end_date
         )
-        if (
-            idx_df.is_empty()
-            or "index_code" not in idx_df.columns
-            or "close" not in idx_df.columns
-        ):
+        if spine is None:
+            return {}
+        idx_df = self._lake.query_aligned(
+            "idx_bars_daily",
+            spine=spine,
+            clock=clock,
+            columns=("close",),
+            partition_filter={"index_code": benchmark_code},
+        )
+        if idx_df.is_empty() or "close" not in idx_df.columns:
             return {}
         sub = (
-            idx_df.filter(pl.col("index_code") == benchmark_code)
+            idx_df.filter(pl.col("close").is_not_null())
             .sort("trade_date")
             .select("trade_date", pl.col("close").cast(pl.Float64, strict=False))
         )
@@ -399,19 +628,21 @@ class FactorPanelBuilder:
             ]
             return df.select("trade_date", *exprs)
 
-        idx_df = self._lake.query(
-            "idx_bars_daily",
-            clock=clock,
-            start_date=start_date,
-            end_date=effective_end,
+        spine = self._visible_date_spine(
+            clock=clock, start_date=start_date, end_date=effective_end
         )
-        if not idx_df.is_empty() and "index_code" in idx_df.columns:
-            sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort(
-                "trade_date"
+        if spine is not None:
+            idx_df = self._lake.query_aligned(
+                "idx_bars_daily",
+                spine=spine,
+                clock=clock,
+                columns=("open", "close"),
+                partition_filter={"index_code": benchmark_code},
             )
+            sub = idx_df.filter(pl.col("close").is_not_null()).sort("trade_date")
             if not sub.is_empty():
                 return _build_ret_frame(sub, "close", "open")
-        etf_df = self._lake.query(
+        etf_df = self._lake.query_bar_spine(
             "etf_bars_nav_daily",
             clock=clock,
             start_date=start_date,
@@ -454,7 +685,7 @@ class FactorPanelBuilder:
         padded_start: date,
         effective_end: date,
     ) -> pl.DataFrame:
-        etf = self._lake.query(
+        etf = self._lake.query_bar_spine(
             "etf_bars_nav_daily",
             clock=request.clock,
             start_date=padded_start,
@@ -630,7 +861,7 @@ class FactorPanelBuilder:
         padded_start: date,
         effective_end: date,
     ) -> pl.DataFrame:
-        eq = self._lake.query(
+        eq = self._lake.query_bar_spine(
             "eq_bars_daily",
             clock=request.clock,
             start_date=padded_start,
@@ -834,6 +1065,13 @@ class FactorPanelBuilder:
             .alias("days_since_list"),
         ).drop("list_date")
 
+    @staticmethod
+    def _panel_spine(panel: pl.DataFrame) -> EvaluationSpine[pl.DataFrame]:
+        return EvaluationSpine(
+            frame=panel.select("instrument_id", "trade_date"),
+            decision_phase=ClockPhase.POST_CLOSE,
+        )
+
     def _attach_daily_basic(
         self,
         panel: pl.DataFrame,
@@ -844,11 +1082,10 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         deps: Collection[str] = (),
     ) -> pl.DataFrame:
-        # Derive minimal column projection when AST dependencies are provided so
-        # multi-year cold scans skip unused valuation/share columns on disk.
-        basic_cols: list[str] | None = None
+        _ = (start_date, end_date, instrument_ids)
+        basic_cols: list[str]
         if deps:
-            needed = ["instrument_id", "trade_date", "float_market_cap"]
+            needed = ["float_market_cap"]
             for dep in sorted(deps):
                 if dep.startswith("eq."):
                     raw_col = dep.removeprefix("eq.")
@@ -858,33 +1095,32 @@ class FactorPanelBuilder:
                     ):
                         needed.append(raw_col)
             basic_cols = needed
-        basic = self._lake.query(
+        else:
+            basic_cols = sorted(_EQUITY_DAILY_BASIC_VALUE_COLS)
+
+        basic = self._lake.query_aligned(
             "eq_valuation_daily",
+            spine=self._panel_spine(panel),
             clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            instrument_ids=instrument_ids,
             columns=basic_cols,
         )
-        if basic.is_empty():
-            return panel.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("float_market_cap"),
-                pl.lit(None, dtype=pl.Float64).alias("eq.float_market_cap"),
-                pl.lit(None, dtype=pl.Float64).alias("eq.log_float_market_cap"),
-            )
         value_cols = [
             c
             for c in basic.columns
             if c not in {"instrument_id", "trade_date", "ticker"}
         ]
-        renamed = basic.select(
-            "instrument_id",
-            "trade_date",
-            pl.col("float_market_cap").alias("float_market_cap"),
-            *(pl.col(c).alias(f"eq.{c}") for c in value_cols),
+        if not value_cols:
+            return panel.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("float_market_cap"),
+                pl.lit(None, dtype=pl.Float64).alias("eq.float_market_cap"),
+                pl.lit(None, dtype=pl.Float64).alias("eq.log_float_market_cap"),
+            )
+        fmc_series = basic.get_column("float_market_cap").cast(pl.Float64, strict=False)
+        attached = panel.with_columns(
+            fmc_series.alias("float_market_cap"),
+            *(basic.get_column(c).alias(f"eq.{c}") for c in value_cols),
         )
-        joined = panel.join(renamed, on=["instrument_id", "trade_date"], how="left")
-        return joined.with_columns(
+        return attached.with_columns(
             pl.when(
                 pl.col("float_market_cap").is_not_null()
                 & (pl.col("float_market_cap") > 0)
@@ -901,50 +1137,33 @@ class FactorPanelBuilder:
         clock: QueryClock,
         instrument_ids: Sequence[int] | None,
     ) -> pl.DataFrame:
-        ind = self._lake.query_industry_history(
+        _ = instrument_ids
+        ind = self._lake.query_aligned(
+            "ref_industry_membership_intervals",
+            spine=self._panel_spine(panel),
             clock=clock,
-            instrument_ids=instrument_ids,
+            columns=("l1_name", "industry_name"),
         )
-        if ind.is_empty():
-            return panel.with_columns(
-                pl.lit("未分类").alias("industry"),
-                pl.lit("未分类").alias("eq.industry"),
-            )
-        # Enforce SW_L1 for industry / eq.industry (preventing SW_L3 singular
-        # neutralization matrices per local-215 D2.2).
         l1_expr = (
             pl.coalesce(["l1_name", "industry_name"])
-            if "l1_name" in ind.columns
-            else pl.col("industry_name")
+            if "l1_name" in ind.columns and "industry_name" in ind.columns
+            else (
+                pl.col("l1_name")
+                if "l1_name" in ind.columns
+                else (
+                    pl.col("industry_name")
+                    if "industry_name" in ind.columns
+                    else pl.lit(None, dtype=pl.String)
+                )
+            )
         )
-        ind_sorted = ind.select(
-            "instrument_id",
-            "effective_from",
-            "effective_to",
-            l1_expr.alias("_ind_name"),
-        ).sort(["instrument_id", "effective_from"])
-        panel_sorted = panel.sort(["instrument_id", "trade_date"])
-        joined = panel_sorted.join_asof(
-            ind_sorted,
-            left_on="trade_date",
-            right_on="effective_from",
-            by="instrument_id",
-            strategy="backward",
+        ind_series = ind.select(
+            l1_expr.fill_null("未分类").alias("industry")
+        ).get_column("industry")
+        return panel.with_columns(
+            ind_series.alias("industry"),
+            ind_series.alias("eq.industry"),
         )
-        active = pl.col("effective_from").is_not_null() & (
-            pl.col("effective_to").is_null()
-            | (pl.col("trade_date") < pl.col("effective_to"))
-        )
-        industry_expr = (
-            pl.when(active)
-            .then(pl.col("_ind_name"))
-            .otherwise(None)
-            .fill_null("未分类")
-        )
-        return joined.with_columns(
-            industry_expr.alias("industry"),
-            industry_expr.alias("eq.industry"),
-        ).drop(["effective_from", "effective_to", "_ind_name"])
 
     def _attach_moneyflow(
         self,
@@ -956,45 +1175,26 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         deps: Collection[str] = (),
     ) -> pl.DataFrame:
-        mf_cols: list[str] | None = None
-        if deps:
-            needed = ["instrument_id", "trade_date", "source_caliber"]
-            for dep in sorted(set(deps) & _MONEYFLOW_DEPS):
-                raw_col = dep.removeprefix("eq.")
-                if raw_col not in needed:
-                    needed.append(raw_col)
-            mf_cols = needed
-        mf = self._lake.query(
+        _ = (start_date, end_date, instrument_ids)
+        mf_cols = (
+            sorted(dep.removeprefix("eq.") for dep in set(deps) & _MONEYFLOW_DEPS)
+            if deps
+            else sorted(dep.removeprefix("eq.") for dep in _MONEYFLOW_DEPS)
+        )
+        mf = self._lake.query_aligned(
             "eq_moneyflow_daily",
+            spine=self._panel_spine(panel),
             clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            instrument_ids=instrument_ids,
             columns=mf_cols,
         )
-        if mf.is_empty():
-            return panel.with_columns(
-                *(
-                    pl.lit(None, dtype=pl.Float64).alias(dep)
-                    for dep in sorted(_MONEYFLOW_DEPS)
-                    if dep not in panel.columns
-                )
+        return panel.with_columns(
+            *(
+                mf.get_column(c).alias(f"eq.{c}")
+                if c in mf.columns
+                else pl.lit(None, dtype=pl.Float64).alias(f"eq.{c}")
+                for c in mf_cols
             )
-        # Deduplicate across calibers preferring last deterministic entry
-        mf_dedup = mf.sort(["instrument_id", "trade_date", "source_caliber"]).unique(
-            subset=["instrument_id", "trade_date"], keep="last"
         )
-        cols = [
-            c
-            for c in mf_dedup.columns
-            if c not in {"instrument_id", "trade_date", "ticker", "source_caliber"}
-        ]
-        renamed = mf_dedup.select(
-            "instrument_id",
-            "trade_date",
-            *(pl.col(c).alias(f"eq.{c}") for c in cols),
-        )
-        return panel.join(renamed, on=["instrument_id", "trade_date"], how="left")
 
     def _attach_cyq(
         self,
@@ -1006,39 +1206,26 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         deps: Collection[str] = (),
     ) -> pl.DataFrame:
-        cyq_cols: list[str] | None = None
-        if deps:
-            needed = ["instrument_id", "trade_date"]
-            for dep in sorted(set(deps) & _CYQ_DEPS):
-                raw_col = dep.removeprefix("eq.")
-                if raw_col not in needed:
-                    needed.append(raw_col)
-            cyq_cols = needed
-        cyq = self._lake.query(
+        _ = (start_date, end_date, instrument_ids)
+        cyq_cols = (
+            sorted(dep.removeprefix("eq.") for dep in set(deps) & _CYQ_DEPS)
+            if deps
+            else sorted(dep.removeprefix("eq.") for dep in _CYQ_DEPS)
+        )
+        cyq = self._lake.query_aligned(
             "eq_chip_dist_daily",
+            spine=self._panel_spine(panel),
             clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            instrument_ids=instrument_ids,
             columns=cyq_cols,
         )
-        if cyq.is_empty():
-            return panel.with_columns(
-                *(
-                    pl.lit(None, dtype=pl.Float64).alias(dep)
-                    for dep in sorted(_CYQ_DEPS)
-                    if dep not in panel.columns
-                )
+        return panel.with_columns(
+            *(
+                cyq.get_column(c).alias(f"eq.{c}")
+                if c in cyq.columns
+                else pl.lit(None, dtype=pl.Float64).alias(f"eq.{c}")
+                for c in cyq_cols
             )
-        cols = [
-            c for c in cyq.columns if c not in {"instrument_id", "trade_date", "ticker"}
-        ]
-        renamed = cyq.select(
-            "instrument_id",
-            "trade_date",
-            *(pl.col(c).alias(f"eq.{c}") for c in cols),
         )
-        return panel.join(renamed, on=["instrument_id", "trade_date"], how="left")
 
     def _attach_margin(
         self,
@@ -1050,67 +1237,29 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         deps: Collection[str] = (),
     ) -> pl.DataFrame:
-        margin_cols_req: list[str] | None = None
-        if deps:
-            needed = ["instrument_id", "trade_date"]
-            for dep in sorted(set(deps) & _MARGIN_DEPS):
-                raw_col = dep.removeprefix("eq.")
-                if raw_col not in needed:
-                    needed.append(raw_col)
-            margin_cols_req = needed
-        margin_rows = self._lake.query(
-            "eq_margin_daily",
-            clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            instrument_ids=instrument_ids,
-            columns=margin_cols_req,
+        _ = (start_date, end_date, instrument_ids)
+        margin_cols = (
+            sorted(dep.removeprefix("eq.") for dep in set(deps) & _MARGIN_DEPS)
+            if deps
+            else sorted(dep.removeprefix("eq.") for dep in _MARGIN_DEPS)
         )
-        if margin_rows.is_empty():
-            return panel.with_columns(
-                *(
-                    pl.lit(
-                        None,
-                        dtype=pl.Boolean
-                        if dep == "eq.is_margin_eligible"
-                        else pl.Float64,
-                    ).alias(dep)
-                    for dep in sorted(_MARGIN_DEPS)
-                    if dep not in panel.columns
-                )
+        aligned = self._lake.query_aligned(
+            "eq_margin_daily",
+            spine=self._panel_spine(panel),
+            clock=clock,
+            columns=margin_cols,
+        )
+        out = panel.with_columns(
+            *(
+                aligned.get_column(c).alias(f"eq.{c}")
+                if c in aligned.columns
+                else pl.lit(
+                    None,
+                    dtype=pl.Boolean if c == "is_margin_eligible" else pl.Float64,
+                ).alias(f"eq.{c}")
+                for c in margin_cols
             )
-        out = panel.sort(["instrument_id", "trade_date"])
-        margin_cols = [
-            c
-            for c in (
-                "margin_buy_balance",
-                "short_sell_balance",
-                "margin_buy_amount",
-                "short_sell_volume",
-                "is_margin_eligible",
-            )
-            if c in margin_rows.columns
-        ]
-        if margin_cols:
-            m_agg = (
-                margin_rows.group_by(["instrument_id", "trade_date"])
-                .agg(
-                    *(
-                        pl.col(c).drop_nulls().last().alias(f"eq.{c}")
-                        for c in margin_cols
-                    )
-                )
-                .rename({"trade_date": "_margin_date"})
-                .sort(["instrument_id", "_margin_date"])
-            )
-            out = out.join_asof(
-                m_agg,
-                left_on="trade_date",
-                right_on="_margin_date",
-                by="instrument_id",
-                strategy="backward",
-                allow_exact_matches=False,
-            ).drop("_margin_date")
+        )
         missing_margin = [dep for dep in sorted(_MARGIN_DEPS) if dep not in out.columns]
         if missing_margin:
             out = out.with_columns(
@@ -1135,35 +1284,21 @@ class FactorPanelBuilder:
         end_date: date,
         instrument_ids: Sequence[int] | None,
     ) -> pl.DataFrame:
-        pledge_rows = self._lake.query(
+        _ = (start_date, end_date, instrument_ids)
+        aligned = self._lake.query_aligned(
             "corp_equity_pledge_weekly",
+            spine=self._panel_spine(panel),
             clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            instrument_ids=instrument_ids,
-            columns=("instrument_id", "trade_date", "pledge_ratio"),
+            columns=("pledge_ratio",),
         )
-        if pledge_rows.is_empty() or "pledge_ratio" not in pledge_rows.columns:
+        if "pledge_ratio" not in aligned.columns:
             return panel.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias("eq.pledge_ratio")
             )
-        p_agg = (
-            pledge_rows.group_by(["instrument_id", "trade_date"])
-            .agg(pl.col("pledge_ratio").drop_nulls().last().alias("eq.pledge_ratio"))
-            .rename({"trade_date": "_pledge_date"})
-            .sort(["instrument_id", "_pledge_date"])
-        )
-        return (
-            panel.sort(["instrument_id", "trade_date"])
-            .join_asof(
-                p_agg,
-                left_on="trade_date",
-                right_on="_pledge_date",
-                by="instrument_id",
-                strategy="backward",
-                allow_exact_matches=False,
-            )
-            .drop("_pledge_date")
+        return panel.with_columns(
+            aligned.get_column("pledge_ratio")
+            .cast(pl.Float64, strict=False)
+            .alias("eq.pledge_ratio")
         )
 
     def _attach_industry_flow(
@@ -1175,86 +1310,70 @@ class FactorPanelBuilder:
         end_date: date,
     ) -> pl.DataFrame:
         """Aggregate visible ``eq_moneyflow_daily`` by PIT Shenwan L1 members."""
-        mf = self._lake.query(
-            "eq_moneyflow_daily",
-            clock=clock,
-            start_date=start_date,
-            end_date=end_date,
-            columns=(
-                "instrument_id",
-                "trade_date",
-                "source_caliber",
-                "net_amount",
-                "buy_elg_amount",
-                "sell_elg_amount",
-                "buy_lg_amount",
-                "sell_lg_amount",
-                "buy_md_amount",
-                "sell_md_amount",
-                "buy_sm_amount",
-                "sell_sm_amount",
-            ),
-        )
-        ind = self._lake.query_industry_history(clock=clock)
-        if mf.is_empty() or ind.is_empty():
-            return panel.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
-            )
-        mf_dedup = mf.sort(["instrument_id", "trade_date", "source_caliber"]).unique(
-            subset=["instrument_id", "trade_date"], keep="last"
-        )
-        l1_expr = (
-            pl.coalesce(["l1_name", "industry_name"])
-            if "l1_name" in ind.columns
-            else pl.col("industry_name")
-        )
-        ind_sorted = ind.select(
-            "instrument_id",
-            "effective_from",
-            "effective_to",
-            l1_expr.alias("_sw_ind_name"),
-        ).sort(["instrument_id", "effective_from"])
-        mf_with_ind = (
-            mf_dedup.sort(["instrument_id", "trade_date"])
-            .join_asof(
-                ind_sorted,
-                left_on="trade_date",
-                right_on="effective_from",
-                by="instrument_id",
-                strategy="backward",
-            )
-            .filter(
-                pl.col("effective_from").is_not_null()
-                & (
-                    pl.col("effective_to").is_null()
-                    | (pl.col("trade_date") < pl.col("effective_to"))
-                )
-            )
-        )
-        if mf_with_ind.is_empty():
-            return panel.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
-            )
-        eq_amt = self._lake.query(
+        eq_market = self._lake.query_bar_spine(
             "eq_bars_daily",
             clock=clock,
             start_date=start_date,
             end_date=end_date,
             columns=("instrument_id", "trade_date", "amount"),
         )
-        if not eq_amt.is_empty() and "amount" in eq_amt.columns:
-            amt_slim = eq_amt.select(
-                "instrument_id", "trade_date", pl.col("amount").alias("_eq_amount")
-            ).unique(subset=["instrument_id", "trade_date"], keep="last")
-            mf_with_ind = mf_with_ind.join(
-                amt_slim, on=["instrument_id", "trade_date"], how="left"
+        if eq_market.is_empty():
+            return panel.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
             )
-        else:
-            mf_with_ind = mf_with_ind.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("_eq_amount")
+        market_spine = EvaluationSpine(
+            frame=eq_market.select("instrument_id", "trade_date"),
+            decision_phase=ClockPhase.POST_CLOSE,
+        )
+        mf_cols = (
+            "net_amount",
+            "buy_elg_amount",
+            "sell_elg_amount",
+            "buy_lg_amount",
+            "sell_lg_amount",
+            "buy_md_amount",
+            "sell_md_amount",
+            "buy_sm_amount",
+            "sell_sm_amount",
+        )
+        mf = self._lake.query_aligned(
+            "eq_moneyflow_daily",
+            spine=market_spine,
+            clock=clock,
+            columns=mf_cols,
+        )
+        ind = self._lake.query_aligned(
+            "ref_industry_membership_intervals",
+            spine=market_spine,
+            clock=clock,
+            columns=("l1_name", "industry_name"),
+        )
+        l1_expr = (
+            pl.coalesce(["l1_name", "industry_name"])
+            if "l1_name" in ind.columns and "industry_name" in ind.columns
+            else pl.col("industry_name")
+        )
+        sw_names = ind.select(l1_expr.alias("_sw_ind_name")).get_column("_sw_ind_name")
+        mf_with_ind = (
+            eq_market.select(
+                "instrument_id",
+                "trade_date",
+                pl.col("amount").cast(pl.Float64, strict=False).alias("_eq_amount"),
+            )
+            .with_columns(
+                sw_names,
+                *(mf.get_column(c) for c in mf_cols if c in mf.columns),
+            )
+            .filter(
+                pl.col("_sw_ind_name").is_not_null()
+                & pl.col("net_amount").is_not_null()
+            )
+        )
+        if mf_with_ind.is_empty():
+            return panel.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
             )
 
-        # Fallback turnover from 8-tier moneyflow when equity_daily.amount is null
         tier_turnover = 0.5 * (
             pl.col("buy_elg_amount").fill_null(0.0)
             + pl.col("sell_elg_amount").fill_null(0.0)
@@ -1296,51 +1415,31 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         deps: Collection[str],
     ) -> pl.DataFrame:
-        fin = self._lake.query(
-            "fin_metrics_ttm",
-            clock=clock,
-            instrument_ids=instrument_ids,
-        )
+        _ = instrument_ids
         requested_cols = sorted(
             dep.removeprefix("fin.") for dep in deps if dep.startswith("fin.")
         )
-        if fin.is_empty():
-            return panel.with_columns(
-                *(
-                    pl.lit(None, dtype=pl.Float64).alias(f"fin.{col}")
-                    for col in requested_cols
-                )
-            )
-        available_cols = [c for c in requested_cols if c in fin.columns]
-        missing_cols = [c for c in requested_cols if c not in fin.columns]
-        fin_clean = (
-            fin.filter(pl.col("available_date").is_not_null())
-            .sort(["instrument_id", "available_date", "period_end_date"])
-            .unique(subset=["instrument_id", "available_date"], keep="last")
-            .select(
-                "instrument_id",
-                "available_date",
-                *(pl.col(c).alias(f"fin.{c}") for c in available_cols),
-            )
-            .sort(["instrument_id", "available_date"])
+        if not requested_cols:
+            return panel
+        aligned = self._lake.query_aligned(
+            "fin_metrics_ttm",
+            spine=self._panel_spine(panel),
+            clock=clock,
+            columns=requested_cols,
+            vintage_spec=VintageAlignSpec(
+                fiscal_lags=(0,),
+                prevent_period_regression=True,
+                dual_ttm_anchor=True,
+            ),
         )
-        joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
-            fin_clean,
-            left_on="trade_date",
-            right_on="available_date",
-            by="instrument_id",
-            strategy="backward",
-        )
-        if "available_date" in joined.columns:
-            joined = joined.drop("available_date")
-        if missing_cols:
-            joined = joined.with_columns(
-                *(
-                    pl.lit(None, dtype=pl.Float64).alias(f"fin.{col}")
-                    for col in missing_cols
-                )
+        return panel.with_columns(
+            *(
+                aligned.get_column(col).alias(f"fin.{col}")
+                if col in aligned.columns
+                else pl.lit(None, dtype=pl.Float64).alias(f"fin.{col}")
+                for col in requested_cols
             )
-        return joined
+        )
 
     def _check_minefield_dataset_ready(
         self,
@@ -1385,13 +1484,15 @@ class FactorPanelBuilder:
     ) -> pl.DataFrame:
         out = panel
         if mask_config.exclude_recent_unlock_30d:
-            out = self._join_recent_event_flag(
+            out = self._join_event_window_flag(
                 out,
-                spec=_RecentEventFlagSpec(
-                    dataset_key="corp_share_unlock_events",
-                    flag_col="has_recent_unlock_30d",
-                    filter_expr=pl.lit(True),
-                    window_days=30,
+                dataset_key="corp_share_unlock_events",
+                flag_col="has_recent_unlock_30d",
+                event_window=EventWindowSpec(
+                    anchor_col="unlock_date",
+                    offset_start=-15,
+                    offset_end=30,
+                    aggs=(("*", "any", "has_recent_unlock_30d"),),
                 ),
                 clock=clock,
                 instrument_ids=instrument_ids,
@@ -1406,17 +1507,20 @@ class FactorPanelBuilder:
                 degraded_datasets_out=degraded_datasets_out,
             )
         if mask_config.exclude_recent_earnings_loss_30d:
-            out = self._join_recent_event_flag(
+            out = self._join_event_window_flag(
                 out,
-                spec=_RecentEventFlagSpec(
-                    dataset_key="fin_earnings_events",
-                    flag_col="has_recent_earnings_loss_30d",
+                dataset_key="fin_earnings_events",
+                flag_col="has_recent_earnings_loss_30d",
+                event_window=EventWindowSpec(
+                    anchor_col="available_date",
+                    offset_start=-30,
+                    offset_end=0,
                     filter_expr=(
                         (pl.col("net_profit_min") < 0)
                         | (pl.col("net_profit_yoy_min") < _EARNINGS_SEVERE_DROP_RATE)
                         | (pl.col("net_profit_parent") < 0)
                     ).fill_null(False),
-                    window_days=30,
+                    aggs=(("*", "any", "has_recent_earnings_loss_30d"),),
                 ),
                 clock=clock,
                 instrument_ids=instrument_ids,
@@ -1431,6 +1535,42 @@ class FactorPanelBuilder:
             )
         return out
 
+    def _join_event_window_flag(
+        self,
+        panel: pl.DataFrame,
+        *,
+        dataset_key: str,
+        flag_col: str,
+        event_window: EventWindowSpec[pl.Expr],
+        clock: QueryClock,
+        instrument_ids: Sequence[int] | None,
+        degraded_datasets_out: list[str] | None = None,
+    ) -> pl.DataFrame:
+        probe = self._lake.query_active_events(
+            dataset_key,
+            clock=clock,
+            instrument_ids=instrument_ids,
+            columns=("available_date",),
+        )
+        if not self._check_minefield_dataset_ready(
+            dataset_key,
+            events=probe,
+            degraded_datasets_out=degraded_datasets_out,
+        ):
+            return panel
+        aligned = self._lake.query_aligned(
+            dataset_key,
+            spine=self._panel_spine(panel),
+            clock=clock,
+            event_window=event_window,
+        )
+        return panel.with_columns(
+            aligned.get_column(flag_col)
+            .fill_null(False)
+            .cast(pl.Boolean)
+            .alias(flag_col)
+        )
+
     def _join_non_standard_audit_flag(
         self,
         panel: pl.DataFrame,
@@ -1439,7 +1579,7 @@ class FactorPanelBuilder:
         instrument_ids: Sequence[int] | None,
         degraded_datasets_out: list[str] | None = None,
     ) -> pl.DataFrame:
-        events = self._lake.query(
+        events = self._lake.query_active_events(
             "fin_earnings_events",
             clock=clock,
             instrument_ids=instrument_ids,
@@ -1455,30 +1595,29 @@ class FactorPanelBuilder:
         audits = (
             events.filter(
                 (pl.col("event_type") == "audit")
-                & pl.col("ann_date").is_not_null()
+                & pl.col("available_date").is_not_null()
                 & pl.col("audit_result").is_not_null()
             )
-            .sort(["instrument_id", "ann_date", "period_end_date"])
-            .unique(subset=["instrument_id", "ann_date"], keep="last")
+            .sort(["instrument_id", "available_date", "period_end_date"])
+            .unique(subset=["instrument_id", "available_date"], keep="last")
             .select(
                 "instrument_id",
-                pl.col("ann_date").alias("_audit_ann"),
+                pl.col("available_date").alias("_audit_avail"),
                 pl.col("audit_result")
                 .cast(pl.String)
                 .str.strip_chars()
                 .alias("_audit_result"),
             )
-            .sort(["instrument_id", "_audit_ann"])
+            .sort(["instrument_id", "_audit_avail"])
         )
         if audits.is_empty():
             return panel.with_columns(pl.lit(False).alias("has_non_standard_audit"))
         joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
             audits,
             left_on="trade_date",
-            right_on="_audit_ann",
+            right_on="_audit_avail",
             by="instrument_id",
             strategy="backward",
-            allow_exact_matches=False,
         )
         is_non_std = (
             pl.col("_audit_result").is_not_null()
@@ -1486,7 +1625,7 @@ class FactorPanelBuilder:
             & (pl.col("_audit_result") != _STANDARD_AUDIT_OPINION)
         )
         return joined.with_columns(is_non_std.alias("has_non_standard_audit")).drop(
-            ["_audit_ann", "_audit_result"]
+            ["_audit_avail", "_audit_result"]
         )
 
     def _attach_delayed_disclosure_flag(
@@ -1496,7 +1635,7 @@ class FactorPanelBuilder:
         clock: QueryClock,
         instrument_ids: Sequence[int] | None,
     ) -> pl.DataFrame:
-        events = self._lake.query(
+        events = self._lake.query_active_events(
             "fin_earnings_events",
             clock=clock,
             instrument_ids=instrument_ids,
@@ -1504,135 +1643,24 @@ class FactorPanelBuilder:
         discs = (
             events.filter(
                 (pl.col("event_type") == "disclosure")
-                & pl.col("ann_date").is_not_null()
+                & pl.col("available_date").is_not_null()
                 & pl.col("pre_date").is_not_null()
             )
             if not events.is_empty() and "pre_date" in events.columns
             else pl.DataFrame()
         )
-        disc_rows: list[dict[str, object]] = []
-        if not discs.is_empty():
-            for row in discs.select(
-                "instrument_id",
-                "period_end_date",
-                "ann_date",
-                "pre_date",
-                *(c for c in ("actual_date", "modify_date") if c in discs.columns),
-            ).iter_rows(named=True):
-                pre_d = row.get("pre_date")
-                if not isinstance(pre_d, date):
-                    continue
-                disc_rows.append(
-                    {
-                        "instrument_id": int(row["instrument_id"]),
-                        "_disc_end": row.get("period_end_date"),
-                        "_disc_ann": row.get("ann_date"),
-                        "_disc_pre": pre_d,
-                        "_disc_actual": row.get("actual_date"),
-                        "_postpone_days": _disclosure_postpone_days(
-                            pre_d, row.get("modify_date")
-                        ),
-                    }
-                )
-        if not disc_rows:
+        if discs.is_empty():
             return panel.with_columns(
                 pl.lit(False).alias("delayed_disclosure_flag"),
                 pl.lit(False).alias("eq.delayed_disclosure_flag"),
             )
-        disc_df = pl.DataFrame(
-            disc_rows,
-            schema={
-                "instrument_id": pl.Int64,
-                "_disc_end": pl.Date,
-                "_disc_ann": pl.Date,
-                "_disc_pre": pl.Date,
-                "_disc_actual": pl.Date,
-                "_postpone_days": pl.Int64,
-            },
+
+        intervals = _build_delayed_disclosure_intervals(discs)
+        out = _interval_any_on_panel(
+            panel, intervals, flag_col="delayed_disclosure_flag"
         )
-        panel_keys = panel.select("instrument_id", "trade_date").unique()
-        visible_pairs = panel_keys.join(
-            disc_df, on="instrument_id", how="inner"
-        ).filter(pl.col("_disc_ann") < pl.col("trade_date"))
-        if visible_pairs.is_empty():
-            return panel.with_columns(
-                pl.lit(False).alias("delayed_disclosure_flag"),
-                pl.lit(False).alias("eq.delayed_disclosure_flag"),
-            )
-        first_pre_by_period = (
-            visible_pairs.sort("_disc_ann")
-            .group_by(["instrument_id", "trade_date", "_disc_end"])
-            .agg(
-                pl.col("_disc_pre").first().alias("_first_visible_pre"),
-                pl.col("_disc_pre").last().alias("_latest_visible_pre"),
-            )
-            .with_columns(
-                (pl.col("_latest_visible_pre") - pl.col("_first_visible_pre"))
-                .dt.total_days()
-                .alias("_multi_row_postpone_days")
-            )
-            .select(
-                "instrument_id",
-                "trade_date",
-                "_disc_end",
-                "_multi_row_postpone_days",
-            )
-        )
-        visible_pairs = visible_pairs.join(
-            first_pre_by_period,
-            on=["instrument_id", "trade_date", "_disc_end"],
-            how="left",
-            nulls_equal=True,
-        )
-        # PIT visibility: actual_date is only known on trade_date when
-        # actual_date < trade_date. For in-place Tushare modify_date (which
-        # carries no modification announcement date), fail closed until
-        # trade_date > _disc_pre so April postponements never leak into Feb.
-        known_actual = pl.when(
-            pl.col("_disc_actual").is_not_null()
-            & (pl.col("_disc_actual") < pl.col("trade_date"))
-        ).then(pl.col("_disc_actual"))
-        within_filing_cycle = pl.col("_disc_end").is_null() | (
-            (pl.col("trade_date") - pl.col("_disc_end")).dt.total_days()
-            <= _DISCLOSURE_OVERDUE_MAX_DAYS
-        )
-        overdue = (
-            known_actual.is_null()
-            & (pl.col("trade_date") > pl.col("_disc_pre"))
-            & within_filing_cycle
-        )
-        postponed_causal = (
-            known_actual.is_null()
-            & within_filing_cycle
-            & (
-                (
-                    pl.col("_multi_row_postpone_days").fill_null(0)
-                    >= _DISCLOSURE_POSTPONE_DAYS
-                )
-                | (
-                    (pl.col("_postpone_days") >= _DISCLOSURE_POSTPONE_DAYS)
-                    & (pl.col("trade_date") > pl.col("_disc_pre"))
-                )
-            )
-        )
-        hits = (
-            visible_pairs.filter((overdue | postponed_causal).fill_null(False))
-            .select("instrument_id", "trade_date")
-            .unique()
-            .with_columns(pl.lit(True).alias("delayed_disclosure_flag"))
-        )
-        if hits.is_empty():
-            return panel.with_columns(
-                pl.lit(False).alias("delayed_disclosure_flag"),
-                pl.lit(False).alias("eq.delayed_disclosure_flag"),
-            )
-        return panel.join(
-            hits, on=["instrument_id", "trade_date"], how="left"
-        ).with_columns(
-            pl.col("delayed_disclosure_flag").fill_null(False),
-            pl.col("delayed_disclosure_flag")
-            .fill_null(False)
-            .alias("eq.delayed_disclosure_flag"),
+        return out.with_columns(
+            pl.col("delayed_disclosure_flag").alias("eq.delayed_disclosure_flag")
         )
 
     def _join_holder_reduction_flag(
@@ -1644,7 +1672,7 @@ class FactorPanelBuilder:
         window_days: int = 30,
         degraded_datasets_out: list[str] | None = None,
     ) -> pl.DataFrame:
-        events = self._lake.query(
+        events = self._lake.query_active_events(
             "corp_insider_trade_events",
             clock=clock,
             instrument_ids=instrument_ids,
@@ -1659,7 +1687,6 @@ class FactorPanelBuilder:
             return panel.with_columns(
                 pl.lit(False).alias("has_recent_holder_reduce_30d")
             )
-        classified = self._lake.classify_holder_trade_stage(events)
         dir_upper = (
             pl.col("trade_direction")
             .cast(pl.String)
@@ -1669,8 +1696,8 @@ class FactorPanelBuilder:
         is_reduction = dir_upper.is_in(["DECREASE", "DE", "SELL"]) | pl.col(
             "trade_direction"
         ).cast(pl.String).str.contains("减")
-        reductions = classified.filter(
-            pl.col("ann_date").is_not_null()
+        reductions = events.filter(
+            pl.col("available_date").is_not_null()
             & is_reduction.fill_null(False)
             & pl.col("trade_stage").is_in(["plan", "actual"])
         )
@@ -1679,109 +1706,12 @@ class FactorPanelBuilder:
                 pl.lit(False).alias("has_recent_holder_reduce_30d")
             )
 
-        ev_cols = [
-            pl.col("instrument_id"),
-            pl.col("ann_date").cast(pl.Date).alias("_ev_ann"),
-            pl.col("trade_stage").alias("_ev_stage"),
-            (
-                pl.col("begin_date").cast(pl.Date).alias("_ev_begin")
-                if "begin_date" in reductions.columns
-                else pl.lit(None, dtype=pl.Date).alias("_ev_begin")
-            ),
-            (
-                pl.col("close_date").cast(pl.Date).alias("_ev_close")
-                if "close_date" in reductions.columns
-                else pl.lit(None, dtype=pl.Date).alias("_ev_close")
-            ),
-        ]
-        ev_slim = reductions.select(ev_cols)
-        panel_keys = panel.select("instrument_id", "trade_date").unique()
-        pairs = panel_keys.join(ev_slim, on="instrument_id", how="inner")
-        if pairs.is_empty():
-            return panel.with_columns(
-                pl.lit(False).alias("has_recent_holder_reduce_30d")
-            )
-
-        eff_actual_close = pl.coalesce([pl.col("_ev_close"), pl.col("_ev_ann")])
-        # PIT visibility per panel trade_date: announcement is knowable from
-        # PRE_OPEN(next_trading_day(ann_date)), i.e. strictly ann_date < trade_date.
-        visible_at_bar = pl.col("_ev_ann") < pl.col("trade_date")
-        plan_active = (
-            (pl.col("_ev_stage") == "plan")
-            & pl.col("_ev_close").is_not_null()
-            & (pl.col("trade_date") <= pl.col("_ev_close"))
-            & (
-                pl.col("_ev_begin").is_null()
-                | (
-                    (pl.col("_ev_begin") - pl.col("trade_date")).dt.total_days()
-                    <= window_days
-                )
-            )
+        intervals = _build_holder_reduction_intervals(
+            reductions, window_days=window_days
         )
-        actual_active = (
-            (pl.col("_ev_stage") == "actual")
-            & eff_actual_close.is_not_null()
-            & ((pl.col("trade_date") - eff_actual_close).dt.total_days() <= window_days)
+        return _interval_any_on_panel(
+            panel, intervals, flag_col="has_recent_holder_reduce_30d"
         )
-        hits = (
-            pairs.filter(
-                visible_at_bar & (plan_active | actual_active).fill_null(False)
-            )
-            .select("instrument_id", "trade_date")
-            .unique()
-            .with_columns(pl.lit(True).alias("has_recent_holder_reduce_30d"))
-        )
-        if hits.is_empty():
-            return panel.with_columns(
-                pl.lit(False).alias("has_recent_holder_reduce_30d")
-            )
-        return panel.join(
-            hits, on=["instrument_id", "trade_date"], how="left"
-        ).with_columns(pl.col("has_recent_holder_reduce_30d").fill_null(False))
-
-    def _join_recent_event_flag(
-        self,
-        panel: pl.DataFrame,
-        *,
-        spec: _RecentEventFlagSpec,
-        clock: QueryClock,
-        instrument_ids: Sequence[int] | None,
-        degraded_datasets_out: list[str] | None = None,
-    ) -> pl.DataFrame:
-        events = self._lake.query(
-            spec.dataset_key,
-            clock=clock,
-            instrument_ids=instrument_ids,
-        )
-        if not self._check_minefield_dataset_ready(
-            spec.dataset_key,
-            events=events,
-            degraded_datasets_out=degraded_datasets_out,
-        ):
-            return panel
-        if events.is_empty():
-            return panel.with_columns(pl.lit(False).alias(spec.flag_col))
-        ev_filtered = (
-            events.filter(pl.col("ann_date").is_not_null() & spec.filter_expr)
-            .select("instrument_id", pl.col("ann_date").alias("_ev_ann"))
-            .unique()
-            .sort(["instrument_id", "_ev_ann"])
-        )
-        if ev_filtered.is_empty():
-            return panel.with_columns(pl.lit(False).alias(spec.flag_col))
-        joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
-            ev_filtered,
-            left_on="trade_date",
-            right_on="_ev_ann",
-            by="instrument_id",
-            strategy="backward",
-            allow_exact_matches=False,
-        )
-        is_recent = pl.col("_ev_ann").is_not_null() & (
-            (pl.col("trade_date") - pl.col("_ev_ann")).dt.total_days()
-            <= spec.window_days
-        )
-        return joined.with_columns(is_recent.alias(spec.flag_col)).drop("_ev_ann")
 
     def _attach_macro_columns(
         self,
@@ -1792,187 +1722,138 @@ class FactorPanelBuilder:
         end_date: date,
         deps: Collection[str],
     ) -> pl.DataFrame:
+        _ = (start_date, end_date)
         macro_frame = panel.select("trade_date").unique().sort("trade_date")
+        macro_spine = EvaluationSpine(
+            frame=macro_frame, decision_phase=ClockPhase.POST_CLOSE
+        )
         if "macro.cn_10y" in deps or "macro.csi300_erp" in deps:
-            macro_frame = self._join_cn_10y(macro_frame, clock, start_date, end_date)
+            macro_frame = self._join_cn_10y(macro_frame, macro_spine, clock)
         if "macro.us_10y" in deps:
-            macro_frame = self._join_us_10y(macro_frame, clock, start_date, end_date)
+            macro_frame = self._join_us_10y(macro_frame, macro_spine, clock)
         if "macro.csi300_erp" in deps:
-            macro_frame = self._join_csi300_erp(
-                macro_frame, clock, start_date, end_date
-            )
+            macro_frame = self._join_csi300_erp(macro_frame, macro_spine, clock)
         for dep, product in (
             ("macro.im_basis_ann", "IM"),
             ("macro.ic_basis_ann", "IC"),
         ):
             if dep in deps:
                 macro_frame = self._join_futures_basis(
-                    macro_frame, dep, product, clock, start_date, end_date
+                    macro_frame, macro_spine, dep, product, clock
                 )
         return panel.join(macro_frame, on="trade_date", how="left")
 
     def _join_cn_10y(
         self,
         macro_frame: pl.DataFrame,
+        macro_spine: EvaluationSpine[pl.DataFrame],
         clock: QueryClock,
-        start_date: date,
-        end_date: date,
     ) -> pl.DataFrame:
-        cn = self._lake.query(
-            "macro_cn_indicators_pit",
-            clock=clock,
-            start_date=start_date,
-            end_date=end_date,
+        for code in _CN_10Y_CODES:
+            aligned = self._lake.query_aligned(
+                "macro_cn_indicators_pit",
+                spine=macro_spine,
+                clock=clock,
+                columns=("value",),
+                partition_filter={"indicator_code": code},
+            )
+            if (
+                "value" in aligned.columns
+                and aligned.get_column("value").null_count() < aligned.height
+            ):
+                val = pl.col("value").cast(pl.Float64, strict=False)
+                series = aligned.select(
+                    pl.when(val.abs() > 1.0)
+                    .then(val / 100.0)
+                    .otherwise(val)
+                    .alias("macro.cn_10y")
+                ).get_column("macro.cn_10y")
+                return macro_frame.with_columns(series)
+        return macro_frame.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("macro.cn_10y")
         )
-        cn_sort_cols = [
-            c for c in ("_m_date", "obs_date", "period_end") if c in cn.columns
-        ]
-        cn_10y = (
-            cn.filter(
-                pl.col("indicator_code")
-                .str.to_lowercase()
-                .is_in(["cn_10y", "cn_bond_10y", "cn_bond_yield_10y", "cgb_10y"])
-            )
-            .with_columns(pl.col("available_date").alias("_m_date"))
-            .drop_nulls("_m_date")
-            .sort(["_m_date", *(c for c in cn_sort_cols if c != "_m_date")])
-            .unique(subset=["_m_date"], keep="last")
-            .select(
-                "_m_date",
-                pl.when(pl.col("value").cast(pl.Float64, strict=False).abs() > 1.0)
-                .then(pl.col("value").cast(pl.Float64, strict=False) / 100.0)
-                .otherwise(pl.col("value").cast(pl.Float64, strict=False))
-                .alias("macro.cn_10y"),
-            )
-            .sort("_m_date")
-        )
-        if cn_10y.is_empty():
-            return macro_frame.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("macro.cn_10y")
-            )
-        return macro_frame.join_asof(
-            cn_10y, left_on="trade_date", right_on="_m_date", strategy="backward"
-        ).drop("_m_date")
 
     def _join_us_10y(
         self,
         macro_frame: pl.DataFrame,
+        macro_spine: EvaluationSpine[pl.DataFrame],
         clock: QueryClock,
-        start_date: date,
-        end_date: date,
     ) -> pl.DataFrame:
-        fred = self._lake.query(
-            "macro_us_indicators_pit",
-            clock=clock,
-            start_date=start_date,
-            end_date=end_date,
+        for col_name, code in _US_10Y_SERIES_FILTERS:
+            aligned = self._lake.query_aligned(
+                "macro_us_indicators_pit",
+                spine=macro_spine,
+                clock=clock,
+                columns=("value",),
+                partition_filter={col_name: code},
+            )
+            if (
+                "value" in aligned.columns
+                and aligned.get_column("value").null_count() < aligned.height
+            ):
+                val = pl.col("value").cast(pl.Float64, strict=False)
+                series = aligned.select(
+                    pl.when(val.abs() > _YIELD_DECIMAL_THRESHOLD)
+                    .then(val / 100.0)
+                    .otherwise(val)
+                    .alias("macro.us_10y")
+                ).get_column("macro.us_10y")
+                return macro_frame.with_columns(series)
+        return macro_frame.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("macro.us_10y")
         )
-        us_sort_cols = [c for c in ("obs_date", "realtime_start") if c in fred.columns]
-        us_10y = (
-            fred.filter(
-                pl.col("series_id").is_in(["DGS10", "GS10"])
-                | pl.col("indicator_code")
-                .str.to_lowercase()
-                .is_in(["us_10y", "dgs10", "us_bond_yield_10y"])
-            )
-            .with_columns(
-                pl.max_horizontal(
-                    pl.col("obs_date").cast(pl.Date),
-                    pl.col("realtime_start").cast(pl.Date),
-                ).alias("_m_date")
-            )
-            .drop_nulls("_m_date")
-            .sort(["_m_date", *us_sort_cols])
-            .unique(subset=["_m_date"], keep="last")
-            .select(
-                "_m_date",
-                pl.when(
-                    pl.col("value").cast(pl.Float64, strict=False).abs()
-                    > _YIELD_DECIMAL_THRESHOLD
-                )
-                .then(pl.col("value").cast(pl.Float64, strict=False) / 100.0)
-                .otherwise(pl.col("value").cast(pl.Float64, strict=False))
-                .alias("macro.us_10y"),
-            )
-            .sort("_m_date")
-        )
-        if us_10y.is_empty():
-            return macro_frame.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("macro.us_10y")
-            )
-        return macro_frame.join_asof(
-            us_10y,
-            left_on="trade_date",
-            right_on="_m_date",
-            strategy="backward",
-            allow_exact_matches=False,
-        ).drop("_m_date")
 
     def _join_csi300_erp(
         self,
         macro_frame: pl.DataFrame,
+        macro_spine: EvaluationSpine[pl.DataFrame],
         clock: QueryClock,
-        start_date: date,
-        end_date: date,
     ) -> pl.DataFrame:
-        val = self._lake.query(
-            "idx_valuation_daily", clock=clock, start_date=start_date, end_date=end_date
+        aligned = self._lake.query_aligned(
+            "idx_valuation_daily",
+            spine=macro_spine,
+            clock=clock,
+            columns=("pe_ttm",),
+            partition_filter={"index_code": "000300.SH"},
         )
-        csi300 = (
-            val.filter(pl.col("index_code") == "000300.SH")
-            .select(
-                pl.col("trade_date").alias("_m_date"),
-                pl.when(pl.col("pe_ttm") > 0)
-                .then(1.0 / pl.col("pe_ttm"))
-                .otherwise(None)
-                .alias("_ey"),
-            )
-            .drop_nulls("_m_date")
-            .unique(subset=["_m_date"], keep="last")
-            .sort("_m_date")
-        )
-        if csi300.is_empty():
+        if (
+            "pe_ttm" not in aligned.columns
+            or aligned.get_column("pe_ttm").null_count() == aligned.height
+        ):
             return macro_frame.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias("macro.csi300_erp")
             )
+        pe = aligned.get_column("pe_ttm").cast(pl.Float64, strict=False)
         return (
-            macro_frame.join_asof(
-                csi300,
-                left_on="trade_date",
-                right_on="_m_date",
-                strategy="backward",
-                allow_exact_matches=False,
-            )
+            macro_frame.with_columns(pe.alias("_pe_ttm"))
             .with_columns(
-                (pl.col("_ey") - pl.col("macro.cn_10y")).alias("macro.csi300_erp")
+                pl.when(pl.col("_pe_ttm") > 0)
+                .then(1.0 / pl.col("_pe_ttm") - pl.col("macro.cn_10y"))
+                .otherwise(None)
+                .alias("macro.csi300_erp")
             )
-            .drop(["_m_date", "_ey"])
+            .drop("_pe_ttm")
         )
 
     def _join_futures_basis(
         self,
         macro_frame: pl.DataFrame,
+        macro_spine: EvaluationSpine[pl.DataFrame],
         dep: str,
         product: str,
         clock: QueryClock,
-        start_date: date,
-        end_date: date,
     ) -> pl.DataFrame:
-        basis = self._lake.query(
+        aligned = self._lake.query_aligned(
             "fut_index_basis_daily",
+            spine=macro_spine,
             clock=clock,
-            start_date=start_date,
-            end_date=end_date,
+            columns=("annualized_basis_rate",),
+            partition_filter={"product": product},
         )
-        prod = (
-            basis.filter(pl.col("product") == product)
-            .group_by("trade_date")
-            .agg(pl.col("annualized_basis_rate").mean().alias(dep))
-            .rename({"trade_date": "_m_date"})
-            .sort("_m_date")
-        )
-        if prod.is_empty():
+        if "annualized_basis_rate" not in aligned.columns:
             return macro_frame.with_columns(pl.lit(None, dtype=pl.Float64).alias(dep))
-        return macro_frame.join_asof(
-            prod, left_on="trade_date", right_on="_m_date", strategy="backward"
-        ).drop("_m_date")
+        return macro_frame.with_columns(
+            aligned.get_column("annualized_basis_rate")
+            .cast(pl.Float64, strict=False)
+            .alias(dep)
+        )

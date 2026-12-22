@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Final, Literal
 
 import polars as pl
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.lake_alignment import EvaluationSpine
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 
 from ditto_features.panel.ports import FactorLakePort
 
@@ -21,6 +22,13 @@ __all__ = [
 type MacroRegimeDimension = Literal["erp", "net_liquidity", "breadth", "volatility"]
 
 _CSI300_CODE: Final[str] = "000300.SH"
+_CN_10Y_CODES: Final[tuple[str, ...]] = (
+    "CN_BOND_YIELD_10Y",
+    "cn_10y",
+    "cn_bond_10y",
+    "cn_bond_yield_10y",
+    "cgb_10y",
+)
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
 _PERCENT_FALLBACK_THRESHOLD: Final[float] = 0.25
 _ERP_LOOKBACK_DAYS: Final[int] = 1200
@@ -30,6 +38,7 @@ _ERP_HIGH_PCT: Final[float] = 0.67
 _ERP_LOW_PCT: Final[float] = 0.33
 _ERP_HIGH_LEVEL: Final[float] = 0.05
 _ERP_LOW_LEVEL: Final[float] = 0.03
+_ERP_SPARSE_FFILL_LIMIT: Final[int] = 5
 _LIQ_DELTA_WINDOW: Final[int] = 20
 _LIQ_MIN_DELTA_OBS: Final[int] = 5
 _LIQ_EXPAND_REL: Final[float] = 0.005
@@ -58,10 +67,6 @@ def _sub_days_clamped(day: date, days: int) -> date:
     if days <= 0:
         return day
     return date.fromordinal(max(date.min.toordinal(), day.toordinal() - days))
-
-
-def _normalize_yield_decimal(value: float) -> float:
-    return value / 100.0 if abs(value) >= _PERCENT_FALLBACK_THRESHOLD else value
 
 
 def _normalize_fred_billions(value: float, series_id: str, unit: str | None) -> float:
@@ -96,6 +101,63 @@ def _classify_erp_point(val: float, window: list[float]) -> str:
     return "erp_mid"
 
 
+def _load_trading_date_grid(
+    lake_query: FactorLakePort,
+    *,
+    clock: QueryClock,
+    start_date: date,
+    end_date: date,
+) -> pl.DataFrame:
+    df = lake_query.query_bar_spine(
+        "eq_bars_daily",
+        clock=clock,
+        start_date=start_date,
+        end_date=end_date,
+        columns=("trade_date",),
+    )
+    if not df.is_empty() and "trade_date" in df.columns:
+        return df.select("trade_date").unique().sort("trade_date")
+    # Deterministic weekday fallback when eq_bars_daily is absent in unit fixtures
+    days: list[date] = []
+    cur = start_date
+    limit = min(end_date, clock.as_of_date)
+    saturday_weekday = 5
+    while cur <= limit:
+        if cur.weekday() < saturday_weekday and QueryClock.post_close(cur) <= clock:
+            days.append(cur)
+        cur += timedelta(days=1)
+    return pl.DataFrame({"trade_date": days}, schema={"trade_date": pl.Date})
+
+
+def _align_cn_10y_on_spine(
+    lake_query: FactorLakePort,
+    *,
+    spine: EvaluationSpine[pl.DataFrame],
+    clock: QueryClock,
+) -> pl.Series | None:
+    for code in _CN_10Y_CODES:
+        aligned = lake_query.query_aligned(
+            "macro_cn_indicators_pit",
+            spine=spine,
+            clock=clock,
+            columns=("value",),
+            partition_filter={"indicator_code": code},
+        )
+        if (
+            "value" in aligned.columns
+            and aligned.get_column("value").null_count() < aligned.height
+        ):
+            raw = pl.col("value").cast(pl.Float64, strict=False)
+            norm = aligned.select(
+                pl.when(raw.abs() >= _PERCENT_FALLBACK_THRESHOLD)
+                .then(raw / 100.0)
+                .otherwise(raw)
+                .alias("_cn_10y")
+            )
+            return norm.get_column("_cn_10y")
+    return None
+
+
 def _build_erp_regimes(
     lake_query: FactorLakePort,
     *,
@@ -104,100 +166,46 @@ def _build_erp_regimes(
     end_date: date,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, _ERP_LOOKBACK_DAYS)
-    val_df = lake_query.query(
-        "idx_valuation_daily",
-        clock=clock,
-        start_date=padded_start,
-        end_date=end_date,
-    )
-    cn_df = lake_query.query(
-        "macro_cn_indicators_pit",
-        clock=clock,
-        start_date=padded_start,
-        end_date=end_date,
-    )
-    if val_df.is_empty() or cn_df.is_empty():
-        return MacroRegimeSeriesResult(
-            dimension="erp",
-            frame=_empty_regime_frame(),
-            fallback_reason="macro_erp_data_unavailable",
-        )
-
-    csi = (
-        val_df.filter(
-            (pl.col("index_code") == _CSI300_CODE)
-            & pl.col("pe_ttm").is_not_null()
-            & (pl.col("pe_ttm") > 0.0)
-        )
-        .select(
-            "trade_date",
-            (1.0 / pl.col("pe_ttm").cast(pl.Float64, strict=False)).alias("_ey"),
-        )
-        .unique(subset=["trade_date"], keep="last")
-        .sort("trade_date")
-    )
-    cn_10y = (
-        cn_df.filter(
-            pl.col("indicator_code")
-            .cast(pl.String)
-            .str.to_lowercase()
-            .is_in(["cn_bond_yield_10y", "cn_10y", "cn_bond_10y", "cgb_10y"])
-            & pl.col("value").is_not_null()
-        )
-        .with_columns(
-            pl.coalesce(pl.col("available_date"), pl.col("obs_date")).alias(
-                "_avail_date"
-            ),
-            pl.col("value").cast(pl.Float64, strict=False).alias("_raw_y"),
-        )
-        .drop_nulls(["_avail_date", "_raw_y"])
-        .sort(["_avail_date", "obs_date"])
-        .unique(subset=["_avail_date"], keep="last")
-        .select(
-            "_avail_date",
-            pl.when(pl.col("_raw_y").abs() >= _PERCENT_FALLBACK_THRESHOLD)
-            .then(pl.col("_raw_y") / 100.0)
-            .otherwise(pl.col("_raw_y"))
-            .alias("_cn_10y"),
-        )
-        .sort("_avail_date")
-    )
-    if csi.is_empty() or cn_10y.is_empty():
-        return MacroRegimeSeriesResult(
-            dimension="erp",
-            frame=_empty_regime_frame(),
-            fallback_reason="macro_erp_data_unavailable",
-        )
-
     grid = _load_trading_date_grid(
         lake_query, clock=clock, start_date=padded_start, end_date=end_date
     )
     if grid.is_empty():
-        grid = (
-            pl.concat(
-                [
-                    csi.select("trade_date"),
-                    cn_10y.select(pl.col("_avail_date").alias("trade_date")),
-                ],
-                how="vertical",
-            )
-            .unique()
-            .sort("trade_date")
+        return MacroRegimeSeriesResult(
+            dimension="erp",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_erp_data_unavailable",
         )
-    csi_for_join = csi.rename({"trade_date": "_val_date"})
+    spine = EvaluationSpine(frame=grid, decision_phase=ClockPhase.POST_CLOSE)
+    val_aligned = lake_query.query_aligned(
+        "idx_valuation_daily",
+        spine=spine,
+        clock=clock,
+        columns=("pe_ttm",),
+        partition_filter={"index_code": _CSI300_CODE},
+    )
+    cn_10y = _align_cn_10y_on_spine(lake_query, spine=spine, clock=clock)
+    if (
+        cn_10y is None
+        or "pe_ttm" not in val_aligned.columns
+        or val_aligned.get_column("pe_ttm").null_count() == val_aligned.height
+    ):
+        return MacroRegimeSeriesResult(
+            dimension="erp",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_erp_data_unavailable",
+        )
+
+    pe_col = pl.col("pe_ttm").cast(pl.Float64, strict=False)
+    ey_expr = (
+        pl.when(pe_col.is_not_null() & (pe_col > 0.0))
+        .then(1.0 / pe_col)
+        .otherwise(None)
+        .forward_fill(limit=_ERP_SPARSE_FFILL_LIMIT)
+    )
     joined = (
-        grid.join_asof(
-            csi_for_join,
-            left_on="trade_date",
-            right_on="_val_date",
-            strategy="backward",
-            allow_exact_matches=False,
-        )
-        .join_asof(
-            cn_10y,
-            left_on="trade_date",
-            right_on="_avail_date",
-            strategy="backward",
+        val_aligned.with_columns(
+            ey_expr.alias("_ey"),
+            cn_10y.alias("_cn_10y"),
         )
         .filter(pl.col("_cn_10y").is_finite() & pl.col("_ey").is_finite())
         .with_columns((pl.col("_ey") - pl.col("_cn_10y")).alias("_erp"))
@@ -237,94 +245,41 @@ def _build_erp_regimes(
     )
 
 
-def _extract_fred_billions_frame(
-    fred_df: pl.DataFrame,
-    *,
-    series_id: str,
-    col_name: str,
-) -> pl.DataFrame:
-    if fred_df.is_empty():
-        return pl.DataFrame(schema={"_vis_date": pl.Date, col_name: pl.Float64})
-    sid_upper = series_id.upper()
-    sub = fred_df.filter(
-        (pl.col("series_id").cast(pl.String).str.to_uppercase() == sid_upper)
-        & pl.col("value").is_not_null()
-        & pl.col("obs_date").is_not_null()
-    )
-    if sub.is_empty():
-        return pl.DataFrame(schema={"_vis_date": pl.Date, col_name: pl.Float64})
-    vis_expr = (
-        pl.when(pl.col("realtime_start").is_not_null())
-        .then(
-            pl.max_horizontal(
-                pl.col("obs_date").cast(pl.Date),
-                pl.col("realtime_start").cast(pl.Date),
-            )
-        )
-        .otherwise(pl.col("obs_date").cast(pl.Date))
-        .alias("_vis_date")
-    )
-    rows_out: list[tuple[date, float]] = []
-    ordered = sub.with_columns(vis_expr).sort(["_vis_date", "obs_date"])
-    for row in ordered.select("_vis_date", "value", "unit").iter_rows(named=True):
-        vd = row["_vis_date"]
-        raw_v = row["value"]
-        if not isinstance(vd, date) or raw_v is None:
-            continue
-        val = float(raw_v)
-        if not math.isfinite(val):
-            continue
-        unit = str(row["unit"]) if row["unit"] is not None else None
-        rows_out.append((vd, _normalize_fred_billions(val, sid_upper, unit)))
-    if not rows_out:
-        return pl.DataFrame(schema={"_vis_date": pl.Date, col_name: pl.Float64})
-    return (
-        pl.DataFrame(
-            {
-                "_vis_date": [r[0] for r in rows_out],
-                col_name: [r[1] for r in rows_out],
-            },
-            schema={"_vis_date": pl.Date, col_name: pl.Float64},
-        )
-        .unique(subset=["_vis_date"], keep="last")
-        .sort("_vis_date")
-    )
-
-
-def _load_trading_date_grid(
+def _align_fred_billions_series(
     lake_query: FactorLakePort,
     *,
+    spine: EvaluationSpine[pl.DataFrame],
     clock: QueryClock,
-    start_date: date,
-    end_date: date,
-) -> pl.DataFrame:
-    for dataset in ("idx_bars_daily", "eq_bars_daily"):
-        df = lake_query.query(
-            dataset, clock=clock, start_date=start_date, end_date=end_date
-        )
-        if not df.is_empty() and "trade_date" in df.columns:
-            return df.select("trade_date").unique().sort("trade_date")
-    return pl.DataFrame(schema={"trade_date": pl.Date})
-
-
-def _asof_join_fred_col(
-    grid: pl.DataFrame,
-    series_df: pl.DataFrame,
-    *,
+    series_id: str,
     col_name: str,
-    default_if_empty: float | None,
-) -> pl.DataFrame:
-    if series_df.is_empty():
-        if default_if_empty is None:
-            return grid.with_columns(pl.lit(None, dtype=pl.Float64).alias(col_name))
-        return grid.with_columns(pl.lit(default_if_empty).alias(col_name))
-    return grid.join_asof(
-        series_df,
-        left_on="trade_date",
-        right_on="_vis_date",
-        strategy="backward",
-        allow_exact_matches=False,
-    ).drop("_vis_date")
+    default_if_missing: float | None,
+) -> pl.Series:
+    aligned = lake_query.query_aligned(
+        "macro_us_indicators_pit",
+        spine=spine,
+        clock=clock,
+        columns=("value", "unit"),
+        partition_filter={"series_id": series_id},
+    )
+    vals = aligned.get_column("value").to_list() if "value" in aligned.columns else []
+    units = (
+        aligned.get_column("unit").to_list()
+        if "unit" in aligned.columns
+        else [None] * len(vals)
+    )
+    sid_upper = series_id.upper()
+    out: list[float | None] = []
+    for raw_v, raw_u in zip(vals, units, strict=True):
+        if raw_v is None:
+            out.append(default_if_missing)
+            continue
+        num = float(raw_v)
+        if not math.isfinite(num):
+            out.append(default_if_missing)
+            continue
+        unit_str = str(raw_u) if raw_u is not None else None
+        out.append(_normalize_fred_billions(num, sid_upper, unit_str))
+    return pl.Series(col_name, out, dtype=pl.Float64)
 
 
 def _classify_net_liquidity_point(
@@ -352,36 +307,50 @@ def _build_net_liquidity_regimes(
     end_date: date,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 120)
-    fred_df = lake_query.query(
-        "macro_us_indicators_pit",
-        clock=clock,
-        start_date=padded_start,
-        end_date=end_date,
-    )
-    walcl = _extract_fred_billions_frame(fred_df, series_id="WALCL", col_name="_walcl")
     grid = _load_trading_date_grid(
         lake_query, clock=clock, start_date=padded_start, end_date=end_date
     )
-    if walcl.is_empty() or grid.is_empty():
+    if grid.is_empty():
         return MacroRegimeSeriesResult(
             dimension="net_liquidity",
             frame=_empty_regime_frame(),
             fallback_reason="macro_net_liquidity_data_unavailable",
         )
-    wtregen = _extract_fred_billions_frame(
-        fred_df, series_id="WTREGEN", col_name="_wtregen"
+    spine = EvaluationSpine(frame=grid, decision_phase=ClockPhase.POST_CLOSE)
+    walcl = _align_fred_billions_series(
+        lake_query,
+        spine=spine,
+        clock=clock,
+        series_id="WALCL",
+        col_name="_walcl",
+        default_if_missing=None,
     )
-    rrp = _extract_fred_billions_frame(fred_df, series_id="RRPONTSYD", col_name="_rrp")
-
-    # Strict PIT visibility: US FRED series visible on first CN trading day > obs_date
-    aligned = _asof_join_fred_col(grid, walcl, col_name="_walcl", default_if_empty=None)
-    aligned = _asof_join_fred_col(
-        aligned, wtregen, col_name="_wtregen", default_if_empty=0.0
+    if walcl.null_count() == walcl.len():
+        return MacroRegimeSeriesResult(
+            dimension="net_liquidity",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_net_liquidity_data_unavailable",
+        )
+    wtregen = _align_fred_billions_series(
+        lake_query,
+        spine=spine,
+        clock=clock,
+        series_id="WTREGEN",
+        col_name="_wtregen",
+        default_if_missing=0.0,
     )
-    aligned = _asof_join_fred_col(aligned, rrp, col_name="_rrp", default_if_empty=0.0)
+    rrp = _align_fred_billions_series(
+        lake_query,
+        spine=spine,
+        clock=clock,
+        series_id="RRPONTSYD",
+        col_name="_rrp",
+        default_if_missing=0.0,
+    )
 
     valid = (
-        aligned.filter(pl.col("_walcl").is_finite())
+        grid.with_columns(walcl, wtregen, rrp)
+        .filter(pl.col("_walcl").is_finite())
         .with_columns(
             (
                 pl.col("_walcl")
@@ -432,11 +401,12 @@ def _build_breadth_regimes(
     end_date: date,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 30)
-    eq_df = lake_query.query(
+    eq_df = lake_query.query_bar_spine(
         "eq_bars_daily",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
+        columns=("trade_date", "close", "pre_close"),
     )
     if eq_df.is_empty() or not {"trade_date", "close", "pre_close"}.issubset(
         eq_df.columns
@@ -499,26 +469,31 @@ def _build_volatility_regimes(
     end_date: date,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 90)
-    idx_df = lake_query.query(
-        "idx_bars_daily",
-        clock=clock,
-        start_date=padded_start,
-        end_date=end_date,
+    grid = _load_trading_date_grid(
+        lake_query, clock=clock, start_date=padded_start, end_date=end_date
     )
-    if idx_df.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
-        idx_df.columns
-    ):
+    if grid.is_empty():
+        return MacroRegimeSeriesResult(
+            dimension="volatility",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_volatility_data_unavailable",
+        )
+    spine = EvaluationSpine(frame=grid, decision_phase=ClockPhase.POST_CLOSE)
+    idx_df = lake_query.query_aligned(
+        "idx_bars_daily",
+        spine=spine,
+        clock=clock,
+        columns=("close",),
+        partition_filter={"index_code": _CSI300_CODE},
+    )
+    if idx_df.is_empty() or "close" not in idx_df.columns:
         return MacroRegimeSeriesResult(
             dimension="volatility",
             frame=_empty_regime_frame(),
             fallback_reason="macro_volatility_data_unavailable",
         )
     csi = (
-        idx_df.filter(
-            (pl.col("index_code") == _CSI300_CODE)
-            & pl.col("close").is_finite()
-            & (pl.col("close") > 0.0)
-        )
+        idx_df.filter(pl.col("close").is_finite() & (pl.col("close") > 0.0))
         .unique(subset=["trade_date"], keep="last")
         .sort("trade_date")
     )
@@ -582,7 +557,6 @@ def build_macro_regime_series(
             frame=_empty_regime_frame(),
             fallback_reason=f"macro_{dimension}_invalid_window",
         )
-    # Keep clock upper bound synchronized with effective_end for strict PIT safety
     scoped_clock = (
         clock
         if effective_end == clock.as_of_date

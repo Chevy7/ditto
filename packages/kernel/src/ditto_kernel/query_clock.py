@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import IntEnum
 from typing import Final, Literal
 
 __all__ = [
     "POST_CLOSE",
     "PRE_OPEN",
+    "ClockPhase",
     "QueryClock",
     "QueryPhase",
 ]
@@ -24,9 +26,27 @@ type QueryPhase = Literal["PRE_OPEN", "POST_CLOSE"]
 PRE_OPEN: Final[QueryPhase] = "PRE_OPEN"
 POST_CLOSE: Final[QueryPhase] = "POST_CLOSE"
 
+
+class ClockPhase(IntEnum):
+    """Totally ordered business-time decision phase (``PRE_OPEN < POST_CLOSE``)."""
+
+    PRE_OPEN = 0  # 09:00 CST 早盘集合竞价前
+    POST_CLOSE = 1  # 20:30 CST 晚间收盘跑批后
+
+    @classmethod
+    def from_query_phase(cls, phase: QueryPhase) -> ClockPhase:
+        """Convert a canonical ``QueryPhase`` literal into a ``ClockPhase`` enum."""
+        if phase == PRE_OPEN:
+            return cls.PRE_OPEN
+        if phase == POST_CLOSE:
+            return cls.POST_CLOSE
+        msg = f"Unsupported QueryPhase: {phase!r}"
+        raise ValueError(msg)
+
+
 _PHASE_RANK: Final[dict[str, int]] = {
-    PRE_OPEN: 0,
-    POST_CLOSE: 1,
+    PRE_OPEN: int(ClockPhase.PRE_OPEN),
+    POST_CLOSE: int(ClockPhase.POST_CLOSE),
 }
 _BEIJING_CUTOFF_LABELS: Final[dict[str, str]] = {
     PRE_OPEN: "09:00 CST",
@@ -113,6 +133,11 @@ class QueryClock:
             return cls(as_of_date=resolved_date, phase=POST_CLOSE)
         msg = f"QueryClock requires phase 'PRE_OPEN' or 'POST_CLOSE', got {phase!r}"
         raise ValueError(msg)
+
+    @property
+    def clock_phase(self) -> ClockPhase:
+        """Return the totally ordered ``ClockPhase`` enum for this clock."""
+        return ClockPhase.from_query_phase(self.phase)
 
     def slot_key(self) -> tuple[date, int]:
         """Return the totally ordered ``(as_of_date, phase_rank)`` tuple."""
