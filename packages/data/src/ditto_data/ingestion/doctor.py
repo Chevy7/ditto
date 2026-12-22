@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import bisect
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import polars as pl
@@ -18,7 +20,11 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
 from ditto_data.lake.intervals import validate_intervals_invariants
-from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.layout import (
+    LAKE_DATASET_SPECS,
+    CriticalityTier,
+    LakeDatasetSpec,
+)
 from ditto_data.lake.reader import LakePartitionReader, PartitionPhysicalStats
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import (
@@ -32,6 +38,7 @@ from ditto_data.quality.lake_dq_gate import (
 from ditto_data.reference.store import ReferenceStore
 
 __all__ = [
+    "CalendarHoleAuditEntry",
     "CatalogReconcileResult",
     "DataLakeDoctor",
     "DoctorCheckItem",
@@ -52,6 +59,18 @@ class DoctorCheckItem:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarHoleAuditEntry:
+    """Per-dataset trading-calendar completeness summary from ``DataLakeDoctor``."""
+
+    dataset_key: str
+    criticality_tier: CriticalityTier
+    expected_sessions: int
+    present_sessions: int
+    missing_sessions: tuple[date, ...]
+    coverage_ratio: float
+
+
+@dataclass(frozen=True, slots=True)
 class DoctorReport:
     """Structured health report returned by ``ditto data doctor`` and System v2 API."""
 
@@ -69,6 +88,7 @@ class DoctorReport:
     open_anomaly_count: int
     recent_drift_count: int
     checks: tuple[DoctorCheckItem, ...]
+    calendar_holes: tuple[CalendarHoleAuditEntry, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +466,248 @@ class DataLakeDoctor:
             duration_ms=(time.monotonic() - t0) * 1000.0,
         )
 
+    @staticmethod
+    def _missing_weekly_sessions(
+        expected_open_days: Sequence[date],
+        present_dates: set[date],
+    ) -> tuple[int, tuple[date, ...]]:
+        weeks: dict[tuple[int, int], list[date]] = {}
+        for d in expected_open_days:
+            iso = d.isocalendar()
+            weeks.setdefault((iso.year, iso.week), []).append(d)
+        missing_weeks = [
+            days[-1]
+            for days in weeks.values()
+            if not any(
+                days[0] - timedelta(days=3) <= pd <= days[-1] + timedelta(days=2)
+                for pd in present_dates
+            )
+        ]
+        return len(weeks), tuple(sorted(missing_weeks))
+
+    @staticmethod
+    def _missing_monthly_sessions(
+        expected_open_days: Sequence[date],
+        present_dates: set[date],
+    ) -> tuple[int, tuple[date, ...]]:
+        months: dict[tuple[int, int], list[date]] = {}
+        for d in expected_open_days:
+            months.setdefault((d.year, d.month), []).append(d)
+        present_months = {(pd.year, pd.month) for pd in present_dates}
+        missing_months = [
+            days[-1] for ym, days in months.items() if ym not in present_months
+        ]
+        return len(months), tuple(sorted(missing_months))
+
+    @staticmethod
+    def _missing_bounded_asof_sessions(
+        spec: LakeDatasetSpec,
+        expected_open_days: Sequence[date],
+        present_dates: set[date],
+    ) -> tuple[int, tuple[date, ...]]:
+        sorted_present = sorted(present_dates)
+        max_gap = spec.max_staleness or timedelta(days=15)
+        missing_stale = [
+            d
+            for d in expected_open_days
+            if (idx := bisect.bisect_right(sorted_present, d) - 1) < 0
+            or (d - sorted_present[idx]) > max_gap
+        ]
+        return len(expected_open_days), tuple(missing_stale)
+
+    @classmethod
+    def _compute_dataset_missing_sessions(
+        cls,
+        spec: LakeDatasetSpec,
+        *,
+        expected_open_days: Sequence[date],
+        present_dates: set[date],
+    ) -> tuple[int, tuple[date, ...]]:
+        """Compute expected session count and missing sessions by table cadence."""
+        if not expected_open_days:
+            return 0, ()
+        if spec.wave == "weekly":
+            return cls._missing_weekly_sessions(expected_open_days, present_dates)
+        if spec.wave == "monthly":
+            return cls._missing_monthly_sessions(expected_open_days, present_dates)
+        if (
+            spec.alignment_mode == "bounded_asof"
+            and spec.dataset_key != "etf_nav_daily"
+        ):
+            return cls._missing_bounded_asof_sessions(
+                spec, expected_open_days, present_dates
+            )
+        missing_daily = tuple(d for d in expected_open_days if d not in present_dates)
+        return len(expected_open_days), missing_daily
+
+    def _read_present_dates(self, dataset_key: str, date_col: str) -> set[date]:
+        if not self._reader.list_partitions(dataset_key):
+            return set()
+        try:
+            lf = self._reader.scan_dataset(dataset_key, columns=[date_col])
+            raw_dates = (
+                lf.select(pl.col(date_col).unique())
+                .collect()
+                .get_column(date_col)
+                .drop_nulls()
+                .to_list()
+            )
+        except (OSError, ValueError, pl.exceptions.PolarsError):
+            return set()
+        return {d for d in raw_dates if isinstance(d, date)}
+
+    def _audit_single_grid_dataset(
+        self,
+        dataset_key: str,
+        *,
+        watermark_date: date | None,
+        start_date: date | None,
+        end_date: date | None,
+    ) -> CalendarHoleAuditEntry | None:
+        spec = LAKE_DATASET_SPECS.get(dataset_key)
+        if self._reference_store is None or spec is None or spec.topology != "grid":
+            return None
+        present_dates = self._read_present_dates(dataset_key, spec.date_column)
+        if not present_dates:
+            return None
+
+        min_present = min(present_dates)
+        max_present = max(present_dates)
+        eff_start = (
+            max(min_present, spec.available_from)
+            if spec.available_from is not None
+            else min_present
+        )
+        if start_date is not None:
+            eff_start = max(eff_start, start_date)
+        eff_end = (
+            max(max_present, watermark_date)
+            if watermark_date is not None
+            else max_present
+        )
+        if end_date is not None:
+            eff_end = min(eff_end, end_date)
+        open_days = (
+            self._reference_store.list_trading_days(eff_start, eff_end)
+            if eff_end >= eff_start
+            else []
+        )
+        if not open_days:
+            return None
+
+        expected_count, missing = self._compute_dataset_missing_sessions(
+            spec,
+            expected_open_days=open_days,
+            present_dates=present_dates,
+        )
+        present_count = max(0, expected_count - len(missing))
+        coverage = present_count / float(expected_count) if expected_count > 0 else 1.0
+        return CalendarHoleAuditEntry(
+            dataset_key=dataset_key,
+            criticality_tier=spec.criticality_tier,
+            expected_sessions=expected_count,
+            present_sessions=present_count,
+            missing_sessions=missing,
+            coverage_ratio=coverage,
+        )
+
+    def calendar_hole_audit(
+        self,
+        *,
+        datasets: Sequence[str] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[CalendarHoleAuditEntry, ...]:
+        """Sub-second single-column scan detecting internal trading-day holes."""
+        if self._reference_store is None:
+            return ()
+        target_keys = (
+            tuple(dict.fromkeys(datasets))
+            if datasets is not None
+            else tuple(LAKE_DATASET_SPECS)
+        )
+        watermarks = {w.dataset_key: w for w in self._store.list_watermarks()}
+        entries: list[CalendarHoleAuditEntry] = []
+        for dataset_key in target_keys:
+            wm = watermarks.get(dataset_key)
+            entry = self._audit_single_grid_dataset(
+                dataset_key,
+                watermark_date=wm.latest_business_date if wm is not None else None,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            if entry is not None:
+                entries.append(entry)
+        return tuple(entries)
+
+    def _run_calendar_hole_audit_check(
+        self,
+    ) -> tuple[tuple[CalendarHoleAuditEntry, ...], bool, DoctorCheckItem]:
+        """Run sub-second calendar hole scan across materialized grid datasets."""
+        t0 = time.monotonic()
+        if self._reference_store is None:
+            return (
+                (),
+                False,
+                DoctorCheckItem(
+                    name="calendar_hole_audit",
+                    status="pass",
+                    detail="ReferenceStore not attached; skipped calendar hole audit",
+                    duration_ms=(time.monotonic() - t0) * 1000.0,
+                ),
+            )
+        entries = self.calendar_hole_audit()
+        c01_holes = [
+            e
+            for e in entries
+            if e.missing_sessions and e.criticality_tier in {"C0", "C1"}
+        ]
+        c23_holes = [
+            e
+            for e in entries
+            if e.missing_sessions and e.criticality_tier in {"C2", "C3"}
+        ]
+        if c01_holes:
+            summary = ", ".join(
+                f"{e.dataset_key}({e.criticality_tier}:{len(e.missing_sessions)})"
+                for e in c01_holes[:8]
+            )
+            return (
+                entries,
+                True,
+                DoctorCheckItem(
+                    name="calendar_hole_audit",
+                    status="fail",
+                    detail=f"C0/C1 calendar holes detected: {summary}",
+                    duration_ms=(time.monotonic() - t0) * 1000.0,
+                ),
+            )
+        if c23_holes:
+            summary = ", ".join(
+                f"{e.dataset_key}({e.criticality_tier}:{len(e.missing_sessions)})"
+                for e in c23_holes[:8]
+            )
+            return (
+                entries,
+                False,
+                DoctorCheckItem(
+                    name="calendar_hole_audit",
+                    status="warn",
+                    detail=f"C2/C3 calendar holes detected: {summary}",
+                    duration_ms=(time.monotonic() - t0) * 1000.0,
+                ),
+            )
+        return (
+            entries,
+            False,
+            DoctorCheckItem(
+                name="calendar_hole_audit",
+                status="pass",
+                detail=f"Audited {len(entries)} grid dataset(s); 0 calendar holes",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            ),
+        )
+
     def run(self, *, reconcile_catalog: bool = False) -> DoctorReport:
         """Execute all Tier 1 Parquet and Tier 2 SQLite integrity checks."""
         started = time.monotonic()
@@ -552,6 +814,12 @@ class DataLakeDoctor:
         fk_violations, fk_check = self._run_reference_instrument_fk_check()
         checks.append(fk_check)
 
+        # 9. Sub-second trading-calendar internal hole audit across grid tables
+        hole_entries, has_critical_holes, hole_check = (
+            self._run_calendar_hole_audit_check()
+        )
+        checks.append(hole_check)
+
         overall_ok = (
             integrity == "ok"
             and budget.within_budget
@@ -559,6 +827,7 @@ class DataLakeDoctor:
             and not sla_breaches
             and not interval_violations
             and not fk_violations
+            and not has_critical_holes
             and latest_backup_valid is not False
         )
         return DoctorReport(
@@ -576,4 +845,5 @@ class DataLakeDoctor:
             open_anomaly_count=len(open_anomalies),
             recent_drift_count=len(drifts),
             checks=tuple(checks),
+            calendar_holes=hole_entries,
         )

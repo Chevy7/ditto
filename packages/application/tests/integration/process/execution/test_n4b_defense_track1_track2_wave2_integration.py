@@ -903,9 +903,16 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
         writer = LakePartitionWriter(
             lake_root=root / "lake", catalog_store=fx.catalog_store
         )
+        from ditto_data.lake.writer import LakeWriteOptions
+
         for yr in sorted({d.year for d in fx.days}):
             yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
-            writer.write_partition("eq_bar_daily", yr_df, partition_key=str(yr))
+            writer.write_partition(
+                "eq_bar_daily",
+                yr_df,
+                partition_key=str(yr),
+                options=LakeWriteOptions(allow_historical_rewrite=True),
+            )
         return fx
 
     fx_plain = _seed_split_lake(tmp_path / "plain", with_split=False)

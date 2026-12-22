@@ -11,10 +11,12 @@ from pathlib import Path
 import typer
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.cli_facade import (
+    HealHolesOptions,
     LakeCliCredentials,
     build_cli_services,
     run_cli_bootstrap,
     run_cli_core_backup,
+    run_cli_heal_holes,
     run_readonly_proxy_probe,
 )
 
@@ -30,7 +32,7 @@ app = typer.Typer(
     name="data",
     help=(
         "Data Layer v2 数据湖运维命令 "
-        "(probe-proxy / doctor / wave / backup / bootstrap)"
+        "(probe-proxy / doctor / wave / backup / bootstrap / heal-holes)"
     ),
     no_args_is_help=True,
 )
@@ -189,6 +191,19 @@ def doctor_cmd(
         "latest_backup_valid": report.latest_backup_valid,
         "parquet_files_checked": report.parquet_files_checked,
         "parquet_errors": list(report.parquet_errors),
+        "calendar_holes": [
+            {
+                "dataset_key": entry.dataset_key,
+                "criticality_tier": entry.criticality_tier,
+                "expected_sessions": entry.expected_sessions,
+                "present_sessions": entry.present_sessions,
+                "missing_count": len(entry.missing_sessions),
+                "missing_sample": [d.isoformat() for d in entry.missing_sessions[:10]],
+                "coverage_ratio": round(entry.coverage_ratio, 6),
+            }
+            for entry in report.calendar_holes
+            if entry.missing_sessions
+        ],
         "checks": [
             {
                 "name": c.name,
@@ -264,6 +279,11 @@ def wave_cmd(
         max=8,
         help="Concurrent Tushare fetch lanes (1-8; overrides TUSHARE_FETCH_LANES)",
     ),
+    allow_historical_rewrite: bool = typer.Option(
+        False,
+        "--allow-historical-rewrite",
+        help="Explicit maintenance flag to bypass L1 historical tamper breaker",
+    ),
 ) -> None:
     """Run one decoupled Data Layer v2 ingestion wave."""
     valid_waves = ("wave4", "wave1", "wave2", "wave3", "weekly", "monthly")
@@ -284,11 +304,17 @@ def wave_cmd(
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
-    report = scheduler.run_wave(
-        wave,
-        target_date=date.fromisoformat(target_date)
-        if target_date
-        else shanghai_today(),
+    resolved_target = (
+        date.fromisoformat(target_date) if target_date else shanghai_today()
+    )
+    report = (
+        scheduler.run_wave(
+            wave,
+            target_date=resolved_target,
+            allow_historical_rewrite=True,
+        )
+        if allow_historical_rewrite
+        else scheduler.run_wave(wave, target_date=resolved_target)
     )
     payload = {
         "wave": report.wave,
@@ -433,5 +459,126 @@ def bootstrap_cmd(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注�
             indent=2,
         )
     )
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("heal-holes")
+def heal_holes_cmd(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
+    data_root: Path = typer.Option(
+        ..., "--data-root", help="Explicit absolute data root"
+    ),
+    state_root: Path = typer.Option(
+        ..., "--state-root", help="Explicit absolute state root"
+    ),
+    datasets: str | None = typer.Option(
+        None,
+        "--datasets",
+        help="Comma-separated dataset keys to audit/heal (defaults to all grid tables)",
+    ),
+    start_date: str | None = typer.Option(
+        None, "--start-date", help="Optional lower date bound (YYYY-MM-DD)"
+    ),
+    end_date: str | None = typer.Option(
+        None, "--end-date", help="Optional upper date bound (YYYY-MM-DD)"
+    ),
+    max_holes: int = typer.Option(
+        60,
+        "--max-holes",
+        min=1,
+        help="Maximum missing trading sessions to backfill in one run",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Audit missing sessions and print exact dates without fetching",
+    ),
+    rate_limit_profile: str | None = typer.Option(
+        None,
+        "--rate-limit-profile",
+        help="Tushare rate limit profile (overrides TUSHARE_RATE_LIMIT_PROFILE)",
+    ),
+    fetch_lanes: int | None = typer.Option(
+        None,
+        "--fetch-lanes",
+        min=1,
+        max=8,
+        help="Concurrent Tushare fetch lanes (1-8; overrides TUSHARE_FETCH_LANES)",
+    ),
+    allow_historical_rewrite: bool = typer.Option(
+        False,
+        "--allow-historical-rewrite",
+        help="Explicit maintenance flag to bypass L1 historical tamper breaker",
+    ),
+) -> None:
+    """Audit internal trading-calendar holes and idempotently backfill missing dates."""
+    d_root, s_root = _resolve_roots(data_root, state_root)
+    parsed_datasets = (
+        tuple(token.strip() for token in datasets.split(",") if token.strip())
+        if datasets
+        else None
+    )
+    parsed_start = date.fromisoformat(start_date) if start_date else None
+    parsed_end = date.fromisoformat(end_date) if end_date else None
+    if parsed_start and parsed_end and parsed_end < parsed_start:
+        typer.echo(
+            f"Error: --end-date ({parsed_end}) must be >= "
+            f"--start-date ({parsed_start}).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    storage_env = _resolve_cli_storage_env()
+    try:
+        report = run_cli_heal_holes(
+            data_root=d_root,
+            state_root=s_root,
+            options=HealHolesOptions(
+                datasets=parsed_datasets,
+                start_date=parsed_start,
+                end_date=parsed_end,
+                max_holes=max_holes,
+                is_dry_run=dry_run,
+                allow_historical_rewrite=allow_historical_rewrite,
+            ),
+            credentials=_resolve_cli_credentials(
+                data_root=d_root,
+                state_root=s_root,
+                rate_limit_profile=rate_limit_profile,
+                fetch_lanes=fetch_lanes,
+            ),
+            workstation_sqlite_path=storage_env.workstation_sqlite_path,
+            enabled_dbs=storage_env.enabled_dbs,
+        )
+    except AppProcessError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    payload = {
+        "ok": report.ok,
+        "dry_run": report.is_dry_run,
+        "total_detected_holes": report.total_detected_holes,
+        "total_attempted_holes": report.total_attempted_holes,
+        "total_healed_holes": report.total_healed_holes,
+        "total_remaining_holes": report.total_remaining_holes,
+        "capped_holes": report.capped_holes,
+        "duration_ms": round(report.duration_ms, 2),
+        "datasets": [
+            {
+                "dataset_key": item.dataset_key,
+                "criticality_tier": item.criticality_tier,
+                "detected_missing_dates": [
+                    d.isoformat() for d in item.detected_missing_dates
+                ],
+                "healed_dates": [d.isoformat() for d in item.healed_dates],
+                "failed_dates": [d.isoformat() for d in item.failed_dates],
+                "remaining_missing_dates": [
+                    d.isoformat() for d in item.remaining_missing_dates
+                ],
+                "error_messages": list(item.error_messages),
+            }
+            for item in report.datasets
+        ],
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
     if not report.ok:
         raise typer.Exit(code=1)

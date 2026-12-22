@@ -246,6 +246,7 @@ def build_lake_runtime(
     writer = LakePartitionWriter(
         lake_root=lake_root,
         catalog_store=catalog_store,
+        reference_store=reference_store,
         lock_timeout=lock_timeout,
     )
     query_svc = LakeQueryService(cache=cache, reference_store=reference_store)

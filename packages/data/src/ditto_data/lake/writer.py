@@ -21,13 +21,16 @@ import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
+from ditto_kernel import DittoError
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.concurrency.filelock import FileLockManager
 
 from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
     IngestionRunInput,
     LakeCatalogStore,
     LakeCommitRecord,
@@ -54,6 +57,7 @@ from ditto_data.lake.schemas import validate_and_align_frame
 __all__ = [
     "DEFAULT_BOOTSTRAP_LOCK_TIMEOUT",
     "DEFAULT_WAVE_LOCK_TIMEOUT",
+    "HistoricalTamperError",
     "LakePartitionWriter",
     "LakeWriteOptions",
     "LakeWriteReceipt",
@@ -62,6 +66,40 @@ __all__ = [
 
 DEFAULT_WAVE_LOCK_TIMEOUT: float = 30.0
 DEFAULT_BOOTSTRAP_LOCK_TIMEOUT: float = 300.0
+_SEALED_TRADING_DAYS_THRESHOLD: int = 3
+_SEALED_CALENDAR_FALLBACK_DAYS: int = 5
+_TAMPER_MIN_MODIFIED_ROWS: int = 5
+_TAMPER_MODIFIED_RATIO: float = 0.001
+_NON_CORE_DRIFT_COLUMNS: frozenset[str] = frozenset(
+    {"adj_status", "limit_source", "source", "is_suspended"}
+)
+
+
+class HistoricalTamperError(DittoError):
+    """Raised when sealed historical rows in a grid table are removed or rewritten."""
+
+    def __init__(
+        self,
+        *,
+        dataset_key: str,
+        partition_key: str,
+        sealed_cutoff: date,
+        rows_removed: int,
+        rows_modified: int,
+        partition_rows: int,
+    ) -> None:
+        self.dataset_key = dataset_key
+        self.partition_key = partition_key
+        self.sealed_cutoff = sealed_cutoff
+        self.rows_removed = rows_removed
+        self.rows_modified = rows_modified
+        self.partition_rows = partition_rows
+        super().__init__(
+            f"L1_HISTORICAL_TAMPER_SUSPECT for {dataset_key}/{partition_key} "
+            f"(sealed<={sealed_cutoff.isoformat()}): "
+            f"removed={rows_removed}, core_modified={rows_modified}, "
+            f"partition_rows={partition_rows}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +117,7 @@ class LakeWriteOptions:
     replace_window: tuple[str, date, date] | None = None
     coalesce_columns: tuple[str, ...] | None = None
     lock_timeout: float | None = None
+    allow_historical_rewrite: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,16 +313,209 @@ class LakePartitionWriter:
         *,
         lake_root: Path,
         catalog_store: LakeCatalogStore,
+        reference_store: ReferenceReaderPort | None = None,
         lock_timeout: float = DEFAULT_WAVE_LOCK_TIMEOUT,
     ) -> None:
         self._lake_root = validate_lake_root(lake_root)
         self._lake_root.mkdir(parents=True, exist_ok=True)
         self._catalog_store = catalog_store
+        self._reference_store = reference_store
         self._lock_timeout = lock_timeout
         self._lock_manager = FileLockManager(self._lake_root)
         self._lock_path = self._lake_root / ".writer.lock"
         self._partition_locks_dir = self._catalog_store.state_root / "runtime" / "locks"
         self._partition_lock_manager = FileLockManager(self._partition_locks_dir)
+
+    @property
+    def lake_root(self) -> Path:
+        """Return validated Tier 1 Parquet root directory."""
+        return self._lake_root
+
+    def _resolve_sealed_cutoff(
+        self,
+        spec: LakeDatasetSpec,
+        existing_aligned: pl.DataFrame,
+        final_frame: pl.DataFrame,
+        *,
+        target_date: date | None,
+    ) -> date | None:
+        date_col = spec.date_column
+        if date_col not in existing_aligned.columns:
+            return None
+        existing_dates = {
+            d
+            for d in existing_aligned.get_column(date_col)
+            .drop_nulls()
+            .unique()
+            .to_list()
+            if isinstance(d, date)
+        }
+        if not existing_dates:
+            return None
+        incoming_dates = (
+            {
+                d
+                for d in final_frame.get_column(date_col)
+                .drop_nulls()
+                .unique()
+                .to_list()
+                if isinstance(d, date)
+            }
+            if date_col in final_frame.columns
+            else set()
+        )
+        all_dates = sorted(existing_dates | incoming_dates)
+        head_date = max(all_dates)
+        if target_date is not None and target_date > head_date:
+            head_date = target_date
+
+        # If ReferenceStore has seeded trading days covering the span, use exact
+        # exchange session count (> 3 open trading days strictly after d) and
+        # NEVER fall through to calendar-day heuristic (which falsely seals 1-day
+        # data across multi-day market holidays like Spring Festival).
+        if self._reference_store is not None:
+            min_existing = min(existing_dates)
+            open_days = self._reference_store.list_trading_days(min_existing, head_date)
+            if open_days:
+                if len(open_days) > _SEALED_TRADING_DAYS_THRESHOLD + 1:
+                    return open_days[-(_SEALED_TRADING_DAYS_THRESHOLD + 2)]
+                return None
+
+        # Unseeded fallback: infer sealed sessions from distinct partition dates
+        # (> 3 distinct sessions strictly newer than d) or explicit target_date gap.
+        cutoff_from_sessions: date | None = (
+            all_dates[-(_SEALED_TRADING_DAYS_THRESHOLD + 2)]
+            if len(all_dates) > _SEALED_TRADING_DAYS_THRESHOLD + 1
+            else None
+        )
+        cutoff_from_target: date | None = (
+            target_date - timedelta(days=_SEALED_CALENDAR_FALLBACK_DAYS)
+            if target_date is not None
+            else None
+        )
+        candidates = [
+            c for c in (cutoff_from_sessions, cutoff_from_target) if c is not None
+        ]
+        return max(candidates) if candidates else None
+
+    @staticmethod
+    def _count_sealed_non_null_modifications(
+        sealed_existing: pl.DataFrame,
+        sealed_incoming: pl.DataFrame,
+        pk_cols: list[str],
+        check_cols: list[str],
+    ) -> int:
+        """Count rows where a non-null core value changed (ignoring NULL fills)."""
+        if not check_cols or sealed_incoming.is_empty():
+            return 0
+        joined = sealed_existing.join(
+            sealed_incoming,
+            on=pk_cols,
+            how="inner",
+            suffix="__new",
+            nulls_equal=True,
+        )
+        if joined.height == 0:
+            return 0
+        tamper_expr = pl.any_horizontal(
+            [
+                pl.col(col).is_not_null()
+                & pl.col(col).ne_missing(pl.col(f"{col}__new"))
+                for col in check_cols
+            ]
+        )
+        return joined.filter(tamper_expr).height
+
+    def _enforce_historical_tamper_breaker(
+        self,
+        *,
+        spec: LakeDatasetSpec,
+        partition_key: str,
+        existing_aligned: pl.DataFrame | None,
+        final_frame: pl.DataFrame,
+        opts: LakeWriteOptions,
+    ) -> None:
+        if (
+            opts.allow_historical_rewrite
+            or spec.topology != "grid"
+            or existing_aligned is None
+            or existing_aligned.height == 0
+        ):
+            return
+        sealed_cutoff = self._resolve_sealed_cutoff(
+            spec,
+            existing_aligned,
+            final_frame,
+            target_date=opts.target_date,
+        )
+        if sealed_cutoff is None:
+            return
+        # Weekly/monthly grid tables publish with multi-day cadence lag; apply
+        # their cadence staleness window before considering a period sealed.
+        if spec.wave in {"weekly", "monthly"}:
+            cadence_pad = spec.max_staleness or timedelta(days=21)
+            ref_head = opts.target_date or sealed_cutoff
+            cadence_cutoff = ref_head - cadence_pad
+            sealed_cutoff = min(sealed_cutoff, cadence_cutoff)
+        date_col = spec.date_column
+        sealed_existing = existing_aligned.filter(pl.col(date_col) <= sealed_cutoff)
+        if sealed_existing.is_empty():
+            return
+        sealed_incoming = (
+            final_frame.filter(pl.col(date_col) <= sealed_cutoff)
+            if date_col in final_frame.columns
+            else final_frame.head(0)
+        )
+        pk_cols = list(spec.primary_key_columns)
+        sealed_removed = sealed_existing.join(
+            sealed_incoming.select(pk_cols),
+            on=pk_cols,
+            how="anti",
+            nulls_equal=True,
+        ).height
+
+        numeric_core_cols = [
+            col
+            for col in sealed_existing.columns
+            if col not in pk_cols
+            and col not in _NON_CORE_DRIFT_COLUMNS
+            and sealed_existing.schema[col].is_numeric()
+        ]
+        check_cols = numeric_core_cols or [
+            col
+            for col in sealed_existing.columns
+            if col not in pk_cols and col not in _NON_CORE_DRIFT_COLUMNS
+        ]
+        sealed_modified = self._count_sealed_non_null_modifications(
+            sealed_existing,
+            sealed_incoming,
+            pk_cols,
+            check_cols,
+        )
+        mod_limit = max(
+            float(_TAMPER_MIN_MODIFIED_ROWS),
+            _TAMPER_MODIFIED_RATIO * float(existing_aligned.height),
+        )
+        if sealed_removed > 0 or float(sealed_modified) > mod_limit:
+            err = HistoricalTamperError(
+                dataset_key=spec.dataset_key,
+                partition_key=partition_key,
+                sealed_cutoff=sealed_cutoff,
+                rows_removed=sealed_removed,
+                rows_modified=sealed_modified,
+                partition_rows=existing_aligned.height,
+            )
+            self._catalog_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key=spec.dataset_key,
+                    trade_date=opts.target_date or sealed_cutoff,
+                    severity="L1_REJECT_WRITE",
+                    rule_code="L1_HISTORICAL_TAMPER_SUSPECT",
+                    reason=str(err),
+                    disposition="open",
+                )
+            )
+            raise err
 
     @property
     def partition_locks_dir(self) -> Path:
@@ -538,6 +770,14 @@ class LakePartitionWriter:
                 drift_date_range,
                 sample_keys,
             ) = _compute_drift(spec, existing_aligned, final_frame)
+
+            self._enforce_historical_tamper_breaker(
+                spec=spec,
+                partition_key=partition_key,
+                existing_aligned=existing_aligned,
+                final_frame=final_frame,
+                opts=opts,
+            )
 
             if (
                 target_path.is_file()

@@ -431,6 +431,58 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
             with lock:
                 active_count -= 1
                 completion_order.append(ds)
+            if ds == "idx_bar_daily":
+                return WaveTaskPayload(
+                    frame=pl.DataFrame(
+                        {
+                            "instrument_id": [1],
+                            "trade_date": [_d],
+                            "open": [3500.0],
+                            "high": [3520.0],
+                            "low": [3490.0],
+                            "close": [3510.0],
+                            "pre_close": [3500.0],
+                            "volume": [1000.0],
+                            "amount": [3.5e6],
+                            "change_rate": [0.0028],
+                        }
+                    ),
+                    partition_key=str(_d.year),
+                )
+            if ds == "fin_statement_vintages":
+                return WaveTaskPayload(
+                    frame=pl.DataFrame(
+                        {
+                            "instrument_id": [1],
+                            "period_end_date": [date(_d.year, 3, 31)],
+                            "available_date": [_d],
+                            "first_ann_date": [_d],
+                            "ann_date": [_d],
+                            "statement_type": ["income"],
+                            "report_type": ["1"],
+                            "update_flag": ["0"],
+                            "company_type": ["1"],
+                            "period_type": ["Q1"],
+                            "total_revenue": [1e9],
+                            "operating_cost": [7e8],
+                            "operating_profit": [2e8],
+                            "net_profit_parent": [1.5e8],
+                            "basic_eps": [0.5],
+                            "rd_expense": [5e7],
+                            "total_shares": [3e8],
+                            "total_assets": [5e9],
+                            "total_liabilities": [2e9],
+                            "parent_equity": [3e9],
+                            "cash_and_equivalents": [8e8],
+                            "total_current_assets": [2e9],
+                            "total_current_liabilities": [1e9],
+                            "operating_cash_flow": [1.8e8],
+                            "capex": [3e7],
+                            "free_cashflow": [1.5e8],
+                        }
+                    ),
+                    partition_key=str(_d.year),
+                )
             return WaveTaskPayload(
                 frame=pl.DataFrame(),
                 partition_key="all",

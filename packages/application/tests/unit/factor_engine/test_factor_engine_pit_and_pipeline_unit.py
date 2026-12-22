@@ -12,7 +12,7 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.reference.store import ReferenceStore
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
@@ -530,8 +530,18 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
     writer = LakePartitionWriter(
         lake_root=tmp_path / "qdii" / "lake", catalog_store=cat_store
     )
-    writer.write_partition("etf_bar_daily", etf_bar_df, partition_key="2025")
-    writer.write_partition("etf_nav_daily", etf_nav_df, partition_key="2025")
+    writer.write_partition(
+        "etf_bar_daily",
+        etf_bar_df,
+        partition_key="2025",
+        options=LakeWriteOptions(allow_historical_rewrite=True),
+    )
+    writer.write_partition(
+        "etf_nav_daily",
+        etf_nav_df,
+        partition_key="2025",
+        options=LakeWriteOptions(allow_historical_rewrite=True),
+    )
     lake._cache.invalidate()
 
     builder = FactorPanelBuilder(

@@ -434,6 +434,7 @@ class AppLakeProvider(Provider):
         self,
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
+        partition_reader: LakePartitionReader,
         data_store_settings: DataStoreSettings,
     ) -> WaveCatchupProbe:
         """Provide read-only trading-calendar & watermark wave catch-up probe."""
@@ -441,6 +442,7 @@ class AppLakeProvider(Provider):
             reference_store=reference_store,
             catalog_store=catalog_store,
             state_root=data_store_settings.resolved_state_root,
+            lake_reader=partition_reader,
         )
 
     @provide

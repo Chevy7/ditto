@@ -24,6 +24,7 @@ import yaml
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.errors.persistence import ValidationError
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.quality.adj_quarantine import (
     AdjJumpAnomaly,
@@ -37,11 +38,14 @@ __all__ = [
     "EXPECTED_NON_NULL_SLAS",
     "LAKE_DQ_RULE_FILES",
     "ColumnNonNullSla",
+    "CompanionCoverageBreach",
+    "CompanionCoverageDeficitError",
     "LakeDQEvaluationOptions",
     "LakeDQGateError",
     "LakeDQGateOutcome",
     "LakeDQGateService",
     "NonNullSlaViolation",
+    "evaluate_companion_join_coverage",
     "evaluate_non_null_slas",
 ]
 
@@ -439,6 +443,7 @@ LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
 
 _INDEX_WEIGHT_SUM_MIN: Final[float] = 0.95
 _INDEX_WEIGHT_SUM_MAX: Final[float] = 1.05
+_ETF_NAV_QDII_MATURITY_LAG_DAYS: Final[int] = 2
 
 
 def _find_default_dq_rules_dir() -> Path | None:
@@ -459,6 +464,148 @@ class LakeDQGateError(ValidationError):
 
 
 @dataclass(frozen=True, slots=True)
+class CompanionCoverageBreach:
+    """Observed cross-table join-coverage shortfall against companion anchor."""
+
+    dataset_key: str
+    anchor_dataset_key: str
+    trade_date: date
+    matched_count: int
+    anchor_count: int
+    observed_ratio: float
+    min_ratio: float
+
+
+class CompanionCoverageDeficitError(LakeDQGateError):
+    """Raised when a companion table covers fewer active anchor IDs than required."""
+
+    def __init__(self, breach: CompanionCoverageBreach) -> None:
+        self.breach = breach
+        reason = (
+            f"COMPANION_COVERAGE_DEFICIT vs {breach.anchor_dataset_key} on "
+            f"{breach.trade_date.isoformat()}: "
+            f"{breach.matched_count}/{breach.anchor_count} "
+            f"({breach.observed_ratio:.2%} < {breach.min_ratio:.1%})"
+        )
+        super().__init__(breach.dataset_key, reason)
+
+
+def evaluate_companion_join_coverage(
+    dataset_key: str,
+    frame: pl.DataFrame,
+    anchor_frame: pl.DataFrame | None,
+    *,
+    target_date: date | None = None,
+) -> list[CompanionCoverageBreach]:
+    """
+    Verify companion-table ID overlap against active rows of its anchor table.
+
+    - ``eq_valuation_daily`` vs ``eq_bar_daily`` (active equity rows): >= 99%
+    - ``etf_nav_daily`` vs ``etf_bar_daily`` (``volume > 0``): >= 98%
+    """
+    spec = LAKE_DATASET_SPECS.get(dataset_key)
+    if (
+        spec is None
+        or spec.companion_coverage_anchor is None
+        or anchor_frame is None
+        or anchor_frame.is_empty()
+        or frame.is_empty()
+        or not {"instrument_id", "trade_date"}.issubset(frame.columns)
+        or not {"instrument_id", "trade_date"}.issubset(anchor_frame.columns)
+    ):
+        return []
+
+    anchor_key, min_ratio = spec.companion_coverage_anchor
+    normalized_frame = (
+        frame.with_columns(pl.col("trade_date").str.to_date(strict=False))
+        if frame.schema.get("trade_date") == pl.String
+        else frame
+    )
+    normalized_anchor = (
+        anchor_frame.with_columns(pl.col("trade_date").str.to_date(strict=False))
+        if anchor_frame.schema.get("trade_date") == pl.String
+        else anchor_frame
+    )
+    if anchor_key == "eq_bar_daily":
+        active_anchor = _active_equity_rows(normalized_anchor)
+    elif anchor_key == "etf_bar_daily":
+        active_anchor = _active_etf_rows(normalized_anchor)
+    else:
+        active_anchor = normalized_anchor
+    if active_anchor.is_empty():
+        return []
+
+    frame_dates = {
+        d
+        for d in normalized_frame.get_column("trade_date")
+        .drop_nulls()
+        .unique()
+        .to_list()
+        if isinstance(d, date)
+    }
+    anchor_dates = {
+        d
+        for d in active_anchor.get_column("trade_date").drop_nulls().unique().to_list()
+        if isinstance(d, date)
+    }
+    eval_dates = sorted(frame_dates & anchor_dates)
+    if not eval_dates and target_date is not None and target_date in anchor_dates:
+        eval_dates = [target_date]
+
+    # etf_nav_daily multi-day wave3/wave4 lookback batches include immature T / T-1
+    # dates where QDII ETFs (nav_lag_days=2) have not yet published NAV. Enforce the
+    # 98% gate strictly on matured sessions (<= target_date - 2d) for multi-day batches
+    # while always evaluating single-day frames directly.
+    if (
+        dataset_key == "etf_nav_daily"
+        and len(eval_dates) > 1
+        and target_date is not None
+    ):
+        matured = [
+            d
+            for d in eval_dates
+            if (target_date - d).days >= _ETF_NAV_QDII_MATURITY_LAG_DAYS
+        ]
+        eval_dates = matured
+
+    breaches: list[CompanionCoverageBreach] = []
+    for eval_day in eval_dates:
+        anchor_ids = {
+            int(iid)
+            for iid in active_anchor.filter(pl.col("trade_date") == eval_day)
+            .get_column("instrument_id")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        }
+        if not anchor_ids:
+            continue
+        comp_ids = {
+            int(iid)
+            for iid in normalized_frame.filter(pl.col("trade_date") == eval_day)
+            .get_column("instrument_id")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        }
+        matched = len(comp_ids & anchor_ids)
+        ratio = matched / float(len(anchor_ids))
+        if ratio + 1e-12 < min_ratio:
+            breaches.append(
+                CompanionCoverageBreach(
+                    dataset_key=dataset_key,
+                    anchor_dataset_key=anchor_key,
+                    trade_date=eval_day,
+                    matched_count=matched,
+                    anchor_count=len(anchor_ids),
+                    observed_ratio=ratio,
+                    min_ratio=min_ratio,
+                )
+            )
+    return breaches
+
+
+@dataclass(frozen=True, slots=True)
 class LakeDQGateOutcome:
     """Structured disposition result after running L1/L2/L3 DQ gates."""
 
@@ -476,6 +623,7 @@ class LakeDQEvaluationOptions:
     source: str = "tushare"
     source_degraded_reason: str | None = None
     incremental_merge: bool = False
+    companion_anchor_frame: pl.DataFrame | None = None
 
 
 class LakeDQGateService:
@@ -599,6 +747,29 @@ class LakeDQGateService:
             raise LakeDQGateError(dataset_key, str(exc)) from exc
 
         eval_opts = options or LakeDQEvaluationOptions()
+        # L1: Companion join-coverage gate (fail closed -> COMPANION_COVERAGE_DEFICIT)
+        if eval_opts.companion_anchor_frame is not None:
+            coverage_breaches = evaluate_companion_join_coverage(
+                dataset_key,
+                aligned,
+                eval_opts.companion_anchor_frame,
+                target_date=target_date,
+            )
+            if coverage_breaches:
+                first_breach = coverage_breaches[0]
+                err = CompanionCoverageDeficitError(first_breach)
+                if self._store is not None:
+                    self._store.record_dq_anomaly(
+                        DQAnomalyInput(
+                            dataset_key=dataset_key,
+                            trade_date=first_breach.trade_date,
+                            severity="L1_REJECT_WRITE",
+                            rule_code="COMPANION_COVERAGE_DEFICIT",
+                            reason=err.reason,
+                            disposition="open",
+                        )
+                    )
+                raise err
         # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps.
         # Emergency fallback raw OHLCV bars (``fuyao_fallback``) intentionally
         # carry ``adj_factor=None`` / ``adj_status="MISSING"`` as L3 degraded

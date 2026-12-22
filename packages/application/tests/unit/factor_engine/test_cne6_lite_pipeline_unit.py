@@ -328,7 +328,14 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         .otherwise(pl.col("close"))
         .alias("close")
     )
-    writer.write_partition("eq_bar_daily", poisoned_eq_df, partition_key="2024")
+    from ditto_data.lake.writer import LakeWriteOptions
+
+    writer.write_partition(
+        "eq_bar_daily",
+        poisoned_eq_df,
+        partition_key="2024",
+        options=LakeWriteOptions(allow_historical_rewrite=True),
+    )
     out_after = svc.evaluate(req)
     assert out_after.diagnostics.mean_rank_ic == pytest.approx(
         out_before.diagnostics.mean_rank_ic, abs=1e-12

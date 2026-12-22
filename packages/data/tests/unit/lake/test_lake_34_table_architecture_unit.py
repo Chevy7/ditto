@@ -257,8 +257,8 @@ def test_g5b2_doctor_8_checks_intervals_invariants_and_reference_fk(
         reference_store=ref_store,
     )
     healthy = doctor.run()
-    # 7 core checks without backup_service (8 when backup_service is attached).
-    assert len(healthy.checks) == 7
+    # 8 core checks without backup_service (9 when backup_service is attached).
+    assert len(healthy.checks) == 8
     check_map = {c.name: c for c in healthy.checks}
     assert {
         "sqlite_integrity",
@@ -268,9 +268,11 @@ def test_g5b2_doctor_8_checks_intervals_invariants_and_reference_fk(
         "non_null_sla",
         "intervals_invariants",
         "reference_instrument_fk",
+        "calendar_hole_audit",
     } == set(check_map)
     assert check_map["intervals_invariants"].status == "pass"
     assert check_map["reference_instrument_fk"].status == "pass"
+    assert check_map["calendar_hole_audit"].status == "pass"
 
     # Overlapping _intervals & null effective_to fail invariants and Doctor.
     overlapping = pl.DataFrame(

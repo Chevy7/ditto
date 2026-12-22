@@ -18,6 +18,11 @@ from ditto_data.ingestion.bootstrap_lock import (
     acquire_bootstrap_lock,
 )
 from ditto_data.ingestion.doctor import DataLakeDoctor
+from ditto_data.ingestion.hole_healer import (
+    DEFAULT_MAX_HEAL_HOLES,
+    DataLakeHoleHealer,
+    HoleHealReport,
+)
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveSchedulerHooks,
@@ -48,12 +53,26 @@ from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.exceptions import AppProcessError
 
 __all__ = [
+    "HealHolesOptions",
     "LakeCliCredentials",
     "build_cli_services",
     "run_cli_bootstrap",
     "run_cli_core_backup",
+    "run_cli_heal_holes",
     "run_readonly_proxy_probe",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class HealHolesOptions:
+    """Options controlling targeted ``ditto data heal-holes`` execution."""
+
+    datasets: tuple[str, ...] | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    max_holes: int = DEFAULT_MAX_HEAL_HOLES
+    is_dry_run: bool = False
+    allow_historical_rewrite: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,6 +373,63 @@ def run_cli_bootstrap(
     except BootstrapLockBusyError as exc:
         raise AppProcessError(str(exc)) from exc
     return bundle.reference_store.db_path, report
+
+
+def run_cli_heal_holes(
+    *,
+    data_root: Path,
+    state_root: Path,
+    options: HealHolesOptions | None = None,
+    credentials: LakeCliCredentials | None = None,
+    workstation_sqlite_path: Path | None = None,
+    enabled_dbs: Sequence[str] | None = None,
+) -> HoleHealReport:
+    """Audit and idempotently heal calendar holes while holding .bootstrap.lock."""
+    opts = options or HealHolesOptions()
+    _, _, doctor, scheduler = build_cli_services(
+        data_root=data_root,
+        state_root=state_root,
+        credentials=None if opts.is_dry_run else credentials,
+        workstation_sqlite_path=workstation_sqlite_path,
+        enabled_dbs=enabled_dbs,
+    )
+    healer = DataLakeHoleHealer(doctor=doctor, scheduler=scheduler)
+    if opts.is_dry_run:
+        return healer.heal(
+            datasets=opts.datasets,
+            start_date=opts.start_date,
+            end_date=opts.end_date,
+            max_holes=opts.max_holes,
+            dry_run=True,
+        )
+    source_settings = _build_source_settings(credentials)
+    fetch_lanes = source_settings.fetch_lanes if source_settings is not None else 2
+    try:
+        with acquire_bootstrap_lock(
+            state_root,
+            kind="heal_holes",
+            fetch_lanes=fetch_lanes,
+        ):
+            if source_settings is not None and source_settings.tushare_token:
+                with shared_tushare_wave_client(source_settings):
+                    return healer.heal(
+                        datasets=opts.datasets,
+                        start_date=opts.start_date,
+                        end_date=opts.end_date,
+                        max_holes=opts.max_holes,
+                        dry_run=False,
+                        allow_historical_rewrite=opts.allow_historical_rewrite,
+                    )
+            return healer.heal(
+                datasets=opts.datasets,
+                start_date=opts.start_date,
+                end_date=opts.end_date,
+                max_holes=opts.max_holes,
+                dry_run=False,
+                allow_historical_rewrite=opts.allow_historical_rewrite,
+            )
+    except BootstrapLockBusyError as exc:
+        raise AppProcessError(str(exc)) from exc
 
 
 def run_readonly_proxy_probe(

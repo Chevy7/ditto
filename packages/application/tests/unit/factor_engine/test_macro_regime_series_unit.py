@@ -12,7 +12,7 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.reference.store import ReferenceStore
 from ditto_features.panel.macro_regime import (
     MacroRegimeDimension,
@@ -319,7 +319,11 @@ def test_macro_regime_series_pit_future_sentinel_invariance(tmp_path: Path) -> N
         .otherwise(pl.col("pe_ttm"))
         .alias("pe_ttm")
     )
-    writer.write_dataset_frame("idx_valuation_daily", val_df)
+    writer.write_dataset_frame(
+        "idx_valuation_daily",
+        val_df,
+        options=LakeWriteOptions(allow_historical_rewrite=True),
+    )
 
     after = build_macro_regime_series(
         lake_query,
