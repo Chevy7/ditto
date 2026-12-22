@@ -335,3 +335,169 @@ def test_upstream_circuit_open_alert_rule_registered_and_dispatches(
     assert outcome.channel_results["email"].ok is True
     assert len(sent) == 1
     assert "tushare" in sent[0][0]
+
+
+@pytest.mark.integration
+def test_unified_bootstrap_handles_doctor_failure_unresolved_and_lock_busy(
+    tmp_path: Path,
+) -> None:
+    """Verify doctor failure, unresolved partitions, checkpoint skip, and lock busy."""
+    from ditto_data.ingestion.bootstrap_lock import acquire_bootstrap_lock
+    from ditto_data.ingestion.doctor import DoctorCheckItem, DoctorReport
+
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+    reader = LakePartitionReader(lake_root)
+    real_doctor = DataLakeDoctor(
+        lake_reader=reader,
+        catalog_store=cat_store,
+        reference_store=ref_store,
+    )
+
+    class _FailingDoctor(DataLakeDoctor):
+        def run(self, *, reconcile_catalog: bool = False) -> DoctorReport:
+            del reconcile_catalog
+            return DoctorReport(
+                ok=False,
+                checked_at="2026-06-03T00:00:00+00:00",
+                duration_ms=1.0,
+                sqlite_integrity="ok",
+                sqlite_size_bytes=1024,
+                sqlite_budget_bytes=50_000_000,
+                sqlite_within_budget=True,
+                latest_backup_valid=None,
+                parquet_files_checked=0,
+                parquet_errors=(),
+                dataset_watermarks_count=0,
+                open_anomaly_count=0,
+                recent_drift_count=0,
+                checks=(
+                    DoctorCheckItem(
+                        name="non_null_sla",
+                        status="fail",
+                        detail="simulated sla breach",
+                        duration_ms=1.0,
+                    ),
+                ),
+            )
+
+    failing_doctor = _FailingDoctor(
+        lake_reader=reader,
+        catalog_store=cat_store,
+        reference_store=ref_store,
+    )
+
+    # 1. Doctor failure with 0 failed partitions -> status="failed" with check name
+    actions_doc_fail = SystemOperatorActions(
+        wave_scheduler=MagicMock(),
+        doctor=failing_doctor,
+        backup_service=MagicMock(),
+        fallback_guard=MagicMock(),
+        bootstrap_config=BootstrapExecutionConfig(
+            bootstrap_factory=lambda _s, _e, ds: DataLakeBootstrap(
+                reference_store=ref_store,
+                catalog_store=cat_store,
+                lake_writer=writer,
+                doctor=failing_doctor,
+                sources=BootstrapSources(
+                    calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+                    instrument_fetcher=lambda: [],
+                    yearly_dataset_fetcher=lambda _d, _y: pl.DataFrame(),
+                    dataset_keys=ds,
+                ),
+            ),
+            state_root=tmp_path,
+        ),
+    )
+    assert actions_doc_fail.cancel_bootstrap() is False
+    snap_doc = actions_doc_fail.start_bootstrap(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 3),
+        datasets=("eq_bar_daily",),
+        run_async=False,
+    )
+    assert snap_doc.status == "failed"
+    assert snap_doc.error is not None
+    assert "non_null_sla" in snap_doc.error
+
+    # 2. Unresolved C2 partition failure -> applied onto dataset progress item
+    def _fail_c2(_ds: str, _y: int) -> pl.DataFrame:
+        raise RuntimeError("c2 outage")
+
+    actions_c2_fail = SystemOperatorActions(
+        wave_scheduler=MagicMock(),
+        doctor=real_doctor,
+        backup_service=MagicMock(),
+        fallback_guard=MagicMock(),
+        bootstrap_config=BootstrapExecutionConfig(
+            bootstrap_factory=lambda _s, _e, ds: DataLakeBootstrap(
+                reference_store=ref_store,
+                catalog_store=cat_store,
+                lake_writer=writer,
+                doctor=real_doctor,
+                sources=BootstrapSources(
+                    calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+                    instrument_fetcher=lambda: [],
+                    yearly_dataset_fetcher=_fail_c2,
+                    dataset_keys=ds,
+                ),
+            ),
+            state_root=tmp_path,
+        ),
+    )
+    snap_c2 = actions_c2_fail.start_bootstrap(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 3),
+        datasets=("eq_moneyflow_daily",),
+        run_async=False,
+    )
+    assert snap_c2.status == "failed"
+    assert snap_c2.failed_datasets == 1
+    assert snap_c2.datasets[0].status == "failed"
+    assert snap_c2.datasets[0].detail is not None
+    assert "c2 outage" in snap_c2.datasets[0].detail
+
+    # 3. Lock contention during Web bootstrap -> BootstrapLockBusyError captured
+    with acquire_bootstrap_lock(tmp_path, kind="cli_bootstrap"):
+        snap_busy = actions_c2_fail.start_bootstrap(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 6, 3),
+            datasets=("eq_bar_daily",),
+            run_async=False,
+        )
+    assert snap_busy.status == "failed"
+    assert snap_busy.error is not None
+    assert "Bootstrap lock" in snap_busy.error
+
+    # 4. Pre-existing checkpoint hit -> skipped progress event mapped cleanly
+    cat_store.save_bootstrap_checkpoint({"fut_index_basis_daily:all:2026-2026"})
+    snap_skip = SystemOperatorActions(
+        wave_scheduler=MagicMock(),
+        doctor=real_doctor,
+        backup_service=MagicMock(),
+        fallback_guard=MagicMock(),
+        bootstrap_config=BootstrapExecutionConfig(
+            bootstrap_factory=lambda _s, _e, ds: DataLakeBootstrap(
+                reference_store=ref_store,
+                catalog_store=cat_store,
+                lake_writer=writer,
+                doctor=real_doctor,
+                sources=BootstrapSources(
+                    calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+                    instrument_fetcher=lambda: [],
+                    yearly_dataset_fetcher=lambda _d, _y: pl.DataFrame(),
+                    dataset_keys=ds,
+                ),
+            ),
+            state_root=tmp_path,
+        ),
+    ).start_bootstrap(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 3),
+        datasets=("fut_index_basis_daily",),
+        run_async=False,
+    )
+    assert snap_skip.status == "completed"
+    assert snap_skip.datasets[0].status == "skipped"

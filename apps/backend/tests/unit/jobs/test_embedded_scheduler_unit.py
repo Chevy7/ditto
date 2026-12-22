@@ -1817,3 +1817,48 @@ async def test_scheduler_defers_remaining_catchup_waves_if_lock_acquired_mid_run
     await sched.patrol_tick()
     assert ("wave2", date(2026, 6, 16)) in dispatched
     assert sched.snapshot().waves_deferred_by_bootstrap == ()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_run_one_wave_under_lock_defers_when_bootstrap_lock_active(
+    tmp_path: Path,
+) -> None:
+    """Inside _run_one_wave_under_lock, an active .bootstrap.lock aborts dispatch."""
+    from ditto_data.ingestion.bootstrap_lock import acquire_bootstrap_lock
+
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store, state_root=tmp_path)
+    now = datetime(2026, 6, 16, 18, 0, tzinfo=SHANGHAI_TZ)
+    dispatched: list[tuple[WaveName, date]] = []
+
+    def _runner(wave: WaveName, target_date: date) -> WaveExecutionOutcome:
+        dispatched.append((wave, target_date))
+        now_iso = now.isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=target_date.isoformat(),
+            status="success",
+            started_at=now_iso,
+            finished_at=now_iso,
+            duration_ms=5.0,
+        )
+
+    sched = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        wave_runner=_runner,
+        clock=lambda: now,
+        options=SchedulerOptions(run_in_subprocess=False),
+    )
+    with acquire_bootstrap_lock(tmp_path, kind="cli_bootstrap"):
+        outcome = await sched._run_one_wave_under_lock(
+            wave="wave1",
+            target_date=date(2026, 6, 16),
+            force=False,
+            reason="scheduled",
+        )
+    assert outcome is None
+    assert dispatched == []
+    assert "wave1" in sched.snapshot().waves_deferred_by_bootstrap
