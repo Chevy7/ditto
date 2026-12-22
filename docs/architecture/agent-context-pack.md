@@ -29,9 +29,9 @@
 
 `DITTO_STATE_ROOT`（三套 SQLite + 运行态）与 `DITTO_DATA_ROOT`（可选独立外置盘，存放 `lake/`；默认等于 `DITTO_STATE_ROOT`）严格按 RPO 属性划分为五个正交物理子域与三套纯净 SQLite：
 
-1. `workstation/workstation.sqlite`（`v6` `STRICT`，51 张纯净表，及 `workstation/attachments/`）：**RPO=0**，唯一承载用户不可再生资产（Paper/Manual 单事件账本 `ledger_accounts` / `ledger_events`、Paper 会话、策略 `strategy_specs` / 组合、EOD 信号 `eod_signal_packages`、自选/计划/观察/盲测 `(instrument_id, ticker)` 双锚点、复盘判断、自定义因子/外部信号、告警规则与试验计数），由 `WorkstationStorageProvider` 统一托管迁移。
-2. `reference/reference.sqlite`（`v2` `STRICT`，`ReferenceStore`）：**RPO=0**，承载 `instrument_master`（含 `price_limit_rate`）、`instrument_alias`（含北交所老代码映射）与 `trading_calendar`，对外通过窄只读 `ReferenceReaderPort` 暴露，与 `workstation.sqlite` 共同纳入每日默认 `core` 热备。
-3. `catalog/lake_catalog.sqlite`（`LakeCatalogStore`）：**可重建**，承载数据湖代际 `lake_generations`、水位 `dataset_watermarks`、摄取日志 `ingestion_runs`、DQ 隔离 `dq_anomalies`、历史漂移 `historical_drift_log` 与告警去重 `alert_dispatch_log`。
+1. `workstation/workstation.sqlite`（`v7` `STRICT`，51 张单数纯净表，其中 7 张紧凑表 `WITHOUT ROWID`，100% 外键前导索引与 3 条热路径部分索引，及 `workstation/attachments/`）：**RPO=0**，唯一承载用户不可再生资产（Paper/Manual 单事件账本 `ledger_account` / `ledger_event`、Paper 会话 `paper_session`、策略 `strategy_spec` / 组合、EOD 信号 `eod_signal_package`、自选/计划/观察/盲测 `(instrument_id, ticker)` 双锚点、复盘判断、自定义因子/外部信号、告警规则与试验计数），由 `WorkstationStorageProvider` 统一托管迁移。
+2. `reference/reference.sqlite`（`v3` `STRICT`，7 张单数表、5 张 `WITHOUT ROWID`，`ReferenceStore`）：**RPO=0**，承载 `instrument`（10 类 `asset_class`）、`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`、`instrument_alias`（含北交所老代码映射与外键前导索引）与 `trading_calendar`，对外通过窄只读 `ReferenceReaderPort` 暴露，与 `workstation.sqlite` 共同纳入每日默认 `core` 热备。
+3. `catalog/lake_catalog.sqlite`（`v2` `STRICT`，6 张单数表，`LakeCatalogStore`）：**可重建**，承载数据湖代际 `lake_generation`、水位 `dataset_watermark`（`WITHOUT ROWID`）、摄取日志 `ingestion_run`、DQ 隔离 `dq_anomaly`、历史漂移 `historical_drift_log` 与告警去重 `alert_dispatch_log`。
 4. `${DITTO_DATA_ROOT}/lake/`：**可重拉重建**，Zstd Parquet 黄金数据湖（按数据集与年份分区）。
 5. `runtime/`：**瞬态可丢弃**，存放 `.server.lock`、`wave_*.lock`、`scheduler_state.json` 与行情兜底熔断状态。
 

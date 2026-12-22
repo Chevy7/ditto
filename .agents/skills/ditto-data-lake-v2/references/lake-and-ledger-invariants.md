@@ -4,7 +4,7 @@
 
 | Database | Default path under `DITTO_STATE_ROOT` | Role & recovery class |
 | --- | --- | --- |
-| `workstation` | `workstation/workstation.sqlite` | `v6` `STRICT` (51 pure RPO=0 tables): immutable `Manual` + `Paper` event-sourced ledger (`ledger_accounts`, `ledger_events` with generated indexed columns), `paper_sessions` (indexed), execution audit/plans, user strategies (`strategy_specs`)/portfolios/watchlists/notes with `(instrument_id, ticker)` dual anchors and Decimal `TEXT` prices, `eod_signal_packages`, `screener_saved_runs`, `backtest_runs`/`backtest_artifacts`, `alert_preferences`, `custom_factors`, `external_alpha_signals`, `signal_vetoes`, `strategy_trial_counter`, reviews/plans/judgments/workspace/risk; **RPO=0 — mandatory fail-closed in daily `--profile core` hot backup** |
+| `workstation` | `workstation/workstation.sqlite` | `v7` `STRICT` (51 singular RPO=0 tables; 7 compact `WITHOUT ROWID`, 100% FK leading indexes, 3 hot-path partial indexes): immutable `Manual` + `Paper` event-sourced ledger (`ledger_account`, `ledger_event` with generated indexed columns), `paper_session` (indexed), execution audit/plans, user strategies (`strategy_spec`)/portfolios/watchlists/notes with `(instrument_id, ticker)` dual anchors and Decimal `TEXT` prices, `eod_signal_package`, `screener_saved_run`, `backtest_run`/`backtest_artifact`, `alert_preference`, `custom_factor`, `external_alpha_signal`, `signal_veto`, `strategy_trial_counter`, reviews/plans/judgments/workspace/risk; **RPO=0 — mandatory fail-closed in daily `--profile core` hot backup** |
 | `reference` | `reference/reference.sqlite` | `v3` `STRICT` (`ReferenceStore` / `ReferenceReaderPort`): 7 singular tables (`instrument` with 10 `asset_class`es, `etf_profile`, `cb_profile`, `futures_product`, `taxonomy_sector`, `instrument_alias` with FK leading index, `trading_calendar`; 5 compact tables `WITHOUT ROWID`); **RPO=0 — mandatory fail-closed in daily `--profile core` hot backup** so ledger `instrument_id`s never drift across lake rebuilds |
 | `lake_catalog` | `catalog/lake_catalog.sqlite` | `v2` `STRICT` rebuildable lake catalog & ops metadata (`LakeCatalogStore`: 6 singular tables `lake_generation`, `dataset_watermark` `WITHOUT ROWID`, `ingestion_run`, `dq_anomaly` [no `ts_code`, open partial index], `historical_drift_log` [`json_valid`], `alert_dispatch_log`); **not** in default daily `--profile core` hot backup (opt-in via `DITTO_BACKUP_ENABLED_DBS` or `--dbs`, included in `--profile full`) |
 
@@ -36,7 +36,7 @@ See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`,
 
 ## Event-sourced ledger invariants
 
-- Never mutate or delete committed `ledger_events`; apply corrections/reversals as new append-only events referencing the target event ID. New instrument-bearing events embed immutable `ticker` (`ts_code`) alongside `instrument_id`.
+- Never mutate or delete committed `ledger_event` rows; apply corrections/reversals as new append-only events referencing the target event ID. New instrument-bearing events embed immutable `ticker` (`ts_code`) alongside `instrument_id`.
 - Cash balance remains non-negative across valid replay streams; external deposits/withdrawals are strictly performance-neutral.
 - `1R` multiples (`mae_r`, `mfe_r`, `realized_r`) compute strictly over trades with `risk_1r > 0` — never blend un-sized trades into the denominator.
 - Runbooks: [backup-restore.md](../../../../docs/runbooks/backup-restore.md) and [daily-operations.md](../../../../docs/runbooks/daily-operations.md).
