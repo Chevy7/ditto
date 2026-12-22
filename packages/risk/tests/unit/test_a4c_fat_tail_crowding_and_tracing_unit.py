@@ -1,19 +1,10 @@
-"""Stage A4C tests: fat-tail CVaR/Cornish-Fisher VaR, crowding & OTel no-op."""
+"""Stage A4C tests: fat-tail CVaR/Cornish-Fisher VaR and crowding alerts."""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
-from unittest.mock import patch
 
 import pytest
-from ditto_platform.foundation.config.environment import Environment
-from ditto_platform.foundation.observability.config import ObservabilityConfig
-from ditto_platform.foundation.observability.tracing import (
-    _state,
-    configure_tracing,
-    reset_tracing,
-    traced,
-)
 from ditto_risk.portfolio_risk import (
     FactorIcDecayInput,
     HoldingsCorrelationMatrix,
@@ -100,29 +91,3 @@ def test_fat_tail_cvar_cornish_fisher_var_and_crowding_alerts() -> None:
     assert "FAT_TAIL_KURTOSIS_WARNING" in codes
     assert "FACTOR_IC_INVERSION_CROWDING" in codes
     assert "FACTOR_IC_DECAY_CROWDING" in codes
-
-
-@pytest.mark.unit
-def test_traced_decorator_is_true_zero_span_noop_when_tracing_disabled() -> None:
-    """In production with tracing_enabled=False, @traced allocates zero SpanContext."""
-    reset_tracing()
-    try:
-        tracer = configure_tracing(
-            ObservabilityConfig(
-                environment=Environment.PRODUCTION,
-                pytest_running=False,
-                tracing_enabled=False,
-            )
-        )
-        assert tracer is not None
-        assert _state.tracer is None
-
-        @traced("hot_loop_op")
-        def compute(x: int) -> int:
-            return x * 3
-
-        with patch("ditto_platform.foundation.observability.tracing.span") as mock_span:
-            assert compute(7) == 21
-            mock_span.assert_not_called()
-    finally:
-        reset_tracing()

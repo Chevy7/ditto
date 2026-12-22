@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.client import retain_tushare_row_identity
@@ -206,7 +206,6 @@ def normalize_repurchase_frame(raw: pl.DataFrame) -> pl.DataFrame:
 class CapitalCorporateTushareAdapter(BaseTushareAdapter):
     """Read structured Tushare repurchase and restricted-share release tables."""
 
-    @traced("source.tushare.fetch_share_float")
     def fetch_share_float(
         self,
         *,
@@ -234,13 +233,8 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                     params[key] = value.replace("-", "")
             raw = self._client.query(**params)
             result = normalize_share_float_frame(raw)
-            Metrics.data_records.add(
-                result.height,
-                {"source": "tushare", "dataset": "share_float", "status": "success"},
-            )
             return result
 
-    @traced("source.tushare.fetch_repurchase")
     def fetch_repurchase(
         self,
         *,
@@ -265,13 +259,8 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                     params[key] = value.replace("-", "")
             raw = self._client.query(**params)
             result = normalize_repurchase_frame(raw)
-            Metrics.data_records.add(
-                result.height,
-                {"source": "tushare", "dataset": "repurchase", "status": "success"},
-            )
             return result
 
-    @traced("source.tushare.fetch_corporate_actions")
     def fetch_corporate_actions(
         self,
         ts_code: str | None = None,
@@ -345,18 +334,9 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                 event="tushare_corporate_actions_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "corporate_actions",
-                    "status": "success",
-                },
-            )
 
             return result
 
-    @traced("source.tushare.fetch_share_buyback")
     def fetch_share_buyback(
         self,
         ts_code: str | None = None,
@@ -427,14 +407,6 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                 "Tushare share buyback data fetched",
                 event="tushare_share_buyback_fetch_complete",
                 row_count=row_count,
-            )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "share_buyback",
-                    "status": "success",
-                },
             )
 
             return result

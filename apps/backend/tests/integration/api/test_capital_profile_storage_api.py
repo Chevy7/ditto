@@ -20,7 +20,6 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes.capital import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.models.capital import MarginBlock
-from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
 from ditto_platform.foundation.config.environment import Environment
 from ditto_platform.foundation.observability import (
@@ -41,10 +40,9 @@ _TRADING_DAYS = ["2026-10-26", "2026-10-27", "2026-10-28"]
 
 
 @pytest.fixture(autouse=True)
-def _ensure_data_metrics() -> None:
-    """Register data histogram metrics before configure_metrics() in isolated shards."""
+def _ensure_observability() -> None:
+    """Initialize testing logging observability in isolated shards."""
     reset_for_testing()
-    register_metrics()
     init(
         ObservabilityConfig(environment=Environment.TESTING, pytest_running=True),
         force=True,

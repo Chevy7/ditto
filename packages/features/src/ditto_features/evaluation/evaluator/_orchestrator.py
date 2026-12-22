@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import polars as pl
-from ditto_kernel.tracing import traced
 
 from ditto_features.evaluation.contracts import (
     ClosePriceProvider,
@@ -90,7 +89,6 @@ class FactorEvaluator:
         self._rf_provider = risk_factor_provider
         self._rf_ids = risk_factor_ids or []
 
-    @traced("analytics.evaluation.evaluate")
     def evaluate(
         self,
         factor_df: pl.DataFrame,

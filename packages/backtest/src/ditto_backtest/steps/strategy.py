@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from ditto_kernel import traced
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 
@@ -45,7 +44,6 @@ class StrategyStep:
         self._input_bundle_builder = input_bundle_builder
         self._use_account_weights = use_account_weights
 
-    @traced("backtest.step.strategy")
     def execute(self, ctx: StepContext) -> StepResult:
         """运行策略 Pipeline。"""
         if not ctx.is_rebalance_day:

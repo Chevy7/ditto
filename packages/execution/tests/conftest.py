@@ -26,8 +26,6 @@ def init_observability() -> Generator[None]:
         pytest_running=True,
         assertions_enabled=False,
         verbose_logging=False,
-        tracing_enabled=False,
-        metrics_enabled=False,
     )
     init(config, force=True)
     yield

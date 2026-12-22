@@ -12,7 +12,7 @@ from dataclasses import asdict
 from typing import Any
 
 import orjson
-from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation import SQLitePool, logger
 
 from ditto_strategy._internal import utc_now
 from ditto_strategy.runs.models import (
@@ -287,7 +287,6 @@ class SQLiteStrategyRunWriter:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.strategy_run_writer.init_schema")
     def init_schema(self) -> None:
         """Create strategy_run table + indexes (idempotent)."""
         _init_schema(self._pool)
@@ -377,7 +376,6 @@ class SQLiteStrategyRunWriter:
             )
             return True
 
-    @traced("store.strategy_run_writer.save")
     def save(self, record: StrategyRunRecord) -> bool:
         """Insert a run without replacing an existing lifecycle fact."""
         conn = self._pool.get_connection()
@@ -410,7 +408,6 @@ class SQLiteStrategyRunWriter:
         )
         return cursor.rowcount > 0
 
-    @traced("store.strategy_run_writer.update_status")
     def update_status(
         self,
         run_id: str,
@@ -445,7 +442,6 @@ class SQLiteStrategyRunWriter:
         )
         return updated > 0
 
-    @traced("store.strategy_run_writer.retry_failed")
     def retry_failed(self, run_id: str, *, config_json: str = "") -> bool:
         """CAS reset one failed deterministic run for an explicit retry."""
         conn = self._pool.get_connection()
@@ -463,7 +459,6 @@ class SQLiteStrategyRunWriter:
         )
         return updated > 0
 
-    @traced("store.strategy_run_writer.delete_terminal_run")
     def delete_terminal_run(self, run_id: str) -> bool:
         """Delete a failed or cancelled run record without touching active/completed."""
         conn = self._pool.get_connection()
@@ -475,7 +470,6 @@ class SQLiteStrategyRunWriter:
         self._pool.commit()
         return cursor.rowcount > 0
 
-    @traced("store.strategy_run_writer.mark_pending_failed")
     def mark_pending_failed(self, run_id: str, error_message: str = "") -> bool:
         """Fail only an unclaimed pending run, preserving a running owner."""
         conn = self._pool.get_connection()
@@ -493,7 +487,6 @@ class SQLiteStrategyRunWriter:
         )
         return updated > 0
 
-    @traced("store.strategy_run_writer.refresh_blocked_evidence")
     def refresh_blocked_evidence(self, run_id: str, *, config_json: str) -> bool:
         """Refresh current required-data evidence without reopening the run."""
         conn = self._pool.get_connection()
@@ -511,7 +504,6 @@ class SQLiteStrategyRunWriter:
         )
         return updated > 0
 
-    @traced("store.strategy_run_writer.update_progress")
     def update_progress(
         self,
         run_id: str,
@@ -552,12 +544,10 @@ class SQLiteStrategyRunCheckpointWriter:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.strategy_run_checkpoint_writer.init_schema")
     def init_schema(self) -> None:
         """Create backtest_run_checkpoint tables and indexes."""
         _init_schema(self._pool)
 
-    @traced("store.strategy_run_checkpoint_writer.save")
     def save_checkpoint(self, record: StrategyRunCheckpointRecord) -> None:
         """UPSERT the latest checkpoint for a strategy run."""
         updated_at = record.updated_at or utc_now()
@@ -627,7 +617,6 @@ class SQLiteStrategyRunReader:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.strategy_run_reader.get")
     def get(self, run_id: str) -> StrategyRunRecord | None:
         """Get a strategy run by run_id."""
         conn = self._pool.get_connection()
@@ -636,14 +625,12 @@ class SQLiteStrategyRunReader:
             return None
         return _row_to_record(row)
 
-    @traced("store.strategy_run_reader.list_by_strategy")
     def list_by_strategy(self, strategy_id: str) -> list[StrategyRunRecord]:
         """List all runs for a given strategy_id ordered by started_at DESC."""
         conn = self._pool.get_connection()
         rows = conn.execute(_LIST_BY_STRATEGY_SQL, (strategy_id,)).fetchall()
         return [_row_to_record(row) for row in rows]
 
-    @traced("store.strategy_run_reader.list_runs")
     def list_runs(
         self,
         *,
@@ -706,7 +693,6 @@ class SQLiteStrategyRunReader:
             0
         ]["match_count"]
 
-    @traced("store.strategy_run_reader.list_by_parent")
     def list_by_parent(self, parent_run_id: str) -> list[StrategyRunRecord]:
         """列出指定运行的所有重放记录."""
         conn = self._pool.get_connection()
@@ -720,7 +706,6 @@ class SQLiteStrategyRunCheckpointReader:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.strategy_run_checkpoint_reader.get_latest")
     def get_latest_checkpoint(self, run_id: str) -> StrategyRunCheckpointRecord | None:
         """Get the latest checkpoint row for a strategy run."""
         conn = self._pool.get_connection()
@@ -729,7 +714,6 @@ class SQLiteStrategyRunCheckpointReader:
             return None
         return _row_to_checkpoint_record(row)
 
-    @traced("store.strategy_run_checkpoint_reader.list_by_strategy")
     def list_checkpoints_by_strategy(
         self,
         strategy_id: str,

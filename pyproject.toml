@@ -26,8 +26,6 @@ dependencies = [
     "keyring>=25.0,<26",
     "loguru>=0.7,<1",
     "numpy>=2.0,<3",
-    "opentelemetry-api>=1.28,<2",
-    "opentelemetry-sdk>=1.28,<2",
     "orjson>=3.10,<4",
     "polars>=1.9,<2",
     "pydantic>=2.10,<3",
@@ -169,6 +167,7 @@ select = [
     "D",
     "PT",
     "ANN",
+    "ASYNC",
     "S",
     "T10",
     "T20",
@@ -240,11 +239,6 @@ unfixable = []
 "apps/backend/src/ditto_apps/models/fundamental.py" = ["RUF001"]
 "apps/backend/src/ditto_apps/models/market.py" = ["RUF001"]
 
-# Kernel tracing — Protocol __call__ 和通用装饰器签名不可避免使用 Any
-"packages/kernel/src/ditto_kernel/tracing.py" = ["ANN401", "D102"]
-# Observability bridge — 桥接函数签名需匹配 TraceHandler Protocol（Any）
-"apps/backend/src/ditto_apps/registry/infra/observability.py" = ["ANN401"]
-
 # E2E 测试
 "apps/backend/tests/e2e/*.py" = ["S101", "PLR2004", "D", "ANN", "E501"]
 
@@ -273,6 +267,11 @@ max-complexity = 10
 # flake8-tidy-imports: 禁止特定 API 导入
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pandas".msg = "Use polars instead"
+"opentelemetry".msg = "OpenTelemetry SDK was retired in local-223; use structured Loguru logging via ditto_platform.foundation.logger"
+"openpyxl".msg = "Retired in local-223; use python-calamine instead"
+"xlrd".msg = "Retired in local-223; use python-calamine instead"
+"limits".msg = "Retired in local-223; use pyrate-limiter instead"
+"xxhash".msg = "Retired in local-223; use stdlib hashlib instead"
 
 # ===================================================================
 # Astral ty (Rust 类型检查)

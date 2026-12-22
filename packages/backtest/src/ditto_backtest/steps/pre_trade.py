@@ -27,7 +27,6 @@ from ditto_execution.reality.order import (
     minimum_order_rejection,
     order_rule_rejection,
 )
-from ditto_kernel import traced
 from ditto_kernel.clock import Clock
 from ditto_kernel.events import EventBus
 from ditto_kernel.order import OrderSide
@@ -82,7 +81,6 @@ class PreTradeStep:
         )
         self._sell_proceeds_available = same_batch_proceeds_for(engine_version)
 
-    @traced("backtest.step.pre_trade")
     def execute(self, ctx: StepContext) -> StepResult:
         """执行 PreTrade 校验循环。"""
         if not ctx.is_rebalance_day:

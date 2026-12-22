@@ -13,8 +13,6 @@ def _test_config() -> ObservabilityConfig:
         pytest_running=True,
         assertions_enabled=True,
         verbose_logging=False,
-        metrics_enabled=True,
-        tracing_enabled=False,
     )
 
 

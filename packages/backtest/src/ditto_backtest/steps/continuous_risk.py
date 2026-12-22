@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ditto_kernel import traced
-
 from ditto_backtest.risk_runtime import BacktestRiskContext, BacktestRiskRuntime
 from ditto_backtest.steps.types import StepContext, StepResult
 
@@ -16,7 +14,6 @@ class DailyContinuousRiskStep:
     def __init__(self, runtime: BacktestRiskRuntime | None) -> None:
         self._runtime = runtime
 
-    @traced("backtest.step.daily_continuous_risk")
     def execute(self, ctx: StepContext) -> StepResult:
         """Block the step chain whenever risk readiness is not explicitly ready."""
         if self._runtime is None:

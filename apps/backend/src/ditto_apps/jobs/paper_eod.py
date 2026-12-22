@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
 
 from ditto_application.commands.paper_session import (
     PaperSessionCommandHandler,
@@ -12,7 +11,7 @@ from ditto_application.commands.paper_session import (
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
-from ditto_platform.foundation import Metrics, SafeCounter
+from ditto_platform.foundation import logger
 
 __all__ = ["PaperEodJob", "PaperEodResult"]
 
@@ -48,22 +47,33 @@ class PaperEodJob:
                 )
             )
         except Exception:
-            _paper_eod_counter().add(1, attributes={"status": "failed"})
+            logger.exception(
+                "Paper EOD reconciliation failed",
+                event="paper_eod_completed",
+                session_id=session_id,
+                status="failed",
+            )
             raise
         if not reconciliation.balanced:
-            _paper_eod_counter().add(1, attributes={"status": "unbalanced"})
+            logger.error(
+                "Paper EOD reconciliation is unbalanced",
+                event="paper_eod_completed",
+                session_id=session_id,
+                status="unbalanced",
+                reconciliation_checksum=reconciliation.checksum,
+            )
             raise RuntimeError(
                 f"paper EOD reconciliation is unbalanced: {reconciliation.checksum}"
             )
-        _paper_eod_counter().add(1, attributes={"status": "completed"})
+        logger.info(
+            "Paper EOD reconciliation completed",
+            event="paper_eod_completed",
+            session_id=session_id,
+            status="completed",
+            recovered_execution_count=len(recovered),
+            reconciliation_checksum=reconciliation.checksum,
+        )
         return PaperEodResult(
             recovered_execution_count=len(recovered),
             reconciliation_checksum=reconciliation.checksum,
         )
-
-
-def _paper_eod_counter() -> SafeCounter:
-    return cast(
-        SafeCounter,
-        getattr(Metrics, "workstation_paper_eod", SafeCounter()),
-    )

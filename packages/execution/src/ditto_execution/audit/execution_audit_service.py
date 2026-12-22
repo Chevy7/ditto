@@ -16,7 +16,7 @@ from hashlib import sha256
 from typing import Any, cast
 
 import orjson
-from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation import SQLitePool, logger
 
 from ditto_execution._schema import EXECUTION_AUDIT_DDL
 from ditto_execution.audit.models import (
@@ -91,7 +91,6 @@ class ExecutionAuditService:
         """
         self._pool = pool
 
-    @traced("audit.init_schema")
     def init_schema(self) -> None:
         """创建 execution_audit 表和索引（幂等操作）。"""
         conn = self._pool.get_connection()
@@ -103,7 +102,6 @@ class ExecutionAuditService:
             event="audit_schema_init",
         )
 
-    @traced("audit.save_risk_log")
     def save_risk_log(
         self,
         run_id: str,
@@ -112,7 +110,6 @@ class ExecutionAuditService:
         """Append risk scans for the established audit consumers."""
         return self._append_rows(self._risk_rows(run_id, records))
 
-    @traced("audit.save_pre_trade_log")
     def save_pre_trade_log(
         self,
         run_id: str,
@@ -121,7 +118,6 @@ class ExecutionAuditService:
         """Append pre-trade decisions for the established audit consumers."""
         return self._append_rows(self._decision_rows(run_id, records))
 
-    @traced("audit.save_backtest_logs")
     def save_backtest_logs(
         self,
         run_id: str,
@@ -217,7 +213,6 @@ class ExecutionAuditService:
             for record in records
         ]
 
-    @traced("audit.save_trade_fill_log")
     def save_trade_fill_log(
         self,
         run_id: str,
@@ -265,7 +260,6 @@ class ExecutionAuditService:
         )
         return count
 
-    @traced("audit.save_risk_decision")
     def save_risk_decision(
         self,
         run_id: str,
@@ -313,7 +307,6 @@ class ExecutionAuditService:
         )
         return count
 
-    @traced("audit.save_repair_execution_log")
     def save_repair_execution_log(
         self,
         run_id: str,
@@ -356,7 +349,6 @@ class ExecutionAuditService:
         )
         return count
 
-    @traced("audit.save_account_baseline_log")
     def save_account_baseline_log(
         self,
         run_id: str,
@@ -388,7 +380,6 @@ class ExecutionAuditService:
         if commit:
             self._pool.commit()
 
-    @traced("audit.query")
     def query(
         self,
         run_id: str,
@@ -451,7 +442,6 @@ class ExecutionAuditService:
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
 
-    @traced("audit.query_timeline")
     def query_timeline(
         self,
         run_id: str,
@@ -475,7 +465,6 @@ class ExecutionAuditService:
         )
         return tuple(self._row_to_timeline_entry(row) for row in rows)
 
-    @traced("audit.query_operating_timeline")
     def query_operating_timeline(
         self,
         run_id: str,

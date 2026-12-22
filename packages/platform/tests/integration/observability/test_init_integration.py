@@ -1,10 +1,4 @@
-"""
-初始化集成测试.
-
-测试 init(), shutdown() 等核心功能.
-
-使用真实组件验证可观测性系统初始化和关闭流程与 OpenTelemetry SDK 的集成.
-"""
+"""初始化集成测试（结构化日志单栈 init / shutdown 生命周期）。"""
 
 from __future__ import annotations
 
@@ -12,8 +6,8 @@ from typing import Any, TypedDict, Unpack, cast
 
 import pytest
 from ditto_platform.foundation import (
-    Metrics,
     init,
+    logger,
     reset_for_testing,
     shutdown,
 )
@@ -41,7 +35,6 @@ def _test_config(**overrides: Unpack[_TestConfigKwargs]) -> ObservabilityConfig:
         "assertions_enabled": True,
         "verbose_logging": False,
     }
-    # 覆写参数经 Unpack[TypedDict] 调用侧受检；合并字典构造点单点放宽。
     return ObservabilityConfig(**cast("dict[str, Any]", {**values, **overrides}))
 
 
@@ -63,47 +56,42 @@ class TestInit:
         init(_test_config(), force=True)
         first_registry_state = _is_initialized()
 
-        # [REVIEW] force，应该被忽略
         init(_test_config())
         second_registry_state = _is_initialized()
 
         assert first_registry_state is True
         assert second_registry_state is True
 
-    def test_init_with_custom_parameters(self) -> None:
-        """测试生产配置以进程内 provider 完成初始化与关闭（无远端 OTLP 依赖）."""
+    def test_init_with_custom_parameters(self, tmp_path) -> None:
+        """测试生产配置以单栈日志完成初始化与关闭（无 OTel 依赖）."""
         reset_for_testing()
         config = ObservabilityConfig(
             service_name="test_service",
             environment=Environment.PRODUCTION,
+            log_dir=str(tmp_path / "logs"),
             log_level="WARNING",
+            log_to_console=False,
         )
         try:
             init(config, force=True)
             assert _is_initialized() is True
-            Metrics.api_requests.add(1, {"endpoint": "/health"})
+            logger.warning("init smoke", event="init_smoke")
         finally:
             shutdown()
         assert _is_initialized() is False
 
-    def test_init_environment_alias_dev(self) -> None:
-        """测试环境简写 'dev' 映射到 'development'."""
+    def test_init_rejects_different_config_without_force(self) -> None:
+        """测试不同配置重复初始化会被拒绝."""
         reset_for_testing()
         init(_test_config(), force=True)
         with pytest.raises(RuntimeError):
             init(_test_config(service_name="other"))
 
-    def test_init_environment_alias_test(self) -> None:
-        """测试环境简写 'test' 映射到 'testing'."""
+    def test_init_force_reinitializes(self) -> None:
+        """测试 force=True 可覆盖重新初始化."""
         reset_for_testing()
         init(_test_config(), force=True)
-        init(_test_config(), force=True)
-        assert _is_initialized() is True
-
-    def test_init_environment_alias_prod(self) -> None:
-        """测试环境简写 'prod' 映射到 'production'."""
-        reset_for_testing()
-        init(_test_config(), force=True)
+        init(_test_config(service_name="other"), force=True)
         assert _is_initialized() is True
 
 
@@ -125,11 +113,9 @@ class TestShutdown:
         reset_for_testing()
         init(_test_config(), force=True)
 
-        # [REVIEW] shutdown
         shutdown()
         assert _is_initialized() is False
 
-        # [REVIEW] shutdown 不应该报错
         shutdown()
         assert _is_initialized() is False
 
@@ -138,19 +124,5 @@ class TestShutdown:
         reset_for_testing()
         assert _is_initialized() is False
 
-        # [REVIEW]
         shutdown()
         assert _is_initialized() is False
-
-    def test_shutdown_logs_debug_message(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """测试 shutdown() 记录调试日志."""
-        reset_for_testing()
-        init(_test_config(assertions_enabled=False), force=True)
-
-        with caplog.at_level("DEBUG"):
-            shutdown()
-
-        # [REVIEW](即使 shutdown 失败也会记录调试信息)
-        # [REVIEW] OpenTelemetry provider 的行为

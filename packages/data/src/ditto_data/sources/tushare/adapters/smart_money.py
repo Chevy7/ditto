@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Final
 
 import polars as pl
-from ditto_platform.foundation import logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -144,7 +144,6 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
     def _is_skipped(self, *keys: str) -> bool:
         return any(self._optional_skip.get(k, False) for k in keys)
 
-    @traced("source.tushare.fetch_holder_number")
     def fetch_holder_number(
         self,
         *,
@@ -183,7 +182,6 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
             pl.lit("tushare", dtype=pl.String).alias("source"),
         )
 
-    @traced("source.tushare.fetch_holder_trade")
     def fetch_holder_trade(
         self,
         *,
@@ -236,7 +234,6 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
             pl.lit("tushare", dtype=pl.String).alias("source"),
         )
 
-    @traced("source.tushare.fetch_industry_flow_ths")
     def fetch_industry_flow_ths(
         self,
         *,
@@ -280,7 +277,6 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
             pl.lit("tushare", dtype=pl.String).alias("source"),
         )
 
-    @traced("source.tushare.fetch_moneyflow_dc")
     def fetch_moneyflow_dc(
         self,
         *,

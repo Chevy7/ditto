@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ditto_kernel import traced
-
 from ditto_backtest.portfolio_construction import (
     PortfolioConstructionContext,
     PortfolioConstructor,
@@ -20,7 +18,6 @@ class PortfolioConstructionStep:
         """Store the optional provider; ``None`` preserves legacy behavior."""
         self._constructor = constructor
 
-    @traced("backtest.step.portfolio_construction")
     def execute(self, ctx: StepContext) -> StepResult:
         """Replace the candidate target or return an explicit failed step."""
         if not ctx.is_rebalance_day or self._constructor is None:

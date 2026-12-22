@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
@@ -26,7 +26,6 @@ class CapitalIndexTushareAdapter(BaseTushareAdapter):
 
     """
 
-    @traced("source.tushare.fetch_index_weight")
     def fetch_index_weight(
         self,
         index_code: str,
@@ -114,17 +113,8 @@ class CapitalIndexTushareAdapter(BaseTushareAdapter):
                 )
             )
 
-        Metrics.data_records.add(
-            df.height,
-            {
-                "source": "tushare",
-                "dataset": "index_weight",
-                "status": "success",
-            },
-        )
         return df
 
-    @traced("source.tushare.fetch_index_composition")
     def fetch_index_composition(
         self,
         index_code: str,
@@ -211,14 +201,6 @@ class CapitalIndexTushareAdapter(BaseTushareAdapter):
                 "Tushare index composition fetched",
                 event="tushare_index_composition_fetch_complete",
                 row_count=row_count,
-            )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "index_composition",
-                    "status": "success",
-                },
             )
 
             return result

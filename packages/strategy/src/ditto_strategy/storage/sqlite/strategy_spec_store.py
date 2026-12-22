@@ -17,7 +17,7 @@ import sqlite3
 from typing import Any, cast
 
 import orjson
-from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation import SQLitePool, logger
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.errors import CorruptMutationReceiptError
@@ -365,7 +365,6 @@ class SQLiteStrategySpecWriter:
             self._pool.commit()
             self._schema_ready = True
 
-    @traced("store.spec_writer.init_schema")
     def init_schema(self) -> None:
         """Create strategy_spec and companion state tables (idempotent)."""
         conn = self._pool.get_connection()
@@ -377,7 +376,6 @@ class SQLiteStrategySpecWriter:
             event="spec_schema_init",
         )
 
-    @traced("store.spec_writer.save")
     def save(
         self,
         record: StrategySpecRecord,
@@ -418,7 +416,6 @@ class SQLiteStrategySpecWriter:
             version=record.version,
         )
 
-    @traced("store.spec_writer.activate_version")
     def activate_version(
         self,
         strategy_id: str,
@@ -504,7 +501,6 @@ class SQLiteStrategySpecReader:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.spec_reader.get_spec")
     def get_spec(
         self, strategy_id: str, version: int | None = None
     ) -> StrategySpecRecord | None:
@@ -520,7 +516,6 @@ class SQLiteStrategySpecReader:
             raise
         return None if row is None else _row_to_record(row)
 
-    @traced("store.spec_reader.list_specs")
     def list_specs(self) -> list[StrategySpecRecord]:
         """List all strategy specs (latest version per strategy_id)."""
         conn = self._pool.get_connection()
@@ -532,7 +527,6 @@ class SQLiteStrategySpecReader:
             raise
         return [_row_to_record(row) for row in rows]
 
-    @traced("store.spec_reader.list_versions")
     def list_versions(self, strategy_id: str) -> list[StrategySpecRecord]:
         """List all versions for a given strategy_id, ordered by version DESC."""
         conn = self._pool.get_connection()

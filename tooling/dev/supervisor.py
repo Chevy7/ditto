@@ -45,8 +45,6 @@ type SignalHandler = (
 )
 _OBS_CFG = (
     "LOG_LEVEL={level}\nLOG_FORMAT=console\nLOG_TO_CONSOLE=true\nLOG_TO_FILE=true\n"
-    "TRACING_ENABLED=true\nTRACING_EXPORTER=none\nTRACING_SAMPLE_RATE=1\n"
-    "METRICS_ENABLED=false\nMETRICS_EXPORTER=none\n"
 )
 _DATA_SRC_CFG = (
     "TUSHARE_TOKEN=ditto-isolated-placeholder\nFRED_API_KEY=\n"
@@ -111,7 +109,6 @@ def isolated_runtime_environment(
         DITTO_ALLOW_REAL_DATA="0",
         DITTO_RUNTIME_PROFILE="development-isolated",
         ENVIRONMENT="development",
-        OTEL_SDK_DISABLED="false",
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
         PYTHONUNBUFFERED="1",
     )

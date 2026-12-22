@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import patch
-
 import polars as pl
 from ditto_data.sources.tushare.adapters.fundamental import _CASH_FLOW_FIELDS
 from ditto_data.sources.tushare.processors.mappings.capital import CASH_FLOW_MAPPING
@@ -32,9 +29,7 @@ def test_official_field_names_survive_transform() -> None:
             "n_incr_cash_cash_equ": [72.0],
         }
     )
-    metrics = SimpleNamespace(data_records=SimpleNamespace(add=lambda *a, **k: None))
-    with patch("ditto_data.sources.tushare.processors.transformer.Metrics", metrics):
-        result = TushareDataTransformer.transform(frame, "cash_flow", CASH_FLOW_MAPPING)
+    result = TushareDataTransformer.transform(frame, "cash_flow", CASH_FLOW_MAPPING)
 
     row = result.to_dicts()[0]
     assert row["operating_cash_flow"] == 100.0

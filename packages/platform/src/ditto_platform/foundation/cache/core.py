@@ -4,7 +4,6 @@
 本模块提供基于 cachebox.VTTLCache 的通用缓存封装，支持：
 - TTL 过期和 LRU 淘汰（由 cachebox 提供）
 - 单条目 TTL 和全局默认 TTL
-- OpenTelemetry 指标集成
 - 模式失效（fnmatch 风格）
 - 缓存统计信息
 - 可选的自定义时间源（用于确定性测试）
@@ -18,8 +17,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import cachebox
-
-from ditto_platform.foundation.observability import Metrics
 
 
 @dataclass(frozen=True)
@@ -52,7 +49,6 @@ class DataCache[T]:
     特性：
     - TTL 过期和 LRU 淘汰（由 cachebox.VTTLCache 提供）
     - 支持单条目 TTL 和全局默认 TTL
-    - OpenTelemetry 指标记录
     - 模式失效（fnmatch 风格）
     - 线程安全（cachebox 内置锁）
     - 可选的自定义时间源（用于确定性测试）
@@ -123,14 +119,10 @@ class DataCache[T]:
         # 默认模式：依赖 cachebox 的内置 TTL
         try:
             value: T = self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_hit.add(1, {"type": "data_cache"})
-            self._hit_count += 1  # 同步维护本地计数器
+            self._hit_count += 1
             return value
         except KeyError:
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
-            self._miss_count += 1  # 同步维护本地计数器
+            self._miss_count += 1
             return default
 
     def _get_with_custom_time(self, key: str, default: T | None) -> T | None:
@@ -142,8 +134,6 @@ class DataCache[T]:
 
         entry = self._ttl_entries.get(key)
         if entry is None:
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
             self._miss_count += 1
             return default
 
@@ -156,14 +146,10 @@ class DataCache[T]:
                 del self._cache[key]
             except KeyError:
                 pass
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
             self._miss_count += 1
             return default
 
         # 未过期，返回值
-        if self._enable_metrics:
-            Metrics.cache_hit.add(1, {"type": "data_cache"})
         self._hit_count += 1
         return entry.value
 
@@ -238,9 +224,7 @@ class DataCache[T]:
 
         try:
             del self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_invalidations.add(1)
-            self._invalidation_count += 1  # 同步维护本地计数器
+            self._invalidation_count += 1
             return True
         except KeyError:
             return False
@@ -265,9 +249,7 @@ class DataCache[T]:
                 del self._ttl_entries[key]
 
             del self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_invalidations.add(1)
-            self._invalidation_count += 1  # 同步维护本地计数器
+            self._invalidation_count += 1
         return len(keys_to_delete)
 
     def clear(self) -> None:

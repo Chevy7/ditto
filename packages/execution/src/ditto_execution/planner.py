@@ -18,7 +18,6 @@ from typing import Protocol
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.microstructure import normalize_board
 from ditto_kernel.order import OrderSide, OrderType
-from ditto_kernel.tracing import traced
 from ditto_kernel.trading import (
     DEFAULT_LOT_SIZE,
     InstrumentRules,
@@ -126,7 +125,6 @@ class SimpleExecutionPlanner:
         self._default_lot_size = default_lot_size
         self._default_order_type = default_order_type
 
-    @traced("engine.execution.plan")
     def plan(
         self,
         target: TargetPortfolioLike,

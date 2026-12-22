@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError, SourceFetchError
@@ -211,7 +211,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
             dates, on=identity, how="left", validate="m:1", maintain_order="left"
         )
 
-    @traced("source.tushare.fetch_etf_basic")
     def _fetch_etf_basic(self) -> pl.DataFrame:
         logger.info(
             "Fetching Tushare ETF basic info",
@@ -228,7 +227,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 response, "etf_basic", ETF_BASIC_MAPPING
             )
 
-    @traced("source.tushare.fetch_etf_daily")
     def fetch_etf_daily(
         self,
         trade_date: str | None = None,
@@ -475,7 +473,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 "etf_daily",
             )
 
-    @traced("source.tushare.fetch_fund_adj")
     def fetch_fund_adj(
         self,
         trade_date: str | None = None,
@@ -585,7 +582,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 response, "fund_adj", FUND_ADJ_MAPPING
             )
 
-    @traced("source.tushare.fetch_fund_nav")
     def fetch_fund_nav(
         self,
         trade_date: str | None = None,
@@ -693,7 +689,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 )
             return result
 
-    @traced("source.tushare.fetch_fund_share")
     def fetch_fund_share(
         self,
         trade_date: str | None = None,
@@ -745,13 +740,8 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 response, "fund_share", FUND_SHARE_MAPPING
             )
         result = _listed_fund_shares(result, market_day)
-        Metrics.data_records.add(
-            len(result),
-            {"source": "tushare", "dataset": "fund_share", "status": "success"},
-        )
         return result
 
-    @traced("source.tushare.fetch_etf_limit")
     def fetch_etf_limit(
         self,
         *,

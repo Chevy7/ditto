@@ -9,8 +9,6 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
-from ditto_kernel import traced
-
 from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.statistics._types import PortfolioStatistics
@@ -53,7 +51,6 @@ def total_return(navs: list[float]) -> float:
 # ---------------------------------------------------------------------------
 
 
-@traced("backtest.statistics.portfolio")
 def compute_portfolio_statistics(
     collector: ExecutionAuditCollector,
     *,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -81,9 +80,6 @@ from ditto_application.processes.execution.backtest_config_validation import (
 )
 from ditto_application.processes.execution.backtest_lineage import (
     record_backtest_lineage,
-)
-from ditto_application.processes.execution.backtest_metrics import (
-    build_step_metrics_callback,
 )
 from ditto_application.processes.execution.backtest_process_types import (
     BacktestLineageConfig,
@@ -616,7 +612,6 @@ class BacktestService:
                 options=options,
             ),
         )
-        t0 = time.monotonic()
         try:
             engine_result = engine_loop.run()
         finally:
@@ -630,18 +625,6 @@ class BacktestService:
                 completed_days={day for day, _ in collector.get_daily_snapshots()},
             )
         self._last_run_cancelled = engine_result.cancelled
-        elapsed = time.monotonic() - t0
-
-        # 回测指标记录（application 桥接 backtest → platform Metrics）
-        try:
-            from ditto_platform.foundation import Metrics as _Metrics  # noqa: PLC0415
-
-            _Metrics.backtest_duration.record(elapsed)
-            _Metrics.backtest_trading_days.add(
-                engine_result.total_trades + len(engine_result.skipped_dates)
-            )
-        except Exception:  # noqa: S110
-            pass  # 指标记录不阻断主流程
 
         # 构建 BacktestReport
         self._emit_stage(
@@ -865,7 +848,6 @@ class BacktestService:
             restore_runtime_state=self._restore_runtime_state(),
             portfolio_constructor=self._options.portfolio_constructor,
             risk_runtime=self._options.risk_runtime,
-            on_step_complete=build_step_metrics_callback(),
         )
 
     def _restore_runtime_state(self) -> BacktestRuntimeStateSnapshot | None:

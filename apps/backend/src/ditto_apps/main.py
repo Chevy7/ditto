@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 import os
 import threading
-import time
 from collections.abc import AsyncGenerator
 from contextlib import ExitStack, asynccontextmanager
 from typing import Protocol, TypeVar, cast
@@ -25,7 +24,6 @@ from ditto_platform.foundation import (
     ConfigInitCoordinator,
     ConfigInitError,
     InitScope,
-    Metrics,
     Settings,
     SQLitePool,
     get_environment,
@@ -108,18 +106,7 @@ class ORJSONResponse(JSONResponse):
 
     def render(self, content: object) -> bytes:
         """使用 orjson 序列化内容."""
-        # 记录序列化指标
-        start_time = time.monotonic()
-
-        # 使用 orjson 序列化
-        result = orjson.dumps(content)
-
-        # 记录序列化耗时
-        duration = time.monotonic() - start_time
-        Metrics.json_serialize_duration.record(duration)
-        Metrics.json_bytes_total.add(len(result))
-
-        return result
+        return orjson.dumps(content)
 
 
 def _resolve_scheduler_auto_catchup(*, is_testing: bool) -> bool:
