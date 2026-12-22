@@ -187,6 +187,82 @@ export function SystemOverviewRight({
 						)}
 					</div>
 				)}
+
+				{health.ingestion_telemetry && (
+					<div data-testid="system-ingestion-telemetry" className="border-t border-(--border-subtle) pt-2">
+						<div className="flex items-center justify-between gap-2">
+							<span className="font-semibold text-(--text-primary)">摄取传输遥测（AIMD / 熔断）</span>
+							<StatusBadge
+								label={
+									health.ingestion_telemetry.circuit_breaker_state === "open"
+										? "熔断 OPEN"
+										: health.ingestion_telemetry.circuit_breaker_state === "half_open"
+											? "半开探测"
+											: "通道正常"
+								}
+								variant={
+									health.ingestion_telemetry.circuit_breaker_state === "open"
+										? "critical"
+										: health.ingestion_telemetry.circuit_breaker_state === "half_open"
+											? "warning"
+											: "healthy"
+								}
+								size="sm"
+							/>
+						</div>
+						<p className="mt-1 font-data tabular-nums text-(--text-secondary)">
+							并发通道 {health.ingestion_telemetry.effective_fetch_lanes}/
+							{health.ingestion_telemetry.configured_fetch_lanes} · 24h 重试{" "}
+							{health.ingestion_telemetry.last_24h_transient_retries ?? 0} 次 · 回补礼让锁{" "}
+							{health.ingestion_telemetry.bootstrap_lock_active ? "占用中" : "空闲"}
+						</p>
+						{health.ingestion_telemetry.waves_deferred_by_bootstrap &&
+							health.ingestion_telemetry.waves_deferred_by_bootstrap.length > 0 && (
+								<p className="mt-0.5 font-data text-(--status-warn-fg)">
+									已礼让波次：{health.ingestion_telemetry.waves_deferred_by_bootstrap.join(", ")}
+								</p>
+							)}
+					</div>
+				)}
+
+				{health.strategy_gate_decisions && health.strategy_gate_decisions.length > 0 && (
+					<div data-testid="system-strategy-gate-decisions" className="border-t border-(--border-subtle) pt-2">
+						<div className="flex items-center justify-between gap-2">
+							<span className="font-semibold text-(--text-primary)">
+								单策略信号放行矩阵（{health.strategy_gate_decisions.length} 策略）
+							</span>
+						</div>
+						<ul className="mt-1.5 space-y-1 font-data tabular-nums">
+							{health.strategy_gate_decisions.map((decision) => (
+								<li key={decision.strategy_id} className="flex items-center justify-between gap-2">
+									<span className="min-w-0 truncate text-(--text-primary)">
+										{decision.strategy_name}
+										{decision.blocked_by_datasets && decision.blocked_by_datasets.length > 0
+											? ` · 缺 ${decision.blocked_by_datasets.join(",")}`
+											: ""}
+									</span>
+									<StatusBadge
+										label={
+											decision.status === "emitted"
+												? "已放行"
+												: decision.status === "held_pending_recovery"
+													? "待 Wave3 补发"
+													: "C0 阻断"
+										}
+										variant={
+											decision.status === "emitted"
+												? "healthy"
+												: decision.status === "held_pending_recovery"
+													? "warning"
+													: "critical"
+										}
+										size="sm"
+									/>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
 			</section>
 
 			{/* 3. Intraday High-Speed Source & Tier-2 Cache */}

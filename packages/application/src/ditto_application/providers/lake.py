@@ -14,7 +14,8 @@ from ditto_data.ingestion.bootstrap import BootstrapSources, DataLakeBootstrap
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.ingestion.signal_gate import (
-    extract_strategy_dsl_datasets,
+    PerStrategyGateDecision,
+    StrategyDatasetRequirement,
 )
 from ditto_data.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.ingestion.wave_scheduler import (
@@ -61,6 +62,10 @@ from ditto_features.custom_factors import (
 from ditto_features.panel.combiner import FactorCombinerService
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_features.panel.pipeline import FactorLabService
+from ditto_features.panel.strategy_dependencies import (
+    extract_strategies_ast_datasets,
+    extract_strategy_ast_datasets,
+)
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import WorkstationDatabase
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -285,6 +290,164 @@ def _adapt_wave_handler(
     return _wrapped
 
 
+def _build_scheduler_alert_callbacks(
+    signal_context: WaveSchedulerSignalContext,
+) -> tuple[
+    Callable[[date, tuple[str, ...]], None],
+    Callable[[date, tuple[str, ...], tuple[PerStrategyGateDecision, ...]], None],
+    Callable[[str, date, str], None],
+    Callable[[date, int, str], None],
+]:
+    def _on_tier2_degraded_alert(
+        target_date: date, degraded_datasets: tuple[str, ...]
+    ) -> None:
+        alert_svc = signal_context.alert_service
+        if alert_svc is None or not degraded_datasets:
+            return
+        alert_svc.notify_dq_severe(
+            target_date=target_date.isoformat(),
+            count=len(degraded_datasets),
+            detail=(
+                "EOD signal emitted with degraded Tier 2 datasets: "
+                + ", ".join(degraded_datasets)
+            ),
+            wave="eod_signal_tier2_degraded",
+        )
+
+    def _on_partial_hold_alert(
+        target_date: date,
+        emitted_ids: tuple[str, ...],
+        held_decisions: tuple[PerStrategyGateDecision, ...],
+    ) -> None:
+        alert_svc = signal_context.alert_service
+        if alert_svc is None:
+            return
+        held_details = tuple(
+            f"{d.strategy_name or d.strategy_id}({','.join(d.blocked_by_datasets)})"
+            for d in held_decisions
+        )
+        alert_svc.notify_strategy_partial_hold(
+            target_date=target_date.isoformat(),
+            emitted_strategies=emitted_ids,
+            held_details=held_details,
+        )
+
+    def _on_historical_tamper_blocked(
+        dataset_key: str, target_date: date, detail: str
+    ) -> None:
+        alert_svc = signal_context.alert_service
+        if alert_svc is None:
+            return
+        alert_svc.notify_historical_tamper_blocked(
+            dataset_key=dataset_key,
+            target_date=target_date.isoformat(),
+            detail=detail,
+        )
+
+    def _on_calendar_hole_detected(
+        target_date: date, hole_count: int, summary: str
+    ) -> None:
+        alert_svc = signal_context.alert_service
+        if alert_svc is None:
+            return
+        alert_svc.notify_calendar_hole_detected(
+            target_date=target_date.isoformat(),
+            hole_summary=summary,
+            hole_count=hole_count,
+        )
+
+    return (
+        _on_tier2_degraded_alert,
+        _on_partial_hold_alert,
+        _on_historical_tamper_blocked,
+        _on_calendar_hole_detected,
+    )
+
+
+def _build_scheduler_signal_callbacks(
+    *,
+    catalog_store: LakeCatalogStore,
+    signal_context: WaveSchedulerSignalContext,
+) -> tuple[
+    Callable[..., None],
+    Callable[[], frozenset[str]],
+    Callable[[], tuple[StrategyDatasetRequirement, ...]],
+    Callable[[date], frozenset[str]],
+    Callable[[date], bool],
+    Callable[[date, tuple[str, ...]], None],
+    Callable[[date, tuple[str, ...], tuple[PerStrategyGateDecision, ...]], None],
+    Callable[[str, date, str], None],
+    Callable[[date, int, str], None],
+]:
+    def _non_primary_provenance() -> dict[str, str]:
+        return {
+            wm.dataset_key: wm.source
+            for wm in catalog_store.list_watermarks()
+            if wm.source in {"eltdx_emergency", "fuyao_fallback"}
+        }
+
+    def _on_eod_signal_ready(
+        target_date: date,
+        *,
+        degraded_datasets: tuple[str, ...] = (),
+        only_strategy_ids: tuple[str, ...] | None = None,
+    ) -> None:
+        signal_context.eod_signal_automation.on_eod_signal_ready(
+            target_date,
+            degraded_datasets=degraded_datasets,
+            only_strategy_ids=only_strategy_ids,
+            data_provenance=_non_primary_provenance(),
+        )
+
+    def _active_strategy_datasets() -> frozenset[str]:
+        return extract_strategies_ast_datasets(
+            signal_context.strategy_store.list_active()
+        )
+
+    def _active_strategy_requirements() -> tuple[StrategyDatasetRequirement, ...]:
+        return tuple(
+            StrategyDatasetRequirement(
+                strategy_id=spec.strategy_id,
+                strategy_name=spec.name,
+                asset_class=spec.universe.asset_class,
+                required_datasets=extract_strategy_ast_datasets(spec),
+            )
+            for spec in signal_context.strategy_store.list_active()
+        )
+
+    def _emitted_strategy_ids(target_date: date) -> frozenset[str]:
+        return frozenset(
+            pkg.strategy_id
+            for pkg in signal_context.signal_store.list_by_date(target_date)
+        )
+
+    def _is_signal_emitted(target_date: date) -> bool:
+        emitted_ids = _emitted_strategy_ids(target_date)
+        active_specs = signal_context.strategy_store.list_active()
+        if active_specs:
+            return all(spec.strategy_id in emitted_ids for spec in active_specs)
+        return len(emitted_ids) > 0
+
+    (
+        _on_tier2_degraded_alert,
+        _on_partial_hold_alert,
+        _on_historical_tamper_blocked,
+        _on_calendar_hole_detected,
+    ) = _build_scheduler_alert_callbacks(signal_context)
+
+    return (
+        _on_eod_signal_ready,
+        _active_strategy_datasets,
+        _active_strategy_requirements,
+        _emitted_strategy_ids,
+        _is_signal_emitted,
+        _on_tier2_degraded_alert,
+        _on_partial_hold_alert,
+        _on_historical_tamper_blocked,
+        _on_calendar_hole_detected,
+    )
+
+
 class AppLakeProvider(Provider):
     """Register Data Layer v2 application processes, actions, and queries."""
 
@@ -507,48 +670,23 @@ class AppLakeProvider(Provider):
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
             fallback_guard=wave_sources.fallback_guard,
+            eltdx_emergency_adapter=wave_sources.capital_change_fetcher,
         )
 
-        def _on_eod_signal_ready(
-            target_date: date,
-            *,
-            degraded_datasets: tuple[str, ...] = (),
-        ) -> None:
-            signal_context.eod_signal_automation.on_eod_signal_ready(
-                target_date,
-                degraded_datasets=degraded_datasets,
-            )
-
-        def _active_strategy_datasets() -> frozenset[str]:
-            return extract_strategy_dsl_datasets(
-                signal_context.strategy_store.list_active()
-            )
-
-        def _is_signal_emitted(target_date: date) -> bool:
-            emitted_ids = {
-                pkg.strategy_id
-                for pkg in signal_context.signal_store.list_by_date(target_date)
-            }
-            active_specs = signal_context.strategy_store.list_active()
-            if active_specs:
-                return all(spec.strategy_id in emitted_ids for spec in active_specs)
-            return len(emitted_ids) > 0
-
-        def _on_tier2_degraded_alert(
-            target_date: date, degraded_datasets: tuple[str, ...]
-        ) -> None:
-            alert_svc = signal_context.alert_service
-            if alert_svc is None or not degraded_datasets:
-                return
-            alert_svc.notify_dq_severe(
-                target_date=target_date.isoformat(),
-                count=len(degraded_datasets),
-                detail=(
-                    "EOD signal emitted with degraded Tier 2 datasets: "
-                    + ", ".join(degraded_datasets)
-                ),
-                wave="eod_signal_tier2_degraded",
-            )
+        (
+            _on_eod_signal_ready,
+            _active_strategy_datasets,
+            _active_strategy_requirements,
+            _emitted_strategy_ids,
+            _is_signal_emitted,
+            _on_tier2_degraded_alert,
+            _on_partial_hold_alert,
+            _on_historical_tamper_blocked,
+            _on_calendar_hole_detected,
+        ) = _build_scheduler_signal_callbacks(
+            catalog_store=catalog_store,
+            signal_context=signal_context,
+        )
 
         on_refresh_master = (
             (
@@ -647,8 +785,13 @@ class AppLakeProvider(Provider):
                 on_weekly_dual_source_audit=weekly_dual_source_auditor,
                 on_monthly_calendar_refresh=on_monthly_calendar_refresh,
                 active_strategy_datasets_resolver=_active_strategy_datasets,
+                active_strategy_requirements_resolver=_active_strategy_requirements,
                 is_eod_signal_emitted=_is_signal_emitted,
+                emitted_strategy_ids_resolver=_emitted_strategy_ids,
                 on_tier2_degraded_alert=_on_tier2_degraded_alert,
+                on_partial_hold_alert=_on_partial_hold_alert,
+                on_historical_tamper_blocked=_on_historical_tamper_blocked,
+                on_calendar_hole_detected=_on_calendar_hole_detected,
                 refetch_instrument=build_equity_adj_refetcher_for_settings(
                     wave_sources.source_settings
                 ),
@@ -752,6 +895,7 @@ class AppLakeProvider(Provider):
         fallback_guard: FuyaoEmergencyFallbackGuard,
         source_settings: DataSourceSettings,
         lake_reader: LakePartitionReader,
+        strategy_store: SQLiteStrategySpecStore,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
         return SystemDataHealthQueryService(
@@ -761,6 +905,7 @@ class AppLakeProvider(Provider):
             tushare_configured=bool(source_settings.tushare_token),
             fred_configured=bool(source_settings.fred_api_key),
             lake_reader=lake_reader,
+            strategy_store=strategy_store,
         )
 
     @provide

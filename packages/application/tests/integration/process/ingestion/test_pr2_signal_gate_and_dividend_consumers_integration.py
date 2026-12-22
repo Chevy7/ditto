@@ -24,7 +24,6 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.ingestion.signal_gate import (
     evaluate_cross_wave_signal_gate,
-    extract_strategy_dsl_datasets,
 )
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
@@ -44,6 +43,9 @@ from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJou
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_features.panel.strategy_dependencies import (
+    extract_strategies_ast_datasets,
+)
 from ditto_kernel import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
@@ -354,12 +356,12 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
             factors=(
                 AlphaFactorTerm(
                     name="flow",
-                    expression="rank(moneyflow_net_inflow)",
+                    expression="cs_rank(eq.net_amount)",
                     weight=0.5,
                 ),
                 AlphaFactorTerm(
                     name="margin",
-                    expression="zscore(pledge_ratio)",
+                    expression="cs_zscore(eq.pledge_ratio)",
                     weight=0.5,
                 ),
             ),
@@ -368,7 +370,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
         created_at=now,
         updated_at=now,
     )
-    deps = extract_strategy_dsl_datasets([spec])
+    deps = extract_strategies_ast_datasets([spec])
     assert {"eq_moneyflow_daily", "corp_equity_pledge_weekly"}.issubset(deps)
 
     # Verify EodSignalPackage persists and round-trips degraded_datasets in SQLite.
@@ -863,7 +865,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
             factors=(AlphaFactorTerm(name="mom", expression="close", weight=1.0),),
             filter_rules=(
                 ScreenerFilterRule(
-                    column="moneyflow_net_inflow", operator="gt", threshold=0.0
+                    column="eq.net_amount", operator="gt", threshold=0.0
                 ),
             ),
             top_k=5,
@@ -876,7 +878,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         created_at=now,
         updated_at=now,
     )
-    deps = extract_strategy_dsl_datasets([etf_spec])
+    deps = extract_strategies_ast_datasets([etf_spec])
     assert {
         "etf_bar_daily",
         "corp_share_unlock_events",

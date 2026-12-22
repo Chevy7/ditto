@@ -107,6 +107,7 @@ class EodSignalPackage:
     regime_active: bool = True
     regime_note: str = ""
     degraded_datasets: tuple[str, ...] = ()
+    data_provenance: tuple[tuple[str, str], ...] = ()
 
 
 def _serialize_spec(spec: StrategySpec) -> str:
@@ -1297,6 +1298,7 @@ class SQLiteEodSignalStore:
             "regime_active": package.regime_active,
             "regime_note": package.regime_note,
             "degraded_datasets": list(package.degraded_datasets),
+            "data_provenance": dict(package.data_provenance),
             "items": [
                 {
                     "signal_id": i.signal_id,
@@ -1457,5 +1459,13 @@ def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackage:
         regime_note=str(data.get("regime_note", "")),
         degraded_datasets=tuple(
             str(ds) for ds in cast(list[object], data.get("degraded_datasets", ()))
+        ),
+        data_provenance=tuple(
+            sorted(
+                (str(k), str(v))
+                for k, v in cast(
+                    dict[object, object], data.get("data_provenance", {})
+                ).items()
+            )
         ),
     )

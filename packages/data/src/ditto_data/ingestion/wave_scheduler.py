@@ -36,19 +36,24 @@ from ditto_data.ingestion._bar_context import (
     load_prior_bar_frame,
     min_incoming_trade_date,
 )
+from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
     run_with_empty_suspect_retries,
 )
 from ditto_data.ingestion.signal_gate import (
+    PerStrategyGateDecision,
+    StrategyDatasetRequirement,
     evaluate_cross_wave_signal_gate,
+    evaluate_per_strategy_signal_gate,
 )
 from ditto_data.ingestion.waves import WAVE_DEFINITIONS, WaveName
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import (
+    HistoricalTamperError,
     LakePartitionWriter,
     LakeWriteOptions,
     LakeWriteReceipt,
@@ -59,6 +64,7 @@ from ditto_data.quality.lake_dq_gate import (
     LakeDQGateService,
     evaluate_companion_join_coverage,
 )
+from ditto_data.reference.store import ReferenceStore
 
 __all__ = [
     "CapitalChangeFetcherPort",
@@ -203,6 +209,7 @@ class WaveRunReport:
     triggered_downstream_signal: bool = False
     degraded_signal_datasets: tuple[str, ...] = ()
     blocked_tier1_datasets: tuple[str, ...] = ()
+    strategy_gate_decisions: tuple[PerStrategyGateDecision, ...] = ()
     backup_created: bool = False
     backup_path: str | None = None
     backup_status: str | None = None
@@ -221,8 +228,21 @@ class WaveSchedulerHooks:
     on_weekly_dual_source_audit: Callable[[date], object] | None = None
     on_monthly_calendar_refresh: Callable[[date], object] | None = None
     active_strategy_datasets_resolver: Callable[[], frozenset[str]] | None = None
+    active_strategy_requirements_resolver: (
+        Callable[[], Sequence[StrategyDatasetRequirement]] | None
+    ) = None
     is_eod_signal_emitted: Callable[[date], bool] | None = None
+    emitted_strategy_ids_resolver: Callable[[date], frozenset[str]] | None = None
     on_tier2_degraded_alert: Callable[[date, tuple[str, ...]], None] | None = None
+    on_partial_hold_alert: (
+        Callable[
+            [date, tuple[str, ...], tuple[PerStrategyGateDecision, ...]],
+            None,
+        ]
+        | None
+    ) = None
+    on_historical_tamper_blocked: Callable[[str, date, str], None] | None = None
+    on_calendar_hole_detected: Callable[[date, int, str], None] | None = None
     refetch_instrument: Callable[[str], pl.DataFrame] | None = None
     etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None
     wave_context_factory: Callable[[], AbstractContextManager[object]] | None = None
@@ -272,11 +292,29 @@ class DataLakeWaveScheduler:
         self._active_strategy_datasets_resolver: Callable[[], frozenset[str]] | None = (
             None
         )
+        self._active_strategy_requirements_resolver: (
+            Callable[[], Sequence[StrategyDatasetRequirement]] | None
+        ) = None
         self._is_eod_signal_emitted: Callable[[date], bool] | None = None
+        self._emitted_strategy_ids_resolver: Callable[[date], frozenset[str]] | None = (
+            None
+        )
         self._on_tier2_degraded_alert: (
             Callable[[date, tuple[str, ...]], None] | None
         ) = None
+        self._on_partial_hold_alert: (
+            Callable[
+                [date, tuple[str, ...], tuple[PerStrategyGateDecision, ...]],
+                None,
+            ]
+            | None
+        ) = None
+        self._on_historical_tamper_blocked: Callable[[str, date, str], None] | None = (
+            None
+        )
+        self._on_calendar_hole_detected: Callable[[date, int, str], None] | None = None
         self._emitted_signal_dates: set[date] = set()
+        self._emitted_strategies_by_date: dict[date, set[str]] = {}
         self._empty_suspect_max_attempts = _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS
         self._empty_suspect_backoff_seconds = _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS
 
@@ -295,8 +333,15 @@ class DataLakeWaveScheduler:
         self._active_strategy_datasets_resolver = (
             hooks.active_strategy_datasets_resolver
         )
+        self._active_strategy_requirements_resolver = (
+            hooks.active_strategy_requirements_resolver
+        )
         self._is_eod_signal_emitted = hooks.is_eod_signal_emitted
+        self._emitted_strategy_ids_resolver = hooks.emitted_strategy_ids_resolver
         self._on_tier2_degraded_alert = hooks.on_tier2_degraded_alert
+        self._on_partial_hold_alert = hooks.on_partial_hold_alert
+        self._on_historical_tamper_blocked = hooks.on_historical_tamper_blocked
+        self._on_calendar_hole_detected = hooks.on_calendar_hole_detected
         if (
             hooks.refetch_instrument is not None
             or hooks.etf_refetch_instrument is not None
@@ -880,23 +925,60 @@ class DataLakeWaveScheduler:
                 return False
         return False
 
+    def _emitted_strategy_ids_for_date(self, target_date: date) -> frozenset[str]:
+        in_mem = self._emitted_strategies_by_date.get(target_date, set())
+        if self._emitted_strategy_ids_resolver is None:
+            return frozenset(in_mem)
+        try:
+            persisted = self._emitted_strategy_ids_resolver(target_date)
+        except Exception as exc:
+            logger.warning(
+                "Persisted emitted-strategy check failed",
+                event="eod_signal_emitted_strategies_check_error",
+                error=str(exc),
+            )
+            return frozenset(in_mem)
+        return frozenset(in_mem) | frozenset(persisted)
+
+    def _has_alertable_degraded_datasets(
+        self, degraded_datasets: tuple[str, ...]
+    ) -> bool:
+        """Return True if any non-C3 degraded dataset warrants a push alert."""
+        for ds in degraded_datasets:
+            spec = LAKE_DATASET_SPECS.get(ds)
+            if spec is not None and spec.criticality_tier == "C3":
+                continue
+            return True
+        return False
+
     def _trigger_eod_signal(
         self,
         target_date: date,
         *,
         degraded_datasets: tuple[str, ...] = (),
+        only_strategy_ids: tuple[str, ...] | None = None,
     ) -> bool:
         if self._on_eod_signal_ready is None:
             return False
         try:
             sig = inspect.signature(self._on_eod_signal_ready)
-            if "degraded_datasets" in sig.parameters:
-                self._on_eod_signal_ready(
-                    target_date, degraded_datasets=degraded_datasets
+            has_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            accepts_degraded = has_var_kw or "degraded_datasets" in sig.parameters
+            accepts_only_ids = has_var_kw or "only_strategy_ids" in sig.parameters
+            kwargs: dict[str, object] = {}
+            if accepts_degraded:
+                kwargs["degraded_datasets"] = degraded_datasets
+            if only_strategy_ids is not None and accepts_only_ids:
+                kwargs["only_strategy_ids"] = only_strategy_ids
+            self._on_eod_signal_ready(target_date, **kwargs)
+            if only_strategy_ids is not None and accepts_only_ids:
+                self._emitted_strategies_by_date.setdefault(target_date, set()).update(
+                    only_strategy_ids
                 )
             else:
-                self._on_eod_signal_ready(target_date)
-            self._emitted_signal_dates.add(target_date)
+                self._emitted_signal_dates.add(target_date)
             if degraded_datasets:
                 self._catalog_store.record_dq_anomaly(
                     DQAnomalyInput(
@@ -911,7 +993,10 @@ class DataLakeWaveScheduler:
                         disposition="open",
                     )
                 )
-                if self._on_tier2_degraded_alert is not None:
+                if (
+                    self._on_tier2_degraded_alert is not None
+                    and self._has_alertable_degraded_datasets(degraded_datasets)
+                ):
                     try:
                         self._on_tier2_degraded_alert(target_date, degraded_datasets)
                     except Exception as alert_exc:
@@ -993,17 +1078,121 @@ class DataLakeWaveScheduler:
                 return False
         return True
 
+    def _dispatch_per_strategy_eod_signal(
+        self,
+        *,
+        wave: WaveName,
+        target_date: date,
+        outcomes: list[WaveTaskOutcome],
+        strategy_reqs: Sequence[StrategyDatasetRequirement],
+    ) -> tuple[
+        bool,
+        tuple[str, ...],
+        tuple[str, ...],
+        tuple[PerStrategyGateDecision, ...],
+    ]:
+        spec = WAVE_DEFINITIONS[wave]
+        decisions = evaluate_per_strategy_signal_gate(
+            target_date=target_date,
+            catalog_store=self._catalog_store,
+            registered_datasets=frozenset(self._handlers),
+            current_wave_statuses={item.dataset_key: item.status for item in outcomes},
+            strategy_requirements=strategy_reqs,
+        )
+        already_emitted = self._emitted_strategy_ids_for_date(target_date)
+        ready_decisions = [d for d in decisions if d.status == "emitted"]
+        held_decisions = [d for d in decisions if d.status == "held_pending_recovery"]
+        blocked_union = tuple(
+            sorted({ds for d in decisions for ds in d.blocked_by_datasets})
+        )
+        degraded_union = tuple(
+            sorted({ds for d in ready_decisions for ds in d.degraded_datasets})
+        )
+        triggered_signal = False
+        if spec.triggers_eod_signal:
+            to_emit = tuple(
+                d.strategy_id
+                for d in ready_decisions
+                if d.strategy_id not in already_emitted
+            )
+            if to_emit:
+                triggered_signal = self._trigger_eod_signal(
+                    target_date,
+                    degraded_datasets=degraded_union,
+                    only_strategy_ids=to_emit,
+                )
+            if (
+                triggered_signal
+                and to_emit
+                and held_decisions
+                and self._on_partial_hold_alert is not None
+            ):
+                try:
+                    self._on_partial_hold_alert(
+                        target_date, to_emit, tuple(held_decisions)
+                    )
+                except Exception as alert_exc:
+                    logger.warning(
+                        "Partial strategy hold alert dispatch failed",
+                        event="eod_signal_partial_hold_alert_error",
+                        error=str(alert_exc),
+                    )
+            if held_decisions or any(d.status == "blocked_c0" for d in decisions):
+                logger.warning(
+                    "Wave2 per-strategy signal gate held/blocked strategies",
+                    event="wave2_eod_signal_per_strategy_hold",
+                    target_date=target_date.isoformat(),
+                    emitted=[d.strategy_id for d in ready_decisions],
+                    held=[d.strategy_id for d in held_decisions],
+                    blocked_datasets=list(blocked_union),
+                )
+        elif spec.can_recover_eod_signal:
+            to_recover = tuple(
+                d.strategy_id
+                for d in ready_decisions
+                if d.strategy_id not in already_emitted
+            )
+            if to_recover:
+                triggered_signal = self._trigger_eod_signal(
+                    target_date,
+                    degraded_datasets=degraded_union,
+                    only_strategy_ids=to_recover,
+                )
+                if triggered_signal:
+                    logger.info(
+                        "Wave3 recovered held strategy signals idempotently",
+                        event="wave3_eod_signal_recovered",
+                        target_date=target_date.isoformat(),
+                        recovered_strategies=list(to_recover),
+                        degraded_tier2=list(degraded_union),
+                    )
+        return triggered_signal, degraded_union, blocked_union, decisions
+
     def _evaluate_and_dispatch_eod_signal(
         self,
         *,
         wave: WaveName,
         target_date: date,
         outcomes: list[WaveTaskOutcome],
-    ) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
-        """Evaluate cross-wave Tier 1/2 gate and dispatch Wave 2 or Wave 3 recovery."""
+    ) -> tuple[
+        bool,
+        tuple[str, ...],
+        tuple[str, ...],
+        tuple[PerStrategyGateDecision, ...],
+    ]:
+        """Evaluate cross-wave or per-strategy gate and dispatch Wave 2/3 signals."""
         spec = WAVE_DEFINITIONS[wave]
         if not (spec.triggers_eod_signal or spec.can_recover_eod_signal):
-            return False, (), ()
+            return False, (), (), ()
+        if self._active_strategy_requirements_resolver is not None:
+            strategy_reqs = tuple(self._active_strategy_requirements_resolver())
+            if strategy_reqs:
+                return self._dispatch_per_strategy_eod_signal(
+                    wave=wave,
+                    target_date=target_date,
+                    outcomes=outcomes,
+                    strategy_reqs=strategy_reqs,
+                )
         active_strategy_deps = (
             self._active_strategy_datasets_resolver()
             if self._active_strategy_datasets_resolver is not None
@@ -1048,7 +1237,63 @@ class DataLakeWaveScheduler:
             triggered_signal,
             gate.degraded_tier2_datasets,
             gate.blocked_tier1_datasets,
+            (),
         )
+
+    def _maybe_audit_calendar_holes_after_wave3(
+        self,
+        *,
+        wave: WaveName,
+        target_date: date,
+        only_datasets: tuple[str, ...] | None,
+    ) -> None:
+        if (
+            wave != "wave3"
+            or only_datasets is not None
+            or self._on_calendar_hole_detected is None
+        ):
+            return
+        reader = self._resolve_lake_reader()
+        if reader is None:
+            return
+        try:
+            doctor = DataLakeDoctor(
+                lake_reader=reader,
+                catalog_store=self._catalog_store,
+                reference_store=(
+                    self._reference_store
+                    if isinstance(self._reference_store, ReferenceStore)
+                    else None
+                ),
+            )
+            entries = doctor.calendar_hole_audit()
+        except Exception as exc:
+            logger.warning(
+                "Post-Wave3 calendar hole audit failed",
+                event="wave3_calendar_hole_audit_error",
+                error=str(exc),
+            )
+            return
+        critical_holes = [
+            e
+            for e in entries
+            if e.criticality_tier in {"C0", "C1"} and len(e.missing_sessions) > 0
+        ]
+        if not critical_holes:
+            return
+        total_missing = sum(len(e.missing_sessions) for e in critical_holes)
+        summary = ", ".join(
+            f"{e.dataset_key}({e.criticality_tier}:{len(e.missing_sessions)})"
+            for e in critical_holes
+        )
+        try:
+            self._on_calendar_hole_detected(target_date, total_missing, summary)
+        except Exception as alert_exc:
+            logger.warning(
+                "Calendar hole alert dispatch failed",
+                event="calendar_hole_alert_error",
+                error=str(alert_exc),
+            )
 
     def _maybe_run_weekly_reconcile(
         self,
@@ -1501,6 +1746,7 @@ class DataLakeWaveScheduler:
                 triggered_signal,
                 degraded_signal_datasets,
                 blocked_tier1_datasets,
+                strategy_gate_decisions,
             ) = self._evaluate_and_dispatch_eod_signal(
                 wave=wave, target_date=target_date, outcomes=outcomes
             )
@@ -1510,6 +1756,9 @@ class DataLakeWaveScheduler:
                 else (False, None, None, None)
             )
             self._maybe_run_weekly_reconcile(
+                wave=wave, target_date=target_date, only_datasets=only_datasets
+            )
+            self._maybe_audit_calendar_holes_after_wave3(
                 wave=wave, target_date=target_date, only_datasets=only_datasets
             )
 
@@ -1525,10 +1774,57 @@ class DataLakeWaveScheduler:
             triggered_downstream_signal=triggered_signal,
             degraded_signal_datasets=degraded_signal_datasets,
             blocked_tier1_datasets=blocked_tier1_datasets,
+            strategy_gate_decisions=strategy_gate_decisions,
             backup_created=backup_created,
             backup_path=backup_path,
             backup_status=backup_status,
             backup_error=backup_error,
+        )
+
+    def _record_dq_or_tamper_failure(
+        self,
+        *,
+        dataset_key: str,
+        target_date: date,
+        effective_wave: str,
+        started: float,
+        keep_wm: bool,
+        exc: HistoricalTamperError | LakeDQGateError,
+    ) -> WaveTaskOutcome:
+        elapsed_ms = (time.monotonic() - started) * 1000.0
+        detail = str(exc)
+        self._catalog_store.record_ingestion_run(
+            IngestionRunInput(
+                wave=effective_wave,
+                dataset_key=dataset_key,
+                target_date=target_date,
+                status="failed",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=detail,
+                update_watermark_status=None if keep_wm else "failed",
+            )
+        )
+        if (
+            isinstance(exc, HistoricalTamperError)
+            and self._on_historical_tamper_blocked is not None
+        ):
+            try:
+                self._on_historical_tamper_blocked(dataset_key, target_date, detail)
+            except Exception as alert_exc:
+                logger.warning(
+                    "Historical tamper alert dispatch failed",
+                    event="historical_tamper_alert_error",
+                    error=str(alert_exc),
+                )
+        return WaveTaskOutcome(
+            dataset_key=dataset_key,
+            status="failed",
+            rows_fetched=0,
+            rows_written=0,
+            duration_ms=elapsed_ms,
+            error_message=detail,
         )
 
     def run_single_dataset(
@@ -1671,29 +1967,14 @@ class DataLakeWaveScheduler:
                     generation_id=commit.lake_generation_id,
                     error_message=gate_outcome.degraded_reason,
                 )
-        except LakeDQGateError as exc:
-            elapsed_ms = (time.monotonic() - started) * 1000.0
-            detail = str(exc)
-            self._catalog_store.record_ingestion_run(
-                IngestionRunInput(
-                    wave=effective_wave,
-                    dataset_key=dataset_key,
-                    target_date=target_date,
-                    status="failed",
-                    rows_fetched=0,
-                    rows_written=0,
-                    duration_ms=elapsed_ms,
-                    error_message=detail,
-                    update_watermark_status=None if keep_wm else "failed",
-                )
-            )
-            outcome = WaveTaskOutcome(
+        except (HistoricalTamperError, LakeDQGateError) as exc:
+            outcome = self._record_dq_or_tamper_failure(
                 dataset_key=dataset_key,
-                status="failed",
-                rows_fetched=0,
-                rows_written=0,
-                duration_ms=elapsed_ms,
-                error_message=detail,
+                target_date=target_date,
+                effective_wave=effective_wave,
+                started=started,
+                keep_wm=keep_wm,
+                exc=exc,
             )
         except EmptySuspectError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0

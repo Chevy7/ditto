@@ -17233,8 +17233,52 @@
         "type": "object"
       },
       "DatasetHealthEntryResponse": {
-        "description": "Watermark and storage status for one physical Tier 1 lake dataset.",
+        "description": "Watermark, storage, and 5D SLO status for one physical Tier 1 lake dataset.",
         "properties": {
+          "authority_tier": {
+            "default": "statutory_exchange",
+            "enum": [
+              "statutory_exchange",
+              "official_macro",
+              "vendor_modeled"
+            ],
+            "title": "Authority Tier",
+            "type": "string"
+          },
+          "blocked_by_upstream": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked By Upstream",
+            "type": "array"
+          },
+          "calendar_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar Coverage Ratio"
+          },
+          "criticality_tier": {
+            "default": "C2",
+            "enum": [
+              "C0",
+              "C1",
+              "C2",
+              "C3"
+            ],
+            "title": "Criticality Tier",
+            "type": "string"
+          },
+          "data_provenance": {
+            "default": "tushare",
+            "title": "Data Provenance",
+            "type": "string"
+          },
           "dataset_key": {
             "title": "Dataset Key",
             "type": "string"
@@ -17269,10 +17313,40 @@
             ],
             "title": "Latest Business Date"
           },
+          "max_staleness_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Staleness Days"
+          },
+          "missing_session_count": {
+            "default": 0,
+            "title": "Missing Session Count",
+            "type": "integer"
+          },
+          "missing_session_sample": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Session Sample",
+            "type": "array"
+          },
           "optional_skip": {
             "default": false,
             "title": "Optional Skip",
             "type": "boolean"
+          },
+          "promoted_by_strategies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Promoted By Strategies",
+            "type": "array"
           },
           "row_count": {
             "title": "Row Count",
@@ -17281,6 +17355,17 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "staleness_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staleness Days"
           },
           "status": {
             "title": "Status",
@@ -24671,6 +24756,52 @@
           "max_days"
         ],
         "title": "IndustryLiquidityItemResponse",
+        "type": "object"
+      },
+      "IngestionTelemetryResponse": {
+        "description": "Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry.",
+        "properties": {
+          "bootstrap_lock_active": {
+            "default": false,
+            "title": "Bootstrap Lock Active",
+            "type": "boolean"
+          },
+          "circuit_breaker_state": {
+            "enum": [
+              "closed",
+              "open",
+              "half_open"
+            ],
+            "title": "Circuit Breaker State",
+            "type": "string"
+          },
+          "configured_fetch_lanes": {
+            "title": "Configured Fetch Lanes",
+            "type": "integer"
+          },
+          "effective_fetch_lanes": {
+            "title": "Effective Fetch Lanes",
+            "type": "integer"
+          },
+          "last_24h_transient_retries": {
+            "default": 0,
+            "title": "Last 24H Transient Retries",
+            "type": "integer"
+          },
+          "waves_deferred_by_bootstrap": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Waves Deferred By Bootstrap",
+            "type": "array"
+          }
+        },
+        "required": [
+          "effective_fetch_lanes",
+          "configured_fetch_lanes",
+          "circuit_breaker_state"
+        ],
+        "title": "IngestionTelemetryResponse",
         "type": "object"
       },
       "Instrument": {
@@ -41879,6 +42010,61 @@
         "title": "StrategyFullBacktestResponse",
         "type": "object"
       },
+      "StrategyGateDecisionResponse": {
+        "description": "Per-strategy EOD signal readiness decision (zero collateral).",
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "blocked_by_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked By Datasets",
+            "type": "array"
+          },
+          "degraded_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Datasets",
+            "type": "array"
+          },
+          "required_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Datasets",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "emitted",
+              "held_pending_recovery",
+              "blocked_c0"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "asset_class",
+          "status"
+        ],
+        "title": "StrategyGateDecisionResponse",
+        "type": "object"
+      },
       "StrategyPaperBindingReceiptResponse": {
         "description": "Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding.",
         "properties": {
@@ -42803,6 +42989,17 @@
             "title": "Drift Logs",
             "type": "array"
           },
+          "ingestion_telemetry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IngestionTelemetryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry"
+          },
           "intraday": {
             "anyOf": [
               {
@@ -42885,6 +43082,14 @@
           "sqlite_within_budget": {
             "title": "Sqlite Within Budget",
             "type": "boolean"
+          },
+          "strategy_gate_decisions": {
+            "description": "Independent per-strategy EOD signal gate verdicts",
+            "items": {
+              "$ref": "#/components/schemas/StrategyGateDecisionResponse"
+            },
+            "title": "Strategy Gate Decisions",
+            "type": "array"
           },
           "upstream_sources": {
             "items": {

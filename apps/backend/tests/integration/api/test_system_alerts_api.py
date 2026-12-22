@@ -112,7 +112,10 @@ def test_system_alerts_preferences_get_put_and_validation(tmp_path: Path) -> Non
         "email_configured": True,
     }
     rules = {r["rule_key"]: r for r in payload["rules"]}
-    assert len(rules) == 11
+    assert len(rules) == 14
+    assert rules["ops_calendar_hole_detected"]["tier"] == "P0"
+    assert rules["ops_historical_tamper_blocked"]["tier"] == "P0"
+    assert rules["decision_strategy_partial_hold"]["tier"] == "P1"
     assert rules["ops_wave_failure"]["tier"] == "P0"
     assert rules["ops_wave_failure"]["macos_enabled"] is True
     assert rules["ops_wave_failure"]["email_enabled"] is True

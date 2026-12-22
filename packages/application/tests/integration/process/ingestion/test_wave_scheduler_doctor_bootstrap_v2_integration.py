@@ -667,7 +667,12 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         ),
     )
     _ = app_provider.system_data_health_query(
-        ref_store, cat_store, fallback, DataSourceSettings(), reader
+        ref_store,
+        cat_store,
+        fallback,
+        DataSourceSettings(),
+        reader,
+        cast(Any, object()),
     )
     _ = app_provider.watchlist_quotes_query(
         lake_market,

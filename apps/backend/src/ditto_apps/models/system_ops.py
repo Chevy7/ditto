@@ -19,10 +19,12 @@ __all__ = [
     "FallbackSourceActionRequest",
     "FallbackSourceReceiptResponse",
     "HistoricalDriftResponse",
+    "IngestionTelemetryResponse",
     "QueryClockBoundaryResponse",
     "RefetchActionReceiptResponse",
     "RefetchActionRequest",
     "SchedulerHealthResponse",
+    "StrategyGateDecisionResponse",
     "SystemDataHealthResponse",
     "TriggerWaveActionReceiptResponse",
     "TriggerWaveActionRequest",
@@ -110,7 +112,7 @@ class WorkstationBackupSummaryResponse(BaseModel):
 
 
 class DatasetHealthEntryResponse(BaseModel):
-    """Watermark and storage status for one physical Tier 1 lake dataset."""
+    """Watermark, storage, and 5D SLO status for one physical Tier 1 lake dataset."""
 
     model_config = ConfigDict(strict=True)
 
@@ -125,6 +127,45 @@ class DatasetHealthEntryResponse(BaseModel):
     degraded_reason: str | None = None
     optional_skip: bool = False
     updated_at: str | None = None
+    criticality_tier: Literal["C0", "C1", "C2", "C3"] = "C2"
+    authority_tier: Literal[
+        "statutory_exchange", "official_macro", "vendor_modeled"
+    ] = "statutory_exchange"
+    data_provenance: str = "tushare"
+    calendar_coverage_ratio: float | None = None
+    missing_session_count: int = 0
+    missing_session_sample: list[str] = Field(default_factory=list)
+    staleness_days: int | None = None
+    max_staleness_days: int | None = None
+    promoted_by_strategies: list[str] = Field(default_factory=list)
+    blocked_by_upstream: list[str] = Field(default_factory=list)
+
+
+class IngestionTelemetryResponse(BaseModel):
+    """Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry."""
+
+    model_config = ConfigDict(strict=True)
+
+    effective_fetch_lanes: int
+    configured_fetch_lanes: int
+    circuit_breaker_state: Literal["closed", "open", "half_open"]
+    bootstrap_lock_active: bool = False
+    waves_deferred_by_bootstrap: list[str] = Field(default_factory=list)
+    last_24h_transient_retries: int = 0
+
+
+class StrategyGateDecisionResponse(BaseModel):
+    """Per-strategy EOD signal readiness decision (zero collateral)."""
+
+    model_config = ConfigDict(strict=True)
+
+    strategy_id: str
+    strategy_name: str
+    asset_class: str
+    status: Literal["emitted", "held_pending_recovery", "blocked_c0"]
+    required_datasets: list[str] = Field(default_factory=list)
+    blocked_by_datasets: list[str] = Field(default_factory=list)
+    degraded_datasets: list[str] = Field(default_factory=list)
 
 
 class DQAnomalyResponse(BaseModel):
@@ -224,6 +265,16 @@ class SystemDataHealthResponse(BaseModel):
     )
     disk_free_bytes: int | None = Field(
         default=None, description="Free disk space on the state root volume"
+    )
+    ingestion_telemetry: IngestionTelemetryResponse | None = Field(
+        default=None,
+        description=(
+            "Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry"
+        ),
+    )
+    strategy_gate_decisions: list[StrategyGateDecisionResponse] = Field(
+        default_factory=list,
+        description="Independent per-strategy EOD signal gate verdicts",
     )
 
 
