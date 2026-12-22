@@ -598,6 +598,6 @@ Ditto 当前已经有较强的分层和门禁。下一阶段要解决的是“�
 按[测试指南](../engineering/testing.md)选择。以当前执行结果为准，不复用旧 T0 通过计数。
 
 **功能性检查**：
-- Tracing: `@traced` in `kernel.tracing` defaults to no-op; `install_trace_handler()` accepts handler; composition root wires OTel bridge
+- Observability & dependency hygiene: OpenTelemetry SDK 已于 `local-223` 彻底退役；`tooling/quality/package_hygiene.py` 与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`、业务模块标准库 `logging` 与裸 `loguru` 导入，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
 - DQ settings: `config_root` injected via DI, path resolution independent of process CWD
 - Expression contracts: types owned by `expression.contracts`, `materialization` imports from canonical path

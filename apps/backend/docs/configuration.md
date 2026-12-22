@@ -1,6 +1,6 @@
 # Ditto 配置系统操作手册
 
-**最后更新：2026-12-19**（对齐 [ADR 0022](../../../docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 单进程运行时与五域存储布局）
+**最后更新：2026-12-23**（对齐 [ADR 0022](../../../docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 单进程运行时、五域存储布局与 `local-223` 单栈日志可观测性闭环）
 
 ## 1. 概述与显式根目录边界
 
@@ -70,7 +70,7 @@ config/
     ├── system.env                    # 环境、时区（Asia/Shanghai）、调试开关
     ├── data_store.env                # 存储覆盖选项
     ├── data_source.env               # Tushare HTTPS 基础地址、超时、重试与限流档位
-    ├── observability.env             # Loguru 日志级别/JSONL 格式与进程内 Tracing/Metrics（exporter 固定 none）
+    ├── observability.env             # Loguru 单栈日志级别/格式/控制台与文件输出配置（JSONL/text，stderr 诊断流）
     ├── dq.env                        # L0/L1/L2 DQ 门禁与隔离启用配置
     └── notification.env              # SMTP / Webhook / Telegram 告警通道参数
 ```
@@ -82,8 +82,9 @@ config/
   - `HTTP_TIMEOUT` / `RETRY_MAX_ATTEMPTS`：默认 `30.0s` / `3` 次；
   - `RATE_LIMIT_PROFILE`：`free`、`paid`（兼容别名 `premium`）或 `conservative`，非法值初始化即 fail-closed。
 - **`observability.env`**：
-  - `LOG_LEVEL`（生产与开发配置默认 `INFO`、测试默认 `WARNING`）、`LOG_FORMAT`（生产 `json` 输出 JSONL / 开发 `console`）；
-  - `TRACING_EXPORTER=none`、`METRICS_EXPORTER=none`（独立 OTLP/Grafana 栈已按 ADR 0022 下线，统一收敛至进程内结构化宽事件日志、跨边界关联 ID 与 `/system` 领域健康快照；详见 [可观测性规范](../../../docs/architecture/observability-standards.md)）。
+  - `LOG_LEVEL`（生产与开发配置默认 `INFO`、测试默认 `WARNING`）、`LOG_FORMAT`（生产 `json` 输出 `ditto.jsonl` / `ditto_error.jsonl`；开发 `console` 输出带紧凑 `{extra}` 的文本流至 `sys.stderr` 与 `ditto.log` / `ditto_error.log`）、`LOG_TO_CONSOLE`、`LOG_TO_FILE`；
+  - `spawn` 子进程通过 `configure_worker_logging` 独立写入 `{DITTO_LOG_DIR}/ditto_worker.jsonl`（多 worker 回测按 PID 写入 `ditto_worker_backtest_<pid>.jsonl`）并透传 `(run_id, request_id)`；
+  - 原 `TRACING_*` / `METRICS_*` 键已随 `local-223` 彻底退役；`ObservabilitySettings` 与 `ObservabilityConfig` 保持 `ConfigDict(extra="ignore")`，存量本机 `.env` 含旧键时平滑忽略不报错（详见 [可观测性规范](../../../docs/architecture/observability-standards.md)）。
 
 ---
 
