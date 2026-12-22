@@ -570,12 +570,17 @@ def _default_event_key_expr(dataset_key: str, cols: set[str]) -> pl.Expr:
             separator=":",
         )
     if dataset_key == "corp_insider_trade_events":
+        begin_expr = (
+            pl.col("begin_date").cast(pl.String).fill_null("")
+            if "begin_date" in cols
+            else pl.lit("", dtype=pl.String)
+        )
         return pl.concat_str(
             [
                 iid,
                 pl.col("holder_name").cast(pl.String).fill_null(""),
                 pl.col("trade_direction").cast(pl.String).fill_null(""),
-                pl.col("begin_date").cast(pl.String).fill_null(""),
+                begin_expr,
                 pl.col("close_date").cast(pl.String).fill_null(""),
             ],
             separator=":",
