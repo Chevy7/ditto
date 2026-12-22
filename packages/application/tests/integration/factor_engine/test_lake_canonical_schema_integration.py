@@ -393,6 +393,7 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
                 "ann_date": [d1, d1],
                 "available_date": [date(2026, 3, 3), date(2026, 3, 3)],
                 "event_key": ["express-1", "express-2"],
+                "event_stage": ["express", "express"],
                 "is_cancelled": [False, False],
                 "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
                 "period_end_date": [date(2025, 12, 31), date(2025, 12, 31)],

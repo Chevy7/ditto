@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date
 from typing import Final
 
@@ -31,6 +31,7 @@ from ditto_data.ingestion.fetchers._common import (
     _opt_str,
     _query_each,
     _split_date_windows,
+    _TaxonomySectorWriterPort,
     resolve_equity_instrument_ids,
 )
 from ditto_data.lake.intervals import build_margin_eligibility_intervals
@@ -172,6 +173,7 @@ def fetch_ref_margin_eligibility_intervals(
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
+    existing_active_ids: Collection[int] | None = None,
 ) -> pl.DataFrame:
     """Fetch ``margin_secs`` into SCD2 ``ref_margin_eligibility_intervals``."""
     inst_df = _instrument_lookup_df(reference_store).select("ts_code", "instrument_id")
@@ -202,12 +204,40 @@ def fetch_ref_margin_eligibility_intervals(
     )
     if merged.is_empty():
         return empty_lake_frame("ref_margin_eligibility_intervals")
-    obs = merged.select(
-        pl.col("instrument_id").cast(pl.Int64),
-        pl.col("trade_date").cast(pl.Date),
-        pl.lit(True, dtype=pl.Boolean).alias("is_margin_buy_eligible"),
-        pl.lit(True, dtype=pl.Boolean).alias("is_short_sell_eligible"),
-    ).unique(subset=["instrument_id", "trade_date"], keep="last")
+    active_by_date: dict[date, set[int]] = {}
+    for row in merged.select("instrument_id", "trade_date").iter_rows():
+        iid_raw, d_raw = row
+        if isinstance(d_raw, date) and iid_raw is not None:
+            active_by_date.setdefault(d_raw, set()).add(int(iid_raw))
+    if not active_by_date:
+        return empty_lake_frame("ref_margin_eligibility_intervals")
+
+    prev_active: set[int] = (
+        {int(i) for i in existing_active_ids} if existing_active_ids else set()
+    )
+    obs_rows: list[tuple[int, date, bool, bool]] = []
+    for d in sorted(active_by_date):
+        today_active = active_by_date[d]
+        for iid in sorted(today_active):
+            obs_rows.append((iid, d, True, True))
+        for iid in sorted(prev_active - today_active):
+            obs_rows.append((iid, d, False, False))
+        prev_active = today_active
+
+    obs = pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in obs_rows],
+            "trade_date": [r[1] for r in obs_rows],
+            "is_margin_buy_eligible": [r[2] for r in obs_rows],
+            "is_short_sell_eligible": [r[3] for r in obs_rows],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "trade_date": pl.Date,
+            "is_margin_buy_eligible": pl.Boolean,
+            "is_short_sell_eligible": pl.Boolean,
+        },
+    )
     return build_margin_eligibility_intervals(obs, reference_store=reference_store)
 
 
@@ -281,10 +311,11 @@ def _sync_ths_taxonomy_sectors(
     raw: pl.DataFrame,
     reference_store: ReferenceReaderPort | None,
 ) -> None:
-    if reference_store is None or raw.is_empty():
-        return
-    upsert_fn = getattr(reference_store, "upsert_taxonomy_sectors", None)
-    if not callable(upsert_fn) or not {"ts_code", "industry"}.issubset(raw.columns):
+    if (
+        not isinstance(reference_store, _TaxonomySectorWriterPort)
+        or raw.is_empty()
+        or not {"ts_code", "industry"}.issubset(raw.columns)
+    ):
         return
     pairs = (
         raw.select(
@@ -297,7 +328,7 @@ def _sync_ths_taxonomy_sectors(
     )
     if pairs.is_empty():
         return
-    upsert_fn(
+    reference_store.upsert_taxonomy_sectors(
         [
             TaxonomySectorRow(
                 taxonomy="ths",

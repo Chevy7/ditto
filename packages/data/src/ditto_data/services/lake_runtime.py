@@ -958,7 +958,14 @@ def _build_tushare_wave_handlers(
                 client=c,
                 reference_store=reference_store,
                 catalog_store=catalog_store,
-                trade_dates=(d,),
+                trade_dates=_previous_sessions(
+                    reference_store, d, _MARGIN_REREAD_SESSIONS
+                ),
+                existing_active_ids=_load_open_interval_ids(
+                    lake_reader,
+                    "ref_margin_eligibility_intervals",
+                    flag_col="is_margin_buy_eligible",
+                ),
             ),
             partition_key="all",
         ),
@@ -969,6 +976,11 @@ def _build_tushare_wave_handlers(
                 reference_store=reference_store,
                 catalog_store=catalog_store,
                 trade_dates=(d,),
+                existing_st_ids=_load_open_interval_ids(
+                    lake_reader,
+                    "ref_security_status_intervals",
+                    flag_col="is_st",
+                ),
             ),
             partition_key="all",
         ),
@@ -1312,6 +1324,26 @@ def build_lake_wave3_handlers(
     return handlers
 
 
+def _load_open_interval_ids(
+    lake_reader: LakePartitionReader | None,
+    dataset_key: str,
+    *,
+    flag_col: str,
+) -> set[int]:
+    if lake_reader is None or "all" not in lake_reader.list_partitions(dataset_key):
+        return set()
+    frame = lake_reader.read_partition(dataset_key, "all")
+    if frame.is_empty() or not {"instrument_id", "effective_to", flag_col}.issubset(
+        frame.columns
+    ):
+        return set()
+    active = frame.filter(
+        (pl.col("effective_to") == date(9999, 12, 31))
+        & pl.col(flag_col).fill_null(False)
+    )
+    return {int(v) for v in active.get_column("instrument_id").drop_nulls().to_list()}
+
+
 def _build_fred_wave_handlers(
     fred_key: str,
     *,
@@ -1319,7 +1351,11 @@ def _build_fred_wave_handlers(
     catalog_store: LakeCatalogStore | None = None,
     lake_reader: LakePartitionReader | None = None,
 ) -> tuple[Callable[[date], WaveFetchBatch], Callable[[date], WaveFetchBatch]]:
+    cached_sync: dict[date, tuple[pl.DataFrame, pl.DataFrame]] = {}
+
     def _sync_raw(target_date: date) -> tuple[pl.DataFrame, pl.DataFrame]:
+        if target_date in cached_sync:
+            return cached_sync[target_date]
         existing: pl.DataFrame | None = None
         if lake_reader is not None and "all" in lake_reader.list_partitions(
             "macro_us_indicator_vintages"
@@ -1329,9 +1365,14 @@ def _build_fred_wave_handlers(
                 existing = loaded
         last_sync: date | None = None
         if catalog_store is not None:
-            wm = catalog_store.get_watermark("macro_us_indicator_vintages")
-            if wm is not None and wm.latest_business_date is not None:
-                last_sync = wm.latest_business_date
+            sync_dates = [
+                wm.latest_business_date
+                for key in ("macro_us_indicator_vintages", "rate_us_yield_daily")
+                if (wm := catalog_store.get_watermark(key)) is not None
+                and wm.latest_business_date is not None
+            ]
+            if sync_dates:
+                last_sync = min(sync_dates)
         adapter = MacroFredAdapter(api_key=fred_key)
         with adapter:
             raw = adapter.sync_alfred_incremental(
@@ -1340,7 +1381,10 @@ def _build_fred_wave_handlers(
                 existing_frame=existing,
                 last_sync_date=last_sync,
             )
-        return split_us_macro_and_rate_yields(raw, reference_store=reference_store)
+        result = split_us_macro_and_rate_yields(raw, reference_store=reference_store)
+        cached_sync.clear()
+        cached_sync[target_date] = result
+        return result
 
     def _fetch_us_macro(target_date: date) -> WaveFetchBatch:
         macro_df, _ = _sync_raw(target_date)

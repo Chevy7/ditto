@@ -54,7 +54,9 @@ def _fetch_namechange_cached(client: TushareClient) -> pl.DataFrame:
             cached = _NAMECHANGE_CACHE.get(client)
         if cached is not None:
             return cached
-    nc_raw = _safe_query(client, "namechange", "ts_code,name,start_date,end_date")
+    nc_raw = _safe_query(
+        client, "namechange", "ts_code,name,start_date,end_date,change_reason"
+    )
     if isinstance(client, TushareClient) and not nc_raw.is_empty():
         with _NAMECHANGE_CACHE_LOCK:
             _NAMECHANGE_CACHE[client] = nc_raw

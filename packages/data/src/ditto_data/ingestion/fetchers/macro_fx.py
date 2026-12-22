@@ -20,7 +20,7 @@ from ditto_data.ingestion.fetchers._common import (
     _resolve_or_register_instruments,
 )
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.reference._writers import InstrumentRegistrationSpec
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [

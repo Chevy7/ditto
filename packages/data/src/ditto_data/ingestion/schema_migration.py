@@ -1505,7 +1505,6 @@ def _stage_all_transforms(
             "ref_security_status_intervals",
             build_security_status_intervals(
                 pl.concat(acc_status_rows, how="vertical"),
-                reference_store=ref_store,
             ),
         )
         if not status_intervals.is_empty():

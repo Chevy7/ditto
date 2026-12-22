@@ -340,9 +340,22 @@ class DataLakeDoctor:
                 except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
                     violations.append(f"{dataset_key}/{part_key}:read_error({exc})")
                     continue
+                group_cols = (
+                    tuple(
+                        dict.fromkeys(
+                            c
+                            for c in (
+                                *spec.required_partition_columns,
+                                *spec.entity_columns,
+                            )
+                            if c in frame.columns
+                        )
+                    )
+                    or spec.entity_columns
+                )
                 violations.extend(
                     validate_intervals_invariants(
-                        dataset_key, frame, group_columns=spec.entity_columns
+                        dataset_key, frame, group_columns=group_cols
                     )
                 )
         return violations, DoctorCheckItem(

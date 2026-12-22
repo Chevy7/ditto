@@ -28,7 +28,7 @@ from datetime import date
 from typing import Final
 
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.quality.protocols import ReferenceCodeLookupProtocol
@@ -522,8 +522,9 @@ def _run_batch_refetch(
     except Exception as exc:
         logger.warning(
             "batch adj_factor refetch failed; falling back to per-symbol",
-            count=len(refetched_codes),
-            error=str(exc),
+            event="adj_factor_batch_refetch_failed",
+            symbol_count=len(refetched_codes),
+            failure_detail=failure_detail(exc),
         )
         return {}
     if not isinstance(batch_res, Mapping):
@@ -547,8 +548,9 @@ def _fetch_single_refetch(
     except Exception as exc:
         logger.warning(
             "adj_factor refetch failed; keeping quarantine status",
+            event="adj_factor_single_refetch_failed",
             ts_code=ts_code,
-            error=str(exc),
+            failure_detail=failure_detail(exc),
         )
         return None
 

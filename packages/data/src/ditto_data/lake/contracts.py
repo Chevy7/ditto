@@ -141,7 +141,7 @@ def _event_lifecycle_fields(
                 "enum",
                 endpoint,
                 "event_stage",
-                optional=True,
+                nullable=False,
             )
         )
     fields.extend(

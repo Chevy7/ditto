@@ -1308,10 +1308,11 @@ class FactorPanelBuilder:
         )
 
     def _sector_name_lookup(self) -> dict[str, str]:
-        rows = self._reference_store.list_taxonomy_sectors(taxonomy="sw_pit")
-        if not rows:
-            rows = self._reference_store.list_taxonomy_sectors(taxonomy="sw_2021")
-        return {row.sector_code: row.sector_name for row in rows}
+        mapping: dict[str, str] = {}
+        for tax in ("sw_2014", "sw_2021", "sw_pit"):
+            for row in self._reference_store.list_taxonomy_sectors(taxonomy=tax):
+                mapping[row.sector_code] = row.sector_name
+        return mapping
 
     def _map_industry_l1_names(
         self, aligned: pl.DataFrame, *, default_label: str | None

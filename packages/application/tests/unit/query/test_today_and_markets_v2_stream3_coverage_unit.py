@@ -522,6 +522,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
                 "ann_date": [d1, d1],
                 "available_date": [d2, d2],
                 "event_key": ["it-1", "it-2"],
+                "event_stage": ["actual", "actual"],
                 "is_cancelled": [False, False],
                 "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
                 "holder_name": ["增持股东", "减持股东"],

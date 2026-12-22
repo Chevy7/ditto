@@ -143,6 +143,7 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
                 "ann_date": [date(2026, 5, 8)],
                 "available_date": [date(2026, 5, 11)],
                 "event_key": ["earn-drop-1"],
+                "event_stage": ["forecast"],
                 "is_cancelled": [False],
                 "superseded_date": [date(9999, 12, 31)],
                 "net_profit_yoy_min": [
@@ -393,6 +394,7 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
                 "ann_date": [d1],
                 "available_date": [d2],
                 "event_key": ["earn-d1"],
+                "event_stage": ["forecast"],
                 "is_cancelled": [False],
                 "superseded_date": [date(9999, 12, 31)],
                 "net_profit_yoy_min": [-0.60],

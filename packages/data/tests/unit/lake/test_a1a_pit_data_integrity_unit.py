@@ -254,7 +254,9 @@ def test_fetch_ref_industry_member_fetches_historical_and_current(
             self.flags_seen: list[str] = []
 
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
-            _ = (api_name, fields)
+            _ = fields
+            if api_name != "index_member_all":
+                return pl.DataFrame()
             flag = str(params.get("is_new"))
             self.flags_seen.append(flag)
             if flag == "Y":

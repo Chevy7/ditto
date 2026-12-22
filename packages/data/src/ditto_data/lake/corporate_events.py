@@ -8,6 +8,8 @@ from typing import Final
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
+
 __all__ = [
     "OPEN_ENDED_EVENT_SENTINEL",
     "aggregate_share_float_by_unlock_date",
@@ -581,6 +583,45 @@ def _default_event_key_expr(dataset_key: str, cols: set[str]) -> pl.Expr:
     return iid
 
 
+def _ensure_event_stage_column(dataset_key: str, out: pl.DataFrame) -> pl.DataFrame:
+    if dataset_key == "fin_earnings_events":
+        stage_fallback = (
+            pl.col("event_type").cast(pl.String).str.strip_chars().replace("", None)
+            if "event_type" in out.columns
+            else pl.lit(None, dtype=pl.String)
+        )
+        candidates: list[pl.Expr] = []
+        if "event_stage" in out.columns:
+            candidates.append(
+                pl.col("event_stage")
+                .cast(pl.String)
+                .str.strip_chars()
+                .replace("", None)
+            )
+        candidates.extend([stage_fallback, pl.lit("unknown", dtype=pl.String)])
+        return out.with_columns(pl.coalesce(candidates).alias("event_stage"))
+    if dataset_key == "corp_insider_trade_events":
+        had_trade_stage = "trade_stage" in out.columns
+        classified = classify_holder_trade_stage(out)
+        candidates = []
+        if "event_stage" in out.columns:
+            candidates.append(
+                pl.col("event_stage")
+                .cast(pl.String)
+                .str.strip_chars()
+                .replace("", None)
+            )
+        candidates.extend(
+            [
+                pl.col("trade_stage").cast(pl.String),
+                pl.lit("actual", dtype=pl.String),
+            ]
+        )
+        enriched = classified.with_columns(pl.coalesce(candidates).alias("event_stage"))
+        return enriched if had_trade_stage else enriched.drop("trade_stage")
+    return out
+
+
 def enrich_event_lifecycle_columns(
     dataset_key: str,
     frame: pl.DataFrame,
@@ -597,12 +638,14 @@ def enrich_event_lifecycle_columns(
     """
     if frame.is_empty():
         out = frame
-        defaults: tuple[tuple[str, pl.DataType | type[pl.DataType]], ...] = (
+        defaults: list[tuple[str, pl.DataType | type[pl.DataType]]] = [
             ("available_date", pl.Date),
             ("event_key", pl.String),
             ("is_cancelled", pl.Boolean),
             ("superseded_date", pl.Date),
-        )
+        ]
+        if dataset_key in {"fin_earnings_events", "corp_insider_trade_events"}:
+            defaults.append(("event_stage", pl.String))
         missing = [
             pl.Series(name, [], dtype=dtype)
             for name, dtype in defaults
@@ -669,10 +712,7 @@ def enrich_event_lifecycle_columns(
                 else pl.lit(False, dtype=pl.Boolean).alias("is_cancelled")
             )
 
-    if dataset_key == "fin_earnings_events" and "event_stage" not in out.columns:
-        out = out.with_columns(
-            pl.col("event_type").cast(pl.String).alias("event_stage")
-        )
+    out = _ensure_event_stage_column(dataset_key, out)
 
     unique_dates = (
         out.select(["event_key", "available_date"])

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import (
     Callable,
+    Collection,
     Sequence,
 )
 from datetime import (
@@ -42,7 +43,10 @@ from ditto_data.ingestion.fetchers.equities_pit import (
     _price_limit_rule_expr,
     _record_price_limit_divergences,
 )
-from ditto_data.lake.intervals import build_security_status_intervals
+from ditto_data.lake.intervals import (
+    OPEN_ENDED_SENTINEL,
+    build_security_status_intervals,
+)
 from ditto_data.lake.price_limits import (
     PriceLimitDivergence,
     apply_stock_price_limits,
@@ -711,12 +715,133 @@ def fetch_equity_daily_fuyao(
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
+def _build_namechange_status_part(
+    nc_raw: pl.DataFrame,
+    *,
+    inst_df: pl.DataFrame,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None,
+) -> pl.DataFrame | None:
+    if nc_raw.is_empty() or not {"ts_code", "name", "start_date"}.issubset(
+        nc_raw.columns
+    ):
+        return None
+    end_expr = (
+        (_date_expr("end_date") + pl.duration(days=1)).alias("effective_to")
+        if "end_date" in nc_raw.columns
+        else pl.lit(OPEN_ENDED_SENTINEL, dtype=pl.Date).alias("effective_to")
+    )
+    reason_expr = (
+        pl.col("change_reason").cast(pl.String).alias("status_reason")
+        if "change_reason" in nc_raw.columns
+        else pl.lit(None, dtype=pl.String).alias("status_reason")
+    )
+    nc_resolved = resolve_equity_instrument_ids(
+        nc_raw.with_columns(
+            pl.col("ts_code").cast(pl.String),
+            pl.col("name").cast(pl.String).alias("_sec_name"),
+            _date_expr("start_date").alias("effective_from"),
+            end_expr,
+            reason_expr,
+        ).drop_nulls(subset=["ts_code", "effective_from"]),
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        inst_df=inst_df.select("ts_code", "instrument_id"),
+        dataset_key="ref_security_status_intervals",
+    )
+    if nc_resolved.is_empty():
+        return None
+    return nc_resolved.select(
+        pl.col("instrument_id").cast(pl.Int64),
+        pl.col("effective_from").cast(pl.Date),
+        pl.col("effective_to")
+        .cast(pl.Date)
+        .fill_null(OPEN_ENDED_SENTINEL)
+        .alias("effective_to"),
+        pl.col("_sec_name").cast(pl.String).alias("historical_name"),
+        pl.col("_sec_name")
+        .cast(pl.String)
+        .fill_null("")
+        .str.to_uppercase()
+        .str.contains("ST")
+        .alias("is_st"),
+        pl.col("status_reason").cast(pl.String),
+    )
+
+
+def _build_stock_st_status_part(
+    client: TushareClient,
+    *,
+    st_dates: Sequence[date],
+    inst_df: pl.DataFrame,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None,
+    existing_st_ids: Collection[int] | None,
+) -> pl.DataFrame | None:
+    st_keys, _ = _fetch_stock_st_keys(client, st_dates, catalog_store=catalog_store)
+    if st_keys.is_empty():
+        return None
+    st_resolved = resolve_equity_instrument_ids(
+        st_keys,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        inst_df=inst_df.select("ts_code", "instrument_id", "name"),
+        dataset_key="ref_security_status_intervals",
+    )
+    if st_resolved.is_empty():
+        return None
+    name_by_id: dict[int, str | None] = {
+        int(row[0]): (str(row[1]) if row[1] is not None else None)
+        for row in inst_df.select("instrument_id", "name").iter_rows()
+        if row[0] is not None
+    }
+    st_by_date: dict[date, set[int]] = {}
+    for row in st_resolved.select("instrument_id", "trade_date").iter_rows():
+        iid_raw, d_raw = row
+        if isinstance(d_raw, date) and iid_raw is not None:
+            st_by_date.setdefault(d_raw, set()).add(int(iid_raw))
+    if not st_by_date:
+        return None
+    prev_st: set[int] = {int(i) for i in existing_st_ids} if existing_st_ids else set()
+    rows: list[tuple[int, date, date, str | None, bool, str]] = []
+    for d in sorted(st_by_date):
+        today_st = st_by_date[d]
+        for iid in sorted(today_st):
+            rows.append(
+                (iid, d, OPEN_ENDED_SENTINEL, name_by_id.get(iid), True, "stock_st")
+            )
+        for iid in sorted(prev_st - today_st):
+            rows.append(
+                (iid, d, OPEN_ENDED_SENTINEL, name_by_id.get(iid), False, "st_removed")
+            )
+        prev_st = today_st
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "effective_from": [r[1] for r in rows],
+            "effective_to": [r[2] for r in rows],
+            "historical_name": [r[3] for r in rows],
+            "is_st": [r[4] for r in rows],
+            "status_reason": [r[5] for r in rows],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "effective_from": pl.Date,
+            "effective_to": pl.Date,
+            "historical_name": pl.String,
+            "is_st": pl.Boolean,
+            "status_reason": pl.String,
+        },
+    )
+
+
 def fetch_ref_security_status_intervals(
     *,
     client: TushareClient,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date] = (),
+    existing_st_ids: Collection[int] | None = None,
 ) -> pl.DataFrame:
     """Build SCD2 ``ref_security_status_intervals`` from namechange & stock_st."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
@@ -724,82 +849,46 @@ def fetch_ref_security_status_intervals(
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_security_status_intervals")
-    nc_raw = _fetch_namechange_cached(client)
     parts: list[pl.DataFrame] = []
-    if not nc_raw.is_empty() and {"ts_code", "name", "start_date"}.issubset(
-        nc_raw.columns
-    ):
-        nc_resolved = resolve_equity_instrument_ids(
-            nc_raw.with_columns(
-                pl.col("ts_code").cast(pl.String),
-                pl.col("name").cast(pl.String).alias("_sec_name"),
-                _date_expr("start_date").alias("effective_from"),
-                (
-                    _date_expr("end_date").alias("effective_to")
-                    if "end_date" in nc_raw.columns
-                    else pl.lit(None, dtype=pl.Date).alias("effective_to")
-                ),
-            ).drop_nulls(subset=["ts_code", "effective_from"]),
+    nc_part = _build_namechange_status_part(
+        _fetch_namechange_cached(client),
+        inst_df=inst_df,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+    )
+    if nc_part is not None:
+        parts.append(nc_part)
+    st_dates = [d for d in trade_dates if d >= _STOCK_ST_AVAILABLE_FROM]
+    if st_dates:
+        st_part = _build_stock_st_status_part(
+            client,
+            st_dates=st_dates,
+            inst_df=inst_df,
             reference_store=reference_store,
             catalog_store=catalog_store,
-            inst_df=inst_df.select("ts_code", "instrument_id"),
-            dataset_key="ref_security_status_intervals",
+            existing_st_ids=existing_st_ids,
         )
-        if not nc_resolved.is_empty():
-            parts.append(
-                nc_resolved.select(
-                    pl.col("instrument_id").cast(pl.Int64),
-                    pl.col("effective_from").cast(pl.Date).alias("trade_date"),
-                    pl.col("_sec_name").cast(pl.String).alias("sec_name"),
-                    pl.col("_sec_name")
-                    .cast(pl.String)
-                    .fill_null("")
-                    .str.to_uppercase()
-                    .str.contains("ST")
-                    .alias("is_st"),
-                )
-            )
-    if trade_dates:
-        st_dates = [d for d in trade_dates if d >= _STOCK_ST_AVAILABLE_FROM]
-        if st_dates:
-            st_keys, _ = _fetch_stock_st_keys(
-                client, st_dates, catalog_store=catalog_store
-            )
-            if not st_keys.is_empty():
-                st_resolved = resolve_equity_instrument_ids(
-                    st_keys,
-                    reference_store=reference_store,
-                    catalog_store=catalog_store,
-                    inst_df=inst_df.select("ts_code", "instrument_id", "name"),
-                    dataset_key="ref_security_status_intervals",
-                )
-                if not st_resolved.is_empty():
-                    parts.append(
-                        st_resolved.select(
-                            pl.col("instrument_id").cast(pl.Int64),
-                            pl.col("trade_date").cast(pl.Date),
-                            pl.col("name").cast(pl.String).alias("sec_name"),
-                            pl.lit(True, dtype=pl.Boolean).alias("is_st"),
-                        )
-                    )
+        if st_part is not None:
+            parts.append(st_part)
     if not parts:
-        # Fallback to current master snapshot if namechange/stock_st returned empty.
         fallback_date = min(trade_dates) if trade_dates else date(2010, 1, 1)
         obs = inst_df.select(
             pl.col("instrument_id").cast(pl.Int64),
             pl.coalesce("list_date", pl.lit(fallback_date, dtype=pl.Date)).alias(
-                "trade_date"
+                "effective_from"
             ),
-            pl.col("name").cast(pl.String).alias("sec_name"),
+            pl.lit(OPEN_ENDED_SENTINEL, dtype=pl.Date).alias("effective_to"),
+            pl.col("name").cast(pl.String).alias("historical_name"),
             pl.col("name")
             .cast(pl.String)
             .fill_null("")
             .str.to_uppercase()
             .str.contains("ST")
             .alias("is_st"),
+            pl.lit(None, dtype=pl.String).alias("status_reason"),
         )
     else:
         obs = pl.concat(parts, how="diagonal_relaxed").unique(
-            subset=["instrument_id", "trade_date"], keep="last"
+            subset=["instrument_id", "effective_from"], keep="last"
         )
     return build_security_status_intervals(obs)

@@ -31,6 +31,7 @@ from ditto_data.ingestion.fetchers._common import (
     _WEEKDAY_SATURDAY,
     _attach_available_date_next_open,
     _date_expr,
+    _FuturesProductWriterPort,
     _instrument_lookup_df,
     _opt_float,
     _opt_str,
@@ -38,11 +39,12 @@ from ditto_data.ingestion.fetchers._common import (
     _query_range_with_bisection,
     _resolve_or_register_instruments,
     _safe_query,
+    _TaxonomySectorWriterPort,
     resolve_equity_instrument_ids,
 )
 from ditto_data.lake.intervals import build_sw_pit_industry_intervals
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.reference._writers import InstrumentRegistrationSpec
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.adapters.futures_basis import (
     FuturesBasisTushareAdapter,
@@ -748,8 +750,7 @@ def fetch_index_futures_basis_range(
     ]
     fut_id_map = _resolve_or_register_instruments(reference_store, fut_specs)
 
-    upsert_fp = getattr(reference_store, "upsert_futures_products", None)
-    if callable(upsert_fp) and fut_id_map:
+    if isinstance(reference_store, _FuturesProductWriterPort) and fut_id_map:
         spot_codes = [
             _FUTURES_PRODUCT_META[p][0] for p in products if p in _FUTURES_PRODUCT_META
         ]
@@ -771,7 +772,7 @@ def fetch_index_futures_basis_range(
                 )
             )
         if fp_rows:
-            upsert_fp(fp_rows)
+            reference_store.upsert_futures_products(fp_rows)
 
     bound = _bind_code_to_instrument_id(raw, code_col="product", id_map=fut_id_map)
     if bound.is_empty():
@@ -805,8 +806,7 @@ def _sync_sw_taxonomy_sectors(
     *,
     taxonomy: str,
 ) -> None:
-    upsert_fn = getattr(reference_store, "upsert_taxonomy_sectors", None)
-    if not callable(upsert_fn) or raw.is_empty():
+    if not isinstance(reference_store, _TaxonomySectorWriterPort) or raw.is_empty():
         return
     rows: list[TaxonomySectorRow] = []
     seen: set[tuple[str, str]] = set()
@@ -843,7 +843,132 @@ def _sync_sw_taxonomy_sectors(
                 )
             )
     if rows:
-        upsert_fn(rows)
+        reference_store.upsert_taxonomy_sectors(rows)
+
+
+def _sync_sw2014_classify_sectors(
+    classify_df: pl.DataFrame,
+    reference_store: ReferenceReaderPort,
+) -> list[str]:
+    """Sync SW2014 sector names to ``sw_2014``/``sw_pit`` and return L1 codes."""
+    if classify_df.is_empty() or "index_code" not in classify_df.columns:
+        return []
+    l1_codes: list[str] = []
+    rows_2014: list[TaxonomySectorRow] = []
+    rows_pit: list[TaxonomySectorRow] = []
+    seen: set[str] = set()
+    for item in classify_df.iter_rows(named=True):
+        code = str(item.get("index_code") or "").strip()
+        name = str(item.get("industry_name") or "").strip()
+        lvl_raw = str(item.get("level") or "L1").strip().upper()
+        level = 1 if lvl_raw == "L1" else (2 if lvl_raw == "L2" else 3)
+        parent_raw = item.get("parent_code")
+        parent = str(parent_raw).strip() if parent_raw is not None else None
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        if level == 1:
+            l1_codes.append(code)
+        if name:
+            for tax, bucket in (("sw_2014", rows_2014), ("sw_pit", rows_pit)):
+                bucket.append(
+                    TaxonomySectorRow(
+                        taxonomy=tax,
+                        sector_code=code,
+                        sector_name=name,
+                        level=level,
+                        parent_code=parent or None,
+                    )
+                )
+    if isinstance(reference_store, _TaxonomySectorWriterPort):
+        if rows_2014:
+            reference_store.upsert_taxonomy_sectors(rows_2014)
+        if rows_pit:
+            reference_store.upsert_taxonomy_sectors(rows_pit)
+    return l1_codes
+
+
+def _fetch_sw2014_member_frame(
+    *,
+    client: TushareClient,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None,
+    inst_df: pl.DataFrame,
+) -> pl.DataFrame:
+    """Fetch SW2014 L1 membership via ``index_classify``/``index_member``."""
+    empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "l1_code": pl.String,
+            "l2_code": pl.String,
+            "l3_code": pl.String,
+            "effective_from": pl.Date,
+            "effective_to": pl.Date,
+        }
+    )
+    classify_df = _safe_query(
+        client,
+        "index_classify",
+        "index_code,industry_name,level,parent_code",
+        src="SW2014",
+    )
+    l1_codes = _sync_sw2014_classify_sectors(classify_df, reference_store)
+    if not l1_codes:
+        return empty
+
+    def _query_one_l1(worker: TushareClient, idx_code: str) -> pl.DataFrame:
+        sub_parts: list[pl.DataFrame] = []
+        for flag in ("Y", "N"):
+            part = _safe_query(
+                worker,
+                "index_member",
+                "index_code,con_code,in_date,out_date,is_new",
+                index_code=idx_code,
+                is_new=flag,
+            )
+            if not part.is_empty():
+                sub_parts.append(part)
+        return (
+            pl.concat(sub_parts, how="diagonal_relaxed")
+            if sub_parts
+            else pl.DataFrame()
+        )
+
+    member_parts = [
+        p for p in _query_each(client, l1_codes, _query_one_l1) if not p.is_empty()
+    ]
+    if not member_parts:
+        return empty
+    raw_2014 = pl.concat(member_parts, how="diagonal_relaxed")
+    code_col = "con_code" if "con_code" in raw_2014.columns else "ts_code"
+    if not {code_col, "index_code", "in_date"}.issubset(raw_2014.columns):
+        return empty
+    merged = resolve_equity_instrument_ids(
+        raw_2014.with_columns(
+            pl.col(code_col).cast(pl.String).alias("ts_code"),
+            pl.col("index_code").cast(pl.String).alias("_l1_code"),
+            _date_expr("in_date").alias("effective_from"),
+            (
+                _date_expr("out_date").alias("effective_to")
+                if "out_date" in raw_2014.columns
+                else pl.lit(None, dtype=pl.Date).alias("effective_to")
+            ),
+        ).drop_nulls(subset=["ts_code", "_l1_code", "effective_from"]),
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        inst_df=inst_df,
+        dataset_key="ref_industry_intervals",
+    )
+    if merged.is_empty():
+        return empty
+    return merged.select(
+        pl.col("instrument_id").cast(pl.Int64),
+        pl.col("_l1_code").cast(pl.String).alias("l1_code"),
+        pl.lit(None, dtype=pl.String).alias("l2_code"),
+        pl.col("_l1_code").cast(pl.String).alias("l3_code"),
+        pl.col("effective_from").cast(pl.Date),
+        pl.col("effective_to").cast(pl.Date),
+    )
 
 
 def fetch_ref_industry_member(
@@ -852,12 +977,18 @@ def fetch_ref_industry_member(
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
-    """Fetch SW membership and build ``ref_industry_intervals`` (incl. ``sw_pit``)."""
+    """Fetch SW2014 & SW2021 membership into ``ref_industry_intervals``."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_industry_intervals")
+    sw2014_raw = _fetch_sw2014_member_frame(
+        client=client,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        inst_df=inst_df,
+    )
     parts: list[pl.DataFrame] = []
     for flag in ("Y", "N"):
         page = client.query(
@@ -867,43 +998,43 @@ def fetch_ref_industry_member(
         )
         if not page.is_empty():
             parts.append(page)
-    if not parts:
-        return empty_lake_frame("ref_industry_intervals")
-    raw = pl.concat(parts, how="diagonal_relaxed")
-    for tax in ("sw_2021", "sw_pit"):
-        _sync_sw_taxonomy_sectors(raw, reference_store, taxonomy=tax)
+    sw2021_raw = sw2014_raw.head(0)
+    if parts:
+        raw = pl.concat(parts, how="diagonal_relaxed")
+        for tax in ("sw_2021", "sw_pit"):
+            _sync_sw_taxonomy_sectors(raw, reference_store, taxonomy=tax)
 
-    merged = resolve_equity_instrument_ids(
-        raw.with_columns(
-            pl.col("ts_code").cast(pl.String),
-            _date_expr("in_date").alias("effective_from"),
-            _date_expr("out_date").alias("effective_to"),
-        ).drop_nulls(subset=["ts_code", "effective_from"]),
-        reference_store=reference_store,
-        catalog_store=catalog_store,
-        inst_df=inst_df,
-        dataset_key="ref_industry_intervals",
-    )
-    if merged.is_empty():
+        merged = resolve_equity_instrument_ids(
+            raw.with_columns(
+                pl.col("ts_code").cast(pl.String),
+                _date_expr("in_date").alias("effective_from"),
+                _date_expr("out_date").alias("effective_to"),
+            ).drop_nulls(subset=["ts_code", "effective_from"]),
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            inst_df=inst_df,
+            dataset_key="ref_industry_intervals",
+        )
+        if not merged.is_empty():
+            l1_code = _opt_str(merged, "l1_code", "UNKNOWN")
+            l2_code = _opt_str(merged, "l2_code")
+            l3_code = (
+                pl.coalesce(_opt_str(merged, "l3_code"), l1_code)
+                if "l3_code" in merged.columns
+                else l1_code
+            )
+            sw2021_raw = merged.select(
+                pl.col("instrument_id").cast(pl.Int64),
+                l1_code.alias("l1_code"),
+                l2_code.alias("l2_code"),
+                l3_code.alias("l3_code"),
+                pl.col("effective_from").cast(pl.Date),
+                pl.col("effective_to").cast(pl.Date),
+            )
+    if sw2014_raw.is_empty() and sw2021_raw.is_empty():
         return empty_lake_frame("ref_industry_intervals")
-
-    l1_code = _opt_str(merged, "l1_code", "UNKNOWN")
-    l2_code = _opt_str(merged, "l2_code")
-    l3_code = (
-        pl.coalesce(_opt_str(merged, "l3_code"), l1_code)
-        if "l3_code" in merged.columns
-        else l1_code
-    )
-    sw2021_raw = merged.select(
-        pl.col("instrument_id").cast(pl.Int64),
-        l1_code.alias("l1_code"),
-        l2_code.alias("l2_code"),
-        l3_code.alias("l3_code"),
-        pl.col("effective_from").cast(pl.Date),
-        pl.col("effective_to").cast(pl.Date),
-    )
     return build_sw_pit_industry_intervals(
-        sw_2014_frame=sw2021_raw.head(0),
+        sw_2014_frame=sw2014_raw,
         sw_2021_frame=sw2021_raw,
     )
 

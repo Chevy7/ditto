@@ -198,18 +198,21 @@ def _align_single_grid_mode(
     )
     if (
         spec.dataset_key == "etf_nav_daily"
-        and "fund_shares" in keep_payload
         and "share_available_date" in joined.columns
+        and ("fund_shares" in keep_payload or "share_available_date" in keep_payload)
     ):
         share_ok = pl.col("share_available_date").is_null() | (
             (pl.col("share_available_date") <= pl.col("trade_date"))
             & (pl.col("share_available_date") <= ctx.clock.as_of_date)
         )
+        mask_cols = [
+            c for c in ("fund_shares", "share_available_date") if c in keep_payload
+        ]
         joined = joined.with_columns(
-            pl.when(share_ok)
-            .then(pl.col("fund_shares"))
-            .otherwise(None)
-            .alias("fund_shares")
+            *[
+                pl.when(share_ok).then(pl.col(c)).otherwise(None).alias(c)
+                for c in mask_cols
+            ]
         )
     if spec.max_staleness is not None and keep_payload:
         max_days = spec.max_staleness.days

@@ -122,6 +122,7 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
                 "ann_date": [mon],
                 "available_date": [tue],
                 "event_key": ["1:股东甲:decrease:2026-05-01:2026-05-08"],
+                "event_stage": ["actual"],
                 "is_cancelled": [False],
                 "superseded_date": [date(9999, 12, 31)],
                 "holder_name": ["股东甲"],

@@ -89,6 +89,7 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
                 "ann_date": [date(2026, 3, 15)],
                 "available_date": [date(2026, 3, 16)],
                 "event_key": ["express-1-20251231"],
+                "event_stage": ["express"],
                 "is_cancelled": [False],
                 "superseded_date": [date(9999, 12, 31)],
                 "net_profit_yoy_min": [None],

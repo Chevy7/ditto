@@ -7,6 +7,7 @@ import threading
 import weakref
 from collections.abc import (
     Callable,
+    Iterable,
     Mapping,
     Sequence,
 )
@@ -15,12 +16,14 @@ from datetime import (
     date,
     timedelta,
 )
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
 from ditto_kernel.reference import (
+    FuturesProductRow,
     InstrumentMasterRow,
     ReferenceReaderPort,
+    TaxonomySectorRow,
 )
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -41,7 +44,7 @@ from ditto_data.ingestion.guards import (
     EmptySuspectError,
 )
 from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
-from ditto_data.reference._writers import InstrumentRegistrationSpec
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
@@ -1034,6 +1037,23 @@ def _null_preserving_sum(col_name: str, alias: str) -> pl.Expr:
     )
 
 
+@runtime_checkable
+class _InstrumentRegistrarPort(Protocol):
+    def register_instruments(
+        self, specs: Iterable[InstrumentRegistrationSpec]
+    ) -> Mapping[str, int]: ...
+
+
+@runtime_checkable
+class _TaxonomySectorWriterPort(Protocol):
+    def upsert_taxonomy_sectors(self, rows: Sequence[TaxonomySectorRow]) -> int: ...
+
+
+@runtime_checkable
+class _FuturesProductWriterPort(Protocol):
+    def upsert_futures_products(self, rows: Sequence[FuturesProductRow]) -> int: ...
+
+
 def _resolve_or_register_instruments(
     reference_store: ReferenceReaderPort | None,
     specs: Sequence[InstrumentRegistrationSpec],
@@ -1054,13 +1074,10 @@ def _resolve_or_register_instruments(
             resolved[code] = existing
         else:
             missing.append(spec)
-    if missing:
-        register_fn = getattr(reference_store, "register_instruments", None)
-        if callable(register_fn):
-            assigned = register_fn(missing)
-            if isinstance(assigned, Mapping):
-                for code, iid in assigned.items():
-                    resolved[str(code)] = int(iid)
+    if missing and isinstance(reference_store, _InstrumentRegistrarPort):
+        assigned = reference_store.register_instruments(missing)
+        for code, iid in assigned.items():
+            resolved[str(code)] = int(iid)
     return resolved
 
 

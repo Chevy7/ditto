@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Final
 
 import polars as pl
@@ -68,6 +68,16 @@ def _prepare_interval_columns(frame: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+_WEEKEND_WEEKDAY: Final[int] = 5
+
+
+def _next_weekday_strict(day: date) -> date:
+    cur = day + timedelta(days=1)
+    while cur.weekday() >= _WEEKEND_WEEKDAY:
+        cur += timedelta(days=1)
+    return cur
+
+
 def _seal_group_intervals(
     rows: list[dict[str, Any]],
     payload_columns: Sequence[str],
@@ -75,8 +85,12 @@ def _seal_group_intervals(
     by_start: dict[date, dict[str, Any]] = {}
     for row in rows:
         ef = _as_date(row["effective_from"])
-        if ef is not None:
-            by_start[ef] = row
+        if ef is None:
+            continue
+        raw_to = _as_date(row.get("effective_to")) or OPEN_ENDED_SENTINEL
+        if ef >= raw_to:
+            continue
+        by_start[ef] = row
     ordered = [by_start[d] for d in sorted(by_start)]
 
     chain: list[dict[str, Any]] = []
@@ -270,9 +284,6 @@ def build_sw_pit_industry_intervals(
 
 def build_security_status_intervals(
     daily_status_rows: pl.DataFrame,
-    *,
-    reference_store: ReferenceReaderPort | None = None,
-    exchange: str = "SSE",
 ) -> pl.DataFrame:
     """
     Run-length compact daily status rows into SCD2 intervals.
@@ -293,7 +304,6 @@ def build_security_status_intervals(
     if daily_status_rows.is_empty():
         return pl.DataFrame(schema=schema)
 
-    _ = (reference_store, exchange)
     working = daily_status_rows
     if "historical_name" not in working.columns:
         working = working.with_columns(
@@ -339,21 +349,23 @@ def build_security_status_intervals(
 
 def _derive_next_open_available_dates(
     raw_series: pl.Series,
-    reference_store: ReferenceReaderPort,
+    reference_store: ReferenceReaderPort | None,
     exchange: str,
 ) -> pl.Series:
     avail_map: dict[date, date] = {}
     for d in raw_series.unique().to_list():
         if isinstance(d, date):
-            try:
-                avail_map[d] = reference_store.first_trading_day_strictly_after(
-                    d, exchange=exchange
-                )
-            except LookupError:
-                avail_map[d] = d
+            if reference_store is not None:
+                try:
+                    avail_map[d] = reference_store.first_trading_day_strictly_after(
+                        d, exchange=exchange
+                    )
+                    continue
+                except LookupError:
+                    pass
+            avail_map[d] = _next_weekday_strict(d)
     avail_vals = [
-        avail_map.get(d, d) if isinstance(d, date) else None
-        for d in raw_series.to_list()
+        avail_map[d] if isinstance(d, date) else None for d in raw_series.to_list()
     ]
     return pl.Series("available_date", avail_vals, dtype=pl.Date)
 
@@ -391,16 +403,11 @@ def build_margin_eligibility_intervals(
             pl.col(date_col).cast(pl.Date).alias("raw_effective_from")
         )
     if "available_date" not in working.columns:
-        if reference_store is not None:
-            working = working.with_columns(
-                _derive_next_open_available_dates(
-                    working.get_column("raw_effective_from"), reference_store, exchange
-                )
+        working = working.with_columns(
+            _derive_next_open_available_dates(
+                working.get_column("raw_effective_from"), reference_store, exchange
             )
-        else:
-            working = working.with_columns(
-                pl.col("raw_effective_from").cast(pl.Date).alias("available_date")
-            )
+        )
     if "effective_from" not in working.columns:
         working = working.with_columns(
             pl.max_horizontal(

@@ -25,7 +25,7 @@ from ditto_data.ingestion.fetchers._common import (
     _safe_query,
 )
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.reference._writers import InstrumentRegistrationSpec
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -781,6 +781,21 @@ def fetch_cn_macro_series_range(
     )
 
 
+_MISSING_NUMERIC_TOKENS: Final[tuple[str, ...]] = ("", ".", "NA", "N/A", "NaN", "null")
+
+
+def _strict_float_col(frame: pl.DataFrame, col_name: str) -> pl.Expr:
+    dtype = frame.schema.get(col_name)
+    if dtype == pl.String:
+        return (
+            pl.col(col_name)
+            .str.strip_chars()
+            .replace(list(_MISSING_NUMERIC_TOKENS), None)
+            .cast(pl.Float64, strict=True)
+        )
+    return pl.col(col_name).cast(pl.Float64, strict=True)
+
+
 def shape_cn_bond_yield_to_rate_daily(
     bond_frame: pl.DataFrame,
     *,
@@ -800,7 +815,7 @@ def shape_cn_bond_yield_to_rate_daily(
         .replace(CN_BOND_CODE_TO_RATE_VENDOR_CODE)
         .alias("_vendor_code"),
         pl.col(date_col).cast(pl.Date).alias("trade_date"),
-        pl.col("value").cast(pl.Float64, strict=False).alias("yield_rate"),
+        _strict_float_col(bond_frame, "value").alias("yield_rate"),
     ).filter(
         pl.col("_vendor_code").is_in(list(CN_BOND_CODE_TO_RATE_VENDOR_CODE.values()))
         & pl.col("trade_date").is_not_null()
@@ -886,7 +901,7 @@ def split_us_macro_and_rate_yields(
             vc_expr.alias("_vendor_code"),
             pl.col("obs_date").cast(pl.Date).alias("trade_date"),
             rt_y_expr.alias("_realtime_start"),
-            pl.col("value").cast(pl.Float64, strict=False).alias("yield_rate"),
+            _strict_float_col(yield_part, "value").alias("yield_rate"),
         ).filter(
             pl.col("_vendor_code").is_in(
                 list(US_BOND_CODE_TO_RATE_VENDOR_CODE.values())
@@ -953,7 +968,7 @@ def split_us_macro_and_rate_yields(
             ),
             pl.col("obs_date").cast(pl.Date),
             rt_col.alias("realtime_start"),
-            pl.col("value").cast(pl.Float64, strict=False),
+            _strict_float_col(macro_part, "value").alias("value"),
             (
                 pl.col("is_pit_revised").cast(pl.Boolean).fill_null(False)
                 if "is_pit_revised" in macro_part.columns
@@ -971,10 +986,15 @@ def split_us_macro_and_rate_yields(
             ),
         ).drop_nulls(subset=["indicator_code", "obs_date", "realtime_start"])
         if not staged_m.is_empty():
+            anchored_m = staged_m.with_columns(
+                pl.max_horizontal(pl.col("obs_date"), pl.col("realtime_start")).alias(
+                    "_avail_anchor"
+                )
+            )
             macro_df = (
                 _attach_available_date_next_open(
-                    staged_m,
-                    date_col="realtime_start",
+                    anchored_m,
+                    date_col="_avail_anchor",
                     reference_store=reference_store,
                 )
                 .select(

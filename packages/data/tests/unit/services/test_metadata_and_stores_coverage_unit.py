@@ -157,6 +157,7 @@ class TestFundamentalStoreCoverage:
                 "total_revenue": [None, 1000.0],
                 "net_profit_parent": [None, 110.0],
                 "summary": ["up", "ok"],
+                "event_stage": ["forecast", "express"],
                 "is_cancelled": [False, False],
                 "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
             },

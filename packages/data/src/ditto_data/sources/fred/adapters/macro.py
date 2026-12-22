@@ -56,6 +56,26 @@ _MACRO_US_FRED_LAKE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = 
 }
 
 
+def _normalize_existing_alfred_frame(
+    existing_frame: pl.DataFrame | None,
+) -> pl.DataFrame:
+    if existing_frame is None or existing_frame.is_empty():
+        return pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
+    open_end_date = datetime.date.fromisoformat(_ALFRED_OPEN_REALTIME_END)
+    return existing_frame.select(
+        [
+            pl.col(col).cast(dtype, strict=False).alias(col)
+            if col in existing_frame.columns
+            else (
+                pl.lit(open_end_date, dtype=pl.Date).alias(col)
+                if col == "realtime_end"
+                else pl.lit(None, dtype=dtype).alias(col)
+            )
+            for col, dtype in _MACRO_US_FRED_LAKE_SCHEMA.items()
+        ]
+    )
+
+
 def _take_latest_vintage_as_of(
     observations: pl.DataFrame,
     as_of: datetime.date,
@@ -483,11 +503,7 @@ class MacroFredAdapter(BaseFredAdapter):
         - ``need_pit=False``: fetch recent ``non_pit_lookback_days`` with
           ``output_type=1``, ``realtime_start="1776-07-04"`` and upsert by PK.
         """
-        current = (
-            existing_frame.clone()
-            if existing_frame is not None and not existing_frame.is_empty()
-            else pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
-        )
+        current = _normalize_existing_alfred_frame(existing_frame)
         existing_codes: set[str] = (
             set(current.get_column("indicator_code").unique().to_list())
             if not current.is_empty() and "indicator_code" in current.columns

@@ -1455,10 +1455,7 @@ def _write_overlay(state_root: Path, dataset: str, frame: pl.DataFrame) -> str:
             pl.col("is_st").fill_null(False).alias("is_st"),
         )
         if not status_rows.is_empty():
-            intervals = build_security_status_intervals(
-                status_rows,
-                reference_store=store,
-            )
+            intervals = build_security_status_intervals(status_rows)
             if not intervals.is_empty():
                 _merge_and_write_all(
                     state_root,
