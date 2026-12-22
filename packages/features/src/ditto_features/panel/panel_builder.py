@@ -228,7 +228,11 @@ def _build_holder_reduction_intervals(
         "available_date",
         "ann_date",
         "trade_stage",
-        *(c for c in ("begin_date", "close_date") if c in reductions.columns),
+        *(
+            c
+            for c in ("begin_date", "close_date", "superseded_date")
+            if c in reductions.columns
+        ),
     ]
     intervals: list[tuple[int, date, date]] = []
     for row in reductions.select(sel_cols).iter_rows(named=True):
@@ -236,6 +240,8 @@ def _build_holder_reduction_intervals(
         avail = row.get("available_date")
         if not isinstance(avail, date):
             continue
+        sup_raw = row.get("superseded_date")
+        sup_end = sup_raw if isinstance(sup_raw, date) else _OPEN_ENDED_DATE
         stage = str(row.get("trade_stage") or "")
         begin_d = row.get("begin_date")
         close_d = row.get("close_date")
@@ -246,7 +252,7 @@ def _build_holder_reduction_intervals(
                 if isinstance(begin_d, date)
                 else avail
             )
-            eff_to = close_d + timedelta(days=1)
+            eff_to = min(close_d + timedelta(days=1), sup_end)
             if eff_from < eff_to:
                 intervals.append((iid, eff_from, eff_to))
         elif stage == "actual":
@@ -256,7 +262,7 @@ def _build_holder_reduction_intervals(
                 else (ann_d if isinstance(ann_d, date) else None)
             )
             if eff_close is not None:
-                eff_to = eff_close + timedelta(days=window_days + 1)
+                eff_to = min(eff_close + timedelta(days=window_days + 1), sup_end)
                 if avail < eff_to:
                     intervals.append((iid, avail, eff_to))
     return intervals
@@ -274,7 +280,11 @@ def _build_delayed_disclosure_intervals(
         "period_end_date",
         "available_date",
         "pre_date",
-        *(c for c in ("actual_date", "modify_date") if c in discs.columns),
+        *(
+            c
+            for c in ("actual_date", "modify_date", "superseded_date")
+            if c in discs.columns
+        ),
     ]
     for row in (
         discs.sort(["instrument_id", "available_date"])
@@ -308,7 +318,9 @@ def _build_delayed_disclosure_intervals(
             act_end = (
                 act + timedelta(days=1) if isinstance(act, date) else _OPEN_ENDED_DATE
             )
-            hi = min(cycle_end, act_end)
+            sup_raw = row.get("superseded_date")
+            sup_end = sup_raw if isinstance(sup_raw, date) else _OPEN_ENDED_DATE
+            hi = min(cycle_end, act_end, sup_end)
             overdue_lo = max(avail, pre_d + timedelta(days=1))
             if overdue_lo < hi:
                 intervals.append((iid, overdue_lo, hi))
@@ -1643,6 +1655,7 @@ class FactorPanelBuilder:
         discs = (
             events.filter(
                 (pl.col("event_type") == "disclosure")
+                & ~pl.col("is_cancelled").fill_null(False)
                 & pl.col("available_date").is_not_null()
                 & pl.col("pre_date").is_not_null()
             )
@@ -1697,7 +1710,8 @@ class FactorPanelBuilder:
             "trade_direction"
         ).cast(pl.String).str.contains("减")
         reductions = events.filter(
-            pl.col("available_date").is_not_null()
+            ~pl.col("is_cancelled").fill_null(False)
+            & pl.col("available_date").is_not_null()
             & is_reduction.fill_null(False)
             & pl.col("trade_stage").is_in(["plan", "actual"])
         )

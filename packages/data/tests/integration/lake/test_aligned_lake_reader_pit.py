@@ -13,7 +13,7 @@ Covers local-221 G5B-1 Testing Decisions Seam 1:
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,6 +22,7 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.corporate_events import sessionize_repurchase_events
+from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.layout import (
     LAKE_PARQUET_DATA_PAGE_SIZE,
@@ -1012,3 +1013,345 @@ def test_repurchase_sessionizer_multi_plan_lifecycle_and_cancellation() -> None:
         "1:repurchase:3",
     ]
     assert out["is_cancelled"].to_list() == [False, False, False, True, False]
+
+    # >180d gap with null expiration_date splits into distinct buyback sessions
+    null_exp_df = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "ann_date": [date(2024, 1, 10), date(2026, 1, 10)],
+            "expiration_date": [None, None],
+            "stage": ["实施", "实施"],
+            "amount": [1e7, 2e7],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "ann_date": pl.Date,
+            "expiration_date": pl.Date,
+            "stage": pl.String,
+            "amount": pl.Float64,
+        },
+    )
+    assert sessionize_repurchase_events(null_exp_df)["event_key"].to_list() == [
+        "1:repurchase:1",
+        "1:repurchase:2",
+    ]
+
+    # Same-day completion of Plan 1 + board proposal of Plan 2 closes 1, opens 2
+    same_day_df = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1, 1],
+            "ann_date": [
+                date(2025, 1, 10),
+                date(2025, 3, 10),
+                date(2025, 6, 10),
+                date(2025, 6, 10),
+            ],
+            "stage": ["董事会预案", "实施", "完成", "董事会预案"],
+            "amount": [1e7, 2e7, 2e7, 5e7],
+        }
+    )
+    assert sessionize_repurchase_events(same_day_df)["event_key"].to_list() == [
+        "1:repurchase:1",
+        "1:repurchase:1",
+        "1:repurchase:1",
+        "1:repurchase:2",
+    ]
+
+
+@pytest.mark.pit
+def test_etf_composite_and_mixed_idx_bars_fail_closed_in_query_aligned(
+    tmp_path: Path,
+) -> None:
+    """ETF NAV/shares mask per spine date; mixed CN+Global & null market fail closed."""
+    _ref, _cat, writer, qsvc = _make_env(tmp_path)
+    d1 = date(2026, 6, 8)  # Mon
+    d2 = date(2026, 6, 9)  # Tue
+    d3 = date(2026, 6, 10)  # Wed
+    d4 = date(2026, 6, 11)  # Thu
+
+    # QDII ETF bar on Mon d1 with share_as_of_date=d1 (avail Tue d2)
+    # and nav_available_date=d3 (avail Thu d4).
+    writer.write_partition(
+        "etf_bars_nav_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [d1],
+                "ticker": ["513100.SH"],
+                "etf_category": ["cross_border"],
+                "settlement_cycle": [0],
+                "price_limit_rate": [0.10],
+                "open": [4.0],
+                "high": [4.1],
+                "low": [3.9],
+                "close": [4.05],
+                "pre_close": [4.0],
+                "volume": [1000.0],
+                "amount": [4050.0],
+                "adj_factor": [1.0],
+                "up_limit": [4.4],
+                "down_limit": [3.6],
+                "is_suspended": [False],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "adj_status": ["OK"],
+                "unit_nav": [4.06],
+                "accum_nav": [4.06],
+                "nav_as_of_date": [d1],
+                "nav_available_date": [d3],
+                "nav_premium_rate": [-0.002],
+                "lagged_premium_rate": [0.0],
+                "fund_shares": [1e8],
+                "share_as_of_date": [d1],
+                "share_change_1d": [1e6],
+                "est_net_flow_cny": [4.06e6],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    etf_spine = EvaluationSpine(
+        frame=pl.DataFrame({"instrument_id": [1], "trade_date": [d1]}),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    etf_out = qsvc.query_aligned(
+        "etf_bars_nav_daily",
+        spine=etf_spine,
+        clock=QueryClock.post_close(d4),
+        columns=("close", "unit_nav", "fund_shares"),
+    )
+    # On bar d1 (POST_CLOSE): close is visible, T+1 shares & T+2 QDII NAV MUST be None!
+    assert etf_out["close"].to_list() == pytest.approx([4.05])
+    assert etf_out["unit_nav"].to_list() == [None]
+    assert etf_out["fund_shares"].to_list() == [None]
+
+    # Mixed CN + Global + null-market idx_bars_daily on Mon d1
+    writer.write_partition(
+        "idx_bars_daily",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH", "SPX", "UNK_IDX"],
+                "trade_date": [d1, d1, d1],
+                "market": ["CSI", "US", None],
+                "open": [3500.0, 5000.0, 100.0],
+                "high": [3550.0, 5050.0, 105.0],
+                "low": [3480.0, 4980.0, 99.0],
+                "close": [3520.0, 5040.0, 102.0],
+                "pre_close": [3500.0, 5000.0, 100.0],
+                "change_rate": [0.0057, 0.008, 0.02],
+                "volume": [1e8, 2e8, 1e6],
+                "amount": [1e11, 2e11, 1e8],
+                "source": ["tushare", "akshare", "akshare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    idx_spine_d1 = EvaluationSpine(
+        frame=pl.DataFrame(
+            {"index_code": ["000300.SH", "SPX", "UNK_IDX"], "trade_date": [d1, d1, d1]}
+        ),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    idx_d1 = qsvc.query_aligned(
+        "idx_bars_daily",
+        spine=idx_spine_d1,
+        clock=QueryClock.post_close(d1),
+        columns=("close",),
+    )
+    # On d1 POST_CLOSE: CN 000300.SH visible; US SPX and null-market fail closed!
+    assert idx_d1["close"].to_list() == [3520.0, None, None]
+
+    idx_spine_d2 = EvaluationSpine(
+        frame=pl.DataFrame(
+            {"index_code": ["000300.SH", "SPX", "UNK_IDX"], "trade_date": [d2, d2, d2]}
+        ),
+        decision_phase=ClockPhase.PRE_OPEN,
+    )
+    idx_d2 = qsvc.query_aligned(
+        "idx_bars_daily",
+        spine=idx_spine_d2,
+        clock=QueryClock.pre_open(d2),
+        columns=("close",),
+    )
+    assert idx_d2["close"].to_list() == pytest.approx([3520.0, 5040.0, 102.0])
+
+
+@pytest.mark.pit
+def test_dividend_conflicts_null_anchors_weekend_vintages_and_macro_retraction(
+    tmp_path: Path,
+) -> None:
+    """Regressions: dividend conflicts, null anchors, weekend ties, macro retraction."""
+    _ref, _cat, writer, qsvc = _make_env(tmp_path)
+    fri = date(2026, 6, 5)
+    sat = date(2026, 6, 6)
+    mon = date(2026, 6, 8)
+    tue = date(2026, 6, 9)
+    wed = date(2026, 6, 10)
+    thu = date(2026, 6, 11)
+
+    # 1. Conflicting same-day implemented dividends MUST stay distinct for Rule 4!
+    writer.write_partition(
+        "corp_dividend_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 1],
+                "ticker": ["300325.SZ", "300325.SZ"],
+                "period_end_date": [date(2025, 12, 31), date(2025, 12, 31)],
+                "ann_date": [mon, mon],
+                "imp_ann_date": [mon, mon],
+                "ex_date": [date(2026, 6, 15), date(2026, 6, 15)],
+                "record_date": [date(2026, 6, 12), date(2026, 6, 12)],
+                "pay_date": [date(2026, 6, 15), date(2026, 6, 15)],
+                "cash_div_per_share_pretax": [0.04, 0.03937],
+                "stock_div_per_share": [0.0, 0.0],
+                "bonus_share_ratio": [0.0, 0.0],
+                "transfer_share_ratio": [0.0, 0.0],
+                "share_listing_date": [None, None],
+                "stage": ["实施", "实施"],
+            },
+            schema_overrides={"share_listing_date": pl.Date},
+        ),
+        partition_key="all",
+    )
+    active_divs = qsvc.query_active_events(
+        "corp_dividend_events",
+        clock=QueryClock.post_close(date(2026, 6, 20)),
+        instrument_ids=[1],
+    )
+    assert active_divs.height == 2
+    res = resolve_implemented_dividends(
+        active_divs, clock=QueryClock.post_close(date(2026, 6, 20)), rulings={}
+    )
+    assert res.frame.is_empty()
+    assert len(res.unresolved_conflicts) == 1
+
+    # 2. Null anchor_col MUST NOT make an event active forever
+    writer.write_partition(
+        "etf_dividend_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ticker": ["510300.SH"],
+                "ann_date": [mon],
+                "ex_date": [None],
+                "record_date": [None],
+                "pay_date": [None],
+                "cash_div_per_unit": [0.05],
+                "stage": ["预案"],
+            },
+            schema_overrides={
+                "ex_date": pl.Date,
+                "record_date": pl.Date,
+                "pay_date": pl.Date,
+            },
+        ),
+        partition_key="all",
+    )
+    null_anchor_out = qsvc.query_aligned(
+        "etf_dividend_events",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame({"instrument_id": [1], "trade_date": [thu]}),
+            decision_phase=ClockPhase.POST_CLOSE,
+        ),
+        clock=QueryClock.post_close(thu),
+        event_window=EventWindowSpec(
+            anchor_col="ex_date",
+            offset_start=0,
+            offset_end=5,
+            aggs=(("*", "any", "has_ex"),),
+        ),
+    )
+    assert null_anchor_out["has_ex"].to_list() == [False]
+
+    # 3. Weekend Fri+Sat revision in reversed order -> Saturday wins;
+    #    parent-only report_type=6 NEVER overwrites consolidated report_type=1!
+    writer.write_yearly_frame(
+        "fin_statements_pit",
+        pl.DataFrame(
+            [
+                _raw_stmt_row(
+                    iid=1,
+                    period_end=date(2026, 3, 31),
+                    ann=sat,
+                    revenue=80.0,
+                    net_profit=8.0,
+                ),
+                _raw_stmt_row(
+                    iid=1,
+                    period_end=date(2026, 3, 31),
+                    ann=fri,
+                    revenue=100.0,
+                    net_profit=10.0,
+                ),
+                {
+                    **_raw_stmt_row(
+                        iid=1,
+                        period_end=date(2026, 3, 31),
+                        ann=sat,
+                        revenue=15.0,
+                        net_profit=1.5,
+                    ),
+                    "report_type": 6,
+                },
+            ]
+        ),
+    )
+    stmt_out = qsvc.query_aligned(
+        "fin_statements_pit",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame({"instrument_id": [1], "trade_date": [mon]}),
+            decision_phase=ClockPhase.PRE_OPEN,
+        ),
+        clock=QueryClock.pre_open(mon),
+        columns=("total_revenue",),
+        vintage_spec=VintageAlignSpec(),
+    )
+    assert stmt_out["total_revenue"].to_list() == pytest.approx([80.0])
+
+    # 4. ALFRED macro null retraction clears value to None instead of resurrecting
+    writer.write_partition(
+        "macro_us_indicators_pit",
+        pl.DataFrame(
+            {
+                "indicator_code": ["US_10Y", "US_10Y"],
+                "series_id": ["DGS10", "DGS10"],
+                "obs_date": [mon, mon],
+                "realtime_start": [mon, wed],
+                "realtime_end": [wed, date(9999, 12, 31)],
+                "value": [4.25, None],
+                "unit": ["pct", "pct"],
+                "frequency": ["daily", "daily"],
+                "is_pit_revised": [False, True],
+                "source": ["fred", "fred"],
+            }
+        ),
+        partition_key="all",
+    )
+    macro_out = qsvc.query_aligned(
+        "macro_us_indicators_pit",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame({"trade_date": [tue, thu]}),
+            decision_phase=ClockPhase.POST_CLOSE,
+        ),
+        clock=QueryClock.post_close(thu),
+        partition_filter={"series_id": "DGS10"},
+        columns=("value",),
+    )
+    assert macro_out["value"].to_list() == [4.25, None]
+
+    # 5. VintageAlignSpec rejects datetime; empty spine returns typed 0-row frame
+    with pytest.raises(LakeAlignmentContractError):
+        VintageAlignSpec(max_announcement_date=datetime(2026, 6, 8, 15, 0))
+    empty_out = qsvc.query_aligned(
+        "eq_bars_daily",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame(
+                schema={"instrument_id": pl.Int64, "trade_date": pl.Date}
+            ),
+            decision_phase=ClockPhase.POST_CLOSE,
+        ),
+        clock=QueryClock.post_close(thu),
+        columns=("close",),
+    )
+    assert empty_out.is_empty()
+    assert empty_out.columns == ["instrument_id", "trade_date", "close"]

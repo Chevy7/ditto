@@ -23,12 +23,7 @@ __all__ = [
 ]
 
 type FieldDimensionLookup = Callable[[str, str], str]
-type FactorBarSpineDatasetKey = Literal[
-    "eq_bars_daily",
-    "etf_bars_nav_daily",
-    "eq_bar_daily",
-    "etf_bar_daily",
-]
+type FactorBarSpineDatasetKey = Literal["eq_bars_daily", "etf_bars_nav_daily"]
 
 
 class FactorWatermarkLike(Protocol):

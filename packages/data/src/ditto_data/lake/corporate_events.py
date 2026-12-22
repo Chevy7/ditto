@@ -308,15 +308,51 @@ def _should_open_new_repurchase_session(
 ) -> bool:
     if prev_terminal or (is_new_plan_stage and seen_execution):
         return True
-    if prev_exp is None or exp_val is None or exp_val == prev_exp:
-        return False
-    if is_new_plan_stage:
-        return True
-    return (
+    has_long_gap = (
         prev_day is not None
         and day_val is not None
         and (day_val - prev_day).days > _NULL_EXP_ROUND_GAP_DAYS
     )
+    if prev_exp is None or exp_val is None:
+        return has_long_gap
+    if exp_val == prev_exp:
+        return False
+    return is_new_plan_stage or has_long_gap
+
+
+def _order_same_day_repurchase_rows(
+    bucket: list[dict[str, object]],
+    *,
+    session_open: bool,
+) -> list[dict[str, object]]:
+    """Order same-day rows so closing an open plan precedes opening the next plan."""
+    if len(bucket) <= 1 or not session_open:
+        return bucket
+    has_terminal = any(
+        _is_repurchase_completed(str(r.get("stage") or "").strip())
+        or _is_repurchase_cancelled(str(r.get("stage") or "").strip())
+        for r in bucket
+    )
+    has_new_plan = any(
+        str(r.get("stage") or "").strip() in _REPURCHASE_NEW_PLAN_STAGES for r in bucket
+    )
+    if not (has_terminal and has_new_plan):
+        return bucket
+
+    def _close_first_key(row: dict[str, object]) -> tuple[int, int]:
+        stage_s = str(row.get("stage") or "").strip()
+        is_term = _is_repurchase_completed(stage_s) or _is_repurchase_cancelled(stage_s)
+        if is_term:
+            group = 0
+        elif stage_s in _REPURCHASE_NEW_PLAN_STAGES:
+            group = 2
+        else:
+            group = 1
+        raw_id = row["_orig_row_id"]
+        row_idx = raw_id if isinstance(raw_id, int) else 0
+        return (group, row_idx)
+
+    return sorted(bucket, key=_close_first_key)
 
 
 def _order_repurchase_rows_for_sessionizing(
@@ -343,6 +379,32 @@ def _order_repurchase_rows_for_sessionizing(
     )
 
 
+def _group_repurchase_day_buckets(
+    ordered: pl.DataFrame,
+    *,
+    time_col: str,
+    select_cols: list[str],
+) -> list[tuple[int, list[dict[str, object]]]]:
+    buckets: list[tuple[int, list[dict[str, object]]]] = []
+    cur_key: tuple[int, date | None] | None = None
+    cur_rows: list[dict[str, object]] = []
+    for row in ordered.select(select_cols).iter_rows(named=True):
+        inst = int(row["instrument_id"])
+        day_raw = row.get(time_col) or row.get("ann_date")
+        day_val = day_raw if isinstance(day_raw, date) else None
+        key = (inst, day_val)
+        if cur_key is None or key == cur_key:
+            cur_key = key
+            cur_rows.append(row)
+        else:
+            buckets.append((cur_key[0], cur_rows))
+            cur_key = key
+            cur_rows = [row]
+    if cur_key is not None and cur_rows:
+        buckets.append((cur_key[0], cur_rows))
+    return buckets
+
+
 def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Partition per-instrument ``corp_repurchase_events`` into buyback plan sessions.
@@ -356,7 +418,7 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     - Terminal cancelled stages (``停止实施`` / ``股东大会未通过`` / ``取消`` /
       ``终止``) mark ``is_cancelled = True`` and close the current ``plan_seq``.
     - A fresh ``预案`` / ``董事会预案`` arriving after execution has already begun
-      (or after a >180d gap with a changed ``expiration_date``) opens a new
+      (or after a >180d gap with a changed or null ``expiration_date``) opens a new
       ``plan_seq`` so missing terminal rows never merge distinct buyback rounds.
     """
     if frame.is_empty():
@@ -390,43 +452,47 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     prev_exp: date | None = None
     prev_day: date | None = None
 
-    for row in ordered.select(select_cols).iter_rows(named=True):
-        orig_id = int(row["_orig_row_id"])
-        inst = int(row["instrument_id"])
-        stage_str = str(row.get("stage") or "").strip()
-        day_raw = row.get(time_col) or row.get("ann_date")
-        day_val = day_raw if isinstance(day_raw, date) else None
-        exp_raw = row.get("expiration_date")
-        exp_val = exp_raw if isinstance(exp_raw, date) else None
+    for inst, bucket in _group_repurchase_day_buckets(
+        ordered, time_col=time_col, select_cols=select_cols
+    ):
+        session_open = prev_inst == inst and not prev_terminal
+        for row in _order_same_day_repurchase_rows(bucket, session_open=session_open):
+            raw_orig = row["_orig_row_id"]
+            orig_id = raw_orig if isinstance(raw_orig, int) else 0
+            stage_str = str(row.get("stage") or "").strip()
+            day_raw = row.get(time_col) or row.get("ann_date")
+            day_val = day_raw if isinstance(day_raw, date) else None
+            exp_raw = row.get("expiration_date")
+            exp_val = exp_raw if isinstance(exp_raw, date) else None
 
-        is_cancelled = _is_repurchase_cancelled(stage_str)
-        is_completed = _is_repurchase_completed(stage_str)
-        is_new_plan = stage_str in _REPURCHASE_NEW_PLAN_STAGES
-        is_exec = stage_str in _REPURCHASE_ACTUAL_STAGES or "实施" in stage_str
+            is_cancelled = _is_repurchase_cancelled(stage_str)
+            is_completed = _is_repurchase_completed(stage_str)
+            is_new_plan = stage_str in _REPURCHASE_NEW_PLAN_STAGES
+            is_exec = stage_str in _REPURCHASE_ACTUAL_STAGES or "实施" in stage_str
 
-        if prev_inst != inst:
-            plan_seq, prev_terminal, seen_execution = 1, False, False
-            prev_exp, prev_day = None, None
-        elif _should_open_new_repurchase_session(
-            prev_terminal=prev_terminal,
-            seen_execution=seen_execution,
-            is_new_plan_stage=is_new_plan,
-            prev_exp=prev_exp,
-            exp_val=exp_val,
-            prev_day=prev_day,
-            day_val=day_val,
-        ):
-            plan_seq += 1
-            prev_terminal, seen_execution, prev_exp = False, False, None
+            if prev_inst != inst:
+                plan_seq, prev_terminal, seen_execution = 1, False, False
+                prev_exp, prev_day = None, None
+            elif _should_open_new_repurchase_session(
+                prev_terminal=prev_terminal,
+                seen_execution=seen_execution,
+                is_new_plan_stage=is_new_plan,
+                prev_exp=prev_exp,
+                exp_val=exp_val,
+                prev_day=prev_day,
+                day_val=day_val,
+            ):
+                plan_seq += 1
+                prev_terminal, seen_execution, prev_exp = False, False, None
 
-        event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
-        cancelled_by_orig[orig_id] = is_cancelled
+            event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
+            cancelled_by_orig[orig_id] = is_cancelled
 
-        prev_inst = inst
-        prev_day = day_val if day_val is not None else prev_day
-        prev_exp = exp_val if exp_val is not None else prev_exp
-        seen_execution = seen_execution or (is_exec and not is_cancelled)
-        prev_terminal = is_completed or is_cancelled
+            prev_inst = inst
+            prev_day = day_val if day_val is not None else prev_day
+            prev_exp = exp_val if exp_val is not None else prev_exp
+            seen_execution = seen_execution or (is_exec and not is_cancelled)
+            prev_terminal = is_completed or is_cancelled
 
     n = frame.height
     return frame.with_columns(

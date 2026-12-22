@@ -101,6 +101,18 @@ def _classify_erp_point(val: float, window: list[float]) -> str:
     return "erp_mid"
 
 
+def _weekday_grid(start_date: date, end_date: date, clock: QueryClock) -> list[date]:
+    days: list[date] = []
+    cur = start_date
+    limit = min(end_date, clock.as_of_date)
+    saturday_weekday = 5
+    while cur <= limit:
+        if cur.weekday() < saturday_weekday and QueryClock.post_close(cur) <= clock:
+            days.append(cur)
+        cur += timedelta(days=1)
+    return days
+
+
 def _load_trading_date_grid(
     lake_query: FactorLakePort,
     *,
@@ -116,17 +128,24 @@ def _load_trading_date_grid(
         columns=("trade_date",),
     )
     if not df.is_empty() and "trade_date" in df.columns:
-        return df.select("trade_date").unique().sort("trade_date")
-    # Deterministic weekday fallback when eq_bars_daily is absent in unit fixtures
-    days: list[date] = []
-    cur = start_date
-    limit = min(end_date, clock.as_of_date)
-    saturday_weekday = 5
-    while cur <= limit:
-        if cur.weekday() < saturday_weekday and QueryClock.post_close(cur) <= clock:
-            days.append(cur)
-        cur += timedelta(days=1)
-    return pl.DataFrame({"trade_date": days}, schema={"trade_date": pl.Date})
+        bar_dates = df.select("trade_date").unique().sort("trade_date")
+        first_bar = bar_dates.get_column("trade_date").min()
+        if isinstance(first_bar, date) and first_bar > start_date + timedelta(days=14):
+            warmup = _weekday_grid(start_date, first_bar - timedelta(days=1), clock)
+            if warmup:
+                warm_df = pl.DataFrame(
+                    {"trade_date": warmup}, schema={"trade_date": pl.Date}
+                )
+                return (
+                    pl.concat([warm_df, bar_dates], how="vertical")
+                    .unique()
+                    .sort("trade_date")
+                )
+        return bar_dates
+    return pl.DataFrame(
+        {"trade_date": _weekday_grid(start_date, end_date, clock)},
+        schema={"trade_date": pl.Date},
+    )
 
 
 def _align_cn_10y_on_spine(

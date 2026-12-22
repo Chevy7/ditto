@@ -69,11 +69,12 @@ class VintageAlignSpec:
 
     def __post_init__(self) -> None:
         """Validate non-empty, non-negative, duplicate-free fiscal quarter lags."""
-        if self.max_announcement_date is not None and not isinstance(
-            self.max_announcement_date, date
+        if (
+            self.max_announcement_date is not None
+            and type(self.max_announcement_date) is not date
         ):
             msg = (
-                "VintageAlignSpec.max_announcement_date must be a date or None, "
+                "VintageAlignSpec.max_announcement_date must be an exact date or None, "
                 + f"got {type(self.max_announcement_date).__name__}"
             )
             raise LakeAlignmentContractError(msg)
