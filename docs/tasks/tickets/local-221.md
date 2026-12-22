@@ -469,5 +469,15 @@ stateDiagram-v2
 ## Further Notes
 
 - **交接与启动指引**：
-  1. 本票规格与 5 批次执行计划现已锁定；待确认启动实施时，先从 `origin/main` 切分支提交本规格文档 PR，并在独立 worktree（如 `../ditto-g5`）按 **`G5A → G5B-1 → G5B-2 → G5C → G5D`** 顺序逐批提交 PR、完成三轴审查（Spec / Standards / Adversarial Correctness）并等待用户确认合并；
+  1. 本票规格与 5 批次执行计划现已锁定；按 **`G5A → G5B-1 → G5B-2 → G5C → G5D`** 顺序逐批提交 PR、完成三轴审查（Spec / Standards / Adversarial Correctness）并合入 `main`；
   2. 本机 `2010–2026` 27 表全史回补现已完成并通过旧版 `ditto data doctor`（`231` 个 Parquet 文件、`2.3 GB`、`ok: true`）；在 `G5D` 停服一键执行 `ditto ops migrate-data-architecture --yes` 完成本机 34 表终局切库，核销 `local-220` / `local-221` 并解锁下一主线票 [local-222](local-222.md)。
+
+- **2026-12-22 · `G5A` 交付交接（PR #97）**：
+  - **分支与提交**：`feat/local-221-g5a`（基线 `main@97c012701`；实现 `51926bd9b` + 三轴审查修复 `c38163547`），PR：<https://github.com/Chevy7/ditto/pull/97>。
+  - **已交付内容**：
+    1. 同步更新 [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md)、[数据平台权威手册](../../../packages/data/docs/data-manual.md) 与 `ditto-pit-safety` / `ditto-data-lake-v2` 技能引用；
+    2. 扩展 `packages/kernel/src/ditto_kernel/reference.py`（10 类 `ReferenceAssetClass`、`MarketRegion`、`InstrumentSummary`、`ETFProfileRow`、`CBProfileRow`、`FuturesProductRow`、`TaxonomySectorRow`、`ReferenceReaderPort` `O(1)` 读方法及 `first_trading_day_strictly_after` / `offset_trading_days`）；
+    3. 落地 `reference.sqlite v3`（7 张单数 `STRICT` 表、5 张 `WITHOUT ROWID`、`instrument_alias` 外键前导索引、`BEGIN DEFERRED` 原子快照缓存与确定性 `register_instruments`）及 `lake_catalog.sqlite v2`（6 张单数 `STRICT` 表、显式按年/单文件孤儿 `partition_key` 清理与 `dataset_watermark` 重算、`dq_anomaly` 去 `ts_code` + `idx_dq_anomaly_open` 部分索引）；
+    4. 适配全仓 `DQAnomaly*` 调用方（`DQAnomalyResponse.ticker` 经 `ReferenceStore.get_ts_codes_by_ids` 零 SQL 解析）、`storage_migration_v2.py`、`schema_migration.py` 与 wheel 打包策略测试。
+  - **本地验证与三轴审查**：完成 Standards / Spec / Adversarial Correctness 独立三轴审查并闭合全部发现；`task fmt-check` / `task lint` / `task type` / `task type -- --tests` / `task arch-check`、`task contract-conformance`（497 passed）、`pytest packages/data/tests -m "not live and not network"`（2,092 passed, 8 skipped）、`task pit`（441 passed）与定向后端/迁移/打包测试（45 passed）全绿；本机 `data/` 存量数据未触碰。
+  - **下一步**：`PR #97` 合入 `main` 后启动 **`G5B-1`**（`AlignedLakeReader` / `RawLakeReader` 双协议 + 四类时间拓扑对齐代数 + 6 大现行 PIT/内存缺陷修复）。
