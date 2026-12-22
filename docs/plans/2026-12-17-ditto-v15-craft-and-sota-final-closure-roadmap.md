@@ -9,8 +9,8 @@
   - UI/UX Nielsen 10 启发式：**17 / 40 → 36+ / 40**（全 17 路由 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx、0 裸 Unicode UI 控件图标、0 裸英文 `error.message`）
 - **已完结阶段与当前活跃终局票据（仓内 Tracker [`docs/tasks/`](../tasks/README.md)）**：
   - **已完成核销阶段**：Stage S1 `local-201`（PR #69）· 数据湖三批加固 `local-212..215` · Phase G1–G3 `local-217` / `local-218` / `local-219`（PR #83/#85/#86）· 前端 Stage S2 `local-202`（PR #90）· 前端 Stage S3 `local-203`（PR #91）
-  - **后台全史基线（已完结待切表核销）**：[local-220](../tasks/tickets/local-220.md)（本机 `2010–2026` 16 年 27/27 全史回补已于 `2026-12-22` 圆满收官并过 Doctor，在 `G5D` 离线切库后一并核销）
-  - **Phase G5（当前唯一研发 Frontier）**：[local-221](../tasks/tickets/local-221.md)（`G5A → G5B-1 → G5B-2 → G5C → G5D`，27→34 表分品类三层正交解耦［零 `cross` 表］、三库 64 表全单数 `STRICT` 含 10 类 `asset_class` 与预建 `reference.cb_profile`、`AlignedLakeReader` 双协议与 `<30s` 零网络离线切库）
+  - **后台全史基线（已完结核销）**：`local-220`（本机 `2010–2026` 16 年 27/27 全史回补已于 `2026-12-22` 圆满收官并随 `G5D` 离线切库核销）
+  - **Phase G5（已完结核销）**：`local-221`（`G5A → G5B-1 → G5B-2 → G5C → G5D`，PR #97/#98/#99/#101/#103 全部合入并完成本机 16 年 27→34 表 + 三库 `v3`/`v2`/`v7` 零网络离线切库核销；当前唯一研发 Frontier 已移交 [local-222](../tasks/tickets/local-222.md)）
   - **Phase G6**：[local-222](../tasks/tickets/local-222.md)（`G6A → G6B → G6C`，AIMD/熔断、`.bootstrap.lock`、**吸收原 `S4B` Web `/system` 批量冷启动统一**、硬依赖防倒挂、主从 99%/防篡改门、14–60 日休眠补洞与 `heal-holes`、AST 单策略信号门与五维 SLO · Blocked by `local-221`）
   - **Phase G7**：[local-223](../tasks/tickets/local-223.md)（`G7A → G7B`，Loguru 单栈宽事件、`spawn` 子进程日志闭环、Webhook 脱敏加固、无出口 OpenTelemetry 骨架清退、卸载 `opentelemetry-*`/`xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控激活 `scipy`、可选 `duckdb` 研究组与 Ruff `ASYNC` 门禁 · Blocked by `local-221`, `local-222`）
   - **Phase G8**：[local-224](../tasks/tickets/local-224.md)（`G8A → G8B → G8C`，34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 补齐］+ Tier 2 纯内存六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备］· Blocked by `local-221`, `local-222`, `local-223`）
@@ -304,7 +304,7 @@ local-220: 2010–2026 16年全史回补                      Phase G5 (local-22
 
 ---
 
-## 4. Stage S4（[`local-204`](../tasks/tickets/local-204.md)）逐批细化执行清单（排在 Phase G5–G8 [`local-221`](../tasks/tickets/local-221.md)–[`local-224`](../tasks/tickets/local-224.md) 之后）
+## 4. Stage S4（[`local-204`](../tasks/tickets/local-204.md)）逐批细化执行清单（排在 Phase G5–G8 `local-221`–[`local-224`](../tasks/tickets/local-224.md) 之后）
 
 > **目标**：在 Phase G5（34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议）、Phase G6（AIMD/熔断、**Web `/system` 批量冷启动统一**、硬依赖 DAG、空洞自愈与 AST 单策略信号门）、Phase G7（单栈日志与 `pyrate-limiter`）及 Phase G8（跨市场 37 表 OHLC 补齐与实时六组看板）收官后，以零二次数据库迁移落地共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测与 **39 表正交多资产数据湖**（新增 `cb_bar_daily` + `rate_exchange_repo_daily`），完整技术规格以 [`local-204`](../tasks/tickets/local-204.md) 为权威准绳：
 > - **`S4A`**：LEAN 五段式零 I/O `StrategyDecisionCore`（Track 1 / Track 2 / Wave 2 / Paper 四端同源）+ `target_diff` 边界收敛（`local-155` T+0 隔夜余量限卖、`local-150` 最小调仓门槛与同日整手+零股合并计佣）+ 不可变 `PositionLot` 配股接入 Track 2 + 基于 `AlignedLakeReader` 的因果 `MacroRegimeEvaluator`（消费 `rate_cn_yield_daily` + `rate_us_yield_daily` + `idx_valuation_daily` + `eq_bar_daily`）。

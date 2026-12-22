@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S4，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册](../../../packages/data/docs/data-manual.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md)
-- 关联：`local-150`（并入 `S4A`） · `local-155`（并入 `S4A`） · `local-215`（已核销） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · [local-221](local-221.md)（Phase G5 数据层 34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议） · [local-222](local-222.md)（Phase G6 摄取韧性、`C0–C3` 分级、DAG 硬阻断、AST 信号门，已吸收原 `S4B` Web `/system` 批量冷启动统一） · [local-223](local-223.md)（Phase G7 可观测性与依赖纯化） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表 OHLC 补齐与实时六组看板） · [local-216](local-216.md)（Stage S5 个人实盘决策信任闭环） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-221](local-221.md)、[local-222](local-222.md)、[local-223](local-223.md)、[local-224](local-224.md)（严格排在 Phase G5–G8 存储/时间拓扑纯化、摄取自愈、可观测性瘦身与跨市场多品类 37 表收官之后推进，直接基于 37 表正交底座、`AlignedLakeReader`、`reference v3`、`workstation v7` 单数表与零 OTel 纯净栈一次写对，消除跨栈合并冲突与二次数据库重建）
+- 关联：`local-150`（并入 `S4A`） · `local-155`（并入 `S4A`） · `local-215`（已核销） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（Phase G5 数据层 34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议） · [local-222](local-222.md)（Phase G6 摄取韧性、`C0–C3` 分级、DAG 硬阻断、AST 信号门，已吸收原 `S4B` Web `/system` 批量冷启动统一） · [local-223](local-223.md)（Phase G7 可观测性与依赖纯化） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表 OHLC 补齐与实时六组看板） · [local-216](local-216.md)（Stage S5 个人实盘决策信任闭环） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：[local-222](local-222.md)、[local-223](local-223.md)、[local-224](local-224.md)（前置 `local-221` 已核销；严格排在 Phase G6–G8 摄取自愈、可观测性瘦身与跨市场多品类 37 表收官之后推进，直接基于 37 表正交底座、`AlignedLakeReader`、`reference v3`、`workstation v7` 单数表与零 OTel 纯净栈一次写对，消除跨栈合并冲突与二次数据库重建）
 - 创建：2026-12-17 · 更新：2026-12-22
 - GitHub 同步：无
 
@@ -15,7 +15,7 @@
 
 ## Problem Statement
 
-PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存储、`InstrumentMicrostructure`、AIP-140 `/api/v1` 契约及因子/优化基础，随 Phase G5–G8（[local-221](local-221.md)–[local-224](local-224.md)）完成 37 表分品类三层正交存储、`AlignedLakeReader` 与 CLI/Web 批量冷启动自愈统一后，后端在**策略三端同源、真联合资金池 Track 2 轧差回测、39 表多资产真实数据贯通与交割单批次对账**四个核心量化能力上仍存在必须闭合的缺口：
+PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存储、`InstrumentMicrostructure`、AIP-140 `/api/v1` 契约及因子/优化基础，随 Phase G5–G8（`local-221`–[local-224](local-224.md)）完成 37 表分品类三层正交存储、`AlignedLakeReader` 与 CLI/Web 批量冷启动自愈统一后，后端在**策略三端同源、真联合资金池 Track 2 轧差回测、39 表多资产真实数据贯通与交割单批次对账**四个核心量化能力上仍存在必须闭合的缺口：
 
 1. **缺少共享策略决策核心与执行计划器边界收敛（三端语义持续漂移）**：
    - 原规划的 `StrategyDecisionCore` 尚未落地，导致 Track 1 向量化、Track 2 事件引擎、Wave 2 晚间实盘信号与 Paper 自动跟跑在单票权重上限裁剪余量分配、`min_weight` 过滤、申万一级行业上限、60 日滚动风险平价窗、历史分段交易费率、板块映射及配股事件处理上各自为战；
@@ -35,7 +35,7 @@ PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存�
 
 ## Solution
 
-基于 [local-221](local-221.md)（34 表分品类三层正交 Schema、`AlignedLakeReader`、`reference v3` 含预建 `cb_profile`、`workstation v7` 单数表）、[local-222](local-222.md)（`C0–C3` 分级、硬依赖 DAG、AST 信号门与自愈 `DataLakeBootstrap`）与 [local-224](local-224.md)（跨市场多品类 37 表 OHLC 补齐）终局底座，按 **3 个正交原子 PR 批次（`S4A → S4B → S4C`）** 闭合后端多资产与策略同源架构（**全程零二次 SQLite `user_version` 重建**）：
+基于 `local-221`（34 表分品类三层正交 Schema、`AlignedLakeReader`、`reference v3` 含预建 `cb_profile`、`workstation v7` 单数表）、[local-222](local-222.md)（`C0–C3` 分级、硬依赖 DAG、AST 信号门与自愈 `DataLakeBootstrap`）与 [local-224](local-224.md)（跨市场多品类 37 表 OHLC 补齐）终局底座，按 **3 个正交原子 PR 批次（`S4A → S4B → S4C`）** 闭合后端多资产与策略同源架构（**全程零二次 SQLite `user_version` 重建**）：
 
 1. **LEAN 五段式 `StrategyDecisionCore`、执行器收敛（`150/155`）、`PositionLot` 配股与真宏观滤网（`S4A`）**：落地零 I/O 纯函数 `StrategyDecisionCore` 统一 Track 1 / Track 2 / Wave 2 / Paper 四端配权、裁剪、费率与微观结构；收敛 T+0 隔夜余量限卖与同日整手+零股合并计佣；建立不可变 `PositionLot` 批次账模型接入 Track 2 配股；基于 `AlignedLakeReader` 落地因果 `MacroRegimeEvaluator`。
 2. **真多策略联合资金池 Track 2 轧差回测引擎（`S4B`）**：支持无预存 `eod_signal_package` 时按成员 `StrategySpec` 实时生成历史 PIT 目标权重、真实 60 日因果滚动 `inverse_vol` / `risk_parity`、未复权实价 + `InstrumentMicrostructure` 写实 A 股/ETF 撮合，以及消费 `reference.futures_product` + `fut_index_basis_daily` 的期货真实保证金占用、追保预警与展期基差损耗。
@@ -58,7 +58,7 @@ PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存�
 8. 作为启用股指期货（`IF`/`IH`/`IC`/`IM`）Beta 对冲的组合管理者，我希望回测引擎读取 `reference.futures_product` 的权威合约乘数与保证金率，从组合单一现金池真实冻结期货保证金（相应扣减股票可用买盘与逆回购生息本金）、每日盯市检测维持保证金追保告警，并在 `fut_index_basis_daily.is_roll_day` 计入真实展期基差损益。
 
 ### C. 39 表多资产数据湖（`cb_bar_daily` + `rate_exchange_repo_daily`）、交割单指纹/债转股与研究 SDK 安全（`S4C`）
-9. 作为多资产个人投资者，我希望遵循 [local-221](local-221.md) 三层正交与全栈单数规范，将可转债与交易所逆回购注册进 `reference.instrument`（`asset_class IN ('cb', 'repo')`），将可转债静态合约条款写入 `reference.cb_profile`（零冗余进日线表），并在数据湖正式新增第 38 表 **`cb_bar_daily`** 与第 39 表 **`rate_exchange_repo_daily`**（纯 `(instrument_id, trade_date)` 主键，完整纳入 [local-222](local-222.md) `C2`/`C1` 分级、DAG、冷启动、`calendar_hole_audit` 与无积分 `L3` 降级）。
+9. 作为多资产个人投资者，我希望遵循 `local-221` 三层正交与全栈单数规范，将可转债与交易所逆回购注册进 `reference.instrument`（`asset_class IN ('cb', 'repo')`），将可转债静态合约条款写入 `reference.cb_profile`（零冗余进日线表），并在数据湖正式新增第 38 表 **`cb_bar_daily`** 与第 39 表 **`rate_exchange_repo_daily`**（纯 `(instrument_id, trade_date)` 主键，完整纳入 [local-222](local-222.md) `C2`/`C1` 分级、DAG、冷启动、`calendar_hole_audit` 与无积分 `L3` 降级）。
 10. 作为可转债双低策略研究者，我希望强赎预警“30 交易日满 15 日触发计数”严格门控在 `trade_date >= cb_profile.convert_start_date` 之后，且发行人“不行使提前赎回权”公告承诺期（`active_call_waiver_until`）严格经公告 `available_date <= trade_date` 因果门控（零前视回填），承诺期内计数归零、期满重新从 0 起算，并在因子 DSL 暴露 `cb.raw_close`、`cb.double_low`、`cb.call_trigger_days_30d`。
 11. 作为闲置现金管理者，我希望联合资金池与策略回测中的逆回购现金生息优先通过 `AlignedLakeReader` 读取 `rate_exchange_repo_daily`（上交所 `204001.SH` `GC001` / 深交所 `131810.SZ` `R-001`）的 `weighted_avg_rate`（`0..1` 小数，遵循周四 3 天 / 周五 1 天占款规则），仅在缺数日回退默认利率并显式标注真实覆盖率。
 12. 作为多次导出重叠区间同花顺/券商交割单的实盘投资者，我希望导入引擎基于确定性行内容指纹映射 `ledger_event.idempotency_key = "stmt:{row_fingerprint}"`（零新增 SQLite 迁移即可在预览与正式入账时 100% 幂等跳过已导入成交行），并对“债转股”业务对照 `cb_profile.underlying_instrument_id` 生成配对 `TRANSFER_OUT` + `TRANSFER_IN`（共享 `transfer_pair_id`），经 `PositionLot` 无损结转转债账面成本、重置正股持股起算日且保持零现金流变动。
@@ -95,7 +95,7 @@ PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存�
      统一支撑本批配股、`S4C` 债转股成本结转及 [local-216](local-216.md) `D2` `财税〔2015〕101号` FIFO 持股期限红利税清算；
    - 衔接 `eltdx` / 公司行为配股事件接入 Track 2 撮合器：在股权登记/除权日按实持仓与配股价扣减可用现金（现金不足时按可认购最大整股参与并记录放弃认购股数，绝不透支现金），生成新 `PositionLot`（`acquired_date = ex_date`）入账。
 4. **基于 `AlignedLakeReader` 的真因果宏观滤网（`MacroRegimeEvaluator`）**：
-   - 严格注入 [local-221](local-221.md) 窄协议 **`AlignedLakeReader`**（物理禁绝调用 `RawLakeReader.query`）：
+   - 严格注入 `local-221` 窄协议 **`AlignedLakeReader`**（物理禁绝调用 `RawLakeReader.query`）：
      - 从 `rate_cn_yield_daily`（`POST_CLOSE`）读取中债 10Y（`ticker == 'CN10Y'`）收益率；
      - 从 `idx_valuation_daily`（`NEXT_PRE_OPEN`）读取沪深 300 `pe_ttm` 合成 `ERP = 1 / pe_ttm - cgb_10y` 的滚动因果历史分位；
      - 从 `rate_us_yield_daily`（`max_staleness=15d`）读取美债 10Y（`ticker == 'US10Y'`）收益率合成中美 10Y 利差；
@@ -122,7 +122,7 @@ PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存�
 
 #### 3.1 Layer 1 + Layer 2/3：第 38、39 表精确三层正交契约（零 SQLite `user_version` 迁移）
 
-- **Layer 1 主数据填充（直接写入 [local-221](local-221.md) `G5A` 已建好的 `reference v3` 表）**：
+- **Layer 1 主数据填充（直接写入 `local-221` `G5A` 已建好的 `reference v3` 表）**：
   - 可转债（Tushare `cb_basic`）：写入 `reference.instrument`（`asset_class='cb'`, `min_buy_qty=10, buy_step_qty=10, settlement_days=0, price_increment=Decimal('0.001')`）并同步填充 **`reference.cb_profile`**（`underlying_instrument_id` 精确绑定正股 `instrument_id`、`par_value=100.0`、`issue_size_cny`、`maturity_date`、`convert_start_date`、`convert_end_date`、`initial_convert_price`、`redeem_trigger_ratio`、`put_trigger_ratio`）；
   - 交易所质押式逆回购：将上交所 `204001.SH`（`GC001`）与深交所 `131810.SZ`（`R-001`）幂等注册入 `reference.instrument`（`asset_class='repo'`）。
 
@@ -186,4 +186,4 @@ PR #68（Apex SOTA）与 Phase G1–G3（`local-217..219`）奠定了五域存�
 - 严守不连接券商实盘自动下单红线（保持离线指令篮子导出 + 交割单/快照对账工作流）。
 - 不引入重型在线深度学习训练依赖（PyTorch / LightGBM 继续在外部环境通过 `ditto_application.research` + 白名单目录 `ext.<name>` 接入）。
 - 不在本票重复改造 Web `/system` 冷启动与传输层 AIMD/熔断（已统一收敛至前置票 [local-222](local-222.md) `G6A`）。
-- 不触发新的 SQLite `PRAGMA user_version` 整库重建迁移（直接复用 [local-221](local-221.md) 定稿的 `reference v3` `cb_profile` 与 `workstation v7` `ledger_event.idempotency_key`）。
+- 不触发新的 SQLite `PRAGMA user_version` 整库重建迁移（直接复用 `local-221` 定稿的 `reference v3` `cb_profile` 与 `workstation v7` `ledger_event.idempotency_key`）。
