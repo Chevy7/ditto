@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import logging
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -15,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
@@ -175,8 +175,6 @@ __all__ = [
     "shared_tushare_wave_client",
     "sync_bse_code_aliases",
 ]
-
-_LOGGER: Final = logging.getLogger(__name__)
 
 AUXILIARY_PERMISSION_DATASETS: Final[frozenset[str]] = frozenset(
     key
@@ -431,8 +429,11 @@ def fetch_c0_bars_eltdx_emergency(
         try:
             bars = fetch_fn(inst.ts_code, count=lookback_count)
         except Exception as exc:
-            _LOGGER.debug(
-                "eltdx emergency daily bar fetch failed for %s: %s", inst.ts_code, exc
+            logger.debug(
+                "eltdx emergency daily bar fetch failed",
+                event="eltdx_emergency_bar_fetch_failed",
+                ts_code=inst.ts_code,
+                error=str(exc),
             )
             continue
         matched, prior_close = _extract_eltdx_bar_for_date(bars, target_date)
@@ -1527,11 +1528,12 @@ def _build_cn_rate_wave_handler(
                 )
         except EmptyLakeBondCurveUnavailableError as exc:
             if allow_empty_lake_skip and prior_frame is None:
-                _LOGGER.debug(
-                    "CN bond curve unavailable on empty lake (%s); degrading "
-                    "rate_cn_yield_daily to optional_skip: %s",
-                    effective_target,
-                    exc,
+                logger.debug(
+                    "CN bond curve unavailable on empty lake; optional_skip",
+                    event="cn_bond_curve_empty_lake_skip",
+                    dataset_key="rate_cn_yield_daily",
+                    target_date=str(effective_target),
+                    error=str(exc),
                 )
                 return WaveFetchBatch(
                     frame=empty_lake_frame("rate_cn_yield_daily"),
@@ -2653,9 +2655,10 @@ def build_weekly_dual_source_auditor(
                 try:
                     priority_codes = tuple(priority_ts_codes_provider())
                 except (OSError, RuntimeError, ValueError, TypeError) as exc:
-                    _LOGGER.warning(
-                        "Failed to resolve holdings/watchlist priority symbols: %s",
-                        exc,
+                    logger.warning(
+                        "Failed to resolve holdings/watchlist priority symbols",
+                        event="eltdx_audit_priority_symbols_failed",
+                        error=str(exc),
                     )
             sample_report = audit_market_sample_with_eltdx(
                 lake_reader=lake_reader,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -26,6 +25,7 @@ from ditto_data.intraday_cache import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -54,8 +54,6 @@ __all__ = [
     "evaluate_live_preopen_anomalies",
     "evaluate_live_watchlist_breakouts",
 ]
-
-_LOGGER: Final = logging.getLogger(__name__)
 
 _QTY_EPS: Final[float] = 1e-9
 
@@ -142,10 +140,11 @@ def _quotes_with_fallback(
     missing = [symbol for symbol in symbols if symbol not in quotes]
     if missing:
         degraded_reason = f"{degraded_reason}; no quote for {', '.join(missing)}"
-        _LOGGER.warning(
-            "Intraday alerts ran without a quote for %d symbol(s): %s",
-            len(missing),
-            ", ".join(missing),
+        logger.warning(
+            "Intraday alerts ran without a quote for missing symbols",
+            event="intraday_alerts_missing_quotes",
+            missing_count=len(missing),
+            missing_symbols=", ".join(missing),
         )
     return quotes, (freshness, degraded_reason)
 

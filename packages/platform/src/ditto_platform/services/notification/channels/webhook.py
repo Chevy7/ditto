@@ -1,8 +1,8 @@
 """Webhook notification channel (generic HTTP webhook)."""
 
 import httpx
-from loguru import logger
 
+from ditto_platform.foundation import failure_detail, logger
 from ditto_platform.services.notification.config import NotificationSettings
 
 
@@ -72,7 +72,7 @@ class WebhookSender:
             logger.warning(
                 "Webhook timeout",
                 event="webhook_timeout",
-                error=str(e),
+                error=failure_detail(e),
             )
             return False
         except httpx.HTTPStatusError as e:
@@ -80,24 +80,23 @@ class WebhookSender:
                 "Webhook HTTP error",
                 event="webhook_http_error",
                 status_code=e.response.status_code,
-                error=str(e),
+                error=failure_detail(e),
             )
             return False
         except httpx.NetworkError as e:
             logger.error(
                 "Webhook network error",
                 event="webhook_network_error",
-                error=str(e),
+                error=failure_detail(e),
             )
             return False
         except Exception as e:
             # 未预期的错误应该抛出，让调用方处理
-            logger.error(
+            logger.exception(
                 "Webhook send failed with unexpected error",
                 event="webhook_unexpected_error",
                 error_type=type(e).__name__,
-                error=str(e),
-                exc_info=True,
+                error=failure_detail(e),
             )
             raise
 

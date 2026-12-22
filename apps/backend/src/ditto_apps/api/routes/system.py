@@ -157,7 +157,6 @@ async def readiness_check(request: Request) -> JSONResponse:
 )
 async def get_status(request: Request) -> dict[str, Any]:
     """获取系统状态（含真实调度器与热备状态）。"""
-    logger.info("Status endpoint accessed")
     metadata = getattr(request.app.state, "build_metadata", None)
     if not isinstance(metadata, BuildMetadata):
         raise RuntimeError(

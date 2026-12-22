@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from loguru import logger
+from ditto_platform.foundation import logger
 
 from ditto_features.derived_types import (
     DerivedRole,

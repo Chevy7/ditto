@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -61,6 +60,7 @@ from ditto_kernel.microstructure import (
 from ditto_kernel.order import OrderSide
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -143,7 +143,6 @@ __all__ = [
     "spec_to_preprocess_config",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _SHANGHAI: Final = ZoneInfo("Asia/Shanghai")
 _APRIL_MONTH: Final[int] = 4
 _WEEKEND_WEEKDAY: Final[int] = 5
@@ -626,14 +625,14 @@ class Wave2EodSignalAutomation:
             )
             precheck_results.append(precheck)
             if not precheck.passed and precheck.kill_switch_decision is not None:
-                _LOGGER.warning(
-                    "Wave 2 KillSwitch gated strategy %s on %s "
-                    "(level=%s, blocked_buys=%d): %s",
-                    spec.strategy_id,
-                    target_date.isoformat(),
-                    precheck.kill_switch_decision.level.value,
-                    precheck.blocked_buy_count,
-                    precheck.kill_switch_decision.reason,
+                logger.warning(
+                    "Wave 2 KillSwitch gated strategy",
+                    event="wave2_kill_switch_gated",
+                    strategy_id=spec.strategy_id,
+                    target_date=target_date.isoformat(),
+                    level=precheck.kill_switch_decision.level.value,
+                    blocked_buy_count=precheck.blocked_buy_count,
+                    reason=precheck.kill_switch_decision.reason,
                 )
                 pkg = self._apply_signal_metadata(
                     self._apply_kill_switch_to_package(pkg, precheck),
@@ -686,10 +685,11 @@ class Wave2EodSignalAutomation:
             if is_partial_emission and not all(
                 sid in hydrated_pkgs for sid in enabled_sids
             ):
-                _LOGGER.info(
-                    "Deferring netted portfolio %s on %s until all members emit",
-                    portfolio.portfolio_id,
-                    target_date.isoformat(),
+                logger.info(
+                    "Deferring netted portfolio until all members emit",
+                    event="wave2_netted_portfolio_deferred",
+                    portfolio_id=portfolio.portfolio_id,
+                    target_date=target_date.isoformat(),
                 )
                 continue
             member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
@@ -1137,15 +1137,21 @@ class Wave2EodSignalAutomation:
             # Raw closes read a split or dividend as a crash; adjusted ones do not.
             adjusted, note = adjusted_closes(df, adj=AdjType.HFQ)
             if adjusted is None:
-                _LOGGER.warning(
-                    "Wave 2 member proxy returns unavailable for %s: %s",
-                    dataset,
-                    note,
+                logger.warning(
+                    "Wave 2 member proxy returns unavailable",
+                    event="wave2_proxy_returns_unavailable",
+                    dataset=dataset,
+                    note=note,
                 )
                 return None
             if note:
                 # A skipped bar leaves a gap in its member's return series.
-                _LOGGER.warning("Wave 2 member proxy returns: %s %s", dataset, note)
+                logger.warning(
+                    "Wave 2 member proxy returns degraded",
+                    event="wave2_proxy_returns_note",
+                    dataset=dataset,
+                    note=note,
+                )
             frames.append(adjusted.select("trade_date", "instrument_id", "close"))
         if not frames:
             return None
@@ -2018,12 +2024,12 @@ class Wave2EodSignalAutomation:
                 )
         if without_limits:
             # The matcher skips limit interception when a limit is unknown.
-            _LOGGER.warning(
-                "Wave 2 execution bars on %s carry no exchange price limits; "
-                "limit interception is off for %d instrument(s): %s",
-                trade_date.isoformat(),
-                len(without_limits),
-                without_limits[:20],
+            logger.warning(
+                "Wave 2 execution bars carry no price limits; interception is off",
+                event="wave2_execution_bars_missing_limits",
+                trade_date=trade_date.isoformat(),
+                instrument_count=len(without_limits),
+                instrument_ids=without_limits[:20],
             )
         return bars
 
@@ -2125,15 +2131,14 @@ def _load_daily_closes_by_date(
             # local-206 B3 / local-214 D2.5: fail-closed when lake_query raises
             # on non-empty holdings — never silently swallow and feed fake 0.0
             # drawdown into the KillSwitch.
-            _LOGGER.error(
-                "Drawdown scan failed to query %s closes for %d instrument(s) "
-                "between %s and %s: %s",
-                ds,
-                len(instrument_ids),
-                start_date.isoformat(),
-                end_date.isoformat(),
-                exc,
-                exc_info=True,
+            logger.exception(
+                "Drawdown scan failed to query closes",
+                event="wave2_drawdown_scan_query_failed",
+                dataset=ds,
+                instrument_count=len(instrument_ids),
+                start_date=start_date.isoformat(),
+                end_date=end_date.isoformat(),
+                error=str(exc),
             )
             raise
         if df.is_empty() or "close" not in df.columns:
@@ -2144,11 +2149,21 @@ def _load_daily_closes_by_date(
         # until the Paper ledger books corporate actions itself.
         adjusted, note = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
         if adjusted is None:
-            _LOGGER.warning("Skipping %s close lookup in drawdown scan: %s", ds, note)
+            logger.warning(
+                "Skipping close lookup in drawdown scan",
+                event="wave2_drawdown_close_lookup_skipped",
+                dataset=ds,
+                note=note,
+            )
             continue
         if note:
             # Those instruments keep their last mark on the skipped day.
-            _LOGGER.warning("Drawdown scan marks: %s %s", ds, note)
+            logger.warning(
+                "Drawdown scan marks degraded",
+                event="wave2_drawdown_scan_marks_note",
+                dataset=ds,
+                note=note,
+            )
         for row in adjusted.select("instrument_id", "trade_date", "close").iter_rows(
             named=True
         ):
@@ -2231,7 +2246,12 @@ def _load_peak_and_latest_closes(
                 instrument_ids=sorted(entry_date_by_iid),
             )
         except Exception as exc:
-            _LOGGER.debug("Skipping %s close lookup in trailing stop: %s", ds, exc)
+            logger.debug(
+                "Skipping close lookup in trailing stop",
+                event="wave2_trailing_stop_close_lookup_skipped",
+                dataset=ds,
+                error=str(exc),
+            )
             continue
         if hist_df.is_empty() or "close" not in hist_df.columns:
             continue

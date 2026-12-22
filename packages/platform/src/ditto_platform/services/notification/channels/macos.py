@@ -8,8 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Final, Literal, NamedTuple
 
-from loguru import logger
-
+from ditto_platform.foundation import logger
 from ditto_platform.services.notification.config import NotificationSettings
 
 type AppleScriptRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]

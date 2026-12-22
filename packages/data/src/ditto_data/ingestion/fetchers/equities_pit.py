@@ -9,6 +9,7 @@ from datetime import date
 from typing import Final
 
 import polars as pl
+from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -16,7 +17,6 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.errors.integrity import CompanionCoverageError
 from ditto_data.ingestion.fetchers._common import (
-    _LOGGER,
     _collect_daily_parts,
     _collect_sparse_daily_range,
     _DailyCollectOptions,
@@ -632,12 +632,13 @@ def _record_price_limit_divergences(
             f"vs rule={d.rule_up_limit})"
             for d in items[:5]
         )
-        _LOGGER.warning(
-            "Price limit rule divergence on %s %s: %d rows (sample: %s)",
-            dataset_key,
-            t_date.isoformat(),
-            len(items),
-            sample,
+        logger.warning(
+            "Price limit rule divergence detected",
+            event="price_limit_rule_divergence",
+            dataset_key=dataset_key,
+            trade_date=t_date.isoformat(),
+            row_count=len(items),
+            sample=sample,
         )
         catalog_store.record_dq_anomaly(
             DQAnomalyInput(

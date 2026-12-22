@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -330,25 +329,36 @@ def test_silent_primary_with_nothing_behind_it_counts_as_blind(
     assert "no quote for any requested symbol" in (degraded_reason or "")
 
 
-def test_symbols_the_fallback_could_not_quote_are_logged_when_nothing_triggers(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_symbols_the_fallback_could_not_quote_are_logged_when_nothing_triggers() -> (
+    None
+):
+    from ditto_platform.foundation import logger
+
     # The fallback quotes only the first target and it does not trigger: the
     # log is the only trace that the second was never assessed.
     unquoted = WatchlistEntryTarget(
         instrument_id=2, ts_code="000001.SZ", name="平安银行", entry_price=100.0
     )
-    logger_name = "ditto_application.queries.intraday.alert_evaluators"
-    with caplog.at_level(logging.WARNING, logger=logger_name):
+    warnings: list[dict[str, object]] = []
+    sink_id = logger.add(
+        lambda msg: warnings.append(dict(msg.record["extra"])),
+        level="WARNING",
+    )
+    try:
         breakouts = evaluate_live_watchlist_breakouts(
             live_store=cast(EphemeralLiveStore, _DeadPrimary()),
             targets=(*_TARGETS, unquoted),
             fallback_quote_source=_port(_Fallback({"600519.SH": _quote(1390.0)})),
         )
+    finally:
+        logger.remove(sink_id)
     assert breakouts == ()
-    assert [
-        record.message for record in caplog.records if record.levelname == "WARNING"
-    ] == ["Intraday alerts ran without a quote for 1 symbol(s): 000001.SZ"]
+    assert any(
+        w.get("event") == "intraday_alerts_missing_quotes"
+        and w.get("missing_count") == 1
+        and w.get("missing_symbols") == "000001.SZ"
+        for w in warnings
+    )
 
 
 def test_primary_quotes_need_no_fallback_and_carry_no_marker() -> None:

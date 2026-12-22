@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 import weakref
 from collections.abc import (
@@ -56,7 +55,7 @@ __all__ = [
 ]
 
 
-_LOGGER: Final = logging.getLogger(__name__)
+from ditto_platform.foundation import logger
 
 _COMPACT_DATE_LEN: Final[int] = 8
 
@@ -179,13 +178,13 @@ def _normalize_ts_codes_with_aliases(
         if non_b_codes:
             non_b_rows = unmapped_df.filter(pl.col("ts_code").is_in(non_b_codes)).height
             sample = ", ".join(non_b_codes[:10])
-            _LOGGER.warning(
-                "Unmapped %s ts_code rows dropped after alias normalization: "
-                "%d rows across %d non-B-share codes (sample: %s)",
-                dataset_key,
-                non_b_rows,
-                len(non_b_codes),
-                sample,
+            logger.warning(
+                "Unmapped ts_code rows dropped after alias normalization",
+                event="ingestion_unmapped_ts_codes_dropped",
+                dataset_key=dataset_key,
+                dropped_row_count=non_b_rows,
+                code_count=len(non_b_codes),
+                sample=sample,
             )
             if catalog_store is not None:
                 catalog_store.record_dq_anomaly(
@@ -433,12 +432,13 @@ def _endpoint_echoes_offset(
             **extra,
         )
     except (OSError, RuntimeError, ValueError, TypeError, DataSourceError) as exc:
-        _LOGGER.warning(
-            "Tushare offset echo probe failed for %s (%s..%s): %s",
-            api_name,
-            start_date,
-            end_date,
-            exc,
+        logger.warning(
+            "Tushare offset echo probe failed",
+            event="tushare_offset_echo_probe_failed",
+            api_name=api_name,
+            start_date=str(start_date),
+            end_date=str(end_date),
+            error=str(exc),
         )
         return False
     with _OFFSET_ECHO_LOCK:
@@ -592,14 +592,14 @@ def _try_direct_tushare_range(
             end_date=end_date,
             extra=extra,
         )
-        _LOGGER.warning(
-            "Tushare %s pagination corruption on %s..%s (offset_echo=%s); "
-            "bisecting window: %s",
-            api_name,
-            start_date,
-            end_date,
-            echoed,
-            exc,
+        logger.warning(
+            "Tushare pagination corruption detected; bisecting window",
+            event="tushare_pagination_corruption_bisect",
+            api_name=api_name,
+            start_date=str(start_date),
+            end_date=str(end_date),
+            offset_echo=echoed,
+            error=str(exc),
         )
         return _bisect_date_range(
             lambda s, e: _query_range_with_bisection(
@@ -616,13 +616,14 @@ def _try_direct_tushare_range(
     except (SourceFetchError, NetworkError, TimeoutError) as exc:
         if start_date >= end_date or not _is_bisectable_range_error(exc):
             raise
-        _LOGGER.warning(
-            "Tushare %s range %s..%s hit %s (%s); bisecting window",
-            api_name,
-            start_date,
-            end_date,
-            type(exc).__name__,
-            exc,
+        logger.warning(
+            "Tushare range query failed; bisecting window",
+            event="tushare_range_bisect",
+            api_name=api_name,
+            start_date=str(start_date),
+            end_date=str(end_date),
+            error_type=type(exc).__name__,
+            error=str(exc),
         )
         return _bisect_date_range(
             lambda s, e: _query_range_with_bisection(
@@ -720,12 +721,13 @@ def _query_range_with_bisection(
         if frame.height < cap:
             return frame
         if win_start >= win_end:
-            _LOGGER.warning(
-                "Single-day fetch for %s on %s reached page_cap=%d (%d rows)",
-                api_name,
-                win_start.isoformat(),
-                cap,
-                frame.height,
+            logger.warning(
+                "Single-day fetch reached page cap",
+                event="tushare_single_day_page_cap",
+                api_name=api_name,
+                trade_date=win_start.isoformat(),
+                page_cap=cap,
+                row_count=frame.height,
             )
             return frame
         return _bisect_date_range(_fetch_guarded, win_start, win_end)
@@ -790,12 +792,12 @@ def _collect_daily_parts(
                 if opts.auxiliary_permission_degradable and is_permission_denied_error(
                     exc
                 ):
-                    _LOGGER.warning(
-                        "Auxiliary endpoint %s permission denied on %s; "
-                        "recording L3 degradation: %s",
-                        api_name,
-                        day.isoformat(),
-                        exc,
+                    logger.warning(
+                        "Auxiliary endpoint permission denied; L3 degradation recorded",
+                        event="ingestion_auxiliary_permission_denied",
+                        api_name=api_name,
+                        trade_date=day.isoformat(),
+                        error=str(exc),
                     )
                     if opts.catalog_store is not None:
                         opts.catalog_store.record_dq_anomaly(
@@ -890,13 +892,13 @@ def _collect_sparse_daily_range(
         )
     except Exception as exc:
         if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
-            _LOGGER.warning(
-                "Auxiliary endpoint %s permission denied on %s..%s; "
-                "recording L3 degradation: %s",
-                api_name,
-                min_day.isoformat(),
-                max_day.isoformat(),
-                exc,
+            logger.warning(
+                "Auxiliary endpoint permission denied on range; L3 degradation",
+                event="ingestion_auxiliary_permission_denied",
+                api_name=api_name,
+                start_date=min_day.isoformat(),
+                end_date=max_day.isoformat(),
+                error=str(exc),
             )
             if opts.catalog_store is not None:
                 opts.catalog_store.record_dq_anomaly(

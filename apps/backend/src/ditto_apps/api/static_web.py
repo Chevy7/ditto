@@ -167,6 +167,7 @@ class StaticWebMiddleware:
         ):
             await self._app(scope, receive, send)
             return
+        scope["ditto_static_web"] = True
         response = self._resolve_response(path)
         await response(scope, receive, send)
 

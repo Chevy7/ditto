@@ -1,8 +1,8 @@
 """Telegram 通知渠道."""
 
 import httpx
-from loguru import logger
 
+from ditto_platform.foundation import logger
 from ditto_platform.services.notification.config import NotificationSettings
 
 

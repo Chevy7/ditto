@@ -58,6 +58,7 @@ from ditto_platform.foundation.observability import (
     SafeGauge,
     SafeHistogram,
     SpanKind,
+    configure_worker_logging,
     failure_detail,
     get_recorded_metrics,
     get_recorded_spans,
@@ -87,7 +88,6 @@ from ditto_platform.foundation.storage import (
     latest_workstation_backup_receipt,
 )
 from ditto_platform.foundation.util import (
-    ChecksumCompute,
     DateInput,
     atomic_bytes_write,
     atomic_write,
@@ -99,7 +99,6 @@ from ditto_platform.foundation.util import (
 __all__ = [
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
     "CacheStats",
-    "ChecksumCompute",
     "ConfigInitCoordinator",
     "ConfigInitError",
     "ConfigInitProvider",
@@ -150,6 +149,7 @@ __all__ = [
     "atomic_bytes_write",
     "atomic_write",
     "compute_checksum",
+    "configure_worker_logging",
     "failure_detail",
     "file_md5",
     "format_utc_iso",

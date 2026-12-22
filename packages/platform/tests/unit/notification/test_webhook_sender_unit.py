@@ -141,5 +141,84 @@ class TestWebhookSenderSend:
             with pytest.raises(ValueError, match="Invalid header value"):
                 sender.send("Test message")
 
+    def test_send_redacts_webhook_query_and_path_secrets_in_logs(self) -> None:
+        """Webhook error logs redact query/path secrets and preserve traceback."""
+        import json
+
+        from ditto_platform.foundation import logger
+        from ditto_platform.foundation.observability.logging import _json_formatter
+
+        records: list[dict[str, object]] = []
+        sink_id = logger.add(
+            lambda message: records.append(
+                json.loads(
+                    _json_formatter(
+                        {"record": message.record, "extra": message.record["extra"]}
+                    )
+                )
+            )
+        )
+        client_path = (
+            "ditto_platform.services.notification.channels.webhook.httpx.Client"
+        )
+        try:
+            # 1) WeChat ?key=SECRET on timeout
+            wechat_url = (
+                "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=WX_SECRET_999"
+            )
+            sender = WebhookSender(NotificationSettings(webhook_url=wechat_url))
+            with patch(client_path) as mock_client_class:
+                mock_client = Mock()
+                mock_client.__enter__ = Mock(return_value=mock_client)
+                mock_client.__exit__ = Mock(return_value=False)
+                mock_client.post = Mock(
+                    side_effect=httpx.TimeoutException(f"POST {wechat_url} timed out")
+                )
+                mock_client_class.return_value = mock_client
+                assert sender.send("hello") is False
+
+            # 2) Slack /services/T1/B2/SECRET on HTTP error
+            slack_url = "https://hooks.slack.com/services/T1/B2/SLACK_SECRET_888"
+            slack_sender = WebhookSender(NotificationSettings(webhook_url=slack_url))
+            with patch(client_path) as mock_client_class:
+                mock_resp = Mock(status_code=500)
+                mock_req = httpx.Request("POST", slack_url)
+                mock_client = Mock()
+                mock_client.__enter__ = Mock(return_value=mock_client)
+                mock_client.__exit__ = Mock(return_value=False)
+                mock_client.post = Mock(
+                    side_effect=httpx.HTTPStatusError(
+                        f"Server error for url '{slack_url}'",
+                        request=mock_req,
+                        response=mock_resp,
+                    )
+                )
+                mock_client_class.return_value = mock_client
+                assert slack_sender.send("hello") is False
+
+            # 3) Unexpected error logs real traceback (no exc_info=True in extra)
+            with patch(client_path) as mock_client_class:
+                mock_client = Mock()
+                mock_client.__enter__ = Mock(return_value=mock_client)
+                mock_client.__exit__ = Mock(return_value=False)
+                mock_client.post = Mock(side_effect=RuntimeError(f"boom {slack_url}"))
+                mock_client_class.return_value = mock_client
+                with pytest.raises(RuntimeError):
+                    slack_sender.send("hello")
+        finally:
+            logger.remove(sink_id)
+
+        rendered = json.dumps(records)
+        assert "WX_SECRET_999" not in rendered
+        assert "SLACK_SECRET_888" not in rendered
+        assert "<redacted>" in rendered
+        unexpected = next(
+            r for r in records if r.get("event") == "webhook_unexpected_error"
+        )
+        assert "exc_info" not in unexpected
+        exc_block = unexpected.get("exception")
+        assert isinstance(exc_block, dict)
+        assert "RuntimeError" in str(exc_block["traceback"])
+
 
 __all__ = ["TestWebhookSenderInit", "TestWebhookSenderSend"]

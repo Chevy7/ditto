@@ -37,12 +37,17 @@ from ditto_application.processes.execution.fee_override import (
 )
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
+from ditto_platform.foundation import (
+    configure_worker_logging,
+    get_environment,
+    logger,
+)
 from ditto_platform.foundation.concurrency.filelock import (
     FileLockManager,
     LockAcquisitionError,
 )
-from loguru import logger
 
+from ditto_apps.config.runtime import configured_state_root
 from ditto_apps.jobs.flows.backtest_attempt import (
     claim_workbench_job,
 )
@@ -212,65 +217,89 @@ def recover_workbench_backtests(
     return dispatched
 
 
-def execute_workbench_backtest(run_id: str) -> None:
+def _run_workbench_backtest_body(run_id: str) -> None:
+    """Acquire run lock, load persisted config, and execute workbench backtest."""
+    with create_strategy_bundle() as bundle, ExitStack() as lock:
+        runs = bundle.run_service
+        lock_root = bundle.workbench_lock_root
+        if runs is None or lock_root is None:
+            raise AppProcessError("Workbench backtest has no durable execution context")
+        try:
+            lock.enter_context(
+                FileLockManager(lock_root).acquire(
+                    sha256(run_id.encode()).hexdigest(), timeout=0
+                )
+            )
+        except LockAcquisitionError:
+            return
+        record = runs.get_run(run_id)
+        if record is None or not (
+            record.status in (RunStatus.PENDING, RunStatus.RUNNING)
+            or (
+                record.status == RunStatus.FAILED
+                and record.error_message.startswith(REPORT_WRITE_FAILURE)
+            )
+        ):
+            return
+        raw: object = orjson.loads(record.config_json)
+        if not isinstance(raw, dict):
+            return
+        saved = cast(dict[str, object], raw)
+        code_version = saved.get("workbench_code_version")
+        if code_version is None or (
+            code_version == "" and record.status != RunStatus.PENDING
+        ):
+            return
+        if code_version != os.getenv("DITTO_GIT_SHA", ""):
+            raise AppProcessError(
+                f"Workbench backtest requires original code for {run_id}"
+            )
+        try:
+            saved.update(
+                run_id=record.run_id,
+                strategy_id=record.strategy_id,
+                parent_run_id=record.parent_run_id,
+                strategy_version=int(record.strategy_version),
+            )
+            overrides = restore_candidate_parameter_overrides(saved)
+            if overrides is not None:
+                saved["parameter_overrides"] = overrides
+            request = BacktestFlowRequest.from_mapping(saved)
+        except (AppError, TypeError, ValueError) as exc:
+            runs.mark_pending_failed(run_id, str(exc))
+            raise
+        _execute_backtest(request, bundle, workbench=True)
+
+
+def execute_workbench_backtest(
+    run_id: str,
+    *,
+    request_id: str | None = None,
+) -> None:
     """Read the original request and execute while holding its process lock."""
+    state_root = configured_state_root()
+    worker_logging_configured = False
+    if state_root is not None:
+        configure_worker_logging(state_root / "logs", environment=get_environment())
+        worker_logging_configured = True
     try:
-        with create_strategy_bundle() as bundle, ExitStack() as lock:
-            runs = bundle.run_service
-            lock_root = bundle.workbench_lock_root
-            if runs is None or lock_root is None:
-                raise AppProcessError(
-                    "Workbench backtest has no durable execution context"
-                )
+        with logger.contextualize(
+            entrypoint="subprocess",
+            run_id=run_id,
+            request_id=request_id,
+            worker_pid=os.getpid(),
+        ):
             try:
-                lock.enter_context(
-                    FileLockManager(lock_root).acquire(
-                        sha256(run_id.encode()).hexdigest(), timeout=0
-                    )
+                _run_workbench_backtest_body(run_id)
+            except Exception:
+                logger.exception(
+                    "Workbench backtest execution failed",
+                    event="workbench_backtest_failed",
+                    run_id=run_id,
                 )
-            except LockAcquisitionError:
-                return
-            record = runs.get_run(run_id)
-            if record is None or not (
-                record.status in (RunStatus.PENDING, RunStatus.RUNNING)
-                or (
-                    record.status == RunStatus.FAILED
-                    and record.error_message.startswith(REPORT_WRITE_FAILURE)
-                )
-            ):
-                return
-            raw: object = orjson.loads(record.config_json)
-            if not isinstance(raw, dict):
-                return
-            saved = cast(dict[str, object], raw)
-            code_version = saved.get("workbench_code_version")
-            if code_version is None or (
-                code_version == "" and record.status != RunStatus.PENDING
-            ):
-                return
-            if code_version != os.getenv("DITTO_GIT_SHA", ""):
-                raise AppProcessError(
-                    f"Workbench backtest requires original code for {run_id}"
-                )
-            try:
-                saved.update(
-                    run_id=record.run_id,
-                    strategy_id=record.strategy_id,
-                    parent_run_id=record.parent_run_id,
-                    strategy_version=int(record.strategy_version),
-                )
-                overrides = restore_candidate_parameter_overrides(saved)
-                if overrides is not None:
-                    saved["parameter_overrides"] = overrides
-                request = BacktestFlowRequest.from_mapping(saved)
-            except (AppError, TypeError, ValueError) as exc:
-                runs.mark_pending_failed(run_id, str(exc))
-                raise
-            _execute_backtest(request, bundle, workbench=True)
-    except Exception:
-        logger.exception(
-            "Workbench backtest execution failed", extra={"run_id": run_id}
-        )
+    finally:
+        if worker_logging_configured:
+            logger.complete()
 
 
 def _execute_backtest(

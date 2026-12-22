@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -150,18 +149,27 @@ def test_backtest_etf_bars_carry_the_same_exchange_limits() -> None:
     assert limits.rows() == [(0.226, 0.185), (0.523, 0.428)]
 
 
-def test_execution_bars_without_equity_limits_stay_unset_and_are_logged(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_execution_bars_without_equity_limits_stay_unset_and_are_logged() -> None:
+    from ditto_platform.foundation import logger
+
     # An unknown limit cannot be intercepted, so it must at least be visible.
-    with caplog.at_level(
-        logging.WARNING,
-        logger="ditto_application.processes.execution.wave2_signal_automation",
-    ):
+    warnings: list[dict[str, object]] = []
+    sink_id = logger.add(
+        lambda msg: warnings.append(dict(msg.record["extra"])),
+        level="WARNING",
+    )
+    try:
         bars = _load({"eq_bar_daily": _frame(up_limit=None, down_limit=None)}, [1])
+    finally:
+        logger.remove(sink_id)
 
     assert (bars[1].limit_up, bars[1].limit_down) == (None, None)
-    assert "limit interception is off for 1 instrument(s): [1]" in caplog.text
+    assert any(
+        w.get("event") == "wave2_execution_bars_missing_limits"
+        and w.get("instrument_count") == 1
+        and w.get("instrument_ids") == [1]
+        for w in warnings
+    )
 
 
 def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(

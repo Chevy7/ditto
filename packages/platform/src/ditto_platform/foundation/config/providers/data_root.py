@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from loguru import logger
-
+from ditto_platform.foundation._loguru_facade import logger
 from ditto_platform.foundation.config.initializer import (
     InitResult,
     InitScope,

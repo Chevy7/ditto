@@ -5,8 +5,7 @@ from collections.abc import Callable
 from email.message import EmailMessage
 from typing import Literal, NamedTuple
 
-from loguru import logger
-
+from ditto_platform.foundation import failure_detail, logger
 from ditto_platform.services.notification.config import NotificationSettings
 
 
@@ -144,12 +143,11 @@ class EmailSender:
             )
         except Exception as e:
             # 未预期的错误应该抛出，让调用方处理
-            logger.error(
+            logger.exception(
                 "Email send failed with unexpected error",
                 event="email_unexpected_error",
                 error_type=type(e).__name__,
-                error=str(e),
-                exc_info=True,
+                error=failure_detail(e),
             )
             raise
 

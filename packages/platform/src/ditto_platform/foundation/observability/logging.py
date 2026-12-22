@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import logging
+import os
 import re
 import sys
 import traceback
@@ -10,7 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import orjson
-from loguru import logger as _logger
+
+from ditto_platform.foundation._loguru_facade import logger as _logger
+from ditto_platform.foundation.config.environment import Environment
 
 from .config import ObservabilityConfig
 
@@ -26,6 +31,69 @@ _RESERVED_LOG_KEYS = frozenset(
     {"timestamp", "level", "logger", "function", "line", "message", "exception"}
 )
 _SERIALIZED_EXTRA_KEY = "_ditto_serialized_json"
+_CONSOLE_EXTRA_KEY = "_ditto_console_extra"
+_INTERNAL_EXTRA_KEYS = frozenset({_SERIALIZED_EXTRA_KEY, _CONSOLE_EXTRA_KEY})
+_NOISY_THIRD_PARTY_LOGGERS = ("httpx", "httpcore")
+_WORKER_DEFAULT_ROTATION_BYTES = 20 * 1024 * 1024
+_WORKER_DEFAULT_RETENTION_FILES = 5
+
+# 异常原文会进入可导出的留证。抹掉 URL 可能带出的敏感片段：
+# 查询串（FRED/企微/钉钉密钥）、代理用户信息、Telegram Bot 路径令牌与 Webhook 路径密钥。
+# 孤立的代理项会让 orjson 拒绝整条事件。
+_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
+_URL_USERINFO = re.compile(r"//[^/\s]*@")
+_TELEGRAM_BOT_PATH = re.compile(r"/bot[^/\s'\"<>]+")
+_WEBHOOK_PATH_SECRET = re.compile(
+    r"/(services|hooks|hook|webhook/v2|robot/send)/[^\s'\"<>?]+"
+)
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _redact_sensitive_text(text: str) -> str:
+    """Erase lone surrogates, URL queries, userinfo, and webhook/bot path tokens."""
+    detail = _LONE_SURROGATE.sub("\ufffd", text)
+    detail = _QUERY_STRING.sub("?<redacted>", detail)
+    detail = _URL_USERINFO.sub("//<redacted>@", detail)
+    detail = _TELEGRAM_BOT_PATH.sub("/bot<redacted>", detail)
+    return _WEBHOOK_PATH_SECRET.sub(r"/\1/<redacted>", detail)
+
+
+class InterceptHandler(logging.Handler):
+    """Bridge Python stdlib ``logging`` records into Loguru with caller frame depth."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Forward one stdlib ``LogRecord`` to the active Loguru logger."""
+        try:
+            level: str | int = _logger.level(record.levelname).name
+        except ValueError:
+            level = record.levelno
+
+        frame = inspect.currentframe()
+        depth = 0
+        while frame is not None:
+            filename = frame.f_code.co_filename
+            is_logging_frame = filename == logging.__file__ or (
+                filename == __file__ and frame.f_code.co_name == "emit"
+            )
+            if depth > 0 and not is_logging_frame:
+                break
+            frame = frame.f_back
+            depth += 1
+
+        _logger.opt(depth=depth, exception=record.exc_info).log(
+            level, record.getMessage()
+        )
+
+
+def _install_stdlib_intercept(*, log_level: str) -> None:
+    """Route stdlib logging (apscheduler, granian, httpx, etc.) into Loguru."""
+    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
+    noisy_level = logging.DEBUG if log_level.upper() == "DEBUG" else logging.WARNING
+    for name in _NOISY_THIRD_PARTY_LOGGERS:
+        third_party = logging.getLogger(name)
+        third_party.handlers.clear()
+        third_party.propagate = True
+        third_party.setLevel(noisy_level)
 
 
 def _format_exception_traceback(exc: object) -> str:
@@ -63,7 +131,7 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
 
     colliding: dict[str, Any] = {}
     for key, value in extra.items():
-        if key == _SERIALIZED_EXTRA_KEY:
+        if key in _INTERNAL_EXTRA_KEYS:
             continue
         if key in _RESERVED_LOG_KEYS:
             colliding[key] = value
@@ -79,12 +147,13 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
     if rec["exception"]:
         exc = rec["exception"]
         exc_type = exc.type
+        raw_value = str(exc.value)
         log_entry["exception"] = {
             "type": (
                 exc_type.__name__ if exc_type is not None else type(exc.value).__name__
             ),
-            "value": str(exc.value),
-            "traceback": _format_exception_traceback(exc),
+            "value": _redact_sensitive_text(raw_value),
+            "traceback": _redact_sensitive_text(_format_exception_traceback(exc)),
         }
 
     return log_entry
@@ -113,8 +182,48 @@ def _loguru_json_format(record: dict[str, Any]) -> str:
 _json_log_format: Any = _loguru_json_format
 
 
+def _format_console_extra(extra: dict[str, Any]) -> str:
+    """Render non-internal extra fields as compact ``key=value`` pairs."""
+    pairs = [
+        f"{key}={value}"
+        for key, value in extra.items()
+        if key not in _INTERNAL_EXTRA_KEYS and value is not None
+    ]
+    return f" | {' '.join(pairs)}" if pairs else ""
+
+
+_CONSOLE_VERBOSE_TEMPLATE = (
+    "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+    "<level>{level: <8}</level> | "
+    "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | "
+    f"<level>{{message}}</level>{{extra[{_CONSOLE_EXTRA_KEY}]}}\n{{exception}}"
+)
+_CONSOLE_COMPACT_TEMPLATE = (
+    "{time:YYYY-MM-DD HH:mm:ss} | "
+    "{level: <8} | "
+    "{name}:{function}:{line} | "
+    f"{{message}}{{extra[{_CONSOLE_EXTRA_KEY}]}}\n{{exception}}"
+)
+
+
+def _loguru_console_verbose(record: dict[str, Any]) -> str:
+    """Format console log record (verbose) with compact extra key-value pairs."""
+    record["extra"][_CONSOLE_EXTRA_KEY] = _format_console_extra(record["extra"])
+    return _CONSOLE_VERBOSE_TEMPLATE
+
+
+def _loguru_console_compact(record: dict[str, Any]) -> str:
+    """Format console log record (compact) with compact extra key-value pairs."""
+    record["extra"][_CONSOLE_EXTRA_KEY] = _format_console_extra(record["extra"])
+    return _CONSOLE_COMPACT_TEMPLATE
+
+
+_console_verbose_format: Any = _loguru_console_verbose
+_console_compact_format: Any = _loguru_console_compact
+
+
 def configure_logging(config: ObservabilityConfig) -> None:
-    """配置 Loguru 日志系统。"""
+    """配置 Loguru 日志系统并桥接标准库 ``logging``。"""
     effective = config.get_effective_config()
 
     _logger.remove()
@@ -123,47 +232,34 @@ def configure_logging(config: ObservabilityConfig) -> None:
         return
 
     log_dir = _resolve_log_dir(config)
-
-    if effective.verbose_logging:
-        console_format = (
-            "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
-            "<level>{level: <8}</level> | "
-            "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | "
-            "<level>{message}</level>"
-        )
-    else:
-        console_format = (
-            "{time:YYYY-MM-DD HH:mm:ss} | "
-            "{level: <8} | "
-            "{name}:{function}:{line} | "
-            "{message}"
-        )
+    console_format = (
+        _console_verbose_format
+        if effective.verbose_logging
+        else _console_compact_format
+    )
 
     if effective.log_to_console:
         if effective.log_format == "json":
             _logger.add(
-                sys.stdout,
+                sys.stderr,
                 format=_json_log_format,
                 level=effective.log_level,
                 colorize=False,
             )
         else:
             _logger.add(
-                sys.stdout,
+                sys.stderr,
                 format=console_format,
                 level=effective.log_level,
                 colorize=effective.verbose_logging,
             )
 
     if effective.log_to_file:
-        file_format = (
-            _json_log_format
-            if effective.log_format == "json" or config.environment.is_production
-            else console_format
+        is_json_file = (
+            effective.log_format == "json" or config.environment.is_production
         )
-        log_file = log_dir / (
-            "ditto.jsonl" if file_format is _json_log_format else "ditto.log"
-        )
+        file_format = _json_log_format if is_json_file else console_format
+        log_file = log_dir / ("ditto.jsonl" if is_json_file else "ditto.log")
         _logger.add(
             log_file,
             format=file_format,
@@ -174,7 +270,9 @@ def configure_logging(config: ObservabilityConfig) -> None:
             serialize=False,
         )
 
-        error_log_file = log_dir / "ditto_error.log"
+        error_log_file = log_dir / (
+            "ditto_error.jsonl" if is_json_file else "ditto_error.log"
+        )
         _logger.add(
             error_log_file,
             level="ERROR",
@@ -182,7 +280,10 @@ def configure_logging(config: ObservabilityConfig) -> None:
             rotation=config.log_rotation_bytes,
             retention=config.log_retention_files,
             compression="gz",
+            serialize=False,
         )
+
+    _install_stdlib_intercept(log_level=effective.log_level)
 
     if config.environment.is_development:
         _logger.debug("Logging configured for development environment")
@@ -192,26 +293,78 @@ def configure_logging(config: ObservabilityConfig) -> None:
         _logger.info("Logging configured for testing environment")
 
 
-logger = _logger
+_WORKER_LOGGING_STATE: tuple[int, Path, str] | None = None
 
-# 异常原文会进入可导出的留证。只抹掉 URL 可能带出的两样东西：查询串（FRED 把密钥放在
-# 查询参数里）和用户信息（带口令的代理地址，口令里的 @ 也算在内），留下路径。
-# 孤立的代理项会让 orjson 拒绝整条事件。
-_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
-_URL_USERINFO = re.compile(r"//[^/\s]*@")
-_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+def configure_worker_logging(
+    log_dir: Path,
+    *,
+    environment: Environment,
+    log_level: str | None = None,
+) -> Path:
+    """
+    Idempotently configure logging inside a ``spawn`` subprocess worker.
+
+    Writes structured JSONL to an isolated ``ditto_worker.jsonl`` file
+    (``enqueue=True`` with bounded ``20 MiB x 5`` ``.gz`` rotation) alongside
+    a ``sys.stderr`` diagnostic sink, avoiding multi-process contention on the
+    main server's ``ditto.jsonl``.
+    """
+    global _WORKER_LOGGING_STATE  # noqa: PLW0603 - per-process idempotent init
+    resolved_dir = log_dir.expanduser().resolve(strict=False)
+    resolved_dir.mkdir(parents=True, exist_ok=True)
+    effective_level = (
+        log_level
+        or ObservabilityConfig(environment=environment).get_effective_config().log_level
+    )
+    worker_log_file = resolved_dir / "ditto_worker.jsonl"
+    state_key = (os.getpid(), resolved_dir, effective_level)
+    existing_handlers = getattr(getattr(_logger, "_core", None), "handlers", None)
+    if state_key == _WORKER_LOGGING_STATE and existing_handlers:
+        return worker_log_file
+
+    _logger.remove()
+    _logger.add(
+        sys.stderr,
+        format=(
+            _console_verbose_format
+            if environment.is_development
+            else _console_compact_format
+        ),
+        level=effective_level,
+        colorize=False,
+    )
+    _logger.add(
+        worker_log_file,
+        format=_json_log_format,
+        level=effective_level,
+        rotation=_WORKER_DEFAULT_ROTATION_BYTES,
+        retention=_WORKER_DEFAULT_RETENTION_FILES,
+        compression="gz",
+        enqueue=True,
+        serialize=False,
+    )
+    _install_stdlib_intercept(log_level=effective_level)
+    _WORKER_LOGGING_STATE = state_key
+    return worker_log_file
+
+
+logger = _logger
 
 
 def failure_detail(error: BaseException, *, limit: int = 300) -> str:
-    """异常原文：抹掉查询串和用户信息，最多保留 limit 个字符。"""
+    """异常原文：抹掉查询串、用户信息与路径型密钥，最多保留 limit 个字符。"""
     try:
         text = str(error)
     except Exception:  # 留证不能盖住调用方正在处理的原异常
         text = type(error).__name__
-    detail = _LONE_SURROGATE.sub("\ufffd", text)
-    detail = _QUERY_STRING.sub("?<redacted>", detail)
-    detail = _URL_USERINFO.sub("//<redacted>@", detail)
-    return detail[:limit]
+    return _redact_sensitive_text(text)[:limit]
 
 
-__all__ = ["configure_logging", "failure_detail", "logger"]
+__all__ = [
+    "InterceptHandler",
+    "configure_logging",
+    "configure_worker_logging",
+    "failure_detail",
+    "logger",
+]

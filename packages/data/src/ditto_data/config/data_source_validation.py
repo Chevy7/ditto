@@ -9,8 +9,8 @@ from ditto_platform.foundation import (
     Environment,
     InitResult,
     InitScope,
+    logger,
 )
-from loguru import logger
 
 from ditto_data.config.data_source import DataSourceSettings
 

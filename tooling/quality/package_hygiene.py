@@ -153,27 +153,42 @@ def _forbidden_kernel_calls(tree: ast.Module) -> set[str]:
     return found
 
 
+def _collect_imported_modules(tree: ast.Module) -> set[str]:
+    mods: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            mods.add(node.module.split(".")[0])
+    return mods
+
+
+def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
+    errs: list[str] = []
+    for mod in sorted(mods):
+        if own == "kernel" and mod not in _KERNEL_ALLOWED_IMPORTS:
+            errs.append(
+                f"{rel}: ditto_kernel must not import {mod!r} "
+                "(outside pure-stdlib allowlist)"
+            )
+        if mod == "cvxpy" and own != "portfolio":
+            errs.append(f"{rel}: cvxpy only allowed in ditto_portfolio (in {own})")
+        if mod == "scipy" and own not in {"portfolio", "analysis"}:
+            errs.append(
+                f"{rel}: scipy only allowed in ditto_portfolio/ditto_analysis "
+                f"(in {own})"
+            )
+    return errs
+
+
 def check_dependency_isolation(root: Path = ROOT) -> list[str]:
-    """Enforce ditto_kernel zero-I/O pure-stdlib allowlist and cvxpy isolation."""
+    """Enforce ditto_kernel zero-I/O allowlist and cvxpy/scipy isolation."""
     errs: list[str] = []
     for rel, own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module):
             errs.append(f"{rel}: unparseable Python source ({tree})")
             continue
-        mods: set[str] = set()
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Import):
-                mods.update(a.name.split(".")[0] for a in n.names)
-            elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
-                mods.add(n.module.split(".")[0])
-        for m in sorted(mods):
-            if own == "kernel" and m not in _KERNEL_ALLOWED_IMPORTS:
-                errs.append(
-                    f"{rel}: ditto_kernel must not import {m!r} "
-                    "(outside pure-stdlib allowlist)"
-                )
-            if m == "cvxpy" and own != "portfolio":
-                errs.append(f"{rel}: cvxpy only allowed in ditto_portfolio (in {own})")
+        errs.extend(_check_module_imports(rel, own, _collect_imported_modules(tree)))
         if own == "kernel":
             errs.extend(
                 f"{rel}: ditto_kernel must not call builtin {name!r}"

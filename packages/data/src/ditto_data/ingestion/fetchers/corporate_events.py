@@ -14,6 +14,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -21,7 +22,6 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.errors.network import OffsetLimitExceededError
 from ditto_data.ingestion.fetchers._common import (
-    _LOGGER,
     _attach_available_date_offset,
     _collect_daily_parts,
     _DailyCollectOptions,
@@ -233,13 +233,13 @@ def _fetch_share_float_by_code_batches(
 ) -> pl.DataFrame:
     """Fallback single-day ``share_float`` fetch sharded by ``ts_code`` batches."""
     day_compact = day.strftime("%Y%m%d")
-    _LOGGER.warning(
-        "share_float single-day %s=%s exceeded offset cap; "
-        "falling back to %d-code batches across %d symbols",
-        date_param,
-        day.isoformat(),
-        _SHARE_FLOAT_CODE_BATCH_SIZE,
-        len(target_codes),
+    logger.warning(
+        "share_float single-day query exceeded offset cap; using code batches",
+        event="share_float_offset_cap_fallback",
+        date_param=date_param,
+        trade_date=day.isoformat(),
+        batch_size=_SHARE_FLOAT_CODE_BATCH_SIZE,
+        symbol_count=len(target_codes),
     )
     parts: list[pl.DataFrame] = []
     for idx in range(0, len(target_codes), _SHARE_FLOAT_CODE_BATCH_SIZE):
@@ -323,11 +323,12 @@ def _fetch_share_float_window_bisect(
             else pl.DataFrame()
         )
     if win_start == win_end and part.height >= _SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS:
-        _LOGGER.warning(
-            "share_float single-day query on %s returned %d rows (>= %d cap threshold)",
-            win_start.isoformat(),
-            part.height,
-            _SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS,
+        logger.warning(
+            "share_float single-day query reached cap threshold",
+            event="share_float_single_day_cap_alert",
+            trade_date=win_start.isoformat(),
+            row_count=part.height,
+            threshold=_SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS,
         )
         if catalog_store is not None:
             catalog_store.record_dq_anomaly(
@@ -576,10 +577,11 @@ def fetch_smart_repurchase_range(
         return empty_lake_frame("corp_repurchase_events")
     future_rows = merged.filter(pl.col("ann_date") > end_date)
     if not future_rows.is_empty():
-        _LOGGER.warning(
-            "Quarantining %d corp_repurchase_events row(s) with future ann_date > %s",
-            future_rows.height,
-            end_date.isoformat(),
+        logger.warning(
+            "Quarantining corp_repurchase_events rows with future ann_date",
+            event="repurchase_future_ann_date_quarantined",
+            row_count=future_rows.height,
+            end_date=end_date.isoformat(),
         )
         if catalog_store is not None:
             catalog_store.record_dq_anomaly(

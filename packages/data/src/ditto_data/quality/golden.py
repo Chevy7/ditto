@@ -6,14 +6,12 @@ Golden Dataset 用于数据质量对账的精选标的子集。
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, cast
 
+from ditto_platform.foundation import logger
 from pydantic import BaseModel, Field, model_validator
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "AssetType",
@@ -106,7 +104,7 @@ def _handle_mapping_ticker(
     try:
         specs.append(TickerSpec(**item_dict))
     except (TypeError, ValueError):
-        logger.debug("忽略无效的 TickerSpec: %s", repr(item))
+        logger.debug("Ignored invalid TickerSpec", item=repr(item))
 
 
 class GoldenDatasetSpec(BaseModel):
