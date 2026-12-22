@@ -419,6 +419,7 @@ async def action_trigger_wave(
         outcome = await scheduler.trigger_wave(
             body.wave,
             target_date=body.target_date,
+            request_id=getattr(request.state, "request_id", None),
         )
         return APIResponse(
             data=TriggerWaveActionReceiptResponse(

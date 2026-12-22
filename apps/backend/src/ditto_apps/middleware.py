@@ -12,7 +12,7 @@ from http import HTTPStatus
 from typing import Any, Final, Protocol
 
 from ditto_kernel.exceptions import DataError, DittoError, IdentifierError
-from ditto_platform.foundation import Metrics, get_trace_id, logger, span
+from ditto_platform.foundation import Metrics, bind_request_id, logger, span
 from ditto_platform.foundation.observability.tracing import SpanKind, StatusCode
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -215,6 +215,9 @@ def _set_correlation_headers(
     headers[TRACE_ID_HEADER] = trace_id
 
 
+_PROBE_ROUTES: Final = frozenset({"/healthz", "/readyz"})
+
+
 def _record_http_completion(
     *,
     scope: Scope,
@@ -241,13 +244,26 @@ def _record_http_completion(
     request_span.set_attribute("ditto.http.outcome", outcome)
     if outcome in {"error", "cancelled"}:
         request_span.set_status(StatusCode.ERROR)
-    logger.info(
+    is_quiet_probe = route in _PROBE_ROUTES and status_code == status.HTTP_200_OK
+    is_quiet_static = (
+        bool(scope.get("ditto_static_web"))
+        and status_code < status.HTTP_400_BAD_REQUEST
+    )
+    if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR or outcome == "error":
+        log_fn = logger.error
+    elif status_code >= status.HTTP_400_BAD_REQUEST:
+        log_fn = logger.warning
+    elif is_quiet_probe or is_quiet_static:
+        log_fn = logger.debug
+    else:
+        log_fn = logger.info
+    log_fn(
         "HTTP request completed",
         event="http_request_completed",
         method=method,
         route=route,
         status_code=status_code,
-        duration_ms=duration * 1000,
+        duration_ms=round(duration * 1000.0, 2),
         outcome=outcome,
     )
 
@@ -291,7 +307,7 @@ class HTTPObservabilityMiddleware:
                 "ditto.request_id": request_id,
             },
         ) as request_span:
-            trace_id = get_trace_id() or str(uuid.uuid4())
+            trace_id = request_id
             request.state.trace_id = trace_id
 
             async def send_observed(message: Message) -> None:
@@ -306,12 +322,10 @@ class HTTPObservabilityMiddleware:
                     )
                 await send(message)
 
-            with logger.contextualize(request_id=request_id, trace_id=trace_id):
-                logger.info(
-                    "HTTP request started",
-                    event="http_request_started",
-                    method=method,
-                )
+            with (
+                bind_request_id(request_id),
+                logger.contextualize(request_id=request_id, trace_id=trace_id),
+            ):
                 try:
                     await self._app(scope, receive, send_observed)
                     outcome = (

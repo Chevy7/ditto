@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -38,6 +37,7 @@ from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import logger
 
 __all__ = [
     "BUSINESS_USE_REQUIREMENTS",
@@ -71,7 +71,6 @@ class _ActiveStrategyStorePort(Protocol):
 
 type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 _A_SHARE_CLOSE_HOUR: Final[int] = 15
 FRED_STALENESS_THRESHOLDS_DAYS: Final[dict[str, int]] = {
@@ -506,9 +505,10 @@ class SystemDataHealthQueryService:
                 columns=["indicator_code", "obs_date", "frequency"],
             )
         except (OSError, pl.exceptions.PolarsError, RuntimeError, ValueError) as exc:
-            _LOGGER.warning(
-                "Failed to read macro_us_indicator_vintages for staleness check: %s",
-                exc,
+            logger.warning(
+                "Failed to read macro_us_indicator_vintages for staleness check",
+                event="data_health_fred_read_failed",
+                error=str(exc),
             )
             return (
                 StaleFredSeriesEntry(
@@ -719,7 +719,11 @@ class SystemDataHealthQueryService:
         try:
             entries = doctor.calendar_hole_audit()
         except Exception as exc:
-            _LOGGER.warning("Calendar hole audit skipped in data-health: %s", exc)
+            logger.warning(
+                "Calendar hole audit skipped in data-health",
+                event="data_health_hole_audit_skipped",
+                error=str(exc),
+            )
             return {}
         mapping = {entry.dataset_key: entry for entry in entries}
         self._hole_audit_cache = (cache_key, mapping)
@@ -733,7 +737,11 @@ class SystemDataHealthQueryService:
         try:
             active_specs = self._strategy_store.list_active()
         except Exception as exc:
-            _LOGGER.warning("Failed to list active strategies for data-health: %s", exc)
+            logger.warning(
+                "Failed to list active strategies for data-health",
+                event="data_health_active_strategies_failed",
+                error=str(exc),
+            )
             return [], {}
         reqs: list[StrategyDatasetRequirement] = []
         promoted_by: dict[str, list[str]] = {}

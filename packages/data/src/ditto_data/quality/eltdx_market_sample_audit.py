@@ -9,13 +9,13 @@ discrepancies into ``dq_anomalies``.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
@@ -31,7 +31,6 @@ __all__ = [
     "audit_market_sample_with_eltdx",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _DEFAULT_SAMPLE_SIZE: Final[int] = 50
 _DEFAULT_LOOKBACK_BARS: Final[int] = 5
 _DEFAULT_PRICE_TOL: Final[float] = 0.005
@@ -276,10 +275,11 @@ def _check_active_stock_count(
         TypeError,
         AttributeError,
     ) as exc:
-        _LOGGER.warning(
-            "eltdx fetch_market_stat failed during weekly audit on %s: %s",
-            actual_latest,
-            exc,
+        logger.warning(
+            "eltdx fetch_market_stat failed during weekly audit",
+            event="eltdx_weekly_audit_market_stat_failed",
+            target_date=str(actual_latest),
+            error=failure_detail(exc),
         )
         return False, None, None, False
     if not isinstance(raw_total, int) or raw_total <= 0:

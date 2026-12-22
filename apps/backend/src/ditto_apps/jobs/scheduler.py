@@ -45,7 +45,13 @@ from ditto_application.processes.ingestion.wave_facade import (
 from ditto_application.processes.ingestion.wave_facade import (
     WaveKind as WaveName,
 )
-from ditto_platform.foundation import FileLockManager, logger
+from ditto_platform.foundation import (
+    FileLockManager,
+    configure_worker_logging,
+    current_request_id,
+    get_environment,
+    logger,
+)
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.config.runtime import override_state_root
@@ -164,74 +170,122 @@ class SchedulerRuntimeSnapshot:
     waves_deferred_by_bootstrap: tuple[str, ...] = ()
 
 
+def _new_wave_run_id(wave: WaveName, target_date_iso: str) -> str:
+    return f"wave-{wave}-{target_date_iso}-{uuid.uuid4().hex[:8]}"
+
+
 def execute_wave_in_subprocess(
     wave: WaveName,
     target_date_iso: str,
     state_root: str,
+    *,
+    run_id: str | None = None,
+    request_id: str | None = None,
+    in_subprocess: bool = True,
 ) -> WaveExecutionOutcome:
     """Execute one Data Layer v2 wave inside an isolated ``spawn`` child process."""
     target_day = date.fromisoformat(target_date_iso)
     started_at = datetime.now(_SHANGHAI_TZ).isoformat()
     started_mono = time.monotonic()
+    resolved_run_id = run_id or _new_wave_run_id(wave, target_date_iso)
+    state_path = Path(state_root)
+    if in_subprocess:
+        configure_worker_logging(state_path / "logs", environment=get_environment())
 
-    locks = FileLockManager(Path(state_root) / "runtime")
+    ctx_fields: dict[str, object] = {
+        "entrypoint": "subprocess" if in_subprocess else "in_process",
+        "run_id": resolved_run_id,
+        "worker_pid": os.getpid(),
+    }
+    if request_id is not None:
+        ctx_fields["request_id"] = request_id
+
+    locks = FileLockManager(state_path / "runtime")
     try:
-        with (
-            override_state_root(state_root),
-            locks.acquire(f"wave_{wave}", timeout=10.0),
-        ):
-            container = make_app_container()
+        with logger.contextualize(**ctx_fields):
+            logger.info(
+                "Wave subprocess execution started",
+                event="wave_subprocess_started",
+                wave=wave,
+                target_date=target_date_iso,
+            )
             try:
-                wave_scheduler = container.get(WaveSchedulerFacade)
-                report = wave_scheduler.run_wave(wave, target_date=target_day)
-                backup_status = getattr(report, "backup_status", None)
-                backup_error = getattr(report, "backup_error", None)
-                if report.failed_datasets:
-                    status: Literal["success", "degraded", "failed", "skipped"] = (
-                        "failed"
-                    )
-                    error_message = (
-                        f"Failed datasets: {', '.join(report.failed_datasets)}"
-                    )
-                elif backup_status == "failed" or backup_error:
-                    status = "failed"
-                    error_message = backup_error or "Wave backup failed"
-                elif any(item.status == "degraded" for item in report.outcomes):
-                    status = "degraded"
-                    error_message = None
-                else:
-                    status = "success"
-                    error_message = None
+                with (
+                    override_state_root(state_root),
+                    locks.acquire(f"wave_{wave}", timeout=10.0),
+                ):
+                    container = make_app_container()
+                    try:
+                        wave_scheduler = container.get(WaveSchedulerFacade)
+                        report = wave_scheduler.run_wave(wave, target_date=target_day)
+                        backup_status = getattr(report, "backup_status", None)
+                        backup_error = getattr(report, "backup_error", None)
+                        if report.failed_datasets:
+                            status: Literal[
+                                "success", "degraded", "failed", "skipped"
+                            ] = "failed"
+                            error_message = (
+                                f"Failed datasets: {', '.join(report.failed_datasets)}"
+                            )
+                        elif backup_status == "failed" or backup_error:
+                            status = "failed"
+                            error_message = backup_error or "Wave backup failed"
+                        elif any(item.status == "degraded" for item in report.outcomes):
+                            status = "degraded"
+                            error_message = None
+                        else:
+                            status = "success"
+                            error_message = None
 
+                        outcome = WaveExecutionOutcome(
+                            wave=wave,
+                            target_date=target_date_iso,
+                            status=status,
+                            started_at=report.started_at,
+                            finished_at=report.finished_at,
+                            duration_ms=report.duration_ms,
+                            failed_datasets=report.failed_datasets,
+                            skipped_datasets=report.skipped_datasets,
+                            triggered_downstream_signal=report.triggered_downstream_signal,
+                            backup_created=report.backup_created,
+                            backup_path=report.backup_path,
+                            backup_status=backup_status,
+                            backup_error=backup_error,
+                            error_message=error_message,
+                        )
+                        logger.info(
+                            "Wave subprocess execution completed",
+                            event="wave_subprocess_completed",
+                            wave=wave,
+                            target_date=target_date_iso,
+                            status=outcome.status,
+                            duration_ms=round(outcome.duration_ms, 2),
+                        )
+                        return outcome
+                    finally:
+                        container.close()
+            except Exception as exc:
+                elapsed_ms = (time.monotonic() - started_mono) * 1000.0
+                logger.exception(
+                    "Wave subprocess execution failed",
+                    event="wave_subprocess_failed",
+                    wave=wave,
+                    target_date=target_date_iso,
+                    duration_ms=round(elapsed_ms, 2),
+                    error_type=type(exc).__name__,
+                )
                 return WaveExecutionOutcome(
                     wave=wave,
                     target_date=target_date_iso,
-                    status=status,
-                    started_at=report.started_at,
-                    finished_at=report.finished_at,
-                    duration_ms=report.duration_ms,
-                    failed_datasets=report.failed_datasets,
-                    skipped_datasets=report.skipped_datasets,
-                    triggered_downstream_signal=report.triggered_downstream_signal,
-                    backup_created=report.backup_created,
-                    backup_path=report.backup_path,
-                    backup_status=backup_status,
-                    backup_error=backup_error,
-                    error_message=error_message,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=datetime.now(_SHANGHAI_TZ).isoformat(),
+                    duration_ms=elapsed_ms,
+                    error_message=f"{type(exc).__name__}: {exc}",
                 )
-            finally:
-                container.close()
-    except Exception as exc:
-        elapsed_ms = (time.monotonic() - started_mono) * 1000.0
-        return WaveExecutionOutcome(
-            wave=wave,
-            target_date=target_date_iso,
-            status="failed",
-            started_at=started_at,
-            finished_at=datetime.now(_SHANGHAI_TZ).isoformat(),
-            duration_ms=elapsed_ms,
-            error_message=f"{type(exc).__name__}: {exc}",
-        )
+    finally:
+        if in_subprocess:
+            logger.complete()
 
 
 class _SchedulerStateFile:
@@ -868,6 +922,7 @@ class EmbeddedWaveScheduler:
         wave: WaveName,
         *,
         target_date: date | None = None,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome:
         """Manually execute one wave on demand (bypasses trading-day/skip gates)."""
         resolved_date = target_date or self._now().date()
@@ -876,6 +931,7 @@ class EmbeddedWaveScheduler:
             target_date=resolved_date,
             force=True,
             reason="manual",
+            request_id=request_id,
         )
         if outcome is None:  # pragma: no cover - force=True never skips
             msg = f"Manual trigger unexpectedly returned no outcome for {wave}"
@@ -889,6 +945,7 @@ class EmbeddedWaveScheduler:
         target_date: date,
         force: bool,
         reason: str,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome | None:
         async with self._run_lock:
             return await self._run_one_wave_under_lock(
@@ -896,6 +953,7 @@ class EmbeddedWaveScheduler:
                 target_date=target_date,
                 force=force,
                 reason=reason,
+                request_id=request_id,
             )
 
     async def _run_one_wave_under_lock(
@@ -905,6 +963,7 @@ class EmbeddedWaveScheduler:
         target_date: date,
         force: bool,
         reason: str,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome | None:
         target_iso = target_date.isoformat()
         state = self._load_state()
@@ -945,7 +1004,9 @@ class EmbeddedWaveScheduler:
         started_at = self._now().isoformat()
         started_mono = time.monotonic()
         try:
-            outcome = await self._dispatch_wave_execution(wave, target_date)
+            outcome = await self._dispatch_wave_execution(
+                wave, target_date, request_id=request_id
+            )
         except Exception as exc:
             outcome = WaveExecutionOutcome(
                 wave=wave,
@@ -1093,6 +1154,8 @@ class EmbeddedWaveScheduler:
         self,
         wave: WaveName,
         target_date: date,
+        *,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome:
         target_iso = target_date.isoformat()
 
@@ -1108,12 +1171,17 @@ class EmbeddedWaveScheduler:
                     return await asyncio.to_thread(self._wave_runner, wave, target_date)
             return await asyncio.to_thread(self._wave_runner, wave, target_date)
 
+        wave_run_id = _new_wave_run_id(wave, target_iso)
+        resolved_request_id = request_id or current_request_id()
         if not self._run_in_subprocess:
             return await asyncio.to_thread(
                 execute_wave_in_subprocess,
                 wave,
                 target_iso,
                 str(self._state_root),
+                run_id=wave_run_id,
+                request_id=resolved_request_id,
+                in_subprocess=False,
             )
 
         executor = self._executor or get_wave_subprocess_executor()
@@ -1122,6 +1190,9 @@ class EmbeddedWaveScheduler:
             wave,
             target_iso,
             str(self._state_root),
+            run_id=wave_run_id,
+            request_id=resolved_request_id,
+            in_subprocess=True,
         )
 
     async def _check_and_alert_severe_dq(

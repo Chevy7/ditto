@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from ._lifecycle import init, shutdown
 from .config import EffectiveConfig, ObservabilityConfig
-from .logging import failure_detail, logger
+from .logging import (
+    bind_request_id,
+    configure_worker_logging,
+    current_request_id,
+    failure_detail,
+    logger,
+)
 from .metrics import (
     Metrics,
     SafeCounter,
@@ -30,6 +36,9 @@ __all__ = [
     "SafeGauge",
     "SafeHistogram",
     "SpanKind",
+    "bind_request_id",
+    "configure_worker_logging",
+    "current_request_id",
     "failure_detail",
     "get_recorded_metrics",
     "get_recorded_spans",

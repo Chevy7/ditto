@@ -11,6 +11,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -23,7 +24,6 @@ from ditto_data.errors.network import (
     SourceFetchError,
 )
 from ditto_data.ingestion.fetchers._common import (
-    _LOGGER,
     _bisect_date_range,
     _concat_non_empty_parts,
     _instrument_lookup_df,
@@ -128,10 +128,11 @@ def _clean_smart_holder_frame(
         )
         cleaned, dropped_count = _filter_required_columns(shaped, required_pk)
         if dropped_count > 0:
-            _LOGGER.warning(
-                "Dropped %d corp_insider_trade_events rows missing PK columns %s",
-                dropped_count,
-                required_pk,
+            logger.warning(
+                "Dropped corp_insider_trade_events rows missing PK columns",
+                event="insider_trade_missing_pk_dropped",
+                dropped_row_count=dropped_count,
+                required_pk=required_pk,
             )
             if catalog_store is not None:
                 catalog_store.record_dq_anomaly(
@@ -170,12 +171,13 @@ def _clean_smart_holder_frame(
         )
         if dropped_count > 0:
             drop_ratio = dropped_count / joined.height
-            _LOGGER.warning(
-                "Dropped %d/%d (%.2f%%) corp_holder_count_events rows missing %s",
-                dropped_count,
-                joined.height,
-                drop_ratio * 100.0,
-                required_cols,
+            logger.warning(
+                "Dropped corp_holder_count_events rows missing required columns",
+                event="holder_count_missing_cols_dropped",
+                dropped_row_count=dropped_count,
+                total_row_count=joined.height,
+                drop_ratio=round(drop_ratio, 4),
+                required_cols=required_cols,
             )
             if (
                 cleaned.is_empty() or drop_ratio > _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO
@@ -258,11 +260,12 @@ def _fetch_holder_range_resilient(
         if frame.height < page_cap:
             return frame
         if win_start >= win_end:
-            _LOGGER.warning(
-                "Single-day holder fetch on %s reached page_cap=%d (%d rows)",
-                win_start.isoformat(),
-                page_cap,
-                frame.height,
+            logger.warning(
+                "Single-day holder fetch reached page cap",
+                event="holder_single_day_page_cap",
+                trade_date=win_start.isoformat(),
+                page_cap=page_cap,
+                row_count=frame.height,
             )
             return frame
         return _bisect_date_range(_fetch_guarded, win_start, win_end)

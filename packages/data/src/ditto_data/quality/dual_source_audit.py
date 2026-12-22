@@ -19,13 +19,13 @@ Two zero-Tushare-quota verification paths:
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
@@ -41,7 +41,6 @@ __all__ = [
     "audit_adj_factor_residuals_with_eltdx",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _ADJ_JUMP_TOL: Final[float] = 0.002
 _RESIDUAL_TOL: Final[float] = 0.002
 _XDXR_DATE_WINDOW_DAYS: Final[int] = 1
@@ -484,12 +483,13 @@ def audit_adj_factor_residuals_with_eltdx(
                 TypeError,
                 KeyError,
             ) as exc:
-                _LOGGER.warning(
-                    "Single-symbol adj refetch failed for %s %s on %s: %s",
-                    ds,
-                    ts_code,
-                    td,
-                    exc,
+                logger.warning(
+                    "Single-symbol adj refetch failed",
+                    event="dual_source_adj_refetch_failed",
+                    dataset=ds,
+                    ts_code=ts_code,
+                    trade_date=str(td),
+                    error=failure_detail(exc),
                 )
                 did_refetch = False
                 refetch_note = f"refetch_error({type(exc).__name__})"

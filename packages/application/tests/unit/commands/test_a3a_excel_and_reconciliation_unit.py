@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import io
+import struct
+import zipfile
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from unittest.mock import patch
+from xml.sax.saxutils import escape
 
-import openpyxl
 import pytest
-import xlrd
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -74,20 +74,282 @@ def _label_lookup(iid: int) -> tuple[str, str] | None:
     return labels.get(iid)
 
 
+def _excel_col_letter(col_idx: int) -> str:
+    letters: list[str] = []
+    n = col_idx + 1
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters.append(chr(ord("A") + rem))
+    return "".join(reversed(letters))
+
+
+def _excel_serial_date(value: date | datetime) -> float:
+    epoch = datetime(1899, 12, 30)
+    dt = (
+        value
+        if isinstance(value, datetime)
+        else datetime(value.year, value.month, value.day)
+    )
+    delta = dt - epoch
+    return delta.days + (delta.seconds + delta.microseconds / 1_000_000.0) / 86400.0
+
+
 def _build_xlsx_bytes(rows: list[list[object]]) -> bytes:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    assert ws is not None
-    for row in rows:
-        ws.append(row)
+    """Build a real minimal OOXML .xlsx workbook using only stdlib zipfile."""
+    sheet_rows_xml: list[str] = []
+    for r_idx, row in enumerate(rows, start=1):
+        cells_xml: list[str] = []
+        for c_idx, val in enumerate(row):
+            ref = f"{_excel_col_letter(c_idx)}{r_idx}"
+            if val is None or val == "":
+                continue
+            if isinstance(val, bool):
+                cells_xml.append(f'<c r="{ref}" t="b"><v>{1 if val else 0}</v></c>')
+            elif isinstance(val, (datetime, date)):
+                serial = _excel_serial_date(val)
+                cells_xml.append(f'<c r="{ref}" s="1"><v>{serial}</v></c>')
+            elif isinstance(val, (int, float)):
+                cells_xml.append(f'<c r="{ref}"><v>{val}</v></c>')
+            else:
+                text = escape(str(val))
+                cells_xml.append(
+                    f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
+                )
+        sheet_rows_xml.append(f'<row r="{r_idx}">{"".join(cells_xml)}</row>')
+
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns_pkg_rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+    ns_ct = "http://schemas.openxmlformats.org/package/2006/content-types"
+    ct_prefix = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<worksheet xmlns="{ns_main}">'
+        f"<sheetData>{''.join(sheet_rows_xml)}</sheetData>"
+        "</worksheet>"
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<styleSheet xmlns="{ns_main}">'
+        '<fonts count="1"><font/></fonts>'
+        '<fills count="1"><fill/></fills>'
+        '<borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+        "</cellStyleXfs>"
+        '<cellXfs count="2">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" '
+        'xfId="0" applyNumberFormat="1"/>'
+        "</cellXfs>"
+        "</styleSheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<workbook xmlns="{ns_main}" xmlns:r="{ns_rel}">'
+        '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    workbook_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Relationships xmlns="{ns_pkg_rel}">'
+        f'<Relationship Id="rId1" Type="{ns_rel}/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        f'<Relationship Id="rId2" Type="{ns_rel}/styles" Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Relationships xmlns="{ns_pkg_rel}">'
+        f'<Relationship Id="rId1" Type="{ns_rel}/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Types xmlns="{ns_ct}">'
+        '<Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        f'ContentType="{ct_prefix}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/worksheets/sheet1.xml" '
+        f'ContentType="{ct_prefix}.worksheet+xml"/>'
+        f'<Override PartName="/xl/styles.xml" ContentType="{ct_prefix}.styles+xml"/>'
+        "</Types>"
+    )
+
     buf = io.BytesIO()
-    wb.save(buf)
-    wb.close()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        zf.writestr("xl/styles.xml", styles_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
     return buf.getvalue()
 
 
+def _biff_record(rec_id: int, payload: bytes) -> bytes:
+    return struct.pack("<HH", rec_id, len(payload)) + payload
+
+
+def _build_biff8_xls_bytes(rows: list[list[object]]) -> bytes:
+    """Build a real minimal OLE2 + BIFF8 .xls workbook using only stdlib struct."""
+    # Workbook globals: BOF, CODEPAGE(UTF-16), DATEMODE(1900), 17 XFs, BOUNDSHEET, EOF
+    bof_globals = _biff_record(
+        0x0809, struct.pack("<HHHHII", 0x0600, 0x0005, 0x0DBB, 0x07CC, 0, 0x0006)
+    )
+    codepage = _biff_record(0x0042, struct.pack("<H", 1200))
+    datemode = _biff_record(0x0022, struct.pack("<H", 0))
+    # 15 style XFs + default cell XF (idx 15, fmt=0) + date cell XF (idx 16, fmt=14)
+    xfs = b"".join(
+        _biff_record(0x00E0, struct.pack("<HHHBBIII", 0, 0, 0xFFF5, 0, 0, 0, 0, 0))
+        for _ in range(15)
+    )
+    xfs += _biff_record(0x00E0, struct.pack("<HHHBBIII", 0, 0, 0x0001, 0, 0, 0, 0, 0))
+    xfs += _biff_record(0x00E0, struct.pack("<HHHBBIII", 0, 14, 0x0001, 0, 0, 0, 0, 0))
+
+    sheet_name = b"Sheet1"
+    bs_prefix = struct.pack("<IBBB", 0, 0, 0, len(sheet_name)) + b"\x00" + sheet_name
+    eof_rec = _biff_record(0x000A, b"")
+
+    globals_before_bs = bof_globals + codepage + datemode + xfs
+    sheet_offset = len(globals_before_bs) + 4 + len(bs_prefix) + len(eof_rec)
+    boundsheet = _biff_record(
+        0x0085,
+        struct.pack("<IBBB", sheet_offset, 0, 0, len(sheet_name))
+        + b"\x00"
+        + sheet_name,
+    )
+
+    # Worksheet substream
+    bof_sheet = _biff_record(
+        0x0809, struct.pack("<HHHHII", 0x0600, 0x0010, 0x0DBB, 0x07CC, 0, 0x0006)
+    )
+    nrows = len(rows)
+    ncols = max((len(r) for r in rows), default=0)
+    dimensions = _biff_record(0x0200, struct.pack("<IIHHH", 0, nrows, 0, ncols, 0))
+    cell_records: list[bytes] = []
+    for r_idx, row in enumerate(rows):
+        for c_idx, val in enumerate(row):
+            if val is None or val == "":
+                cell_records.append(
+                    _biff_record(0x0201, struct.pack("<HHH", r_idx, c_idx, 15))
+                )
+            elif isinstance(val, (datetime, date)):
+                serial = _excel_serial_date(val)
+                cell_records.append(
+                    _biff_record(0x0203, struct.pack("<HHHd", r_idx, c_idx, 16, serial))
+                )
+            elif isinstance(val, (int, float)) and not isinstance(val, bool):
+                cell_records.append(
+                    _biff_record(
+                        0x0203, struct.pack("<HHHd", r_idx, c_idx, 15, float(val))
+                    )
+                )
+            else:
+                encoded = str(val).encode("utf-16-le")
+                cell_records.append(
+                    _biff_record(
+                        0x0204,
+                        struct.pack("<HHHHB", r_idx, c_idx, 15, len(str(val)), 1)
+                        + encoded,
+                    )
+                )
+
+    workbook_stream = (
+        globals_before_bs
+        + boundsheet
+        + eof_rec
+        + bof_sheet
+        + dimensions
+        + b"".join(cell_records)
+        + eof_rec
+    )
+    # Pad Workbook stream to >= 4096 bytes so it stays in regular FAT sectors
+    wb_size = len(workbook_stream)
+    padded_size = max(4096, ((wb_size + 511) // 512) * 512)
+    wb_padded = workbook_stream.ljust(padded_size, b"\x00")
+    wb_sectors = padded_size // 512
+
+    # OLE2 layout: Header (512B), Sec 0 FAT, Sec 1 Dir, Sec 2.. Workbook stream
+    fat_entries: list[int] = [0xFFFFFFFD, 0xFFFFFFFE]
+    for i in range(wb_sectors):
+        sec_idx = 2 + i
+        fat_entries.append(sec_idx + 1 if i + 1 < wb_sectors else 0xFFFFFFFE)
+    while len(fat_entries) < 128:
+        fat_entries.append(0xFFFFFFFF)
+    fat_sector = struct.pack("<128I", *fat_entries)
+
+    def _dir_entry(
+        name: str,
+        obj_type: int,
+        start_sec: int,
+        size: int,
+        child: int = 0xFFFFFFFF,
+    ) -> bytes:
+        utf16 = (name + "\x00").encode("utf-16-le")
+        raw_name = utf16.ljust(64, b"\x00")
+        return (
+            raw_name
+            + struct.pack(
+                "<HBBIII16sIQQIIQ",
+                len(utf16),
+                obj_type,
+                1,
+                0xFFFFFFFF,
+                0xFFFFFFFF,
+                child,
+                b"\x00" * 16,
+                0,
+                0,
+                0,
+                start_sec,
+                size,
+                0,
+            )[:64]
+        )
+
+    dir_sector = (
+        _dir_entry("Root Entry", 5, 0xFFFFFFFE, 0, child=1)
+        + _dir_entry("Workbook", 2, 2, padded_size)
+        + b"\x00" * (512 - 256)
+    )
+
+    difat = [0] + [0xFFFFFFFF] * 108
+    header = (
+        _XLS_MAGIC
+        + b"\x00" * 16
+        + struct.pack(
+            "<HHHHH6sIIIIIIIII",
+            0x003E,
+            0x0003,
+            0xFFFE,
+            9,
+            6,
+            b"\x00" * 6,
+            0,
+            1,
+            1,
+            0,
+            4096,
+            0xFFFFFFFE,
+            0,
+            0xFFFFFFFE,
+            0,
+        )
+        + struct.pack("<109I", *difat)
+    )
+    assert len(header) == 512
+    assert len(fat_sector) == 512
+    assert len(dir_sector) == 512
+    return header + fat_sector + dir_sector + wb_padded
+
+
 def test_decode_real_binary_xlsx_and_excel_cell_types() -> None:
-    """Decode real openpyxl .xlsx workbooks with dates, floats, bools & ints."""
+    """Decode real .xlsx workbooks via python-calamine with dates & numbers."""
     raw = _build_xlsx_bytes(
         [
             [
@@ -161,65 +423,36 @@ def test_decode_real_binary_xlsx_and_excel_cell_types() -> None:
 
 
 def test_decode_binary_xls_happy_and_error_paths() -> None:
-    """Exercise xlrd binary .xls path with date/empty/text cells and error cases."""
-
-    class _FakeCell:
-        def __init__(self, ctype: int, value: object) -> None:
-            self.ctype = ctype
-            self.value = value
-
-    class _FakeSheet:
-        def __init__(self, grid: list[list[_FakeCell]]) -> None:
-            self._grid = grid
-            self.nrows = len(grid)
-            self.ncols = len(grid[0]) if grid else 0
-
-        def cell(self, r: int, c: int) -> _FakeCell:
-            return self._grid[r][c]
-
-    class _FakeBook:
-        datemode = 0
-
-        def __init__(self, sheets: list[_FakeSheet]) -> None:
-            self._sheets = sheets
-
-        def sheets(self) -> list[_FakeSheet]:
-            return self._sheets
-
-    header_row = [
-        _FakeCell(xlrd.XL_CELL_TEXT, "成交日期"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "证券代码"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "业务名称"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "成交数量"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "成交均价"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "成交金额"),
-    ]
-    data_row = [
-        _FakeCell(xlrd.XL_CELL_DATE, 46176.0),
-        _FakeCell(xlrd.XL_CELL_TEXT, "600519"),
-        _FakeCell(xlrd.XL_CELL_TEXT, "证券买入"),
-        _FakeCell(xlrd.XL_CELL_NUMBER, 100.0),
-        _FakeCell(xlrd.XL_CELL_NUMBER, 15.0),
-        _FakeCell(xlrd.XL_CELL_EMPTY, ""),
-    ]
-    fake_book = _FakeBook([_FakeSheet([header_row, data_row])])
-    with patch(
-        "ditto_execution.statements.parsers.xlrd.open_workbook",
-        return_value=fake_book,
-    ):
-        text, enc = decode_statement_bytes(_XLS_MAGIC + b"dummy-xls-payload")
+    """Decode real BIFF8 .xls workbooks via python-calamine with zero mocks."""
+    raw_xls = _build_biff8_xls_bytes(
+        [
+            ["成交日期", "证券代码", "业务名称", "成交数量", "成交均价", "成交金额"],
+            [date(2026, 6, 3), "600519", "证券买入", 100.0, 15.0, ""],
+        ]
+    )
+    assert raw_xls.startswith(_XLS_MAGIC)
+    text, enc = decode_statement_bytes(raw_xls)
     assert enc == "xls"
+    assert "2026-06-03" in text
     assert "600519" in text
+    assert "100" in text
 
-    empty_book = _FakeBook([_FakeSheet([[_FakeCell(xlrd.XL_CELL_EMPTY, "")]])])
-    with (
-        patch(
-            "ditto_execution.statements.parsers.xlrd.open_workbook",
-            return_value=empty_book,
-        ),
-        pytest.raises(StatementParseValidationError, match="no non-empty rows"),
-    ):
-        decode_statement_bytes(_XLS_MAGIC + b"empty-xls")
+    res = parse_statement(
+        raw_xls,
+        parser_format="auto",
+        actor="xls-user",
+        batch_key="xls-1",
+        symbol_resolver=_resolver,
+    )
+    assert res.detected_encoding == "xls"
+    assert res.errors == ()
+    assert len(res.items) == 1
+    assert res.items[0].event.trade_date == "2026-06-03"
+    assert res.items[0].event.quantity == Decimal("100")
+
+    empty_xls = _build_biff8_xls_bytes([["", None]])
+    with pytest.raises(StatementParseValidationError, match="no non-empty rows"):
+        decode_statement_bytes(empty_xls)
 
     with pytest.raises(
         StatementParseValidationError, match=r"invalid binary \.xls workbook"

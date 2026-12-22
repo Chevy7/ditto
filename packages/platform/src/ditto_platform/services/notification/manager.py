@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from loguru import logger
-
+from ditto_platform.foundation import logger
 from ditto_platform.services.notification.channels.email import EmailSender
 from ditto_platform.services.notification.channels.macos import (
     MacOSNotificationSender,

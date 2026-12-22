@@ -28,6 +28,7 @@ from ditto_application.commands.backtest import (
 from ditto_application.exceptions import AppError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_kernel.strategy import RunStatus
+from ditto_platform.foundation import current_request_id
 from fastapi import APIRouter, Header
 
 from ditto_apps.api.errors import (
@@ -84,8 +85,14 @@ def to_cost_config(body: CreateBacktestRunRequest) -> CostConfig | None:
 
 def submit_backtest_flow(run_id: str) -> None:
     """Dispatch an immutable workbench backtest to the bounded subprocess pool."""
+    req_id = current_request_id()
     if execute_workbench_backtest is _DEFAULT_WORKBENCH_EXECUTOR:
-        get_subprocess_executor().submit(execute_workbench_backtest, run_id)
+        get_subprocess_executor().submit(
+            execute_workbench_backtest,
+            run_id,
+            request_id=req_id,
+            in_subprocess=True,
+        )
         return
     asyncio.get_running_loop().run_in_executor(None, execute_workbench_backtest, run_id)
 

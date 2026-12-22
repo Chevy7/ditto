@@ -99,7 +99,7 @@ def compute_ic_decay_safe(
     try:
         return ic_decay(factor_df, close_df, lags=lags, factor_col="value")
     except (pl_exc.ColumnNotFoundError, pl_exc.ComputeError, ValueError):
-        logger.debug("IC decay 计算失败, 返回空结果", exc_info=True)
+        logger.opt(exception=True).debug("IC decay 计算失败, 返回空结果")
         return [], None
 
 
@@ -242,7 +242,7 @@ def estimate_avg_turnover(
             return 0.0
         return sum(leg_turnovers) / len(leg_turnovers)
     except (pl_exc.ComputeError, TypeError, IndexError):
-        logger.debug("换手率计算失败, 返回默认值", exc_info=True)
+        logger.opt(exception=True).debug("换手率计算失败, 返回默认值")
         return 0.0
 
 

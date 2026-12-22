@@ -394,7 +394,11 @@ class DerivedArtifactWriter:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
-                logger.warning("Failed to clean up temp file: %s", path, exc_info=True)
+                logger.opt(exception=True).warning(
+                    "Failed to clean up temp file",
+                    event="derived_temp_cleanup_failed",
+                    path=str(path),
+                )
 
     @staticmethod
     def _existing_temp_files(candidates: list[Path]) -> list[Path]:
@@ -408,7 +412,7 @@ class DerivedArtifactWriter:
             directory.rmdir()
         except OSError:
             # 目录非空（含既有产物）或已被并发移除：保留现状。
-            logger.debug("Kept non-empty version directory: %s", directory)
+            logger.debug("Kept non-empty version directory", path=str(directory))
 
 
 def extract_partition_keys(

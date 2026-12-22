@@ -8,8 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
-from loguru import logger
-
+from ditto_platform.foundation._loguru_facade import logger
 from ditto_platform.foundation.config.errors import ConfigInitError
 
 

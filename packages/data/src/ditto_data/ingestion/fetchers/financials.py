@@ -14,10 +14,10 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
-    _LOGGER,
     _attach_available_date_next_open,
     _date_expr,
     _instrument_lookup_df,
@@ -496,11 +496,12 @@ def _fetch_audit_opinion_events(
         )
     except Exception as exc:
         if is_permission_denied_error(exc):
-            _LOGGER.warning(
-                "fina_audit_vip permission denied for %s..%s; degrading to empty: %s",
-                start_date,
-                end_date,
-                exc,
+            logger.warning(
+                "fina_audit_vip permission denied; degrading to empty",
+                event="fina_audit_permission_denied",
+                start_date=str(start_date),
+                end_date=str(end_date),
+                error=failure_detail(exc),
             )
             return None
         raise

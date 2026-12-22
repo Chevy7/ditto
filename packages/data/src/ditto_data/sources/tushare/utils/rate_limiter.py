@@ -1,15 +1,36 @@
-"""Tushare rate limiting using limits library."""
+"""Tushare rate limiting powered by ``pyrate-limiter`` (GCRA + MonotonicClock)."""
+
+from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
 from zoneinfo import ZoneInfo
 
-from limits import parse, storage, strategies
+from pyrate_limiter import (
+    GCRA,
+    AbstractClock,
+    Duration,
+    InMemoryStateStore,
+    MonotonicClock,
+    Rate,
+    RateItem,
+    StateBucket,
+    StateStore,
+)
 
 from ditto_data.sources.base import SourceRateLimitError
+
+__all__ = [
+    "TushareAPIGroup",
+    "TushareRateLimitConfig",
+    "TushareRateLimiter",
+    "get_shared_rate_limiter",
+    "reset_shared_rate_limiters",
+]
 
 
 # ============ API 端点分组 ============
@@ -38,17 +59,6 @@ class TushareRateLimitConfig:
       未核实的接口级细分不虚构，分组限流等于全局值。
     - 实际账号权益以实测为准；已知文档冲突（index_dailybasic 专页 2000
       积分与积分总目录 4000 积分不一致）如实记录，不择一宣称。
-
-    Attributes:
-        global_rate: 全局每窗口请求数（所有请求）.
-        global_window: 全局窗口秒数.
-        daily_rate: 日线接口组每窗口请求数.
-        daily_window: 日线接口组窗口秒数.
-        derived_rate: 衍生接口组每窗口请求数.
-        derived_window: 衍生接口组窗口秒数.
-        special_rate: 特殊接口组每窗口请求数.
-        special_window: 特殊接口组窗口秒数.
-
     """
 
     # 全局限流（所有请求）
@@ -70,9 +80,8 @@ class TushareRateLimitConfig:
     # 避免日中把配额烧在注定被服务端拒绝的调用上。按北京时间日历日重置。
     daily_quota: int | None = None
 
-    # 预设配置（代理 transport 档位）
     @classmethod
-    def free(cls) -> "TushareRateLimitConfig":
+    def free(cls) -> TushareRateLimitConfig:
         """代理 transport 免费档（200/分，保守）."""
         return cls(
             global_rate=200,
@@ -82,7 +91,7 @@ class TushareRateLimitConfig:
         )
 
     @classmethod
-    def paid(cls) -> "TushareRateLimitConfig":
+    def paid(cls) -> TushareRateLimitConfig:
         """
         代理 transport 付费档（1000/分，宽松）.
 
@@ -97,7 +106,7 @@ class TushareRateLimitConfig:
         )
 
     @classmethod
-    def conservative(cls) -> "TushareRateLimitConfig":
+    def conservative(cls) -> TushareRateLimitConfig:
         """超保守配置（避免触发限流）."""
         return cls(
             global_rate=150,
@@ -106,9 +115,8 @@ class TushareRateLimitConfig:
             special_rate=10,
         )
 
-    # 预设配置（官方直连账号积分档）
     @classmethod
-    def official_120(cls) -> "TushareRateLimitConfig":
+    def official_120(cls) -> TushareRateLimitConfig:
         """官方 120 积分档（50/分）."""
         return cls(
             global_rate=50,
@@ -119,7 +127,7 @@ class TushareRateLimitConfig:
         )
 
     @classmethod
-    def official_15000(cls) -> "TushareRateLimitConfig":
+    def official_15000(cls) -> TushareRateLimitConfig:
         """官方 15000 积分档（500/分）."""
         return cls(
             global_rate=500,
@@ -130,83 +138,145 @@ class TushareRateLimitConfig:
         )
 
 
+def _preview_retry_after_ms(bucket: StateBucket, now_ms: int, weight: int = 1) -> int:
+    """Inspect a ``StateBucket`` without mutating state; return 0 if admissible."""
+    state = bucket.store.read(bucket.algorithm, bucket.rates)
+    if not isinstance(state, tuple):  # pragma: no cover - sync stores only
+        return 0
+    _, decision = bucket.algorithm.step(bucket.rates, state, now_ms, weight)
+    if decision.allowed:
+        return 0
+    return max(1, int(decision.retry_after_ms or 1))
+
+
 # ============ 限流器管理器 ============
 class TushareRateLimiter:
-    """Tushare 限流器（基于 limits 库）."""
+    """
+    Tushare 多级限流器（基于 ``pyrate-limiter`` GCRA + MonotonicClock）.
 
-    def __init__(self, config: TushareRateLimitConfig) -> None:
-        """
-        初始化限流器.
+    - 使用整数微秒级 ``GCRA`` 精确计算 ``retry_after_ms``，消除 0.1s 盲轮询；
+    - 通过可注入的 ``store_factory`` 为跨进程 ``SQLiteBucket`` 保留标准接缝；
+    - 锁内原子预检全局 + 分组桶，分组受限时绝不浪费全局令牌；休眠发生在锁外。
+    """
 
-        Args:
-            config: 限流配置.
-
-        """
+    def __init__(
+        self,
+        config: TushareRateLimitConfig,
+        *,
+        clock: AbstractClock | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        store_factory: Callable[[str], StateStore] | None = None,
+    ) -> None:
         self._config = config
-
-        # 初始化存储后端
-        memory_storage = storage.MemoryStorage()
-
-        # 初始化策略（使用滑动窗口）
-        self._limiter = strategies.MovingWindowRateLimiter(memory_storage)
-
-        # 解析速率限制规则（字符串表示法）
-        self._global_rate = parse(f"{config.global_rate}/{config.global_window}seconds")
-        self._daily_rate = parse(f"{config.daily_rate}/{config.daily_window}seconds")
-        self._derived_rate = parse(
-            f"{config.derived_rate}/{config.derived_window}seconds"
+        self._clock: AbstractClock = clock or MonotonicClock()
+        self._sleep = sleep
+        make_store: Callable[[str], StateStore] = store_factory or (
+            lambda _scope: InMemoryStateStore()
         )
-        self._special_rate = parse(
-            f"{config.special_rate}/{config.special_window}seconds"
+        self._global_bucket = StateBucket(
+            [Rate(config.global_rate, int(config.global_window * Duration.SECOND))],
+            algorithm=GCRA(),
+            store=make_store("global"),
+            clock=self._clock,
         )
+        self._group_buckets: dict[TushareAPIGroup, StateBucket] = {
+            TushareAPIGroup.DAILY: StateBucket(
+                [Rate(config.daily_rate, int(config.daily_window * Duration.SECOND))],
+                algorithm=GCRA(),
+                store=make_store(TushareAPIGroup.DAILY.value),
+                clock=self._clock,
+            ),
+            TushareAPIGroup.DERIVED: StateBucket(
+                [
+                    Rate(
+                        config.derived_rate,
+                        int(config.derived_window * Duration.SECOND),
+                    )
+                ],
+                algorithm=GCRA(),
+                store=make_store(TushareAPIGroup.DERIVED.value),
+                clock=self._clock,
+            ),
+            TushareAPIGroup.SPECIAL: StateBucket(
+                [
+                    Rate(
+                        config.special_rate,
+                        int(config.special_window * Duration.SECOND),
+                    )
+                ],
+                algorithm=GCRA(),
+                store=make_store(TushareAPIGroup.SPECIAL.value),
+                clock=self._clock,
+            ),
+        }
 
         # 日配额计数（北京时间日历日重置；官方档位专用，#507 G1）
         self._daily_quota_count = 0
         self._daily_quota_date: date | None = None
         self._lock = threading.Lock()
 
+    def _try_acquire_unlocked(
+        self,
+        group: TushareAPIGroup,
+        *,
+        consume_daily_quota: bool,
+    ) -> tuple[bool, int]:
+        raw_now = self._clock.now()
+        if not isinstance(raw_now, int):  # pragma: no cover - sync clocks only
+            msg = "TushareRateLimiter requires a synchronous integer clock"
+            raise TypeError(msg)
+        now_ms = raw_now
+        global_wait = _preview_retry_after_ms(self._global_bucket, now_ms)
+        group_bucket = self._group_buckets.get(group)
+        group_wait = (
+            _preview_retry_after_ms(group_bucket, now_ms)
+            if group_bucket is not None
+            else 0
+        )
+        wait_ms = max(global_wait, group_wait)
+        if wait_ms > 0:
+            return False, wait_ms
+
+        if consume_daily_quota:
+            self._assert_daily_quota_available_unlocked()
+
+        global_item = RateItem("global", now_ms, weight=1)
+        if self._global_bucket.put(global_item) is not True:
+            retry_ms = self._global_bucket.waiting(global_item)
+            return False, max(1, int(retry_ms)) if isinstance(retry_ms, int) else 1
+        if group_bucket is not None:
+            group_item = RateItem(group.value, now_ms, weight=1)
+            if group_bucket.put(group_item) is not True:
+                retry_ms = group_bucket.waiting(group_item)
+                return False, max(1, int(retry_ms)) if isinstance(retry_ms, int) else 1
+
+        if consume_daily_quota:
+            self._consume_daily_quota_unlocked()
+        return True, 0
+
     def check_limit(self, group: TushareAPIGroup) -> bool:
         """
-        检查是否超过限流.
-
-        Args:
-            group: API 分组
+        检查是否超过限流（非阻塞尝试消费 1 个全局+分组令牌）.
 
         Returns:
-            True if under limit, False otherwise
+            True if under limit and admitted, False otherwise.
 
         """
-        rate = {
-            TushareAPIGroup.BASIC: self._global_rate,
-            TushareAPIGroup.DAILY: self._daily_rate,
-            TushareAPIGroup.DERIVED: self._derived_rate,
-            TushareAPIGroup.SPECIAL: self._special_rate,
-        }[group]
         with self._lock:
-            if not self._limiter.hit(self._global_rate, "tushare", "global"):
-                return False
-            return self._limiter.hit(rate, "tushare", group.value)
+            admitted, _ = self._try_acquire_unlocked(group, consume_daily_quota=False)
+            return admitted
 
     def wait_if_needed(self, group: TushareAPIGroup) -> None:
-        """等待直到可以请求（线程安全，供多通道共享实例调用）."""
-        rate = {
-            TushareAPIGroup.BASIC: self._global_rate,
-            TushareAPIGroup.DAILY: self._daily_rate,
-            TushareAPIGroup.DERIVED: self._derived_rate,
-            TushareAPIGroup.SPECIAL: self._special_rate,
-        }[group]
-
-        # 原子检查并消费令牌；未满足时释放锁短暂休眠，避免阻塞其他通道检查。
+        """等待直到可以请求（线程安全，按 GCRA 精确退避等待，锁外休眠）."""
         while True:
             with self._lock:
-                global_ok = self._limiter.test(self._global_rate, "tushare", "global")
-                group_ok = self._limiter.test(rate, "tushare", group.value)
-                if global_ok and group_ok:
-                    self._consume_daily_quota_unlocked()
-                    self._limiter.hit(self._global_rate, "tushare", "global")
-                    self._limiter.hit(rate, "tushare", group.value)
+                self._assert_daily_quota_available_unlocked()
+                admitted, wait_ms = self._try_acquire_unlocked(
+                    group, consume_daily_quota=True
+                )
+                if admitted:
                     return
-            time.sleep(0.1)
+            self._sleep(max(wait_ms, 1) / 1000.0)
 
     @property
     def daily_quota_used(self) -> int:
@@ -218,14 +288,7 @@ class TushareRateLimiter:
         with self._lock:
             self._consume_daily_quota_unlocked()
 
-    def _consume_daily_quota_unlocked(self) -> None:
-        """
-        日配额预算计数（#507 G1，官方直连档位）.
-
-        耗尽即抛 :class:`SourceRateLimitError`（与官方服务端「每天最多访问」
-        同类错误、客户端提前拒绝），避免继续发送注定被拒的请求；
-        代理档位 ``daily_quota=None`` 无此约束。
-        """
+    def _assert_daily_quota_available_unlocked(self) -> None:
         quota = self._config.daily_quota
         if quota is None:
             return
@@ -242,6 +305,18 @@ class TushareRateLimiter:
                 ),
                 source="tushare",
             )
+
+    def _consume_daily_quota_unlocked(self) -> None:
+        """
+        日配额预算计数（#507 G1，官方直连档位）.
+
+        耗尽即抛 :class:`SourceRateLimitError`（与官方服务端「每天最多访问」
+        同类错误、客户端提前拒绝），避免继续发送注定被拒的请求；
+        代理档位 ``daily_quota=None`` 无此约束。
+        """
+        if self._config.daily_quota is None:
+            return
+        self._assert_daily_quota_available_unlocked()
         self._daily_quota_count += 1
 
 

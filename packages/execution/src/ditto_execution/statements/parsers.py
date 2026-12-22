@@ -12,8 +12,6 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Final, Literal, Protocol
 
-import openpyxl
-import xlrd
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
@@ -21,6 +19,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventType,
     FlowPosition,
 )
+from python_calamine import CalamineWorkbook
 
 from ditto_execution.errors import ExecutionError
 
@@ -432,17 +431,17 @@ def _stringify_excel_cell(value: object) -> str:
             if (value.hour, value.minute, value.second) == (0, 0, 0)
             else value.strftime("%Y-%m-%d %H:%M:%S")
         )
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, bool | int):
-        return str(value)
+    if isinstance(value, date | time):
+        return (
+            value.isoformat() if isinstance(value, date) else value.strftime("%H:%M:%S")
+        )
     if isinstance(value, float):
         return (
             f"{value:.0f}"
             if value.is_integer()
             else f"{value:.8f}".rstrip("0").rstrip(".")
         )
-    return str(value).strip()
+    return str(value) if isinstance(value, bool | int) else str(value).strip()
 
 
 def _rows_to_csv_text(rows: Sequence[Sequence[str]]) -> str:
@@ -454,56 +453,37 @@ def _rows_to_csv_text(rows: Sequence[Sequence[str]]) -> str:
     return buf.getvalue()
 
 
-def _decode_xlsx_bytes(raw: bytes) -> tuple[str, str]:
+def _decode_excel_bytes(
+    raw: bytes,
+    *,
+    format_label: Literal["xlsx", "xls"],
+) -> tuple[str, str]:
+    invalid_prefix = (
+        "invalid .xlsx workbook"
+        if format_label == "xlsx"
+        else "invalid binary .xls workbook"
+    )
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        wb = CalamineWorkbook.from_filelike(io.BytesIO(raw))
     except Exception as exc:
-        raise StatementParseValidationError(f"invalid .xlsx workbook: {exc}") from exc
+        raise StatementParseValidationError(f"{invalid_prefix}: {exc}") from exc
     try:
-        for ws in wb.worksheets:
-            rows = [
-                [_stringify_excel_cell(cell) for cell in row]
-                for row in ws.iter_rows(values_only=True)
-            ]
+        for sheet_name in wb.sheet_names:
+            try:
+                sheet_rows = wb.get_sheet_by_name(sheet_name).to_python(
+                    skip_empty_area=False
+                )
+            except Exception as exc:
+                raise StatementParseValidationError(f"{invalid_prefix}: {exc}") from exc
+            rows = [[_stringify_excel_cell(cell) for cell in row] for row in sheet_rows]
             csv_text = _rows_to_csv_text(rows)
             if csv_text.strip():
-                return csv_text, "xlsx"
+                return csv_text, format_label
     finally:
         wb.close()
-    raise StatementParseValidationError("xlsx workbook contains no non-empty rows")
-
-
-def _decode_xls_bytes(raw: bytes) -> tuple[str, str]:
-    try:
-        wb = xlrd.open_workbook(file_contents=raw)
-    except Exception as exc:
-        raise StatementParseValidationError(
-            f"invalid binary .xls workbook: {exc}"
-        ) from exc
-    for sheet in wb.sheets():
-        rows: list[list[str]] = []
-        for r_idx in range(sheet.nrows):
-            out_row: list[str] = []
-            for c_idx in range(sheet.ncols):
-                cell = sheet.cell(r_idx, c_idx)
-                if cell.ctype == xlrd.XL_CELL_DATE:
-                    try:
-                        serial_date = float(cell.value)
-                        dt = xlrd.xldate_as_datetime(serial_date, wb.datemode)
-                    except (TypeError, ValueError) as exc:
-                        raise StatementParseValidationError(
-                            f"invalid xls date cell: {exc}"
-                        ) from exc
-                    out_row.append(_stringify_excel_cell(dt))
-                elif cell.ctype == xlrd.XL_CELL_EMPTY:
-                    out_row.append("")
-                else:
-                    out_row.append(_stringify_excel_cell(cell.value))
-            rows.append(out_row)
-        csv_text = _rows_to_csv_text(rows)
-        if csv_text.strip():
-            return csv_text, "xls"
-    raise StatementParseValidationError("xls workbook contains no non-empty rows")
+    raise StatementParseValidationError(
+        f"{format_label} workbook contains no non-empty rows"
+    )
 
 
 def decode_statement_bytes(raw: bytes | str) -> tuple[str, str]:
@@ -515,9 +495,9 @@ def decode_statement_bytes(raw: bytes | str) -> tuple[str, str]:
     if not raw:
         raise StatementParseValidationError("statement payload must be non-empty")
     if raw.startswith(_XLSX_MAGIC):
-        return _decode_xlsx_bytes(raw)
+        return _decode_excel_bytes(raw, format_label="xlsx")
     if raw.startswith(_XLS_MAGIC):
-        return _decode_xls_bytes(raw)
+        return _decode_excel_bytes(raw, format_label="xls")
     if raw.startswith(b"\xef\xbb\xbf"):
         try:
             return raw.decode("utf-8-sig"), "utf-8-sig"

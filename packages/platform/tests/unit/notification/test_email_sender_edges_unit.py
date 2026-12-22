@@ -108,5 +108,5 @@ def test_sender_reraises_unexpected_programming_errors() -> None:
     ):
         EmailSender(_settings()).send("content")
 
-    assert log.error.call_args.kwargs["event"] == "email_unexpected_error"
-    assert log.error.call_args.kwargs["error_type"] == "ValueError"
+    assert log.exception.call_args.kwargs["event"] == "email_unexpected_error"
+    assert log.exception.call_args.kwargs["error_type"] == "ValueError"

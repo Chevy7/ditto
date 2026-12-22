@@ -78,57 +78,90 @@ class TestMinIntervalThrottle:
 
         assert sleeps == [pytest.approx(0.4)]
 
+    def test_runtime_raise_during_sleep_is_honored_on_wakeup(self) -> None:
+        """Concurrent fuyao 429 backoff raising min_interval during sleep is obeyed."""
+        from pyrate_limiter import AbstractClock
+
+        class _Clock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        clock = _Clock()
+        sleeps: list[float] = []
+        throttle: MinIntervalThrottle
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            clock.now_ms += round(sec * 1000)
+            if len(sleeps) == 1:
+                throttle.min_interval = 2.0
+
+        throttle = MinIntervalThrottle(0.5, clock=clock, sleep=_sleep)
+        throttle.wait()  # t=10.0s
+        clock.now_ms += 100  # t=10.1s
+        throttle.wait()  # sleeps 0.4s -> raised to 2.0s -> sleeps remaining 1.5s
+
+        assert sleeps == [pytest.approx(0.4), pytest.approx(1.5)]
+        assert clock.now_ms == 12_000
+
+    def test_runtime_disable_during_sleep_returns_immediately(self) -> None:
+        """Setting min_interval=0.0 during sleep exits immediately without 1ms sleep."""
+        from pyrate_limiter import AbstractClock
+
+        class _Clock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        clock = _Clock()
+        sleeps: list[float] = []
+        throttle: MinIntervalThrottle
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            throttle.min_interval = 0.0
+
+        throttle = MinIntervalThrottle(0.5, clock=clock, sleep=_sleep)
+        throttle.wait()
+        throttle.wait()
+        assert sleeps == [pytest.approx(0.5)]
+
 
 class TestThreadSafety:
     """#658 批次4a correctness F2：多线程共享实例时间隔契约保持."""
 
     def test_concurrent_wait_keeps_interval(self) -> None:
-        """8 线程×3 次并发 wait：相邻起点间隔不塌缩（无锁实现会同窗齐发）.
-
-        白盒记录：起点在锁内落账（与 _last_request_monotonic 同一写），
-        观测值不含线程退出锁后的调度延迟。
-        """
+        """8 线程×3 次并发 wait：真实 MinIntervalThrottle 相邻起点间隔不塌缩."""
         import itertools
         import threading
-        import time as real_time
         from concurrent.futures import ThreadPoolExecutor
 
-        min_interval = 0.01
-
-        class RecordingThrottle(MinIntervalThrottle):
-            def __init__(self, mi: float) -> None:
-                super().__init__(mi)
-                self.starts: list[float] = []
-
-            def wait(self) -> None:
-                if self.min_interval <= 0:
-                    return
-                with self._lock:
-                    now = real_time.monotonic()
-                    if self._last_request_monotonic is not None:
-                        remaining = self.min_interval - (
-                            now - self._last_request_monotonic
-                        )
-                        if remaining > 0:
-                            real_time.sleep(remaining)
-                    self._last_request_monotonic = real_time.monotonic()
-                    self.starts.append(self._last_request_monotonic)
-
-        throttle = RecordingThrottle(min_interval)
+        min_interval = 0.015
+        starts: list[float] = []
+        starts_lock = threading.Lock()
+        throttle = MinIntervalThrottle(min_interval)
         barrier = threading.Barrier(8)
 
         def worker() -> None:
             barrier.wait()
             for _ in range(3):
                 throttle.wait()
+                with starts_lock:
+                    assert throttle._last_request_monotonic is not None
+                    starts.append(throttle._last_request_monotonic)
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = [pool.submit(worker) for _ in range(8)]
             for future in futures:
                 future.result()
-        starts = sorted(throttle.starts)
+        starts.sort()
         assert len(starts) == 24
         gaps = [b - a for a, b in itertools.pairwise(starts)]
-        assert min(gaps) >= min_interval * 0.8, (
+        assert min(gaps) >= min_interval * 0.75, (
             f"concurrent wait broke interval contract: min gap={min(gaps)}"
         )

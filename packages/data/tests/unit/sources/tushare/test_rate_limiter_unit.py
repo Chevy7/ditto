@@ -185,3 +185,134 @@ class TestTushareRateLimiter:
             limiter.wait_if_needed(TushareAPIGroup.BASIC)
 
         assert limiter.daily_quota_used == 0
+
+    def test_wait_if_needed_uses_exact_gcra_sleep_with_injected_clock(self) -> None:
+        """GCRA computes exact retry_after delay without 0.1s blind polling."""
+        from pyrate_limiter import AbstractClock
+
+        class _ManualClock(AbstractClock):
+            def __init__(self, start_ms: int = 100_000) -> None:
+                self.now_ms = start_ms
+
+            def now(self) -> int:
+                return self.now_ms
+
+        clock = _ManualClock()
+        sleeps: list[float] = []
+
+        def _fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock.now_ms += round(seconds * 1000)
+
+        config = TushareRateLimitConfig(global_rate=2, global_window=10)
+        limiter = TushareRateLimiter(config, clock=clock, sleep=_fake_sleep)
+
+        limiter.wait_if_needed(TushareAPIGroup.BASIC)
+        limiter.wait_if_needed(TushareAPIGroup.BASIC)
+        assert sleeps == []
+
+        # 3rd call must sleep exactly 5.0s (10s / 2), in a single sleep (not 50x 0.1s)
+        limiter.wait_if_needed(TushareAPIGroup.BASIC)
+        assert sleeps == [5.0]
+
+    def test_group_denial_does_not_burn_global_permit(self) -> None:
+        """Failed group check must not leak a permit from the global bucket."""
+        from pyrate_limiter import AbstractClock
+
+        class _FrozenClock(AbstractClock):
+            def now(self) -> int:
+                return 50_000
+
+        config = TushareRateLimitConfig(
+            global_rate=3,
+            global_window=60,
+            special_rate=1,
+            special_window=60,
+            derived_rate=3,
+            derived_window=60,
+        )
+        limiter = TushareRateLimiter(config, clock=_FrozenClock())
+
+        assert limiter.check_limit(TushareAPIGroup.SPECIAL) is True
+        # Rejected by special bucket twice; must not consume global permits
+        assert limiter.check_limit(TushareAPIGroup.SPECIAL) is False
+        assert limiter.check_limit(TushareAPIGroup.SPECIAL) is False
+        # Remaining 2 global permits must still be available for DERIVED
+        assert limiter.check_limit(TushareAPIGroup.DERIVED) is True
+        assert limiter.check_limit(TushareAPIGroup.DERIVED) is True
+        assert limiter.check_limit(TushareAPIGroup.DERIVED) is False
+
+    def test_concurrent_threads_respect_global_rate_limit(self) -> None:
+        """Concurrent threads sharing TushareRateLimiter obey global rate limit."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from pyrate_limiter import AbstractClock
+
+        class _FrozenClock(AbstractClock):
+            def now(self) -> int:
+                return 10_000
+
+        config = TushareRateLimitConfig(global_rate=10, global_window=60)
+        limiter = TushareRateLimiter(config, clock=_FrozenClock())
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(
+                pool.map(
+                    lambda _: limiter.check_limit(TushareAPIGroup.BASIC),
+                    range(40),
+                )
+            )
+        assert sum(results) == 10
+
+    def test_put_rejection_on_shared_store_does_not_admit_or_burn_daily_quota(
+        self,
+    ) -> None:
+        """If shared StateStore rejects put() after read(), retry & keep quota."""
+        from pyrate_limiter import AbstractClock, Decision, InMemoryStateStore
+
+        class _ManualClock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        class _RacyStore(InMemoryStateStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.reject_next = True
+
+            def check(self, algorithm, rates, now, weight):
+                if self.reject_next:
+                    self.reject_next = False
+                    return Decision(failing_rate=rates[0], retry_after_ms=250)
+                return super().check(algorithm, rates, now, weight)
+
+        clock = _ManualClock()
+        sleeps: list[float] = []
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            clock.now_ms += round(sec * 1000)
+
+        stores: dict[str, _RacyStore] = {}
+
+        def _factory(scope: str) -> _RacyStore:
+            store = _RacyStore()
+            stores[scope] = store
+            return store
+
+        config = TushareRateLimitConfig(global_rate=5, global_window=60, daily_quota=10)
+        limiter = TushareRateLimiter(
+            config, clock=clock, sleep=_sleep, store_factory=_factory
+        )
+
+        # check_limit must return False when put() is rejected by concurrent store
+        assert limiter.check_limit(TushareAPIGroup.BASIC) is False
+        assert limiter.daily_quota_used == 0
+
+        # wait_if_needed must sleep exact retry_after_ms and burn only 1 daily quota
+        stores["global"].reject_next = True
+        limiter.wait_if_needed(TushareAPIGroup.BASIC)
+        assert sleeps == [0.25]
+        assert limiter.daily_quota_used == 1

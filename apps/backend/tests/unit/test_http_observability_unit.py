@@ -468,3 +468,228 @@ async def test_readiness_is_observed_even_when_it_fails_closed(
     assert UUID(response.headers["X-Request-ID"])
     assert UUID(response.headers["X-Trace-ID"])
     assert records == [{"method": "GET", "route": "/readyz", "status_code": 503}]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_single_terminal_wide_event_and_probe_noise_downgraded(
+    tmp_path,
+) -> None:
+    """ASGI emits 1 terminal log, X-Trace-ID == X-Request-ID, probes are DEBUG."""
+    from ditto_apps.api.static_web import StaticWebMiddleware
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+    assets = dist / "assets"
+    assets.mkdir()
+    (assets / "app.js").write_text("console.log('hi')", encoding="utf-8")
+
+    test_app = _make_test_app()
+    test_app.add_middleware(StaticWebMiddleware, web_dist_dir=dist)
+    test_app.add_middleware(HTTPObservabilityMiddleware)
+
+    @test_app.get("/healthz")
+    async def _healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @test_app.get("/api/v1/demo")
+    async def _demo() -> dict[str, bool]:
+        return {"ok": True}
+
+    @test_app.get("/api/v1/not-found")
+    async def _not_found():
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"detail": "missing"}, status_code=404)
+
+    events: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: events.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
+    )
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            r_health = await client.get("/healthz")
+            r_static = await client.get("/assets/app.js")
+            r_api = await client.get("/api/v1/demo")
+            r_404 = await client.get("/api/v1/not-found")
+    finally:
+        logger.remove(sink_id)
+
+    for resp in (r_health, r_static, r_api, r_404):
+        assert resp.headers["X-Request-ID"] == resp.headers["X-Trace-ID"]
+
+    http_events = [
+        (lvl, extra)
+        for lvl, extra in events
+        if str(extra.get("event", "")).startswith("http_request_")
+    ]
+    assert len(http_events) == 4
+    assert all(extra["event"] == "http_request_completed" for _, extra in http_events)
+    assert http_events[0][0] == "DEBUG"  # /healthz 200
+    assert http_events[1][0] == "DEBUG"  # /assets/app.js 200 (static web)
+    assert http_events[2][0] == "INFO"  # /api/v1/demo 200
+    assert http_events[3][0] == "WARNING"  # /api/v1/not-found 404
+
+
+@pytest.mark.unit
+def test_spawn_subprocess_wave_writes_ditto_worker_jsonl_with_run_id(tmp_path) -> None:
+    """Real spawn subprocess execution persists ditto_worker.jsonl with run_id."""
+    import json
+
+    from ditto_apps.jobs.scheduler import execute_wave_in_subprocess
+    from ditto_apps.jobs.subprocess_executor import BoundedSubprocessExecutor
+
+    # Block DB dir creation with a marker file so the wave worker exits offline
+    # immediately after initializing worker logging (zero network I/O in CI).
+    (tmp_path / "reference").write_text("offline-sentinel", encoding="utf-8")
+
+    executor = BoundedSubprocessExecutor(max_workers=1)
+    try:
+        outcome = executor.submit(
+            execute_wave_in_subprocess,
+            "wave1",
+            "2026-06-03",
+            str(tmp_path),
+            run_id="run-spawn-test-001",
+            request_id="req-spawn-test-999",
+        ).result(timeout=60)
+    finally:
+        executor.shutdown(wait=True, timeout=5.0)
+
+    assert outcome.wave == "wave1"
+    worker_log = tmp_path / "logs" / "ditto_worker.jsonl"
+    assert worker_log.exists()
+    entries = [
+        json.loads(line)
+        for line in worker_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(
+        e.get("event") == "wave_subprocess_started"
+        and e.get("run_id") == "run-spawn-test-001"
+        and e.get("request_id") == "req-spawn-test-999"
+        and e.get("entrypoint") == "subprocess"
+        for e in entries
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_midstream_crash_after_200_logs_at_error_level() -> None:
+    """Mid-stream unhandled crash after HTTP 200 must log at ERROR, not INFO/DEBUG."""
+    from starlette.types import Receive, Scope, Send
+
+    async def _crashing_stream_app(scope: Scope, receive: Receive, send: Send) -> None:
+        del receive
+        if scope.get("path") == "/static-crash":
+            scope["ditto_static_web"] = True
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError("mid-stream boom")
+
+    middleware = HTTPObservabilityMiddleware(_crashing_stream_app)
+    events: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: events.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
+    )
+    try:
+        for path in ("/stream-crash", "/static-crash"):
+            scope: Scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": path,
+                "raw_path": path.encode(),
+                "query_string": b"",
+                "headers": [],
+                "server": ("testserver", 80),
+                "client": ("127.0.0.1", 12345),
+            }
+
+            async def _receive() -> dict[str, object]:
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(_message: object) -> None:
+                return None
+
+            with pytest.raises(RuntimeError, match="mid-stream boom"):
+                await middleware(scope, _receive, _send)
+    finally:
+        logger.remove(sink_id)
+
+    completed = [
+        (lvl, extra)
+        for lvl, extra in events
+        if extra.get("event") == "http_request_completed"
+    ]
+    assert len(completed) == 2
+    assert all(
+        lvl == "ERROR" and extra["outcome"] == "error" for lvl, extra in completed
+    )
+
+
+@pytest.mark.unit
+def test_in_process_wave_preserves_main_sinks_and_inherited_request_id(
+    tmp_path,
+) -> None:
+    """in_subprocess=False must not wipe main ditto.jsonl or clobber request_id."""
+    import json
+
+    from ditto_apps.jobs.scheduler import execute_wave_in_subprocess
+    from ditto_platform.foundation.observability.logging import configure_logging
+
+    main_logs = tmp_path / "main_logs"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "reference").write_text("offline-sentinel", encoding="utf-8")
+    try:
+        configure_logging(
+            ObservabilityConfig(
+                environment=Environment.PRODUCTION,
+                log_dir=str(main_logs),
+                log_to_console=False,
+                log_to_file=True,
+                pytest_running=False,
+            )
+        )
+        with logger.contextualize(request_id="req-main-777"):
+            execute_wave_in_subprocess(
+                "wave1",
+                "2026-06-03",
+                str(state_dir),
+                run_id="run-inproc-1",
+                in_subprocess=False,
+            )
+            logger.info("After in-process wave", event="after_inproc_wave")
+
+        assert not (tmp_path / "state" / "logs" / "ditto_worker.jsonl").exists()
+        records = [
+            json.loads(line)
+            for line in (main_logs / "ditto.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        wave_rec = next(
+            r for r in records if r.get("event") == "wave_subprocess_started"
+        )
+        assert wave_rec["request_id"] == "req-main-777"
+        assert wave_rec["entrypoint"] == "in_process"
+        assert any(
+            r.get("event") == "after_inproc_wave"
+            and r.get("request_id") == "req-main-777"
+            for r in records
+        )
+    finally:
+        logger.remove()

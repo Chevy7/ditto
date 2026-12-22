@@ -8,6 +8,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort, TaxonomySectorRow
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -15,7 +16,6 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.fetchers._common import (
-    _LOGGER,
     _SPARSE_DAILY_RANGE_MIN_DAYS,
     _attach_available_date_next_open,
     _bisect_date_range,
@@ -112,9 +112,10 @@ def fetch_smart_limit_list_dates(
     valid_mask = pl.col("_limit_type").is_in(list(_VALID_LIMIT_TYPES))
     invalid_count = with_limit.filter(~valid_mask).height
     if invalid_count > 0:
-        _LOGGER.warning(
-            "Dropping %d eq_limit_hit_daily row(s) with null/unknown limit_type",
-            invalid_count,
+        logger.warning(
+            "Dropping eq_limit_hit_daily rows with null/unknown limit_type",
+            event="limit_hit_invalid_type_dropped",
+            dropped_row_count=invalid_count,
         )
         if catalog_store is not None:
             catalog_store.record_dq_anomaly(
@@ -155,9 +156,10 @@ def fetch_smart_limit_list_dates(
     positive_close = pl.col("_close").is_not_null() & (pl.col("_close") > 0.0)
     ghost_count = projected.filter(~positive_close).height
     if ghost_count > 0:
-        _LOGGER.info(
-            "Dropping %d eq_limit_hit_daily placeholder row(s) with close <= 0",
-            ghost_count,
+        logger.info(
+            "Dropping eq_limit_hit_daily placeholder rows with close <= 0",
+            event="limit_hit_placeholder_dropped",
+            dropped_row_count=ghost_count,
         )
     filtered = projected.filter(positive_close).drop("_close")
     if filtered.is_empty():
@@ -394,12 +396,13 @@ def _fetch_ths_industry_flow_window(
     except Exception as exc:
         if start_date >= end_date or not _is_bisectable_range_error(exc):
             raise
-        _LOGGER.warning(
-            "moneyflow_ind_ths range %s..%s hit %s (%s); bisecting window",
-            start_date,
-            end_date,
-            type(exc).__name__,
-            exc,
+        logger.warning(
+            "moneyflow_ind_ths range query failed; bisecting window",
+            event="ths_industry_flow_range_bisected",
+            start_date=str(start_date),
+            end_date=str(end_date),
+            error_type=type(exc).__name__,
+            error=failure_detail(exc),
         )
         return _bisect_date_range(
             lambda s, e: _fetch_ths_industry_flow_window(

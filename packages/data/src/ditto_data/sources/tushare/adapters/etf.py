@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
-from tenacity import RetryError
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError, SourceFetchError
@@ -174,7 +173,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
             funds = self._client.query(
                 api_name="fund_basic", fields=",".join(fields), market="E", status="D"
             )
-        except (DataSourceError, RetryError) as exc:
+        except DataSourceError as exc:
             logger.warning(
                 "ETF delisting dates unavailable from fund_basic",
                 event="tushare_etf_delisting_dates_unavailable",

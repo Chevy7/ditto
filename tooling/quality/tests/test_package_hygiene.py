@@ -33,6 +33,23 @@ def test_catches_kernel_third_party_import_and_cvxpy_escape(tmp_path: Path) -> N
     assert not any(e.startswith("packages/portfolio/") for e in errors)
 
 
+def test_catches_scipy_escape_outside_portfolio_and_analysis(tmp_path: Path) -> None:
+    bad = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_scipy.py"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("from scipy.optimize import brentq\n", encoding="utf-8")
+    ok_port = tmp_path / "packages" / "portfolio" / "src" / "ditto_portfolio" / "ok.py"
+    ok_port.parent.mkdir(parents=True)
+    ok_port.write_text("from scipy.optimize import brentq\n", encoding="utf-8")
+    ok_ana = tmp_path / "packages" / "analysis" / "src" / "ditto_analysis" / "ok.py"
+    ok_ana.parent.mkdir(parents=True)
+    ok_ana.write_text("import scipy.stats\n", encoding="utf-8")
+
+    errors = check_dependency_isolation(tmp_path)
+    assert any("scipy" in e and "bad_scipy.py" in e for e in errors)
+    assert not any("packages/portfolio/" in e for e in errors)
+    assert not any("packages/analysis/" in e for e in errors)
+
+
 def test_catches_cross_package_reexport_and_unparseable_file(tmp_path: Path) -> None:
     shim = tmp_path / "packages" / "data" / "src" / "ditto_data" / "shim.py"
     shim.parent.mkdir(parents=True)

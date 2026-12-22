@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -11,6 +10,7 @@ from typing import Final, cast
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_platform.foundation import logger
 
 from ditto_application.contracts.research_workspace import (
     AppBacktestDivergenceAnalysis,
@@ -27,7 +27,6 @@ __all__ = [
     "BacktestDivergenceQueryService",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _ZERO_EPS: Final[float] = 1e-9
 _MIN_COMMON_DATES: Final[int] = 2
 
@@ -194,10 +193,11 @@ def _load_daily_close_map(
                 instrument_ids=instrument_ids,
             )
         except Exception as exc:
-            _LOGGER.debug(
-                "Skipping %s daily close lookup for backtest divergence: %s",
-                ds,
-                exc,
+            logger.debug(
+                "Skipping daily close lookup for backtest divergence",
+                event="backtest_divergence_close_lookup_skipped",
+                dataset=ds,
+                error=str(exc),
             )
             continue
         if frame.is_empty() or "close" not in frame.columns:

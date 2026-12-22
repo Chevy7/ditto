@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -42,6 +41,7 @@ from ditto_features.risk_estimation.covariance import (
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -107,7 +107,6 @@ type RiskAccountState = Literal[
     "ready",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
 _EPS: Final[float] = 1e-6
 _WEIGHT_TOL: Final[float] = 1e-4
 _MIN_CNE6_UNIVERSE: Final[int] = 2
@@ -1379,12 +1378,13 @@ class PortfolioRiskOverviewQueryService:
                             if pt.ic is not None and math.isfinite(pt.ic)
                         ]
                     except (AppQueryError, ValueError) as exc:
-                        _LOGGER.debug(
-                            "Factor IC unavailable for %s/%s on %s: %s",
-                            spec.strategy_id,
-                            fname,
-                            as_of_date,
-                            exc,
+                        logger.debug(
+                            "Factor IC unavailable",
+                            event="portfolio_risk_factor_ic_unavailable",
+                            strategy_id=spec.strategy_id,
+                            factor_name=fname,
+                            as_of_date=str(as_of_date),
+                            error=str(exc),
                         )
                         ic_series = []
                 factor_health.append(

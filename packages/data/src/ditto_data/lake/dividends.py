@@ -26,7 +26,6 @@ calendar) share :func:`resolve_implemented_dividends`:
 from __future__ import annotations
 
 import json
-import logging
 import math
 from collections import defaultdict
 from collections.abc import Sequence
@@ -37,8 +36,8 @@ from typing import Final, Literal, Protocol
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 
-_LOGGER: Final = logging.getLogger(__name__)
 _NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
     "nonholder_distributions.json"
 )
@@ -1143,10 +1142,13 @@ def resolve_implemented_dividends(
     )
 
     if conflicts:
-        _LOGGER.warning(
-            "Excluded %d unresolved multi-row dividend event(s) pending ruling: %s",
-            len(conflicts),
-            [(c.ts_code, c.ex_date.isoformat(), c.reason) for c in conflicts[:10]],
+        logger.warning(
+            "Excluded unresolved multi-row dividend events pending ruling",
+            event="dividend_unresolved_conflicts_excluded",
+            conflict_count=len(conflicts),
+            sample=[
+                (c.ts_code, c.ex_date.isoformat(), c.reason) for c in conflicts[:10]
+            ],
         )
     if not resolved_rows:
         return ResolvedDividendsResult(

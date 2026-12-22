@@ -744,7 +744,7 @@ async def test_scheduler_default_dispatch_and_cursor_error_fallback(
         duration_ms=1.0,
     )
     monkeypatch.setattr(
-        sched_mod, "execute_wave_in_subprocess", lambda *_a: fake_outcome
+        sched_mod, "execute_wave_in_subprocess", lambda *_a, **_kw: fake_outcome
     )
     s_thread = EmbeddedWaveScheduler(
         state_root=tmp_path,
@@ -755,8 +755,8 @@ async def test_scheduler_default_dispatch_and_cursor_error_fallback(
     assert res_thread.status == "success"
 
     class _FakeExec:
-        async def run_async(self, fn: Any, *args: Any) -> Any:
-            return fn(*args)
+        async def run_async(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+            return fn(*args, **kwargs)
 
     s_sub = EmbeddedWaveScheduler(
         state_root=tmp_path,
