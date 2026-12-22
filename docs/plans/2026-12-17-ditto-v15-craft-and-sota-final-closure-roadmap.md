@@ -1,6 +1,6 @@
 # Ditto 全量问题清零：V15 真实视觉工艺重构与量化 SOTA 终局收口总纲蓝图（详细执行手册）
 
-- **日期**：2026-12-17（2026-12-19 整合全栈设计宪章与 `Phase G1–G3` / `Stage S2–S5`；2026-12-21 整合 `Phase G5` [`local-221`] 31→33 表三层正交单数化与 `AlignedLakeReader`、`Phase G6` [`local-222`] 摄取韧性/DAG/空洞自愈闭环，锁定 `G5 → G6 → S4 → S5 → v0.1.0` 终局串行路线）
+- **日期**：2026-12-17（2026-12-19 整合全栈设计宪章与 `Phase G1–G3` / `Stage S2–S5`；2026-12-22 整合 `Phase G5` [`local-221`] 34 表分品类三层正交单数化、`Phase G6` [`local-222`] 摄取韧性/DAG/空洞自愈、`Phase G7` [`local-223`] 可观测性与依赖纯化、`Phase G8` [`local-224`] 跨市场 37 表与实时六组看板，锁定 `G5 → G6 → G7 → G8 → S4 (39表) → S5 → v0.1.0` 终局串行路线）
 - **基线提交**：`main@d50b471c6`（Stage S1 `local-201` PR #69、Phase G1–G3 `local-217..219` PR #83/#85/#86、16 年回补加固 `local-220` PR #88/#89、以及前端 Stage S2 `local-202` PR #90 与 Stage S3 `local-203` PR #91 全 17 路由 V15 重构均已合入收官；横向权威规范见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）
 - **状态**：`ready-for-agent`
 - **量化与视觉目标水位**：
@@ -9,11 +9,12 @@
   - UI/UX Nielsen 10 启发式：**17 / 40 → 36+ / 40**（全 17 路由 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx、0 裸 Unicode UI 控件图标、0 裸英文 `error.message`）
 - **已完结阶段与当前活跃终局票据（仓内 Tracker [`docs/tasks/`](../tasks/README.md)）**：
   - **已完成核销阶段**：Stage S1 `local-201`（PR #69）· 数据湖三批加固 `local-212..215` · Phase G1–G3 `local-217` / `local-218` / `local-219`（PR #83/#85/#86）· 前端 Stage S2 `local-202`（PR #90）· 前端 Stage S3 `local-203`（PR #91）
-  - **后台独立窗口**：[local-220](../tasks/tickets/local-220.md)（`2010–2026` 16 年全史回补，与 Phase G5 独立 worktree 并行，在 `G5D` 离线切库后一并核销）
-  - **Phase G5（当前唯一研发 Frontier）**：[local-221](../tasks/tickets/local-221.md)（`G5A → G5B-1 → G5B-2 → G5C → G5D`，27→31 表三层正交解耦、三库 64 表全单数 `STRICT` 含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议与 `<30s` 零网络离线切库）
+  - **后台全史基线（已完结待切表核销）**：[local-220](../tasks/tickets/local-220.md)（本机 `2010–2026` 16 年 27/27 全史回补已于 `2026-12-22` 圆满收官并过 Doctor，在 `G5D` 离线切库后一并核销）
+  - **Phase G5（当前唯一研发 Frontier）**：[local-221](../tasks/tickets/local-221.md)（`G5A → G5B-1 → G5B-2 → G5C → G5D`，27→34 表分品类三层正交解耦［零 `cross` 表］、三库 64 表全单数 `STRICT` 含 10 类 `asset_class` 与预建 `reference.cb_profile`、`AlignedLakeReader` 双协议与 `<30s` 零网络离线切库）
   - **Phase G6**：[local-222](../tasks/tickets/local-222.md)（`G6A → G6B → G6C`，AIMD/熔断、`.bootstrap.lock`、**吸收原 `S4B` Web `/system` 批量冷启动统一**、硬依赖防倒挂、主从 99%/防篡改门、14–60 日休眠补洞与 `heal-holes`、AST 单策略信号门与五维 SLO · Blocked by `local-221`）
   - **Phase G7**：[local-223](../tasks/tickets/local-223.md)（`G7A → G7B`，Loguru 单栈宽事件、`spawn` 子进程日志闭环、Webhook 脱敏加固、无出口 OpenTelemetry 骨架清退、卸载 `opentelemetry-*`/`xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控激活 `scipy`、可选 `duckdb` 研究组与 Ruff `ASYNC` 门禁 · Blocked by `local-221`, `local-222`）
-  - **Stage S4**：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 33 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重、`ditto_application.research` 门面，含 `local-150`/`155` · Blocked by `local-221`, `local-222`, `local-223`）
+  - **Phase G8**：[local-224](../tasks/tickets/local-224.md)（`G8A → G8B → G8C`，34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 补齐］+ Tier 2 纯内存六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备］· Blocked by `local-221`, `local-222`, `local-223`）
+  - **Stage S4**：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重、`ditto_application.research` 门面，含 `local-150`/`155` · Blocked by `local-221`–`local-224`）
   - **Stage S5**：[local-216](../tasks/tickets/local-216.md)（`S5A → S5B → S5C`，AST 同源分层数据可信度胶囊、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`09:20` 竞价与隔夜增量复核、整手诊断与代际重算 Diff，含 `local-206` `B2` · Blocked by `local-204`）
 
 ---
@@ -303,12 +304,12 @@ local-220: 2010–2026 16年全史回补                      Phase G5 (local-22
 
 ---
 
-## 4. Stage S4（[`local-204`](../tasks/tickets/local-204.md)）逐批细化执行清单（排在 Phase G5 [`local-221`](../tasks/tickets/local-221.md) 与 Phase G6 [`local-222`](../tasks/tickets/local-222.md) 之后）
+## 4. Stage S4（[`local-204`](../tasks/tickets/local-204.md)）逐批细化执行清单（排在 Phase G5–G8 [`local-221`](../tasks/tickets/local-221.md)–[`local-224`](../tasks/tickets/local-224.md) 之后）
 
-> **目标**：在 Phase G5（31 表三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议）与 Phase G6（AIMD/熔断、**Web `/system` 批量冷启动统一**、硬依赖 DAG、空洞自愈与 AST 单策略信号门）收官后，以零二次数据库迁移落地共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测与 **33 表正交多资产数据湖**（新增 `cb_bar_daily` + `rate_exchange_repo_daily`），完整技术规格以 [`local-204`](../tasks/tickets/local-204.md) 为权威准绳：
-> - **`S4A`**：LEAN 五段式零 I/O `StrategyDecisionCore`（Track 1 / Track 2 / Wave 2 / Paper 四端同源）+ `target_diff` 边界收敛（`local-155` T+0 隔夜余量限卖、`local-150` 最小调仓门槛与同日整手+零股合并计佣）+ 不可变 `PositionLot` 配股接入 Track 2 + 基于 `AlignedLakeReader` 的因果 `MacroRegimeEvaluator`（消费 `rate_yield_curve_daily` + `macro_us_indicator_vintages` + `idx_valuation_daily` + `eq_bar_daily`）。
+> **目标**：在 Phase G5（34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议）、Phase G6（AIMD/熔断、**Web `/system` 批量冷启动统一**、硬依赖 DAG、空洞自愈与 AST 单策略信号门）、Phase G7（单栈日志与 `pyrate-limiter`）及 Phase G8（跨市场 37 表 OHLC 补齐与实时六组看板）收官后，以零二次数据库迁移落地共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测与 **39 表正交多资产数据湖**（新增 `cb_bar_daily` + `rate_exchange_repo_daily`），完整技术规格以 [`local-204`](../tasks/tickets/local-204.md) 为权威准绳：
+> - **`S4A`**：LEAN 五段式零 I/O `StrategyDecisionCore`（Track 1 / Track 2 / Wave 2 / Paper 四端同源）+ `target_diff` 边界收敛（`local-155` T+0 隔夜余量限卖、`local-150` 最小调仓门槛与同日整手+零股合并计佣）+ 不可变 `PositionLot` 配股接入 Track 2 + 基于 `AlignedLakeReader` 的因果 `MacroRegimeEvaluator`（消费 `rate_cn_yield_daily` + `rate_us_yield_daily` + `idx_valuation_daily` + `eq_bar_daily`）。
 > - **`S4B`**（原 Web `/system` 冷启动已前移并入 `local-222 G6A`）：纯粹聚焦**真多策略联合资金池 Track 2 轧差回测**——无预存 `eod_signal_package` 时实时生成成员 PIT 权重、60 日因果收益驱动 `inverse_vol` / `risk_parity`、未复权实价 + `InstrumentMicrostructure` 写实撮合、以及消费 `reference.futures_product` + `fut_index_basis_daily` 的期货真实保证金冻结与展期基差损益。
-> - **`S4C`**：填充 `reference.instrument`（`cb`/`repo`）与 `reference.cb_profile`，新增第 32 表 **`cb_bar_daily`**（纯 `(instrument_id, trade_date)` 主键，`cb_call` 严格按公告 `available_date <= trade_date` 因果门控）与第 33 表 **`rate_exchange_repo_daily`**（上交所 `204001.SH` `GC001` + 深交所 `131810.SZ` `R-001` `weighted_avg_rate` `0..1`）；打通因果强赎 30 日满 15 日计数、回测真实逆回购日利率、复用 `ledger_event.idempotency_key` 的交割单行指纹幂等去重与债转股 `PositionLot` 成本结转、以及同包门面 `ditto_application.research` 与外部信号路径白名单校验。
+> - **`S4C`**：填充 `reference.instrument`（`cb`/`repo`）与 `reference.cb_profile`，新增第 38 表 **`cb_bar_daily`**（纯 `(instrument_id, trade_date)` 主键，`cb_call` 严格按公告 `available_date <= trade_date` 因果门控）与第 39 表 **`rate_exchange_repo_daily`**（上交所 `204001.SH` `GC001` + 深交所 `131810.SZ` `R-001` `weighted_avg_rate` `0..1`）；打通因果强赎 30 日满 15 日计数、回测真实逆回购日利率、复用 `ledger_event.idempotency_key` 的交割单行指纹幂等去重与债转股 `PositionLot` 成本结转、以及同包门面 `ditto_application.research` 与外部信号路径白名单校验。
 
 ---
 
@@ -317,7 +318,7 @@ local-220: 2010–2026 16年全史回补                      Phase G5 (local-22
 > **目标**：在 `local-221 → local-222 → local-204` 全部收口后，围绕个人投资者每晚 `20:30` 审阅次日计划、早盘 `09:20` 券商挂单前复核及日常手工交割对账工作流，分 3 个原子批次补齐最后一公里信任闭环并签发 `v0.1.0` Tag（完整技术规格以 [`local-216`](../tasks/tickets/local-216.md) 为权威准绳）：
 > - **`S5A`（`D1` + `D5`）**：直接复用 `local-222 G6C` 的 `extract_strategy_ast_datasets`、`LakeDatasetSpec.authority_tier` 与 `data_provenance` 落地 `/`、`/portfolio/signals` 顶栏策略级**分层数据可信度溯源胶囊**，以及严格限定在策略 AST 依赖域内的 **Active 策略无副作用代际重算 Diff**。
 > - **`S5B`（`D2`）**：基于 `PositionLot` 与 `wave1` 分红事件表（`AlignedLakeReader.query_active_events`）落地 `Manual`/`Paper` 双阶段派息 + `财税〔2015〕101号` FIFO 差别化红利税（覆盖转增/公募 ETF 免税与债转股新股转股日起算边界）、Portfolio Performance 式 **`twr_rate` + `mwr_xirr_rate`** 双收益与 **7 项净值守恒等式**硬核验，并将 `wave2_signal_automation.py` 回撤扫描切回未复权收盘价 + 完整账本重放（闭合 `local-206` B2）。
-> - **`S5C`（`D3` + `D4` + `v0.1.0` 终验）**：落地 `PreOpenPlanCheckService`（对比 `QueryClock(D, PRE_OPEN)` 与昨晚信号快照 `POST_CLOSE(D-1)` 的 Wave 4 新增公告/`etf_nav_daily` 净值信息差 + `09:20` `eltdx` 竞价快照）与账户真实净值下的**整手离散化可买性诊断**，执行 33 表 + 17 路由全栈终验封板。
+> - **`S5C`（`D3` + `D4` + `v0.1.0` 终验）**：落地 `PreOpenPlanCheckService`（对比 `QueryClock(D, PRE_OPEN)` 与昨晚信号快照 `POST_CLOSE(D-1)` 的 Wave 4 新增公告/`etf_nav_daily` 净值信息差 + `09:20` `eltdx` 竞价快照）与账户真实净值下的**整手离散化可买性诊断**，执行 39 表 + 17 路由全栈终验封板。
 
 ---
 
@@ -328,7 +329,7 @@ local-220: 2010–2026 16年全史回补                      Phase G5 (local-22
 | 后端 P0 缺陷数 | 2（Wave 2 涨跌停 + 分红单日冷启动） | **0** | 接缝 1 定向回归 + `task pit` |
 | 本机 `metadata.sqlite` 瘦身能力 | 9.7 GiB 致热备失败 | 归档瘦身 CLI 压降 ≥ 90% 且三库热备通过（真机执行另行确认） | 接缝 1 临时 91 表压测 + `seam2` |
 | Track 1 / Track 2 / Wave 2 口径一致 | 缺共享核心、存在漂移 | `StrategyDecisionCore` 权重偏差 `< 1e-9` | 接缝 1 三端属性测试 |
-| 数据湖黄金表与三库存储 | 26 表（混入拼音列、双时钟合表与复数 SQLite） | **33 张三层正交单数黄金 Parquet 表**（4 类时间拓扑、`AlignedLakeReader`、`C0–C3` AIMD/DAG/空洞自愈、`cb_bar_daily`、`rate_exchange_repo_daily`）+ **三库 64 张单数 `STRICT` SQLite 表** | 接缝 1 + 接缝 2 + `ditto data doctor` 33/33 |
+| 数据湖黄金表与三库存储 | 26 表（混入拼音列、双时钟合表、跨品类杂烩表与复数 SQLite） | **39 张分品类三层正交单数黄金 Parquet 表**（零 `cross` 表、4 类时间拓扑、`AlignedLakeReader`、`C0–C3` AIMD/DAG/空洞自愈、跨市场六组实时看板、`cb_bar_daily`、`rate_exchange_repo_daily`）+ **三库 64 张单数 `STRICT` SQLite 表** | 接缝 1 + 接缝 2 + `ditto data doctor` 39/39 |
 | 全站 17 路由运行态错误 | 实时 404（复盘/持仓/`/settings`） | **0 控制台错 · 0 HTTP ≥ 400** | 接缝 3 Playwright 17 路由 |
 | `<main>` 嵌套圆角卡片 & 双滚动条 | 34+ 嵌套卡 · 2 页双滚 | **0 嵌套卡 · 0 双滚动条** | 接缝 3 DOM + Impeccable URL |
 | 排版字阶 & `<h1>` 语义 | 0 处 34px · 10 页双 `<h1>` | 主数字 `>= 28px` · **17 页唯一 `<h1>`** | 接缝 3 DOM 断言 |

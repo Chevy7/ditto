@@ -6,9 +6,9 @@
 - 负责人：未认领
 - 父票：无（衔接 [可观测性规范](../../architecture/observability-standards.md) 与 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 工程封板的 Pre-`v0.1.0` 运行时卫生与 Python 依赖纯化收口票）
 - 权威规范：[可观测性规范（Log · Metric · Trace）](../../architecture/observability-standards.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [分层与抽象标准](../../architecture/boundaries-and-abstraction-standards.md)
-- 关联：[local-221](local-221.md)（Phase G5 数据层三层正交与 64 单数 `STRICT` 表） · [local-222](local-222.md)（Phase G6 摄取 AIMD/熔断、DAG 与 `/system` 五维 SLO 遥测） · [local-204](local-204.md)（Stage S4 多资产与 `StrategyDecisionCore`） · [local-216](local-216.md)（Stage S5 个人实盘信任闭环） · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-221](local-221.md)、[local-222](local-222.md)（排在 `local-222` 完成 `TushareClient` AIMD 与 `EmbeddedWaveScheduler` 升级后紧接执行，避免在 `client.py` / `scheduler.py` 产生并发合并冲突，并为后续 `local-204` / `local-216` 提供零死遥测、干净单栈日志的轻量底座）
-- 创建：2026-12-21 · 更新：2026-12-21
+- 关联：[local-221](local-221.md)（Phase G5 数据层 34 表分品类三层正交与 64 单数 `STRICT` 表） · [local-222](local-222.md)（Phase G6 摄取 AIMD/熔断、DAG 与 `/system` 五维 SLO 遥测） · [local-224](local-224.md)（Phase G8 直接复用本票落地的 `pyrate-limiter` 驱动跨市场精简客户端与实时看板） · [local-204](local-204.md)（Stage S4 多资产与 `StrategyDecisionCore`） · [local-216](local-216.md)（Stage S5 个人实盘信任闭环） · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：[local-221](local-221.md)、[local-222](local-222.md)（排在 `local-222` 完成 `TushareClient` AIMD 与 `EmbeddedWaveScheduler` 升级后紧接执行，避免在 `client.py` / `scheduler.py` 产生并发合并冲突，并为后续 `local-224` / `local-204` / `local-216` 提供零死遥测、`pyrate-limiter` 统一限流与干净单栈日志的轻量底座）
+- 创建：2026-12-21 · 更新：2026-12-22
 - GitHub 同步：无
 
 ---
