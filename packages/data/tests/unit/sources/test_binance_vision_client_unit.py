@@ -262,3 +262,22 @@ class TestBinanceVisionClient:
                 start_date=date(2026, 1, 1),
                 end_date=date(2026, 1, 2),
             )
+
+    def test_fetch_daily_klines_fails_closed_on_stalled_pagination(
+        self, respx_mock
+    ) -> None:
+        """F5 regression: non-advancing upstream page raises SourceFetchError."""
+        stalled = [_kline_row(date(2026, 1, 1), "90000", "92000", "89500", "91000")]
+        respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/klines").mock(
+            return_value=httpx.Response(200, json=stalled)
+        )
+        with (
+            BinanceVisionClient(min_request_interval=0.0) as client,
+            pytest.raises(SourceFetchError, match="did not advance"),
+        ):
+            client.fetch_daily_klines(
+                "BTCUSDT",
+                start_date=date(2026, 1, 2),
+                end_date=date(2026, 1, 5),
+                page_limit=1,
+            )

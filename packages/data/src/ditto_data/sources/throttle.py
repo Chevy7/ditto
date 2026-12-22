@@ -7,6 +7,7 @@ FRED（官方 2 req/s）与 fuyao（限流后自适应降频）共用的唯一�
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable
@@ -142,3 +143,32 @@ class MinIntervalThrottle:
                     max(1, int(wait_ms)) / 1000.0 if isinstance(wait_ms, int) else 0.001
                 )
                 sleep_fn(delay_s)
+
+    def _try_acquire_or_delay_seconds(self) -> float:
+        """Atomically acquire a token (0.0) or return required delay in seconds."""
+        with self._lock:
+            current_interval = self.min_interval
+            if current_interval <= 0:
+                return 0.0
+            interval_ms = max(1, round(current_interval * 1000.0))
+            bucket = self._ensure_bucket_unlocked(interval_ms)
+            raw_now = self._clock.now()
+            if not isinstance(raw_now, int):  # pragma: no cover - sync clocks only
+                msg = "MinIntervalThrottle requires a synchronous integer clock"
+                raise TypeError(msg)
+            now_ms = raw_now
+            item = RateItem("throttle", now_ms, weight=1)
+            if bucket.put(item) is True:
+                self._last_start_ms = now_ms
+                self._last_request_monotonic = time.monotonic()
+                return 0.0
+            wait_ms = bucket.waiting(item)
+            return max(1, int(wait_ms)) / 1000.0 if isinstance(wait_ms, int) else 0.001
+
+    async def await_wait(self) -> None:
+        """Async counterpart of ``wait()`` using non-blocking ``asyncio.sleep``."""
+        while True:
+            delay_s = self._try_acquire_or_delay_seconds()
+            if delay_s <= 0.0:
+                return
+            await asyncio.sleep(delay_s)

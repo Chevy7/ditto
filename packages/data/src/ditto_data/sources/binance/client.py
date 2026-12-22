@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -91,12 +92,13 @@ def _validate_symbol(raw_symbol: str) -> str:
 
 
 def _parse_float(value: object) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
-        return float(str(value))
+        parsed = float(str(value))
     except (TypeError, ValueError):
         return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _parse_epoch_ms(value: object) -> datetime | None:
@@ -302,6 +304,34 @@ class BinanceVisionClient:
         msg = "Binance Vision request loop terminated unexpectedly"
         raise SourceFetchError(message=msg, source=_SOURCE_NAME)  # pragma: no cover
 
+    @staticmethod
+    def _next_kline_cursor(
+        page: list[object], *, canonical: str, cursor_ms: int
+    ) -> int:
+        last_row = page[-1]
+        if not isinstance(last_row, list) or not last_row:
+            raise SourceFetchError(
+                message=f"Binance Vision klines malformed tail row for {canonical}",
+                source=_SOURCE_NAME,
+                details={"symbol": canonical},
+            )
+        try:
+            last_open_ms = int(str(last_row[0]))
+        except (TypeError, ValueError) as exc:
+            raise SourceFetchError(
+                message=f"Binance Vision klines invalid openTime for {canonical}",
+                source=_SOURCE_NAME,
+                details={"symbol": canonical},
+            ) from exc
+        next_ms = last_open_ms + _DAY_MS
+        if next_ms <= cursor_ms:
+            raise SourceFetchError(
+                message=f"Binance Vision klines did not advance for {canonical}",
+                source=_SOURCE_NAME,
+                details={"symbol": canonical, "cursor_ms": cursor_ms},
+            )
+        return next_ms
+
     def fetch_daily_klines(
         self,
         symbol: str,
@@ -333,8 +363,10 @@ class BinanceVisionClient:
         )
 
         collected: list[object] = []
+        completed = False
         for _ in range(_MAX_PAGES):
             if cursor_ms > end_ms:
+                completed = True
                 break
             response = self._request_sync(
                 "/api/v3/klines",
@@ -348,21 +380,28 @@ class BinanceVisionClient:
             )
             page = _decode_json_list(response, endpoint="/api/v3/klines")
             if not page:
+                completed = True
                 break
             collected.extend(page)
             if len(page) < limit:
+                completed = True
                 break
-            last_row = page[-1]
-            if not isinstance(last_row, list) or not last_row:
+            cursor_ms = self._next_kline_cursor(
+                page, canonical=canonical, cursor_ms=cursor_ms
+            )
+            if cursor_ms > end_ms:
+                completed = True
                 break
-            try:
-                last_open_ms = int(str(last_row[0]))
-            except (TypeError, ValueError):
-                break
-            next_ms = last_open_ms + _DAY_MS
-            if next_ms <= cursor_ms:
-                break
-            cursor_ms = next_ms
+
+        if not completed:
+            raise SourceFetchError(
+                message=(
+                    f"Binance Vision klines pagination exceeded {_MAX_PAGES} pages "
+                    f"for {canonical}"
+                ),
+                source=_SOURCE_NAME,
+                details={"symbol": canonical, "max_pages": _MAX_PAGES},
+            )
 
         frame = _parse_klines_rows(canonical, collected)
         if frame.is_empty():
@@ -401,6 +440,7 @@ class BinanceVisionClient:
         if not target:
             return []
         params = {"symbols": json.dumps(target, separators=(",", ":"))}
+        await self._throttle.await_wait()
         async with httpx.AsyncClient(
             base_url=self._base_url, timeout=self._timeout
         ) as client:

@@ -185,3 +185,73 @@ class TestCrossMarketSeed:
                     assert not isinstance(item, int), (
                         f"Hardcoded int constant found in source_codes.{name}"
                     )
+
+    def test_reconciles_preexisting_g5_hktech_and_csx5p_without_identity_split(
+        self, tmp_path: Path
+    ) -> None:
+        """F2 regression: existing G5 HKTECH/CSX5P keep single instrument_id."""
+        from datetime import date
+
+        from ditto_data.reference.store import InstrumentRegistrationSpec
+
+        store = ReferenceStore(tmp_path)
+        pre = store.register_instruments(
+            [
+                InstrumentRegistrationSpec(
+                    asset_class="index",
+                    vendor_code="HKTECH",
+                    exchange="HKEX",
+                    ticker="HKTECH",
+                    name="HKTECH",
+                    market_region="HK",
+                    currency="HKD",
+                ),
+                InstrumentRegistrationSpec(
+                    asset_class="index",
+                    vendor_code="CSX5P",
+                    exchange="GLOBAL",
+                    ticker="CSX5P",
+                    name="CSX5P",
+                    market_region="GLOBAL",
+                    currency="EUR",
+                ),
+            ]
+        )
+        hktech_id = pre["HKTECH"]
+        csx5p_id = pre["CSX5P"]
+
+        first = seed_cross_market_instruments(store)
+        second = seed_cross_market_instruments(store)
+        assert first.instrument_ids == second.instrument_ids
+        assert first.instrument_ids["HSTECH"] == hktech_id
+        assert first.instrument_ids["STOXX50E"] == csx5p_id
+
+        # Resolution agrees with and without as_of_date across all sources.
+        day = date(2026, 1, 5)
+        assert store.resolve_instrument_id("HKTECH", source="tushare") == hktech_id
+        assert (
+            store.resolve_instrument_id("HKTECH", as_of_date=day, source="tushare")
+            == hktech_id
+        )
+        assert store.resolve_instrument_id("HSTECH", source="tushare") == hktech_id
+        assert store.resolve_instrument_id(".HSTECH", source="cnbc") == hktech_id
+        assert store.resolve_instrument_id("CSX5P", source="tushare") == csx5p_id
+        assert (
+            store.resolve_instrument_id("CSX5P", as_of_date=day, source="tushare")
+            == csx5p_id
+        )
+        assert store.resolve_instrument_id("STOXX50E", source="tushare") == csx5p_id
+        assert store.resolve_instrument_id(".STOXX50E", source="cnbc") == csx5p_id
+
+    def test_seeds_all_20_official_tushare_global_index_codes(
+        self, tmp_path: Path
+    ) -> None:
+        """Spec A2 regression: all 20 CORE_GLOBAL_INDICES resolve via tushare."""
+        from ditto_data.ingestion.fetchers.indices_futures import CORE_GLOBAL_INDICES
+
+        store = ReferenceStore(tmp_path)
+        seed_cross_market_instruments(store)
+        for code in CORE_GLOBAL_INDICES:
+            assert store.resolve_instrument_id(code, source="tushare") is not None, (
+                f"Missing Tushare index_global code {code}"
+            )

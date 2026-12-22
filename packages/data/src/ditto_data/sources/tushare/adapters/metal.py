@@ -52,8 +52,12 @@ class MetalTushareAdapter:
             iid = self._reference_store.resolve_instrument_id(
                 candidate, source="tushare"
             )
-            if iid is not None:
-                return iid
+            if iid is None:
+                continue
+            summary = self._reference_store.get_instrument_summary(iid)
+            if summary is not None and summary.asset_class != "commodity":
+                return None
+            return iid
         return None
 
     def fetch_metal_daily(

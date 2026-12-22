@@ -105,3 +105,16 @@ class TestFXQueryFacadeListBars:
             start=None,
             end=None,
         )
+
+    def test_empty_instrument_ids_returns_empty_with_zero_queries(
+        self, tmp_path: Path
+    ) -> None:
+        """F8 regression: empty instrument_ids must not widen to all FX/commodities."""
+        ref_store, _ = _seeded_ref(tmp_path)
+        service = MagicMock(spec=["get_fx_commodity_bars"])
+        facade = FXQueryFacade(market_service=service, reference_store=ref_store)
+
+        result = facade.list_bars(instrument_ids=[])
+
+        assert result.is_empty()
+        service.get_fx_commodity_bars.assert_not_called()

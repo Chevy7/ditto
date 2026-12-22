@@ -3,20 +3,11 @@
 from __future__ import annotations
 
 import polars as pl
+from ditto_data.reference.cross_market_seed import CROSS_MARKET_ALIAS_SOURCES
 from ditto_data.services.market_service import MarketService
 from ditto_kernel.reference import ReferenceAssetClass, ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
-
-_DEFAULT_ALIAS_SOURCES: tuple[str, ...] = (
-    "tushare",
-    "twelvedata",
-    "yahoo",
-    "fred",
-    "cnbc",
-    "eltdx",
-    "binance",
-)
 
 
 class InstrumentCodeQueryFacade:
@@ -28,14 +19,14 @@ class InstrumentCodeQueryFacade:
         *,
         asset_class: ReferenceAssetClass,
         reference_store: ReferenceReaderPort | None = None,
-        allowed_asset_classes: frozenset[str] | None = None,
+        extra_allowed_vendor_codes: frozenset[str] = frozenset(),
     ) -> None:
         self._service = market_service
         self._asset_class = asset_class
         self._reference_store = reference_store or getattr(
             market_service, "reference_store", None
         )
-        self._allowed_asset_classes = allowed_asset_classes or frozenset({asset_class})
+        self._extra_allowed_vendor_codes = extra_allowed_vendor_codes
 
     def _require_reference_store(self) -> ReferenceReaderPort:
         if self._reference_store is None:
@@ -44,6 +35,16 @@ class InstrumentCodeQueryFacade:
                 asset_class=self._asset_class,
             )
         return self._reference_store
+
+    def _is_in_domain(self, instrument_id: int) -> bool:
+        ref = self._require_reference_store()
+        summary = ref.get_instrument_summary(instrument_id)
+        if summary is None:
+            return False
+        return (
+            summary.asset_class == self._asset_class
+            or summary.vendor_code in self._extra_allowed_vendor_codes
+        )
 
     def get_valid_codes(self) -> set[str]:
         """获取当前参考主档内该资产类别的全部规范代码."""
@@ -63,12 +64,9 @@ class InstrumentCodeQueryFacade:
 
     def _resolve_code(self, code: str) -> int | None:
         ref = self._require_reference_store()
-        for source in _DEFAULT_ALIAS_SOURCES:
+        for source in CROSS_MARKET_ALIAS_SOURCES:
             iid = ref.resolve_instrument_id(code, source=source)
-            if iid is None:
-                continue
-            summary = ref.get_instrument_summary(iid)
-            if summary is None or summary.asset_class in self._allowed_asset_classes:
+            if iid is not None and self._is_in_domain(iid):
                 return iid
         return None
 
@@ -87,7 +85,7 @@ class InstrumentCodeQueryFacade:
         """将 ``instrument_id`` 转换为规范 ``vendor_code``，不存在返回 None."""
         ref = self._require_reference_store()
         summary = ref.get_instrument_summary(instrument_id)
-        if summary is None or summary.asset_class not in self._allowed_asset_classes:
+        if summary is None or not self._is_in_domain(instrument_id):
             return None
         return summary.vendor_code
 
@@ -100,15 +98,17 @@ class InstrumentCodeQueryFacade:
         limit: int | None = None,
     ) -> pl.DataFrame:
         """查询 Tier 1 外汇与现货商品日线数据."""
+        if not instrument_ids:
+            return pl.DataFrame()
         symbols = [
             code
             for iid in instrument_ids
             if (code := self.instrument_id_to_code(iid)) is not None
         ]
-        if instrument_ids and not symbols:
+        if not symbols:
             return pl.DataFrame()
         frame = self._service.get_fx_commodity_bars(
-            symbols=symbols or None,
+            symbols=symbols,
             start=start,
             end=end,
         )

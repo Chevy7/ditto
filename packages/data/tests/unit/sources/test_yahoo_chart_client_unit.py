@@ -222,3 +222,149 @@ class TestYahooChartClient:
                 start_date=date(2026, 1, 1),
                 end_date=date(2026, 1, 2),
             )
+
+    @pytest.mark.asyncio
+    async def test_afetch_quote_cancellation_releases_half_open_probe_lock(
+        self, respx_mock
+    ) -> None:
+        """F1 regression: CancelledError mid-probe must not wedge breaker."""
+        import asyncio
+
+        now = [100.0]
+        breaker = CircuitBreaker(
+            source="yahoo_chart",
+            min_samples=1,
+            failure_rate_threshold=0.5,
+            cooldown_seconds=10.0,
+            clock=lambda: now[0],
+        )
+        breaker.record_transient_failure(reason="initial 503")
+        now[0] = 120.0
+
+        async def _hang(_request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(5.0)
+            return httpx.Response(200, json=_chart_payload(symbol="ES=F"))
+
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+            side_effect=_hang
+        )
+
+        with YahooChartClient(
+            min_request_interval=0.0, circuit_breaker=breaker
+        ) as client:
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(client.afetch_quote("ES=F"), timeout=0.02)
+
+            respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+                return_value=httpx.Response(200, json=_chart_payload(symbol="ES=F"))
+            )
+            snap = await client.afetch_quote("ES=F")
+            assert snap is not None
+            assert breaker.snapshot().state == "closed"
+
+    def test_half_open_404_releases_probe_lock_exactly_once(
+        self, respx_mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """F1 TOCTOU regression: non-retryable 4xx must release probe lock once."""
+        now = [100.0]
+        breaker = CircuitBreaker(
+            source="yahoo_chart",
+            min_samples=1,
+            failure_rate_threshold=0.5,
+            cooldown_seconds=10.0,
+            clock=lambda: now[0],
+        )
+        breaker.record_transient_failure(reason="503")
+        now[0] = 120.0
+
+        release_calls = 0
+        orig = breaker.record_non_transient_outcome
+
+        def _counting(*, is_probe: bool = False) -> None:
+            nonlocal release_calls
+            if is_probe:
+                release_calls += 1
+            orig(is_probe=is_probe)
+
+        monkeypatch.setattr(breaker, "record_non_transient_outcome", _counting)
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+            return_value=httpx.Response(404)
+        )
+
+        with (
+            YahooChartClient(
+                min_request_interval=0.0, max_attempts=1, circuit_breaker=breaker
+            ) as client,
+            pytest.raises(SourceFetchError),
+        ):
+            client.fetch_quote("ES=F")
+        assert release_calls == 1
+
+    def test_fetch_daily_bars_pads_period1_for_bst_utc_plus_exchanges(
+        self, respx_mock
+    ) -> None:
+        """F4 regression: 2026-07-06 00:00 BST (= 2026-07-05T23:00Z) must not drop."""
+        bst_ts = int(datetime(2026, 7, 5, 23, 0, tzinfo=UTC).timestamp())
+
+        def _server_filter(request: httpx.Request) -> httpx.Response:
+            p1 = int(request.url.params["period1"])
+            p2 = int(request.url.params["period2"])
+            ts = [bst_ts] if p1 <= bst_ts < p2 else []
+            return httpx.Response(
+                200,
+                json=_chart_payload(
+                    symbol="EURUSD=X",
+                    tz_name="Europe/London",
+                    timestamps=ts,
+                    opens=[1.09] if ts else [],
+                    highs=[1.10] if ts else [],
+                    lows=[1.08] if ts else [],
+                    closes=[1.095] if ts else [],
+                    volumes=[0.0] if ts else [],
+                ),
+            )
+
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/EURUSD=X").mock(
+            side_effect=_server_filter
+        )
+        with YahooChartClient(min_request_interval=0.0) as client:
+            df = client.fetch_daily_bars(
+                "EURUSD=X",
+                start_date=date(2026, 7, 6),
+                end_date=date(2026, 7, 6),
+            )
+        assert df.height == 1
+        assert df["trade_date"][0] == date(2026, 7, 6)
+
+    def test_fetch_daily_bars_clamps_ohlc_envelope_and_drops_non_finite(
+        self, respx_mock
+    ) -> None:
+        """F6 regression: missing high/low clamped to [min, max]; NaN dropped."""
+        import json
+
+        payload = _chart_payload(
+            symbol="ES=F",
+            timestamps=[
+                int(datetime(2026, 1, 2, 14, 30, tzinfo=UTC).timestamp()),
+                int(datetime(2026, 1, 5, 14, 30, tzinfo=UTC).timestamp()),
+            ],
+            opens=[105.0, float("nan")],
+            highs=[None, float("inf")],
+            lows=[99.0, 90.0],
+            closes=[100.0, float("nan")],
+            volumes=[10.0, 20.0],
+        )
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+            return_value=httpx.Response(
+                200,
+                text=json.dumps(payload, allow_nan=True),
+                headers={"content-type": "application/json"},
+            )
+        )
+        with YahooChartClient(min_request_interval=0.0) as client:
+            df = client.fetch_daily_bars(
+                "ES=F", start_date=date(2026, 1, 2), end_date=date(2026, 1, 5)
+            )
+        assert df.height == 1
+        assert df["high"][0] == pytest.approx(105.0)
+        assert df["low"][0] == pytest.approx(99.0)

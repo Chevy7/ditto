@@ -122,3 +122,18 @@ class TestFxTushareAdapter:
 
         assert df.height == 0
         mock_client.query.assert_not_called()
+
+    def test_fetch_fx_daily_skips_non_fx_asset_class(self, tmp_path: Path) -> None:
+        """F8 regression: commodity code XAUUSD.FXCM must not pass FX adapter."""
+        ref_store, _ = _seeded_ref_store(tmp_path)
+        mock_client = MagicMock()
+        adapter = FxTushareAdapter(_client=mock_client, reference_store=ref_store)
+
+        df = adapter.fetch_fx_daily(
+            ts_codes=["XAUUSD.FXCM"],
+            start_date="2024-01-15",
+            end_date="2024-01-15",
+        )
+
+        assert df.height == 0
+        mock_client.query.assert_not_called()

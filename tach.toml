@@ -444,7 +444,7 @@ depends_on = ["ditto_data.sources.base", "ditto_data.sources.circuit_breaker", "
 
 [[modules]]
 path = "ditto_data.sources.twelvedata"
-depends_on = ["ditto_data.sources.base", "ditto_data.sources.http_evidence", "ditto_data.sources.throttle", "ditto_platform", "ditto_platform.foundation.observability"]
+depends_on = ["ditto_data.sources.base", "ditto_data.sources.http_evidence", "ditto_data.sources.throttle", "ditto_platform"]
 
 [[modules]]
 path = "ditto_data.sources.cnbc"

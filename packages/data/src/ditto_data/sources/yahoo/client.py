@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -80,9 +81,10 @@ def _opt_float(value: object) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(str(value))
+        parsed = float(str(value))
     except (TypeError, ValueError):
         return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _resolve_tz(meta: dict[str, object]) -> ZoneInfo | UTC.__class__:
@@ -179,13 +181,16 @@ def _parse_daily_bars(symbol: str, result: dict[str, object] | None) -> pl.DataF
         h_val = _opt_float(high_list[idx]) if idx < len(high_list) else None
         l_val = _opt_float(low_list[idx]) if idx < len(low_list) else None
         v_val = _opt_float(vol_list[idx]) if idx < len(vol_list) else None
+        o_clean = o_val if o_val is not None else close_val
+        h_clean = max(h_val if h_val is not None else close_val, o_clean, close_val)
+        l_clean = min(l_val if l_val is not None else close_val, o_clean, close_val)
         rows.append(
             {
                 "symbol": symbol,
                 "trade_date": local_day,
-                "open": o_val if o_val is not None else close_val,
-                "high": h_val if h_val is not None else close_val,
-                "low": l_val if l_val is not None else close_val,
+                "open": o_clean,
+                "high": h_clean,
+                "low": l_clean,
                 "close": close_val,
                 "volume": v_val,
             }
@@ -322,7 +327,6 @@ class YahooChartClient:
                         "original_error": failure_detail(exc),
                     },
                 ) from exc
-            self._breaker.record_non_transient_outcome(is_probe=is_probe)
             raise SourceFetchError(
                 message=f"Yahoo Chart HTTP {status} for {symbol}",
                 source=_SOURCE_NAME,
@@ -337,6 +341,7 @@ class YahooChartClient:
     def _execute_chart_attempt(
         self, path: str, symbol: str, params: dict[str, str | int], *, is_probe: bool
     ) -> dict[str, object] | None:
+        settled = False
         try:
             self._throttle.wait()
             response = observe_provider_request(
@@ -344,13 +349,22 @@ class YahooChartClient:
                 "/v8/finance/chart",
                 lambda: self._client.get(path, params=params),
             )
-            self._classify_response(response, symbol=symbol, is_probe=is_probe)
+            try:
+                self._classify_response(response, symbol=symbol, is_probe=is_probe)
+            except (SourceRateLimitError, SourceFetchError) as exc:
+                if isinstance(exc, SourceRateLimitError) or exc.details.get(
+                    "retryable"
+                ):
+                    settled = True
+                raise
             result = _extract_chart_result(response, symbol=symbol)
             self._breaker.record_success(is_probe=is_probe)
+            settled = True
             return result
         except httpx.RequestError as exc:
             detail = failure_detail(exc)
             self._breaker.record_transient_failure(is_probe=is_probe, reason=detail)
+            settled = True
             raise SourceFetchError(
                 message=f"Yahoo Chart network error for {symbol}",
                 source=_SOURCE_NAME,
@@ -360,6 +374,9 @@ class YahooChartClient:
                     "original_error": detail,
                 },
             ) from exc
+        finally:
+            if is_probe and not settled:
+                self._breaker.record_non_transient_outcome(is_probe=True)
 
     def _request_chart_sync(
         self, symbol: str, params: dict[str, str | int]
@@ -388,7 +405,6 @@ class YahooChartClient:
                 time.sleep(delay)
             except SourceFetchError as exc:
                 if not exc.details.get("retryable"):
-                    self._breaker.record_non_transient_outcome(is_probe=is_probe)
                     raise
                 last_exc = exc
                 if attempt >= self._max_attempts:
@@ -415,12 +431,14 @@ class YahooChartClient:
             raise SourceConfigurationError(message=msg, config_key="yahoo.symbol")
         if end_date < start_date:
             return pl.DataFrame(schema=_DAILY_BAR_SCHEMA)
+        # Pad -1d / +2d in UTC so UTC+N (BST/AEDT) & UTC-N exchanges never drop edges;
+        # post-parse filtering enforces exact [start_date, end_date] inclusivity.
+        start_padded = start_date - timedelta(days=1)
         period1 = int(
             datetime(
-                start_date.year, start_date.month, start_date.day, tzinfo=UTC
+                start_padded.year, start_padded.month, start_padded.day, tzinfo=UTC
             ).timestamp()
         )
-        # Add +1 day buffer so end_date session is inclusive across US/EU timezones.
         end_exclusive = end_date + timedelta(days=2)
         period2 = int(
             datetime(
@@ -463,30 +481,43 @@ class YahooChartClient:
         path = f"/v8/finance/chart/{encoded}"
         params = {"range": "5d", "interval": "1d", "includeAdjustedClose": "false"}
         is_probe = self._breaker.before_request()
-        async with httpx.AsyncClient(
-            base_url=self._base_url,
-            timeout=self._timeout,
-            headers=self._headers,
-        ) as client:
-            try:
-                response = await observe_provider_request_async(
-                    _SOURCE_NAME,
-                    "/v8/finance/chart",
-                    lambda: client.get(path, params=params),
-                )
-            except httpx.RequestError as exc:
-                detail = failure_detail(exc)
-                self._breaker.record_transient_failure(is_probe=is_probe, reason=detail)
-                raise SourceFetchError(
-                    message=f"Yahoo Chart async network error for {cleaned}",
-                    source=_SOURCE_NAME,
-                    details={"symbol": cleaned, "original_error": detail},
-                ) from exc
-            self._classify_response(response, symbol=cleaned, is_probe=is_probe)
-            try:
+        settled = False
+        try:
+            await self._throttle.await_wait()
+            async with httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=self._timeout,
+                headers=self._headers,
+            ) as client:
+                try:
+                    response = await observe_provider_request_async(
+                        _SOURCE_NAME,
+                        "/v8/finance/chart",
+                        lambda: client.get(path, params=params),
+                    )
+                except httpx.RequestError as exc:
+                    detail = failure_detail(exc)
+                    self._breaker.record_transient_failure(
+                        is_probe=is_probe, reason=detail
+                    )
+                    settled = True
+                    raise SourceFetchError(
+                        message=f"Yahoo Chart async network error for {cleaned}",
+                        source=_SOURCE_NAME,
+                        details={"symbol": cleaned, "original_error": detail},
+                    ) from exc
+                try:
+                    self._classify_response(response, symbol=cleaned, is_probe=is_probe)
+                except (SourceRateLimitError, SourceFetchError) as exc:
+                    if isinstance(exc, SourceRateLimitError) or exc.details.get(
+                        "retryable"
+                    ):
+                        settled = True
+                    raise
                 result = _extract_chart_result(response, symbol=cleaned)
-            except SourceFetchError:
-                self._breaker.record_non_transient_outcome(is_probe=is_probe)
-                raise
-            self._breaker.record_success(is_probe=is_probe)
-            return _parse_quote_snapshot(cleaned, result)
+                self._breaker.record_success(is_probe=is_probe)
+                settled = True
+                return _parse_quote_snapshot(cleaned, result)
+        finally:
+            if is_probe and not settled:
+                self._breaker.record_non_transient_outcome(is_probe=True)

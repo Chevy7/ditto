@@ -45,14 +45,18 @@ class FxTushareAdapter:
                 ),
                 config_key="reference_store",
             )
-        resolved = self._reference_store.resolve_instrument_id(
-            ts_code, source="tushare"
-        )
-        if resolved is not None:
-            return resolved
         clean = ts_code.split(".", maxsplit=1)[0].strip().upper()
-        if clean and clean != ts_code:
-            return self._reference_store.resolve_instrument_id(clean, source="tushare")
+        candidates = (ts_code, clean) if clean and clean != ts_code else (ts_code,)
+        for candidate in candidates:
+            resolved = self._reference_store.resolve_instrument_id(
+                candidate, source="tushare"
+            )
+            if resolved is None:
+                continue
+            summary = self._reference_store.get_instrument_summary(resolved)
+            if summary is not None and summary.asset_class != "fx":
+                return None
+            return resolved
         return None
 
     def fetch_fx_daily(

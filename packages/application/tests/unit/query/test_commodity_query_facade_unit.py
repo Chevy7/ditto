@@ -65,6 +65,16 @@ class TestCommodityQueryFacadeMappings:
             "code": "UNKNOWN",
         }
 
+    def test_rejects_out_of_domain_equity_indices(self, tmp_path: Path) -> None:
+        """F8 regression: equity indices like 000300.SH / SPX must be rejected."""
+        ref_store, _ = _seeded_ref(tmp_path)
+        facade = CommodityQueryFacade(
+            market_service=MagicMock(), reference_store=ref_store
+        )
+        for non_commodity in ("000300.SH", "SPX", "USDCNH"):
+            with pytest.raises(AppQueryError):
+                facade.code_to_instrument_id(non_commodity)
+
     def test_instrument_id_to_code(self, tmp_path: Path) -> None:
         ref_store, ids = _seeded_ref(tmp_path)
         facade = CommodityQueryFacade(

@@ -28,6 +28,7 @@ uv run --no-sync python -c "
 import keyring
 keyring.set_password('tushare', 'token', '<YOUR_TUSHARE_TOKEN>')
 keyring.set_password('fred', 'api_key', '<YOUR_FRED_API_KEY>')
+keyring.set_password('twelvedata', 'api_key', '<YOUR_TWELVEDATA_API_KEY>')  # 可选
 "
 
 # 核验凭证是否可读（不打印明文）
@@ -103,6 +104,7 @@ config/
 | `DITTO_SUBPROCESS_MAX_WORKERS` | 有界子进程池并发上限 | `2`（范围 `1..4`） |
 | `DITTO_SCHEDULER_AUTO_CATCHUP` | 启动与唤醒自动补跑遗漏波次 | `true` |
 | `TUSHARE_TOKEN` / `FRED_API_KEY` / `FUYAO_API_KEY` | 数据源凭证覆盖 | 优先于 keyring |
+| `DITTO_DATA_TWELVEDATA_API_KEY` / `TWELVEDATA_API_KEY` | Twelve Data Free REST 可选凭证（外汇/现货金银 16y OHLC 主源，未配置自动降级） | 优先于 keyring `('twelvedata', 'api_key')` |
 | `DITTO_WEBHOOK_URL` / `DITTO_TELEGRAM_BOT_TOKEN` + `DITTO_TELEGRAM_CHAT_ID` | 系统异常告警通知目标 | 按需配置 |
 
 ## 6. 新增配置项规范

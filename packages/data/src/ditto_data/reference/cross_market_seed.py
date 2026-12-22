@@ -8,6 +8,7 @@ from typing import Final
 
 from ditto_kernel.reference import (
     FuturesProductRow,
+    InstrumentMasterRow,
     MarketRegion,
     ReferenceAssetClass,
 )
@@ -603,6 +604,66 @@ _INDEX_SEEDS: Final[tuple[CrossMarketInstrumentSeed, ...]] = (
         currency="USD",
         aliases=(("tushare", "XIN9"), ("eltdx", "12:CNY0")),
     ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="AS51",
+        ticker="AS51",
+        name="澳大利亚标普 200 指数",
+        exchange="ASX",
+        market_region="GLOBAL",
+        currency="AUD",
+        aliases=(("tushare", "AS51"), ("yahoo", "^AXJO")),
+    ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="SENSEX",
+        ticker="SENSEX",
+        name="印度孟买 Sensex 指数",
+        exchange="BSE",
+        market_region="GLOBAL",
+        currency="INR",
+        aliases=(("tushare", "SENSEX"), ("yahoo", "^BSESN")),
+    ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="SPTSX",
+        ticker="SPTSX",
+        name="加拿大 S&P/TSX 综合指数",
+        exchange="TSX",
+        market_region="GLOBAL",
+        currency="CAD",
+        aliases=(("tushare", "SPTSX"), ("yahoo", "^GSPTSE")),
+    ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="IBOVESPA",
+        ticker="IBOVESPA",
+        name="巴西圣保罗 IBOVESPA 指数",
+        exchange="B3",
+        market_region="GLOBAL",
+        currency="BRL",
+        aliases=(("tushare", "IBOVESPA"), ("yahoo", "^BVSP")),
+    ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="RTS",
+        ticker="RTS",
+        name="俄罗斯 RTS 指数",
+        exchange="MOEX",
+        market_region="GLOBAL",
+        currency="USD",
+        aliases=(("tushare", "RTS"),),
+    ),
+    CrossMarketInstrumentSeed(
+        asset_class="index",
+        vendor_code="CKLSE",
+        ticker="CKLSE",
+        name="马来西亚吉隆坡综合指数",
+        exchange="MYX",
+        market_region="GLOBAL",
+        currency="MYR",
+        aliases=(("tushare", "CKLSE"), ("yahoo", "^KLSE")),
+    ),
     # Domestic CN spot indices required for CFFEX futures_product.spot_instrument_id
     CrossMarketInstrumentSeed(
         asset_class="index",
@@ -872,6 +933,53 @@ CROSS_MARKET_FUTURES_SPECS: Final[tuple[CrossMarketFuturesSpec, ...]] = (
 )
 
 
+def _reconcile_preexisting_alias_identities(
+    reference_store: ReferenceStore,
+) -> None:
+    """
+    Canonicalize pre-existing G5 ``vendor_code`` rows (e.g. ``HKTECH`` / ``CSX5P``).
+
+    When an existing lake already registered an instrument under one of its
+    Tushare alias codes while the canonical ``vendor_code`` (e.g. ``HSTECH`` /
+    ``STOXX50E``) is absent, update that row's ``vendor_code`` in-place keeping
+    its exact ``instrument_id`` so historical Parquet rows and all aliases map
+    to one single canonical identity with zero split.
+    """
+    existing_by_code = {
+        row.vendor_code: row for row in reference_store.list_instruments()
+    }
+    to_canonicalize: list[InstrumentMasterRow] = []
+    for seed in CROSS_MARKET_INSTRUMENT_SEEDS:
+        if seed.vendor_code in existing_by_code:
+            continue
+        for source, alias_code in seed.aliases:
+            if source != "tushare" or alias_code == seed.vendor_code:
+                continue
+            legacy_row = existing_by_code.get(alias_code)
+            if legacy_row is None or legacy_row.asset_class != seed.asset_class:
+                continue
+            to_canonicalize.append(
+                InstrumentMasterRow(
+                    instrument_id=legacy_row.instrument_id,
+                    ts_code=seed.vendor_code,
+                    ticker=seed.ticker,
+                    name=seed.name,
+                    asset_class=seed.asset_class,
+                    exchange=seed.exchange,
+                    board=legacy_row.board,
+                    list_date=legacy_row.list_date,
+                    delist_date=legacy_row.delist_date,
+                    is_active=legacy_row.is_active,
+                    market_region=seed.market_region,
+                    currency=seed.currency,
+                )
+            )
+            existing_by_code[seed.vendor_code] = to_canonicalize[-1]
+            break
+    if to_canonicalize:
+        reference_store.upsert_instruments(to_canonicalize)
+
+
 def seed_cross_market_instruments(
     reference_store: ReferenceStore,
     *,
@@ -883,6 +991,7 @@ def seed_cross_market_instruments(
     Preserves existing ``instrument_id`` allocations on repeat runs (0 drift)
     and populates ``reference.instrument_alias`` for O(1) multi-source lookup.
     """
+    _reconcile_preexisting_alias_identities(reference_store)
     reg_specs = [
         InstrumentRegistrationSpec(
             asset_class=seed.asset_class,

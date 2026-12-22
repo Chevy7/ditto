@@ -161,7 +161,7 @@ class CircuitBreaker:
                 self._state = "half_open"
                 self._half_open_probe_inflight = True
                 logger.info(
-                    f"{self._label} circuit breaker entering HALF_OPEN probe",
+                    "Upstream circuit breaker entered HALF_OPEN probe",
                     event=f"{self._event_prefix}_half_open",
                     source=self._source,
                 )
@@ -190,7 +190,7 @@ class CircuitBreaker:
                 self._half_open_probe_inflight = False
                 self._events.clear()
                 logger.info(
-                    f"{self._label} circuit breaker CLOSED after successful probe",
+                    "Upstream circuit breaker closed after successful probe",
                     event=f"{self._event_prefix}_closed",
                     source=self._source,
                 )
@@ -223,12 +223,12 @@ class CircuitBreaker:
                 self._opened_at = now
                 self._half_open_probe_inflight = False
                 listeners_to_notify = list(self._on_open_listeners)
-                logger.warning(
-                    f"{self._label} circuit breaker re-OPENED after failed probe",
+                logger.error(
+                    "Upstream circuit breaker re-opened after failed probe",
                     event=f"{self._event_prefix}_opened",
                     source=self._source,
                     reason=open_reason[:200],
-                    cooldown_seconds=self._cooldown_seconds,
+                    cooldown_ms=round(self._cooldown_seconds * 1000.0),
                 )
             elif self._state == "closed":
                 self._events.append((now, True))
@@ -245,13 +245,13 @@ class CircuitBreaker:
                             f"failure_rate={rate:.0%} ({failures}/{total} in "
                             f"{self._window_seconds:.0f}s): {open_reason}"
                         )
-                        logger.warning(
-                            f"{self._label} circuit breaker OPENED",
+                        logger.error(
+                            "Upstream circuit breaker opened",
                             event=f"{self._event_prefix}_opened",
                             source=self._source,
                             failure_rate=round(rate, 4),
-                            window_samples=total,
-                            cooldown_seconds=self._cooldown_seconds,
+                            window_sample_count=total,
+                            cooldown_ms=round(self._cooldown_seconds * 1000.0),
                             reason=open_reason[:200],
                         )
         if listeners_to_notify:

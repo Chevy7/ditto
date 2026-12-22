@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,7 +32,7 @@ _SOURCE_NAME: Final[str] = "cnbc_batch"
 _DEFAULT_MIN_INTERVAL_SECONDS: Final[float] = 5.0
 _DEFAULT_TIMEOUT_SECONDS: Final[float] = 3.0
 _EMPTY_TOKENS: Final[frozenset[str]] = frozenset(
-    {"", "N/A", "NA", "--", "UNCH", "NONE"}
+    {"", "N/A", "NA", "NAN", "--", "UNCH", "NONE"}
 )
 _DEFAULT_USER_AGENT: Final[str] = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -55,11 +56,13 @@ class CnbcQuoteItem:
     last_time: datetime | None
     last_time_raw: str | None
     is_realtime: bool
-    curmktstatus: str | None
+    market_state: str | None
     currency: str | None
 
 
-def _parse_numeric(raw: object) -> tuple[float | None, bool]:
+def _parse_numeric(
+    raw: object, *, force_percent_scale: bool = False
+) -> tuple[float | None, bool]:
     """Parse CNBC numeric/percent string; percent values convert to 0..1 ratio."""
     if raw is None or isinstance(raw, bool):
         return None, False
@@ -72,7 +75,11 @@ def _parse_numeric(raw: object) -> tuple[float | None, bool]:
         value = float(cleaned)
     except ValueError:
         return None, is_percent
-    return (value / 100.0 if is_percent else value), is_percent
+    if not math.isfinite(value):
+        return None, is_percent
+    if is_percent or force_percent_scale:
+        return value / 100.0, is_percent
+    return value, is_percent
 
 
 def _parse_change_rate(raw: object) -> float | None:
@@ -83,12 +90,14 @@ def _parse_change_rate(raw: object) -> float | None:
         return None
     cleaned = text.rstrip("%").replace(",", "").replace("+", "").strip()
     try:
-        return float(cleaned) / 100.0
+        value = float(cleaned) / 100.0
     except ValueError:
         return None
+    return value if math.isfinite(value) else None
 
 
 def _parse_cnbc_time(raw_msec: object, raw_iso: object) -> datetime | None:
+    """Parse UTC timestamp from ``last_time_msec`` or tz-aware ISO ``last_time``."""
     if raw_msec is not None:
         try:
             ms = int(str(raw_msec).strip())
@@ -98,16 +107,16 @@ def _parse_cnbc_time(raw_msec: object, raw_iso: object) -> datetime | None:
             pass
     if isinstance(raw_iso, str) and raw_iso.strip():
         iso = raw_iso.strip()
-        # Python 3.11+ handles -0500 offsets in fromisoformat, normalize Z too.
         if iso.endswith("Z"):
             iso = f"{iso[:-1]}+00:00"
         try:
             dt = datetime.fromisoformat(iso)
-            return (
-                dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-            )
         except ValueError:
             return None
+        # Fail closed on naive timestamps rather than guessing UTC.
+        if dt.tzinfo is None:
+            return None
+        return dt.astimezone(UTC)
     return None
 
 
@@ -124,10 +133,14 @@ def _parse_quote_dict(entry: dict[str, object]) -> CnbcQuoteItem | None:
     if not symbol:
         return None
     last_val, is_yield_pct = _parse_numeric(entry.get("last"))
-    high_val, _ = _parse_numeric(entry.get("high"))
-    low_val, _ = _parse_numeric(entry.get("low"))
-    prev_val, _ = _parse_numeric(entry.get("previous_day_closing"))
-    change_val, _ = _parse_numeric(entry.get("change"))
+    high_val, _ = _parse_numeric(entry.get("high"), force_percent_scale=is_yield_pct)
+    low_val, _ = _parse_numeric(entry.get("low"), force_percent_scale=is_yield_pct)
+    prev_val, _ = _parse_numeric(
+        entry.get("previous_day_closing"), force_percent_scale=is_yield_pct
+    )
+    change_val, _ = _parse_numeric(
+        entry.get("change"), force_percent_scale=is_yield_pct
+    )
     last_time_raw = (
         str(entry["last_time"]).strip() if entry.get("last_time") is not None else None
     )
@@ -144,7 +157,7 @@ def _parse_quote_dict(entry: dict[str, object]) -> CnbcQuoteItem | None:
         last_time=_parse_cnbc_time(entry.get("last_time_msec"), last_time_raw),
         last_time_raw=last_time_raw,
         is_realtime=_parse_realtime_flag(entry.get("realTime")),
-        curmktstatus=(
+        market_state=(
             str(entry["curmktstatus"]).strip() if entry.get("curmktstatus") else None
         ),
         currency=(
@@ -273,6 +286,7 @@ class CnbcBatchQuoteClient:
         if not cleaned:
             return []
         params = self._build_params(cleaned)
+        await self._throttle.await_wait()
         async with httpx.AsyncClient(
             timeout=self._timeout, headers=self._headers
         ) as client:

@@ -9,9 +9,8 @@ from ditto_application.queries._instrument_code_facade import InstrumentCodeQuer
 
 __all__ = ["CommodityQueryFacade"]
 
-_COMMODITY_COMPAT_ASSET_CLASSES: frozenset[str] = frozenset(
-    {"commodity", "futures", "index"}
-)
+# Legacy FRED commodity / VIX series now mapped to canonical futures / index benchmarks.
+_LEGACY_FRED_COMMODITY_VENDORS: frozenset[str] = frozenset({"CL", "BZ", "VIX"})
 
 
 class CommodityQueryFacade(InstrumentCodeQueryFacade):
@@ -27,5 +26,5 @@ class CommodityQueryFacade(InstrumentCodeQueryFacade):
             market_service,
             asset_class="commodity",
             reference_store=reference_store,
-            allowed_asset_classes=_COMMODITY_COMPAT_ASSET_CLASSES,
+            extra_allowed_vendor_codes=_LEGACY_FRED_COMMODITY_VENDORS,
         )

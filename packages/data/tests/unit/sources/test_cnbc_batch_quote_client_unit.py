@@ -89,7 +89,9 @@ class TestCnbcBatchQuoteClient:
         assert us10y.last == pytest.approx(0.0425)
         assert us10y.high == pytest.approx(0.0428)
         assert us10y.previous_close == pytest.approx(0.0421)
+        assert us10y.change == pytest.approx(0.0004)
         assert us10y.last_time == datetime(2026, 12, 22, 20, 59, 0, tzinfo=UTC)
+        assert us10y.market_state == "REG_MKT"
 
         assert es.symbol == "@SP.1"
         assert es.last == pytest.approx(5980.25)
@@ -161,3 +163,70 @@ class TestCnbcBatchQuoteClient:
             pytest.raises(SourceFetchError),
         ):
             client.fetch_batch_quotes([".DXY"])
+
+    def test_yield_negative_change_naive_time_and_non_finite_guards(
+        self, respx_mock
+    ) -> None:
+        """F3/F6/F7 regression: yield change scaled, naive time None, NaN rejected."""
+        respx_mock.get(CNBC_QUOTE_BASE_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "FormattedQuoteResult": {
+                        "FormattedQuote": [
+                            {
+                                "symbol": "US2Y",
+                                "last": "4.015%",
+                                "change": "-0.035",
+                                "change_pct": "-0.86%",
+                                "previous_day_closing": "4.050%",
+                                "last_time": "2026-12-22T15:59:00",
+                                "realTime": "true",
+                            },
+                            {
+                                "symbol": ".DXY",
+                                "last": "NaN",
+                                "change": "Infinity",
+                                "change_pct": "NaN",
+                                "realTime": "false",
+                            },
+                        ]
+                    }
+                },
+            )
+        )
+        with CnbcBatchQuoteClient(min_request_interval=0.0) as client:
+            us2y, dxy = client.fetch_batch_quotes(["US2Y", ".DXY"])
+
+        assert us2y.last == pytest.approx(0.04015)
+        assert us2y.change == pytest.approx(-0.00035)
+        assert us2y.last_time is None  # naive ISO fails closed
+        assert dxy.last is None
+        assert dxy.change is None
+        assert dxy.change_rate is None
+
+    @pytest.mark.asyncio
+    async def test_afetch_batch_quotes_enforces_async_throttle(
+        self, respx_mock
+    ) -> None:
+        """F7 regression: async CNBC batch calls respect min_request_interval."""
+        import time
+
+        respx_mock.get(CNBC_QUOTE_BASE_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "FormattedQuoteResult": {
+                        "FormattedQuote": [
+                            {"symbol": ".DXY", "last": "106.0", "realTime": "true"}
+                        ]
+                    }
+                },
+            )
+        )
+        with CnbcBatchQuoteClient(min_request_interval=0.05) as client:
+            t0 = time.monotonic()
+            await client.afetch_batch_quotes([".DXY"])
+            await client.afetch_batch_quotes([".DXY"])
+            elapsed = time.monotonic() - t0
+        assert elapsed >= 0.045
