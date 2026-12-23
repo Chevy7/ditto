@@ -36,7 +36,7 @@ export interface QueryClockState {
 	readonly liveDate: string | null;
 	readonly livePhase: QueryClockPhase;
 	readonly tradingCalendarDates: readonly string[];
-	readonly tradingCalendarReady: boolean;
+	readonly isTradingCalendarReady: boolean;
 	readonly liveRefreshError: LiveRefreshError | null;
 	readonly setTradingCalendar: (dates: readonly string[]) => void;
 	readonly setLiveBoundary: (date: string, phase: QueryClockPhase) => void;
@@ -145,7 +145,7 @@ const INITIAL_DATA = {
 	liveDate: null as string | null,
 	livePhase: "POST_CLOSE" as QueryClockPhase,
 	tradingCalendarDates: [] as readonly string[],
-	tradingCalendarReady: false,
+	isTradingCalendarReady: false,
 	liveRefreshError: null as LiveRefreshError | null,
 };
 
@@ -156,7 +156,7 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 		const sorted = normalizeTradingCalendar(dates);
 		set({
 			tradingCalendarDates: sorted,
-			tradingCalendarReady: sorted.length > 0,
+			isTradingCalendarReady: sorted.length > 0,
 		});
 	},
 
@@ -191,7 +191,7 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 		if (!isValidIsoCalendarDate(date)) return;
 		const state = get();
 		const requestedPhase = phase ?? (state.mode === "live" ? state.livePhase : state.phase);
-		const snapped = state.tradingCalendarReady
+		const snapped = state.isTradingCalendarReady
 			? (snapToOpenTradingDate(state.tradingCalendarDates, date) ?? date)
 			: date;
 		const clamped = clampToLiveBoundary(snapped, requestedPhase, state.liveDate, state.livePhase);
@@ -225,7 +225,7 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 
 	stepTradingDay: (delta) => {
 		const state = get();
-		if (!state.tradingCalendarReady) return;
+		if (!state.isTradingCalendarReady) return;
 
 		if (state.mode === "live") {
 			if (delta === 1) return;
@@ -267,6 +267,7 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 			mode: "live",
 			asOfDate: null,
 			phase: state.livePhase,
+			liveRefreshError: null,
 		}));
 	},
 
@@ -279,10 +280,10 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 export function selectClockStepAvailability(
 	state: Pick<
 		QueryClockState,
-		"mode" | "asOfDate" | "phase" | "liveDate" | "livePhase" | "tradingCalendarDates" | "tradingCalendarReady"
+		"mode" | "asOfDate" | "phase" | "liveDate" | "livePhase" | "tradingCalendarDates" | "isTradingCalendarReady"
 	>,
 ): ClockStepAvailability {
-	if (!state.tradingCalendarReady) {
+	if (!state.isTradingCalendarReady) {
 		return {
 			canStepPrev: false,
 			prevDisabledReason: "开市日历尚未就绪，暂无法按交易日步进",

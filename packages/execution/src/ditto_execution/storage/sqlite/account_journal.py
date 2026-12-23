@@ -132,7 +132,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
     ) -> None:
         """Bind a pooled client or own a pool for a standalone database path."""
         if isinstance(database, str):
-            owned_pool = SQLitePool(database)
+            owned_pool = SQLitePool(database, synchronous="FULL")
             client = SQLiteClient(owned_pool)
         else:
             owned_pool = None

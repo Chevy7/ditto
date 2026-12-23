@@ -26,6 +26,7 @@ from typing import NamedTuple
 import pytest
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.maintenance.macos_deploy import (
+    ACTIVE_RELEASE_STATE_FILENAME,
     RELEASE_MANIFEST_FILENAME,
     MacOSDeployError,
     MacOSDeployRuntime,
@@ -33,6 +34,7 @@ from ditto_application.processes.maintenance.macos_deploy import (
     execute_macos_cutover,
     execute_macos_rollback,
     read_release_manifest,
+    render_launchd_plist,
     run_macos_deploy_precheck,
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
@@ -577,3 +579,118 @@ def test_core_backup_and_restore_conserves_manual_ledger_reference_and_trial_ded
     restored_ref = ReferenceStore(dr_root, read_only=True)
     assert restored_ref.get_instrument(600519) is not None
     assert restored_ref.is_trading_day(date(2026, 10, 8)) is True
+
+
+def test_macos_deploy_edge_guards_active_backup_plist_safety_and_missing_db(
+    tmp_path: Path,
+) -> None:
+    """Verify rollback uses active pre-upgrade backup, safe plist lint, & empty root."""
+    # 1. Empty state_root with default doctor_runner returns ok=False without crashing
+    rel = _seed_release_dir(tmp_path / "rel_empty", version="0.1.0")
+    empty_state = tmp_path / "empty_state"
+    empty_state.mkdir()
+    empty_rep = run_macos_deploy_precheck(release_dir=rel, state_root=empty_state)
+    assert empty_rep.ok is False
+    assert empty_rep.doctor_ok is False
+
+    # 2. render_launchd_plist preserves live plist when plutil fails and escapes XML
+    plist_path = tmp_path / "LaunchAgents" / "org.ditto.workstation.plist"
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    plist_path.write_text("<valid-v1/>", encoding="utf-8")
+    template = rel / "deploy" / "macos" / "org.ditto.workstation.plist.template"
+    vals = {
+        "__DITTO_BIN__": "/opt/a&b/ditto",
+        "__DITTO_WEB_DIST_DIR__": "/opt/dist",
+        "__DITTO_CONFIG_ROOT__": "/opt/cfg",
+        "__DITTO_STATE_ROOT__": "/opt/state",
+        "__DITTO_CACHE_ROOT__": "/opt/cache",
+        "__DITTO_LOG_DIR__": "/opt/logs",
+        "__DITTO_PRODUCT_VERSION__": "0.1.0",
+        "__DITTO_GIT_SHA__": "sha1",
+        "__DITTO_API_CONTRACT_SHA256__": "c1",
+        "__DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH__": "l1",
+    }
+    with pytest.raises(MacOSDeployError) as exc_lint:
+        render_launchd_plist(
+            template_path=template,
+            output_plist=plist_path,
+            values=vals,
+            run_cmd=lambda _argv: (1, "", "xml syntax error"),
+        )
+    assert exc_lint.value.details["code"] == "MACOS_PLIST_INVALID"
+    assert plist_path.read_text(encoding="utf-8") == "<valid-v1/>"
+    render_launchd_plist(
+        template_path=template,
+        output_plist=plist_path,
+        values=vals,
+        run_cmd=lambda _argv: (0, "OK", ""),
+    )
+    assert "/opt/a&amp;b/ditto" in plist_path.read_text(encoding="utf-8")
+
+    # 3. Rollback blocks missing DB key in manifest AND cites active pre-upgrade backup
+    sr = tmp_path / "state_rb"
+    _seed_state_with_all_watermarks(sr)
+    (sr / "runtime").mkdir(parents=True, exist_ok=True)
+    (sr / "runtime" / ACTIVE_RELEASE_STATE_FILENAME).write_text(
+        json.dumps(
+            {
+                "active_release_dir": str(tmp_path / "rel_v9"),
+                "pre_cutover_backup_path": "/backups/day30-pre-v9.tar.gz",
+            }
+        ),
+        encoding="utf-8",
+    )
+    old_rel = _seed_release_dir(tmp_path / "rel_old", version="0.1.0")
+    (old_rel / RELEASE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "product_version": "0.1.0",
+                "git_sha": "old001",
+                "api_contract_sha256": "abc",
+                "environment_lock_hash": "lock",
+                # Intentionally omit "workstation" to verify fail-closed guard!
+                "max_supported_sqlite_versions": {"reference": 3, "lake_catalog": 2},
+                "pre_cutover_backup_path": "/backups/day1-stale.tar.gz",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MacOSDeployError) as exc_rb:
+        execute_macos_rollback(
+            MacOSDeployTarget(
+                release_dir=old_rel,
+                state_root=sr,
+                config_root=tmp_path / "cfg",
+                cache_root=tmp_path / "cache",
+                plist_path=plist_path,
+                port=8199,
+            ),
+            runtime=MacOSDeployRuntime(
+                run_cmd=lambda _argv: (0, "ok", ""),
+                http_get_json=lambda _url: (200, {"status": "ready"}),
+                retry_delay_seconds=0.0,
+            ),
+        )
+    assert exc_rb.value.details["code"] == "MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE"
+    assert "/backups/day30-pre-v9.tar.gz" in str(exc_rb.value)
+    assert "/backups/day1-stale.tar.gz" not in str(exc_rb.value)
+
+
+def test_frontend_dataset_cache_invalidation_map_matches_all_39_lake_datasets() -> None:
+    """Web DATASET_QUERY_PREFIX_MAP must match LAKE_DATASET_SPECS 1-to-1 (39 keys)."""
+    import re
+
+    repo_root = Path(__file__).resolve().parents[5]
+    ts_path = (
+        repo_root / "apps/web/src/features/system/model/dataset-cache-invalidation.ts"
+    )
+    text = ts_path.read_text(encoding="utf-8")
+    block = text.split("export const DATASET_QUERY_PREFIX_MAP")[1].split(
+        "export const ALL_LIVE_DOMAIN_QUERY_PREFIXES"
+    )[0]
+    web_keys = set(re.findall(r"^\t([a-z][a-z0-9_]+):", block, flags=re.MULTILINE))
+    backend_keys = set(LAKE_DATASET_SPECS.keys())
+    assert web_keys == backend_keys, (
+        f"missing={sorted(backend_keys - web_keys)}, "
+        f"extra={sorted(web_keys - backend_keys)}"
+    )

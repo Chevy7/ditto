@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
+from xml.sax.saxutils import escape as xml_escape
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.doctor import DataLakeDoctor
@@ -34,8 +35,14 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.exceptions import AppCommandError
+from ditto_application.processes.maintenance._catalog_and_verify import (
+    TARGET_CATALOG_VERSION,
+    TARGET_REFERENCE_VERSION,
+    TARGET_WORKSTATION_VERSION,
+)
 
 __all__ = [
+    "ACTIVE_RELEASE_STATE_FILENAME",
     "CURRENT_SUPPORTED_SQLITE_VERSIONS",
     "RELEASE_MANIFEST_FILENAME",
     "MacOSCutoverReceipt",
@@ -54,11 +61,12 @@ __all__ = [
 ]
 
 CURRENT_SUPPORTED_SQLITE_VERSIONS: Final[dict[str, int]] = {
-    "workstation": 8,
-    "reference": 3,
-    "lake_catalog": 2,
+    "workstation": TARGET_WORKSTATION_VERSION,
+    "reference": TARGET_REFERENCE_VERSION,
+    "lake_catalog": TARGET_CATALOG_VERSION,
 }
 RELEASE_MANIFEST_FILENAME: Final[str] = "release-manifest.json"
+ACTIVE_RELEASE_STATE_FILENAME: Final[str] = "macos_active_release.json"
 _LAUNCHD_LABEL: Final[str] = "org.ditto.workstation"
 _CORE_TIERS: Final[frozenset[str]] = frozenset({"C0", "C1"})
 _DEFAULT_PORT: Final[int] = 8100
@@ -111,6 +119,7 @@ class MacOSDeployTarget:
     cache_root: Path
     plist_path: Path
     port: int = _DEFAULT_PORT
+    data_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +368,7 @@ def run_macos_deploy_precheck(
     *,
     release_dir: Path,
     state_root: Path,
+    data_root: Path | None = None,
     git_sha: str | None = None,
     supported_sqlite_versions: Mapping[str, int] | None = None,
     doctor_runner: DoctorRunner | None = None,
@@ -376,6 +386,9 @@ def run_macos_deploy_precheck(
         errors.append(str(exc))
 
     resolved_state = state_root.expanduser().resolve()
+    resolved_data = (
+        data_root.expanduser().resolve() if data_root is not None else resolved_state
+    )
     populated_count, missing_core = _check_catalog_watermarks(resolved_state)
     if missing_core:
         errors.append(
@@ -386,16 +399,22 @@ def run_macos_deploy_precheck(
     if doctor_runner is not None:
         doctor_ok, failed_checks = doctor_runner(resolved_state)
     else:
-        doc_report = DataLakeDoctor(
-            lake_reader=LakePartitionReader(resolved_state / "lake"),
-            catalog_store=LakeCatalogStore(resolved_state, read_only=True),
-            reference_store=ReferenceStore(resolved_state, read_only=True),
-            backup_service=WorkstationBackupService(
-                ditto_backup_layout(resolved_state)
-            ),
-        ).run()
-        doctor_ok = doc_report.ok
-        failed_checks = tuple(c.name for c in doc_report.checks if c.status == "fail")
+        try:
+            doc_report = DataLakeDoctor(
+                lake_reader=LakePartitionReader(resolved_data / "lake"),
+                catalog_store=LakeCatalogStore(resolved_state, read_only=True),
+                reference_store=ReferenceStore(resolved_state, read_only=True),
+                backup_service=WorkstationBackupService(
+                    ditto_backup_layout(resolved_state)
+                ),
+            ).run()
+            doctor_ok = doc_report.ok
+            failed_checks = tuple(
+                c.name for c in doc_report.checks if c.status == "fail"
+            )
+        except (FileNotFoundError, OSError, sqlite3.Error) as exc:
+            doctor_ok = False
+            failed_checks = (f"doctor_init:{exc}",)
     if not doctor_ok:
         errors.append(
             f"DataLakeDoctor failed checks: {', '.join(failed_checks) or 'unknown'}"
@@ -404,7 +423,12 @@ def run_macos_deploy_precheck(
     sqlite_versions = read_sqlite_user_versions(resolved_state)
     for db_name, current_ver in sqlite_versions.items():
         supported_max = max_versions.get(db_name)
-        if supported_max is not None and current_ver > supported_max:
+        if supported_max is None:
+            errors.append(
+                f"{db_name}.sqlite PRAGMA user_version={current_ver} is absent from "
+                "target release max_supported_sqlite_versions"
+            )
+        elif current_ver > supported_max:
             errors.append(
                 f"{db_name}.sqlite PRAGMA user_version={current_ver} exceeds target "
                 f"release max supported v{supported_max}"
@@ -442,10 +466,10 @@ def render_launchd_plist(
     port: int = _DEFAULT_PORT,
     run_cmd: CommandRunner = _default_run_cmd,
 ) -> Path:
-    """Render macOS LaunchAgent plist, enforce 0600 permissions, and run plutil."""
+    """Render macOS LaunchAgent plist, lint temp copy first, then atomically install."""
     content = template_path.read_text(encoding="utf-8")
     for placeholder, replacement in values.items():
-        content = content.replace(placeholder, replacement)
+        content = content.replace(placeholder, xml_escape(replacement))
     if port != _DEFAULT_PORT:
         content = content.replace(
             f"<string>{_DEFAULT_PORT}</string>", f"<string>{port}</string>"
@@ -456,15 +480,19 @@ def render_launchd_plist(
             code="MACOS_PLIST_INCOMPLETE",
         )
     output_plist.parent.mkdir(parents=True, exist_ok=True)
-    atomic_bytes_write(content.encode("utf-8"), output_plist)
-    output_plist.chmod(0o600)
-
-    rc, _out, err = run_cmd(("plutil", "-lint", str(output_plist)))
-    if rc != 0:
-        raise MacOSDeployError(
-            f"plutil -lint rejected rendered plist: {err.strip() or rc}",
-            code="MACOS_PLIST_INVALID",
-        )
+    tmp_plist = output_plist.with_name(f".{output_plist.name}.tmp.{os.getpid()}")
+    try:
+        atomic_bytes_write(content.encode("utf-8"), tmp_plist)
+        tmp_plist.chmod(0o600)
+        rc, _out, err = run_cmd(("plutil", "-lint", str(tmp_plist)))
+        if rc != 0:
+            raise MacOSDeployError(
+                f"plutil -lint rejected rendered plist: {err.strip() or rc}",
+                code="MACOS_PLIST_INVALID",
+            )
+        tmp_plist.replace(output_plist)
+    finally:
+        tmp_plist.unlink(missing_ok=True)
     return output_plist
 
 
@@ -545,6 +573,97 @@ def _build_plist_values(
     }
 
 
+def _active_release_state_path(state_root: Path) -> Path:
+    return state_root / "runtime" / ACTIVE_RELEASE_STATE_FILENAME
+
+
+def _write_active_release_state(
+    *,
+    state_root: Path,
+    release_dir: Path,
+    manifest: MacOSReleaseManifest,
+) -> None:
+    payload = {
+        "active_release_dir": str(release_dir),
+        "product_version": manifest.product_version,
+        "git_sha": manifest.git_sha,
+        "pre_cutover_backup_path": manifest.pre_cutover_backup_path,
+        "max_supported_sqlite_versions": dict(manifest.max_supported_sqlite_versions),
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    state_path = _active_release_state_path(state_root)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_bytes_write(json_dumps_bytes(payload, indent=2, sort_keys=True), state_path)
+
+
+def _read_active_pre_cutover_backup_path(state_root: Path) -> str | None:
+    state_path = _active_release_state_path(state_root)
+    if not state_path.is_file():
+        return None
+    try:
+        raw = json_loads(state_path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    backup_ref = raw.get("pre_cutover_backup_path")
+    return str(backup_ref) if isinstance(backup_ref, str) and backup_ref else None
+
+
+def _activate_release_plist_and_verify(
+    *,
+    mode: Literal["cutover", "rollback"],
+    release_dir: Path,
+    target: MacOSDeployTarget,
+    manifest: MacOSReleaseManifest,
+    runtime: MacOSDeployRuntime,
+    sqlite_versions: dict[str, int] | None = None,
+) -> MacOSCutoverReceipt:
+    sr = target.state_root.expanduser().resolve()
+    cr = target.config_root.expanduser().resolve()
+    cache = target.cache_root.expanduser().resolve()
+    template = release_dir / "deploy" / "macos" / "org.ditto.workstation.plist.template"
+    render_launchd_plist(
+        template_path=template,
+        output_plist=target.plist_path,
+        values=_build_plist_values(
+            release_dir=release_dir,
+            state_root=sr,
+            config_root=cr,
+            cache_root=cache,
+            manifest=manifest,
+        ),
+        port=target.port,
+        run_cmd=runtime.run_cmd,
+    )
+    _kickstart_launchd(plist_path=target.plist_path, run_cmd=runtime.run_cmd)
+    ready_ok, actual_sha, sched_alive = _verify_live_endpoints(
+        port=target.port,
+        expected_git_sha=manifest.git_sha,
+        http_get_json=runtime.http_get_json,
+        retry_delay_seconds=runtime.retry_delay_seconds,
+    )
+    return MacOSCutoverReceipt(
+        mode=mode,
+        release_dir=str(release_dir),
+        plist_path=str(target.plist_path),
+        port=target.port,
+        product_version=manifest.product_version,
+        git_sha=manifest.git_sha,
+        api_contract_sha256=manifest.api_contract_sha256,
+        pre_cutover_backup_path=manifest.pre_cutover_backup_path,
+        readyz_ok=ready_ok,
+        status_git_sha=actual_sha,
+        scheduler_alive=sched_alive,
+        sqlite_versions=(
+            sqlite_versions
+            if sqlite_versions is not None
+            else read_sqlite_user_versions(sr)
+        ),
+        completed_at=datetime.now(UTC).isoformat(),
+    )
+
+
 def execute_macos_cutover(
     target: MacOSDeployTarget,
     *,
@@ -557,12 +676,11 @@ def execute_macos_cutover(
     rt = runtime or MacOSDeployRuntime()
     rel = target.release_dir.expanduser().resolve()
     sr = target.state_root.expanduser().resolve()
-    cr = target.config_root.expanduser().resolve()
-    cache = target.cache_root.expanduser().resolve()
 
     precheck = run_macos_deploy_precheck(
         release_dir=rel,
         state_root=sr,
+        data_root=target.data_root,
         git_sha=git_sha,
         supported_sqlite_versions=supported_sqlite_versions,
         doctor_runner=rt.doctor_runner,
@@ -598,43 +716,13 @@ def execute_macos_cutover(
         json_dumps_bytes(manifest.to_dict(), indent=2, sort_keys=True),
         rel / RELEASE_MANIFEST_FILENAME,
     )
-
-    template = rel / "deploy" / "macos" / "org.ditto.workstation.plist.template"
-    render_launchd_plist(
-        template_path=template,
-        output_plist=target.plist_path,
-        values=_build_plist_values(
-            release_dir=rel,
-            state_root=sr,
-            config_root=cr,
-            cache_root=cache,
-            manifest=manifest,
-        ),
-        port=target.port,
-        run_cmd=rt.run_cmd,
-    )
-    _kickstart_launchd(plist_path=target.plist_path, run_cmd=rt.run_cmd)
-    ready_ok, actual_sha, sched_alive = _verify_live_endpoints(
-        port=target.port,
-        expected_git_sha=git_sha,
-        http_get_json=rt.http_get_json,
-        retry_delay_seconds=rt.retry_delay_seconds,
-    )
-
-    return MacOSCutoverReceipt(
+    _write_active_release_state(state_root=sr, release_dir=rel, manifest=manifest)
+    return _activate_release_plist_and_verify(
         mode="cutover",
-        release_dir=str(rel),
-        plist_path=str(target.plist_path),
-        port=target.port,
-        product_version=manifest.product_version,
-        git_sha=git_sha,
-        api_contract_sha256=manifest.api_contract_sha256,
-        pre_cutover_backup_path=manifest.pre_cutover_backup_path,
-        readyz_ok=ready_ok,
-        status_git_sha=actual_sha,
-        scheduler_alive=sched_alive,
-        sqlite_versions=read_sqlite_user_versions(sr),
-        completed_at=datetime.now(UTC).isoformat(),
+        release_dir=rel,
+        target=target,
+        manifest=manifest,
+        runtime=rt,
     )
 
 
@@ -647,8 +735,6 @@ def execute_macos_rollback(
     rt = runtime or MacOSDeployRuntime()
     prev_rel = target.release_dir.expanduser().resolve()
     sr = target.state_root.expanduser().resolve()
-    cr = target.config_root.expanduser().resolve()
-    cache = target.cache_root.expanduser().resolve()
 
     prev_manifest = read_release_manifest(prev_rel)
     current_versions = read_sqlite_user_versions(sr)
@@ -656,14 +742,20 @@ def execute_macos_rollback(
     incompatible: list[str] = []
     for db_name, current_ver in current_versions.items():
         prev_max = prev_manifest.max_supported_sqlite_versions.get(db_name)
-        if prev_max is not None and current_ver > prev_max:
+        if prev_max is None:
+            incompatible.append(
+                f"{db_name}.sqlite on disk is v{current_ver} but is absent from "
+                "previous release max_supported_sqlite_versions"
+            )
+        elif current_ver > prev_max:
             incompatible.append(
                 f"{db_name}.sqlite on disk is v{current_ver} > "
                 f"previous release max v{prev_max}"
             )
     if incompatible:
         archive_ref = (
-            prev_manifest.pre_cutover_backup_path or "<pre-cutover-core-backup.tar.gz>"
+            _read_active_pre_cutover_backup_path(sr)
+            or "<pre-cutover-core-backup.tar.gz>"
         )
         backup_hint = (
             f"ditto ops restore-workstation --archive {archive_ref} --state-root {sr}"
@@ -675,40 +767,14 @@ def execute_macos_rollback(
             code="MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE",
         )
 
-    template = prev_rel / "deploy" / "macos" / "org.ditto.workstation.plist.template"
-    render_launchd_plist(
-        template_path=template,
-        output_plist=target.plist_path,
-        values=_build_plist_values(
-            release_dir=prev_rel,
-            state_root=sr,
-            config_root=cr,
-            cache_root=cache,
-            manifest=prev_manifest,
-        ),
-        port=target.port,
-        run_cmd=rt.run_cmd,
+    _write_active_release_state(
+        state_root=sr, release_dir=prev_rel, manifest=prev_manifest
     )
-    _kickstart_launchd(plist_path=target.plist_path, run_cmd=rt.run_cmd)
-    ready_ok, actual_sha, sched_alive = _verify_live_endpoints(
-        port=target.port,
-        expected_git_sha=prev_manifest.git_sha,
-        http_get_json=rt.http_get_json,
-        retry_delay_seconds=rt.retry_delay_seconds,
-    )
-
-    return MacOSCutoverReceipt(
+    return _activate_release_plist_and_verify(
         mode="rollback",
-        release_dir=str(prev_rel),
-        plist_path=str(target.plist_path),
-        port=target.port,
-        product_version=prev_manifest.product_version,
-        git_sha=prev_manifest.git_sha,
-        api_contract_sha256=prev_manifest.api_contract_sha256,
-        pre_cutover_backup_path=prev_manifest.pre_cutover_backup_path,
-        readyz_ok=ready_ok,
-        status_git_sha=actual_sha,
-        scheduler_alive=sched_alive,
+        release_dir=prev_rel,
+        target=target,
+        manifest=prev_manifest,
+        runtime=rt,
         sqlite_versions=current_versions,
-        completed_at=datetime.now(UTC).isoformat(),
     )

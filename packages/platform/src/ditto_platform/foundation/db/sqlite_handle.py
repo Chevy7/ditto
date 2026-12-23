@@ -13,6 +13,7 @@ from ditto_platform.foundation.db.sqlite_migrator import read_sqlite_user_versio
 
 __all__ = [
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "VALID_SYNCHRONOUS_MODES",
     "SQLiteDbHandle",
     "SQLiteSizeBudgetStatus",
     "SQLiteSynchronousMode",
@@ -21,7 +22,7 @@ __all__ = [
 ]
 
 type SQLiteSynchronousMode = Literal["NORMAL", "FULL"]
-_VALID_SYNCHRONOUS_MODES: Final[frozenset[str]] = frozenset({"NORMAL", "FULL"})
+VALID_SYNCHRONOUS_MODES: Final[frozenset[str]] = frozenset({"NORMAL", "FULL"})
 DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
 
 
@@ -42,7 +43,7 @@ def open_sqlite_path(
     synchronous: SQLiteSynchronousMode = "NORMAL",
 ) -> Generator[sqlite3.Connection]:
     """Open one SQLite database path with standard busy_timeout, FK & sync pragmas."""
-    if synchronous not in _VALID_SYNCHRONOUS_MODES:
+    if synchronous not in VALID_SYNCHRONOUS_MODES:
         msg = f"Invalid SQLite synchronous mode: {synchronous!r}"
         raise ValueError(msg)
     if readonly:

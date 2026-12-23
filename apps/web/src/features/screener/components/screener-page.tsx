@@ -213,22 +213,21 @@ export function ScreenerPage({
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 	const [latestRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
 
-	// React immediately to global QueryClock changes: clear future runs/modals & sync date
-	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	// React immediately to global QueryClock changes (including live cross-day rollover)
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
-		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		const nextSig = `${clockMode}|${effectiveClockDate}`;
 		if (nextSig === prevClockSigRef.current) return;
 		prevClockSigRef.current = nextSig;
 		setLatestRun(null);
 		setPlanModal(null);
 		setSelectedInstrumentId(null);
 		setQuickChartOpen(false);
-		if (clockMode === "historical" && clockAsOfDate) {
-			setObservationDate(clockAsOfDate);
-		} else if (clockMode === "live" && clockLiveDate) {
-			setObservationDate(clockLiveDate);
+		if (effectiveClockDate) {
+			setObservationDate(effectiveClockDate);
 		}
-	}, [clockAsOfDate, clockLiveDate, clockMode]);
+	}, [clockMode, effectiveClockDate]);
 
 	const currentSpec = useMemo<ScreenerSpecRequest>(
 		() => ({

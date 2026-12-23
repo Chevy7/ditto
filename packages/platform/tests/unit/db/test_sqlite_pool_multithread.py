@@ -200,3 +200,48 @@ class TestSQLitePoolCloseAll:
         pool.close()
         assert len(pool._all_connections) == 0
         assert pool._connection_count == 0
+
+    def test_get_connection_close_all_race_keeps_count_and_handles_consistent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Concurrent close_all() during connect must not leak handles or drift."""
+        import sqlite3 as sqlite3_mod
+
+        pool = SQLitePool(str(tmp_path / "race.db"), synchronous="FULL")
+        entered_connect = threading.Event()
+        close_done = threading.Event()
+        orig_connect = sqlite3_mod.connect
+        first_call = True
+
+        def _racy_connect(*args: Any, **kwargs: Any) -> sqlite3_mod.Connection:
+            nonlocal first_call
+            conn = orig_connect(*args, **kwargs)
+            if first_call:
+                first_call = False
+                entered_connect.set()
+                assert close_done.wait(timeout=5.0)
+            return conn
+
+        monkeypatch.setattr(sqlite3_mod, "connect", _racy_connect)
+
+        errors: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                conn = pool.get_connection()
+                assert int(conn.execute("PRAGMA synchronous").fetchone()[0]) == 2
+            except BaseException as exc:  # pragma: no cover - assertion guard
+                errors.append(exc)
+
+        t = threading.Thread(target=_worker)
+        t.start()
+        assert entered_connect.wait(timeout=5.0)
+        pool.close_all()
+        close_done.set()
+        t.join(timeout=5.0)
+
+        assert not errors
+        assert pool.active_connection_count == pool._connection_count
+        pool.close_all()
+        assert pool.active_connection_count == 0
+        assert pool._connection_count == 0

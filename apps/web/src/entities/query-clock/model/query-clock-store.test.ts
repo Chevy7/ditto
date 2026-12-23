@@ -44,7 +44,7 @@ describe("useQueryClockStore", () => {
 		const state = useQueryClockStore.getState();
 		expect(state.mode).toBe("live");
 		expect(state.asOfDate).toBeNull();
-		expect(state.tradingCalendarReady).toBe(false);
+		expect(state.isTradingCalendarReady).toBe(false);
 		expect(toQueryClockParams(state)).toBeNull();
 		expect(selectQueryClockKey(state)).toEqual({
 			mode: "live",
@@ -155,8 +155,15 @@ describe("useQueryClockStore", () => {
 		expect(useQueryClockStore.getState().mode).toBe("live");
 
 		useQueryClockStore.getState().enterHistorical("2026-10-10", "PRE_OPEN");
+		useQueryClockStore.getState().setLiveRefreshError({
+			targetDate: "2026-10-16",
+			targetPhase: "POST_CLOSE",
+			failedCount: 1,
+			message: "stale error",
+		});
 		useQueryClockStore.getState().returnToLive();
 		expect(useQueryClockStore.getState().mode).toBe("live");
 		expect(useQueryClockStore.getState().asOfDate).toBeNull();
+		expect(useQueryClockStore.getState().liveRefreshError).toBeNull();
 	});
 });

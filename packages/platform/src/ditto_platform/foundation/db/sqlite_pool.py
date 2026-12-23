@@ -15,15 +15,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ditto_platform.foundation.db.sqlite_handle import SQLiteSynchronousMode
+from ditto_platform.foundation.db.sqlite_handle import (
+    VALID_SYNCHRONOUS_MODES,
+    SQLiteSynchronousMode,
+)
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.observability import logger
-
-_VALID_SYNCHRONOUS_MODES: frozenset[str] = frozenset({"NORMAL", "FULL"})
 
 
 class _ThreadConnectionHandle:
@@ -48,20 +49,14 @@ def _finalize_thread_connection(
     conn: sqlite3.Connection,
     handles_lock: threading.Lock,
     live_handles: dict[int, tuple[sqlite3.Connection, weakref.finalize[Any, Any]]],
-    count_lock: threading.Lock,
-    count_box: list[int],
 ) -> None:
     """Deterministically close & untrack a SQLite connection when its thread exits."""
     try:
         conn.close()
     except sqlite3.Error:
         pass
-    removed = False
     with handles_lock:
-        removed = live_handles.pop(handle_id, None) is not None
-    if removed:
-        with count_lock:
-            count_box[0] = max(0, count_box[0] - 1)
+        live_handles.pop(handle_id, None)
 
 
 # 标识符引号（"name"）与标点旁空格不是结构差异（DDL 书写差异）
@@ -123,7 +118,7 @@ class SQLitePool:
                         漂移仅告警不拒绝）。
 
         """
-        if synchronous not in _VALID_SYNCHRONOUS_MODES:
+        if synchronous not in VALID_SYNCHRONOUS_MODES:
             msg = f"Invalid SQLite synchronous mode: {synchronous!r}"
             raise ValueError(msg)
         self._db_path = Path(db_path)
@@ -136,8 +131,6 @@ class SQLitePool:
         self._local = threading.local()
         self._generation = 0
         self._handle_id_seq = itertools.count(1)
-        self._count_box: list[int] = [0]
-        self._count_lock = threading.Lock()
         self._live_handles: dict[
             int, tuple[sqlite3.Connection, weakref.finalize[Any, Any]]
         ] = {}
@@ -174,8 +167,8 @@ class SQLitePool:
 
     @property
     def _connection_count(self) -> int:
-        with self._count_lock:
-            return self._count_box[0]
+        with self._all_connections_lock:
+            return len(self._live_handles)
 
     def synchronous_mode(self) -> int:
         """回读当前连接实际生效的 PRAGMA synchronous 数值（1=NORMAL, 2=FULL）."""
@@ -196,8 +189,25 @@ class SQLitePool:
                 conn.close()
             except sqlite3.Error:
                 pass
-            with self._count_lock:
-                self._count_box[0] = max(0, self._count_box[0] - 1)
+
+    def _open_configured_connection(self) -> sqlite3.Connection:
+        database = (
+            f"{self._db_path.resolve().as_uri()}?mode=ro"
+            if self._read_only
+            else str(self._db_path)
+        )
+        conn = sqlite3.connect(
+            database, uri=self._read_only, check_same_thread=False, timeout=30.0
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        if self._read_only:
+            conn.execute("PRAGMA query_only=ON;")
+        else:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute(f"PRAGMA synchronous={self._synchronous};")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        return conn
 
     def get_connection(self) -> sqlite3.Connection:
         """
@@ -210,45 +220,26 @@ class SQLitePool:
             SQLite 连接对象，row_factory 设置为 sqlite3.Row
 
         """
-        need_new_conn = False
-        local_handle: _ThreadConnectionHandle | None = getattr(
-            self._local, "handle", None
-        )
-
-        if local_handle is None or local_handle.generation != self._generation:
-            need_new_conn = True
-        else:
-            # 零 SQL 轻量 C 属性探针：捕获被外部 close() 的连接，避免 SELECT 1 往返
-            try:
-                _ = local_handle.conn.in_transaction
-            except sqlite3.ProgrammingError:
-                self._release_handle(local_handle)
-                need_new_conn = True
-
-        if need_new_conn:
-            database = (
-                f"{self._db_path.resolve().as_uri()}?mode=ro"
-                if self._read_only
-                else str(self._db_path)
+        while True:
+            with self._all_connections_lock:
+                current_gen = self._generation
+            local_handle: _ThreadConnectionHandle | None = getattr(
+                self._local, "handle", None
             )
-            conn = sqlite3.connect(
-                database, uri=self._read_only, check_same_thread=False, timeout=30.0
-            )
-            conn.row_factory = sqlite3.Row
-            # 启用外键约束 + WAL 模式 + 按库分级的 synchronous 耐久级别
-            conn.execute("PRAGMA foreign_keys = ON;")
-            if self._read_only:
-                conn.execute("PRAGMA query_only=ON;")
-            else:
-                conn.execute("PRAGMA journal_mode=WAL;")
-                conn.execute(f"PRAGMA synchronous={self._synchronous};")
-            conn.execute("PRAGMA busy_timeout=15000;")
+            if local_handle is not None and local_handle.generation == current_gen:
+                # 零 SQL 轻量 C 属性探针：捕获被外部 close() 的连接，避免 SELECT 1 往返
+                try:
+                    _ = local_handle.conn.in_transaction
+                    return local_handle.conn
+                except sqlite3.ProgrammingError:
+                    self._release_handle(local_handle)
 
+            conn = self._open_configured_connection()
             handle_id = next(self._handle_id_seq)
             handle = _ThreadConnectionHandle(
                 handle_id=handle_id,
                 conn=conn,
-                generation=self._generation,
+                generation=current_gen,
             )
             finalizer = weakref.finalize(
                 handle,
@@ -257,26 +248,26 @@ class SQLitePool:
                 conn,
                 self._all_connections_lock,
                 self._live_handles,
-                self._count_lock,
-                self._count_box,
             )
             finalizer.atexit = False
             with self._all_connections_lock:
+                if self._generation != current_gen:
+                    # close_all() raced during connect; discard & retry cleanly
+                    finalizer.detach()
+                    conn.close()
+                    continue
                 self._live_handles[handle_id] = (conn, finalizer)
+                total_count = len(self._live_handles)
             self._local.handle = handle
             self._local.conn = conn
-            local_handle = handle
 
-            with self._count_lock:
-                self._count_box[0] += 1
-                total_count = self._count_box[0]
-                if total_count >= self.WARN_CONNECTION_COUNT:
-                    logger.warning(
-                        "SQLite connection count exceeds warning threshold",
-                        event="connection_count_warning",
-                        count=total_count,
-                        threshold=self.WARN_CONNECTION_COUNT,
-                    )
+            if total_count >= self.WARN_CONNECTION_COUNT:
+                logger.warning(
+                    "SQLite connection count exceeds warning threshold",
+                    event="connection_count_warning",
+                    count=total_count,
+                    threshold=self.WARN_CONNECTION_COUNT,
+                )
 
             logger.debug(
                 "SQLite connection created",
@@ -285,9 +276,7 @@ class SQLitePool:
                 synchronous=self._synchronous,
                 total_count=total_count,
             )
-        if local_handle is None:
-            raise RuntimeError("SQLitePool failed to bind thread-local connection")
-        return local_handle.conn
+            return handle.conn
 
     def execute(self, sql: str, params: list[Any] | None = None) -> sqlite3.Cursor:
         """
@@ -536,9 +525,6 @@ class SQLitePool:
                     event="close_connection_failed",
                     error=str(e),
                 )
-
-        with self._count_lock:
-            self._count_box[0] = 0
 
         if hasattr(self._local, "handle"):
             self._local.handle = None

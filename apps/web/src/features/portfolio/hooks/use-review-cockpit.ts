@@ -118,10 +118,11 @@ export function useReviewCockpit({
 		});
 	}, [selectedTradeId]);
 
-	// React immediately to global QueryClock changes
-	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	// React immediately to global QueryClock changes (including live cross-day rollover)
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
-		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		const nextSig = `${clockMode}|${effectiveClockDate}`;
 		if (nextSig === prevClockSigRef.current) return;
 		prevClockSigRef.current = nextSig;
 		setSelectedLegId(null);
@@ -140,7 +141,7 @@ export function useReviewCockpit({
 			const [y, m] = clockLiveDate.split("-");
 			setCalendarYm({ year: Number(y) || 2026, month: Number(m) || 12 });
 		}
-	}, [clockAsOfDate, clockLiveDate, clockMode]);
+	}, [clockAsOfDate, clockLiveDate, clockMode, effectiveClockDate]);
 
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),

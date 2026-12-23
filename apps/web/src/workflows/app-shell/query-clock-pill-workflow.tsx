@@ -51,7 +51,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
 	const tradingCalendarDates = useQueryClockStore((state) => state.tradingCalendarDates);
-	const tradingCalendarReady = useQueryClockStore((state) => state.tradingCalendarReady);
+	const isTradingCalendarReady = useQueryClockStore((state) => state.isTradingCalendarReady);
 	const liveRefreshError = useQueryClockStore((state) => state.liveRefreshError);
 	const enterHistorical = useQueryClockStore((state) => state.enterHistorical);
 	const setPhase = useQueryClockStore((state) => state.setPhase);
@@ -65,7 +65,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 		liveDate,
 		livePhase,
 		tradingCalendarDates,
-		tradingCalendarReady,
+		isTradingCalendarReady,
 	});
 	const isHistorical = mode === "historical" && asOfDate !== null;
 	const isHealthError = healthQuery.isError;
@@ -236,17 +236,13 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 								</div>
 							</div>
 
-							{!tradingCalendarReady && (
+							{(!isTradingCalendarReady || !stepAvailability.canStepPrev) && stepAvailability.prevDisabledReason && (
 								<p
-									data-testid="query-clock-calendar-unready-reason"
-									className="text-xs text-(--color-foreground-tertiary)"
-								>
-									{stepAvailability.prevDisabledReason}
-								</p>
-							)}
-							{tradingCalendarReady && !stepAvailability.canStepPrev && stepAvailability.prevDisabledReason && (
-								<p
-									data-testid="query-clock-calendar-boundary-reason"
+									data-testid={
+										isTradingCalendarReady
+											? "query-clock-calendar-boundary-reason"
+											: "query-clock-calendar-unready-reason"
+									}
 									className="text-xs text-(--color-foreground-tertiary)"
 								>
 									{stepAvailability.prevDisabledReason}
@@ -262,9 +258,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 									<button
 										type="button"
 										data-testid="query-clock-refresh-retry"
-										onClick={() => {
-											void healthQuery.refetch();
-										}}
+										onClick={() => void healthQuery.refetch()}
 										className="rounded border border-(--risk-critical-fg)/50 bg-(--color-surface-1) px-2 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-surface-2)"
 									>
 										重试刷新
@@ -311,9 +305,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 										type="button"
 										data-testid="query-clock-health-retry"
 										disabled={healthQuery.isFetching}
-										onClick={() => {
-											void healthQuery.refetch();
-										}}
+										onClick={() => void healthQuery.refetch()}
 										className="rounded border border-(--risk-critical-fg)/50 bg-(--color-surface-1) px-2 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-surface-2) disabled:opacity-50"
 									>
 										{healthQuery.isFetching ? "重试中…" : "重新同步时钟"}
@@ -353,7 +345,7 @@ export function QueryClockTimeTravelBanner() {
 	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
 	const tradingCalendarDates = useQueryClockStore((state) => state.tradingCalendarDates);
-	const tradingCalendarReady = useQueryClockStore((state) => state.tradingCalendarReady);
+	const isTradingCalendarReady = useQueryClockStore((state) => state.isTradingCalendarReady);
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 	const returnToLive = useQueryClockStore((state) => state.returnToLive);
 
@@ -366,7 +358,7 @@ export function QueryClockTimeTravelBanner() {
 		liveDate,
 		livePhase,
 		tradingCalendarDates,
-		tradingCalendarReady,
+		isTradingCalendarReady,
 	});
 
 	return (

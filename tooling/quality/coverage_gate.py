@@ -342,6 +342,39 @@ def _eval_backend(
     return checks
 
 
+def _collect_web_branch_hints(
+    wdata: Mapping[str, object],
+    root: Path,
+    diff: Mapping[str, set[int]],
+) -> dict[str, list[str]]:
+    hints: dict[str, list[str]] = {}
+    for k, raw in wdata.items():
+        rel = normalize_repo_path(k, root)
+        changed = diff.get(rel)
+        if not changed or not isinstance(raw, dict):
+            continue
+        bmap = raw.get("branchMap")
+        bcounts = raw.get("b")
+        if not isinstance(bmap, dict) or not isinstance(bcounts, dict):
+            continue
+        file_hints: list[str] = []
+        for bid, meta in bmap.items():
+            counts = bcounts.get(bid)
+            if not isinstance(meta, dict) or not isinstance(counts, list):
+                continue
+            loc = meta.get("loc")
+            start = loc.get("start") if isinstance(loc, dict) else None
+            ln = start.get("line") if isinstance(start, dict) else None
+            if not isinstance(ln, int) or isinstance(ln, bool) or ln not in changed:
+                continue
+            missed = [i for i, c in enumerate(counts) if isinstance(c, int) and c == 0]
+            if missed:
+                file_hints.append(f"{rel}:{ln} (uncovered branch arms {missed})")
+        if file_hints:
+            hints[rel] = sorted(set(file_hints))
+    return hints
+
+
 def _eval_web(
     web_json: Path, root: Path, diff: Mapping[str, set[int]] | None, patch_floor: float
 ) -> GateCheck:
@@ -367,7 +400,14 @@ def _eval_web(
         wstates[rel] = (set(hits), {ln for ln, cnt in hits.items() if cnt > 0})
     if diff is None:
         return GateCheck("web-patch", True, "web-patch: skipped (no --base provided)")
-    return _patch("web-patch", wstates, diff, _is_web_src, patch_floor)
+    return _patch(
+        "web-patch",
+        wstates,
+        diff,
+        _is_web_src,
+        patch_floor,
+        branch_hints=_collect_web_branch_hints(wdata, root, diff),
+    )
 
 
 def evaluate_gate(
@@ -430,8 +470,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if c.uncovered:
             body = "\n".join(f"    {u}" for u in c.uncovered)
             print(f"[coverage-gate]   uncovered ({c.name}):\n{body}")
-        elif c.hints:
-            body = "\n".join(f"    {h}" for h in c.hints)
+        extra_hints = tuple(h for h in c.hints if h not in c.uncovered)
+        if extra_hints:
+            body = "\n".join(f"    {h}" for h in extra_hints)
             print(f"[coverage-gate]   patch uncovered hint ({c.name}):\n{body}")
     return 0 if rep.passed else 1
 

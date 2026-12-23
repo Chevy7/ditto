@@ -55,7 +55,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         ensure_schema: bool = True,
     ) -> None:
         if isinstance(database, str):
-            owned_pool = SQLitePool(database)
+            owned_pool = SQLitePool(database, synchronous="FULL")
             client = SQLiteClient(owned_pool)
         else:
             owned_pool = None
