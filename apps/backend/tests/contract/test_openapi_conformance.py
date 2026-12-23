@@ -256,6 +256,7 @@ _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
     ("/api/v1/research/judgments", {}, {}),
     ("/api/v1/portfolio/reviews", {}, {}),
     ("/api/v1/markets/universes", {}, {}),
+    ("/api/v1/markets/live-overview", {}, {}),
     (
         "/api/v1/markets/universes/{universe_id}/members",
         {"universe_id": SEEDED_UNIVERSE_ID},

@@ -94,6 +94,22 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 
+		// 0. /markets Overview renders Tier 2 6-group live global macro/crypto matrix (local-224 G8C)
+		await page.goto(`${webOrigin}/markets`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("markets-live-global-board")).toBeVisible();
+		for (const groupKey of [
+			"crypto",
+			"us_treasury_yield",
+			"precious_metal",
+			"fx_and_dxy",
+			"global_index",
+			"us_index_futures",
+		]) {
+			await expect(page.getByTestId(`live-market-group-${groupKey}`)).toBeVisible();
+		}
+		await expect(page.getByTestId("live-spread-US10Y")).toContainText("10Y-2Y");
+		await expect(page.getByTestId("live-spread-GC")).toContainText("期现");
+
 		// 1. Macro 4-Quadrants + ALFRED vintage revision + QueryClock historical time-travel
 		await page.goto(`${webOrigin}/markets?view=macro`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("macro-quadrant-erp")).toBeVisible();

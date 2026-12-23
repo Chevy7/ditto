@@ -27,6 +27,7 @@ from apps.backend.tests.fixtures.lake_v2_seed import (
     reset_fixture_lake_dataset,
     stage_fixture_dataset,
 )
+from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
@@ -35,12 +36,17 @@ from ditto_apps.openapi_contract import (
     canonical_openapi_bytes,
     create_openapi_app,
 )
-from ditto_apps.registry.container import make_async_app_container
+from ditto_apps.registry.container import _get_base_providers
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_data.live import EldtxExQuote, LiveMarketOverviewService
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.services.universe_store import UniverseWriter
+from ditto_data.sources.binance import BinanceTicker24hr
+from ditto_data.sources.cnbc import CnbcQuoteItem
+from ditto_data.sources.yahoo import YahooQuoteSnapshot
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import (
     DataCache,
     Environment,
@@ -302,6 +308,139 @@ def _seed_isolated_runtime(state: Path) -> None:
         bundle.seed_bootstrap.run()
 
 
+def _build_offline_live_overview_provider(fixed_now: datetime) -> Provider:
+    """Provide deterministic zero-network Tier 2 live quotes for contract fuzzing."""
+
+    class _OfflineBinance:
+        async def afetch_24hr_tickers(
+            self, symbols: Any = None
+        ) -> list[BinanceTicker24hr]:
+            del symbols
+            return [
+                BinanceTicker24hr(
+                    "BTCUSDT",
+                    42500.0,
+                    500.0,
+                    0.0119,
+                    43000.0,
+                    41900.0,
+                    42000.0,
+                    1000.0,
+                    4.25e7,
+                    fixed_now,
+                ),
+                BinanceTicker24hr(
+                    "ETHUSDT",
+                    2520.0,
+                    20.0,
+                    0.0080,
+                    2550.0,
+                    2490.0,
+                    2500.0,
+                    5000.0,
+                    1.26e7,
+                    fixed_now,
+                ),
+                BinanceTicker24hr(
+                    "SOLUSDT",
+                    96.5,
+                    -1.5,
+                    -0.0153,
+                    99.0,
+                    95.0,
+                    98.0,
+                    20000.0,
+                    1.93e6,
+                    fixed_now,
+                ),
+            ]
+
+    class _OfflineCnbc:
+        async def afetch_batch_quotes(self, symbols: Any) -> list[CnbcQuoteItem]:
+            del symbols
+            ts = fixed_now.isoformat()
+            return [
+                CnbcQuoteItem(
+                    "US2Y",
+                    "US 2Y",
+                    0.0420,
+                    True,
+                    0.0002,
+                    0.0048,
+                    0.0422,
+                    0.0418,
+                    0.0418,
+                    fixed_now,
+                    ts,
+                    True,
+                    "REG_MKT",
+                    "USD",
+                ),
+                CnbcQuoteItem(
+                    "US10Y",
+                    "US 10Y",
+                    0.0405,
+                    True,
+                    0.0001,
+                    0.0025,
+                    0.0408,
+                    0.0402,
+                    0.0404,
+                    fixed_now,
+                    ts,
+                    True,
+                    "REG_MKT",
+                    "USD",
+                ),
+                CnbcQuoteItem(
+                    ".DXY",
+                    "DXY",
+                    102.4,
+                    False,
+                    -0.2,
+                    -0.0019,
+                    102.8,
+                    102.1,
+                    102.6,
+                    fixed_now,
+                    ts,
+                    True,
+                    "REG_MKT",
+                    "USD",
+                ),
+            ]
+
+    class _OfflineEldtx:
+        async def afetch_quotes(
+            self, alias_codes: Any, *, timeout_seconds: float = 1.5
+        ) -> dict[str, EldtxExQuote]:
+            del alias_codes, timeout_seconds
+            return {}
+
+    class _OfflineYahoo:
+        async def afetch_quote(self, symbol: str) -> YahooQuoteSnapshot | None:
+            del symbol
+            return None
+
+    class _OfflineLiveOverviewProvider(Provider):
+        scope = Scope.APP
+
+        @provide(override=True)
+        def live_market_overview_service(
+            self, reference_store: ReferenceReaderPort
+        ) -> LiveMarketOverviewService:
+            return LiveMarketOverviewService(
+                reference_store=reference_store,
+                binance_client=_OfflineBinance(),
+                cnbc_client=_OfflineCnbc(),
+                yahoo_client=_OfflineYahoo(),
+                eltdx_client=_OfflineEldtx(),
+                clock=lambda: fixed_now,
+            )
+
+    return _OfflineLiveOverviewProvider()
+
+
 def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
     """Build and yield an isolated seeded ASGI contract environment."""
     state = root / "state"
@@ -350,7 +489,11 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
         _seed_isolated_runtime(state)
 
         canonical_schema = load_canonical_openapi()
-        container = make_async_app_container()
+        fixed_now = datetime(2024, 1, 15, 14, 30, tzinfo=UTC)
+        container = make_async_container(
+            *_get_base_providers(),
+            _build_offline_live_overview_provider(fixed_now),
+        )
 
         @asynccontextmanager
         async def _lifespan(target_app: FastAPI) -> AsyncGenerator[None]:

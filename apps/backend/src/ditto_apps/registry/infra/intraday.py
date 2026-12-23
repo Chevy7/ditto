@@ -45,6 +45,9 @@ from ditto_application.queries.intraday import (
     evaluate_live_preopen_anomalies,
     evaluate_live_watchlist_breakouts,
 )
+from ditto_application.queries.live_market_overview import (
+    LiveMarketOverviewQueryService,
+)
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.ingestion.wave_scheduler import (
@@ -63,6 +66,11 @@ from ditto_data.intraday_cache.protocols import (
     IntradayTickSourcePort,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.live import (
+    EldtxExQuoteClient,
+    LiveMarketOverviewConfig,
+    LiveMarketOverviewService,
+)
 from ditto_data.sources.eltdx import EldtxClientPool, EldtxIntradayAdapter
 from ditto_data.sources.tencent import TencentIfzqFallbackSource
 from ditto_kernel.reference import ReferenceReaderPort
@@ -504,6 +512,35 @@ class IntradayCompositionProvider(Provider):
             lake_query=lake_query,
             fallback_quote_source=fallback,
         )
+
+    @provide
+    def live_market_overview_service(
+        self,
+        reference_store: ReferenceReaderPort,
+        data_source_settings: DataSourceSettings,
+    ) -> Iterator[LiveMarketOverviewService]:
+        """Provide pure in-memory Tier 2 6-group live market overview service."""
+        eltdx_ex = EldtxExQuoteClient(
+            enabled=data_source_settings.eltdx_enabled,
+            timeout_seconds=min(3.0, data_source_settings.eltdx_timeout_seconds),
+        )
+        service = LiveMarketOverviewService(
+            reference_store=reference_store,
+            eltdx_client=eltdx_ex,
+            config=LiveMarketOverviewConfig(owns_clients=True),
+        )
+        try:
+            yield service
+        finally:
+            service.close()
+
+    @provide
+    def live_market_overview_query_service(
+        self,
+        live_service: LiveMarketOverviewService,
+    ) -> LiveMarketOverviewQueryService:
+        """Provide read-only application facade for /api/v1/markets/live-overview."""
+        return LiveMarketOverviewQueryService(live_service=live_service)
 
     @provide
     def live_pulse_query_service(

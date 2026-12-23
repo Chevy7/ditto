@@ -2393,6 +2393,47 @@
         "title": "APIResponse[LiveBacktestDriftResponse]",
         "type": "object"
       },
+      "APIResponse_LiveMarketOverviewResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LiveMarketOverviewResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[LiveMarketOverviewResponse]",
+        "type": "object"
+      },
       "APIResponse_LiveMicrostructureResponse_": {
         "properties": {
           "data": {
@@ -26872,6 +26913,231 @@
         "title": "LiveBacktestDriftResponse",
         "type": "object"
       },
+      "LiveMarketGroupKey": {
+        "enum": [
+          "crypto",
+          "us_treasury_yield",
+          "precious_metal",
+          "fx_and_dxy",
+          "global_index",
+          "us_index_futures"
+        ],
+        "type": "string"
+      },
+      "LiveMarketGroupResponse": {
+        "description": "One ordered group in the 6-group Tier 2 live market matrix.",
+        "properties": {
+          "group_key": {
+            "$ref": "#/components/schemas/LiveMarketGroupKey"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LiveMarketQuoteItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_key",
+          "title"
+        ],
+        "title": "LiveMarketGroupResponse",
+        "type": "object"
+      },
+      "LiveMarketOverviewResponse": {
+        "description": "Response payload for ``GET /api/v1/markets/live-overview``.",
+        "properties": {
+          "cache_hit": {
+            "title": "Cache Hit",
+            "type": "boolean"
+          },
+          "degraded_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Sources",
+            "type": "array"
+          },
+          "fetched_at": {
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LiveMarketGroupResponse"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fetched_at",
+          "cache_hit"
+        ],
+        "title": "LiveMarketOverviewResponse",
+        "type": "object"
+      },
+      "LiveMarketQuoteItemResponse": {
+        "description": "Single symbol row inside the Tier 2 6-group global live overview.",
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "change_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Amount"
+          },
+          "change_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Rate"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "day_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day High"
+          },
+          "day_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Low"
+          },
+          "freshness_state": {
+            "$ref": "#/components/schemas/LiveQuoteFreshnessState"
+          },
+          "group_key": {
+            "$ref": "#/components/schemas/LiveMarketGroupKey"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "is_yield_rate": {
+            "default": false,
+            "title": "Is Yield Rate",
+            "type": "boolean"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paired_spread_bps_or_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paired Spread Bps Or Points"
+          },
+          "paired_spread_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paired Spread Label"
+          },
+          "paired_spread_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivePairedSpreadUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Time"
+          },
+          "source_badge": {
+            "title": "Source Badge",
+            "type": "string"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "name",
+          "asset_class",
+          "group_key",
+          "freshness_state",
+          "source_badge",
+          "currency"
+        ],
+        "title": "LiveMarketQuoteItemResponse",
+        "type": "object"
+      },
       "LiveMicrostructureAuctionSummaryResponse": {
         "description": "Compact call-auction summary attached to live microstructure response.",
         "properties": {
@@ -27213,6 +27479,13 @@
         "title": "LiveMicrostructureResponse",
         "type": "object"
       },
+      "LivePairedSpreadUnit": {
+        "enum": [
+          "bps",
+          "points"
+        ],
+        "type": "string"
+      },
       "LivePulseResponse": {
         "description": "Response payload for ``GET /api/v1/today/live-pulse``.",
         "properties": {
@@ -27382,6 +27655,15 @@
         ],
         "title": "LivePulseResponse",
         "type": "object"
+      },
+      "LiveQuoteFreshnessState": {
+        "enum": [
+          "live",
+          "delayed_10m",
+          "stale",
+          "market_closed"
+        ],
+        "type": "string"
       },
       "LiveQuoteItemResponse": {
         "description": "One symbol's lightweight Tier-3 ephemeral live quote snapshot.",
@@ -58276,6 +58558,177 @@
           }
         },
         "summary": "Get Markets Industry Heatmap",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/markets/live-overview": {
+      "get": {
+        "description": "Read pure in-memory Tier 2 6-group live global market overview (0 lake I/O).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "markets_get_live_overview",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_LiveMarketOverviewResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Get Markets Live Overview",
         "tags": [
           "markets"
         ],

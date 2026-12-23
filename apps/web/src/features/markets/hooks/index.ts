@@ -1,2 +1,9 @@
 export { useMacroEvidence } from "./use-market-evidence";
-export { marketsKeys, useEtfRotation, useIndustryHeatmap, useMacroQuadrants } from "./use-markets";
+export {
+	liveMarketOverviewQueryOptions,
+	marketsKeys,
+	useEtfRotation,
+	useIndustryHeatmap,
+	useLiveMarketOverview,
+	useMacroQuadrants,
+} from "./use-markets";
