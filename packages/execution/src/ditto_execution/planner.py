@@ -68,6 +68,8 @@ class PlanContext:
     locked_instruments: set[InstrumentId] | None = None
     order_book: OrderBookReadOnly | None = None
     sizing_price_field: SizingPriceField = "close"
+    min_rebalance_notional_cny: float = 0.0
+    min_rebalance_weight_delta: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +173,8 @@ class SimpleExecutionPlanner:
             locked_instruments=locked,
             pre_check_fn=pre_check,
             sizing_price_field=sizing_price_field,
+            min_rebalance_notional_cny=context.min_rebalance_notional_cny,
+            min_rebalance_weight_delta=context.min_rebalance_weight_delta,
         )
         orders, blocked_orders = compute_diff(ctx, self._make_order)
 

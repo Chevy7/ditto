@@ -617,3 +617,182 @@ def test_star_and_bse_buy_min_qty_enforced_and_step1_allowed() -> None:
         _iid(1): 201,
         _iid(2): 101,
     }
+
+
+class TestLocal155AndLocal150TargetDiffFixes:
+    """Regression suite for local-155 (T+0 remainder) & local-150 (dust/lot merge)."""
+
+    def test_t0_etf_overnight_unfilled_buy_remainder_never_triggers_short_sell(
+        self,
+    ) -> None:
+        """T+0 ETF: 500 settled + 300 pending buy emits 500 SELL and 300 DEFER."""
+        from ditto_portfolio.accounting import CashAccountBuyingPower
+        from ditto_risk.constraints.checks import NoShortSellCheck
+        from ditto_risk.constraints.context import Decision, PreTradeContext
+
+        t0_rules = _instrument_rules(1, lot_size=100, settlement_cycle=0)
+        ctx = _ctx(
+            target_positions={},
+            account_positions={1: _position(1, quantity=500, available_quantity=500)},
+            pending_delta={1: 300},
+            instruments={1},
+            rules_map={1: t0_rules},
+            snaps_map={1: _snap(1, close=2.5)},
+            nav=100_000.0,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert len(orders) == 1
+        assert orders[0].direction is OrderSide.SELL
+        assert orders[0].quantity == 500
+
+        defer_reasons = [
+            b for b in blocked if b.reason == "deferred_unfilled_buy_remainder_shares"
+        ]
+        assert len(defer_reasons) == 1
+        assert defer_reasons[0].intended_quantity == 300
+
+        # Verify NoShortSellCheck accepts the liquidation sell with 0 false rejection.
+        pre_ctx = PreTradeContext(
+            account_view=ctx.account_view,
+            rules=ctx.instrument_rules,
+            market_snapshots=ctx.market_snapshots,
+            buying_power_model=CashAccountBuyingPower(),
+            pending_tickets=(),
+        )
+        res = NoShortSellCheck().check_order(orders[0], pre_ctx)
+        assert res.decision is Decision.ACCEPT
+
+    def test_round_lot_and_odd_lot_sell_consolidated_into_single_order(self) -> None:
+        """Selling 538 shares produces 1 order of 538 (single 5 CNY min commission)."""
+        from ditto_execution.cost_estimate import calc_cost
+
+        stock_rules = (
+            InstrumentDefinition(
+                instrument_id=_iid(1),
+                asset_class="stock",
+                exchange="XSHG",
+                currency="CNY",
+                tick_size=0.01,
+                lot_size=100,
+                multiplier=1.0,
+                board_segment="main",
+                lifecycle_state="normal",
+            ),
+            _trading_rule(1, settlement_cycle=1),
+            FeeSchedule(
+                instrument_id=_iid(1),
+                as_of_date="2026-05-10",
+                commission_rate=0.0003,
+                min_commission=5.0,
+                stamp_duty_rate=0.0005,
+                transfer_fee_rate=0.00001,
+            ),
+        )
+        ctx = _ctx(
+            target_positions={},
+            account_positions={1: _position(1, quantity=538, available_quantity=538)},
+            instruments={1},
+            rules_map={1: stock_rules},
+            snaps_map={1: _snap(1, close=10.0)},
+            nav=100_000.0,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert blocked == []
+        assert [(o.direction, o.quantity) for o in orders] == [(OrderSide.SELL, 538)]
+        # Commission is max(5.0, 5380*0.0003=1.614) = 5.0 ONCE (not 10.0).
+        est_cost = calc_cost(orders, ctx.market_snapshots, ctx.instrument_rules)
+        expected_cost = 5.0 + 5380.0 * 0.0005 + 5380.0 * 0.00001
+        assert est_cost == pytest.approx(expected_cost, rel=1e-9)
+
+    def test_low_cash_dust_sell_negative_cash_guarded(self) -> None:
+        """Low-cash account selling 1 share @ 2 CNY with 5 CNY min fee is blocked."""
+        stock_rules = (
+            InstrumentDefinition(
+                instrument_id=_iid(1),
+                asset_class="stock",
+                exchange="XSHG",
+                currency="CNY",
+                tick_size=0.01,
+                lot_size=100,
+                multiplier=1.0,
+                board_segment="main",
+                lifecycle_state="normal",
+            ),
+            _trading_rule(1, settlement_cycle=1),
+            FeeSchedule(
+                instrument_id=_iid(1),
+                as_of_date="2026-05-10",
+                commission_rate=0.0003,
+                min_commission=5.0,
+                stamp_duty_rate=0.0005,
+                transfer_fee_rate=0.00001,
+            ),
+        )
+        pos = _position(1, quantity=1, available_quantity=1, market_value=2.0)
+        low_cash_account = AccountView(
+            positions=MappingProxyType({_iid(1): pos}),
+            cash=CashBook(available=1.0, settled=1.0, frozen=0.0),
+            total_value=3.0,
+            nav=3.0,
+            exposure=2.0,
+        )
+        ctx = DiffContext(
+            target=_target({}),
+            account_view=low_cash_account,
+            pending_delta={},
+            all_instruments={_iid(1)},
+            instrument_rules={_iid(1): stock_rules},
+            market_snapshots={_iid(1): _snap(1, close=2.0)},
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert orders == []
+        assert len(blocked) == 1
+        assert blocked[0].reason == "sell_fee_exceeds_proceeds_negative_cash"
+
+    def test_min_rebalance_threshold_suppresses_tiny_drift_only(self) -> None:
+        """Tiny partial drift is deferred, while full liquidation still executes."""
+        ctx_drift = DiffContext(
+            target=_target({1: 0.5005}),
+            account_view=_account_view(
+                {1: _position(1, quantity=5000, market_value=50_000.0)},
+                nav=100_000.0,
+            ),
+            pending_delta={},
+            all_instruments={_iid(1)},
+            instrument_rules={},
+            market_snapshots={_iid(1): _snap(1, close=10.0)},
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+            min_rebalance_notional_cny=500.0,
+            min_rebalance_weight_delta=0.005,
+        )
+        orders, blocked = compute_diff(ctx_drift, _make_order)
+        assert orders == []
+        assert len(blocked) == 1
+        assert blocked[0].reason == "below_min_rebalance_threshold"
+
+        # Full exit (target_qty=0) is never suppressed by rebalance drift threshold.
+        ctx_exit = DiffContext(
+            target=_target({}),
+            account_view=_account_view(
+                {1: _position(1, quantity=10, market_value=100.0)},
+                nav=100_000.0,
+            ),
+            pending_delta={},
+            all_instruments={_iid(1)},
+            instrument_rules={},
+            market_snapshots={_iid(1): _snap(1, close=10.0)},
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+            min_rebalance_notional_cny=500.0,
+            min_rebalance_weight_delta=0.01,
+        )
+        exit_orders, _ = compute_diff(ctx_exit, _make_order)
+        assert [(o.direction, o.quantity) for o in exit_orders] == [
+            (OrderSide.SELL, 10)
+        ]

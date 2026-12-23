@@ -72,6 +72,7 @@ from ditto_features.panel.tradable_mask import (
     apply_tradable_mask,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.macro_regime import MacroRegimeEvaluator
 from ditto_strategy.specs.models import ScreenerFilterRule
 from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
 
@@ -619,6 +620,11 @@ def _slice_panel(
             if panel.benchmark_close is not None
             else None
         ),
+        macro_risk_off=(
+            np.ascontiguousarray(panel.macro_risk_off[idx])
+            if panel.macro_risk_off is not None
+            else None
+        ),
     )
 
 
@@ -1087,6 +1093,7 @@ class _PanelLoadSpec:
     filter_rules: Sequence[ScreenerFilterRule] = ()
     extra_lookback: int = 0
     defensive_asset_instrument_id: int | None = None
+    macro_regime_filter: MacroRegimeFilter = "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1259,6 +1266,47 @@ class DualSpeedBacktestService:
                 details=err.details,
             ) from exc
 
+    def _resolve_macro_risk_off_mask(
+        self,
+        *,
+        spec: _PanelLoadSpec,
+        vec_panel: VectorizedMarketPanel,
+        breadth_arr: npt.NDArray[np.float64] | None,
+    ) -> npt.NDArray[np.bool_] | None:
+        if spec.macro_regime_filter != "risk_on_only" or not vec_panel.dates:
+            return None
+        macro_dates = [date.fromisoformat(d_str) for d_str in vec_panel.dates]
+        breadth_override = (
+            {
+                macro_dates[i]: float(breadth_arr[i])
+                for i in range(len(macro_dates))
+                if math.isfinite(float(breadth_arr[i]))
+            }
+            if breadth_arr is not None
+            else None
+        )
+        snapshots = MacroRegimeEvaluator(
+            lake_reader=self._panel_builder.aligned_lake_reader,
+            reference_store=self._panel_builder.reference_store,
+        ).evaluate_series(
+            dates=macro_dates,
+            clock=spec.clock,
+            breadth_override=breadth_override,
+        )
+        # Override legacy MA60 fallback when macro curves or breadth exist.
+        if not any(
+            snap.regime_mode == "full_macro" or snap.breadth_pct is not None
+            for snap in snapshots.values()
+        ):
+            return None
+        return np.asarray(
+            [
+                not snapshots[d].allows_risk_on_only if d in snapshots else False
+                for d in macro_dates
+            ],
+            dtype=np.bool_,
+        )
+
     def _load_evaluated_panel(
         self,
         spec: _PanelLoadSpec,
@@ -1341,11 +1389,17 @@ class DualSpeedBacktestService:
             start_date=spec.start_date,
             cutoff=cutoff,
         )
+        macro_risk_off_arr = self._resolve_macro_risk_off_mask(
+            spec=spec,
+            vec_panel=vec_panel,
+            breadth_arr=breadth_arr,
+        )
         if (
             breadth_arr is not None
             or pre_idx is not None
             or atr20_arr is not None
             or bench_close_arr is not None
+            or macro_risk_off_arr is not None
         ):
             vec_panel = replace(
                 vec_panel,
@@ -1353,6 +1407,7 @@ class DualSpeedBacktestService:
                 pre_window_index_close=pre_idx,
                 atr_20=atr20_arr,
                 benchmark_close=bench_close_arr,
+                macro_risk_off=macro_risk_off_arr,
             )
         if (
             spec.defensive_asset_instrument_id is not None
@@ -1434,6 +1489,7 @@ class DualSpeedBacktestService:
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.config),
                 defensive_asset_instrument_id=request.config.defensive_asset_instrument_id,
+                macro_regime_filter=request.config.macro_regime_filter,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1469,6 +1525,7 @@ class DualSpeedBacktestService:
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.config),
                 defensive_asset_instrument_id=request.config.defensive_asset_instrument_id,
+                macro_regime_filter=request.config.macro_regime_filter,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1603,6 +1660,7 @@ class DualSpeedBacktestService:
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
                 defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
+                macro_regime_filter=request.base_config.macro_regime_filter,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1697,6 +1755,7 @@ class DualSpeedBacktestService:
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
                 defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
+                macro_regime_filter=request.base_config.macro_regime_filter,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1919,6 +1978,7 @@ class DualSpeedBacktestService:
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
                 defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
+                macro_regime_filter=request.base_config.macro_regime_filter,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)

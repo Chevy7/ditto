@@ -209,11 +209,8 @@ class TestExAnteSizingEngine:
             account_view=_holding_view(),
         )
 
-        assert outcome.orders == [(OrderSide.SELL, 200), (OrderSide.SELL, 27)]
-        assert outcome.decisions == [
-            ("sell", "accepted", None),
-            ("sell", "accepted", None),
-        ]
+        assert outcome.orders == [(OrderSide.SELL, 227)]
+        assert outcome.decisions == [("sell", "accepted", None)]
 
     @pytest.mark.parametrize(
         ("execution_close", "expected"), [(9.5, 10_500), (10.5, 9_500)]

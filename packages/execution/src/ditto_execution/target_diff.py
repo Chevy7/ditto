@@ -18,9 +18,9 @@ from ditto_execution.orders.model import Order
 from ditto_execution.quantity_rounding import (
     get_lot_size,
     get_microstructure,
-    sell_quantities,
     target_quantity,
 )
+from ditto_execution.reality.fee import AShareFeeModel
 from ditto_execution.targets import TargetPortfolioLike
 
 __all__ = [
@@ -57,6 +57,9 @@ class DiffContext:
     pre_check_fn: _PreCheckFn
     # 订单定量所用的快照价格字段
     sizing_price_field: SizingPriceField = "close"
+    # local-150: 可选最小调仓门槛（抑制微幅手续费净值波动引发的碎单）
+    min_rebalance_notional_cny: float = 0.0
+    min_rebalance_weight_delta: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,36 @@ def _handle_buy(
         )
 
 
+def _below_rebalance_threshold(
+    dr: DiffResult,
+    iid: InstrumentId,
+    ctx: DiffContext,
+) -> bool:
+    """Return True when a partial rebalance diff falls below configured dust floors."""
+    if dr.target_qty == 0:
+        return False
+    price = get_estimated_price(
+        ctx.market_snapshots,
+        iid,
+        sizing_price_field=ctx.sizing_price_field,
+    )
+    notional = abs(dr.diff_qty) * price
+    if (
+        ctx.min_rebalance_notional_cny > 0.0
+        and price > 0.0
+        and notional < ctx.min_rebalance_notional_cny
+    ):
+        return True
+    if ctx.min_rebalance_weight_delta > 0.0 and ctx.account_view.nav > 0.0:
+        target_w = ctx.target.positions.get(iid, 0.0)
+        current_w = (
+            (dr.effective_qty * price) / ctx.account_view.nav if price > 0.0 else 0.0
+        )
+        if abs(target_w - current_w) < ctx.min_rebalance_weight_delta:
+            return True
+    return False
+
+
 def _handle_sell(
     dr: DiffResult,
     iid: InstrumentId,
@@ -163,37 +196,84 @@ def _handle_sell(
     blocked: list[BlockedOrder],
     make_order: _MakeOrderFn,
 ) -> None:
-    """处理卖出逻辑 (T+1 上限, 100+1 拆分)。"""
+    """
+    处理卖出逻辑 (local-155 + local-150).
+
+    1. 全品种（含 T+0 ETF/可转债）统一以早盘已交收 ``available_quantity`` 为可卖上限；
+       前日未成交买单余量写入 ``deferred_unfilled_buy_remainder_shares`` 显式递延，
+       根除 ``NoShortSellCheck`` 盘前整笔误拒清仓单。
+    2. 同标的同日整手与零股合并为单一卖单（仅计 1 次 ¥5 最低佣金）。
+    3. 低现金账户卖出极小零股且预计费用高于成交额、会产出负可用现金时自动拦截。
+    """
     if dr.effective_qty <= 0:
         return
 
     sell_qty = -dr.diff_qty
-    actual_sell = min(sell_qty, dr.effective_qty)
-
-    # T+1 卖出上限
     position = ctx.account_view.positions.get(iid)
-    if position and iid in ctx.instrument_rules:
-        cycle = ctx.instrument_rules[iid][1].settlement_cycle
-        if cycle > 0:
-            sellable = position.available_quantity
-            pending_sell = ctx.pending_delta.get(iid, 0)
-            if pending_sell < 0:
-                sellable = max(0, sellable + pending_sell)
-            actual_sell = min(actual_sell, sellable)
-            if actual_sell < sell_qty:
-                blocked.append(
-                    BlockedOrder(
-                        instrument_id=iid,
-                        direction=OrderSide.SELL,
-                        intended_quantity=sell_qty - actual_sell,
-                        reason="t_plus1_not_sellable",
-                        severity=BlockSeverity.DEFER,
-                    )
-                )
+    raw_pending = ctx.pending_delta.get(iid, 0)
+    pending_buy = max(0, raw_pending)
+    pending_sell = max(0, -raw_pending)
 
-    if actual_sell > 0:
-        for qty in sell_quantities(actual_sell, dr.lot_size):
-            orders.append(make_order(iid, OrderSide.SELL, qty))
+    settled_available = position.available_quantity if position is not None else 0
+    sellable = max(0, settled_available - pending_sell)
+    actual_sell = min(sell_qty, sellable)
+
+    shortfall = sell_qty - actual_sell
+    if shortfall > 0:
+        unfilled_buy_defer = min(shortfall, pending_buy)
+        if unfilled_buy_defer > 0:
+            blocked.append(
+                BlockedOrder(
+                    instrument_id=iid,
+                    direction=OrderSide.SELL,
+                    intended_quantity=unfilled_buy_defer,
+                    reason="deferred_unfilled_buy_remainder_shares",
+                    severity=BlockSeverity.DEFER,
+                )
+            )
+        t_plus1_defer = shortfall - unfilled_buy_defer
+        if t_plus1_defer > 0:
+            blocked.append(
+                BlockedOrder(
+                    instrument_id=iid,
+                    direction=OrderSide.SELL,
+                    intended_quantity=t_plus1_defer,
+                    reason="t_plus1_not_sellable",
+                    severity=BlockSeverity.DEFER,
+                )
+            )
+
+    if actual_sell <= 0:
+        return
+
+    # local-150: 低现金碎单卖出负现金保护
+    price = get_estimated_price(
+        ctx.market_snapshots,
+        iid,
+        sizing_price_field=ctx.sizing_price_field,
+    )
+    rules = ctx.instrument_rules.get(iid)
+    if rules is not None and price > 0.0:
+        gross_proceeds = actual_sell * price
+        est_fee = sum(
+            AShareFeeModel.components(price, actual_sell, OrderSide.SELL, rules[2])
+        )
+        if est_fee > gross_proceeds and (
+            ctx.account_view.cash.available + gross_proceeds - est_fee < 0.0
+        ):
+            blocked.append(
+                BlockedOrder(
+                    instrument_id=iid,
+                    direction=OrderSide.SELL,
+                    intended_quantity=actual_sell,
+                    reason="sell_fee_exceeds_proceeds_negative_cash",
+                    severity=BlockSeverity.DEFER,
+                )
+            )
+            return
+
+    # local-150: 同标的同日整手与零股合并为单一卖单，避免双倍 ¥5 最低佣金。
+    orders.append(make_order(iid, OrderSide.SELL, actual_sell))
 
 
 def compute_diff(
@@ -212,6 +292,18 @@ def compute_diff(
         pre = ctx.pre_check_fn(iid, dr.diff_qty, ctx.market_snapshots)
         if pre is not None:
             blocked.append(pre)
+            continue
+
+        if _below_rebalance_threshold(dr, iid, ctx):
+            blocked.append(
+                BlockedOrder(
+                    instrument_id=iid,
+                    direction=OrderSide.BUY if dr.diff_qty > 0 else OrderSide.SELL,
+                    intended_quantity=abs(dr.diff_qty),
+                    reason="below_min_rebalance_threshold",
+                    severity=BlockSeverity.DEFER,
+                )
+            )
             continue
 
         if dr.diff_qty > 0:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_FLOOR
+from decimal import ROUND_FLOOR, Decimal
 from math import isfinite
 from types import MappingProxyType
 
@@ -22,6 +22,7 @@ from ditto_portfolio.accounting.dividends import (
     DividendLot,
 )
 from ditto_portfolio.accounting.fills import FillEvent
+from ditto_portfolio.accounting.lots import PositionLot, consume_lots_fifo
 from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 from ditto_portfolio.accounting.position import Position
 from ditto_portfolio.events import PositionChanged
@@ -99,6 +100,7 @@ class AccountView:
     nav: float
     exposure: float
     dividends: DividendBook = field(default_factory=DividendBook)
+    position_lots: tuple[PositionLot, ...] = field(default=(), compare=False)
 
     def position_weights(self) -> dict[InstrumentId, float] | None:
         """Value held shares at the account's existing marks and NAV."""
@@ -184,6 +186,16 @@ class Account:
             )
         self._floor_fractional_shares = floor_fractional_shares
         self._dividend_day_open: DividendBook | None = None
+        self._position_lots: list[PositionLot] = []
+
+    def seed_position_lots(self, lots: tuple[PositionLot, ...]) -> None:
+        """Restore immutable FIFO ``PositionLot`` entries onto this account."""
+        self._position_lots = list(lots)
+
+    @property
+    def position_lots(self) -> tuple[PositionLot, ...]:
+        """Immutable snapshot of tracked FIFO ``PositionLot`` entries."""
+        return tuple(self._position_lots)
 
     @property
     def positions(self) -> MappingProxyType[InstrumentId, Position]:
@@ -244,6 +256,7 @@ class Account:
             )
             if visible_events or visible_conversions
             else DividendBook(),
+            position_lots=tuple(self._position_lots),
         )
 
     def reserve_paid_subscription(self, allocation: PaidShareAllocation) -> None:
@@ -302,6 +315,17 @@ class Account:
         self._cash = replace(self._cash, frozen=max(0.0, self._cash.frozen - cost))
         self._positions[iid] = position
         self._dividends = book
+        if allocation.quantity > 0:
+            self._position_lots.append(
+                PositionLot(
+                    lot_id=f"rights:{allocation.issue_id}",
+                    instrument_id=int(iid),
+                    ticker=allocation.issue_id.split(":", 1)[0] or f"{int(iid):06d}",
+                    acquired_date=allocation.acquired_on,
+                    shares=Decimal(allocation.quantity),
+                    total_cost_cny=Decimal(allocation.quantity) * allocation.price,
+                )
+            )
 
     def settle_dividends(self, day: str) -> None:
         """Apply due cash and tax without making pending receivables spendable."""
@@ -489,6 +513,7 @@ class Account:
         # Atomic assignment — both succeed or neither
         self._apply_position_updates(position_updates)
         object.__setattr__(self, "_cash", new_cash)
+        self._update_position_lots_on_fill(fill)
         # Fire callback after state is committed
         if fill.direction == OrderSide.BUY and on_frozen is not None:
             on_frozen(fill.instrument_id, settle_date, fill.filled_quantity)
@@ -586,6 +611,38 @@ class Account:
             total_fees=existing.total_fees + fill.fee,
         )
         return {"upsert": (iid, new_pos)}
+
+    def _update_position_lots_on_fill(self, fill: FillEvent) -> None:
+        """Keep immutable FIFO ``PositionLot`` records synchronized with fills."""
+        iid_int = int(fill.instrument_id)
+        if fill.direction == OrderSide.BUY:
+            qty_dec = Decimal(fill.filled_quantity)
+            cost_dec = Decimal(str(fill.fill_price)) * qty_dec + Decimal(str(fill.fee))
+            self._position_lots.append(
+                PositionLot(
+                    lot_id=f"fill:{fill.fill_id}",
+                    instrument_id=iid_int,
+                    ticker=f"{iid_int:06d}",
+                    acquired_date=fill.event_time.date(),
+                    shares=qty_dec,
+                    total_cost_cny=max(Decimal("0"), cost_dec),
+                )
+            )
+            return
+        tracked = sum(
+            (lot.shares for lot in self._position_lots if lot.instrument_id == iid_int),
+            Decimal("0"),
+        )
+        if tracked <= Decimal("0"):
+            return
+        consume_qty = min(tracked, Decimal(fill.filled_quantity))
+        if consume_qty > Decimal("0"):
+            res = consume_lots_fifo(
+                self._position_lots,
+                instrument_id=iid_int,
+                shares_to_consume=consume_qty,
+            )
+            self._position_lots = list(res.remaining_lots)
 
     def _apply_position_updates(
         self,

@@ -17,6 +17,12 @@ from ditto_portfolio.rebalancing.turnover_optimizer import (
     extract_causal_return_scenarios,
     solve_turnover_penalized_weights,
 )
+from ditto_strategy.decision_core import (
+    CoreAllocationMethod,
+    clamp_target_weights,
+    compute_raw_allocation_weights,
+    compute_risk_parity_weights,
+)
 
 from ditto_backtest.vectorized.models import (
     TRADING_DAYS_PER_YEAR,
@@ -254,98 +260,29 @@ def apply_weight_constraints(
     """
     Normalize positive weights to ``investable``, drop below ``min_weight``, cap max.
 
-    Excess above ``max_single_weight`` redistributes proportionally to uncapped
-    positions; once all remaining positions sit at the cap, any remaining
-    surplus is retained in cash. Returns ``(weights, cap_clips, min_drops)``.
+    Delegates directly to shared ``ditto_strategy.decision_core.clamp_target_weights``
+    so Track 1, Track 2, and Wave 2 share one authoritative implementation.
     """
-    n = raw_weights.size
-    if n == 0 or investable <= _ZERO_TOL:
-        return np.zeros(n, dtype=np.float64), 0, 0
-
-    w = np.where(
-        np.isfinite(raw_weights) & (raw_weights > _ZERO_TOL), raw_weights, 0.0
-    ).astype(np.float64, copy=True)
-    total = float(np.sum(w))
-    if total <= _ZERO_TOL:
-        return np.zeros(n, dtype=np.float64), 0, 0
-    w = (w / total) * investable
-
-    min_drops = 0
-    if min_weight > _ZERO_TOL:
-        below = (w > _ZERO_TOL) & (w < min_weight - _ZERO_TOL)
-        min_drops = int(np.count_nonzero(below))
-        if min_drops > 0:
-            w[below] = 0.0
-            rem_sum = float(np.sum(w))
-            if rem_sum <= _ZERO_TOL:
-                return np.zeros(n, dtype=np.float64), 0, min_drops
-            w = (w / rem_sum) * investable
-
-    cap = min(1.0, max(_ZERO_TOL, float(max_single_weight)))
-    capped = np.zeros(n, dtype=np.bool_)
-    for _ in range(n + 1):
-        over = (~capped) & (w > cap + _ZERO_TOL)
-        if not np.any(over):
-            break
-        excess = float(np.sum(w[over] - cap))
-        w[over] = cap
-        capped |= over
-        free = (~capped) & (w > _ZERO_TOL)
-        free_sum = float(np.sum(w[free]))
-        if free_sum <= _ZERO_TOL:
-            break
-        w[free] += excess * (w[free] / free_sum)
-
-    cap_clips = int(np.count_nonzero(capped))
-    return w, cap_clips, min_drops
+    clamped = clamp_target_weights(
+        raw_weights,
+        cash_target=max(0.0, 1.0 - max(0.0, float(investable))),
+        max_single_weight=max_single_weight,
+        min_weight=min_weight,
+        redistribute_cap_excess=True,
+    )
+    return clamped.weights, clamped.single_weight_cap_clips, clamped.min_weight_drops
 
 
 def compute_risk_parity_weights_np(
     close_window: FloatArray2D,
     fallback_vol: FloatArray1D,
 ) -> FloatArray1D:
-    """Fast causal NumPy risk-parity weights over trailing closes (K <= 500)."""
-    k = fallback_vol.size
-    if k <= 1:
-        return np.ones(k, dtype=np.float64)
-    if close_window.shape[0] < _RISK_PARITY_MIN_OBS + 1:
-        inv_v = 1.0 / np.where(
-            np.isfinite(fallback_vol) & (fallback_vol > _MIN_VOL_FLOOR),
-            fallback_vol,
-            0.02,
-        )
-        return inv_v / float(np.sum(inv_v))
-
-    prev = close_window[:-1]
-    curr = close_window[1:]
-    valid = np.isfinite(prev) & np.isfinite(curr) & (prev > _ZERO_TOL)
-    rets = np.where(valid, (curr - prev) / np.where(valid, prev, 1.0), 0.0)
-    if np.count_nonzero(np.any(valid, axis=1)) < _RISK_PARITY_MIN_OBS:
-        inv_v = 1.0 / np.where(
-            np.isfinite(fallback_vol) & (fallback_vol > _MIN_VOL_FLOOR),
-            fallback_vol,
-            0.02,
-        )
-        return inv_v / float(np.sum(inv_v))
-
-    cov = np.atleast_2d(np.cov(rets, rowvar=False)).astype(np.float64)
-    cov = np.where(np.isfinite(cov), cov, 0.0)
-    cov = cov + np.eye(k, dtype=np.float64) * 1e-6
-
-    w = np.full(k, 1.0 / float(k), dtype=np.float64)
-    for _ in range(_RISK_PARITY_ITERS):
-        sigma_w = cov @ w
-        port_var = float(np.dot(w, sigma_w))
-        if port_var <= _ZERO_TOL:
-            break
-        rc = w * sigma_w
-        target = port_var / float(k)
-        w = w * np.sqrt(np.maximum(target / np.maximum(rc, _ZERO_TOL), 1e-6))
-        w_sum = float(np.sum(w))
-        if w_sum <= _ZERO_TOL:
-            return np.full(k, 1.0 / float(k), dtype=np.float64)
-        w /= w_sum
-    return w
+    """Fast causal NumPy risk-parity weights over trailing 60d closes (K <= 500)."""
+    return compute_risk_parity_weights(
+        close_window,
+        fallback_vol,
+        lookback_days=_RISK_PARITY_LOOKBACK,
+    )
 
 
 def _resolve_allocation_method(
@@ -370,24 +307,28 @@ def _raw_row_weights(
     take = chosen_idx.size
     if take == 0:
         return np.zeros(0, dtype=np.float64)
-    if method == "score_weight":
-        min_val = float(chosen_vals.min().item())
-        shifted = chosen_vals - min_val + 1e-6
-        total = float(shifted.sum().item())
-        if total > _ZERO_TOL:
-            return shifted / total
-        return np.full(take, 1.0 / float(take), dtype=np.float64)
-    if method == "inverse_vol" and panel is not None:
-        vol = panel.volatility_20d[row_idx, chosen_idx]
-        safe_vol = np.where(np.isfinite(vol) & (vol > _MIN_VOL_FLOOR), vol, 0.02)
-        inv = 1.0 / safe_vol
-        return inv / float(np.sum(inv))
-    if method == "risk_parity" and panel is not None:
-        start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
-        close_win = panel.close[start : row_idx + 1, chosen_idx]
-        fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
-        return compute_risk_parity_weights_np(close_win, fallback_vol)
-    return np.full(take, 1.0 / float(take), dtype=np.float64)
+    core_method: CoreAllocationMethod = (
+        method
+        if method in ("equal_weight", "score_weight", "inverse_vol", "risk_parity")
+        else "equal_weight"
+    )
+    vols: FloatArray1D | None = None
+    close_win: FloatArray2D | None = None
+    if panel is not None:
+        if core_method in ("inverse_vol", "risk_parity"):
+            vols = panel.volatility_20d[row_idx, chosen_idx]
+        if core_method == "risk_parity":
+            start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
+            close_win = panel.close[start : row_idx + 1, chosen_idx]
+    elif core_method in ("inverse_vol", "risk_parity"):
+        core_method = "equal_weight"
+    return compute_raw_allocation_weights(
+        method=core_method,
+        scores=chosen_vals,
+        volatilities=vols,
+        close_window=close_win,
+        risk_parity_lookback=_RISK_PARITY_LOOKBACK,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -535,20 +476,23 @@ def _compute_target_weights_and_counts(
                 chosen_vals=chosen_vals,
                 method=method,
             )
-            final_w, clips, drops = apply_weight_constraints(
+            chosen_inds = (
+                _resolve_chosen_industries(panel, row_idx, chosen_idx)
+                if spec.max_industry_weight is not None and chosen_idx.size > 0
+                else None
+            )
+            clamped = clamp_target_weights(
                 raw_w,
-                investable=investable,
+                cash_target=max(0.0, 1.0 - investable),
                 max_single_weight=spec.max_single_weight,
                 min_weight=spec.min_weight,
+                max_industry_weight=spec.max_industry_weight,
+                industries=chosen_inds,
+                redistribute_cap_excess=True,
             )
-            if spec.max_industry_weight is not None and chosen_idx.size > 0:
-                chosen_inds = _resolve_chosen_industries(panel, row_idx, chosen_idx)
-                if chosen_inds is not None:
-                    clips += _apply_row_industry_cap(
-                        final_w,
-                        chosen_inds,
-                        float(spec.max_industry_weight),
-                    )
+            final_w = clamped.weights
+            clips = clamped.single_weight_cap_clips + clamped.industry_cap_clips
+            drops = clamped.min_weight_drops
         weights[row_idx, chosen_idx] = final_w
         prev_weights = weights[row_idx].copy()
         row_cap_clips[row_idx] = clips
@@ -890,12 +834,15 @@ def _compute_causal_regime(
                 full_idx, window=bwin, min_samples=bwin, prefix_len=prefix_len
             )
         if cfg.macro_regime_filter == "risk_on_only":
-            macro_off = _rolling_below_ma(
-                full_idx,
-                window=_RISK_ON_MAX_WINDOW,
-                min_samples=_RISK_ON_MIN_SAMPLES,
-                prefix_len=prefix_len,
-            )
+            if panel.macro_risk_off is not None:
+                macro_off = panel.macro_risk_off.astype(np.bool_, copy=False)
+            else:
+                macro_off = _rolling_below_ma(
+                    full_idx,
+                    window=_RISK_ON_MAX_WINDOW,
+                    min_samples=_RISK_ON_MIN_SAMPLES,
+                    prefix_len=prefix_len,
+                )
 
     return _RegimeSignals(
         breadth_pct=breadth,

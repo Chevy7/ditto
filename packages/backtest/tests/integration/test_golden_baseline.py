@@ -172,19 +172,19 @@ class TestGoldenBaselineEngine010:
             end_date="2026-01-07",
             engine_version="0.1.0",
         ) == {
-            "final_nav": snapshot(998115.2921199998),
+            "final_nav": snapshot(998125.2921199998),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
-                    ("2026-01-06", 1009478.3921199997),
-                    ("2026-01-07", 998115.2921199998),
+                    ("2026-01-06", 1009488.3921199997),
+                    ("2026-01-07", 998125.2921199998),
                 )
             ),
-            "total_trades": snapshot(9),
-            "annualized_return": snapshot(-15.570288169118584),
-            "max_drawdown": snapshot(-1.1256407357205929),
-            "sharpe_ratio": snapshot(-0.6625360293523481),
-            "closed_trades": snapshot(4),
+            "total_trades": snapshot(7),
+            "annualized_return": snapshot(-15.467026842978404),
+            "max_drawdown": snapshot(-1.1256295851145581),
+            "sharpe_ratio": snapshot(-0.6569688660004114),
+            "closed_trades": snapshot(2),
             "win_rate": snapshot(100.0),
         }
 
@@ -208,21 +208,21 @@ class TestGoldenBaselineEngine010:
             end_date="2026-01-09",
             engine_version="0.1.0",
         ) == {
-            "final_nav": snapshot(1040603.6391199998),
+            "final_nav": snapshot(1040628.7401199999),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
-                    ("2026-01-06", 1009478.3921199997),
-                    ("2026-01-07", 998115.2921199998),
-                    ("2026-01-08", 1031010.5391199999),
-                    ("2026-01-09", 1040603.6391199998),
+                    ("2026-01-06", 1009488.3921199997),
+                    ("2026-01-07", 998125.2921199998),
+                    ("2026-01-08", 1031035.5401199999),
+                    ("2026-01-09", 1040628.7401199999),
                 )
             ),
-            "total_trades": snapshot(18),
-            "annualized_return": snapshot(1068.5038219689116),
-            "max_drawdown": snapshot(-1.1256407357205929),
-            "sharpe_ratio": snapshot(8.860022558258068),
-            "closed_trades": snapshot(10),
+            "total_trades": snapshot(13),
+            "annualized_return": snapshot(1070.2244221608119),
+            "max_drawdown": snapshot(-1.1256295851145581),
+            "sharpe_ratio": snapshot(8.862381691786968),
+            "closed_trades": snapshot(5),
             "win_rate": snapshot(100.0),
         }
 
@@ -287,20 +287,20 @@ class TestGoldenBaselineEngine020:
             end_date="2026-01-07",
             engine_version="0.2.0",
         ) == {
-            "final_nav": snapshot(997809.7001199998),
+            "final_nav": snapshot(997819.7001199998),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
                     ("2026-01-06", 1009500.9401199998),
-                    ("2026-01-07", 997809.7001199998),
+                    ("2026-01-07", 997819.7001199998),
                 )
             ),
-            "total_trades": snapshot(7),
-            "annualized_return": snapshot(-18.66625211941715),
-            "max_drawdown": snapshot(-1.1581207639697937),
-            "sharpe_ratio": snapshot(-0.8065272324780726),
-            "closed_trades": snapshot(4),
-            "win_rate": snapshot(25.0),
+            "total_trades": snapshot(5),
+            "annualized_return": snapshot(-18.566746812197465),
+            "max_drawdown": snapshot(-1.1571301754916083),
+            "sharpe_ratio": snapshot(-0.8018264852692393),
+            "closed_trades": snapshot(2),
+            "win_rate": snapshot(50.0),
         }
 
     def test_5day_etf_rotation_baseline(
@@ -323,22 +323,22 @@ class TestGoldenBaselineEngine020:
             end_date="2026-01-09",
             engine_version="0.2.0",
         ) == {
-            "final_nav": snapshot(1040694.5701199999),
+            "final_nav": snapshot(1040704.5701199999),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
                     ("2026-01-06", 1009500.9401199998),
-                    ("2026-01-07", 997809.7001199998),
-                    ("2026-01-08", 1030831.3701199999),
-                    ("2026-01-09", 1040694.5701199999),
+                    ("2026-01-07", 997819.7001199998),
+                    ("2026-01-08", 1030841.3701199999),
+                    ("2026-01-09", 1040704.5701199999),
                 )
             ),
-            "total_trades": snapshot(11),
-            "annualized_return": snapshot(1074.7487230147972),
-            "max_drawdown": snapshot(-1.1581207639697937),
-            "sharpe_ratio": snapshot(8.79250202441257),
-            "closed_trades": snapshot(6),
-            "win_rate": snapshot(50.0),
+            "total_trades": snapshot(9),
+            "annualized_return": snapshot(1075.4374969868115),
+            "max_drawdown": snapshot(-1.1571301754916083),
+            "sharpe_ratio": snapshot(8.79650315487084),
+            "closed_trades": snapshot(4),
+            "win_rate": snapshot(75.0),
         }
 
     def test_3day_etf_trend_swing_baseline(
@@ -402,20 +402,20 @@ class TestGoldenBaselineEngine030:
             end_date="2026-01-07",
             engine_version="0.3.0",
         ) == {
-            "final_nav": snapshot(997803.5001199999),
+            "final_nav": snapshot(997813.5001199999),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
                     ("2026-01-06", 1009500.9401199998),
-                    ("2026-01-07", 997803.5001199999),
+                    ("2026-01-07", 997813.5001199999),
                 )
             ),
-            "total_trades": snapshot(8),
-            "annualized_return": snapshot(-18.72788483907445),
-            "max_drawdown": snapshot(-1.1587349288262638),
-            "sharpe_ratio": snapshot(-0.8094395297043172),
-            "closed_trades": snapshot(4),
-            "win_rate": snapshot(25.0),
+            "total_trades": snapshot(6),
+            "annualized_return": snapshot(-18.62845431633935),
+            "max_drawdown": snapshot(-1.1577443403480787),
+            "sharpe_ratio": snapshot(-0.8047414568560982),
+            "closed_trades": snapshot(2),
+            "win_rate": snapshot(50.0),
         }
 
     def test_5day_etf_rotation_baseline(
@@ -438,22 +438,22 @@ class TestGoldenBaselineEngine030:
             end_date="2026-01-09",
             engine_version="0.3.0",
         ) == {
-            "final_nav": snapshot(1040963.4731199999),
+            "final_nav": snapshot(1040983.6761199998),
             "nav_series": snapshot(
                 (
                     ("2026-01-05", 999500.9401199998),
                     ("2026-01-06", 1009500.9401199998),
-                    ("2026-01-07", 997803.5001199999),
-                    ("2026-01-08", 1030932.1681199998),
-                    ("2026-01-09", 1040963.4731199999),
+                    ("2026-01-07", 997813.5001199999),
+                    ("2026-01-08", 1030947.1701199999),
+                    ("2026-01-09", 1040983.6761199998),
                 )
             ),
-            "total_trades": snapshot(16),
-            "annualized_return": snapshot(1093.4089846338911),
-            "max_drawdown": snapshot(-1.1587349288262638),
-            "sharpe_ratio": snapshot(8.82696701718468),
-            "closed_trades": snapshot(9),
-            "win_rate": snapshot(66.66666666666666),
+            "total_trades": snapshot(12),
+            "annualized_return": snapshot(1094.8226688127538),
+            "max_drawdown": snapshot(-1.1577443403480787),
+            "sharpe_ratio": snapshot(8.832122729383014),
+            "closed_trades": snapshot(5),
+            "win_rate": snapshot(80.0),
         }
 
     def test_3day_etf_trend_swing_baseline(
