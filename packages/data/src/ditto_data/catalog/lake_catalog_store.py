@@ -311,22 +311,30 @@ class LakeCatalogStore:
         state_root: Path,
         *,
         db_path: Path | None = None,
+        read_only: bool = False,
     ) -> None:
         resolved = state_root.expanduser()
         if not resolved.is_absolute():
             msg = f"state_root must be an absolute path, got {state_root!r}"
             raise ValueError(msg)
         self._state_root = resolved
-        self._state_root.mkdir(parents=True, exist_ok=True)
+        self._read_only = read_only
         self._db_path = (
             db_path.expanduser()
             if db_path is not None
             else self._state_root / "catalog" / "lake_catalog.sqlite"
         )
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        if read_only:
+            if not self._db_path.is_file():
+                msg = f"lake_catalog.sqlite not found at {self._db_path}"
+                raise FileNotFoundError(msg)
+        else:
+            self._state_root.mkdir(parents=True, exist_ok=True)
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._checkpoint_path = self._db_path.parent / _BOOTSTRAP_CHECKPOINT_FILENAME
         self._db = SQLiteDbHandle(self._db_path)
-        self._ensure_initialized()
+        if not read_only:
+            self._ensure_initialized()
 
     @property
     def state_root(self) -> Path:
@@ -350,6 +358,8 @@ class LakeCatalogStore:
 
     @contextmanager
     def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if not readonly and self._read_only:
+            raise PermissionError("LakeCatalogStore is open in read-only mode")
         with open_sqlite_path(self._db_path, readonly=readonly) as conn:
             yield conn
 
@@ -776,6 +786,8 @@ class LakeCatalogStore:
 
     def save_bootstrap_checkpoint(self, completed: Iterable[str]) -> None:
         """Atomically persist completed bootstrap partition tokens in ``catalog/``."""
+        if self._read_only:
+            raise PermissionError("LakeCatalogStore is open in read-only mode")
         checkpoint_path = self._checkpoint_path
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
@@ -798,6 +810,8 @@ class LakeCatalogStore:
 
     def clear_bootstrap_checkpoint(self) -> None:
         """Delete the bootstrap checkpoint file if present."""
+        if self._read_only:
+            raise PermissionError("LakeCatalogStore is open in read-only mode")
         self._checkpoint_path.unlink(missing_ok=True)
 
     def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:

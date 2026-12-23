@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
+from collections.abc import Callable
 from typing import Annotated
 
 from dishka import FromComponent
@@ -29,7 +32,7 @@ from ditto_application.processes.research.factor_lab import (
     build_preprocess_config,
     build_tradable_mask_config,
 )
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from ditto_apps.api.errors import raise_business_error
 from ditto_apps.api.routes._factor_common import (
@@ -188,6 +191,33 @@ async def run_fast_screen(
     )
 
 
+async def _run_cancellable_in_thread[T](
+    http_request: Request,
+    fn: Callable[[threading.Event], T],
+) -> T:
+    """Run blocking heavy compute in a worker thread with HTTP disconnect cancel."""
+    cancel_event = threading.Event()
+    worker = asyncio.create_task(asyncio.to_thread(fn, cancel_event))
+
+    async def _watch_disconnect() -> None:
+        while not worker.done():
+            if await http_request.is_disconnected():
+                cancel_event.set()
+                return
+            await asyncio.sleep(0.05)
+
+    watcher = asyncio.create_task(_watch_disconnect())
+    try:
+        return await worker
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
 @router.post(
     "/parameter-sweep",
     response_model=APIResponse[ParameterSweepResponse],
@@ -195,6 +225,7 @@ async def run_fast_screen(
 )
 @inject
 async def run_parameter_sweep(
+    http_request: Request,
     body: ParameterSweepRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[ParameterSweepResponse]:
@@ -229,7 +260,10 @@ async def run_parameter_sweep(
         record_trials=body.record_trials,
     )
     try:
-        out = await asyncio.to_thread(service.run_parameter_sweep, req)
+        out = await _run_cancellable_in_thread(
+            http_request,
+            lambda cancel_ev: service.run_parameter_sweep(req, cancel_event=cancel_ev),
+        )
     except AppValidationError as exc:
         raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
@@ -288,6 +322,7 @@ async def run_parameter_sweep(
 )
 @inject
 async def run_walk_forward(
+    http_request: Request,
     body: WalkForwardRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[WalkForwardResponse]:
@@ -325,7 +360,10 @@ async def run_walk_forward(
         base_config=cfg,
     )
     try:
-        out = await asyncio.to_thread(service.run_walk_forward, req)
+        out = await _run_cancellable_in_thread(
+            http_request,
+            lambda cancel_ev: service.run_walk_forward(req, cancel_event=cancel_ev),
+        )
     except AppValidationError as exc:
         raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:

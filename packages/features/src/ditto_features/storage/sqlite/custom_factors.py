@@ -85,12 +85,23 @@ def _row_to_external_signal(row: sqlite3.Row) -> ExternalAlphaSignalRow:
 class _WorkstationSQLiteBase:
     """Shared pool/path connection & transaction helper for workstation tables."""
 
-    def __init__(self, target: SQLitePool | Path) -> None:
+    def __init__(
+        self,
+        target: SQLitePool | Path,
+        *,
+        read_only: bool = False,
+    ) -> None:
+        self._read_only = read_only
         if isinstance(target, Path):
             self._pool: SQLitePool | None = None
             self._db_path: Path | None = target.expanduser()
-            self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            self.init_schema()
+            if read_only:
+                if not self._db_path.is_file():
+                    msg = f"workstation.sqlite not found at {self._db_path}"
+                    raise FileNotFoundError(msg)
+            else:
+                self._db_path.parent.mkdir(parents=True, exist_ok=True)
+                self.init_schema()
         else:
             self._pool = target
             self._db_path = None
@@ -100,6 +111,9 @@ class _WorkstationSQLiteBase:
         raise NotImplementedError
 
     def _apply_ddl(self, ddl: str) -> None:
+        if self._read_only:
+            msg = f"{type(self).__name__} is open in read-only mode"
+            raise PermissionError(msg)
         if self._pool is not None:
             client = SQLiteClient(self._pool)
             client.executescript(ddl)
@@ -116,6 +130,9 @@ class _WorkstationSQLiteBase:
 
     @contextmanager
     def _connection(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if not readonly and self._read_only:
+            msg = f"{type(self).__name__} is open in read-only mode"
+            raise PermissionError(msg)
         if self._pool is not None:
             yield self._pool.get_connection()
             return

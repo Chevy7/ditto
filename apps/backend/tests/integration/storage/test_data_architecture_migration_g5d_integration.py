@@ -1048,7 +1048,7 @@ def test_g5d_dry_run_is_zero_mutation_and_reports_full_plan(tmp_path: Path) -> N
     } == {
         "reference": (2, 3),
         "lake_catalog": (1, 2),
-        "workstation": (6, 7),
+        "workstation": (6, 8),
     }
 
     after = _snapshot_tree(state_root)
@@ -1166,11 +1166,11 @@ def _assert_sqlite_triad_and_plans(state_root: Path, expected_ev_hash: str) -> N
                 "WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall()
         }
-        assert len(ws_tables) == 51
+        assert len(ws_tables) == 52
         for retired in _RETIRED_PRE_V6_TABLES:
             assert retired not in ws_tables
     _assert_all_tables_strict(ws_db, ws_tables)
-    assert len(REFERENCE_TABLE_NAMES) + len(CATALOG_TABLE_NAMES) + len(ws_tables) == 64
+    assert len(REFERENCE_TABLE_NAMES) + len(CATALOG_TABLE_NAMES) + len(ws_tables) == 65
 
     with closing(sqlite3.connect(str(ref_db))) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
@@ -1241,7 +1241,7 @@ def _assert_sqlite_triad_and_plans(state_root: Path, expected_ev_hash: str) -> N
         assert "idx_dq_anomaly_open" in plan_cat
 
     with closing(sqlite3.connect(str(ws_db))) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         row = conn.execute(
             "SELECT event_hash FROM ledger_event WHERE event_id = 'ev-g5d-001'"
         ).fetchone()

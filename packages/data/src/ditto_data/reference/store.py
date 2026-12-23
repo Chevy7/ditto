@@ -138,19 +138,26 @@ class ReferenceStore:
         state_root: Path,
         *,
         db_path: Path | None = None,
+        read_only: bool = False,
     ) -> None:
         resolved = state_root.expanduser()
         if not resolved.is_absolute():
             msg = f"state_root must be an absolute path, got {state_root!r}"
             raise ValueError(msg)
         self._state_root = resolved
-        self._state_root.mkdir(parents=True, exist_ok=True)
+        self._read_only = read_only
         self._db_path = (
             db_path.expanduser()
             if db_path is not None
             else self._state_root / "reference" / "reference.sqlite"
         )
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        if read_only:
+            if not self._db_path.is_file():
+                msg = f"reference.sqlite not found at {self._db_path}"
+                raise FileNotFoundError(msg)
+        else:
+            self._state_root.mkdir(parents=True, exist_ok=True)
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db = SQLiteDbHandle(self._db_path)
         self._calendar_lock = threading.Lock()
         self._calendar_local_writes = 0
@@ -161,7 +168,8 @@ class ReferenceStore:
         self._master_local_writes = 0
         self._master_cache_sig: tuple[_FileSig, int] | None = None
         self._master_snapshot: ReferenceMasterSnapshot | None = None
-        self._ensure_initialized()
+        if not read_only:
+            self._ensure_initialized()
 
     @property
     def state_root(self) -> Path:
@@ -180,6 +188,8 @@ class ReferenceStore:
 
     @contextmanager
     def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if not readonly and self._read_only:
+            raise PermissionError("ReferenceStore is open in read-only mode")
         with open_sqlite_path(self._db_path, readonly=readonly) as conn:
             yield conn
 

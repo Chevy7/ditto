@@ -4,12 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from pathlib import Path
+from typing import Literal, Protocol, runtime_checkable
 
 __all__ = [
     "StrategyTrialCounterRow",
     "StrategyTrialCounterStorePort",
+    "TrialCounterResetAudit",
+    "TrialDedupEntry",
+    "TrialRecordBatchResult",
+    "TrialScope",
 ]
+
+type TrialScope = Literal["candidate", "walk_forward_design"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +28,35 @@ class StrategyTrialCounterRow:
     sharpe_samples: tuple[float, ...]
     best_sharpe: float | None
     updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class TrialDedupEntry:
+    """One deduplicated statistical trial candidate or Walk-Forward design."""
+
+    dedup_key: str
+    spec_fingerprint: str
+    sharpe: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TrialRecordBatchResult:
+    """Atomic result of idempotent trial deduplication + counter update."""
+
+    counter: StrategyTrialCounterRow
+    newly_recorded_count: int
+    duplicate_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class TrialCounterResetAudit:
+    """Audit receipt returned after snapshot-and-reset of trial counters."""
+
+    archived_snapshot_path: Path | None
+    archived_counters: tuple[StrategyTrialCounterRow, ...]
+    cleared_counter_count: int
+    cleared_dedup_count: int
+    reset_at: str
 
 
 @runtime_checkable
@@ -37,6 +73,17 @@ class StrategyTrialCounterStorePort(Protocol):
         """Atomically increment cumulative trial count and append Sharpe samples."""
         ...
 
+    def record_strategy_trials_idempotent(
+        self,
+        strategy_family: str,
+        entries: Sequence[TrialDedupEntry],
+        *,
+        trial_scope: TrialScope,
+        record: bool = True,
+    ) -> TrialRecordBatchResult:
+        """Deduplicate ``entries`` and increment counter in one SQLite transaction."""
+        ...
+
     def get_strategy_trial_counter(
         self,
         strategy_family: str,
@@ -50,4 +97,13 @@ class StrategyTrialCounterStorePort(Protocol):
         limit: int = 100,
     ) -> list[StrategyTrialCounterRow]:
         """List strategy trial counters ordered by most recently updated."""
+        ...
+
+    def reset_strategy_trial_counters(
+        self,
+        *,
+        archive_dir: Path | None = None,
+        reason: str = "pre_v010_baseline_reset",
+    ) -> TrialCounterResetAudit:
+        """Export an archive snapshot then atomically clear counters and dedup keys."""
         ...

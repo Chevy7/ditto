@@ -279,6 +279,8 @@ class StrategyStorageProvider(Provider):
 
 def open_strategy_trial_counter_store(
     pool: SQLitePool | Path,
+    *,
+    read_only: bool = False,
 ) -> StrategyTrialCounterStorePort:
     """Construct a workstation-backed trial counter store for SDK usage."""
-    return SQLiteStrategyTrialCounterStore(pool)
+    return SQLiteStrategyTrialCounterStore(pool, read_only=read_only)

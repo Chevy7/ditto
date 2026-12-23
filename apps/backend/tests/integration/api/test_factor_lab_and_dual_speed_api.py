@@ -595,7 +595,9 @@ def test_dual_speed_wf_overlap_and_config_sweep_axes(tmp_path: Path) -> None:
             assert wf_data["dsr"]["n_observations"] <= 60
             counter = store.get_strategy_trial_counter("wf_overlap_family")
             assert counter is not None
-            assert counter.trial_count >= len(wf_data["folds"]) * 2
+            # Meta-strategy independent counting: 1 WF design = 1 trial (not F*P)
+            assert counter.trial_count == 1
+            assert len(counter.sharpe_samples) == 1
 
             # Parameter sweep applies rebalance_days and max_adv_participation
             r_sweep_cfg = client.post(

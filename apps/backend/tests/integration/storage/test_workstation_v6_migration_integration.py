@@ -704,7 +704,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
 
         # 1. Pre-migration online backup + SHA-256 sidecar verified
         backup_dir = ws_path.parent / "pre_migration_backups"
-        backups = sorted(backup_dir.glob("workstation_v5_to_v7_*.sqlite"))
+        backups = sorted(backup_dir.glob("workstation_v5_to_v8_*.sqlite"))
         assert len(backups) == 1
         backup_file = backups[0]
         sha_file = Path(f"{backup_file}.sha256")
@@ -718,7 +718,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
         conn = pool.get_connection()
 
         # 2. Schema version, integrity_check, foreign_key_check
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert [
             str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
         ] == ["ok"]
@@ -734,7 +734,7 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
                 """
             ).fetchall()
         }
-        assert len(table_defs) == 51
+        assert len(table_defs) == 52
         assert (_RETIRED_PRE_0021_TABLES - {"strategy_spec"}).isdisjoint(table_defs)
         # In v7, strategy_spec is the canonical singular 5-block spec table (not v1).
         spec_cols = {

@@ -374,11 +374,11 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     assert payload["skipped_legacy_metadata_tables"] == {"legacy_v1_zombie_bars": 25}
     assert payload["attachment_files_copied"] == 1
 
-    # Verify workstation.sqlite v7 has trading + repatriated + active metadata ONLY.
+    # Verify workstation.sqlite v8 has trading + repatriated + active metadata ONLY.
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     assert ws_db.is_file()
     with closing(sqlite3.connect(str(ws_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 7
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 8
         tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")

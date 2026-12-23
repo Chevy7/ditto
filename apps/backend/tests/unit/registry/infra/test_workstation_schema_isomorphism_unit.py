@@ -207,7 +207,7 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> No
     try:
         initialize_workstation_storage(auth_pool)
         auth_conn = auth_pool.get_connection()
-        assert auth_conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert auth_conn.execute("PRAGMA user_version").fetchone()[0] == 8
 
         auth_tables = {
             str(r[0])
@@ -216,13 +216,13 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> No
                 "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall()
         }
-        assert len(auth_tables) == 51
+        assert len(auth_tables) == 52
 
         domain_snapshots = _collect_domain_memory_tables()
-        # 17 execution + 6 strategy specs + 4 strategy runs/artifacts/trials
-        # + 8 analysis + 2 features + 1 alerts + 3 R4 risk = 41 tables
+        # 17 execution + 6 strategy specs + 5 strategy runs/artifacts/trials/dedup
+        # + 8 analysis + 2 features + 1 alerts + 3 R4 risk = 42 tables
         # (remaining 10 are 5 universe + 4 research control-plane + 1 maintenance)
-        assert len(domain_snapshots) == 41
+        assert len(domain_snapshots) == 42
 
         for tbl, (source_name, domain_snap) in sorted(domain_snapshots.items()):
             assert tbl in auth_tables, (
@@ -312,7 +312,7 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
     try:
         ws_db = container.get(WorkstationDatabase)
         assert ws_db.schema_initialized is True
-        assert ws_db.pool.user_version() == 7
+        assert ws_db.pool.user_version() == 8
 
         ddl_calls: list[str] = []
         ddl_re = re.compile(r"^\s*(?:CREATE|ALTER|DROP)\b", re.IGNORECASE)

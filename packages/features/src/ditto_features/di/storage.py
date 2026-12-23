@@ -114,13 +114,19 @@ class FeaturesStorageProvider(Provider):
     )
 
 
-def open_custom_factor_store(pool: SQLitePool | Path) -> CustomFactorStorePort:
+def open_custom_factor_store(
+    pool: SQLitePool | Path,
+    *,
+    read_only: bool = False,
+) -> CustomFactorStorePort:
     """Construct a workstation-backed ``CustomFactorStorePort`` for SDK usage."""
-    return SQLiteCustomFactorStore(pool)
+    return SQLiteCustomFactorStore(pool, read_only=read_only)
 
 
 def open_external_alpha_signal_store(
     pool: SQLitePool | Path,
+    *,
+    read_only: bool = False,
 ) -> ExternalAlphaSignalStorePort:
     """Construct a workstation-backed ``ExternalAlphaSignalStorePort`` for SDK usage."""
-    return SQLiteExternalAlphaSignalStore(pool)
+    return SQLiteExternalAlphaSignalStore(pool, read_only=read_only)

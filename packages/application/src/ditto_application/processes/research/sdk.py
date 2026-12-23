@@ -183,6 +183,7 @@ class ResearchWorkspace:
         data_root: str | Path,
         *,
         state_root: str | Path | None = None,
+        read_only: bool = True,
     ) -> None:
         resolved_data = Path(data_root).expanduser().resolve(strict=False)
         resolved_state = (
@@ -193,17 +194,20 @@ class ResearchWorkspace:
         self._data_root = resolved_data
         self._lake_root = resolved_data / "lake"
         self._state_root = resolved_state
+        self._read_only = read_only
         self._external_signals_dir = resolved_state / "external_signals"
-        self._reference_store = ReferenceStore(self._state_root)
-        self._catalog_store = LakeCatalogStore(self._state_root)
+        self._reference_store = ReferenceStore(self._state_root, read_only=read_only)
+        self._catalog_store = LakeCatalogStore(self._state_root, read_only=read_only)
         ws_db = self._state_root / "workstation" / "workstation.sqlite"
         self._custom_factor_store: CustomFactorStorePort = open_custom_factor_store(
-            ws_db
+            ws_db, read_only=read_only
         )
         self._external_signal_store: ExternalAlphaSignalStorePort = (
-            open_external_alpha_signal_store(ws_db)
+            open_external_alpha_signal_store(ws_db, read_only=read_only)
         )
-        self._trial_counter_store = open_strategy_trial_counter_store(ws_db)
+        self._trial_counter_store = open_strategy_trial_counter_store(
+            ws_db, read_only=read_only
+        )
         self._reader = LakePartitionReader(self._lake_root)
         self._cache = LakeHotCache(
             reader=self._reader,
@@ -240,6 +244,19 @@ class ResearchWorkspace:
             reference_store=self._reference_store,
             catalog_store=self._catalog_store,
         )
+
+    @property
+    def read_only(self) -> bool:
+        """Return whether this workspace enforces strict SQLite read-only mode."""
+        return self._read_only
+
+    def _require_writable(self, action: str) -> None:
+        if self._read_only:
+            raise AppValidationError(
+                f"Cannot {action}: research client is open in read-only mode "
+                "(reopen with read_only=False to persist changes)",
+                error_code="RESEARCH_READ_ONLY",
+            )
 
     @property
     def data_root(self) -> Path:
@@ -350,7 +367,9 @@ class ResearchWorkspace:
         cutoff = _parse_date(as_of_date) if as_of_date is not None else end
         dual_speed = DualSpeedBacktestService(
             panel_builder=self._panel_builder,
-            trial_counter_store=self._trial_counter_store,
+            trial_counter_store=(
+                None if self._read_only else self._trial_counter_store
+            ),
             state_root=self._state_root,
             validation=_IsolatedValidationStub(),
         )
@@ -376,6 +395,7 @@ class ResearchWorkspace:
         output_path: str | Path | None = None,
     ) -> ExternalAlphaSignalRow:
         """Validate and register an external ML/custom alpha signal table."""
+        self._require_writable("register external signal")
         try:
             if isinstance(source, pl.DataFrame):
                 target = (
@@ -409,6 +429,7 @@ class ResearchWorkspace:
 
     def save_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
         """Persist a validated custom factor expression into workstation.sqlite."""
+        self._require_writable("save custom factor")
         try:
             return self._factor_lab.upsert_custom_factor(entry)
         except FactorValidationError as exc:
@@ -465,9 +486,14 @@ class ResearchWorkspace:
         )
 
 
-def open_research_workspace(data_root: str | Path) -> ResearchWorkspace:
+def open_research_workspace(
+    data_root: str | Path,
+    *,
+    state_root: str | Path | None = None,
+    read_only: bool = True,
+) -> ResearchWorkspace:
     """Open a zero-DI Ditto research workspace bound to ``data_root``."""
-    return ResearchWorkspace(data_root)
+    return ResearchWorkspace(data_root, state_root=state_root, read_only=read_only)
 
 
 def export_parquet(frame: pl.DataFrame, path: str | Path) -> Path:
@@ -545,7 +571,7 @@ def register_external_signal(
     output_path: str | Path | None = None,
 ) -> ExternalAlphaSignalRow:
     """Convenience wrapper: register a PIT-validated external alpha signal."""
-    return open_research_workspace(data_root).register_external_signal(
+    return open_research_workspace(data_root, read_only=False).register_external_signal(
         signal_name,
         source,
         asset_class=asset_class,

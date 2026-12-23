@@ -53,8 +53,8 @@ __all__ = [
 
 TARGET_REFERENCE_VERSION: Final[int] = 3
 TARGET_CATALOG_VERSION: Final[int] = 2
-TARGET_WORKSTATION_VERSION: Final[int] = 7
-EXPECTED_WORKSTATION_V7_TABLE_COUNT: Final[int] = 51
+TARGET_WORKSTATION_VERSION: Final[int] = 8
+EXPECTED_WORKSTATION_V7_TABLE_COUNT: Final[int] = 52
 
 _LAKE_WRITE_LOCK_RE: Final[re.Pattern[str]] = re.compile(
     r"^lake_write_(.+)_(all|\d{4})\.lock$"
@@ -311,7 +311,8 @@ def stage_workstation_v7(
         if version_before == TARGET_WORKSTATION_VERSION:
             return True, version_before, version_before
         msg = (
-            f"workstation.sqlite is at user_version={version_before} (< 7) "
+            f"workstation.sqlite is at user_version={version_before} "
+            f"(< {TARGET_WORKSTATION_VERSION}) "
             "but no WorkstationMigrationHooks were provided"
         )
         raise DataArchitectureMigrationError(msg)
@@ -327,7 +328,7 @@ def stage_workstation_v7(
     if version_after != TARGET_WORKSTATION_VERSION:
         msg = (
             f"workstation.sqlite migration returned user_version={version_after}, "
-            "expected 7"
+            f"expected {TARGET_WORKSTATION_VERSION}"
         )
         raise DataArchitectureMigrationError(msg)
 
