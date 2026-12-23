@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 1088c1de03d0949c57147f7f8677ccedfe8702f24efe3b0077afdcdfd1c2434d
+ * Schema SHA-256: 0bae02bc0c8b78dc1388375258b0e587af71b3afbec6d9b0c92adfed65261fd5
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -13763,10 +13763,10 @@ export interface components {
              */
             avg_locked_futures_margin_cny: number;
             /**
-             * Blocked Limit Orders
+             * Blocked Limit Order Count
              * @default 0
              */
-            blocked_limit_orders: number;
+            blocked_limit_order_count: number;
             /**
              * Cash Dividends Cny
              * @default 0
@@ -13775,12 +13775,17 @@ export interface components {
             /** Dates */
             dates: string[];
             /**
-             * Deferred Suspended Orders
+             * Deferred Suspended Order Count
              * @default 0
              */
-            deferred_suspended_orders: number;
+            deferred_suspended_order_count: number;
             /** Futures Hedge Pnl Cny */
             futures_hedge_pnl_cny: number;
+            /**
+             * Futures Roll Basis Spread Cny
+             * @default 0
+             */
+            futures_roll_basis_spread_cny: number;
             /** Futures Roll Cost Cny */
             futures_roll_cost_cny: number;
             /**
@@ -14615,8 +14620,8 @@ export interface components {
         MarginCallEventResponse: {
             /** Available Cash Cny */
             available_cash_cny: number;
-            /** Contracts */
-            contracts: number;
+            /** Contract Count */
+            contract_count: number;
             /** Maintenance Margin Cny */
             maintenance_margin_cny: number;
             /** Product */

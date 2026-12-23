@@ -35,6 +35,8 @@ __all__ = [
     "Gc001RepoConfig",
     "compute_convertible_bond_metrics",
     "compute_gc001_daily_repo_income",
+    "estimate_causal_beta",
+    "estimate_ols_beta",
     "screen_double_low_convertible_bonds",
     "simulate_beta_neutral_futures_hedge",
 ]
@@ -284,6 +286,26 @@ class FuturesHedgeResult:
     hedged_sharpe: float
     hedged_max_drawdown: float
     roll_count: int
+
+
+def estimate_ols_beta(
+    port_rets: Sequence[float],
+    spot_rets: Sequence[float],
+    *,
+    default_beta: float = 0.0,
+) -> float:
+    """Unclamped OLS Beta Cov(r_p, r_m) / Var(r_m) for honest reporting."""
+    return _estimate_ols_beta(port_rets, spot_rets, default_beta=default_beta)
+
+
+def estimate_causal_beta(
+    port_rets: Sequence[float],
+    spot_rets: Sequence[float],
+    *,
+    default_beta: float = 1.0,
+) -> float:
+    """Clamped [0.0, 2.5] causal OLS Beta used strictly for hedge-ratio sizing."""
+    return _estimate_causal_beta(port_rets, spot_rets, default_beta=default_beta)
 
 
 def _estimate_ols_beta(

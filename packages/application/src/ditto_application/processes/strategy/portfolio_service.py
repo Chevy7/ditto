@@ -808,23 +808,32 @@ class StrategyPortfolioService:
                 start_date=req.start_date,
                 lookback_days=60,
                 strategy_store=self._strategy_store,
-                strategy_v3=self._strategy_v3,
+                strategy_service=self._strategy_v3,
             )
             if portfolio.weighting_mode != "fixed"
             else {}
         )
-        warmup_series = {
-            sid: [
-                member_return_history[sid][d]
-                for d in sorted(member_return_history.get(sid, {}))[-60:]
-            ]
-            for sid in strategy_ids
-        }
+        warmup_sets = [
+            set(member_return_history.get(sid, {}).keys()) for sid in strategy_ids
+        ]
+        common_warmup = (
+            sorted(set.intersection(*warmup_sets))[-60:]
+            if warmup_sets and all(warmup_sets)
+            else []
+        )
+        warmup_series = (
+            {
+                sid: [member_return_history[sid][d] for d in common_warmup]
+                for sid in strategy_ids
+            }
+            if common_warmup
+            else {}
+        )
         member_weights = compute_strategy_member_weights(
             strategy_ids=strategy_ids,
             weighting_mode=portfolio.weighting_mode,
             fixed_weights=fixed_map if fixed_map else None,
-            return_series=warmup_series if all(warmup_series.values()) else None,
+            return_series=warmup_series if warmup_series else None,
         )
 
         loaded_targets = collect_or_generate_sleeve_targets(
@@ -836,7 +845,7 @@ class StrategyPortfolioService:
                 effective_as_of=effective_as_of,
                 signal_store=self._signal_store,
                 strategy_store=self._strategy_store,
-                strategy_v3=self._strategy_v3,
+                strategy_service=self._strategy_v3,
                 reference_store=self._reference_store,
             )
         )
@@ -858,6 +867,7 @@ class StrategyPortfolioService:
         sim_dates = sorted(
             set(market_ctx.prices_by_date.keys())
             | set(loaded_targets.sleeve_targets_by_date.keys())
+            | set(corp_actions.keys())
         )
         if not sim_dates:
             raise AppValidationError(

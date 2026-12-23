@@ -1,14 +1,14 @@
 """
-True Joint-Cash Multi-Strategy Track 2 Netting Backtest Engine (Stage S4B).
+True Joint-Cash Multi-Strategy Track 2 Netting Backtest Engine.
 
 Executes multiple strategy sleeves over ONE shared cash and position pool on
 every rebalance date using unadjusted real market prices, A-share/ETF/CB
 ``InstrumentMicrostructure`` lot rounding, T+1 sell freeze, limit-up/down
-rejection, suspension deferral, PIT-active corporate actions, causal 60-day
-rolling ``inverse_vol`` / ``risk_parity`` member weighting, SSE GC001 idle-cash
-reverse repo on free cash, and integrated CFFEX index-futures Beta hedging with
-real initial margin lockup, daily MTM margin-call detection, and roll-day basis
-cost accounting.
+rejection, suspension deferral with resumption retry, PIT-active corporate
+actions, causal 60-day rolling ``inverse_vol`` / ``risk_parity`` member
+weighting, SSE GC001 idle-cash reverse repo on free cash, and integrated CFFEX
+index-futures Beta hedging with real initial margin lockup, daily MTM
+margin-call detection & deleveraging, and roll-day basis accounting.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from ditto_portfolio.strategy_portfolio_netting import (
 )
 from ditto_strategy.trade_fees import historical_stamp_duty_rate
 
-from ditto_backtest._joint_netting_helpers import (
+from ditto_backtest._joint_pool_execution import (
     FeeSchedule,
     FuturesPoolState,
     JointBarQuote,
@@ -44,8 +44,8 @@ from ditto_backtest.multi_asset import (
     FuturesBarPoint,
     FuturesHedgeConfig,
     Gc001RepoConfig,
-    _estimate_ols_beta,
     compute_gc001_daily_repo_income,
+    estimate_ols_beta,
 )
 
 __all__ = [
@@ -54,7 +54,9 @@ __all__ = [
     "JointCashBacktestResult",
     "JointCorporateAction",
     "JointMarketData",
+    "JointSignalSource",
     "MarginCallEvent",
+    "RebalanceSyncMode",
     "historical_a_share_stamp_duty_rate",
     "simulate_joint_cash_multi_strategy",
 ]
@@ -152,13 +154,14 @@ class JointCashBacktestResult:
     unnetted_order_count: int
     peak_locked_futures_margin_cny: float = 0.0
     avg_locked_futures_margin_cny: float = 0.0
+    futures_roll_basis_spread_cny: float = 0.0
     margin_call_events: tuple[MarginCallEvent, ...] = ()
     futures_roll_count: int = 0
     signal_source: JointSignalSource = "persisted_packages"
     weighting_mode: StrategyWeightingMode = "fixed"
     rebalance_sync_mode: RebalanceSyncMode = "independent"
-    blocked_limit_orders: int = 0
-    deferred_suspended_orders: int = 0
+    blocked_limit_order_count: int = 0
+    deferred_suspended_order_count: int = 0
     cash_dividends_cny: float = 0.0
 
 
@@ -325,7 +328,7 @@ def _update_causal_member_weights(state: _JointSimState) -> None:
 def _resolve_effective_targets(
     state: _JointSimState,
     day_targets: Mapping[str, Mapping[int, float]],
-    mark_prices: Mapping[int, float],
+    pre_open_prices: Mapping[int, float],
 ) -> dict[str, Mapping[int, float]]:
     effective: dict[str, Mapping[int, float]] = {}
     for s in state.sids:
@@ -334,7 +337,7 @@ def _resolve_effective_targets(
             effective[s] = day_targets[s]
             continue
         if state.cfg.rebalance_sync_mode == "independent":
-            drifted = _drifted_sleeve_weights(state.sleeve_pools[s], mark_prices)
+            drifted = _drifted_sleeve_weights(state.sleeve_pools[s], pre_open_prices)
             if drifted:
                 effective[s] = drifted
                 continue
@@ -348,16 +351,30 @@ def _project_futures_margin_lock(
     pool: PoolBook,
     *,
     combined: Mapping[int, float],
-    mark_prices: Mapping[int, float],
+    pre_open_prices: Mapping[int, float],
     cur_fut_bar: FuturesBarPoint | None,
 ) -> float:
-    if cur_fut_bar is None or cur_fut_bar.futures_close <= _ZERO_TOL:
+    """Estimate pre-open futures margin reservation strictly from causal prices."""
+    ref_fut_px = 0.0
+    if (
+        cur_fut_bar is not None
+        and cur_fut_bar.pre_settle is not None
+        and math.isfinite(cur_fut_bar.pre_settle)
+        and cur_fut_bar.pre_settle > _ZERO_TOL
+    ):
+        ref_fut_px = float(cur_fut_bar.pre_settle)
+    elif fut.prev_bar is not None and fut.prev_bar.futures_close > _ZERO_TOL:
+        ref_fut_px = float(fut.prev_bar.futures_close)
+    elif cur_fut_bar is not None and cur_fut_bar.futures_close > _ZERO_TOL:
+        # Day-0 bootstrap before any prev_bar exists
+        ref_fut_px = float(cur_fut_bar.futures_close)
+    if ref_fut_px <= _ZERO_TOL:
         return fut.locked_margin_cny
     exposure_w = min(1.0, sum(max(0.0, w) for w in combined.values()))
     if exposure_w <= _ZERO_TOL:
-        return fut.locked_margin_cny
-    eq = pool.equity(mark_prices)
-    contract_notional = cur_fut_bar.futures_close * fut.config.effective_multiplier
+        return 0.0
+    eq = pool.equity(pre_open_prices)
+    contract_notional = ref_fut_px * fut.config.effective_multiplier
     if contract_notional <= _ZERO_TOL:
         return fut.locked_margin_cny
     desired_ratio = max(
@@ -398,7 +415,7 @@ def _step_rebalance_day(
             state.futures_state,
             state.hedged_pool,
             combined=combined,
-            mark_prices=rebal_ctx.mark_prices,
+            pre_open_prices=rebal_ctx.mark_prices,
             cur_fut_bar=cur_fut_bar,
         )
         rebalance_pool_realistic(
@@ -428,15 +445,83 @@ def _step_rebalance_day(
         state.gross_turnover_sum += day_gross_notional / unnetted_eq_before
 
 
+def _retry_deferred_orders(
+    state: _JointSimState,
+    *,
+    rebal_ctx: PoolRebalanceContext,
+    cur_fut_bar: FuturesBarPoint | None,
+) -> None:
+    """Retry any orders previously deferred by suspension, price limits, or T+1."""
+    if state.net_pool.pending_target_weights is not None:
+        net_to, net_cost, net_orders = rebalance_pool_realistic(
+            state.net_pool,
+            state.net_pool.pending_target_weights,
+            rebal_ctx,
+            locked_cash_cny=0.0,
+        )
+        state.net_turnover_sum += net_to
+        state.net_total_cost += net_cost
+        state.net_order_count += net_orders
+
+    if (
+        state.hedged_pool is not None
+        and state.futures_state is not None
+        and state.hedged_pool.pending_target_weights is not None
+    ):
+        projected_lock = _project_futures_margin_lock(
+            state.futures_state,
+            state.hedged_pool,
+            combined=state.hedged_pool.pending_target_weights,
+            pre_open_prices=rebal_ctx.mark_prices,
+            cur_fut_bar=cur_fut_bar,
+        )
+        rebalance_pool_realistic(
+            state.hedged_pool,
+            state.hedged_pool.pending_target_weights,
+            rebal_ctx,
+            locked_cash_cny=projected_lock,
+        )
+
+    unnetted_eq_before = sum(
+        state.sleeve_pools[s].equity(rebal_ctx.mark_prices) for s in state.sids
+    )
+    day_gross_notional = 0.0
+    for s in state.sids:
+        pending = state.sleeve_pools[s].pending_target_weights
+        if pending is None:
+            continue
+        s_eq_before = state.sleeve_pools[s].equity(rebal_ctx.mark_prices)
+        s_to, s_cost, s_orders = rebalance_pool_realistic(
+            state.sleeve_pools[s], pending, rebal_ctx, locked_cash_cny=0.0
+        )
+        day_gross_notional += s_to * s_eq_before
+        state.unnetted_total_cost += s_cost
+        state.unnetted_order_count += s_orders
+    if unnetted_eq_before > _ZERO_TOL and day_gross_notional > _ZERO_TOL:
+        state.gross_turnover_sum += day_gross_notional / unnetted_eq_before
+
+
 def _extract_day_quotes(
     trade_date: str,
     *,
     bars_by_date: Mapping[str, Mapping[int, JointBarQuote]] | None,
     prices_by_date: Mapping[str, Mapping[int, float]],
     last_close: dict[int, float],
-) -> tuple[dict[int, JointBarQuote], dict[int, float], dict[int, float]]:
+) -> tuple[
+    dict[int, JointBarQuote], dict[int, float], dict[int, float], dict[int, float]
+]:
+    """
+    Return ``(day_bars, exec_prices, pre_open_prices, eod_mark_prices)``.
+
+    - ``exec_prices`` contains strictly tradable day-``t`` open prices (never
+      stale prior closes, preventing ghost fills on missing/suspended bars).
+    - ``pre_open_prices`` combines prior close with day-``t`` open (never future
+      15:00 close) for PIT-safe open rebalance equity valuation.
+    - ``eod_mark_prices`` updates ``last_close`` with day-``t`` close for EOD NAV.
+    """
     day_bars: dict[int, JointBarQuote] = {}
-    exec_prices: dict[int, float] = dict(last_close)
+    exec_prices: dict[int, float] = {}
+    pre_open_prices: dict[int, float] = dict(last_close)
 
     if bars_by_date is not None and trade_date in bars_by_date:
         for iid, bar in bars_by_date[trade_date].items():
@@ -445,12 +530,15 @@ def _extract_day_quotes(
             if not bar.is_suspended:
                 if math.isfinite(bar.open) and bar.open > _ZERO_TOL:
                     exec_prices[key] = float(bar.open)
+                    pre_open_prices[key] = float(bar.open)
                 elif math.isfinite(bar.close) and bar.close > _ZERO_TOL:
                     exec_prices[key] = float(bar.close)
+                    pre_open_prices[key] = float(bar.close)
                 if math.isfinite(bar.close) and bar.close > _ZERO_TOL:
                     last_close[key] = float(bar.close)
             elif key not in last_close and math.isfinite(bar.close) and bar.close > 0:
                 last_close[key] = float(bar.close)
+                pre_open_prices[key] = float(bar.close)
     else:
         for iid, px in prices_by_date.get(trade_date, {}).items():
             if math.isfinite(px) and px > _ZERO_TOL:
@@ -458,9 +546,10 @@ def _extract_day_quotes(
                 px_f = float(px)
                 day_bars[key] = JointBarQuote(open=px_f, close=px_f)
                 exec_prices[key] = px_f
+                pre_open_prices[key] = px_f
                 last_close[key] = px_f
 
-    return day_bars, exec_prices, dict(last_close)
+    return day_bars, exec_prices, pre_open_prices, dict(last_close)
 
 
 def _init_member_return_history(
@@ -470,15 +559,25 @@ def _init_member_return_history(
 ) -> dict[str, list[float]]:
     if not member_return_history:
         return {s: [] for s in sids}
-    out: dict[str, list[float]] = {}
-    for s in sids:
-        hist = member_return_history.get(s, {})
-        out[s] = [
-            float(hist[d])
-            for d in sorted(hist.keys())
-            if d < first_date and math.isfinite(float(hist[d]))
+    date_sets = [
+        {
+            d
+            for d, v in member_return_history.get(s, {}).items()
+            if d < first_date and math.isfinite(float(v))
+        }
+        for s in sids
+    ]
+    common = sorted(set.intersection(*date_sets)) if all(date_sets) else []
+    if common:
+        return {s: [float(member_return_history[s][d]) for d in common] for s in sids}
+    return {
+        s: [
+            float(member_return_history.get(s, {})[d])
+            for d in sorted(member_return_history.get(s, {}))
+            if d < first_date and math.isfinite(float(member_return_history[s][d]))
         ]
-    return out
+        for s in sids
+    }
 
 
 def _thaw_and_apply_actions(state: _JointSimState, trade_date: str) -> None:
@@ -504,17 +603,17 @@ def _record_eod_metrics(
     *,
     idx: int,
     trade_date: str,
-    mark_prices: Mapping[int, float],
-    spot_ret: float,
+    eod_mark_prices: Mapping[int, float],
+    spot_ret: float | None,
 ) -> None:
     denom = max(state.cfg.initial_cash_cny, _ZERO_TOL)
-    net_eq = state.net_pool.equity(mark_prices)
-    unnet_eq = sum(state.sleeve_pools[s].equity(mark_prices) for s in state.sids)
+    net_eq = state.net_pool.equity(eod_mark_prices)
+    unnet_eq = sum(state.sleeve_pools[s].equity(eod_mark_prices) for s in state.sids)
     state.netted_nav.append((trade_date, net_eq / denom))
     state.unnetted_nav.append((trade_date, unnet_eq / denom))
 
     for s in state.sids:
-        s_eq = state.sleeve_pools[s].equity(mark_prices)
+        s_eq = state.sleeve_pools[s].equity(eod_mark_prices)
         if idx > 0 and state.sleeve_prev_equity[s] > _ZERO_TOL:
             state.sleeve_daily_returns[s].append(
                 s_eq / state.sleeve_prev_equity[s] - 1.0
@@ -522,18 +621,25 @@ def _record_eod_metrics(
         state.sleeve_prev_equity[s] = s_eq
 
     if state.hedged_pool is not None and state.futures_state is not None:
-        hedged_eq = state.hedged_pool.equity(mark_prices)
+        hedged_eq = state.hedged_pool.equity(eod_mark_prices)
         state.hedged_nav.append((trade_date, hedged_eq / denom))
         if idx > 0:
-            if state.prev_net_eq > _ZERO_TOL:
+            if (
+                spot_ret is not None
+                and state.prev_net_eq > _ZERO_TOL
+                and state.prev_hedged_eq > _ZERO_TOL
+            ):
                 state.futures_state.unhedged_rets.append(
                     net_eq / state.prev_net_eq - 1.0
                 )
-            if state.prev_hedged_eq > _ZERO_TOL:
                 state.futures_state.hedged_rets.append(
                     hedged_eq / state.prev_hedged_eq - 1.0
                 )
-            state.futures_state.spot_rets.append(spot_ret)
+                state.futures_state.spot_rets.append(spot_ret)
+            else:
+                state.futures_state.unhedged_rets.append(math.nan)
+                state.futures_state.hedged_rets.append(math.nan)
+                state.futures_state.spot_rets.append(math.nan)
         state.prev_hedged_eq = hedged_eq
     state.prev_net_eq = net_eq
 
@@ -581,12 +687,12 @@ def _build_result(
         futures_hedge_pnl_cny=fut.total_futures_pnl_cny if fut is not None else 0.0,
         futures_roll_cost_cny=fut.total_roll_cost_cny if fut is not None else 0.0,
         realized_unhedged_beta=(
-            _estimate_ols_beta(fut.unhedged_rets, fut.spot_rets, default_beta=0.0)
+            estimate_ols_beta(fut.unhedged_rets, fut.spot_rets, default_beta=0.0)
             if fut is not None
             else None
         ),
         realized_hedged_beta=(
-            _estimate_ols_beta(fut.hedged_rets, fut.spot_rets, default_beta=0.0)
+            estimate_ols_beta(fut.hedged_rets, fut.spot_rets, default_beta=0.0)
             if fut is not None
             else None
         ),
@@ -601,13 +707,16 @@ def _build_result(
             fut.peak_locked_margin_cny if fut is not None else 0.0
         ),
         avg_locked_futures_margin_cny=avg_margin,
+        futures_roll_basis_spread_cny=(
+            fut.total_roll_basis_spread_cny if fut is not None else 0.0
+        ),
         margin_call_events=tuple(fut.margin_call_events) if fut is not None else (),
         futures_roll_count=fut.roll_count if fut is not None else 0,
         signal_source=state.market.signal_source,
         weighting_mode=state.cfg.weighting_mode,
         rebalance_sync_mode=state.cfg.rebalance_sync_mode,
-        blocked_limit_orders=primary_pool.blocked_limit_orders,
-        deferred_suspended_orders=primary_pool.deferred_suspended_orders,
+        blocked_limit_order_count=primary_pool.blocked_limit_order_count,
+        deferred_suspended_order_count=primary_pool.deferred_suspended_order_count,
         cash_dividends_cny=primary_pool.cash_dividends_cny,
     )
 
@@ -674,55 +783,62 @@ def simulate_joint_cash_multi_strategy(
     )
 
     for idx, d in enumerate(ordered_dates):
-        day_bars, exec_prices, mark_prices = _extract_day_quotes(
+        day_bars, exec_prices, pre_open_prices, eod_mark_prices = _extract_day_quotes(
             d,
             bars_by_date=market.bars_by_date,
             prices_by_date=prices_by_date,
             last_close=state.last_close,
         )
-        _thaw_and_apply_actions(state, d)
+        # 1. Credit overnight GC001 repo interest strictly on prior settled free cash
         next_date = ordered_dates[idx + 1] if idx + 1 < len(ordered_dates) else None
         _credit_gc001_interest(state, cur_date=d, next_date=next_date)
+        # 2. Thaw T+1 shares & apply morning ex-date corporate actions
+        _thaw_and_apply_actions(state, d)
 
+        # 3. 09:30 Open rebalance (or retry deferred orders) using pre_open_prices
         cur_fut_bar = futures_bars.get(d) if futures_bars else None
-        spot_ret = (
-            step_futures_mtm_and_margin(
-                state.futures_state,
-                state.hedged_pool,
-                cur_bar=cur_fut_bar,
-                trade_date=d,
-            )
-            if state.hedged_pool is not None and state.futures_state is not None
-            else 0.0
+        rebal_ctx = PoolRebalanceContext(
+            exec_prices=exec_prices,
+            mark_prices=pre_open_prices,
+            day_bars=day_bars,
+            trade_date=d,
+            fee=state.fee,
+            microstructures=market.microstructures,
         )
-
         day_targets = sleeve_targets_by_date.get(d)
         if day_targets:
-            rebal_ctx = PoolRebalanceContext(
-                exec_prices=exec_prices,
-                mark_prices=mark_prices,
-                day_bars=day_bars,
-                trade_date=d,
-                fee=state.fee,
-                microstructures=market.microstructures,
-            )
             _step_rebalance_day(
                 state,
                 day_targets=day_targets,
                 rebal_ctx=rebal_ctx,
                 cur_fut_bar=cur_fut_bar,
             )
+        else:
+            _retry_deferred_orders(state, rebal_ctx=rebal_ctx, cur_fut_bar=cur_fut_bar)
 
+        # 4. 15:00 EOD futures MTM, margin-call detection & causal hedge sizing
+        spot_ret: float | None = None
         if state.hedged_pool is not None and state.futures_state is not None:
+            spot_ret = step_futures_mtm_and_margin(
+                state.futures_state,
+                state.hedged_pool,
+                cur_bar=cur_fut_bar,
+                trade_date=d,
+            )
             size_and_lock_futures_hedge(
                 state.futures_state,
                 state.hedged_pool,
                 cur_bar=cur_fut_bar,
-                target_equity_basis=state.hedged_pool.stock_value(mark_prices),
+                target_equity_basis=state.hedged_pool.stock_value(eod_mark_prices),
             )
 
+        # 5. EOD mark-to-market NAV & causal returns
         _record_eod_metrics(
-            state, idx=idx, trade_date=d, mark_prices=mark_prices, spot_ret=spot_ret
+            state,
+            idx=idx,
+            trade_date=d,
+            eod_mark_prices=eod_mark_prices,
+            spot_ret=spot_ret,
         )
         state.prev_date = d
         if gc001_rates_by_date is not None and d in gc001_rates_by_date:

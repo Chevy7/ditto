@@ -205,6 +205,7 @@ def test_openapi_schema_exposes_strategy_portfolio_routes() -> None:
     assert "/api/v1/strategy-portfolios/{portfolio_id}" in paths
     assert "/api/v1/strategy-portfolios/{portfolio_id}/analytics" in paths
     assert "/api/v1/strategy-portfolios/{portfolio_id}/netted-signals" in paths
+    assert "/api/v1/strategy-portfolios/{portfolio_id}/simulate-joint" in paths
     assert (
         paths["/api/v1/strategy-portfolios"]["get"]["operationId"]
         == "strategy_portfolios_list"
@@ -464,6 +465,25 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
         assert sum(ana["member_weights"].values()) == pytest.approx(1.0, abs=1e-6)
         assert ana["correlation_matrix"][0][0] == pytest.approx(1.0)
         assert len(ana["nav_series"]) > 5
+
+        # Portfolio with 0 persisted signals auto-generates PIT joint backtest
+        r_joint = client.post(
+            "/api/v1/strategy-portfolios/port-core/simulate-joint",
+            json={
+                "start_date": days[12].isoformat(),
+                "end_date": days[-2].isoformat(),
+                "as_of_date": days[-2].isoformat(),
+                "initial_cash_cny": 1_000_000.0,
+                "enable_gc001": True,
+            },
+        )
+        assert r_joint.status_code == 200, r_joint.text
+        joint = r_joint.json()["data"]
+        assert joint["signal_source"] == "pit_generated"
+        assert len(joint["dates"]) > 5
+        assert len(joint["netted_nav_series"]) == len(joint["dates"])
+        assert joint["netted_order_count"] >= 1
+        assert joint["realized_netting_savings_cny"] >= 0.0
 
         asyncio.run(
             _seed_offsetting_packages(

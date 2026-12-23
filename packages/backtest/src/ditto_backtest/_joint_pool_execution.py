@@ -1,4 +1,4 @@
-"""Execution, microstructure, corporate-action & futures helpers for joint netting."""
+"""Pool execution, microstructure, corporate actions & futures overlay accounting."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from ditto_strategy.trade_fees import historical_stamp_duty_rate
 from ditto_backtest.multi_asset import (
     FuturesBarPoint,
     FuturesHedgeConfig,
-    _estimate_causal_beta,
+    estimate_causal_beta,
 )
 
 _ZERO_TOL: float = 1e-12
@@ -53,7 +53,7 @@ class MarginCallEvent:
 
     trade_date: str
     product: str
-    contracts: int
+    contract_count: int
     required_margin_cny: float
     maintenance_margin_cny: float
     available_cash_cny: float
@@ -76,7 +76,7 @@ class FeeSchedule:
 
 @dataclass(frozen=True, slots=True)
 class PoolRebalanceContext:
-    """Per-day market quotes, fee schedule & microstructure for pool rebalancing."""
+    """Per-day pre-open quotes, fee schedule & microstructure for rebalancing."""
 
     exec_prices: Mapping[int, float]
     mark_prices: Mapping[int, float]
@@ -88,14 +88,15 @@ class PoolRebalanceContext:
 
 @dataclass(slots=True)
 class PoolBook:
-    """Mutable cash + position + T+1 available-share state for one pool."""
+    """Mutable cash + position + T+1 available-share + deferred-target state."""
 
     cash: float
     shares: dict[int, int] = field(default_factory=dict)
     available_shares: dict[int, int] = field(default_factory=dict)
+    pending_target_weights: dict[int, float] | None = None
     cash_dividends_cny: float = 0.0
-    blocked_limit_orders: int = 0
-    deferred_suspended_orders: int = 0
+    blocked_limit_order_count: int = 0
+    deferred_suspended_order_count: int = 0
 
     def thaw_all(self) -> None:
         """Mark all carried overnight shares as settled/available at session start."""
@@ -135,6 +136,7 @@ class FuturesPoolState:
     margin_sum_cny: float = 0.0
     margin_days: int = 0
     peak_locked_margin_cny: float = 0.0
+    margin_call_today: bool = False
     margin_call_events: list[MarginCallEvent] = field(default_factory=list)
     prev_bar: FuturesBarPoint | None = None
     unhedged_rets: list[float] = field(default_factory=list)
@@ -199,20 +201,20 @@ def round_target_buy_qty(
 def round_sell_qty(
     sell_qty: int,
     *,
-    held_qty: int,
+    sellable_qty: int,
     iid: int,
     fee: FeeSchedule,
     microstructures: Mapping[int, InstrumentMicrostructure] | None,
 ) -> int:
-    """Round sell quantity (allows full liquidation of odd lots)."""
-    if sell_qty <= 0 or held_qty <= 0:
+    """Round sell quantity against settled ``sellable_qty`` (odd-lot clearance ok)."""
+    if sell_qty <= 0 or sellable_qty <= 0:
         return 0
-    capped = min(sell_qty, held_qty)
-    if capped == held_qty:
+    capped = min(sell_qty, sellable_qty)
+    if capped == sellable_qty:
         return capped
     if microstructures is not None and iid in microstructures:
         return round_order_quantity(
-            OrderSide.SELL, capped, held_qty, microstructures[iid]
+            OrderSide.SELL, capped, sellable_qty, microstructures[iid]
         )
     lot = max(1, int(fee.lot_size))
     if capped < lot:
@@ -278,7 +280,7 @@ def rebalance_pool_realistic(
     *,
     locked_cash_cny: float = 0.0,
 ) -> tuple[float, float, int]:
-    """Rebalance one pool with unadjusted real prices, T+1, limits & microstructure."""
+    """Rebalance one pool with unadjusted real prices, T+1, limits & deferral."""
     equity = pool.equity(ctx.mark_prices)
     if equity <= _ZERO_TOL:
         return 0.0, 0.0, 0
@@ -287,7 +289,7 @@ def rebalance_pool_realistic(
     all_iids = sorted(set(pool.shares.keys()) | set(target_weights.keys()))
     desired: dict[int, int] = {}
     for iid in all_iids:
-        px = ctx.exec_prices.get(iid, 0.0)
+        px = ctx.exec_prices.get(iid, ctx.mark_prices.get(iid, 0.0))
         w = max(0.0, float(target_weights.get(iid, 0.0)))
         if px > _ZERO_TOL and w > _ZERO_TOL:
             raw = math.floor((investable_equity * w) / px)
@@ -297,10 +299,18 @@ def rebalance_pool_realistic(
         else:
             desired[iid] = 0
 
-    sell_notional, sell_cost, sell_orders = _execute_sells(pool, desired, ctx)
-    buy_notional, buy_cost, buy_orders = _execute_buys(
+    sell_notional, sell_cost, sell_orders, sell_deferred = _execute_sells(
+        pool, desired, ctx
+    )
+    buy_notional, buy_cost, buy_orders, buy_deferred = _execute_buys(
         pool, desired, ctx, locked_cash_cny=locked_cash_cny
     )
+    if sell_deferred or buy_deferred:
+        pool.pending_target_weights = {
+            int(k): float(v) for k, v in target_weights.items() if float(v) > _ZERO_TOL
+        }
+    else:
+        pool.pending_target_weights = None
     turnover = (sell_notional + buy_notional) / equity
     return turnover, sell_cost + buy_cost, sell_orders + buy_orders
 
@@ -309,13 +319,16 @@ def _check_tradable_px(
     pool: PoolBook,
     iid: int,
     ctx: PoolRebalanceContext,
-) -> tuple[JointBarQuote | None, float]:
+) -> tuple[JointBarQuote | None, float, bool]:
     bar = ctx.day_bars.get(iid)
-    if bar is not None and bar.is_suspended:
-        pool.deferred_suspended_orders += 1
-        return bar, 0.0
+    if bar is None or bar.is_suspended:
+        pool.deferred_suspended_order_count += 1
+        return bar, 0.0, True
     px = ctx.exec_prices.get(iid, 0.0)
-    return bar, px if px > _ZERO_TOL else 0.0
+    if px <= _ZERO_TOL:
+        pool.deferred_suspended_order_count += 1
+        return bar, 0.0, True
+    return bar, px, False
 
 
 def _try_sell_one(
@@ -323,28 +336,30 @@ def _try_sell_one(
     iid: int,
     tgt_qty: int,
     ctx: PoolRebalanceContext,
-) -> tuple[float, float, int]:
+) -> tuple[float, float, int, bool]:
     cur_qty = pool.shares.get(iid, 0)
     if tgt_qty >= cur_qty:
-        return 0.0, 0.0, 0
-    bar, px = _check_tradable_px(pool, iid, ctx)
-    if px <= _ZERO_TOL:
-        return 0.0, 0.0, 0
+        return 0.0, 0.0, 0, False
+    bar, px, deferred = _check_tradable_px(pool, iid, ctx)
+    if deferred:
+        return 0.0, 0.0, 0, True
     if _is_limit_down(bar, px):
-        pool.blocked_limit_orders += 1
-        return 0.0, 0.0, 0
+        pool.blocked_limit_order_count += 1
+        return 0.0, 0.0, 0, True
+    sellable_qty = (
+        pool.available_shares.get(iid, 0) if ctx.fee.enforce_t_plus_1 else cur_qty
+    )
     raw_sell = cur_qty - tgt_qty
-    if ctx.fee.enforce_t_plus_1:
-        raw_sell = min(raw_sell, pool.available_shares.get(iid, 0))
+    t1_blocked = raw_sell > sellable_qty
     sell_qty = round_sell_qty(
-        raw_sell,
-        held_qty=cur_qty,
+        min(raw_sell, sellable_qty),
+        sellable_qty=sellable_qty,
         iid=iid,
         fee=ctx.fee,
         microstructures=ctx.microstructures,
     )
     if sell_qty <= 0:
-        return 0.0, 0.0, 0
+        return 0.0, 0.0, 0, t1_blocked
     asset_class = resolve_asset_class(iid, ctx.microstructures)
     notional = sell_qty * px
     cost = order_cost_cny(
@@ -355,7 +370,7 @@ def _try_sell_one(
         asset_class=asset_class,
     )
     if cost > notional and pool.cash + notional - cost < 0.0:
-        return 0.0, 0.0, 0
+        return 0.0, 0.0, 0, False
     pool.cash += notional - cost
     new_qty = cur_qty - sell_qty
     if new_qty == 0:
@@ -366,23 +381,25 @@ def _try_sell_one(
         pool.available_shares[iid] = max(
             0, pool.available_shares.get(iid, 0) - sell_qty
         )
-    return notional, cost, 1
+    return notional, cost, 1, t1_blocked
 
 
 def _execute_sells(
     pool: PoolBook,
     desired: Mapping[int, int],
     ctx: PoolRebalanceContext,
-) -> tuple[float, float, int]:
+) -> tuple[float, float, int, bool]:
     traded = 0.0
     cost_sum = 0.0
     orders = 0
+    any_deferred = False
     for iid in sorted(desired.keys()):
-        n, c, o = _try_sell_one(pool, iid, desired[iid], ctx)
+        n, c, o, deferred = _try_sell_one(pool, iid, desired[iid], ctx)
         traded += n
         cost_sum += c
         orders += o
-    return traded, cost_sum, orders
+        any_deferred = any_deferred or deferred
+    return traded, cost_sum, orders, any_deferred
 
 
 def _affordable_buy(
@@ -442,16 +459,16 @@ def _try_buy_one(
     ctx: PoolRebalanceContext,
     *,
     locked_cash_cny: float,
-) -> tuple[float, float, int]:
+) -> tuple[float, float, int, bool]:
     cur_qty = pool.shares.get(iid, 0)
     if tgt_qty <= cur_qty:
-        return 0.0, 0.0, 0
-    bar, px = _check_tradable_px(pool, iid, ctx)
-    if px <= _ZERO_TOL:
-        return 0.0, 0.0, 0
+        return 0.0, 0.0, 0, False
+    bar, px, deferred = _check_tradable_px(pool, iid, ctx)
+    if deferred:
+        return 0.0, 0.0, 0, True
     if _is_limit_up(bar, px):
-        pool.blocked_limit_orders += 1
-        return 0.0, 0.0, 0
+        pool.blocked_limit_order_count += 1
+        return 0.0, 0.0, 0, True
     free_cash = max(0.0, pool.cash - max(0.0, locked_cash_cny))
     asset_class = resolve_asset_class(iid, ctx.microstructures)
     buy_qty, notional, cost = (
@@ -467,12 +484,12 @@ def _try_buy_one(
         else (0, 0.0, 0.0)
     )
     if buy_qty <= 0:
-        return 0.0, 0.0, 0
+        return 0.0, 0.0, 0, False
     pool.cash -= notional + cost
     pool.shares[iid] = cur_qty + buy_qty
     if not ctx.fee.enforce_t_plus_1 or _settlement_days(iid, ctx.microstructures) == 0:
         pool.available_shares[iid] = pool.available_shares.get(iid, 0) + buy_qty
-    return notional, cost, 1
+    return notional, cost, 1, False
 
 
 def _execute_buys(
@@ -481,18 +498,20 @@ def _execute_buys(
     ctx: PoolRebalanceContext,
     *,
     locked_cash_cny: float,
-) -> tuple[float, float, int]:
+) -> tuple[float, float, int, bool]:
     traded = 0.0
     cost_sum = 0.0
     orders = 0
+    any_deferred = False
     for iid in sorted(desired.keys()):
-        n, c, o = _try_buy_one(
+        n, c, o, deferred = _try_buy_one(
             pool, iid, desired[iid], ctx, locked_cash_cny=locked_cash_cny
         )
         traded += n
         cost_sum += c
         orders += o
-    return traded, cost_sum, orders
+        any_deferred = any_deferred or deferred
+    return traded, cost_sum, orders, any_deferred
 
 
 def step_futures_mtm_and_margin(
@@ -501,14 +520,15 @@ def step_futures_mtm_and_margin(
     *,
     cur_bar: FuturesBarPoint | None,
     trade_date: str,
-) -> float:
-    """Settle daily futures MTM & roll basis cost into ``pool.cash``."""
+) -> float | None:
+    """Settle EOD futures MTM & roll fees into ``pool.cash``, returning spot_ret."""
+    fut.margin_call_today = False
     if cur_bar is None:
-        return 0.0
+        return None
     cfg = fut.config
     mult = cfg.effective_multiplier
     prev = fut.prev_bar
-    spot_ret = 0.0
+    spot_ret: float | None = None
 
     if (
         prev is not None
@@ -528,13 +548,17 @@ def step_futures_mtm_and_margin(
 
     contract_notional = cur_bar.futures_close * mult
     fut.locked_margin_cny = fut.contracts * contract_notional * cfg.margin_ratio
-    maint_margin = fut.contracts * contract_notional * cfg.maintenance_margin_ratio
+    effective_maint_ratio = min(
+        cfg.maintenance_margin_ratio, cfg.margin_ratio * (2.0 / 3.0)
+    )
+    maint_margin = fut.contracts * contract_notional * effective_maint_ratio
     if fut.contracts > 0 and pool.cash < maint_margin:
+        fut.margin_call_today = True
         fut.margin_call_events.append(
             MarginCallEvent(
                 trade_date=trade_date,
                 product=cfg.product,
-                contracts=fut.contracts,
+                contract_count=fut.contracts,
                 required_margin_cny=fut.locked_margin_cny,
                 maintenance_margin_cny=maint_margin,
                 available_cash_cny=pool.cash,
@@ -568,30 +592,35 @@ def _settle_futures_day(
         * cur.futures_close
         * ((2.0 * cfg.commission_bps + cfg.roll_slippage_bps) / 10_000.0)
     )
-    prev_basis = (
-        prev.basis
-        if prev.basis is not None and math.isfinite(prev.basis)
-        else (prev.futures_close - prev.spot_close)
-    )
-    cur_basis = (
-        cur.basis
-        if cur.basis is not None and math.isfinite(cur.basis)
-        else (cur.futures_close - cur.spot_close)
-    )
-    basis_spread_pts = prev_basis - cur_basis
-    fut.total_roll_basis_spread_cny += fut.contracts * mult * basis_spread_pts
-    if (
+    has_pre_settle = (
         cur.pre_settle is not None
         and math.isfinite(cur.pre_settle)
         and cur.pre_settle > _ZERO_TOL
-    ):
+    )
+    if has_pre_settle and cur.pre_settle is not None:
+        # Pure calendar spread at prior close (isolated from day-t intraday move)
+        calendar_spread_pts = prev.futures_close - cur.pre_settle
         mtm_pnl = -fut.contracts * mult * (cur.futures_close - cur.pre_settle)
     else:
+        prev_basis = (
+            prev.basis
+            if prev.basis is not None and math.isfinite(prev.basis)
+            else (prev.futures_close - prev.spot_close)
+        )
+        cur_basis = (
+            cur.basis
+            if cur.basis is not None and math.isfinite(cur.basis)
+            else (cur.futures_close - cur.spot_close)
+        )
+        calendar_spread_pts = prev_basis - cur_basis
         mtm_pnl = -fut.contracts * mult * (prev.futures_close * spot_ret)
-    roll_basis_drag = max(0.0, fut.contracts * mult * basis_spread_pts)
+
+    fut.total_roll_basis_spread_cny += fut.contracts * mult * calendar_spread_pts
+    # Cash reconciles 100%: MTM settles into cash, roll_tx_cost is realized cash fee;
+    # the new contract's basis discount realizes cleanly via subsequent daily MTM.
     pool.cash += mtm_pnl - roll_tx_cost
     fut.total_futures_pnl_cny += mtm_pnl
-    fut.total_roll_cost_cny += roll_tx_cost + roll_basis_drag
+    fut.total_roll_cost_cny += roll_tx_cost
 
 
 def size_and_lock_futures_hedge(
@@ -601,7 +630,7 @@ def size_and_lock_futures_hedge(
     cur_bar: FuturesBarPoint | None,
     target_equity_basis: float,
 ) -> None:
-    """Size short futures contracts causally and lock initial margin."""
+    """Size short futures contracts causally, deleverage on margin call & lock."""
     if cur_bar is None or cur_bar.futures_close <= _ZERO_TOL:
         return
     cfg = fut.config
@@ -610,15 +639,27 @@ def size_and_lock_futures_hedge(
     if contract_notional <= _ZERO_TOL:
         return
 
-    est_beta = _estimate_causal_beta(
+    est_beta = estimate_causal_beta(
         fut.unhedged_rets[-cfg.lookback_days :],
         fut.spot_rets[-cfg.lookback_days :],
         default_beta=1.0,
     )
     desired_ratio = max(0.0, min(cfg.max_hedge_ratio, est_beta - cfg.target_beta))
-    should_rebalance = (fut.contracts == 0 and desired_ratio > _ZERO_TOL) or abs(
-        desired_ratio - fut.current_ratio
-    ) >= cfg.rebalance_band
+    actual_ratio = (
+        (fut.contracts * contract_notional) / target_equity_basis
+        if target_equity_basis > _ZERO_TOL
+        else (float("inf") if fut.contracts > 0 else 0.0)
+    )
+    should_rebalance = (
+        fut.margin_call_today
+        or (fut.contracts > 0 and target_equity_basis <= _ZERO_TOL)
+        or (
+            fut.contracts == 0
+            and desired_ratio > _ZERO_TOL
+            and target_equity_basis > _ZERO_TOL
+        )
+        or abs(desired_ratio - actual_ratio) >= cfg.rebalance_band
+    )
     if should_rebalance:
         target_notional = max(0.0, target_equity_basis) * desired_ratio
         raw_contracts = round(target_notional / contract_notional)
@@ -635,12 +676,12 @@ def size_and_lock_futures_hedge(
             pool.cash -= trade_fee
             fut.total_roll_cost_cny += trade_fee
         fut.contracts = new_contracts
-        fut.current_ratio = (
-            (new_contracts * contract_notional) / max(target_equity_basis, _ZERO_TOL)
-            if target_equity_basis > _ZERO_TOL
-            else 0.0
-        )
 
+    fut.current_ratio = (
+        (fut.contracts * contract_notional) / target_equity_basis
+        if target_equity_basis > _ZERO_TOL
+        else 0.0
+    )
     fut.locked_margin_cny = fut.contracts * contract_notional * cfg.margin_ratio
     fut.peak_locked_margin_cny = max(fut.peak_locked_margin_cny, fut.locked_margin_cny)
     fut.margin_sum_cny += fut.locked_margin_cny

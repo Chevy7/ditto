@@ -598,7 +598,7 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
     assert outcome.rows_written == 2
 
 
-def _seed_s4b_real_lake(
+def _seed_joint_real_lake(
     tmp_path: Path,
 ) -> tuple[list[date], ReferenceStore, LakeCatalogStore, Path]:
     from datetime import timedelta
@@ -727,7 +727,7 @@ def _seed_s4b_real_lake(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_s4b_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
+def test_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
     tmp_path: Path,
 ) -> None:
     """Real lake + ReferenceStore end-to-end joint backtest with 0 persisted signals."""
@@ -745,7 +745,7 @@ def test_s4b_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
         UniverseMaskBlock,
     )
 
-    days, ref_store, cat_store, lake_root = _seed_s4b_real_lake(tmp_path)
+    days, ref_store, cat_store, lake_root = _seed_joint_real_lake(tmp_path)
     state_root = tmp_path / "state"
     hot_cache = LakeHotCache(
         reader=LakePartitionReader(lake_root),
@@ -813,8 +813,8 @@ def test_s4b_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
 
     strat_svc = StrategyService(store=strat_store, dual_speed=dual_speed)
     pf = StrategyPortfolio(
-        portfolio_id="pf-s4b-real",
-        name="S4B Real Lake",
+        portfolio_id="pf-joint-real",
+        name="Joint Real Lake",
         weighting_mode="risk_parity",
         rebalance_sync_mode="unified",
         status="active",
@@ -842,7 +842,7 @@ def test_s4b_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
         )
     )
     res = svc.simulate_joint_cash_backtest(
-        "pf-s4b-real",
+        "pf-joint-real",
         JointCashSimulationInput(
             start_date=days[15],
             end_date=days[-1],
@@ -858,4 +858,245 @@ def test_s4b_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
     assert res.member_weights["s_low"] > 0.65
     assert res.peak_locked_futures_margin_cny > 100_000.0
     assert res.futures_roll_count == 1
-    assert res.futures_roll_cost_cny > 10_000.0
+    assert res.futures_roll_basis_spread_cny > 10_000.0
+    assert res.futures_roll_cost_cny > 0.0
+
+
+@pytest.mark.unit
+def test_pit_target_schedule_regime_gates_and_defensive_asset() -> None:
+    """Cover defensive_cash, april_small_cap_empty, benchmark MA & defensive asset."""
+    from ditto_application.processes.execution._pit_target_schedule import (
+        format_pit_weight_schedule,
+        select_pit_signal_rows,
+    )
+    from ditto_backtest.vectorized.models import VectorizedBacktestConfig
+
+    dates = ("2025-03-31", "2025-04-01", "2025-04-02", "2025-05-06")
+    close = np.array(
+        [[10.0, 100.0], [10.0, 100.0], [10.0, 100.0], [10.0, 100.0]],
+        dtype=np.float64,
+    )
+    zeros = np.zeros_like(close, dtype=bool)
+    ones = np.ones_like(close, dtype=np.float64)
+    panel = VectorizedMarketPanel(
+        dates=dates,
+        instrument_ids=(101, 511010),
+        open=close,
+        close=close,
+        vwap=close,
+        is_suspended=zeros,
+        is_one_word_limit=zeros,
+        is_limit_up=zeros,
+        is_limit_down=zeros,
+        adv_20d=ones * 1e7,
+        volatility_20d=ones * 0.02,
+        benchmark_close=np.array([100.0, 90.0, 80.0, 110.0], dtype=np.float64),
+    )
+    weights = np.array([[1.0, 0.0]] * 4, dtype=np.float64)
+
+    # 1. april_small_cap_empty redirects April rows to defensive asset 511010
+    cfg_april = VectorizedBacktestConfig(
+        rebalance_freq="daily",
+        april_small_cap_empty=True,
+        defensive_asset_instrument_id=511010,
+        cash_target=0.05,
+    )
+    active, exec_map = select_pit_signal_rows(
+        dates,
+        start_iso="2025-04-01",
+        cutoff_iso="2025-05-06",
+        cfg=cfg_april,
+        rebalance_dates_override=None,
+    )
+    assert bool(active.any())
+    sched_april = format_pit_weight_schedule(
+        vec_panel=panel, weights_mat=weights, exec_for_sig=exec_map, cfg=cfg_april
+    )
+    assert sched_april["2025-04-01"] == {511010: pytest.approx(0.95)}
+    assert sched_april["2025-05-06"] == {101: pytest.approx(1.0)}
+
+    # 2. defensive_cash forces all dates to cash (empty target when no defensive asset)
+    cfg_cash = VectorizedBacktestConfig(
+        rebalance_freq="daily",
+        macro_regime_filter="defensive_cash",
+    )
+    sched_cash = format_pit_weight_schedule(
+        vec_panel=panel, weights_mat=weights, exec_for_sig=exec_map, cfg=cfg_cash
+    )
+    assert all(len(v) == 0 for v in sched_cash.values())
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_joint_backtest_loader_corp_action_dedup_etf_bars_and_hybrid() -> None:
+    """Cover corporate action revision dedup/cancel, ETF bars, and hybrid provenance."""
+    from ditto_application.processes.strategy._joint_backtest_loader import (
+        SleeveTargetLoadRequest,
+        collect_or_generate_sleeve_targets,
+        load_active_corporate_actions,
+        load_unadjusted_bars_and_microstructures,
+        resolve_futures_hedge_config,
+    )
+    from ditto_kernel.query_clock import QueryClock
+    from ditto_strategy.specs.models import (
+        AllocationRebalanceBlock,
+        AlphaFactorTerm,
+        AlphaRankingBlock,
+        ExecutionAssumptionsBlock,
+        RegimeExitBlock,
+        StrategySpec,
+        UniverseMaskBlock,
+    )
+
+    clock = QueryClock(as_of_date=date(2025, 6, 10), phase="POST_CLOSE")
+    lake_query = MagicMock()
+    lake_query.query_active_events.side_effect = lambda ds, **_: (
+        pl.DataFrame(
+            {
+                "instrument_id": [101, 101, 102, 102],
+                "ex_date": [
+                    date(2025, 6, 5),
+                    date(2025, 6, 5),
+                    date(2025, 6, 6),
+                    date(2025, 6, 6),
+                ],
+                "available_date": [
+                    date(2025, 6, 1),
+                    date(2025, 6, 3),
+                    date(2025, 6, 1),
+                    date(2025, 6, 4),
+                ],
+                "superseded_date": [date(2025, 6, 3), None, None, None],
+                "stage": ["实施", "实施", "实施", "实施"],
+                "is_cancelled": [False, False, False, True],
+                "cash_div_per_share_pretax": [0.5, 1.2, 2.0, 0.0],
+                "bonus_share_ratio": [0.0, 0.2, 0.0, 0.0],
+                "transfer_share_ratio": [0.0, 0.1, 0.0, 0.0],
+            }
+        )
+        if ds == "corp_dividend_events"
+        else pl.DataFrame(
+            {
+                "instrument_id": [510300],
+                "ex_date": [date(2025, 6, 5)],
+                "available_date": [date(2025, 6, 2)],
+                "stage": [None],
+                "is_cancelled": [False],
+                "cash_div_per_unit": [0.08],
+            }
+        )
+    )
+    actions = load_active_corporate_actions(
+        instrument_ids={101, 102, 510300},
+        clock=clock,
+        start_date=date(2025, 6, 1),
+        cutoff=date(2025, 6, 10),
+        lake_query=lake_query,
+    )
+    # 101 keeps latest revision (1.2 cash, 0.3 share_ratio); 102 is cancelled!
+    assert "2025-06-06" not in actions
+    by_iid = {a.instrument_id: a for a in actions["2025-06-05"]}
+    assert by_iid[101].cash_div_per_share == pytest.approx(1.2)
+    assert by_iid[101].share_ratio == pytest.approx(0.3)
+    assert by_iid[510300].cash_div_per_share == pytest.approx(0.08)
+
+    # Suspended bar with null close falls back to pre_close; ETF bar infers ETF class
+    lake_query.query.side_effect = lambda ds, **_: (
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [date(2025, 6, 5)],
+                "open": [None],
+                "close": [None],
+                "pre_close": [15.5],
+                "is_suspended": [True],
+            }
+        )
+        if ds == "eq_bar_daily"
+        else pl.DataFrame(
+            {
+                "instrument_id": [510300],
+                "trade_date": [date(2025, 6, 5)],
+                "open": [4.0],
+                "close": [4.05],
+                "is_suspended": [False],
+            }
+        )
+    )
+    ref_store = MagicMock()
+    ref_store.get_instrument.return_value = None
+    ref_store.get_futures_product.return_value = None
+    ref_store.list_trading_days.return_value = [date(2025, 6, 5), date(2025, 6, 6)]
+    ref_store.next_trading_day.return_value = date(2025, 6, 6)
+    mkt = load_unadjusted_bars_and_microstructures(
+        instrument_ids={101, 510300},
+        clock=clock,
+        start_date=date(2025, 6, 1),
+        cutoff=date(2025, 6, 10),
+        lake_query=lake_query,
+        reference_store=ref_store,
+    )
+    assert mkt.bars_by_date["2025-06-05"][101].is_suspended is True
+    assert mkt.bars_by_date["2025-06-05"][101].close == pytest.approx(15.5)
+    assert mkt.microstructures[510300].asset_class == "etf"
+
+    # Hybrid provenance (s1 persisted, s2 PIT-generated) + margin_ratio_override clamp
+    now = datetime(2025, 6, 1, tzinfo=UTC)
+    spec_s2 = StrategySpec(
+        strategy_id="s2",
+        version=1,
+        name="s2",
+        description="gen",
+        universe=UniverseMaskBlock(),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="c", expression="eq.close"),), top_k=1
+        ),
+        regime=RegimeExitBlock(),
+        allocation=AllocationRebalanceBlock(rebalance_freq="daily"),
+        execution=ExecutionAssumptionsBlock(),
+        state="active",
+        created_at=now,
+        updated_at=now,
+    )
+    sig_store = MagicMock()
+    sig_store.list_for_strategy_range.side_effect = lambda sid, **_: (
+        [
+            SimpleNamespace(
+                signal_date=date(2025, 6, 5),
+                items=(SimpleNamespace(instrument_id=101, target_weight=0.5),),
+            )
+        ]
+        if sid == "s1"
+        else []
+    )
+    strat_store = MagicMock()
+    strat_store.get_active.side_effect = lambda sid: spec_s2 if sid == "s2" else None
+    strat_store.get.return_value = None
+    strat_svc = MagicMock()
+    strat_svc.generate_pit_target_weights.return_value = {"2025-06-06": {510300: 0.7}}
+
+    loaded = collect_or_generate_sleeve_targets(
+        SleeveTargetLoadRequest(
+            strategy_ids=("s1", "s2"),
+            rebalance_sync_mode="unified",
+            start_date=date(2025, 6, 5),
+            cutoff=date(2025, 6, 6),
+            effective_as_of=date(2025, 6, 6),
+            signal_store=sig_store,
+            strategy_store=strat_store,
+            strategy_service=strat_svc,
+            reference_store=ref_store,
+        )
+    )
+    assert loaded.signal_source == "hybrid"
+    assert loaded.instrument_ids == {101, 510300}
+
+    fut_cfg, fut_iid = resolve_futures_hedge_config(
+        product="IC",
+        target_beta=0.0,
+        margin_ratio_override=0.09,
+        reference_store=ref_store,
+    )
+    assert fut_iid is None
+    assert fut_cfg.margin_ratio == pytest.approx(0.09)
+    assert fut_cfg.maintenance_margin_ratio == pytest.approx(0.06)

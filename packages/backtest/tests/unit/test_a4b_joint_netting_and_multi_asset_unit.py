@@ -514,8 +514,8 @@ def test_joint_cash_unadjusted_microstructure_and_etf_zero_stamp() -> None:
             ),
         ),
     )
-    assert res_micro.blocked_limit_orders >= 1
-    assert res_micro.deferred_suspended_orders >= 1
+    assert res_micro.blocked_limit_order_count >= 1
+    assert res_micro.deferred_suspended_order_count >= 1
     # 247 shares * 1.0 CNY/share = 247.0 CNY cash dividend (proves STAR 200+1 buy!)
     assert res_micro.cash_dividends_cny == pytest.approx(247.0)
 
@@ -617,8 +617,222 @@ def test_joint_cash_futures_margin_gc001_margin_call_and_roll_basis() -> None:
     assert hedged.peak_locked_futures_margin_cny >= 149_000.0
     assert hedged.gc001_repo_income_cny < unhedged.gc001_repo_income_cny
     assert hedged.futures_roll_count == 1
-    # Basis jump (-2 -> -45) = 43 pts * 200 = 8,600 CNY roll drag reflected
-    assert hedged.futures_roll_cost_cny >= 8_600.0
+    # Basis jump (-2 -> -45) = 43 pts * 200 = 8,600 CNY isolated in roll_basis_spread
+    assert hedged.futures_roll_basis_spread_cny >= 8_600.0
+    assert hedged.futures_roll_cost_cny > 0.0
     assert len(hedged.margin_call_events) >= 1
     assert hedged.margin_call_events[0].trade_date == "2025-06-06"
+    assert hedged.margin_call_events[0].contract_count >= 1
     assert hedged.margin_call_events[0].shortfall_cny > 0.0
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_joint_cash_pit_open_sizing_suspension_retry_and_missing_bar() -> None:
+    """Open sizing never peeks at EOD close; deferred exits retry on resumption."""
+    # Day 1: buy 101 @ open 10.0; afternoon rally to 20.0 must not change day-1 shares!
+    # Day 2: exit 101 (suspended) & buy 102 (missing bar -> zero ghost fill).
+    # Day 3: no new signal, 101 resumes -> deferred exit retries automatically!
+    bars_base = {
+        "2025-06-02": {
+            101: JointBarQuote(open=10.0, close=10.0),
+            102: JointBarQuote(open=10.0, close=10.0),
+        },
+        "2025-06-03": {101: JointBarQuote(open=10.0, close=10.0, is_suspended=True)},
+        "2025-06-04": {101: JointBarQuote(open=12.0, close=12.0)},
+    }
+    bars_rally = {
+        "2025-06-02": {
+            101: JointBarQuote(open=10.0, close=20.0),
+            102: JointBarQuote(open=10.0, close=10.0),
+        },
+        "2025-06-03": {101: JointBarQuote(open=10.0, close=20.0, is_suspended=True)},
+        "2025-06-04": {101: JointBarQuote(open=12.0, close=12.0)},
+    }
+    cfg_base = JointCashBacktestConfig(
+        initial_cash_cny=100_000.0,
+        commission_rate=0.0,
+        min_commission_cny=0.0,
+        transfer_fee_rate=0.0,
+        slippage_bps=0.0,
+        stamp_duty_override=0.0,
+        market_data=JointMarketData(bars_by_date=bars_base),
+    )
+    cfg_rally = JointCashBacktestConfig(
+        initial_cash_cny=100_000.0,
+        commission_rate=0.0,
+        min_commission_cny=0.0,
+        transfer_fee_rate=0.0,
+        slippage_bps=0.0,
+        stamp_duty_override=0.0,
+        market_data=JointMarketData(bars_by_date=bars_rally),
+    )
+    targets = {
+        "2025-06-02": {"s1": {101: 0.5}},
+        "2025-06-03": {
+            "s1": {102: 0.5}
+        },  # exit 101 (suspended), buy 102 (missing bar!)
+    }
+    res_base = simulate_joint_cash_multi_strategy(
+        dates=["2025-06-02", "2025-06-03", "2025-06-04"],
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date={},
+        config=cfg_base,
+    )
+    res_rally = simulate_joint_cash_multi_strategy(
+        dates=["2025-06-02", "2025-06-03", "2025-06-04"],
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date={},
+        config=cfg_rally,
+    )
+    # 5,000 shares bought Day 1 @ 10.0 in BOTH runs -> exited Day 3 @ 12.0 (+10k CNY)
+    assert res_base.deferred_suspended_order_count >= 2
+    assert res_base.netted_nav_series[-1][1] == pytest.approx(1.10)
+    assert res_rally.netted_nav_series[-1][1] == pytest.approx(1.10)
+
+
+@pytest.mark.unit
+def test_joint_cash_limit_down_bse_t0_etf_and_cash_constrained_buy() -> None:
+    """Cover limit-down sell block, BSE 100+1, T+0 ETF, and fee-aware buy cap."""
+    bse_micro = resolve_instrument_microstructure(asset_class="stock", board="bse")
+    etf_t0 = resolve_instrument_microstructure(
+        asset_class="etf", etf_category="bond_etf"
+    )
+    bars = {
+        "2025-06-02": {
+            830001: JointBarQuote(open=10.0, close=10.0, up_limit=13.0, down_limit=7.0),
+            511010: JointBarQuote(open=100.0, close=100.0),
+        },
+        "2025-06-03": {
+            830001: JointBarQuote(open=7.0, close=7.0, up_limit=13.0, down_limit=7.0),
+            511010: JointBarQuote(open=100.0, close=100.0),
+        },
+        "2025-06-04": {
+            830001: JointBarQuote(open=8.0, close=8.0, up_limit=10.4, down_limit=5.6),
+            511010: JointBarQuote(open=100.0, close=100.0),
+        },
+    }
+    res = simulate_joint_cash_multi_strategy(
+        dates=["2025-06-02", "2025-06-03", "2025-06-04"],
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date={
+            # 100% target triggers cash-constrained _affordable_buy under commission!
+            "2025-06-02": {"s1": {830001: 0.99, 511010: 0.05}},
+            # Day 2: 830001 is limit-down -> sell blocked; retries on Day 3!
+            "2025-06-03": {"s1": {}},
+        },
+        prices_by_date={},
+        config=JointCashBacktestConfig(
+            initial_cash_cny=10_000.0,
+            commission_rate=0.001,
+            min_commission_cny=5.0,
+            slippage_bps=10.0,
+            market_data=JointMarketData(
+                bars_by_date=bars,
+                microstructures={830001: bse_micro, 511010: etf_t0},
+            ),
+        ),
+    )
+    assert res.blocked_limit_order_count >= 1
+    assert res.netted_order_count >= 2
+
+
+@pytest.mark.unit
+def test_joint_cash_futures_cash_close_no_presettle_roll_and_gc001_before_div() -> None:
+    """Verify futures close to 0 on cash, roll without pre_settle & GC001 order."""
+    # Day 1: 100% stock 1001; Day 2: roll without pre_settle + ex-date cash dividend;
+    # Day 3: go 100% cash -> futures short contracts must close back to 0!
+    dates = ["2025-06-02", "2025-06-03", "2025-06-04", "2025-06-05"]
+    prices = {d: {1001: 10.0} for d in dates}
+    fut_bars = {
+        "2025-06-02": FuturesBarPoint(
+            trade_date="2025-06-02",
+            contract_code="IC2506.CFX",
+            futures_close=5000.0,
+            spot_close=5000.0,
+            basis=0.0,
+        ),
+        "2025-06-03": FuturesBarPoint(
+            trade_date="2025-06-03",
+            contract_code="IC2509.CFX",
+            futures_close=4980.0,
+            spot_close=5000.0,
+            basis=-20.0,
+            is_roll_day=True,
+        ),
+        "2025-06-04": FuturesBarPoint(
+            trade_date="2025-06-04",
+            contract_code="IC2509.CFX",
+            futures_close=5000.0,
+            spot_close=5000.0,
+        ),
+        "2025-06-05": FuturesBarPoint(
+            trade_date="2025-06-05",
+            contract_code="IC2509.CFX",
+            futures_close=6000.0,  # +20% surge on Day 4 while portfolio is 100% cash!
+            spot_close=6000.0,
+        ),
+    }
+    res = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date={
+            "2025-06-02": {"s1": {1001: 0.70}},
+            "2025-06-04": {"s1": {}},  # go 100% cash!
+        },
+        prices_by_date=prices,
+        futures_bars=fut_bars,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=1_000_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+            gc001=Gc001RepoConfig(
+                enabled=True, default_annual_rate=0.0365, commission_rate=0.0
+            ),
+            futures_hedge=FuturesHedgeConfig(
+                product="IC",
+                target_beta=0.0,
+                margin_ratio=0.15,
+                maintenance_margin_ratio=0.10,
+                contract_multiplier=200.0,
+            ),
+            market_data=JointMarketData(
+                corporate_actions_by_date={
+                    "2025-06-03": [
+                        JointCorporateAction(
+                            instrument_id=1001,
+                            ex_date="2025-06-03",
+                            cash_div_per_share=2.0,
+                        )
+                    ]
+                }
+            ),
+        ),
+    )
+    assert res.futures_roll_count == 1
+    assert res.futures_roll_basis_spread_cny == pytest.approx(4_000.0)
+    # Day 4 futures surged +20%, yet NAV stayed flat because short closed to 0 on Day 3!
+    assert abs(res.netted_nav_series[-1][1] - res.netted_nav_series[-2][1]) < 0.005
+    # Verify standalone multi_asset roll with explicit pre_settle as well
+    standalone = simulate_beta_neutral_futures_hedge(
+        unhedged_nav_series=[(d, 1.0) for d in dates],
+        futures_bars={
+            **fut_bars,
+            "2025-06-03": FuturesBarPoint(
+                trade_date="2025-06-03",
+                contract_code="IC2509.CFX",
+                futures_close=4980.0,
+                spot_close=5000.0,
+                pre_settle=4980.0,
+                is_roll_day=True,
+            ),
+        },
+        config=FuturesHedgeConfig(product="IC", target_beta=0.0),
+        initial_capital_cny=1_000_000.0,
+    )
+    assert standalone.roll_count == 1

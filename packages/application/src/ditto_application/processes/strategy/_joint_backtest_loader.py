@@ -46,6 +46,9 @@ from ditto_application.processes.strategy.service import StrategyService
 _FREQ_RANK: dict[str, int] = {"daily": 0, "weekly": 1, "monthly": 2}
 _IMPLEMENTED_STAGES: frozenset[str] = frozenset({"实施", "implemented"})
 _WEEKEND_WEEKDAY: int = 5
+_PRE_WINDOW_LOOKBACK_DAYS: int = 21
+_DEFAULT_MAINT_RATIO: float = 0.10
+_ISO_DATE_LEN: int = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +62,7 @@ class SleeveTargetLoadRequest:
     effective_as_of: date
     signal_store: EodSignalStorePort
     strategy_store: StrategySpecStorePort
-    strategy_v3: StrategyService
+    strategy_service: StrategyService
     reference_store: ReferenceReaderPort
 
 
@@ -90,23 +93,22 @@ def _resolve_unified_rebalance_dates(
 ) -> frozenset[str] | None:
     if not specs:
         return None
-    fastest_freq: Literal["daily", "weekly", "monthly"] = "monthly"
+    fastest_spec: StrategySpec | None = None
     best_rank = 99
     for spec in specs.values():
-        freq = spec.allocation.rebalance_freq
-        rank = _FREQ_RANK.get(freq, 2)
+        rank = _FREQ_RANK.get(spec.allocation.rebalance_freq, 2)
         if rank < best_rank:
             best_rank = rank
-            fastest_freq = freq
+            fastest_spec = spec
+    if fastest_spec is None:
+        return None
 
     open_days: list[str] = []
-    open_fn = getattr(reference_store, "open_trading_dates", None)
-    if callable(open_fn):
-        raw = open_fn(start_date, cutoff)
-        if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
-            open_days = [
-                d.isoformat() if isinstance(d, date) else str(d)[:10] for d in raw
-            ]
+    raw_days = reference_store.list_trading_days(start_date, cutoff)
+    if isinstance(raw_days, Sequence) and not isinstance(raw_days, (str, bytes)):
+        open_days = [
+            d.isoformat() if isinstance(d, date) else str(d)[:10] for d in raw_days
+        ]
     if not open_days:
         cur = start_date
         while cur <= cutoff:
@@ -116,10 +118,33 @@ def _resolve_unified_rebalance_dates(
     if not open_days:
         return None
     dates_tuple = tuple(open_days)
-    mask = select_rebalance_mask(dates_tuple, fastest_freq)
+    mask = select_rebalance_mask(
+        dates_tuple,
+        fastest_spec.allocation.rebalance_freq,
+        interval_days=fastest_spec.allocation.rebalance_interval_days,
+    )
     return frozenset(
         d for d, flag in zip(dates_tuple, mask.tolist(), strict=True) if flag
     )
+
+
+def _resolve_pkg_exec_date(
+    pkg: object,
+    reference_store: ReferenceReaderPort,
+) -> date | None:
+    sig_date = getattr(pkg, "signal_date", None)
+    if not isinstance(sig_date, date):
+        return None
+    intended = getattr(pkg, "intended_trade_date", None)
+    if isinstance(intended, date):
+        return intended
+    try:
+        nxt = reference_store.next_trading_day(sig_date)
+        if isinstance(nxt, date):
+            return nxt
+    except LookupError:
+        pass
+    return sig_date
 
 
 def _collect_persisted_targets(
@@ -128,18 +153,22 @@ def _collect_persisted_targets(
     sleeve_targets: dict[str, dict[str, dict[int, float]]] = {}
     instrument_ids: set[int] = set()
     persisted_sids: set[str] = set()
+    query_start = req.start_date - timedelta(days=_PRE_WINDOW_LOOKBACK_DAYS)
     for sid in req.strategy_ids:
         pkgs = req.signal_store.list_for_strategy_range(
             sid,
-            start_date=req.start_date,
+            start_date=query_start,
             end_date=req.cutoff,
         )
         for pkg in pkgs:
             if pkg.signal_date > req.cutoff:
                 continue
-            intended = getattr(pkg, "intended_trade_date", None)
-            exec_date = intended if isinstance(intended, date) else pkg.signal_date
-            if exec_date > req.cutoff or exec_date < req.start_date:
+            exec_date = _resolve_pkg_exec_date(pkg, req.reference_store)
+            if (
+                exec_date is None
+                or exec_date > req.cutoff
+                or exec_date < req.start_date
+            ):
                 continue
             by_iid = {
                 int(item.instrument_id): float(item.target_weight)
@@ -180,7 +209,7 @@ def _generate_missing_targets(
         if spec is None:
             continue
         try:
-            generated = req.strategy_v3.generate_pit_target_weights(
+            generated = req.strategy_service.generate_pit_target_weights(
                 sid,
                 start_date=req.start_date,
                 end_date=req.cutoff,
@@ -243,7 +272,7 @@ def load_causal_warmup_returns(
     start_date: date,
     lookback_days: int,
     strategy_store: StrategySpecStorePort,
-    strategy_v3: StrategyService,
+    strategy_service: StrategyService,
 ) -> dict[str, dict[str, float]]:
     """Load strictly causal pre-window daily returns (< start_date) for weighting."""
     warmup_end = start_date - timedelta(days=1)
@@ -254,7 +283,7 @@ def load_causal_warmup_returns(
         if not isinstance(spec, StrategySpec):
             continue
         try:
-            screen = strategy_v3.run_fast_screen(
+            screen = strategy_service.run_fast_screen(
                 sid,
                 start_date=warmup_start,
                 end_date=warmup_end,
@@ -289,17 +318,27 @@ def _opt_float(val: object) -> float | None:
     return None
 
 
+def _opt_date(val: object) -> date | None:
+    if val is None:
+        return None
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    if len(s) >= _ISO_DATE_LEN:
+        try:
+            return date.fromisoformat(s[:_ISO_DATE_LEN])
+        except ValueError:
+            return None
+    return None
+
+
 def _micro_from_reference(
     iid: int,
     *,
     inferred_asset_class: AssetClassKind,
     reference_store: ReferenceReaderPort,
 ) -> InstrumentMicrostructure:
-    row = (
-        reference_store.get_instrument(iid)
-        if hasattr(reference_store, "get_instrument")
-        else None
-    )
+    row = reference_store.get_instrument(iid)
     if isinstance(row, InstrumentMasterRow):
         return resolve_instrument_microstructure(
             asset_class=row.asset_class,
@@ -349,27 +388,13 @@ def load_unadjusted_bars_and_microstructures(
         )
         if not isinstance(px_df, pl.DataFrame) or px_df.is_empty():
             continue
-        for row in px_df.iter_rows(named=True):
-            td = row.get("trade_date")
-            close_raw = _opt_float(row.get("close"))
-            iid_raw = row.get("instrument_id")
-            if td is None or close_raw is None or close_raw <= 0.0 or iid_raw is None:
-                continue
-            iid = int(iid_raw)
-            inferred_class.setdefault(iid, default_cls)
-            open_raw = _opt_float(row.get("open"))
-            exec_open = (
-                open_raw if open_raw is not None and open_raw > 0.0 else close_raw
-            )
-            iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
-            bars_by_date.setdefault(iso, {})[iid] = JointBarQuote(
-                open=exec_open,
-                close=close_raw,
-                up_limit=_opt_float(row.get("up_limit")),
-                down_limit=_opt_float(row.get("down_limit")),
-                is_suspended=bool(row.get("is_suspended") or False),
-            )
-            prices_by_date.setdefault(iso, {})[iid] = close_raw
+        _ingest_bar_frame(
+            px_df,
+            default_cls=default_cls,
+            bars_by_date=bars_by_date,
+            prices_by_date=prices_by_date,
+            inferred_class=inferred_class,
+        )
 
     microstructures = {
         iid: _micro_from_reference(
@@ -386,26 +411,58 @@ def load_unadjusted_bars_and_microstructures(
     )
 
 
-def _parse_corporate_action_row(
+def _ingest_bar_frame(
+    px_df: pl.DataFrame,
+    *,
+    default_cls: AssetClassKind,
+    bars_by_date: dict[str, dict[int, JointBarQuote]],
+    prices_by_date: dict[str, dict[int, float]],
+    inferred_class: dict[int, AssetClassKind],
+) -> None:
+    for row in px_df.iter_rows(named=True):
+        td = row.get("trade_date")
+        iid_raw = row.get("instrument_id")
+        if td is None or iid_raw is None:
+            continue
+        iid = int(iid_raw)
+        is_susp = bool(row.get("is_suspended") or False)
+        close_raw = _opt_float(row.get("close"))
+        pre_close = _opt_float(row.get("pre_close"))
+        iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
+        if is_susp:
+            inferred_class.setdefault(iid, default_cls)
+            mark_c = close_raw if close_raw and close_raw > 0.0 else (pre_close or 0.0)
+            bars_by_date.setdefault(iso, {})[iid] = JointBarQuote(
+                open=0.0, close=mark_c, is_suspended=True
+            )
+            if mark_c > 0.0:
+                prices_by_date.setdefault(iso, {})[iid] = mark_c
+            continue
+        if close_raw is None or close_raw <= 0.0:
+            continue
+        inferred_class.setdefault(iid, default_cls)
+        open_raw = _opt_float(row.get("open"))
+        exec_open = open_raw if open_raw is not None and open_raw > 0.0 else close_raw
+        bars_by_date.setdefault(iso, {})[iid] = JointBarQuote(
+            open=exec_open,
+            close=close_raw,
+            up_limit=_opt_float(row.get("up_limit")),
+            down_limit=_opt_float(row.get("down_limit")),
+            is_suspended=False,
+        )
+        prices_by_date.setdefault(iso, {})[iid] = close_raw
+
+
+def _extract_action_amounts(
     row: Mapping[str, object],
     *,
     asset_cls: Literal["stock", "etf"],
-    start_date: date,
-    cutoff: date,
-) -> JointCorporateAction | None:
-    if bool(row.get("is_cancelled") or False):
-        return None
+) -> tuple[float, float] | None:
     stage_raw = row.get("stage")
-    if stage_raw is not None and str(stage_raw).strip() not in _IMPLEMENTED_STAGES:
-        return None
-    ex_raw = row.get("ex_date")
-    iid_raw = row.get("instrument_id")
-    if ex_raw is None or iid_raw is None:
-        return None
-    ex_d = ex_raw if isinstance(ex_raw, date) else date.fromisoformat(str(ex_raw)[:10])
-    if ex_d < start_date or ex_d > cutoff:
-        return None
+    stage_s = str(stage_raw).strip() if stage_raw is not None else ""
     if asset_cls == "stock":
+        if stage_s not in _IMPLEMENTED_STAGES:
+            return None
         cash_div = _opt_float(row.get("cash_div_per_share_pretax")) or 0.0
         stk_div = _opt_float(row.get("stock_div_per_share"))
         if stk_div is None or stk_div <= 0.0:
@@ -415,16 +472,54 @@ def _parse_corporate_action_row(
         else:
             share_ratio = stk_div
     else:
+        if stage_s and stage_s not in _IMPLEMENTED_STAGES:
+            return None
         cash_div = _opt_float(row.get("cash_div_per_unit")) or 0.0
         share_ratio = 0.0
     if cash_div <= 0.0 and share_ratio <= 0.0:
         return None
-    return JointCorporateAction(
-        instrument_id=int(cast(int, iid_raw)),
-        ex_date=ex_d.isoformat(),
-        cash_div_per_share=cash_div,
-        share_ratio=share_ratio,
-        asset_class=asset_cls,
+    return cash_div, share_ratio
+
+
+def _parse_corporate_action_row(
+    row: Mapping[str, object],
+    *,
+    asset_cls: Literal["stock", "etf"],
+    start_date: date,
+    cutoff: date,
+) -> tuple[tuple[int, str], tuple[date, JointCorporateAction | None]] | None:
+    ex_d = _opt_date(row.get("ex_date"))
+    iid_raw = row.get("instrument_id")
+    avail_d = _opt_date(row.get("available_date"))
+    sup_d = _opt_date(row.get("superseded_date"))
+    if (
+        ex_d is None
+        or iid_raw is None
+        or ex_d < start_date
+        or ex_d > cutoff
+        or (avail_d is not None and avail_d > ex_d)
+        or (sup_d is not None and sup_d <= ex_d)
+    ):
+        return None
+
+    version_d = avail_d or _opt_date(row.get("ann_date")) or date.min
+    key = (int(cast(int, iid_raw)), ex_d.isoformat())
+    if bool(row.get("is_cancelled") or False):
+        return key, (version_d, None)
+
+    amounts = _extract_action_amounts(row, asset_cls=asset_cls)
+    if amounts is None:
+        return None
+    cash_div, share_ratio = amounts
+    return key, (
+        version_d,
+        JointCorporateAction(
+            instrument_id=key[0],
+            ex_date=key[1],
+            cash_div_per_share=cash_div,
+            share_ratio=share_ratio,
+            asset_class=asset_cls,
+        ),
     )
 
 
@@ -436,11 +531,12 @@ def load_active_corporate_actions(
     cutoff: date,
     lake_query: LakeQueryService,
 ) -> dict[str, list[JointCorporateAction]]:
-    """Load PIT-active implemented dividends & splits via ``query_active_events``."""
-    out: dict[str, list[JointCorporateAction]] = {}
-    if not instrument_ids or not hasattr(lake_query, "query_active_events"):
-        return out
+    """Load deduplicated PIT-active implemented dividends & splits."""
+    if not instrument_ids:
+        return {}
     iid_list = sorted(instrument_ids)
+    # Deduplicate revisions per (instrument_id, ex_date) keeping latest active version
+    latest_by_key: dict[tuple[int, str], tuple[date, JointCorporateAction | None]] = {}
 
     for dataset_key, asset_cls in (
         ("corp_dividend_events", cast(Literal["stock", "etf"], "stock")),
@@ -457,11 +553,20 @@ def load_active_corporate_actions(
         if not isinstance(events_df, pl.DataFrame) or events_df.is_empty():
             continue
         for row in events_df.iter_rows(named=True):
-            action = _parse_corporate_action_row(
+            parsed = _parse_corporate_action_row(
                 row, asset_cls=asset_cls, start_date=start_date, cutoff=cutoff
             )
-            if action is not None:
-                out.setdefault(action.ex_date, []).append(action)
+            if parsed is None:
+                continue
+            key, (ver_d, action) = parsed
+            prev = latest_by_key.get(key)
+            if prev is None or ver_d >= prev[0]:
+                latest_by_key[key] = (ver_d, action)
+
+    out: dict[str, list[JointCorporateAction]] = {}
+    for _, action in latest_by_key.values():
+        if action is not None:
+            out.setdefault(action.ex_date, []).append(action)
     return out
 
 
@@ -473,35 +578,34 @@ def resolve_futures_hedge_config(
     reference_store: ReferenceReaderPort,
 ) -> tuple[FuturesHedgeConfig, int | None]:
     """Build ``FuturesHedgeConfig`` from ``reference.futures_product`` metadata."""
-    prod_row = (
-        reference_store.get_futures_product(product)
-        if hasattr(reference_store, "get_futures_product")
-        else None
-    )
+    prod_row = reference_store.get_futures_product(product)
     if isinstance(prod_row, FuturesProductRow):
         margin_ratio = (
             float(margin_ratio_override)
             if margin_ratio_override is not None
             else float(prod_row.default_margin_ratio)
         )
+        maint_ratio = min(_DEFAULT_MAINT_RATIO, margin_ratio * (2.0 / 3.0))
         return (
             FuturesHedgeConfig(
                 product=product,
                 target_beta=target_beta,
                 margin_ratio=margin_ratio,
+                maintenance_margin_ratio=maint_ratio,
                 contract_multiplier=float(prod_row.contract_multiplier),
             ),
             int(prod_row.instrument_id),
         )
+    margin_ratio = (
+        float(margin_ratio_override) if margin_ratio_override is not None else 0.15
+    )
+    maint_ratio = min(_DEFAULT_MAINT_RATIO, margin_ratio * (2.0 / 3.0))
     return (
         FuturesHedgeConfig(
             product=product,
             target_beta=target_beta,
-            margin_ratio=(
-                float(margin_ratio_override)
-                if margin_ratio_override is not None
-                else 0.15
-            ),
+            margin_ratio=margin_ratio,
+            maintenance_margin_ratio=maint_ratio,
         ),
         None,
     )
