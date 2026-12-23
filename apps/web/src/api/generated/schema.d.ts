@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 48760b368da378fc9bb6774bf2033184cfdc3b8d404eb45dbb701ae500750555
+ * Schema SHA-256: ba6e851405b358ba14f3a4a4318d79e8d099b4da4b9ecd2ca4d12d7d9a803992
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -944,6 +944,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["markets_get_industry_heatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/live-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Markets Live Overview
+         * @description Read pure in-memory Tier 2 6-group live global market overview (0 lake I/O).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["markets_get_live_overview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4759,6 +4781,18 @@ export interface components {
         APIResponse_LiveBacktestDriftResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["LiveBacktestDriftResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[LiveMarketOverviewResponse] */
+        APIResponse_LiveMarketOverviewResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["LiveMarketOverviewResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -13938,6 +13972,73 @@ export interface components {
             /** Strategy Version */
             strategy_version: number;
         };
+        /** @enum {string} */
+        LiveMarketGroupKey: "crypto" | "us_treasury_yield" | "precious_metal" | "fx_and_dxy" | "global_index" | "us_index_futures";
+        /**
+         * LiveMarketGroupResponse
+         * @description One ordered group in the 6-group Tier 2 live market matrix.
+         */
+        LiveMarketGroupResponse: {
+            group_key: components["schemas"]["LiveMarketGroupKey"];
+            /** Items */
+            items?: components["schemas"]["LiveMarketQuoteItemResponse"][];
+            /** Title */
+            title: string;
+        };
+        /**
+         * LiveMarketOverviewResponse
+         * @description Response payload for ``GET /api/v1/markets/live-overview``.
+         */
+        LiveMarketOverviewResponse: {
+            /** Degraded Sources */
+            degraded_sources?: string[];
+            /** Fetched At */
+            fetched_at: string;
+            /** Groups */
+            groups?: components["schemas"]["LiveMarketGroupResponse"][];
+        };
+        /**
+         * LiveMarketQuoteItemResponse
+         * @description Single symbol row inside the Tier 2 6-group global live overview.
+         */
+        LiveMarketQuoteItemResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Change Amount */
+            change_amount?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
+            /** Currency */
+            currency: string;
+            /** Day High */
+            day_high?: number | null;
+            /** Day Low */
+            day_low?: number | null;
+            freshness_state: components["schemas"]["LiveQuoteFreshnessState"];
+            group_key: components["schemas"]["LiveMarketGroupKey"];
+            /** Instrument Id */
+            instrument_id?: number | null;
+            /**
+             * Is Yield Rate
+             * @default false
+             */
+            is_yield_rate: boolean;
+            /** Last Price */
+            last_price?: number | null;
+            /** Name */
+            name: string;
+            /** Paired Spread Bps Or Points */
+            paired_spread_bps_or_points?: number | null;
+            /** Paired Spread Label */
+            paired_spread_label?: string | null;
+            paired_spread_unit?: components["schemas"]["LivePairedSpreadUnit"] | null;
+            /** Quote Time */
+            quote_time?: string | null;
+            /** Source Badge */
+            source_badge: string;
+            /** Ticker */
+            ticker: string;
+        };
         /**
          * LiveMicrostructureAuctionSummaryResponse
          * @description Compact call-auction summary attached to live microstructure response.
@@ -14043,6 +14144,8 @@ export interface components {
             /** Short Circuited */
             short_circuited: boolean;
         };
+        /** @enum {string} */
+        LivePairedSpreadUnit: "bps" | "points";
         /**
          * LivePulseResponse
          * @description Response payload for ``GET /api/v1/today/live-pulse``.
@@ -14081,6 +14184,8 @@ export interface components {
             /** Up Ratio */
             up_ratio?: number | null;
         };
+        /** @enum {string} */
+        LiveQuoteFreshnessState: "live" | "delayed_10m" | "stale" | "market_closed";
         /**
          * LiveQuoteItemResponse
          * @description One symbol's lightweight Tier-3 ephemeral live quote snapshot.
@@ -27054,6 +27159,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_IndustryHeatmapResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    markets_get_live_overview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_LiveMarketOverviewResponse_"];
                 };
             };
             /** @description Bad request */

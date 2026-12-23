@@ -515,6 +515,7 @@ def test_today_route_390_reconciliation_and_operation_ids(
         "instruments_get_risk_profile",
         "markets_get_etf_rotation",
         "markets_get_industry_heatmap",
+        "markets_get_live_overview",
         "markets_get_macro_quadrants",
         "today_get_summary",
     ]

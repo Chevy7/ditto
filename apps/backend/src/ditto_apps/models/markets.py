@@ -32,6 +32,12 @@ __all__ = [
     "InstrumentRiskProfileQueryParams",
     "InstrumentRiskProfileResponse",
     "LimitSentimentPointResponse",
+    "LiveMarketGroupKey",
+    "LiveMarketGroupResponse",
+    "LiveMarketOverviewResponse",
+    "LiveMarketQuoteItemResponse",
+    "LivePairedSpreadUnit",
+    "LiveQuoteFreshnessState",
     "MacroQuadrantsQueryParams",
     "MacroQuadrantsResponse",
     "MarketsClockQueryParams",
@@ -501,3 +507,71 @@ class InstrumentRiskProfileResponse(BaseModel):
     repurchase_events: list[RepurchaseEventResponse] = Field(default_factory=list)
     earnings_events: list[EarningsEventResponse] = Field(default_factory=list)
     open_dq_anomalies: list[InstrumentDQAnomalyResponse] = Field(default_factory=list)
+
+
+# ----------------------------------------------------------------------
+# Tier 2 Live Global Market Overview Responses (local-224 G8C)
+# ----------------------------------------------------------------------
+
+type LiveMarketGroupKey = Literal[
+    "crypto",
+    "us_treasury_yield",
+    "precious_metal",
+    "fx_and_dxy",
+    "global_index",
+    "us_index_futures",
+]
+
+type LiveQuoteFreshnessState = Literal[
+    "live",
+    "delayed_10m",
+    "stale",
+    "market_closed",
+]
+
+type LivePairedSpreadUnit = Literal["bps", "points"]
+
+
+class LiveMarketQuoteItemResponse(BaseModel):
+    """Single symbol row inside the Tier 2 6-group global live overview."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int | None = None
+    ticker: str
+    name: str
+    asset_class: str
+    group_key: LiveMarketGroupKey
+    last_price: float | None = None
+    change_amount: float | None = None
+    change_rate: float | None = None
+    day_high: float | None = None
+    day_low: float | None = None
+    quote_time: str | None = None
+    freshness_state: LiveQuoteFreshnessState
+    source_badge: str
+    currency: str
+    is_yield_rate: bool = False
+    paired_spread_bps_or_points: float | None = None
+    paired_spread_unit: LivePairedSpreadUnit | None = None
+    paired_spread_label: str | None = None
+
+
+class LiveMarketGroupResponse(BaseModel):
+    """One ordered group in the 6-group Tier 2 live market matrix."""
+
+    model_config = _RESPONSE_CONFIG
+
+    group_key: LiveMarketGroupKey
+    title: str
+    items: list[LiveMarketQuoteItemResponse] = Field(default_factory=list)
+
+
+class LiveMarketOverviewResponse(BaseModel):
+    """Response payload for ``GET /api/v1/markets/live-overview``."""
+
+    model_config = _RESPONSE_CONFIG
+
+    fetched_at: str
+    degraded_sources: list[str] = Field(default_factory=list)
+    groups: list[LiveMarketGroupResponse] = Field(default_factory=list)

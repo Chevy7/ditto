@@ -72,6 +72,7 @@ class YahooQuoteSnapshot:
     market_state: str | None
     currency: str | None
     exchange_name: str | None
+    exchange_data_delayed_by: int | None = None
 
 
 def _opt_float(value: object) -> float | None:
@@ -225,6 +226,13 @@ def _parse_quote_snapshot(
             quote_time = datetime.fromtimestamp(int(str(raw_time)), tz=UTC)
         except (TypeError, ValueError):
             quote_time = None
+    raw_delay = meta.get("exchangeDataDelayedBy")
+    delay_minutes: int | None = None
+    if raw_delay is not None and not isinstance(raw_delay, bool):
+        try:
+            delay_minutes = int(str(raw_delay))
+        except (TypeError, ValueError):
+            delay_minutes = None
     return YahooQuoteSnapshot(
         symbol=symbol,
         last_price=last_price,
@@ -241,6 +249,7 @@ def _parse_quote_snapshot(
         exchange_name=(
             str(meta["exchangeName"]) if meta.get("exchangeName") is not None else None
         ),
+        exchange_data_delayed_by=delay_minutes,
     )
 
 

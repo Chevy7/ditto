@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,9 @@ from ditto_application.queries.intraday import (
     IntradayTcaQueryService,
     LivePulseQueryService,
     PreOpenCheckQueryService,
+)
+from ditto_application.queries.live_market_overview import (
+    LiveMarketOverviewQueryService,
 )
 from ditto_apps.registry.container import _get_base_providers
 from ditto_data.config.intraday_cache import IntradayCacheSettings
@@ -54,6 +57,13 @@ from ditto_data.intraday_cache.protocols import (
     OrderBookLevel,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.live import (
+    EldtxExQuote,
+    LiveMarketOverviewService,
+)
+from ditto_data.sources.binance import BinanceTicker24hr
+from ditto_data.sources.cnbc import CnbcQuoteItem
+from ditto_data.sources.yahoo import YahooQuoteSnapshot
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from fastapi import FastAPI
@@ -430,6 +440,518 @@ class _OutageToggleBody(BaseModel):
     clear_cache: bool = False
 
 
+class _FixtureLiveBinanceClient:
+    def __init__(self, now_utc: datetime) -> None:
+        self._now = now_utc
+
+    async def afetch_24hr_tickers(
+        self, symbols: Sequence[str] | None = None
+    ) -> list[BinanceTicker24hr]:
+        del symbols
+        t = self._now - timedelta(seconds=5)
+        return [
+            BinanceTicker24hr(
+                "BTCUSDT",
+                94250.0,
+                1850.0,
+                0.0200,
+                95100.0,
+                92100.0,
+                92400.0,
+                28500.0,
+                2.68e9,
+                t,
+            ),
+            BinanceTicker24hr(
+                "ETHUSDT",
+                3420.5,
+                48.2,
+                0.0143,
+                3480.0,
+                3350.0,
+                3372.3,
+                195000.0,
+                6.67e8,
+                t,
+            ),
+            BinanceTicker24hr(
+                "SOLUSDT", 198.4, -3.6, -0.0178, 205.0, 195.0, 202.0, 3.2e6, 6.35e8, t
+            ),
+        ]
+
+
+class _FixtureLiveCnbcClient:
+    def __init__(self, now_utc: datetime) -> None:
+        self._now = now_utc
+
+    async def afetch_batch_quotes(self, symbols: Sequence[str]) -> list[CnbcQuoteItem]:
+        del symbols
+        t = self._now - timedelta(seconds=15)
+        t_del = self._now - timedelta(minutes=10)
+        rows = [
+            (
+                "US2Y",
+                "US 2Y",
+                0.0412,
+                True,
+                0.0003,
+                0.0073,
+                0.0415,
+                0.0408,
+                0.0409,
+                t,
+                True,
+            ),
+            (
+                "US10Y",
+                "US 10Y",
+                0.0438,
+                True,
+                0.0005,
+                0.0115,
+                0.0441,
+                0.0432,
+                0.0433,
+                t,
+                True,
+            ),
+            (
+                "US30Y",
+                "US 30Y",
+                0.0459,
+                True,
+                0.0004,
+                0.0088,
+                0.0462,
+                0.0454,
+                0.0455,
+                t,
+                True,
+            ),
+            (
+                "XAU=",
+                "Spot Gold",
+                2685.4,
+                False,
+                18.2,
+                0.0068,
+                2692.0,
+                2664.0,
+                2667.2,
+                t,
+                True,
+            ),
+            (
+                "@GC.1",
+                "COMEX Gold",
+                2698.6,
+                False,
+                19.1,
+                0.0071,
+                2705.0,
+                2678.0,
+                2679.5,
+                t_del,
+                False,
+            ),
+            (
+                "XAG=",
+                "Spot Silver",
+                31.42,
+                False,
+                0.34,
+                0.0109,
+                31.65,
+                31.02,
+                31.08,
+                t,
+                True,
+            ),
+            (
+                "@SI.1",
+                "COMEX Silver",
+                31.78,
+                False,
+                0.36,
+                0.0115,
+                31.98,
+                31.35,
+                31.42,
+                t_del,
+                False,
+            ),
+            (
+                ".DXY",
+                "DXY",
+                104.25,
+                False,
+                -0.35,
+                -0.0033,
+                104.70,
+                104.10,
+                104.60,
+                t,
+                True,
+            ),
+            (
+                "CNH=",
+                "USD/CNH",
+                7.2485,
+                False,
+                -0.012,
+                -0.0017,
+                7.2620,
+                7.2410,
+                7.2605,
+                t,
+                True,
+            ),
+            (
+                "CNY=",
+                "USD/CNY",
+                7.2410,
+                False,
+                -0.008,
+                -0.0011,
+                7.2510,
+                7.2380,
+                7.2490,
+                t,
+                True,
+            ),
+            (
+                "EUR=",
+                "EUR/USD",
+                1.0842,
+                False,
+                0.0031,
+                0.0029,
+                1.0860,
+                1.0805,
+                1.0811,
+                t,
+                True,
+            ),
+            (
+                "JPY=",
+                "USD/JPY",
+                152.35,
+                False,
+                -0.65,
+                -0.0042,
+                153.20,
+                152.10,
+                153.00,
+                t,
+                True,
+            ),
+            (
+                "GBP=",
+                "GBP/USD",
+                1.2745,
+                False,
+                0.0022,
+                0.0017,
+                1.2768,
+                1.2712,
+                1.2723,
+                t,
+                True,
+            ),
+            (
+                "AUD=",
+                "AUD/USD",
+                0.6584,
+                False,
+                0.0019,
+                0.0029,
+                0.6601,
+                0.6558,
+                0.6565,
+                t,
+                True,
+            ),
+            (
+                ".SPX",
+                "S&P 500",
+                5985.2,
+                False,
+                32.4,
+                0.0054,
+                5996.0,
+                5951.0,
+                5952.8,
+                t,
+                True,
+            ),
+            (
+                ".NDX",
+                "Nasdaq 100",
+                21120.5,
+                False,
+                185.0,
+                0.0088,
+                21180.0,
+                20920.0,
+                20935.5,
+                t,
+                True,
+            ),
+            (
+                ".DJI",
+                "Dow Jones",
+                43890.0,
+                False,
+                145.0,
+                0.0033,
+                43950.0,
+                43720.0,
+                43745.0,
+                t,
+                True,
+            ),
+            (
+                ".SOX",
+                "PHLX Semi",
+                5142.8,
+                False,
+                78.4,
+                0.0155,
+                5170.0,
+                5060.0,
+                5064.4,
+                t,
+                True,
+            ),
+            (".VIX", "VIX", 14.85, False, -0.72, -0.0462, 15.65, 14.60, 15.57, t, True),
+            (
+                ".HSI",
+                "Hang Seng",
+                20450.2,
+                False,
+                245.6,
+                0.0122,
+                20520.0,
+                20180.0,
+                20204.6,
+                t,
+                True,
+            ),
+            (
+                ".HSTECH",
+                "HS Tech",
+                4620.8,
+                False,
+                92.4,
+                0.0204,
+                4655.0,
+                4520.0,
+                4528.4,
+                t,
+                True,
+            ),
+            (
+                ".N225",
+                "Nikkei 225",
+                39240.0,
+                False,
+                310.0,
+                0.0080,
+                39320.0,
+                38910.0,
+                38930.0,
+                t,
+                True,
+            ),
+            (
+                ".KS11",
+                "KOSPI",
+                2548.5,
+                False,
+                14.2,
+                0.0056,
+                2556.0,
+                2530.0,
+                2534.3,
+                t,
+                True,
+            ),
+            (
+                ".GDAXI",
+                "DAX",
+                19620.4,
+                False,
+                88.2,
+                0.0045,
+                19680.0,
+                19510.0,
+                19532.2,
+                t,
+                True,
+            ),
+            (
+                ".FTSE",
+                "FTSE 100",
+                8265.1,
+                False,
+                21.3,
+                0.0026,
+                8290.0,
+                8238.0,
+                8243.8,
+                t,
+                True,
+            ),
+            (
+                ".STOXX50E",
+                "Euro Stoxx 50",
+                4895.6,
+                False,
+                26.4,
+                0.0054,
+                4912.0,
+                4862.0,
+                4869.2,
+                t,
+                True,
+            ),
+            (
+                "@SP.1",
+                "S&P 500 Fut",
+                6001.5,
+                False,
+                34.0,
+                0.0057,
+                6012.0,
+                5968.0,
+                5967.5,
+                t_del,
+                False,
+            ),
+            (
+                "@ND.1",
+                "Nasdaq 100 Fut",
+                21195.0,
+                False,
+                192.0,
+                0.0091,
+                21240.0,
+                20990.0,
+                21003.0,
+                t_del,
+                False,
+            ),
+            (
+                "@DJ.1",
+                "Dow Fut",
+                43960.0,
+                False,
+                152.0,
+                0.0035,
+                44010.0,
+                43800.0,
+                43808.0,
+                t_del,
+                False,
+            ),
+        ]
+        return [
+            CnbcQuoteItem(
+                symbol=sym,
+                name=name,
+                last=last,
+                is_yield_percent=is_yld,
+                change=chg,
+                change_rate=chg_r,
+                high=hi,
+                low=lo,
+                previous_close=prev,
+                last_time=ts,
+                last_time_raw=ts.isoformat(),
+                is_realtime=rt,
+                market_state="REG_MKT",
+                currency="USD",
+            )
+            for sym, name, last, is_yld, chg, chg_r, hi, lo, prev, ts, rt in rows
+        ]
+
+
+class _FixtureLiveEldtxExClient:
+    def __init__(self, now_utc: datetime) -> None:
+        self._now = now_utc
+
+    async def afetch_quotes(
+        self,
+        alias_codes: Sequence[str],
+        *,
+        timeout_seconds: float = 1.5,
+    ) -> dict[str, EldtxExQuote]:
+        del timeout_seconds
+        t = self._now - timedelta(seconds=2)
+        catalog = {
+            "16:GC00W": EldtxExQuote(
+                "16:GC00W",
+                2699.2,
+                2679.5,
+                19.7,
+                0.0074,
+                2706.0,
+                2678.0,
+                t,
+                volume=10240,
+            ),
+            "16:SI00W": EldtxExQuote(
+                "16:SI00W", 31.80, 31.42, 0.38, 0.0121, 32.00, 31.35, t, volume=3650
+            ),
+            "18:YM00W": EldtxExQuote(
+                "18:YM00W",
+                43968.0,
+                43808.0,
+                160.0,
+                0.0037,
+                44020.0,
+                43800.0,
+                t,
+                volume=4120,
+            ),
+            "12:CNY0": EldtxExQuote(
+                "12:CNY0",
+                13420.0,
+                13280.0,
+                140.0,
+                0.0105,
+                13460.0,
+                13250.0,
+                t,
+                volume=185000,
+            ),
+            "46:Au99.99": EldtxExQuote(
+                "46:Au99.99",
+                624.80,
+                620.10,
+                4.70,
+                0.0076,
+                626.50,
+                619.20,
+                t,
+                volume=9850,
+            ),
+            "10:USDCNH": EldtxExQuote(
+                "10:USDCNH", 7.2485, 7.2605, -0.012, -0.0017, 7.2620, 7.2410, t
+            ),
+            "10:USDCNY": EldtxExQuote(
+                "10:USDCNY", 7.2410, 7.2490, -0.008, -0.0011, 7.2510, 7.2380, t
+            ),
+        }
+        return {code: catalog[code] for code in alias_codes if code in catalog}
+
+
+class _FixtureLiveYahooClient:
+    async def afetch_quote(self, symbol: str) -> YahooQuoteSnapshot | None:
+        del symbol
+        return None
+
+
 def install_fixture_intraday_provider(
     app: FastAPI,
     *,
@@ -555,6 +1077,28 @@ def install_fixture_intraday_provider(
                 reference_store=reference_store,
                 cst_clock=clock_fn,
             )
+
+        @provide(override=True)
+        def live_market_overview_service(
+            self,
+            reference_store: ReferenceReaderPort,
+        ) -> LiveMarketOverviewService:
+            now_utc = now_cst.astimezone(UTC)
+            return LiveMarketOverviewService(
+                reference_store=reference_store,
+                binance_client=_FixtureLiveBinanceClient(now_utc),
+                cnbc_client=_FixtureLiveCnbcClient(now_utc),
+                yahoo_client=_FixtureLiveYahooClient(),
+                eltdx_client=_FixtureLiveEldtxExClient(now_utc),
+                clock=lambda: now_utc,
+            )
+
+        @provide(override=True)
+        def live_market_overview_query_service(
+            self,
+            live_service: LiveMarketOverviewService,
+        ) -> LiveMarketOverviewQueryService:
+            return LiveMarketOverviewQueryService(live_service=live_service)
 
     app.state.dishka_container = make_async_container(
         *_get_base_providers(),

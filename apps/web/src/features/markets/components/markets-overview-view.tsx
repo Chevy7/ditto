@@ -11,6 +11,7 @@ import { ETF_BUCKET_LABELS, type ETFRotationItemResponse } from "../api/markets"
 import { useEtfRotation, useIndustryHeatmap, useMacroQuadrants } from "../hooks/use-markets";
 import type { MarketsViewMode } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
+import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
 
 export interface MarketsOverviewViewProps {
 	readonly context?: MarketContext | undefined;
@@ -228,6 +229,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					</span>
 				</HairlineBandCell>
 			</HairlineBand>
+
+			{/* Band 1.5: Tier 2 6-Group Live Global Macro / Crypto Matrix */}
+			<MarketsLiveGlobalBoard />
 
 			{/* Band 2: 58/42 Cross-Asset Normalized Trend + Core ETF Rotation */}
 			<div className="grid grid-cols-1 divide-y divide-(--border-subtle) border-b border-(--border-subtle) lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:divide-x lg:divide-y-0">

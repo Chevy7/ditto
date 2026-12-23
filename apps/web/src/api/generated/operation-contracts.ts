@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 48760b368da378fc9bb6774bf2033184cfdc3b8d404eb45dbb701ae500750555
+ * Schema SHA-256: ba6e851405b358ba14f3a4a4318d79e8d099b4da4b9ecd2ca4d12d7d9a803992
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -446,6 +446,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/markets/industry-heatmap": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/markets/live-overview": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2369,6 +2379,11 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["as_of_date", "phase"],
+    },
+  },
+  "get /api/v1/markets/live-overview": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "get /api/v1/markets/macro-quadrants": {
