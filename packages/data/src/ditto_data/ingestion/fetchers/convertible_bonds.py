@@ -10,7 +10,7 @@ from typing import Final
 import polars as pl
 from ditto_kernel.reference import CBProfileRow, ReferenceReaderPort
 
-from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 from ditto_data.reference.cross_market_seed import seed_exchange_repo_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
@@ -486,7 +486,7 @@ def fetch_cb_bar_daily_dates(
         )
         for iid, td, row in parsed_entries
     ]
-    return pl.DataFrame(out_rows)
+    return pl.DataFrame(out_rows, schema=get_lake_schema("cb_bar_daily"))
 
 
 def _shape_repo_daily_row(
@@ -573,4 +573,4 @@ def fetch_rate_exchange_repo_daily_dates(
         out_rows.append(_shape_repo_daily_row(iid=iid, td=td, row=row))
     if not out_rows:
         return empty_lake_frame("rate_exchange_repo_daily")
-    return pl.DataFrame(out_rows)
+    return pl.DataFrame(out_rows, schema=get_lake_schema("rate_exchange_repo_daily"))
