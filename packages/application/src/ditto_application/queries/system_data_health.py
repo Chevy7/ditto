@@ -1144,3 +1144,12 @@ class SystemDataHealthQueryService:
             ingestion_telemetry=ingestion_telemetry,
             strategy_gate_decisions=strategy_gate_decisions,
         )
+
+    def get_open_trading_dates(self, *, exchange: str = "SSE") -> tuple[date, ...]:
+        """Return all ordered open exchange trading dates from ``reference.sqlite``."""
+        min_d, max_d = self._reference_store.calendar_bounds(exchange=exchange)
+        if min_d is None or max_d is None:
+            return ()
+        return tuple(
+            self._reference_store.list_trading_days(min_d, max_d, exchange=exchange)
+        )

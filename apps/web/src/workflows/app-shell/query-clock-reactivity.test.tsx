@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReviewCockpitPage, RiskPage, SignalsPage } from "@/features/portfolio";
 import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
+import { systemDataHealthKeys, useSystemDataHealth } from "@/features/system";
+import { useTodaySummary } from "@/features/today/hooks/use-today-summary";
 import { server } from "@/mocks/server";
 import { QueryClockPillWorkflow } from "./query-clock-pill-workflow";
 
@@ -374,5 +376,330 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		await waitFor(() => expect(screen.getByLabelText("复盘结束日期")).toHaveValue("2026-05-20"));
 		await waitFor(() => expect(reviewEndDates).toContain("2026-05-20"));
 		expect(screen.getByTestId("review-historical-readonly-badge")).toBeInTheDocument();
+	});
+
+	it("handles live cross-day rollover, selective lake_generation_id invalidation, historical lock, and failure fallback", async () => {
+		let serverDate = "2026-06-04";
+		let eqGen = 10;
+		let cryptoGen = 1;
+		let failTodayOnDate: string | null = null;
+		let todayFetchCount = 0;
+
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "healthy",
+						service_alive: true,
+						lake_initialized: true,
+						latest_available_date: serverDate,
+						recommended_action: null,
+						use_readiness: [],
+						affected_uses: [],
+						current_clock: { as_of_date: serverDate, phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [
+							{
+								dataset_key: "eq_bar_daily",
+								family: "eq",
+								wave: "wave1",
+								latest_business_date: serverDate,
+								row_count: 5000,
+								lake_generation_id: eqGen,
+								status: "ready",
+								source: "tushare",
+							},
+							{
+								dataset_key: "crypto_bar_daily",
+								family: "crypto",
+								wave: "wave4",
+								latest_business_date: serverDate,
+								row_count: 300,
+								lake_generation_id: cryptoGen,
+								status: "ready",
+								source: "binance",
+							},
+						],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1024,
+						sqlite_budget_bytes: 50_000_000,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+					},
+				}),
+			),
+			http.get("/api/v1/today/summary", ({ request }) => {
+				todayFetchCount += 1;
+				const reqAsOf = new URL(request.url).searchParams.get("as_of_date");
+				const activeDate = reqAsOf ?? serverDate;
+				if (failTodayOnDate && activeDate === failTodayOnDate) {
+					return HttpResponse.json({ detail: "upstream timeout" }, { status: 503 });
+				}
+				return HttpResponse.json({
+					data: {
+						clock: { as_of_date: activeDate, phase: "POST_CLOSE" },
+						data_available: true,
+						market_breadth: {
+							trade_date: activeDate,
+							up_count: 2500 + eqGen,
+							down_count: 1800,
+							flat_count: 100,
+							valid_count: 4400,
+							suspended_count: 20,
+							up_ratio: 0.57,
+							total_turnover_cny: 1_000_000_000_000,
+							limit_up_count: 40,
+							limit_down_count: 5,
+							broken_limit_count: 10,
+							core_indices: [],
+						},
+						watchlist_alerts: [],
+						account_pnl: null,
+						strategy_signals: [],
+						macro_pulse: null,
+						pending_corporate_actions: [],
+						data_lineage_summary: null,
+					},
+				});
+			}),
+		);
+
+		function LiveTodayProbe() {
+			const todayQuery = useTodaySummary("manual-a");
+			const probe = todayQuery.data?.market_breadth
+				? `snapshot-${todayQuery.data.market_breadth.trade_date}-g${todayQuery.data.market_breadth.up_count - 2500}`
+				: "loading";
+			return (
+				<div>
+					<QueryClockPillWorkflow open onOpenChange={vi.fn()} />
+					<div data-testid="today-regime-probe">{probe}</div>
+				</div>
+			);
+		}
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<LiveTodayProbe />
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-04-g10"));
+		expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-06-04");
+		const fetchesAfterBoot = todayFetchCount;
+
+		// 1. Unrelated low-priority dataset (crypto_bar_daily) generation bump -> 0 Today refetches!
+		cryptoGen = 2;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		expect(todayFetchCount).toBe(fetchesAfterBoot);
+
+		// 2. Dependent dataset (eq_bar_daily) generation bump -> Today selectively refetches!
+		eqGen = 11;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-04-g11"));
+
+		// 3. Cross-day rollover D-1 -> D when Today returns 503 -> keeps old D-1 snapshot + original date badge + failure notice!
+		serverDate = "2026-06-05";
+		failTodayOnDate = "2026-06-05";
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("query-clock-refresh-error")).toBeInTheDocument());
+		expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-04-g11");
+		expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-06-04 · 更新失败");
+
+		// 4. Recovery on retry succeeds -> aligns to 2026-06-05 cleanly!
+		failTodayOnDate = null;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-05-g11"));
+		expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-06-05");
+		expect(screen.queryByTestId("query-clock-refresh-error")).not.toBeInTheDocument();
+
+		// 5. Historical mode stays strictly locked across subsequent cross-day rollover!
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-05-20-g11"));
+		const fetchesBeforeHistoricalRollover = todayFetchCount;
+		serverDate = "2026-06-08";
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		expect(useQueryClockStore.getState().mode).toBe("historical");
+		expect(useQueryClockStore.getState().asOfDate).toBe("2026-05-20");
+		expect(todayFetchCount).toBe(fetchesBeforeHistoricalRollover);
+	});
+
+	it("deduplicates multi-mount consumers, recovers same-day gen-bump 503, and invalidates inactive live cache", async () => {
+		let serverDate = "2026-06-04";
+		let eqGen = 10;
+		let failToday = false;
+		let todayFetchCount = 0;
+
+		server.use(
+			http.get("/api/v1/system/trading-calendar", () =>
+				HttpResponse.json({
+					data: {
+						exchange: "SSE",
+						open_dates: ["2026-06-03", "2026-06-04", "2026-06-05"],
+						earliest_date: "2026-06-03",
+						latest_date: "2026-06-05",
+						session_count: 3,
+					},
+				}),
+			),
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "healthy",
+						current_clock: { as_of_date: serverDate, phase: "POST_CLOSE" },
+						scheduler_running: true,
+						scheduler_heartbeat_at: null,
+						scheduler_next_runs: [],
+						waves: [],
+						datasets: [
+							{
+								dataset_key: "eq_bar_daily",
+								wave: "wave1",
+								latest_business_date: serverDate,
+								row_count: 5000,
+								lake_generation_id: eqGen,
+								status: "ready",
+								source: "tushare",
+							},
+						],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1024,
+						sqlite_budget_bytes: 50_000_000,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+					},
+				}),
+			),
+			http.get("/api/v1/today/summary", ({ request }) => {
+				todayFetchCount += 1;
+				if (failToday) {
+					return HttpResponse.json({ detail: "upstream 503" }, { status: 503 });
+				}
+				const url = new URL(request.url);
+				const effDate = url.searchParams.get("as_of_date") ?? serverDate;
+				return HttpResponse.json({
+					data: {
+						clock: { as_of_date: effDate, phase: "POST_CLOSE" },
+						data_available: true,
+						market_breadth: {
+							trade_date: effDate,
+							up_count: 2500 + eqGen,
+							down_count: 1800,
+							flat_count: 100,
+							valid_count: 4400,
+							suspended_count: 20,
+							up_ratio: 0.57,
+							total_turnover_cny: 1_000_000_000_000,
+							limit_up_count: 40,
+							limit_down_count: 5,
+							broken_limit_count: 10,
+							core_indices: [],
+						},
+						watchlist_alerts: [],
+						account_pnl: null,
+						strategy_signals: [],
+						macro_pulse: null,
+						pending_corporate_actions: [],
+						data_lineage_summary: null,
+					},
+				});
+			}),
+		);
+
+		function ExtraHealthConsumer() {
+			useSystemDataHealth();
+			return <div data-testid="extra-health-consumer" />;
+		}
+
+		function MultiMountHarness({ showExtra }: { readonly showExtra: boolean }) {
+			const todayQuery = useTodaySummary("manual-a");
+			const probe = todayQuery.data?.market_breadth
+				? `snapshot-${todayQuery.data.market_breadth.trade_date}-g${todayQuery.data.market_breadth.up_count - 2500}`
+				: "loading";
+			return (
+				<div>
+					<QueryClockPillWorkflow open onOpenChange={vi.fn()} />
+					<ExtraHealthConsumer />
+					{showExtra ? <ExtraHealthConsumer /> : null}
+					<div data-testid="today-regime-probe">{probe}</div>
+				</div>
+			);
+		}
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={client}>
+				<MultiMountHarness showExtra={false} />
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-04-g10"));
+		const fetchesBeforeGenBump = todayFetchCount;
+
+		// 1. Same-day generation bump fails (503) across 2 mounted consumers -> exactly 1 refetch attempt, error shown
+		eqGen = 11;
+		failToday = true;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("query-clock-refresh-error")).toBeInTheDocument());
+		expect(todayFetchCount).toBe(fetchesBeforeGenBump + 1);
+
+		// 2. Backend recovers -> clicking retry refetches g11 and clears error (never wedged!)
+		failToday = false;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-04-g11"));
+		expect(screen.queryByTestId("query-clock-refresh-error")).not.toBeInTheDocument();
+
+		// 3. Failed rollover D-1 -> D reverts liveDate to D-1; mounting a new consumer must NOT overwrite liveDate to D!
+		serverDate = "2026-06-05";
+		failToday = true;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		await waitFor(() => expect(screen.getByTestId("query-clock-refresh-error")).toBeInTheDocument());
+		expect(useQueryClockStore.getState().liveDate).toBe("2026-06-04");
+		rerender(
+			<QueryClientProvider client={client}>
+				<MultiMountHarness showExtra />
+			</QueryClientProvider>,
+		);
+		expect(useQueryClockStore.getState().liveDate).toBe("2026-06-04");
+
+		// 4. Historical mode + gen bump invalidates inactive live cache; returnToLive() fetches fresh g12 and clears error
+		failToday = false;
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-06-03", "POST_CLOSE");
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-03-g11"));
+		eqGen = 12;
+		await act(async () => {
+			await client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		});
+		act(() => {
+			useQueryClockStore.getState().returnToLive();
+		});
+		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-05-g12"));
+		expect(screen.queryByTestId("query-clock-refresh-error")).not.toBeInTheDocument();
 	});
 });

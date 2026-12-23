@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b8f51ff51d9f8c42a40f96814c7c3dd1238f8fa72db1882ecb61d50df48de499
+ * Schema SHA-256: 91b2329bb8dbc9c8e440ac58a2a2157519508a096a1545d4a5dce23d59c4d900
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -1106,6 +1106,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/system/status": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/system/trading-calendar": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2826,6 +2836,12 @@ export const operationRequestContracts = {
   "get /api/v1/system/status": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "get /api/v1/system/trading-calendar": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["exchange"],
     },
   },
   "get /api/v1/today/live-pulse": {

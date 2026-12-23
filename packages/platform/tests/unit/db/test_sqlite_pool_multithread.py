@@ -3,6 +3,7 @@
 import queue
 import threading
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from ditto_platform.foundation.db import SQLitePool
@@ -118,7 +119,48 @@ class TestSQLitePoolCloseAll:
         pool.get_connection()
         pool.close_all()
         pool.close_all()  # Second call should not raise
-        assert pool._connection_count == 0
+
+    def test_synchronous_policy_readback_and_short_lived_thread_release(
+        self, tmp_path: Path
+    ) -> None:
+        """FULL/NORMAL PRAGMA holds across threads; 24 short threads release cleanly."""
+        import gc
+
+        full_pool = SQLitePool(str(tmp_path / "ws_full.sqlite"), synchronous="FULL")
+        normal_pool = SQLitePool(
+            str(tmp_path / "cat_normal.sqlite"), synchronous="NORMAL"
+        )
+        try:
+            full_modes: list[int] = []
+            normal_modes: list[int] = []
+
+            def _probe_full() -> None:
+                full_modes.append(full_pool.synchronous_mode())
+
+            def _probe_normal() -> None:
+                normal_modes.append(normal_pool.synchronous_mode())
+
+            for _ in range(24):
+                t1 = threading.Thread(target=_probe_full)
+                t2 = threading.Thread(target=_probe_normal)
+                t1.start()
+                t2.start()
+                t1.join(timeout=5.0)
+                t2.join(timeout=5.0)
+
+            gc.collect()
+            assert len(full_modes) == 24
+            assert set(full_modes) == {2}
+            assert len(normal_modes) == 24
+            assert set(normal_modes) == {1}
+            assert full_pool.active_connection_count == 0
+            assert normal_pool.active_connection_count == 0
+
+            with pytest.raises(ValueError, match="Invalid SQLite synchronous mode"):
+                SQLitePool(str(tmp_path / "bad.sqlite"), synchronous=cast(Any, "OFF"))
+        finally:
+            full_pool.close_all()
+            normal_pool.close_all()
 
     def test_close_all_handles_closed_connections_gracefully(
         self, tmp_path: Path
@@ -157,4 +199,49 @@ class TestSQLitePoolCloseAll:
         pool.close_all()
         pool.close()
         assert len(pool._all_connections) == 0
+        assert pool._connection_count == 0
+
+    def test_get_connection_close_all_race_keeps_count_and_handles_consistent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Concurrent close_all() during connect must not leak handles or drift."""
+        import sqlite3 as sqlite3_mod
+
+        pool = SQLitePool(str(tmp_path / "race.db"), synchronous="FULL")
+        entered_connect = threading.Event()
+        close_done = threading.Event()
+        orig_connect = sqlite3_mod.connect
+        first_call = True
+
+        def _racy_connect(*args: Any, **kwargs: Any) -> sqlite3_mod.Connection:
+            nonlocal first_call
+            conn = orig_connect(*args, **kwargs)
+            if first_call:
+                first_call = False
+                entered_connect.set()
+                assert close_done.wait(timeout=5.0)
+            return conn
+
+        monkeypatch.setattr(sqlite3_mod, "connect", _racy_connect)
+
+        errors: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                conn = pool.get_connection()
+                assert int(conn.execute("PRAGMA synchronous").fetchone()[0]) == 2
+            except BaseException as exc:  # pragma: no cover - assertion guard
+                errors.append(exc)
+
+        t = threading.Thread(target=_worker)
+        t.start()
+        assert entered_connect.wait(timeout=5.0)
+        pool.close_all()
+        close_done.set()
+        t.join(timeout=5.0)
+
+        assert not errors
+        assert pool.active_connection_count == pool._connection_count
+        pool.close_all()
+        assert pool.active_connection_count == 0
         assert pool._connection_count == 0

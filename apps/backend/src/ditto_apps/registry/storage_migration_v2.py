@@ -656,7 +656,7 @@ def _stage_workstation_db(
                 expected_trading_counts[tbl] = _count_rows(trading_conn, tbl)
         _online_backup_sqlite(legacy_trading, stage_ws)
 
-    pool = SQLitePool(str(stage_ws))
+    pool = SQLitePool(str(stage_ws), synchronous="FULL")
     try:
         dst_conn = pool.get_connection()
         run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS[:5])
@@ -959,7 +959,7 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
 
 def migrate_workstation_db_to_v7(db_path: Path) -> int:
     """Apply ordered ``WORKSTATION_SQLITE_MIGRATIONS`` up to v7 on ``db_path``."""
-    pool = SQLitePool(str(db_path))
+    pool = SQLitePool(str(db_path), synchronous="FULL")
     try:
         conn = pool.get_connection()
         run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
@@ -976,7 +976,7 @@ def record_workstation_maintenance_marker_on_path(
     marker_key: str,
 ) -> None:
     """Persist ``marker_key`` into ``workstation_maintenance_marker`` on ``db_path``."""
-    pool = SQLitePool(str(db_path))
+    pool = SQLitePool(str(db_path), synchronous="FULL")
     try:
         conn = pool.get_connection()
         with conn:

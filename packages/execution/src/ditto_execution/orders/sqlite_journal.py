@@ -71,7 +71,7 @@ class SqliteOrderEventJournal:
             self._pool = db_path
             self._owns_pool = False
         else:
-            self._pool = SQLitePool(db_path)
+            self._pool = SQLitePool(db_path, synchronous="FULL")
             self._owns_pool = True
         conn = self._pool.get_connection()
         conn.execute(_CREATE_TABLE)

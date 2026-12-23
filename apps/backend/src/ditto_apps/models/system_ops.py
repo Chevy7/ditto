@@ -26,6 +26,7 @@ __all__ = [
     "SchedulerHealthResponse",
     "StrategyGateDecisionResponse",
     "SystemDataHealthResponse",
+    "TradingCalendarResponse",
     "TriggerWaveActionReceiptResponse",
     "TriggerWaveActionRequest",
     "UpstreamSourceStatusResponse",
@@ -42,6 +43,18 @@ class QueryClockBoundaryResponse(BaseModel):
 
     as_of_date: str
     phase: Literal["PRE_OPEN", "POST_CLOSE"]
+
+
+class TradingCalendarResponse(BaseModel):
+    """Authoritative ordered exchange open trading dates from ``reference.sqlite``."""
+
+    model_config = ConfigDict(strict=True)
+
+    exchange: str = "SSE"
+    open_dates: list[str] = Field(default_factory=list)
+    earliest_date: str | None = None
+    latest_date: str | None = None
+    session_count: int = 0
 
 
 class WaveHealthSummaryResponse(BaseModel):

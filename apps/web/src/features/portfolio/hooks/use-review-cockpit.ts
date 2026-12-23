@@ -118,12 +118,16 @@ export function useReviewCockpit({
 		});
 	}, [selectedTradeId]);
 
-	// React immediately to global QueryClock changes
-	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	// React immediately to global QueryClock changes (including live cross-day rollover)
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
-		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
-		if (nextSig === prevClockSigRef.current) return;
+		const prevSig = prevClockSigRef.current;
+		const nextSig = `${clockMode}|${effectiveClockDate}`;
+		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
+		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
+		if (prevSig === "live|" && clockMode === "live") return;
 		setSelectedLegId(null);
 		setSelectedTradeId(null);
 		setSelectedTradeInitialPeriod("daily");
@@ -140,7 +144,7 @@ export function useReviewCockpit({
 			const [y, m] = clockLiveDate.split("-");
 			setCalendarYm({ year: Number(y) || 2026, month: Number(m) || 12 });
 		}
-	}, [clockAsOfDate, clockLiveDate, clockMode]);
+	}, [clockAsOfDate, clockLiveDate, clockMode, effectiveClockDate]);
 
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),

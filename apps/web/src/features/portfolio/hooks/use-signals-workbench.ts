@@ -129,12 +129,16 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const [nettedPortfolioOnly, setNettedPortfolioOnly] = useState<boolean>(false);
 	const [auctionAnomalyOnly, setAuctionAnomalyOnly] = useState<boolean>(false);
 
-	// React immediately to global QueryClock changes
-	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	// React immediately to global QueryClock changes (including live cross-day rollover)
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
-		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
-		if (nextSig === prevClockSigRef.current) return;
+		const prevSig = prevClockSigRef.current;
+		const nextSig = `${clockMode}|${effectiveClockDate}`;
+		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
+		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
+		if (prevSig === "live|" && clockMode === "live") return;
 		setFillDraft(null);
 		setVetoDraft(null);
 		setServerSizeResult(null);
@@ -143,12 +147,10 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		preOpenSeqRef.current += 1;
 		setPreOpenResult(null);
 		setCheckedMicrostructure(null);
-		if (clockMode === "historical" && clockAsOfDate) {
-			setSignalDate(clockAsOfDate);
-		} else if (clockMode === "live" && clockLiveDate) {
-			setSignalDate(clockLiveDate);
+		if (effectiveClockDate) {
+			setSignalDate(effectiveClockDate);
 		}
-	}, [clockMode, clockAsOfDate, clockLiveDate]);
+	}, [clockMode, effectiveClockDate]);
 
 	const manualAccountsQuery = useQuery(signalsQueries.manualAccounts());
 	const paperAccountsQuery = useQuery(signalsQueries.paperAccounts());

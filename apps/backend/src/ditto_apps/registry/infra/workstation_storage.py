@@ -916,7 +916,7 @@ class WorkstationStorageProvider(Provider):
                 pool.close_all()
             return
         database.parent.mkdir(parents=True, exist_ok=True)
-        pool = SQLitePool(str(database))
+        pool = SQLitePool(str(database), synchronous="FULL")
         try:
             initialize_workstation_storage(pool)
             yield pool

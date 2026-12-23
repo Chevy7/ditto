@@ -24,7 +24,40 @@
 3. 密钥约定：**严禁将 `TUSHARE_TOKEN`、`FRED_API_KEY`、`FUYAO_API_KEY` 或通知密钥提交进仓库**。推荐将三组密钥存入 macOS Keychain（由父进程 `preload_runtime_secrets()` 在启动时预加载并透传给 `spawn` 子进程，本地 plist 零明文密钥），或在仅限本人可读（`chmod 600`）的本地 `~/Library/LaunchAgents/org.ditto.workstation.plist` 副本中注入环境变量。
 4. 模板默认配置 `ProcessType=Interactive`（避免 macOS 后台 QoS 节流 SQLite/Parquet I/O）、`SoftResourceLimits.NumberOfFiles=4096`（高于 launchd 默认 256）与 `LOG_TO_CONSOLE=false`（停止向无轮转 `launchd-stdout.log` 双写日志，保留 Loguru 轮转压缩的 `ditto.jsonl` / `ditto_error.log`）。发布目录推荐使用独立稳定路径（如 `~/.local/share/ditto/releases/<sha>`），避免指向易被清理的临时代理工作树。
 
-## 渲染并启用 LaunchAgent
+## 自动化可验证切版与防盲退回滚（推荐）
+
+从 `local-225` H3 起，推荐使用单一命令 `ditto ops deploy-macos`（或根 `task deploy-macos`）替代手工 `sed` / `launchctl` 切版。该工具按以下闭环执行：
+
+- **`precheck`（只读预检）**：校验 `pyproject.toml` / `package.json` / `apps/web/package.json` 三方版本号一致与 `contracts/openapi/v1.json` 存在性，检查 `lake_catalog.sqlite` 39 表水位（缺失任意 `C0`/`C1` 核心表直接阻断 `MACOS_CORE_WATERMARK_MISSING`），运行 `DataLakeDoctor`，并核对三套 SQLite `PRAGMA user_version` 不超过目标发布上限。
+- **`cutover`（原子切版，须 `--yes`）**：先执行严格 `precheck` → 触发切版前 `core` 热备 → 落盘包含产品版本、Git SHA、OpenAPI SHA-256、环境锁哈希与 `max_supported_sqlite_versions` 的 `release-manifest.json` → 渲染并 `chmod 600` + `plutil -lint` 校验 `org.ditto.workstation.plist` → `launchctl bootstrap` / `kickstart -k` → 轮询验证 `/readyz`（200）与 `/api/v1/system/status`（`git_sha` 匹配且 `scheduler.alive == true`），输出结构化 JSON 回执。
+- **`rollback`（防盲退回滚，须 `--yes`）**：读取上一版目录的 `release-manifest.json` 并比对磁盘现行 SQLite `PRAGMA user_version`。若磁盘库已完成不可逆升版（如 `workstation v8` 回退至仅支持 `v7` 的旧版），工具会**硬阻断**（`MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE`）并输出对应切版前热备的 `ditto ops restore-workstation` 恢复命令，严禁盲退旧二进制。
+
+```bash
+# 1. 切版前只读预检
+uv run --no-sync ditto ops deploy-macos \
+  --mode precheck \
+  --release-dir "$HOME/.local/share/ditto/releases/<sha>" \
+  --state-root "$HOME/.local/state/ditto"
+
+# 2. 执行可验证切版（自动先做 core 热备、写 release-manifest.json、校验 plist 并探活）
+uv run --no-sync ditto ops deploy-macos \
+  --mode cutover \
+  --release-dir "$HOME/.local/share/ditto/releases/<sha>" \
+  --state-root "$HOME/.local/state/ditto" \
+  --git-sha "$(git rev-parse HEAD)" \
+  --yes
+
+# 3. 如需回滚到同 schema 兼容的上一版（跨 schema 升版会被自动阻断并给出 restore 命令）
+uv run --no-sync ditto ops deploy-macos \
+  --mode rollback \
+  --release-dir "$HOME/.local/share/ditto/releases/<prev_sha>" \
+  --state-root "$HOME/.local/state/ditto" \
+  --yes
+```
+
+> 也可通过根 Taskfile 调用：`task deploy-macos -- --mode precheck --release-dir ...`。
+
+## 手动渲染并启用 LaunchAgent（备用）
 
 ```bash
 DITTO_BIN="$PWD/.venv/bin/ditto"

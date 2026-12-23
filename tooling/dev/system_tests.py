@@ -19,10 +19,13 @@ from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from tooling.dev import supervisor as sup
@@ -239,11 +242,28 @@ def _web_preview(
         sup.terminate_managed(web)
 
 
+_WEEKDAY_LIMIT = 5
+
+
+def _seed_primary_trading_calendar(state_root: Path) -> None:
+    """Seed recent SSE open weekdays so real-calendar QueryClock stepping works."""
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    start = today - timedelta(days=45)
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= today:
+        days.append((cur, cur.weekday() < _WEEKDAY_LIMIT))
+        cur += timedelta(days=1)
+    ReferenceStore(state_root).upsert_trading_calendar("SSE", days)
+
+
 def _run_primary_cohort(
     ctx: _RunCtx, serve: Path, ports: tuple[int, int], *, copy: bool
 ) -> None:
     ap, wp = ports
     api: subprocess.Popen[bytes] | None = None
+    if state_root := ctx.env.get("DITTO_STATE_ROOT"):
+        _seed_primary_trading_calendar(Path(state_root))
 
     def start(cmd: list[str], *, listen_only: bool = False) -> subprocess.Popen[bytes]:
         if listen_only:

@@ -50,6 +50,7 @@ from ditto_apps.models.system_ops import (
     SchedulerHealthResponse,
     StrategyGateDecisionResponse,
     SystemDataHealthResponse,
+    TradingCalendarResponse,
     TriggerWaveActionReceiptResponse,
     TriggerWaveActionRequest,
     UpstreamSourceStatusResponse,
@@ -198,6 +199,33 @@ async def _build_intraday_health(
             cache_hits=c.cache_hits,
             cache_misses=c.cache_misses,
             hit_rate=c.hit_rate,
+        ),
+    )
+
+
+@router.get(
+    "/trading-calendar",
+    response_model=APIResponse[TradingCalendarResponse],
+    operation_id="system_get_trading_calendar",
+)
+@inject
+async def get_system_trading_calendar(
+    service: Annotated[SystemDataHealthQueryService, FromComponent()],
+    exchange: str = "SSE",
+) -> APIResponse[TradingCalendarResponse]:
+    """Return authoritative ordered open trading dates from ``reference.sqlite``."""
+    open_days = await asyncio.to_thread(
+        service.get_open_trading_dates, exchange=exchange
+    )
+    iso_dates = [day.isoformat() for day in open_days]
+    return APIResponse(
+        read_semantics="latest_available",
+        data=TradingCalendarResponse(
+            exchange=exchange,
+            open_dates=iso_dates,
+            earliest_date=iso_dates[0] if iso_dates else None,
+            latest_date=iso_dates[-1] if iso_dates else None,
+            session_count=len(iso_dates),
         ),
     )
 

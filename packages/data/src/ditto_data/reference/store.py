@@ -190,13 +190,15 @@ class ReferenceStore:
     def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
         if not readonly and self._read_only:
             raise PermissionError("ReferenceStore is open in read-only mode")
-        with open_sqlite_path(self._db_path, readonly=readonly) as conn:
+        with open_sqlite_path(
+            self._db_path, readonly=readonly, synchronous="FULL"
+        ) as conn:
             yield conn
 
     def _ensure_initialized(self) -> None:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA synchronous = FULL")
             run_sqlite_migrations(conn, reference_store_migrations())
 
     def ping(self) -> bool:

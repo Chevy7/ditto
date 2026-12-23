@@ -12,12 +12,14 @@ export type {
 	RefetchActionReceipt,
 	RefetchActionRequest,
 	SystemDataHealth,
+	TradingCalendar,
 	UpstreamSourceStatus,
 	WaveHealthSummary,
 } from "./api/system";
 export {
 	backupSystemSqlite,
 	fetchSystemDataHealth,
+	fetchSystemTradingCalendar,
 	readDataHealthOutlook,
 	runSystemDoctor,
 	toggleFallbackSource,
@@ -36,4 +38,5 @@ export {
 	useSystemDoctorMutation,
 	useSystemFallbackSourceMutation,
 	useSystemRefetchMutation,
+	useSystemTradingCalendar,
 } from "./hooks/use-system-data-health";

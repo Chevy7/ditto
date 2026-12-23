@@ -165,9 +165,9 @@ class SQLiteStrategyTrialCounterStore:
             return
         if self._db_path is None:
             raise RuntimeError("SQLiteStrategyTrialCounterStore missing pool/db_path")
-        with open_sqlite_path(self._db_path) as conn:
+        with open_sqlite_path(self._db_path, synchronous="FULL") as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA synchronous = FULL")
             conn.executescript(STRATEGY_TRIAL_COUNTER_DDL)
             conn.commit()
 
@@ -182,7 +182,9 @@ class SQLiteStrategyTrialCounterStore:
             return
         if self._db_path is None:
             raise RuntimeError("SQLiteStrategyTrialCounterStore missing pool/db_path")
-        with open_sqlite_path(self._db_path, readonly=readonly) as conn:
+        with open_sqlite_path(
+            self._db_path, readonly=readonly, synchronous="FULL"
+        ) as conn:
             yield conn
 
     @contextmanager

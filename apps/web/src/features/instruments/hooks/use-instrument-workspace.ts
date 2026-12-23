@@ -69,8 +69,9 @@ function useActiveQueryClockKey(): QueryClockKey {
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
-	return selectQueryClockKey({ mode, asOfDate, phase, livePhase });
+	return selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase });
 }
 
 function previousCalendarDay(isoDate: string): string {

@@ -99,6 +99,13 @@ def test_floors_merge_base_diff_and_fail_closed_cli(tmp_path: Path) -> None:
         "backend-patch",
         "web-patch",
     ]
+    # Even on passing patch checks (>=90%), uncovered patch lines are surfaced as hints
+    be_patch = next(c for c in rep.checks if c.name == "backend-patch")
+    assert be_patch.uncovered == ()
+    assert be_patch.hints == (f"{_RISK}:91",)
+    web_patch = next(c for c in rep.checks if c.name == "web-patch")
+    assert web_patch.uncovered == ()
+    assert web_patch.hints == ("apps/web/src/app.ts:10",)
 
     bad_be = _write_backend(tmp_path / "be_bad.json", cov=89, cb=79)
     bad = cg.evaluate_gate(
@@ -267,3 +274,82 @@ def test_normalize_repo_path_preserves_leading_dot_directories(tmp_path: Path) -
         == "packages/risk/src/limits.py"
     )
     assert cg.is_ignored_path(".github/workflows/ci.yml") is False
+
+
+def test_patch_branch_hints_printed_on_both_pass_and_fail_and_web(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Backend failing patch and Web patch both print actionable branch hints."""
+    be_cov = tmp_path / "be.json"
+    be_cov.write_text(
+        json.dumps(
+            {
+                "totals": {
+                    "covered_lines": 95,
+                    "num_statements": 100,
+                    "covered_branches": 90,
+                    "num_branches": 100,
+                },
+                "files": {
+                    _RISK: {
+                        "executed_lines": [1, 2],
+                        "missing_lines": [3, 4],
+                        "missing_branches": [[2, 5]],
+                        "summary": {"covered_lines": 95, "num_statements": 100},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    web_path = "apps/web/src/features/system/sample.ts"
+    web_cov = tmp_path / "web.json"
+    web_cov.write_text(
+        json.dumps(
+            {
+                web_path: {
+                    "statementMap": {"0": {"start": {"line": 10}}},
+                    "s": {"0": 1},
+                    "branchMap": {"0": {"loc": {"start": {"line": 10}}}},
+                    "b": {"0": [1, 0]},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep = cg.evaluate_gate(
+        root=tmp_path,
+        backend_json=be_cov,
+        web_json=web_cov,
+        diff_lines={_RISK: {1, 2, 3, 4}, web_path: {10}},
+    )
+    be_patch = next(c for c in rep.checks if c.name == "backend-patch")
+    assert not be_patch.passed
+    assert any("uncovered branch -> 5" in h for h in be_patch.hints)
+    web_patch = next(c for c in rep.checks if c.name == "web-patch")
+    assert web_patch.passed
+    assert any("uncovered branch arms [1]" in h for h in web_patch.hints)
+
+    # Also verify CLI prints extra branch hints even when backend-patch fails
+    for a in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.name", "T"),
+        ("config", "user.email", "t@e"),
+    ):
+        _git(tmp_path, *a)
+    src = tmp_path / _RISK
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text("a = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    src.write_text("a = 1\nif a:\n    b = 2\n    c = 3\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "patch")
+    rc = cg.main(
+        ["--backend-json", str(be_cov), "--root", str(tmp_path), "--base", "HEAD~1"]
+    )
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "uncovered (backend-patch)" in out
+    assert "patch uncovered hint (backend-patch)" in out
+    assert "uncovered branch -> 5" in out

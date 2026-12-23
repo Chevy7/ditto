@@ -147,18 +147,20 @@ export function RiskPage({
 		onScenarioModeChange?.(next);
 	};
 
-	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
-		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
-		if (nextSig === prevClockSigRef.current) return;
+		const prevSig = prevClockSigRef.current;
+		const nextSig = `${clockMode}|${effectiveClockDate}`;
+		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
+		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
+		if (prevSig === "live|" && clockMode === "live") return;
 		setRecomputedScenario(null);
-		if (clockMode === "historical" && clockAsOfDate) {
-			setAsOfDate(clockAsOfDate);
-		} else if (clockMode === "live" && clockLiveDate) {
-			setAsOfDate(clockLiveDate);
+		if (effectiveClockDate) {
+			setAsOfDate(effectiveClockDate);
 		}
-	}, [clockAsOfDate, clockLiveDate, clockMode]);
+	}, [clockMode, effectiveClockDate]);
 
 	const accountsQuery = useQuery(riskQueries.manualAccounts());
 	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
