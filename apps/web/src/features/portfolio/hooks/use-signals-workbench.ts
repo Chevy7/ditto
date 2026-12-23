@@ -515,10 +515,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					: strategyFilterOptions.length === 1 && !strategyFilterOptions[0]!.isPortfolio
 						? strategyFilterOptions[0]!.id
 						: undefined;
-			const todayCst = shanghaiTodayIso();
-			const intendedDate = signals[0]?.intended_trade_date;
-			const preOpenAsOfDate =
-				clockMode === "live" ? (intendedDate && intendedDate >= todayCst ? intendedDate : todayCst) : signalDate;
+			const preOpenAsOfDate = clockMode === "live" ? shanghaiTodayIso() : signalDate;
 			const res = await runSignalsPreOpenCheck({
 				as_of_date: preOpenAsOfDate,
 				clock_mode: clockMode,
