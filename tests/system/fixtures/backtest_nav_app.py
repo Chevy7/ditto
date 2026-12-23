@@ -138,9 +138,9 @@ def _close_series(base: float, *, hump: bool) -> list[float]:
     """确定性收盘价：先扬后抑再修复，保证策略净值出现真实回撤区间."""
     closes: list[float] = []
     for index in range(len(TRADING_DAYS)):
-        if hump and index >= 24 and index <= 38:
-            # 回撤段：−12% 水下，之后修复
-            drift = -0.005 * (index - 24)
+        if hump and index >= 16 and index <= 41:
+            # 回撤段：先温和下探再修复，合并整手+零股后仍产出 >20 笔平仓供分页验收
+            drift = -0.003 * min(index - 16, 12)
         else:
             drift = 0.004 if index % 3 else 0.001
         previous = closes[-1] if closes else base
