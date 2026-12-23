@@ -1055,7 +1055,13 @@ def test_g5d_dry_run_is_zero_mutation_and_reports_full_plan(tmp_path: Path) -> N
 
 
 _G8B_NEW_ONLY_DATASETS: frozenset[str] = frozenset(
-    {"crypto_bar_daily", "fut_global_bar_daily", "fut_cn_bar_daily"}
+    {
+        "crypto_bar_daily",
+        "fut_global_bar_daily",
+        "fut_cn_bar_daily",
+        "cb_bar_daily",
+        "rate_exchange_repo_daily",
+    }
 )
 _G5D_MIGRATED_DATASETS: frozenset[str] = (
     frozenset(LAKE_DATASET_SPECS.keys()) - _G8B_NEW_ONLY_DATASETS

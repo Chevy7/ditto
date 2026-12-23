@@ -44,6 +44,8 @@ _G5D_MIGRATED_DATASETS: frozenset[str] = frozenset(LAKE_DATASET_SPECS.keys()) - 
     "crypto_bar_daily",
     "fut_global_bar_daily",
     "fut_cn_bar_daily",
+    "cb_bar_daily",
+    "rate_exchange_repo_daily",
 }
 
 
