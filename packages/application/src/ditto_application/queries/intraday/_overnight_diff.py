@@ -123,11 +123,15 @@ def _resolve_prev_trading_day(
     reference_store: ReferenceReaderPort,
     as_of_date: date,
 ) -> date:
-    days = reference_store.list_trading_days(
-        as_of_date - timedelta(days=20),
-        as_of_date - timedelta(days=1),
-    )
-    return days[-1] if days else as_of_date - timedelta(days=1)
+    list_days = getattr(reference_store, "list_trading_days", None)
+    if callable(list_days):
+        days = list_days(
+            as_of_date - timedelta(days=20),
+            as_of_date - timedelta(days=1),
+        )
+        if isinstance(days, Sequence) and days and isinstance(days[-1], date):
+            return days[-1]
+    return as_of_date - timedelta(days=1)
 
 
 def _max_gen_id(
