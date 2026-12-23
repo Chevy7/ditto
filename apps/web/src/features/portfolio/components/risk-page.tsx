@@ -150,9 +150,12 @@ export function RiskPage({
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
 	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
+		const prevSig = prevClockSigRef.current;
 		const nextSig = `${clockMode}|${effectiveClockDate}`;
-		if (nextSig === prevClockSigRef.current) return;
+		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
+		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
+		if (prevSig === "live|" && clockMode === "live") return;
 		setRecomputedScenario(null);
 		if (effectiveClockDate) {
 			setAsOfDate(effectiveClockDate);
