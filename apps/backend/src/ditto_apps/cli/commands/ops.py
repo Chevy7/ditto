@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import os
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -17,6 +18,9 @@ from ditto_application.commands.quality_reconciliation import (
 )
 from ditto_application.config import get_all_datasets
 from ditto_application.config.backup_spec import ditto_backup_layout
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+)
 from ditto_application.processes.ingestion.wave_facade import (
     LakeSchemaMigrationAppError,
     dry_run_lake_schema_migration_app,
@@ -73,6 +77,7 @@ from ditto_platform.services import AlertManager, NotificationLevel
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
 from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.config import load_runtime_paths
+from ditto_apps.config.runtime import override_state_root
 from ditto_apps.registry.container import Container, make_app_container
 from ditto_apps.registry.infra.config import (
     load_data_store_settings,
@@ -1141,3 +1146,68 @@ def factor_materialize(
         raise typer.Exit(1) from exc
     finally:
         container.close()
+
+
+@app.command("reset-trial-counters")
+def reset_trial_counters(
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="覆盖工作站 state_root (默认使用运行时配置)",
+    ),
+    reason: str = typer.Option(
+        "pre_v010_baseline_reset",
+        "--reason",
+        help="归零审计原因标签 (写入归档快照)",
+    ),
+    archive_dir: Path | None = typer.Option(
+        None,
+        "--archive-dir",
+        help="归档快照输出目录 (默认 <state_root>/backups/trial_counter_resets)",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="确认先归档快照再原子清空 strategy_trial_counter 与 strategy_trial_dedup",
+    ),
+) -> None:
+    """导出 DSR 试验计数归档快照并在单事务内归零计数器与去重表（封板基线重置）."""
+    if not yes:
+        output_json_dict(
+            {
+                "status": "confirmation_required",
+                "message": "Pass --yes to archive and reset DSR trial counters.",
+            }
+        )
+        raise typer.Exit(2)
+    scope = (
+        override_state_root(state_root.expanduser().resolve())
+        if state_root is not None
+        else nullcontext()
+    )
+    with scope:
+        container = make_app_container()
+        try:
+            audit = container.get(DualSpeedBacktestService).reset_trial_counters(
+                archive_dir=archive_dir,
+                reason=reason,
+            )
+            output_json_dict(
+                {
+                    "status": "reset",
+                    "reason": reason,
+                    "reset_at": audit.reset_at,
+                    "archived_snapshot_path": (
+                        str(audit.archived_snapshot_path)
+                        if audit.archived_snapshot_path is not None
+                        else None
+                    ),
+                    "cleared_counter_rows": audit.cleared_counter_rows,
+                    "cleared_dedup_rows": audit.cleared_dedup_rows,
+                }
+            )
+        except DittoError as exc:
+            typer.secho(f"归零失败: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from exc
+        finally:
+            container.close()

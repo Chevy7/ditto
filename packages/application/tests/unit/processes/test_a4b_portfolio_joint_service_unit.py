@@ -236,57 +236,79 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
 
 @pytest.mark.unit
 def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
-    """Verify trial dedup keys survive restart and handle corrupt/non-list files."""
-    dedup_file = tmp_path / "workstation" / "trial_dedup_keys.json"
-    dedup_file.parent.mkdir(parents=True, exist_ok=True)
-
-    dedup_file.write_text("{corrupt json", encoding="utf-8")
-    svc = DualSpeedBacktestService(
-        panel_builder=MagicMock(),
-        validation=MagicMock(),
-        state_root=tmp_path,
+    """Verify trial dedup persists atomically in SQLite with zero JSON sidecar."""
+    from ditto_strategy.storage.sqlite.trial_counter import (
+        SQLiteStrategyTrialCounterStore,
     )
-    assert svc._recorded_trial_keys == set()
+    from ditto_strategy.trial_counter import TrialDedupEntry
 
-    dedup_file.write_text('{"not": "a list"}', encoding="utf-8")
-    assert svc._load_persisted_trial_keys() == set()
+    db_path = tmp_path / "workstation" / "workstation.sqlite"
+    store_a = SQLiteStrategyTrialCounterStore(db_path)
+    store_b = SQLiteStrategyTrialCounterStore(db_path)
 
-    svc._recorded_trial_keys.add("fam\x00hash\x002026-01-01\x002026-06-01")
-    svc._persist_trial_keys()
-    assert svc._load_persisted_trial_keys() == {
-        "fam\x00hash\x002026-01-01\x002026-06-01"
-    }
-
-    # Concurrent workers persisting disjoint trial keys merge atomically under flock
-    svc_a = DualSpeedBacktestService(
-        panel_builder=MagicMock(),
-        validation=MagicMock(),
-        state_root=tmp_path,
+    # First insert records atomically; duplicate replay increments 0.
+    r1 = store_a.record_strategy_trials_idempotent(
+        "fam",
+        (
+            TrialDedupEntry(
+                dedup_key="fam:candidate:abc",
+                spec_fingerprint="abc",
+                sharpe=1.25,
+            ),
+        ),
+        trial_scope="candidate",
     )
-    svc_b = DualSpeedBacktestService(
-        panel_builder=MagicMock(),
-        validation=MagicMock(),
-        state_root=tmp_path,
+    assert r1.newly_recorded == 1
+    assert r1.counter.trial_count == 1
+    r2 = store_b.record_strategy_trials_idempotent(
+        "fam",
+        (
+            TrialDedupEntry(
+                dedup_key="fam:candidate:abc",
+                spec_fingerprint="abc",
+                sharpe=1.25,
+            ),
+        ),
+        trial_scope="candidate",
     )
+    assert r2.newly_recorded == 0
+    assert r2.counter.trial_count == 1
+
+    # Concurrent workers submitting disjoint + overlapping keys commit atomically.
     barrier = threading.Barrier(2)
 
-    def _worker(instance: DualSpeedBacktestService, prefix: str) -> None:
+    def _worker(store: SQLiteStrategyTrialCounterStore, prefix: str) -> None:
         barrier.wait()
         for idx in range(10):
-            instance._recorded_trial_keys.add(f"{prefix}\x00{idx}")
-            instance._persist_trial_keys()
+            store.record_strategy_trials_idempotent(
+                "concurrent_fam",
+                (
+                    TrialDedupEntry(
+                        dedup_key=f"shared:{idx}",
+                        spec_fingerprint=f"fp-shared-{idx}",
+                        sharpe=0.5 + idx * 0.05,
+                    ),
+                    TrialDedupEntry(
+                        dedup_key=f"{prefix}:{idx}",
+                        spec_fingerprint=f"fp-{prefix}-{idx}",
+                        sharpe=1.0 + idx * 0.05,
+                    ),
+                ),
+                trial_scope="candidate",
+            )
 
-    t1 = threading.Thread(target=_worker, args=(svc_a, "worker_a"))
-    t2 = threading.Thread(target=_worker, args=(svc_b, "worker_b"))
+    t1 = threading.Thread(target=_worker, args=(store_a, "worker_a"))
+    t2 = threading.Thread(target=_worker, args=(store_b, "worker_b"))
     t1.start()
     t2.start()
     t1.join(timeout=10.0)
     t2.join(timeout=10.0)
 
-    persisted = svc._load_persisted_trial_keys()
-    for idx in range(10):
-        assert f"worker_a\x00{idx}" in persisted
-        assert f"worker_b\x00{idx}" in persisted
+    final_counter = store_a.get_strategy_trial_counter("concurrent_fam")
+    assert final_counter is not None
+    # 10 shared + 10 worker_a + 10 worker_b = 30 exact distinct trials
+    assert final_counter.trial_count == 30
+    assert not (tmp_path / "workstation" / "trial_dedup_keys.json").exists()
 
 
 @pytest.mark.unit

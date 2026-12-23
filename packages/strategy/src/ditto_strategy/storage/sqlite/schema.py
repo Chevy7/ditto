@@ -21,9 +21,26 @@ __all__ = [
     "STRATEGY_PORTFOLIOS_DDL",
     "STRATEGY_SPECS_DDL",
     "STRATEGY_TRIAL_COUNTER_DDL",
+    "STRATEGY_TRIAL_DEDUP_DDL",
 ]
 
-STRATEGY_TRIAL_COUNTER_DDL: Final[str] = """
+STRATEGY_TRIAL_DEDUP_DDL: Final[str] = """
+CREATE TABLE IF NOT EXISTS strategy_trial_dedup (
+    dedup_key TEXT PRIMARY KEY,
+    strategy_family TEXT NOT NULL,
+    trial_scope TEXT NOT NULL
+        CHECK (trial_scope IN ('candidate', 'walk_forward_design')),
+    recorded_trials INTEGER NOT NULL CHECK (recorded_trials >= 0),
+    spec_fingerprint TEXT NOT NULL,
+    first_recorded_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_strategy_trial_dedup_family_scope
+    ON strategy_trial_dedup (strategy_family, trial_scope);
+"""
+
+STRATEGY_TRIAL_COUNTER_DDL: Final[str] = (
+    """
 CREATE TABLE IF NOT EXISTS strategy_trial_counter (
     strategy_family TEXT PRIMARY KEY,
     trial_count INTEGER NOT NULL DEFAULT 0 CHECK (trial_count >= 0),
@@ -33,6 +50,8 @@ CREATE TABLE IF NOT EXISTS strategy_trial_counter (
     updated_at TEXT NOT NULL
 ) STRICT;
 """
+    + STRATEGY_TRIAL_DEDUP_DDL
+)
 
 BACKTEST_RUNS_DDL: Final[str] = """
 CREATE TABLE IF NOT EXISTS backtest_run (

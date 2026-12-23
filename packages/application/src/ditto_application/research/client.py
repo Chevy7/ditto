@@ -1,4 +1,4 @@
-"""Zero-DI Python/Jupyter research facade client (Stage S4C, local-204)."""
+"""Zero-DI Python/Jupyter research facade client (Stage S4C, local-204 / local-225)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ def open_research_client(
     data_root: str | Path,
     *,
     state_root: str | Path | None = None,
+    read_only: bool = True,
 ) -> ResearchClient:
-    """Open a read-only zero-DI ``ResearchClient`` for notebook/script research."""
-    return ResearchClient(data_root=data_root, state_root=state_root)
+    """Open a zero-DI ``ResearchClient`` (strictly read-only by default)."""
+    return ResearchClient(
+        data_root=data_root,
+        state_root=state_root,
+        read_only=read_only,
+    )

@@ -117,7 +117,7 @@ def test_mixed_canonical_lake_with_pending_workstation_preserves_all_34_datasets
     present = {ds for ds in LAKE_DATASET_SPECS if reader.list_partitions(ds)}
     assert present == _G5D_MIGRATED_DATASETS
     with closing(sqlite3.connect(str(ws_db))) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
 
 
 def test_coexisting_legacy_and_canonical_lake_fails_closed(tmp_path: Path) -> None:

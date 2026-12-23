@@ -112,7 +112,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
     tmp_path: Path,
 ) -> None:
     days = _seed_minimal_lake(tmp_path)
-    ws = open_research_workspace(tmp_path)
+    ws = open_research_workspace(tmp_path, read_only=False)
     assert ws.reference_store.user_version() == 3
     assert ws.catalog_store.user_version() == 2
 
@@ -205,7 +205,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
 @pytest.mark.unit
 def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> None:
     days = _seed_minimal_lake(tmp_path)
-    ws = open_research_workspace(tmp_path)
+    ws = open_research_workspace(tmp_path, read_only=False)
 
     # Persist custom factor to ditto.sqlite
     saved = ws.save_custom_factor(

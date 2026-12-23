@@ -271,18 +271,18 @@ def test_workstation_and_checkpoint_staging_guards(tmp_path: Path) -> None:
         migrate_to_v7=lambda _p: 6,
         record_marker=lambda _p, _k: None,
     )
-    with pytest.raises(DataArchitectureMigrationError, match="expected 7"):
+    with pytest.raises(DataArchitectureMigrationError, match="expected 8"):
         stage_workstation_v7(
             source_ws_db=v6_db, staged_ws_db=tmp_path / "s2.sqlite", hooks=bad_hooks
         )
 
-    v7_db = tmp_path / "ws_v7.sqlite"
-    with closing(sqlite3.connect(str(v7_db))) as conn:
-        conn.execute("PRAGMA user_version = 7")
+    v8_db = tmp_path / "ws_v8.sqlite"
+    with closing(sqlite3.connect(str(v8_db))) as conn:
+        conn.execute("PRAGMA user_version = 8")
         conn.commit()
     assert stage_workstation_v7(
-        source_ws_db=v7_db, staged_ws_db=tmp_path / "s3.sqlite", hooks=None
-    ) == (True, 7, 7)
+        source_ws_db=v8_db, staged_ws_db=tmp_path / "s3.sqlite", hooks=None
+    ) == (True, 8, 8)
 
     # 3. Checkpoint invalid JSON, non-dict JSON, and completed_partitions legacy key
     bad_ckpt = tmp_path / "bad.json"

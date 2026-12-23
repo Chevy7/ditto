@@ -71,7 +71,6 @@ _AUXILIARY_FILE_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("state/bootstrap_v2_checkpoint.json", "catalog/bootstrap_v2_checkpoint.json"),
     ("state/scheduler_state.json", "runtime/scheduler_state.json"),
     ("state/fallback_source_state.json", "runtime/fallback_source_state.json"),
-    ("state/trial_dedup_keys.json", "workstation/trial_dedup_keys.json"),
 )
 _COPY_BATCH_SIZE: Final[int] = 2000
 _INTERNAL_WORKSTATION_TABLES: Final[frozenset[str]] = frozenset(

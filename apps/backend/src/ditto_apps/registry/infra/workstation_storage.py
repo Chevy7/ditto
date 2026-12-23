@@ -797,6 +797,21 @@ def create_pre_migration_online_backup(
     return backup_path, sha256
 
 
+_WORKSTATION_V8_TRIAL_DEDUP_DDL = """
+CREATE TABLE IF NOT EXISTS strategy_trial_dedup (
+    dedup_key TEXT PRIMARY KEY,
+    strategy_family TEXT NOT NULL,
+    trial_scope TEXT NOT NULL
+        CHECK (trial_scope IN ('candidate', 'walk_forward_design')),
+    recorded_trials INTEGER NOT NULL CHECK (recorded_trials >= 0),
+    spec_fingerprint TEXT NOT NULL,
+    first_recorded_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_strategy_trial_dedup_family_scope
+    ON strategy_trial_dedup (strategy_family, trial_scope);
+"""
+
 WORKSTATION_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
     SQLiteMigration(
         version=1,
@@ -834,6 +849,11 @@ WORKSTATION_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
         name="workstation_singular_strict_and_indexes_v7",
         apply=_apply_workstation_v7_migration,
         disable_foreign_keys=True,
+    ),
+    SQLiteMigration(
+        version=8,
+        name="workstation_strategy_trial_dedup_v8",
+        sql=_WORKSTATION_V8_TRIAL_DEDUP_DDL,
     ),
 )
 

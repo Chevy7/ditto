@@ -600,7 +600,7 @@ def test_research_client_facade_and_external_signal_path_whitelist(
     """Verify ditto_application.research facade & symlink/traversal path whitelist."""
     data_root = tmp_path / "ditto_data"
     data_root.mkdir(parents=True, exist_ok=True)
-    client = open_research_client(data_root)
+    client = open_research_client(data_root, read_only=False)
     assert isinstance(client, ResearchClient)
     assert client.data_root == data_root.resolve()
 
@@ -636,7 +636,7 @@ def test_research_client_facade_and_external_signal_path_whitelist(
 
     # 5. DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS extends whitelist cleanly via ResearchClient
     monkeypatch.setenv(EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV, str(outside_dir))
-    env_client = open_research_client(data_root)
+    env_client = open_research_client(data_root, read_only=False)
     row_ext = env_client.register_external_signal("env_allowed_sig", outside_file)
     assert row_ext.signal_name == "env_allowed_sig"
 
