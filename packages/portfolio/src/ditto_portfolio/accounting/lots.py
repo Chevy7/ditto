@@ -4,24 +4,25 @@ Immutable Beancount/Portfolio-Performance-style PositionLot model (local-204 S4A
 Supports:
 - Exact FIFO lot consumption on sells and transfers
 - Track 2 rights-issue (paid subscription) lot creation on ``ex_date``
-- Stage S4C convertible-bond-to-stock (债转股) cost-preserving lot conversion
+- Corporate-action lot rescaling (share conversions / bonus shares) with
+  100% ``total_cost_cny`` and share conservation
 - Stage S5 ``财税〔2015〕101号`` holding-period FIFO dividend tax calculation
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 
 __all__ = [
-    "CbToStockConversionSpec",
     "LotConsumption",
     "PositionLot",
     "add_position_lot",
+    "apply_bonus_shares_to_lots",
     "consume_lots_fifo",
-    "convert_cb_lots_to_stock_lot",
+    "rescale_lots_for_conversion",
 ]
 
 _ZERO = Decimal("0")
@@ -119,7 +120,6 @@ def consume_lots_fifo(
         key=lambda i: (lots[i].acquired_date, lots[i].lot_id),
     )
     matching_rank = {idx: pos for pos, idx in enumerate(ordered_matching)}
-    # Process matching lots in FIFO order while preserving non-matching lots.
     updated_matching: dict[int, PositionLot | None] = {}
     for idx in ordered_matching:
         lot = lots[idx]
@@ -172,43 +172,101 @@ def consume_lots_fifo(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class CbToStockConversionSpec:
-    """Terms for converting convertible-bond lots into one stock lot (债转股)."""
-
-    cb_instrument_id: int
-    cb_shares_converted: Decimal
-    stock_instrument_id: int
-    stock_ticker: str
-    stock_shares_received: Decimal
-    conversion_date: date
-    new_lot_id: str
-
-
-def convert_cb_lots_to_stock_lot(
+def _distribute_integer_delta(
     lots: Sequence[PositionLot],
-    spec: CbToStockConversionSpec,
-) -> tuple[tuple[PositionLot, ...], PositionLot, LotConsumption]:
-    """
-    Convert CB lots into one underlying stock ``PositionLot`` (债转股).
+    *,
+    instrument_id: int,
+    target_total_shares: int,
+    exact_fn: Callable[[PositionLot], Decimal],
+) -> tuple[PositionLot, ...]:
+    """Reconcile per-lot rounded integer shares to ``target_total_shares``."""
+    selected = [
+        (idx, lot) for idx, lot in enumerate(lots) if lot.instrument_id == instrument_id
+    ]
+    if not selected:
+        return tuple(lots)
+    if target_total_shares <= 0:
+        return tuple(lot for lot in lots if lot.instrument_id != instrument_id)
 
-    Preserves 100% of consumed CB book cost onto the newly created stock lot,
-    resets ``acquired_date = conversion_date`` and ``cum_taxable_div_per_share = 0``,
-    with zero cash movement.
-    """
-    consumption = consume_lots_fifo(
+    exact = [exact_fn(lot) for _, lot in selected]
+    floors = [int(val.to_integral_value(rounding=ROUND_FLOOR)) for val in exact]
+    residual = target_total_shares - sum(floors)
+    order = sorted(
+        range(len(selected)),
+        key=lambda i: (-(exact[i] - floors[i]), selected[i][1].acquired_date),
+    )
+    new_counts = list(floors)
+    for step_idx in range(abs(residual)):
+        pos = order[step_idx % len(order)]
+        new_counts[pos] += 1 if residual > 0 else -1
+
+    # Preserve total book cost even if a tiny lot rounds down to zero shares.
+    dropped_cost = sum(
+        (
+            selected[i][1].total_cost_cny
+            for i in range(len(selected))
+            if new_counts[i] <= 0
+        ),
+        _ZERO,
+    )
+    surviving = [i for i in range(len(selected)) if new_counts[i] > 0]
+    result = list(lots)
+    for i, (orig_idx, lot) in enumerate(selected):
+        if new_counts[i] <= 0:
+            result[orig_idx] = replace(lot, shares=Decimal("1"), total_cost_cny=_ZERO)
+        else:
+            extra_cost = (
+                dropped_cost
+                if surviving and i == surviving[0] and dropped_cost > _ZERO
+                else _ZERO
+            )
+            result[orig_idx] = replace(
+                lot,
+                shares=Decimal(new_counts[i]),
+                total_cost_cny=lot.total_cost_cny + extra_cost,
+            )
+    zero_orig_indices = {
+        selected[i][0] for i in range(len(selected)) if new_counts[i] <= 0
+    }
+    return tuple(lot for idx, lot in enumerate(result) if idx not in zero_orig_indices)
+
+
+def rescale_lots_for_conversion(
+    lots: Sequence[PositionLot],
+    *,
+    instrument_id: int,
+    target_total_shares: int,
+    exact_shares_fn: Callable[[int], Decimal],
+) -> tuple[PositionLot, ...]:
+    """Rescale an instrument's lots on split/reverse-split conserving book cost."""
+    return _distribute_integer_delta(
         lots,
-        instrument_id=spec.cb_instrument_id,
-        shares_to_consume=spec.cb_shares_converted,
+        instrument_id=instrument_id,
+        target_total_shares=target_total_shares,
+        exact_fn=lambda lot: exact_shares_fn(int(lot.shares)),
     )
-    stock_lot = PositionLot(
-        lot_id=spec.new_lot_id,
-        instrument_id=spec.stock_instrument_id,
-        ticker=spec.stock_ticker,
-        acquired_date=spec.conversion_date,
-        shares=spec.stock_shares_received,
-        total_cost_cny=consumption.consumed_cost_cny,
-        cum_taxable_div_per_share=_ZERO,
+
+
+def apply_bonus_shares_to_lots(
+    lots: Sequence[PositionLot],
+    *,
+    instrument_id: int,
+    credited_shares: int,
+) -> tuple[PositionLot, ...]:
+    """Pro-rate bonus/script dividend shares onto existing lots conserving cost."""
+    if credited_shares <= 0:
+        return tuple(lots)
+    current_total = sum(
+        (lot.shares for lot in lots if lot.instrument_id == instrument_id),
+        _ZERO,
     )
-    next_lots = add_position_lot(consumption.remaining_lots, stock_lot)
-    return next_lots, stock_lot, consumption
+    if current_total <= _ZERO:
+        return tuple(lots)
+    target_total = int(current_total) + credited_shares
+    ratio = Decimal(target_total) / current_total
+    return _distribute_integer_delta(
+        lots,
+        instrument_id=instrument_id,
+        target_total_shares=target_total,
+        exact_fn=lambda lot: lot.shares * ratio,
+    )

@@ -92,7 +92,7 @@ from ditto_strategy.decision_core import (
     clamp_target_weights,
     compute_raw_allocation_weights,
 )
-from ditto_strategy.macro_regime import MacroRegimeEvaluator
+from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
@@ -466,27 +466,14 @@ def _build_causal_context(
             for d_s in close_dates
             if start_date <= date.fromisoformat(d_s) <= cutoff
         ]
-        breadth_override = {
-            date.fromisoformat(d_s): float(b_v)
-            for d_s, b_v in breadth_by_date.items()
-            if start_date <= date.fromisoformat(d_s) <= cutoff
-        }
-        macro_snaps = MacroRegimeEvaluator(
+        risk_off_map = evaluate_macro_risk_off_map(
             lake_reader=dual_speed.panel_builder.aligned_lake_reader,
             reference_store=dual_speed.panel_builder.reference_store,
-        ).evaluate_series(
             dates=macro_dates,
             clock=clock,
-            breadth_override=breadth_override if breadth_override else None,
         )
-        if any(
-            snap.regime_mode == "full_macro" or snap.breadth_pct is not None
-            for snap in macro_snaps.values()
-        ):
-            macro_off = {
-                day.isoformat(): not snap.allows_risk_on_only
-                for day, snap in macro_snaps.items()
-            }
+        if risk_off_map is not None:
+            macro_off = {day.isoformat(): flag for day, flag in risk_off_map.items()}
     return _CausalContextData(
         scores_by_date=scores_by_date,
         vol20_by_date=vol20_by_date,

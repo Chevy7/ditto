@@ -36,7 +36,12 @@ from ditto_execution.market_precheck import pre_check
 from ditto_execution.orders.book import OrderBookReadOnly
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
-from ditto_execution.target_diff import DiffContext, compute_diff, compute_pending_delta
+from ditto_execution.target_diff import (
+    DiffContext,
+    compute_diff,
+    compute_pending_buy_sell,
+    compute_pending_delta,
+)
 from ditto_execution.targets import TargetPortfolioLike
 
 __all__ = [
@@ -145,6 +150,11 @@ class SimpleExecutionPlanner:
             if context.order_book is not None
             else {}
         )
+        pending_buy, pending_sell = (
+            compute_pending_buy_sell(context.order_book)
+            if context.order_book is not None
+            else (None, None)
+        )
 
         all_instruments = set(target.positions.keys())
         all_instruments |= set(account_view.positions.keys())
@@ -175,6 +185,8 @@ class SimpleExecutionPlanner:
             sizing_price_field=sizing_price_field,
             min_rebalance_notional_cny=context.min_rebalance_notional_cny,
             min_rebalance_weight_delta=context.min_rebalance_weight_delta,
+            pending_buy=pending_buy,
+            pending_sell=pending_sell,
         )
         orders, blocked_orders = compute_diff(ctx, self._make_order)
 

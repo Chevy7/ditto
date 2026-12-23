@@ -22,7 +22,12 @@ from ditto_portfolio.accounting.dividends import (
     DividendLot,
 )
 from ditto_portfolio.accounting.fills import FillEvent
-from ditto_portfolio.accounting.lots import PositionLot, consume_lots_fifo
+from ditto_portfolio.accounting.lots import (
+    PositionLot,
+    apply_bonus_shares_to_lots,
+    consume_lots_fifo,
+    rescale_lots_for_conversion,
+)
 from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 from ditto_portfolio.accounting.position import Position
 from ditto_portfolio.events import PositionChanged
@@ -364,6 +369,14 @@ class Account:
                     market_value=value,
                     unrealized_pnl=value - cost,
                 )
+                if credited > 0:
+                    self._position_lots = list(
+                        apply_bonus_shares_to_lots(
+                            self._position_lots,
+                            instrument_id=int(event.instrument_id),
+                            credited_shares=credited,
+                        )
+                    )
         for entry in new_entries:
             if entry.kind == "share_release" and entry.quantity:
                 event = next(e for e in state.events if e.identity == entry.event_id)
@@ -435,12 +448,28 @@ class Account:
                 # 折算后整仓不足 1 份：全部舍去归基金财产（公告规则），
                 # 持仓如实移除——与全额卖出同构，不留零份额幻影仓位。
                 del positions[conversion.instrument_id]
+                self._position_lots = list(
+                    rescale_lots_for_conversion(
+                        self._position_lots,
+                        instrument_id=int(conversion.instrument_id),
+                        target_total_shares=0,
+                        exact_shares_fn=conversion.exact_shares,
+                    )
+                )
             elif held is not None:
                 positions[conversion.instrument_id] = replace(
                     held,
                     quantity=quantity,
                     available_quantity=available,
                     average_cost=cost / quantity,
+                )
+                self._position_lots = list(
+                    rescale_lots_for_conversion(
+                        self._position_lots,
+                        instrument_id=int(conversion.instrument_id),
+                        target_total_shares=quantity,
+                        exact_shares_fn=conversion.exact_shares,
+                    )
                 )
             applied.append(conversion)
         self._positions = positions

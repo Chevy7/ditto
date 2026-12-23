@@ -619,8 +619,8 @@ def test_star_and_bse_buy_min_qty_enforced_and_step1_allowed() -> None:
     }
 
 
-class TestLocal155AndLocal150TargetDiffFixes:
-    """Regression suite for local-155 (T+0 remainder) & local-150 (dust/lot merge)."""
+class TestTargetDiffT0RemainderAndLotConsolidation:
+    """Regression suite for T+0 overnight remainder, lot merge, and dust guards."""
 
     def test_t0_etf_overnight_unfilled_buy_remainder_never_triggers_short_sell(
         self,
@@ -796,3 +796,135 @@ class TestLocal155AndLocal150TargetDiffFixes:
         assert [(o.direction, o.quantity) for o in exit_orders] == [
             (OrderSide.SELL, 10)
         ]
+
+    def test_coexisting_pending_buy_and_pending_sell_never_oversell(self) -> None:
+        """Open BUY 300 + open SELL 500 on 500 settled emits 0 new sells."""
+        from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
+
+        buy_ticket = OrderTicket(
+            order=Order(
+                client_id=ClientOrderId(value="open-buy-1"),
+                instrument_id=_iid(1),
+                order_type=OrderType.MARKET,
+                direction=OrderSide.BUY,
+                quantity=300,
+            ),
+            status=OrderStatus.SUBMITTED,
+        )
+        sell_ticket = OrderTicket(
+            order=Order(
+                client_id=ClientOrderId(value="open-sell-1"),
+                instrument_id=_iid(1),
+                order_type=OrderType.MARKET,
+                direction=OrderSide.SELL,
+                quantity=500,
+            ),
+            status=OrderStatus.SUBMITTED,
+        )
+        book = OrderBookReadOnly({"b1": buy_ticket, "s1": sell_ticket})
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({}),
+            account_view=_account_view(
+                {1: _position(1, quantity=500, available_quantity=500)},
+                nav=100_000.0,
+            ),
+            trade_date="2026-05-10",
+            context=PlanContext(
+                rules={_iid(1): _instrument_rules(1, lot_size=100, settlement_cycle=0)},
+                market_snapshots={_iid(1): _snap(1, close=10.0)},
+                order_book=book,
+            ),
+        )
+        assert plan.orders == ()
+        defer = [
+            b
+            for b in plan.blocked_orders
+            if b.reason == "deferred_unfilled_buy_remainder_shares"
+        ]
+        assert len(defer) == 1
+        assert defer[0].intended_quantity == 300
+
+    def test_multiple_dust_sells_track_cumulative_cash_drain(self) -> None:
+        """Two 1-share dust sells (-3 CNY each) on 3 CNY cash allow only the first."""
+
+        def _stock_rule(i: int) -> InstrumentRules:
+            return (
+                InstrumentDefinition(
+                    instrument_id=_iid(i),
+                    asset_class="stock",
+                    exchange="XSHG",
+                    currency="CNY",
+                    tick_size=0.01,
+                    lot_size=100,
+                    multiplier=1.0,
+                    board_segment="main",
+                    lifecycle_state="normal",
+                ),
+                _trading_rule(i, settlement_cycle=1),
+                FeeSchedule(
+                    instrument_id=_iid(i),
+                    as_of_date="2026-05-10",
+                    commission_rate=0.0003,
+                    min_commission=5.0,
+                    stamp_duty_rate=0.0,
+                    transfer_fee_rate=0.0,
+                ),
+            )
+
+        acct = AccountView(
+            positions=MappingProxyType(
+                {
+                    _iid(1): _position(
+                        1, quantity=1, available_quantity=1, market_value=2.0
+                    ),
+                    _iid(2): _position(
+                        2, quantity=1, available_quantity=1, market_value=2.0
+                    ),
+                }
+            ),
+            cash=CashBook(available=3.0, settled=3.0, frozen=0.0),
+            total_value=7.0,
+            nav=7.0,
+            exposure=4.0,
+        )
+        ctx = DiffContext(
+            target=_target({}),
+            account_view=acct,
+            pending_delta={},
+            all_instruments={_iid(1), _iid(2)},
+            instrument_rules={_iid(1): _stock_rule(1), _iid(2): _stock_rule(2)},
+            market_snapshots={
+                _iid(1): _snap(1, close=2.0),
+                _iid(2): _snap(2, close=2.0),
+            },
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert len(orders) == 1
+        assert orders[0].instrument_id == _iid(1)
+        assert len(blocked) == 1
+        assert blocked[0].instrument_id == _iid(2)
+        assert blocked[0].reason == "sell_fee_exceeds_proceeds_negative_cash"
+
+    def test_zero_price_never_falsely_triggers_min_rebalance_weight_delta(self) -> None:
+        """Missing/zero close price must not fabricate current_w=0 and suppress diff."""
+        ctx = DiffContext(
+            target=_target({1: 0.01}),
+            account_view=_account_view(
+                {1: _position(1, quantity=5000, market_value=50_000.0)},
+                nav=100_000.0,
+            ),
+            pending_delta={},
+            all_instruments={_iid(1)},
+            instrument_rules={},
+            market_snapshots={},
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+            min_rebalance_weight_delta=0.02,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert not any(b.reason == "below_min_rebalance_threshold" for b in blocked)
+        assert len(orders) == 1

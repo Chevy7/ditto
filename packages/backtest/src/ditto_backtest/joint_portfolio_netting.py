@@ -18,6 +18,7 @@ from datetime import date
 from typing import Final
 
 import numpy as np
+from ditto_strategy.trade_fees import historical_stamp_duty_rate
 
 from ditto_backtest.multi_asset import (
     FuturesBarPoint,
@@ -45,7 +46,7 @@ _THURSDAY_OCCUPANCY_DAYS: Final[int] = 3
 
 def historical_a_share_stamp_duty_rate(trade_date: str) -> float:
     """Return authoritative A-share sell-side stamp duty rate for ``trade_date``."""
-    return 0.0005 if trade_date >= _STAMP_CUTOFF_DATE else 0.001
+    return historical_stamp_duty_rate(trade_date, asset_class="stock")
 
 
 @dataclass(frozen=True, slots=True)

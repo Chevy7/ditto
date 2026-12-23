@@ -72,7 +72,7 @@ from ditto_features.panel.tradable_mask import (
     apply_tradable_mask,
 )
 from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.macro_regime import MacroRegimeEvaluator
+from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.specs.models import ScreenerFilterRule
 from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
 
@@ -620,9 +620,9 @@ def _slice_panel(
             if panel.benchmark_close is not None
             else None
         ),
-        macro_risk_off=(
-            np.ascontiguousarray(panel.macro_risk_off[idx])
-            if panel.macro_risk_off is not None
+        is_macro_risk_off=(
+            np.ascontiguousarray(panel.is_macro_risk_off[idx])
+            if panel.is_macro_risk_off is not None
             else None
         ),
     )
@@ -876,6 +876,7 @@ def _append_defensive_etf_column(
         is_etf_mask=new_etf_mask,
         t_plus_1_mask=new_t_plus_1,
         benchmark_close=vec_panel.benchmark_close,
+        is_macro_risk_off=vec_panel.is_macro_risk_off,
     )
 
 
@@ -1271,39 +1272,20 @@ class DualSpeedBacktestService:
         *,
         spec: _PanelLoadSpec,
         vec_panel: VectorizedMarketPanel,
-        breadth_arr: npt.NDArray[np.float64] | None,
     ) -> npt.NDArray[np.bool_] | None:
         if spec.macro_regime_filter != "risk_on_only" or not vec_panel.dates:
             return None
         macro_dates = [date.fromisoformat(d_str) for d_str in vec_panel.dates]
-        breadth_override = (
-            {
-                macro_dates[i]: float(breadth_arr[i])
-                for i in range(len(macro_dates))
-                if math.isfinite(float(breadth_arr[i]))
-            }
-            if breadth_arr is not None
-            else None
-        )
-        snapshots = MacroRegimeEvaluator(
+        risk_off_map = evaluate_macro_risk_off_map(
             lake_reader=self._panel_builder.aligned_lake_reader,
             reference_store=self._panel_builder.reference_store,
-        ).evaluate_series(
             dates=macro_dates,
             clock=spec.clock,
-            breadth_override=breadth_override,
         )
-        # Override legacy MA60 fallback when macro curves or breadth exist.
-        if not any(
-            snap.regime_mode == "full_macro" or snap.breadth_pct is not None
-            for snap in snapshots.values()
-        ):
+        if risk_off_map is None:
             return None
         return np.asarray(
-            [
-                not snapshots[d].allows_risk_on_only if d in snapshots else False
-                for d in macro_dates
-            ],
+            [risk_off_map.get(d, False) for d in macro_dates],
             dtype=np.bool_,
         )
 
@@ -1392,7 +1374,6 @@ class DualSpeedBacktestService:
         macro_risk_off_arr = self._resolve_macro_risk_off_mask(
             spec=spec,
             vec_panel=vec_panel,
-            breadth_arr=breadth_arr,
         )
         if (
             breadth_arr is not None
@@ -1407,7 +1388,7 @@ class DualSpeedBacktestService:
                 pre_window_index_close=pre_idx,
                 atr_20=atr20_arr,
                 benchmark_close=bench_close_arr,
-                macro_risk_off=macro_risk_off_arr,
+                is_macro_risk_off=macro_risk_off_arr,
             )
         if (
             spec.defensive_asset_instrument_id is not None

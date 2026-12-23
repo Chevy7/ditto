@@ -12,12 +12,12 @@ from ditto_portfolio.accounting.buying_power import (
 from ditto_portfolio.accounting.cash import CashBook
 from ditto_portfolio.accounting.fills import FillEvent
 from ditto_portfolio.accounting.lots import (
-    CbToStockConversionSpec,
     LotConsumption,
     PositionLot,
     add_position_lot,
+    apply_bonus_shares_to_lots,
     consume_lots_fifo,
-    convert_cb_lots_to_stock_lot,
+    rescale_lots_for_conversion,
 )
 from ditto_portfolio.accounting.position import Position
 
@@ -27,12 +27,12 @@ __all__ = [
     "BuyingPowerModel",
     "CashAccountBuyingPower",
     "CashBook",
-    "CbToStockConversionSpec",
     "FillEvent",
     "LotConsumption",
     "Position",
     "PositionLot",
     "add_position_lot",
+    "apply_bonus_shares_to_lots",
     "consume_lots_fifo",
-    "convert_cb_lots_to_stock_lot",
+    "rescale_lots_for_conversion",
 ]

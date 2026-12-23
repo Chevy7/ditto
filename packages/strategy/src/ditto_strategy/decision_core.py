@@ -29,10 +29,7 @@ from typing import Final, Literal
 import numpy as np
 import numpy.typing as npt
 from ditto_kernel.microstructure import (
-    AssetClassKind,
-    BoardKind,
     InstrumentMicrostructure,
-    normalize_board,
     resolve_instrument_microstructure,
     round_order_quantity,
 )
@@ -43,11 +40,21 @@ from ditto_strategy.specs.buffer import (
     apply_buffer_selection,
     rank_scores,
 )
+from ditto_strategy.trade_fees import (
+    STAMP_DUTY_HALVING_DATE,
+    TradeFeeBreakdown,
+    TradeFeeConfig,
+    compute_trade_fees,
+    historical_stamp_duty_rate,
+    historical_transfer_fee_rate,
+    sell_fee_would_overdraft_cash,
+)
 
 __all__ = [
     "DEFAULT_RISK_PARITY_LOOKBACK",
     "STAMP_DUTY_HALVING_DATE",
     "AlphaRankerStage",
+    "CoreAllocationMethod",
     "DecisionExecutionOrder",
     "DecisionPipelineInput",
     "DecisionPipelineOutput",
@@ -67,6 +74,7 @@ __all__ = [
     "compute_trade_fees",
     "historical_stamp_duty_rate",
     "historical_transfer_fee_rate",
+    "sell_fee_would_overdraft_cash",
 ]
 
 type FloatArray1D = npt.NDArray[np.float64]
@@ -85,167 +93,11 @@ _SCORE_SHIFT_EPS: Final[float] = 1e-6
 _RISK_PARITY_MIN_OBS: Final[int] = 5
 _RISK_PARITY_ITERS: Final[int] = 30
 DEFAULT_RISK_PARITY_LOOKBACK: Final[int] = 60
-
-STAMP_DUTY_HALVING_DATE: Final[date] = date(2023, 8, 28)
-_TRANSFER_FEE_CUT_DATE: Final[date] = date(2022, 4, 29)
-_STOCK_DEFAULT_STAMP_MODERN: Final[float] = 0.0005
-_STOCK_DEFAULT_STAMP_HISTORICAL: Final[float] = 0.001
-_STOCK_DEFAULT_TRANSFER_MODERN: Final[float] = 0.00001
-_STOCK_DEFAULT_TRANSFER_HISTORICAL: Final[float] = 0.00002
-_STAMP_EXEMPT_ASSETS: Final[frozenset[str]] = frozenset(
-    {"etf", "cb", "repo", "futures"}
-)
 _TRANSFER_EXEMPT_ASSETS: Final[frozenset[str]] = frozenset(
     {"etf", "cb", "repo", "futures"}
 )
 _DEFAULT_STOCK_MIN_COMMISSION: Final[float] = 5.0
 _DEFAULT_ETF_MIN_COMMISSION: Final[float] = 0.0
-
-
-def _coerce_date(value: date | str) -> date:
-    if isinstance(value, date):
-        return value
-    return date.fromisoformat(value[:10])
-
-
-def historical_stamp_duty_rate(
-    trade_date: date | str,
-    *,
-    asset_class: AssetClassKind | str = "stock",
-) -> float:
-    """
-    Authoritative China exchange sell-side stamp duty rate on ``trade_date``.
-
-    - ETFs, convertible bonds (``cb``), repo, and futures are permanently exempt (0.0).
-    - A-share stocks: 0.10% strictly before 2023-08-28, 0.05% on and after 2023-08-28.
-    """
-    norm_asset = str(asset_class).strip().lower()
-    if norm_asset in _STAMP_EXEMPT_ASSETS:
-        return 0.0
-    day = _coerce_date(trade_date)
-    return (
-        _STOCK_DEFAULT_STAMP_MODERN
-        if day >= STAMP_DUTY_HALVING_DATE
-        else _STOCK_DEFAULT_STAMP_HISTORICAL
-    )
-
-
-def historical_transfer_fee_rate(
-    trade_date: date | str,
-    *,
-    asset_class: AssetClassKind | str = "stock",
-) -> float:
-    """
-    Authoritative China CSDC transfer fee rate on ``trade_date``.
-
-    - ETFs, convertible bonds (``cb``), repo, and futures are exempt (0.0).
-    - A-share stocks: 0.002% before 2022-04-29, 0.001% on and after 2022-04-29.
-    """
-    norm_asset = str(asset_class).strip().lower()
-    if norm_asset in _TRANSFER_EXEMPT_ASSETS:
-        return 0.0
-    day = _coerce_date(trade_date)
-    return (
-        _STOCK_DEFAULT_TRANSFER_MODERN
-        if day >= _TRANSFER_FEE_CUT_DATE
-        else _STOCK_DEFAULT_TRANSFER_HISTORICAL
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class TradeFeeConfig:
-    """Unified fee configuration shared across Track 1, Track 2, Wave 2, and Paper."""
-
-    commission_rate: float = 0.0003
-    min_commission_cny: float | None = None
-    stamp_duty_override: float | None = None
-    transfer_fee_override: float | None = None
-    use_historical_segmented_rates: bool = True
-
-
-@dataclass(frozen=True, slots=True)
-class TradeFeeBreakdown:
-    """Exact component breakdown of one trade's explicit fees in CNY."""
-
-    commission_cny: float
-    stamp_duty_cny: float
-    transfer_fee_cny: float
-    effective_stamp_rate: float
-    effective_transfer_rate: float
-
-    @property
-    def total_fee_cny(self) -> float:
-        """Return sum of commission, stamp duty, and transfer fee in CNY."""
-        return self.commission_cny + self.stamp_duty_cny + self.transfer_fee_cny
-
-
-def compute_trade_fees(
-    notional_cny: float,
-    *,
-    side: OrderSide,
-    trade_date: date | str,
-    asset_class: AssetClassKind | str = "stock",
-    board: BoardKind | str | None = None,
-    config: TradeFeeConfig | None = None,
-) -> TradeFeeBreakdown:
-    """
-    Compute unified commission, historical stamp duty, and transfer fee.
-
-    Honors canonical lowercase board (``"main" | "chinext" | "star" | "bse"``)
-    and asset class (``"stock" | "etf" | "cb"``) exemptions identically across
-    all four engines.
-    """
-    _ = normalize_board(board)
-    if not math.isfinite(notional_cny) or notional_cny <= _ZERO_TOL:
-        return TradeFeeBreakdown(
-            commission_cny=0.0,
-            stamp_duty_cny=0.0,
-            transfer_fee_cny=0.0,
-            effective_stamp_rate=0.0,
-            effective_transfer_rate=0.0,
-        )
-
-    cfg = config if config is not None else TradeFeeConfig()
-    norm_asset = str(asset_class).strip().lower()
-    is_stamp_exempt = norm_asset in _STAMP_EXEMPT_ASSETS
-    is_transfer_exempt = norm_asset in _TRANSFER_EXEMPT_ASSETS
-
-    if cfg.min_commission_cny is not None:
-        min_comm = max(0.0, float(cfg.min_commission_cny))
-    elif norm_asset in {"etf", "cb"}:
-        min_comm = _DEFAULT_ETF_MIN_COMMISSION
-    else:
-        min_comm = _DEFAULT_STOCK_MIN_COMMISSION
-
-    commission = max(min_comm, notional_cny * max(0.0, float(cfg.commission_rate)))
-
-    if is_stamp_exempt:
-        stamp_rate = 0.0
-    elif cfg.stamp_duty_override is not None:
-        stamp_rate = max(0.0, float(cfg.stamp_duty_override))
-    elif cfg.use_historical_segmented_rates:
-        stamp_rate = historical_stamp_duty_rate(trade_date, asset_class=norm_asset)
-    else:
-        stamp_rate = _STOCK_DEFAULT_STAMP_MODERN
-    stamp_duty = notional_cny * stamp_rate if side is OrderSide.SELL else 0.0
-
-    if is_transfer_exempt:
-        transfer_rate = 0.0
-    elif cfg.transfer_fee_override is not None:
-        transfer_rate = max(0.0, float(cfg.transfer_fee_override))
-    elif cfg.use_historical_segmented_rates:
-        transfer_rate = historical_transfer_fee_rate(trade_date, asset_class=norm_asset)
-    else:
-        transfer_rate = _STOCK_DEFAULT_TRANSFER_MODERN
-    transfer_fee = notional_cny * transfer_rate
-
-    return TradeFeeBreakdown(
-        commission_cny=commission,
-        stamp_duty_cny=stamp_duty,
-        transfer_fee_cny=transfer_fee,
-        effective_stamp_rate=stamp_rate,
-        effective_transfer_rate=transfer_rate,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,11 +132,10 @@ def compute_risk_parity_weights(
     lookback_days: int = DEFAULT_RISK_PARITY_LOOKBACK,
 ) -> FloatArray1D:
     """
-    Canonical causal risk-parity weights over the trailing ``lookback_days`` (60d).
+    Canonical causal risk-parity weights over trailing ``lookback_days`` (60d).
 
-    Always truncates ``close_window`` to at most ``lookback_days + 1`` rows so
-    return covariance is identically computed over at most 60 trading days across
-    Track 1, Track 2, and Wave 2.
+    Truncates ``close_window`` to at most ``lookback_days + 1`` rows so return
+    covariance is identical across Track 1, Track 2, and Wave 2.
     """
     k = fallback_vol.size
     if k == 0:
@@ -629,7 +480,7 @@ class PortfolioConstructorStage:
 
 
 class RiskClampStage:
-    """Stage 4: Apply min_weight, max_single_weight, SW L1 industry cap, cash_target."""
+    """Stage 4: Apply min_weight, max_single_weight, SW L1 cap, cash_target."""
 
     @staticmethod
     def apply(
@@ -761,7 +612,8 @@ class TargetDiffExecutionPlannerStage:
         """
         Compute sells and cash-funded buys in canonical board-lot quantities.
 
-        Returns ``(sell_orders, buy_orders)`` with guaranteed non-negative cash.
+        When ``request.available_qty`` is provided (even empty ``{}``), missing
+        keys default strictly to ``0`` sellable shares (never silently "all").
         """
         sells: list[DecisionExecutionOrder] = []
         raw_buys: list[tuple[int, int, float, InstrumentMicrostructure]] = []
@@ -783,7 +635,7 @@ class TargetDiffExecutionPlannerStage:
             micro = micro_map.get(iid, default_micro)
             cur = max(0, int(request.current_qty.get(iid, 0)))
             sellable = (
-                max(0, int(request.available_qty.get(iid, cur)))
+                max(0, int(request.available_qty.get(iid, 0)))
                 if request.available_qty is not None
                 else cur
             )
@@ -814,8 +666,10 @@ class TargetDiffExecutionPlannerStage:
                     board=micro.board,
                     config=fee_cfg,
                 )
-                if fees.total_fee_cny > gross and (
-                    projected_cash + gross - fees.total_fee_cny < 0.0
+                if sell_fee_would_overdraft_cash(
+                    available_cash_cny=projected_cash,
+                    gross_proceeds_cny=gross,
+                    fee_cny=fees.total_fee_cny,
                 ):
                     continue
                 projected_cash += gross - fees.total_fee_cny
@@ -946,9 +800,16 @@ class StrategyDecisionCore:
             for iid, w in zip(selected, clamp.weights.tolist(), strict=True)
             if float(w) > _ZERO_TOL
         }
+        kept_selected = tuple(iid for iid in selected if iid in weights_map)
+        dropped_holdings = tuple(
+            iid
+            for iid in selected
+            if iid not in weights_map and iid in inp.current_holdings
+        )
+        exited = tuple(dict.fromkeys((*selection.exited, *dropped_holdings)))
         return DecisionPipelineOutput(
-            selected_ids=selected,
-            exited_ids=selection.exited,
+            selected_ids=kept_selected,
+            exited_ids=exited,
             target_weights=weights_map,
             clamp_result=clamp,
         )

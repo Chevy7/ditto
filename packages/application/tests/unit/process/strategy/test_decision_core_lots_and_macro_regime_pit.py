@@ -16,6 +16,9 @@ from typing import Literal
 import numpy as np
 import polars as pl
 import pytest
+from ditto_application.processes.execution.dual_speed_backtest import (
+    _append_defensive_etf_column,
+)
 from ditto_application.processes.execution.wave2_signal_automation import (
     _compute_target_weights as wave2_compute_target_weights,
 )
@@ -50,6 +53,7 @@ from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.lake_alignment import (
+    ClockBoundError,
     EvaluationSpine,
     EventWindowSpec,
     VintageAlignSpec,
@@ -60,17 +64,20 @@ from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.accounting import (
     Account,
     CashBook,
-    CbToStockConversionSpec,
+    FillEvent,
     Position,
     PositionLot,
     consume_lots_fifo,
-    convert_cb_lots_to_stock_lot,
 )
+from ditto_portfolio.accounting.conversions import ShareConversion
+from ditto_portfolio.accounting.dividends import Distribution
 from ditto_strategy.decision_core import (
     CoreAllocationMethod,
     DecisionPipelineInput,
     DecisionWeightConfig,
     StrategyDecisionCore,
+    TargetDiffExecutionPlannerStage,
+    TargetDiffPlanRequest,
     TradeFeeConfig,
     clamp_target_weights,
     compute_trade_fees,
@@ -344,8 +351,8 @@ def test_unified_trade_fees_historical_stamp_and_exemptions() -> None:
     assert cb_sell.transfer_fee_cny == 0.0
 
 
-def test_position_lot_fifo_and_cb_conversion_cost_conservation() -> None:
-    """PositionLot FIFO consumption and CB-to-stock transfer conserve 100% cost."""
+def test_position_lot_fifo_and_corporate_action_conservation() -> None:
+    """PositionLot FIFO, reverse-split conversion, and bonus shares conserve cost."""
     lot1 = PositionLot(
         lot_id="buy-1",
         instrument_id=9001,
@@ -370,23 +377,199 @@ def test_position_lot_fifo_and_cb_conversion_cost_conservation() -> None:
     assert fifo.remaining_lots[0].shares == Decimal("50")
     assert fifo.remaining_lots[0].total_cost_cny == Decimal("6000.00")
 
-    next_lots, stock_lot, _ = convert_cb_lots_to_stock_lot(
-        (lot1, lot2),
-        CbToStockConversionSpec(
-            cb_instrument_id=9001,
-            cb_shares_converted=Decimal("150"),
-            stock_instrument_id=600001,
-            stock_ticker="600001.SH",
-            stock_shares_received=Decimal("1500"),
-            conversion_date=date(2025, 6, 1),
-            new_lot_id="conv-1",
-        ),
+    # (a) 1:2 reverse split + full exit leaves zero phantom PositionLots
+    iid_a = InstrumentId(600001)
+    conv = ShareConversion(
+        instrument_id=iid_a,
+        announcement_date=date(2025, 1, 10),
+        effective_date=date(2025, 1, 15),
+        ratio=0.5,
+        source_snapshot_id="conv-1-to-2",
     )
-    assert stock_lot.total_cost_cny == Decimal("17000.00")
-    assert stock_lot.acquired_date == date(2025, 6, 1)
-    assert stock_lot.cum_taxable_div_per_share == Decimal("0")
-    total_book = sum((lot.total_cost_cny for lot in next_lots), Decimal("0"))
-    assert total_book == Decimal("23000.00")
+    acct_conv = Account(
+        cash=CashBook(available=20_000.0, settled=20_000.0, frozen=0.0),
+        conversions=(conv,),
+    )
+    acct_conv.apply_fill(
+        FillEvent(
+            fill_id="f1",
+            order_id="o1",
+            instrument_id=iid_a,
+            direction=OrderSide.BUY,
+            filled_quantity=1000,
+            fill_price=10.0,
+            fee=0.0,
+            slippage=0.0,
+            event_time=datetime(2025, 1, 12, 10, 0, tzinfo=UTC),
+            cumulative_quantity=1000,
+            leaves_quantity=0,
+        ),
+        "2025-01-13",
+    )
+    acct_conv.thaw_position(iid_a, 1000)
+    acct_conv.apply_share_conversions("2025-01-15")
+    assert acct_conv.positions[iid_a].quantity == 500
+    assert sum(
+        (lot.shares for lot in acct_conv.position_lots), Decimal("0")
+    ) == Decimal("500")
+    assert sum(
+        (lot.total_cost_cny for lot in acct_conv.position_lots), Decimal("0")
+    ) == Decimal("10000.0")
+    acct_conv.apply_fill(
+        FillEvent(
+            fill_id="f2",
+            order_id="o2",
+            instrument_id=iid_a,
+            direction=OrderSide.SELL,
+            filled_quantity=500,
+            fill_price=20.0,
+            fee=0.0,
+            slippage=0.0,
+            event_time=datetime(2025, 1, 16, 10, 0, tzinfo=UTC),
+            cumulative_quantity=500,
+            leaves_quantity=0,
+        ),
+        "2025-01-16",
+    )
+    assert acct_conv.position_lots == ()
+
+    # (b) 10-for-10 bonus share dividend + half sell preserves remaining 1000 shares
+    iid_b = InstrumentId(600002)
+    bonus = Distribution(
+        instrument_id=iid_b,
+        announcement_date=date(2025, 1, 10),
+        record_date=date(2025, 1, 14),
+        ex_date=date(2025, 1, 15),
+        pay_date=date(2025, 1, 15),
+        gross_per_share=0.0,
+        share_ratio=1.0,
+        listing_date=date(2025, 1, 16),
+        source_snapshot_id="div-bonus-10-10",
+    )
+    acct_div = Account(
+        cash=CashBook(available=20_000.0, settled=20_000.0, frozen=0.0),
+        dividends=(bonus,),
+    )
+    acct_div.apply_fill(
+        FillEvent(
+            fill_id="fd1",
+            order_id="od1",
+            instrument_id=iid_b,
+            direction=OrderSide.BUY,
+            filled_quantity=1000,
+            fill_price=10.0,
+            fee=0.0,
+            slippage=0.0,
+            event_time=datetime(2025, 1, 12, 10, 0, tzinfo=UTC),
+            cumulative_quantity=1000,
+            leaves_quantity=0,
+        ),
+        "2025-01-13",
+    )
+    acct_div.thaw_position(iid_b, 1000)
+    acct_div.close_dividend_day("2025-01-14")
+    acct_div.settle_dividends("2025-01-15")
+    assert acct_div.positions[iid_b].quantity == 2000
+    assert sum((lot.shares for lot in acct_div.position_lots), Decimal("0")) == Decimal(
+        "2000"
+    )
+    assert sum(
+        (lot.total_cost_cny for lot in acct_div.position_lots), Decimal("0")
+    ) == Decimal("10000.0")
+    acct_div.settle_dividends("2025-01-16")
+    acct_div.apply_fill(
+        FillEvent(
+            fill_id="fd2",
+            order_id="od2",
+            instrument_id=iid_b,
+            direction=OrderSide.SELL,
+            filled_quantity=1000,
+            fill_price=5.0,
+            fee=0.0,
+            slippage=0.0,
+            event_time=datetime(2025, 1, 16, 10, 0, tzinfo=UTC),
+            cumulative_quantity=1000,
+            leaves_quantity=0,
+        ),
+        "2025-01-16",
+    )
+    assert acct_div.positions[iid_b].quantity == 1000
+    assert sum((lot.shares for lot in acct_div.position_lots), Decimal("0")) == Decimal(
+        "1000"
+    )
+    assert sum(
+        (lot.total_cost_cny for lot in acct_div.position_lots), Decimal("0")
+    ) == Decimal("5000.0")
+
+
+def test_decision_core_min_weight_pruning_and_empty_available_qty() -> None:
+    """min_weight drops move held stock to exited_ids; available_qty={} sells 0."""
+    out = StrategyDecisionCore.evaluate_targets(
+        DecisionPipelineInput(
+            scores={1: 100.0, 2: 0.0, 3: 0.0},
+            current_holdings={2},
+            enter_rank=3,
+            exit_rank=3,
+            weight_config=DecisionWeightConfig(
+                allocation_method="score_weight",
+                min_weight=0.10,
+                max_single_weight=1.0,
+            ),
+        )
+    )
+    assert out.selected_ids == (1,)
+    assert 2 in out.exited_ids
+    assert 3 not in out.exited_ids
+    assert set(out.target_weights) == {1}
+
+    # Empty available_qty={} must treat all holdings as 0 sellable (never "all").
+    sells, buys = TargetDiffExecutionPlannerStage.plan_orders(
+        TargetDiffPlanRequest(
+            target_weights={2: 1.0},
+            current_qty={1: 500},
+            available_qty={},
+            prices={1: 10.0, 2: 10.0},
+            equity_cny=5000.0,
+            available_cash_cny=0.0,
+            trade_date=date(2025, 6, 2),
+        )
+    )
+    assert sells == ()
+    assert buys == ()
+
+
+def test_append_defensive_etf_column_preserves_is_macro_risk_off() -> None:
+    """Appending external defensive ETF never drops panel.is_macro_risk_off."""
+    mask = np.array([False, True, False], dtype=np.bool_)
+    panel = VectorizedMarketPanel(
+        dates=("2025-01-02", "2025-01-03", "2025-01-06"),
+        instrument_ids=(1,),
+        open=np.full((3, 1), 10.0),
+        close=np.full((3, 1), 10.0),
+        vwap=np.full((3, 1), 10.0),
+        is_suspended=np.zeros((3, 1), dtype=np.bool_),
+        is_one_word_limit=np.zeros((3, 1), dtype=np.bool_),
+        is_limit_up=np.zeros((3, 1), dtype=np.bool_),
+        is_limit_down=np.zeros((3, 1), dtype=np.bool_),
+        adv_20d=np.full((3, 1), 1e7),
+        volatility_20d=np.full((3, 1), 0.02),
+        is_macro_risk_off=mask,
+    )
+    def_df = pl.DataFrame(
+        {
+            "trade_date": [date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6)],
+            "close": [100.0, 100.1, 100.2],
+            "open": [100.0, 100.1, 100.2],
+        }
+    )
+    updated = _append_defensive_etf_column(
+        panel,
+        defensive_id=511010,
+        defensive_frame=def_df,
+        base_is_etf=False,
+    )
+    assert updated.is_macro_risk_off is not None
+    assert np.array_equal(updated.is_macro_risk_off, mask)
 
 
 def test_paid_rights_subscribe_affordable_never_overdrafts_cash_and_books_lot() -> None:
@@ -702,5 +885,47 @@ def test_macro_regime_evaluator_aligned_only_fallback_and_future_sentinel(
     # Once macro curves are visible, regime switches to full_macro with ERP/spread.
     assert clean_snaps[cutoff_day].regime_mode == "full_macro"
     assert clean_snaps[cutoff_day].state == "risk_on"
+    assert clean_snaps[cutoff_day].is_risk_on is True
+    assert clean_snaps[cutoff_day].breadth_ratio == pytest.approx(1.0)
     assert clean_snaps[cutoff_day].csi300_erp == pytest.approx(1.0 / 12.0 - 0.020)
     assert clean_snaps[cutoff_day].cn_us_10y_spread == pytest.approx(0.020 - 0.035)
+
+    # Sparse evaluate_series matches single-day evaluate_date identically.
+    evaluator = MacroRegimeEvaluator(
+        lake_reader=_StrictAlignedOnlyProxy(qsvc_clean),
+        reference_store=ref_clean,
+    )
+    sparse = evaluator.evaluate_series(dates=[days[0], cutoff_day], clock=clock)
+    single = evaluator.evaluate_date(trade_date=cutoff_day, clock=clock)
+    assert single == sparse[cutoff_day]
+
+    # PRE_OPEN(D) uses clock.clock_phase and never swallows ClockBoundError.
+    pre_open_snap = evaluator.evaluate_date(
+        trade_date=cutoff_day,
+        clock=QueryClock.pre_open(cutoff_day),
+    )
+    assert pre_open_snap is not None
+    assert pre_open_snap.regime_mode == "full_macro"
+    assert pre_open_snap.cgb_10y_yield == pytest.approx(0.020)
+    assert pre_open_snap.csi300_pe_ttm == pytest.approx(12.0)
+
+    # ClockBoundError / contract errors propagate fail-closed (never swallowed).
+    class _RaisingAlignedProxy(_StrictAlignedOnlyProxy):
+        def query_aligned(
+            self,
+            dataset_key: str,
+            *,
+            spine: EvaluationSpine[pl.DataFrame],
+            clock: QueryClock,
+            columns: Sequence[str] | None = None,
+            partition_filter: Mapping[str, str] | None = None,
+            vintage_spec: VintageAlignSpec | None = None,
+            event_window: EventWindowSpec[pl.Expr] | None = None,
+        ) -> pl.DataFrame:
+            raise ClockBoundError("simulated clock violation")
+
+    with pytest.raises(ClockBoundError, match="simulated clock violation"):
+        MacroRegimeEvaluator(
+            lake_reader=_RaisingAlignedProxy(qsvc_clean),
+            reference_store=ref_clean,
+        ).evaluate_date(trade_date=cutoff_day, clock=clock)

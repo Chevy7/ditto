@@ -834,8 +834,8 @@ def _compute_causal_regime(
                 full_idx, window=bwin, min_samples=bwin, prefix_len=prefix_len
             )
         if cfg.macro_regime_filter == "risk_on_only":
-            if panel.macro_risk_off is not None:
-                macro_off = panel.macro_risk_off.astype(np.bool_, copy=False)
+            if panel.is_macro_risk_off is not None:
+                macro_off = panel.is_macro_risk_off.astype(np.bool_, copy=False)
             else:
                 macro_off = _rolling_below_ma(
                     full_idx,

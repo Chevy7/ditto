@@ -156,8 +156,6 @@ _WEEKEND_WEEKDAY: Final[int] = 5
 _AUTO_FOLLOW_COMPLETED_REASON: Final[str] = "auto_follow_completed"
 _STOCK_COMMISSION_RATE: Final[float] = 0.0003
 _STOCK_MIN_COMMISSION: Final[float] = 5.0
-_STOCK_STAMP_DUTY: Final[float] = 0.0005
-_STOCK_TRANSFER_FEE: Final[float] = 0.00001
 _MIN_COV_OBSERVATIONS: Final[int] = 5
 _RISK_ON_MIN_SAMPLES: Final[int] = 5
 _BIWEEKLY_DAYS: Final[int] = 10
@@ -260,6 +258,7 @@ class _RebalancePlanRequest:
 
     all_iids: list[int]
     current_qty: dict[int, int]
+    available_qty: dict[int, int]
     target_weights: dict[int, float]
     available_cash: float
     equity: float
@@ -1401,6 +1400,14 @@ class Wave2EodSignalAutomation:
             prior_weights=prior_weights,
         )
 
+        kept_selected = tuple(
+            iid for iid in selected if weights_by_id.get(iid, 0.0) > _EPS
+        )
+        dropped_holdings = tuple(
+            iid
+            for iid in selected
+            if weights_by_id.get(iid, 0.0) <= _EPS and iid in prior_holdings
+        )
         items: list[EodSignalItem] = [
             _build_equity_signal_item(
                 spec=spec,
@@ -1416,7 +1423,7 @@ class Wave2EodSignalAutomation:
                     industry=ind_map.get(iid, "Unclassified"),
                 ),
             )
-            for iid in selected
+            for iid in kept_selected
         ]
         if def_id is not None and defensive_alloc > _EPS:
             items.append(
@@ -1438,7 +1445,9 @@ class Wave2EodSignalAutomation:
                     inst_meta=inst_meta,
                 )
             )
-        exited_all = tuple(dict.fromkeys((*buffer_res.exited, *sorted(stopped_set))))
+        exited_all = tuple(
+            dict.fromkeys((*buffer_res.exited, *dropped_holdings, *sorted(stopped_set)))
+        )
         items.extend(
             _build_equity_signal_item(
                 spec=spec,
@@ -1614,6 +1623,9 @@ class Wave2EodSignalAutomation:
         current_qty = {
             int(p.instrument_id): int(p.quantity) for p in snapshot.positions
         }
+        available_qty = {
+            int(p.instrument_id): int(p.available_quantity) for p in snapshot.positions
+        }
         target_weights = {
             item.instrument_id: item.target_weight
             for item in pkg.items
@@ -1645,6 +1657,7 @@ class Wave2EodSignalAutomation:
             _RebalancePlanRequest(
                 all_iids=all_iids,
                 current_qty=current_qty,
+                available_qty=available_qty,
                 target_weights=target_weights,
                 available_cash=float(snapshot.cash.available),
                 equity=equity,
@@ -1736,9 +1749,11 @@ class Wave2EodSignalAutomation:
     def _resolve_rebalance_micro(
         meta: InstrumentMasterRow | None,
     ) -> tuple[InstrumentMicrostructure, bool]:
-        is_etf = meta is not None and meta.asset_class == "etf"
+        raw_asset = (meta.asset_class if meta is not None else "stock").strip().lower()
+        asset_class = raw_asset if raw_asset in {"etf", "cb", "stock"} else "stock"
+        is_etf = asset_class == "etf"
         micro = resolve_instrument_microstructure(
-            asset_class="etf" if is_etf else "stock",
+            asset_class=asset_class,
             board=meta.board if meta is not None else None,
             ticker=meta.ts_code if meta is not None else "",
             exchange=meta.exchange if meta is not None else None,
@@ -1756,7 +1771,7 @@ class Wave2EodSignalAutomation:
         cls,
         plan: _RebalancePlanRequest,
         *,
-        trade_date: date | None = None,
+        trade_date: date,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
         prices: dict[int, float] = {}
         microstructures: dict[int, InstrumentMicrostructure] = {}
@@ -1771,16 +1786,15 @@ class Wave2EodSignalAutomation:
             micro, _ = cls._resolve_rebalance_micro(plan.inst_meta.get(iid))
             microstructures[iid] = micro
 
-        effective_date = trade_date if trade_date is not None else date(2024, 1, 1)
         sell_orders, buy_orders = TargetDiffExecutionPlannerStage.plan_orders(
             TargetDiffPlanRequest(
                 target_weights=plan.target_weights,
                 current_qty=plan.current_qty,
-                available_qty=plan.current_qty,
+                available_qty=plan.available_qty,
                 prices=prices,
                 equity_cny=plan.equity,
                 available_cash_cny=plan.available_cash,
-                trade_date=effective_date,
+                trade_date=trade_date,
                 microstructures=microstructures,
                 fee_config=TradeFeeConfig(
                     commission_rate=_STOCK_COMMISSION_RATE,
@@ -2515,9 +2529,9 @@ def _evaluate_macro_risk_on(
 ) -> str | None:
     if macro_snapshot is not None and (
         macro_snapshot.regime_mode == "full_macro"
-        or macro_snapshot.breadth_pct is not None
+        or macro_snapshot.breadth_ratio is not None
     ):
-        if not macro_snapshot.allows_risk_on_only:
+        if not macro_snapshot.is_risk_on:
             return (
                 f"macro_risk_on_only:{macro_snapshot.state}"
                 f":{macro_snapshot.regime_mode}"

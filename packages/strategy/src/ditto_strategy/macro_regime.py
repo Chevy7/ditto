@@ -8,13 +8,13 @@ Physically injects a narrow read-only protocol matching ``AlignedLakeReader``
   ``ERP = 1/pe_ttm - cn10y`` and its causal trailing historical percentile
 - ``rate_us_yield_daily`` (``NEXT_PRE_OPEN``, ``max_staleness=15d``): US 10Y
   yield (``US10Y``) -> ``cn_us_10y_spread = cn10y - us10y``
-- ``fx_bar_daily`` (``NEXT_PRE_OPEN``, ``bounded_asof``): optional ``DXY`` / ``USDCNH``
 - ``eq_bar_daily`` (``POST_CLOSE`` via ``query_bar_spine``): active-market
-  ``close > MA20`` breadth ratio
+  ``close > MA20`` breadth ratio (``0..1`` decimal scale)
 
-Outputs deterministic ``"risk_on" | "neutral" | "risk_off"`` regime snapshots
-and explicitly degrades to ``regime_mode="breadth_only_fallback"`` in early
-historical windows where macro curves are absent.
+Outputs deterministic ``"risk_on" | "neutral" | "risk_off"`` regime snapshots,
+explicitly degrades to ``regime_mode="breadth_only_fallback"`` when macro
+curves are absent, and fails closed on PIT ``ClockBoundError`` /
+``LakeAlignmentContractError`` violations.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from ditto_kernel.lake_alignment import (
     EventWindowSpec,
     VintageAlignSpec,
 )
-from ditto_kernel.query_clock import ClockPhase, QueryClock
+from ditto_kernel.query_clock import QueryClock
 
 __all__ = [
     "MacroAlignedLakePort",
@@ -41,6 +41,7 @@ __all__ = [
     "MacroRegimeMode",
     "MacroRegimeSnapshot",
     "MacroRegimeState",
+    "evaluate_macro_risk_off_map",
 ]
 
 type MacroRegimeState = Literal["risk_on", "neutral", "risk_off"]
@@ -51,14 +52,12 @@ _BREADTH_MA_WINDOW: Final[int] = 20
 _BREADTH_MIN_SAMPLES: Final[int] = 5
 _ERP_PERCENTILE_WINDOW: Final[int] = 252
 _ERP_MIN_HISTORY: Final[int] = 20
-_BREADTH_STRESS_MAX_PCT: Final[float] = 45.0
-_BREADTH_ERP_MIN_PCT: Final[float] = 40.0
+_BREADTH_STRESS_MAX_RATIO: Final[float] = 0.45
+_BREADTH_ERP_MIN_RATIO: Final[float] = 0.40
 _WEEKEND_WEEKDAY: Final[int] = 5
 _CN10Y_ALIASES: Final[tuple[str, ...]] = ("CN10Y", "CN_BOND_YIELD_10Y")
 _US10Y_ALIASES: Final[tuple[str, ...]] = ("US10Y", "US_BOND_YIELD_10Y", "DGS10")
 _CSI300_ALIASES: Final[tuple[str, ...]] = ("000300.SH", "000300")
-_DXY_ALIASES: Final[tuple[str, ...]] = ("DXY", "DX-Y.NYB")
-_USDCNH_ALIASES: Final[tuple[str, ...]] = ("USDCNH", "USDCNY")
 
 
 class MacroAlignedLakePort(Protocol):
@@ -103,42 +102,40 @@ class MacroReferencePort(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class MacroRegimeConfig:
-    """Thresholds for deterministic causal China macro regime classification."""
+    """Thresholds (AIP-140 ``0..1`` ratios) for causal China macro regime states."""
 
     breadth_ma_window: int = _BREADTH_MA_WINDOW
     breadth_min_samples: int = _BREADTH_MIN_SAMPLES
-    breadth_risk_on_pct: float = 50.0
-    breadth_risk_off_pct: float = 30.0
-    fallback_breadth_risk_off_pct: float = 35.0
+    breadth_risk_on_ratio: float = 0.50
+    breadth_risk_off_ratio: float = 0.30
+    fallback_breadth_risk_off_ratio: float = 0.35
     erp_attractive_floor: float = 0.03
     erp_stressed_ceiling: float = 0.01
-    erp_attractive_pctile: float = 0.50
-    erp_stressed_pctile: float = 0.20
+    erp_attractive_ratio: float = 0.50
+    erp_stressed_ratio: float = 0.20
     cn_us_spread_pressured_floor: float = -0.025
     erp_lookback_days: int = _ERP_PERCENTILE_WINDOW
 
 
 @dataclass(frozen=True, slots=True)
 class MacroRegimeSnapshot:
-    """PIT-causal China macro regime state and feature snapshot on ``trade_date``."""
+    """PIT-causal China macro regime state and ``0..1`` feature snapshot."""
 
     trade_date: date
     state: MacroRegimeState
     regime_mode: MacroRegimeMode
-    breadth_pct: float | None = None
+    breadth_ratio: float | None = None
     cgb_10y_yield: float | None = None
     us_10y_yield: float | None = None
     cn_us_10y_spread: float | None = None
     csi300_pe_ttm: float | None = None
     csi300_erp: float | None = None
-    erp_percentile: float | None = None
-    dxy_close: float | None = None
-    usdcnh_close: float | None = None
+    erp_percentile_ratio: float | None = None
     reason: str = ""
 
     @property
-    def allows_risk_on_only(self) -> bool:
-        """Return True iff ``macro_regime_filter='risk_on_only'`` remains invested."""
+    def is_risk_on(self) -> bool:
+        """Return True iff ``macro_regime_filter='risk_on_only'`` stays invested."""
         return self.state == "risk_on"
 
 
@@ -178,7 +175,7 @@ def _aligned_single_instrument_series(
         },
         schema={"trade_date": pl.Date, "instrument_id": pl.Int64},
     )
-    spine = EvaluationSpine(frame=spine_df, decision_phase=ClockPhase.POST_CLOSE)
+    spine = EvaluationSpine(frame=spine_df, decision_phase=clock.clock_phase)
     try:
         aligned = lake.query_aligned(
             dataset_key,
@@ -186,7 +183,8 @@ def _aligned_single_instrument_series(
             clock=clock,
             columns=(value_col,),
         )
-    except Exception:
+    except (FileNotFoundError, KeyError):
+        # Dataset absent in early window; PIT/ClockBound errors still propagate.
         return {}
     if aligned.is_empty() or value_col not in aligned.columns:
         return {}
@@ -223,7 +221,7 @@ def _compute_causal_breadth_series(
                 "is_suspended",
             ),
         )
-    except Exception:
+    except (FileNotFoundError, KeyError):
         return {}
     if bars.is_empty() or not {"instrument_id", "trade_date", "close"}.issubset(
         bars.columns
@@ -278,13 +276,13 @@ def _compute_causal_breadth_series(
             (pl.col("_px") > pl.col("_ma")).cast(pl.Float64).alias("_up")
         )
         .group_by("trade_date")
-        .agg((pl.col("_up").mean() * 100.0).alias("_breadth"))
+        .agg(pl.col("_up").mean().alias("_breadth_ratio"))
         .sort("trade_date")
     )
     out: dict[date, float] = {}
     for row in grouped.iter_rows(named=True):
         td = row["trade_date"]
-        b = _safe_float(row["_breadth"])
+        b = _safe_float(row["_breadth_ratio"])
         if isinstance(td, date) and b is not None:
             out[td] = b
     return out
@@ -293,14 +291,12 @@ def _compute_causal_breadth_series(
 @dataclass(frozen=True, slots=True)
 class _MacroDayInputs:
     day: date
-    breadth_pct: float | None
+    breadth_ratio: float | None
     cgb_10y: float | None
     us_10y: float | None
     pe_ttm: float | None
     erp: float | None
     erp_pctile: float | None
-    dxy_close: float | None
-    usdcnh_close: float | None
 
 
 def _classify_day(
@@ -316,67 +312,65 @@ def _classify_day(
 
     if not has_macro:
         mode: MacroRegimeMode = "breadth_only_fallback"
-        if inp.breadth_pct is None:
+        if inp.breadth_ratio is None:
             state: MacroRegimeState = "neutral"
             reason = "breadth_only_fallback:no_breadth"
-        elif inp.breadth_pct < cfg.fallback_breadth_risk_off_pct:
+        elif inp.breadth_ratio < cfg.fallback_breadth_risk_off_ratio:
             state = "risk_off"
             reason = (
-                f"breadth_only_fallback:breadth={inp.breadth_pct:.1f}"
-                f"<{cfg.fallback_breadth_risk_off_pct:.1f}"
+                f"breadth_only_fallback:breadth={inp.breadth_ratio:.3f}"
+                f"<{cfg.fallback_breadth_risk_off_ratio:.3f}"
             )
-        elif inp.breadth_pct >= cfg.breadth_risk_on_pct:
+        elif inp.breadth_ratio >= cfg.breadth_risk_on_ratio:
             state = "risk_on"
             reason = (
-                f"breadth_only_fallback:breadth={inp.breadth_pct:.1f}"
-                f">={cfg.breadth_risk_on_pct:.1f}"
+                f"breadth_only_fallback:breadth={inp.breadth_ratio:.3f}"
+                f">={cfg.breadth_risk_on_ratio:.3f}"
             )
         else:
             state = "neutral"
-            reason = f"breadth_only_fallback:breadth={inp.breadth_pct:.1f}"
+            reason = f"breadth_only_fallback:breadth={inp.breadth_ratio:.3f}"
         return MacroRegimeSnapshot(
             trade_date=inp.day,
             state=state,
             regime_mode=mode,
-            breadth_pct=inp.breadth_pct,
+            breadth_ratio=inp.breadth_ratio,
             cgb_10y_yield=inp.cgb_10y,
             us_10y_yield=inp.us_10y,
             cn_us_10y_spread=spread,
             csi300_pe_ttm=inp.pe_ttm,
             csi300_erp=inp.erp,
-            erp_percentile=inp.erp_pctile,
-            dxy_close=inp.dxy_close,
-            usdcnh_close=inp.usdcnh_close,
+            erp_percentile_ratio=inp.erp_pctile,
             reason=reason,
         )
 
     erp_attractive = (inp.erp is not None and inp.erp >= cfg.erp_attractive_floor) or (
-        inp.erp_pctile is not None and inp.erp_pctile >= cfg.erp_attractive_pctile
+        inp.erp_pctile is not None and inp.erp_pctile >= cfg.erp_attractive_ratio
     )
     erp_stressed = (inp.erp is not None and inp.erp < cfg.erp_stressed_ceiling) or (
-        inp.erp_pctile is not None and inp.erp_pctile < cfg.erp_stressed_pctile
+        inp.erp_pctile is not None and inp.erp_pctile < cfg.erp_stressed_ratio
     )
     spread_pressured = spread is not None and spread < cfg.cn_us_spread_pressured_floor
 
-    if inp.breadth_pct is not None and inp.breadth_pct < cfg.breadth_risk_off_pct:
+    if inp.breadth_ratio is not None and inp.breadth_ratio < cfg.breadth_risk_off_ratio:
         state = "risk_off"
-        reason = f"full_macro:breadth_weak({inp.breadth_pct:.1f})"
+        reason = f"full_macro:breadth_weak({inp.breadth_ratio:.3f})"
     elif (
-        (inp.breadth_pct is None or inp.breadth_pct < _BREADTH_STRESS_MAX_PCT)
+        (inp.breadth_ratio is None or inp.breadth_ratio < _BREADTH_STRESS_MAX_RATIO)
         and erp_stressed
         and spread_pressured
     ):
         state = "risk_off"
         reason = "full_macro:erp_and_spread_stressed"
     elif (
-        inp.breadth_pct is not None
-        and inp.breadth_pct >= cfg.breadth_risk_on_pct
+        inp.breadth_ratio is not None
+        and inp.breadth_ratio >= cfg.breadth_risk_on_ratio
         and not (erp_stressed and spread_pressured)
     ):
         state = "risk_on"
         reason = "full_macro:breadth_strong"
     elif (
-        (inp.breadth_pct is None or inp.breadth_pct >= _BREADTH_ERP_MIN_PCT)
+        (inp.breadth_ratio is None or inp.breadth_ratio >= _BREADTH_ERP_MIN_RATIO)
         and erp_attractive
         and not spread_pressured
     ):
@@ -390,15 +384,13 @@ def _classify_day(
         trade_date=inp.day,
         state=state,
         regime_mode="full_macro",
-        breadth_pct=inp.breadth_pct,
+        breadth_ratio=inp.breadth_ratio,
         cgb_10y_yield=inp.cgb_10y,
         us_10y_yield=inp.us_10y,
         cn_us_10y_spread=spread,
         csi300_pe_ttm=inp.pe_ttm,
         csi300_erp=inp.erp,
-        erp_percentile=inp.erp_pctile,
-        dxy_close=inp.dxy_close,
-        usdcnh_close=inp.usdcnh_close,
+        erp_percentile_ratio=inp.erp_pctile,
         reason=reason,
     )
 
@@ -408,7 +400,7 @@ class MacroRegimeEvaluator:
     Strictly PIT-causal China macro regime evaluator over ``AlignedLakeReader``.
 
     Never calls ``RawLakeReader.query``; all reads pass explicit ``EvaluationSpine``
-    and ``QueryClock`` to ``query_aligned`` or ``query_bar_spine``.
+    (matching ``clock.clock_phase``) and ``QueryClock``.
     """
 
     def __init__(
@@ -427,7 +419,6 @@ class MacroRegimeEvaluator:
         *,
         dates: Sequence[date],
         clock: QueryClock,
-        breadth_override: Mapping[date, float] | None = None,
     ) -> dict[date, MacroRegimeSnapshot]:
         """Evaluate causal macro regime snapshots for every date <= clock."""
         ordered_dates = sorted({d for d in dates if d <= clock.as_of_date})
@@ -437,21 +428,18 @@ class MacroRegimeEvaluator:
         start_date = ordered_dates[0]
         end_date = ordered_dates[-1]
 
-        # Build warmup dates for causal ERP percentile history.
         warmup_start = start_date - timedelta(
             days=int(self._cfg.erp_lookback_days * 1.6) + 30
         )
-        # Collect calendar dates strictly <= clock.as_of_date.
         cn10y_id = _resolve_first_id(self._ref, _CN10Y_ALIASES)
         us10y_id = _resolve_first_id(self._ref, _US10Y_ALIASES)
         csi300_id = _resolve_first_id(self._ref, _CSI300_ALIASES)
-        dxy_id = _resolve_first_id(self._ref, _DXY_ALIASES)
-        usdcnh_id = _resolve_first_id(self._ref, _USDCNH_ALIASES)
 
-        # Include warmup weekdays so causal ERP percentile has history.
+        # Fill every weekday through end_date so rolling 252d ERP percentile is
+        # invariant to the sparsity of the caller's ``dates`` sequence.
         eval_date_set = set(ordered_dates)
         cur = warmup_start
-        while cur < start_date:
+        while cur <= end_date:
             if cur.weekday() < _WEEKEND_WEEKDAY:
                 eval_date_set.add(cur)
             cur += timedelta(days=1)
@@ -481,36 +469,15 @@ class MacroRegimeEvaluator:
             clock=clock,
             value_col="pe_ttm",
         )
-        dxy_map = _aligned_single_instrument_series(
+        breadth_map = _compute_causal_breadth_series(
             self._lake,
-            dataset_key="fx_bar_daily",
-            instrument_id=dxy_id,
-            dates=ordered_dates,
+            start_date=start_date,
+            end_date=end_date,
             clock=clock,
-            value_col="close",
-        )
-        usdcnh_map = _aligned_single_instrument_series(
-            self._lake,
-            dataset_key="fx_bar_daily",
-            instrument_id=usdcnh_id,
-            dates=ordered_dates,
-            clock=clock,
-            value_col="close",
-        )
-        breadth_map = (
-            dict(breadth_override)
-            if breadth_override is not None
-            else _compute_causal_breadth_series(
-                self._lake,
-                start_date=start_date,
-                end_date=end_date,
-                clock=clock,
-                ma_window=self._cfg.breadth_ma_window,
-                min_samples=self._cfg.breadth_min_samples,
-            )
+            ma_window=self._cfg.breadth_ma_window,
+            min_samples=self._cfg.breadth_min_samples,
         )
 
-        # Build strictly causal rolling ERP history.
         erp_history: list[float] = []
         erp_pctile_by_date: dict[date, float] = {}
         erp_by_date: dict[date, float] = {}
@@ -531,14 +498,12 @@ class MacroRegimeEvaluator:
             out[day] = _classify_day(
                 _MacroDayInputs(
                     day=day,
-                    breadth_pct=breadth_map.get(day),
+                    breadth_ratio=breadth_map.get(day),
                     cgb_10y=cn10y_map.get(day),
                     us_10y=us10y_map.get(day),
                     pe_ttm=pe_map.get(day),
                     erp=erp_by_date.get(day),
                     erp_pctile=erp_pctile_by_date.get(day),
-                    dxy_close=dxy_map.get(day),
-                    usdcnh_close=usdcnh_map.get(day),
                 ),
                 self._cfg,
             )
@@ -549,12 +514,36 @@ class MacroRegimeEvaluator:
         *,
         trade_date: date,
         clock: QueryClock,
-        breadth_override: Mapping[date, float] | None = None,
     ) -> MacroRegimeSnapshot | None:
         """Evaluate causal macro regime snapshot for a single ``trade_date``."""
-        res = self.evaluate_series(
-            dates=(trade_date,),
-            clock=clock,
-            breadth_override=breadth_override,
-        )
+        res = self.evaluate_series(dates=(trade_date,), clock=clock)
         return res.get(trade_date)
+
+
+def evaluate_macro_risk_off_map(
+    *,
+    lake_reader: MacroAlignedLakePort,
+    reference_store: MacroReferencePort,
+    dates: Sequence[date],
+    clock: QueryClock,
+    config: MacroRegimeConfig | None = None,
+) -> dict[date, bool] | None:
+    """
+    Shared 3-end helper returning ``{date: is_risk_off}`` when macro/breadth exists.
+
+    Returns ``None`` only when neither macro curves nor full-market breadth exist
+    in the lake so synthetic single-panel tests cleanly fall back to MA60.
+    """
+    if not dates:
+        return None
+    snapshots = MacroRegimeEvaluator(
+        lake_reader=lake_reader,
+        reference_store=reference_store,
+        config=config,
+    ).evaluate_series(dates=dates, clock=clock)
+    if not any(
+        snap.regime_mode == "full_macro" or snap.breadth_ratio is not None
+        for snap in snapshots.values()
+    ):
+        return None
+    return {day: not snap.is_risk_on for day, snap in snapshots.items()}

@@ -249,8 +249,12 @@ path = "ditto_strategy.di"
 depends_on = ["ditto_platform", "ditto_strategy", "ditto_strategy.contracts", "ditto_strategy.services", "ditto_strategy.storage.sqlite"]
 
 [[modules]]
+path = "ditto_strategy.trade_fees"
+depends_on = ["ditto_kernel"]
+
+[[modules]]
 path = "ditto_strategy.decision_core"
-depends_on = ["ditto_kernel", "ditto_strategy"]
+depends_on = ["ditto_kernel", "ditto_strategy", "ditto_strategy.trade_fees"]
 
 [[modules]]
 path = "ditto_strategy.macro_regime"
@@ -544,7 +548,7 @@ depends_on = ["ditto_data.catalog.contracts", "ditto_data.errors", "ditto_data.m
 
 [[modules]]
 path = "ditto_backtest"
-depends_on = ["ditto_data.provider", "ditto_data.services.market_status", "ditto_execution", "ditto_kernel", "ditto_kernel.exceptions", "ditto_portfolio", "ditto_risk", "ditto_strategy.alpha", "ditto_strategy.errors", "ditto_backtest.simulation", "ditto_backtest.vectorized"]
+depends_on = ["ditto_data.provider", "ditto_data.services.market_status", "ditto_execution", "ditto_kernel", "ditto_kernel.exceptions", "ditto_portfolio", "ditto_risk", "ditto_strategy.alpha", "ditto_strategy.errors", "ditto_strategy.trade_fees", "ditto_backtest.simulation", "ditto_backtest.vectorized"]
 
 [[modules]]
 path = "ditto_application.queries.live_market_overview"
@@ -835,7 +839,7 @@ from = ["ditto_features", "ditto_features.config", "ditto_features.derived_types
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 [[interfaces]]
-from = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services"]
+from = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services", "ditto_strategy.trade_fees"]
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 [[interfaces]]
@@ -893,9 +897,9 @@ expose = [".*"]
 visibility = ["ditto_features", "ditto_features.config", "ditto_features.derived_types", "ditto_features.di", "ditto_features.errors", "ditto_features.expression", "ditto_features.materialization", "ditto_features.storage.sqlite", "ditto_features.technical_analysis", "ditto_features.technical_analysis.contracts", "ditto_features.technical_analysis.registry", "ditto_features.technical_analysis.service", "ditto_features.validation"]
 
 [[interfaces]]
-from = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services", "ditto_strategy.storage.sqlite"]
+from = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services", "ditto_strategy.storage.sqlite", "ditto_strategy.trade_fees"]
 expose = [".*"]
-visibility = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services", "ditto_strategy.storage.sqlite"]
+visibility = ["ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.di", "ditto_strategy.errors", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.services", "ditto_strategy.storage.sqlite", "ditto_strategy.trade_fees"]
 
 [[interfaces]]
 from = ["ditto_execution", "ditto_execution.audit", "ditto_execution.audit.models", "ditto_execution.broker", "ditto_execution.di", "ditto_execution.orders.sqlite_journal", "ditto_execution.paper", "ditto_execution.paper.session", "ditto_execution.paper.sqlite_store", "ditto_execution.storage", "ditto_execution.storage.attachments", "ditto_execution.storage.sqlite"]

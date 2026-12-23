@@ -27,6 +27,7 @@ __all__ = [
     "DiffContext",
     "DiffResult",
     "compute_diff",
+    "compute_pending_buy_sell",
     "compute_pending_delta",
 ]
 
@@ -60,6 +61,9 @@ class DiffContext:
     # local-150: 可选最小调仓门槛（抑制微幅手续费净值波动引发的碎单）
     min_rebalance_notional_cny: float = 0.0
     min_rebalance_weight_delta: float = 0.0
+    # 显式区分未成交买单余量与未成交卖单余量，防止买卖并存时净额抵消导致超卖
+    pending_buy: dict[InstrumentId, int] | None = None
+    pending_sell: dict[InstrumentId, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,21 @@ class DiffResult:
     target_qty: int
     effective_qty: int
     lot_size: int
+
+
+def compute_pending_buy_sell(
+    order_book: OrderBookReadOnly,
+) -> tuple[dict[InstrumentId, int], dict[InstrumentId, int]]:
+    """分别统计 pending 买单与卖单的未成交数量，避免正负抵消掩盖已挂卖单。"""
+    pending_buy: dict[InstrumentId, int] = {}
+    pending_sell: dict[InstrumentId, int] = {}
+    for ticket in order_book.get_pending():
+        iid = ticket.order.instrument_id
+        if ticket.order.direction == OrderSide.BUY:
+            pending_buy[iid] = pending_buy.get(iid, 0) + ticket.leaves_quantity
+        elif ticket.order.direction == OrderSide.SELL:
+            pending_sell[iid] = pending_sell.get(iid, 0) + ticket.leaves_quantity
+    return pending_buy, pending_sell
 
 
 def compute_pending_delta(
@@ -178,11 +197,13 @@ def _below_rebalance_threshold(
         and notional < ctx.min_rebalance_notional_cny
     ):
         return True
-    if ctx.min_rebalance_weight_delta > 0.0 and ctx.account_view.nav > 0.0:
+    if (
+        ctx.min_rebalance_weight_delta > 0.0
+        and price > 0.0
+        and ctx.account_view.nav > 0.0
+    ):
         target_w = ctx.target.positions.get(iid, 0.0)
-        current_w = (
-            (dr.effective_qty * price) / ctx.account_view.nav if price > 0.0 else 0.0
-        )
+        current_w = (dr.effective_qty * price) / ctx.account_view.nav
         if abs(target_w - current_w) < ctx.min_rebalance_weight_delta:
             return True
     return False
@@ -195,6 +216,7 @@ def _handle_sell(
     orders: list[Order],
     blocked: list[BlockedOrder],
     make_order: _MakeOrderFn,
+    projected_cash: list[float],
 ) -> None:
     """
     处理卖出逻辑 (local-155 + local-150).
@@ -203,7 +225,8 @@ def _handle_sell(
        前日未成交买单余量写入 ``deferred_unfilled_buy_remainder_shares`` 显式递延，
        根除 ``NoShortSellCheck`` 盘前整笔误拒清仓单。
     2. 同标的同日整手与零股合并为单一卖单（仅计 1 次 ¥5 最低佣金）。
-    3. 低现金账户卖出极小零股且预计费用高于成交额、会产出负可用现金时自动拦截。
+    3. 低现金账户卖出极小零股且预计费用高于成交额、会产出负可用现金时自动拦截
+       （跨同批次多笔碎单累计跟踪可用现金）。
     """
     if dr.effective_qty <= 0:
         return
@@ -211,8 +234,16 @@ def _handle_sell(
     sell_qty = -dr.diff_qty
     position = ctx.account_view.positions.get(iid)
     raw_pending = ctx.pending_delta.get(iid, 0)
-    pending_buy = max(0, raw_pending)
-    pending_sell = max(0, -raw_pending)
+    pending_buy = (
+        ctx.pending_buy.get(iid, 0)
+        if ctx.pending_buy is not None
+        else max(0, raw_pending)
+    )
+    pending_sell = (
+        ctx.pending_sell.get(iid, 0)
+        if ctx.pending_sell is not None
+        else max(0, -raw_pending)
+    )
 
     settled_available = position.available_quantity if position is not None else 0
     sellable = max(0, settled_available - pending_sell)
@@ -246,7 +277,7 @@ def _handle_sell(
     if actual_sell <= 0:
         return
 
-    # local-150: 低现金碎单卖出负现金保护
+    # local-150: 低现金碎单卖出负现金保护（跨同批次多笔碎单累计跟踪可用现金）
     price = get_estimated_price(
         ctx.market_snapshots,
         iid,
@@ -259,7 +290,7 @@ def _handle_sell(
             AShareFeeModel.components(price, actual_sell, OrderSide.SELL, rules[2])
         )
         if est_fee > gross_proceeds and (
-            ctx.account_view.cash.available + gross_proceeds - est_fee < 0.0
+            projected_cash[0] + gross_proceeds - est_fee < 0.0
         ):
             blocked.append(
                 BlockedOrder(
@@ -271,6 +302,7 @@ def _handle_sell(
                 )
             )
             return
+        projected_cash[0] += gross_proceeds - est_fee
 
     # local-150: 同标的同日整手与零股合并为单一卖单，避免双倍 ¥5 最低佣金。
     orders.append(make_order(iid, OrderSide.SELL, actual_sell))
@@ -283,8 +315,9 @@ def compute_diff(
     """计算目标与实际持仓的差异，生成 orders + blocked_orders。"""
     orders: list[Order] = []
     blocked: list[BlockedOrder] = []
+    projected_cash = [float(ctx.account_view.cash.available)]
 
-    for iid in ctx.all_instruments:
+    for iid in sorted(ctx.all_instruments, key=int):
         dr = _instrument_diff(iid, ctx)
         if dr is None:
             continue
@@ -309,6 +342,6 @@ def compute_diff(
         if dr.diff_qty > 0:
             _handle_buy(dr, iid, ctx, orders, blocked, make_order)
         elif dr.diff_qty < 0:
-            _handle_sell(dr, iid, ctx, orders, blocked, make_order)
+            _handle_sell(dr, iid, ctx, orders, blocked, make_order, projected_cash)
 
     return orders, blocked
