@@ -731,10 +731,17 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
     return checksums, row_counts
 
 
+_G8B_NEW_DATASETS: frozenset[str] = frozenset(
+    {"crypto_bar_daily", "fut_global_bar_daily", "fut_cn_bar_daily"}
+)
+
+
 def _assert_all_27_tables_have_lineage(
     reader: LakePartitionReader, lake_dir: Path
 ) -> None:
     for ds_key in LAKE_DATASET_SPECS:
+        if ds_key in _G8B_NEW_DATASETS:
+            continue
         parts = reader.list_partitions(ds_key)
         assert parts, f"Expected migrated partition(s) for {ds_key}"
         for part_key in parts:
@@ -816,7 +823,7 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
                 "SELECT dataset_key FROM dataset_watermark"
             ).fetchall()
         }
-        assert wm_keys == set(LAKE_DATASET_SPECS)
+        assert wm_keys == set(LAKE_DATASET_SPECS) - _G8B_NEW_DATASETS
         for tbl in (
             "lake_generation",
             "dataset_watermark",

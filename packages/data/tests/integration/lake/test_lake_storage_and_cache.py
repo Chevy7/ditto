@@ -17,10 +17,10 @@ from ditto_data.lake.writer import LakePartitionWriter
 
 
 @pytest.mark.integration
-def test_lake_layout_covers_22_families_and_34_physical_paths() -> None:
+def test_lake_layout_covers_25_families_and_37_physical_paths() -> None:
     families = {spec.family for spec in LAKE_DATASET_SPECS.values()}
-    assert len(LAKE_DATASET_SPECS) == 34
-    assert len(families) == 22
+    assert len(LAKE_DATASET_SPECS) == 37
+    assert len(families) == 25
 
 
 @pytest.mark.integration

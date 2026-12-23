@@ -40,6 +40,13 @@ _WS_HOOKS = WorkstationMigrationHooks(
 )
 
 
+_G5D_MIGRATED_DATASETS: frozenset[str] = frozenset(LAKE_DATASET_SPECS.keys()) - {
+    "crypto_bar_daily",
+    "fut_global_bar_daily",
+    "fut_cn_bar_daily",
+}
+
+
 def test_operational_dq_anomaly_keys_preserve_idempotent_noop_and_34_datasets(
     tmp_path: Path,
 ) -> None:
@@ -74,7 +81,7 @@ def test_operational_dq_anomaly_keys_preserve_idempotent_noop_and_34_datasets(
 
     reader = LakePartitionReader(state_root / "lake")
     present = {ds for ds in LAKE_DATASET_SPECS if reader.list_partitions(ds)}
-    assert present == set(LAKE_DATASET_SPECS)
+    assert present == _G5D_MIGRATED_DATASETS
 
 
 def test_mixed_canonical_lake_with_pending_workstation_preserves_all_34_datasets(
@@ -106,7 +113,7 @@ def test_mixed_canonical_lake_with_pending_workstation_preserves_all_34_datasets
 
     reader = LakePartitionReader(state_root / "lake")
     present = {ds for ds in LAKE_DATASET_SPECS if reader.list_partitions(ds)}
-    assert present == set(LAKE_DATASET_SPECS)
+    assert present == _G5D_MIGRATED_DATASETS
     with closing(sqlite3.connect(str(ws_db))) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
 

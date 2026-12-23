@@ -333,6 +333,18 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("close", 1.0),
     ),
+    "crypto_bar_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("close", 1.0),
+    ),
+    "fut_global_bar_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("close", 1.0),
+    ),
+    "fut_cn_bar_daily": (
+        ColumnNonNullSla("close", 0.999),
+        ColumnNonNullSla("settle", 0.99),
+    ),
     "macro_us_indicator_vintages": (
         ColumnNonNullSla("obs_date", 1.0),
         ColumnNonNullSla("available_date", 1.0),
@@ -433,6 +445,9 @@ LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
     "idx_constituent_weight_monthly": "index_weight.yml",
     "fx_bar_daily": "fx_daily.yml",
     "commodity_spot_bar_daily": "commodity_daily.yml",
+    "crypto_bar_daily": "crypto_daily.yml",
+    "fut_global_bar_daily": "futures_daily.yml",
+    "fut_cn_bar_daily": "futures_daily.yml",
     "macro_us_indicator_vintages": "macro_indicators.yml",
     "macro_cn_indicator_vintages": "macro_indicators.yml",
     "eq_limit_hit_daily": "limit_list.yml",

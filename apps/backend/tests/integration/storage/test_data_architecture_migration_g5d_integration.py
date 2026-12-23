@@ -1054,8 +1054,17 @@ def test_g5d_dry_run_is_zero_mutation_and_reports_full_plan(tmp_path: Path) -> N
     assert after == before
 
 
+_G8B_NEW_ONLY_DATASETS: frozenset[str] = frozenset(
+    {"crypto_bar_daily", "fut_global_bar_daily", "fut_cn_bar_daily"}
+)
+_G5D_MIGRATED_DATASETS: frozenset[str] = (
+    frozenset(LAKE_DATASET_SPECS.keys()) - _G8B_NEW_ONLY_DATASETS
+)
+
+
 def _assert_34_parquet_tables(lake_root: Path) -> None:
-    for ds_key, spec in LAKE_DATASET_SPECS.items():
+    for ds_key in _G5D_MIGRATED_DATASETS:
+        spec = LAKE_DATASET_SPECS[ds_key]
         if spec.partitioned_by_year:
             part_dir = lake_root / Path(spec.relative_template).parent
             pq_files = sorted(part_dir.glob("*.parquet"))
@@ -1215,7 +1224,7 @@ def _assert_sqlite_triad_and_plans(state_root: Path, expected_ev_hash: str) -> N
                 "SELECT dataset_key FROM dataset_watermark"
             ).fetchall()
         }
-        assert wm_keys == set(LAKE_DATASET_SPECS.keys())
+        assert wm_keys == _G5D_MIGRATED_DATASETS
         plan_cat = " ".join(
             str(r[3])
             for r in conn.execute(
@@ -1296,7 +1305,7 @@ def test_g5d_full_offline_migration_idempotency_and_invariants(
 
     lake_root = state_root / "lake"
     migrated_keys = {ds.dataset_key for ds in report.datasets}
-    assert migrated_keys == set(LAKE_DATASET_SPECS.keys())
+    assert migrated_keys == _G5D_MIGRATED_DATASETS
     assert len(migrated_keys) == 34
 
     _assert_34_parquet_tables(lake_root)

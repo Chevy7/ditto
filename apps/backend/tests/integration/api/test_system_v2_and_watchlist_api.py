@@ -473,7 +473,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     r_health = client.get("/api/v1/system/data-health")
     assert r_health.status_code == 200
     health_body = r_health.json()["data"]
-    assert len(health_body["datasets"]) == 34
+    assert len(health_body["datasets"]) == 37
     # The outlook mirrors the nightly core backup's own 2x-estimate breaker.
     assert health_body["core_backup_estimated_bytes"] > 0
     assert (

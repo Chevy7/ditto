@@ -467,7 +467,18 @@ def test_factor_lab_schema_dictionary_and_presets(tmp_path: Path) -> None:
     )
     fields, ops = svc.get_schema_dictionary()
     namespaces = {f.namespace for f in fields}
-    assert namespaces == {"eq", "fin", "etf", "macro"}
+    assert namespaces == {
+        "eq",
+        "fin",
+        "etf",
+        "macro",
+        "fx",
+        "cmdty",
+        "fut",
+        "crypto",
+        "rate",
+        "gidx",
+    }
     valid_waves = {
         "Wave 4 (08:45)",
         "Wave 1 (17:30)",

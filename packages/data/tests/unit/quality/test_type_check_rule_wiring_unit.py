@@ -16,6 +16,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 import yaml
+from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.quality.checkers.technical import (
     TechnicalChecker,
     _dtype_base,
@@ -63,7 +64,9 @@ from ditto_data.sources.tushare.processors.transformer import TushareDataTransfo
 _DType = pl.DataType | type[pl.DataType]
 
 # 帧原生携带 instrument_id 的数据集（adapter 内联 Int64 键）
-_NATIVE_INSTRUMENT_DATASETS = frozenset({"fx_daily", "commodity_daily"})
+_NATIVE_INSTRUMENT_DATASETS = frozenset(
+    {"fx_daily", "commodity_daily", "crypto_bar_daily", "futures_bar_daily"}
+)
 # 已知不配置 type_check 的数据集（index_weight：weight dtype 随 API 推断漂移，
 # #515 后仅 not_null/unique；index_valuation：Lake v2 专属业务规则文件，由
 # LakeDQGateService L1 validate_and_align_frame 强制执行强类型校验）
@@ -149,6 +152,8 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "corporate_actions": dict(_empty_corporate_actions().schema),
         "fx_daily": dict(FX_SOURCE_SCHEMA.schema),
         "commodity_daily": dict(COMMODITY_SOURCE_SCHEMA.schema),
+        "crypto_bar_daily": dict(LAKE_SCHEMAS["crypto_bar_daily"]),
+        "futures_bar_daily": dict(LAKE_SCHEMAS["fut_global_bar_daily"]),
         "macro_indicators": dict(MACRO_INDICATOR_SOURCE_SCHEMA.schema),
     }
     fina = _mapping_schema(FINA_INDICATOR_MAPPING)

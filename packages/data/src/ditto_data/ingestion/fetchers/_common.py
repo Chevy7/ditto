@@ -1143,3 +1143,48 @@ def _attach_available_date_offset(
     )
     base = frame.drop(alias) if alias in frame.columns else frame
     return base.join(lookup, on=date_col, how="left")
+
+
+def _enforce_positive_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
+    """Drop non-finite/non-positive ``close`` rows and clamp OHLC bounds."""
+    if frame.is_empty():
+        return frame
+    valid = frame.filter(
+        pl.col("close").is_not_null()
+        & pl.col("close").is_finite()
+        & (pl.col("close") > 0.0)
+    )
+    if valid.is_empty():
+        return valid
+    open_c = (
+        pl.when(
+            pl.col("open").is_not_null()
+            & pl.col("open").is_finite()
+            & (pl.col("open") > 0.0)
+        )
+        .then(pl.col("open"))
+        .otherwise(pl.col("close"))
+    )
+    high_c = (
+        pl.when(
+            pl.col("high").is_not_null()
+            & pl.col("high").is_finite()
+            & (pl.col("high") > 0.0)
+        )
+        .then(pl.col("high"))
+        .otherwise(pl.col("close"))
+    )
+    low_c = (
+        pl.when(
+            pl.col("low").is_not_null()
+            & pl.col("low").is_finite()
+            & (pl.col("low") > 0.0)
+        )
+        .then(pl.col("low"))
+        .otherwise(pl.col("close"))
+    )
+    return valid.with_columns(
+        open_c.alias("open"),
+        pl.max_horizontal(high_c, open_c, pl.col("close")).alias("high"),
+        pl.min_horizontal(low_c, open_c, pl.col("close")).alias("low"),
+    )

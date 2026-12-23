@@ -17,6 +17,11 @@ from ditto_data.quality.config_paths import (
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.spec import DatasetRules, DQSpec
 
+_LAKE_V2_ONLY_DQ_DATASETS: frozenset[str] = frozenset(
+    {"crypto_bar_daily", "futures_bar_daily"}
+)
+_KNOWN_DQ_DATASETS: frozenset[str] = frozenset(Dataset) | _LAKE_V2_ONLY_DQ_DATASETS
+
 __all__ = ["QualityProvider"]
 
 
@@ -79,7 +84,7 @@ class QualityProvider(Provider):
                 raise ValueError(
                     f"Invalid DQ rule file {yaml_file}: {error}"
                 ) from error
-            if dataset_rules.dataset not in Dataset:
+            if dataset_rules.dataset not in _KNOWN_DQ_DATASETS:
                 raise ValueError(
                     f"Unknown DQ dataset {dataset_rules.dataset!r} in {yaml_file}"
                 )

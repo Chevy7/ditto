@@ -181,8 +181,8 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
     )
     mat_0 = build_tushare_tier_matrix(None)
     assert (
-        sum(1 for row in mat_0 if row.available) == 5
-    )  # CN/US yields, FX, commodity, FRED
+        sum(1 for row in mat_0 if row.available) == 7
+    )  # CN/US yields, FX, commodity, FRED, crypto, global futures
 
     def _mock_ts_2000(request: httpx.Request) -> httpx.Response:
         body = request.read().decode("utf-8")

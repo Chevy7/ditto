@@ -153,7 +153,7 @@ class TestLakeV2RuntimeCoverage:
         monkeypatch.setattr(
             "ditto_data.services.lake_runtime.TushareClient", _BasisClient
         )
-        # Without source_settings, only macro_cn_indicators_pit handler is registered
+        # Without source_settings, only keyless datasets register
         minimal_handlers = build_lake_wave_handlers(
             reference_store=ref_store,
             catalog_store=catalog_store,
@@ -163,6 +163,8 @@ class TestLakeV2RuntimeCoverage:
         assert set(minimal_handlers.keys()) == {
             "rate_cn_yield_daily",
             "macro_cn_indicator_vintages",
+            "crypto_bar_daily",
+            "fut_global_bar_daily",
         }
 
         handlers = build_lake_wave_handlers(

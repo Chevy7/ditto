@@ -21,9 +21,11 @@ from ditto_kernel.reference import (
     ReferenceReaderPort,
     TaxonomySectorRow,
 )
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import DataSourceError, SourceConfigurationError
 from ditto_data.ingestion.fetchers._common import (
     _LOTS_TO_SHARES,
     _PCT_TO_DECIMAL,
@@ -31,6 +33,7 @@ from ditto_data.ingestion.fetchers._common import (
     _WEEKDAY_SATURDAY,
     _attach_available_date_next_open,
     _date_expr,
+    _enforce_positive_ohlc_envelope,
     _FuturesProductWriterPort,
     _instrument_lookup_df,
     _opt_float,
@@ -44,18 +47,22 @@ from ditto_data.ingestion.fetchers._common import (
 )
 from ditto_data.lake.intervals import build_sw_pit_industry_intervals
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.reference.store import InstrumentRegistrationSpec
+from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
+from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.adapters.futures_basis import (
     FuturesBasisTushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.yahoo import YahooChartClient
 
 __all__ = [
     "CORE_CN_INDICES",
     "CORE_GLOBAL_INDICES",
     "CORE_INDEX_VALUATION_CODES",
     "SW_DAILY_AVAILABLE_FROM",
+    "YAHOO_SUPPLEMENT_GLOBAL_INDICES",
+    "derive_index_futures_basis_from_cn_bars",
     "fetch_index_daily_fuyao",
     "fetch_index_daily_range",
     "fetch_index_futures_basis_range",
@@ -278,32 +285,8 @@ def _iter_sw_trade_dates(
 
 
 def _normalize_index_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
-    """Drop null/non-positive ``close`` ghost rows and clamp upstream OHLC quirks."""
-    if frame.is_empty():
-        return frame
-    valid = frame.filter(pl.col("close").is_not_null() & (pl.col("close") > 0))
-    if valid.is_empty():
-        return valid
-    open_clean = (
-        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0))
-        .then(pl.col("open"))
-        .otherwise(pl.col("close"))
-    )
-    high_clean = (
-        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0))
-        .then(pl.col("high"))
-        .otherwise(pl.col("close"))
-    )
-    low_clean = (
-        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0))
-        .then(pl.col("low"))
-        .otherwise(pl.col("close"))
-    )
-    return valid.with_columns(
-        open_clean.alias("open"),
-        pl.max_horizontal(high_clean, open_clean, pl.col("close")).alias("high"),
-        pl.min_horizontal(low_clean, open_clean, pl.col("close")).alias("low"),
-    )
+    """Drop null/non-finite/non-positive ``close`` rows and clamp OHLC quirks."""
+    return _enforce_positive_ohlc_envelope(frame)
 
 
 def _extract_sw_names_by_code(merged: pl.DataFrame) -> dict[str, str]:
@@ -446,17 +429,180 @@ def fetch_sw_daily_and_valuation_range(
     return result
 
 
-def fetch_index_global_range(
+# Global indices missing from Tushare ``index_global`` supplemented via Yahoo v8.
+YAHOO_SUPPLEMENT_GLOBAL_INDICES: Final[tuple[tuple[str, str], ...]] = (
+    ("NDX", "^NDX"),
+    ("SOX", "^SOX"),
+    ("VIX", "^VIX"),
+    ("STOXX50E", "^STOXX50E"),
+)
+
+# Yahoo v8 hot-backup map for Tushare ``index_global`` benchmarks.
+_GLOBAL_INDEX_YAHOO_FALLBACK: Final[dict[str, str]] = {
+    "SPX": "^GSPC",
+    "DJI": "^DJI",
+    "IXIC": "^IXIC",
+    "RUT": "^RUT",
+    "HSI": "^HSI",
+    "N225": "^N225",
+    "KS11": "^KS11",
+    "TWII": "^TWII",
+    "FTSE": "^FTSE",
+    "GDAXI": "^GDAXI",
+    "FCHI": "^FCHI",
+    "CSX5P": "^STOXX50E",
+    "STOXX50E": "^STOXX50E",
+    "AS51": "^AXJO",
+    "SENSEX": "^BSESN",
+    "SPTSX": "^GSPTSE",
+    "IBOVESPA": "^BVSP",
+    "CKLSE": "^KLSE",
+}
+
+_YAHOO_INDEX_WARMUP_DAYS: Final[int] = 15
+
+
+def _resolve_global_index_ids(
+    reference_store: ReferenceReaderPort | None,
+    codes: Sequence[str],
     *,
-    client: TushareClient,
+    source: str,
+) -> dict[str, int]:
+    if reference_store is None:
+        return {}
+    resolved: dict[str, int] = {}
+    missing: list[str] = []
+    for raw_code in codes:
+        code = str(raw_code).strip().upper()
+        if not code or code in resolved:
+            continue
+        iid = reference_store.resolve_instrument_id(code, source=source)
+        if iid is None:
+            iid = reference_store.resolve_instrument_id(code)
+        if iid is not None:
+            resolved[code] = iid
+        else:
+            missing.append(code)
+    if missing:
+        resolved.update(_register_index_codes(reference_store, missing, is_global=True))
+    return resolved
+
+
+def _fetch_one_yahoo_global_bar(
+    yahoo_client: YahooChartClient,
+    *,
+    vendor_code: str,
+    yahoo_sym: str,
+    iid: int,
+    fetch_start: date,
+    end_date: date,
+) -> pl.DataFrame | None:
+    try:
+        raw = yahoo_client.fetch_daily_bars(
+            yahoo_sym, start_date=fetch_start, end_date=end_date
+        )
+    except SourceConfigurationError:
+        raise
+    except DataSourceError as exc:
+        logger.warning(
+            "Yahoo Chart global index fetch failed; continuing",
+            event="global_index_yahoo_fetch_failed",
+            vendor_code=vendor_code,
+            yahoo_symbol=yahoo_sym,
+            error=failure_detail(exc),
+        )
+        return None
+    if raw.is_empty():
+        return None
+    return raw.select(
+        pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
+        pl.col("trade_date").cast(pl.Date),
+        pl.col("open").cast(pl.Float64),
+        pl.col("high").cast(pl.Float64),
+        pl.col("low").cast(pl.Float64),
+        pl.col("close").cast(pl.Float64),
+        pl.col("volume").cast(pl.Float64),
+    )
+
+
+def _fetch_yahoo_global_index_bars(
+    yahoo_client: YahooChartClient,
+    *,
+    targets: Sequence[tuple[str, str]],
     start_date: date,
     end_date: date,
-    index_codes: Sequence[str] = CORE_GLOBAL_INDICES,
-    reference_store: ReferenceReaderPort | None = None,
+    reference_store: ReferenceReaderPort | None,
 ) -> pl.DataFrame:
-    """Fetch 20 official global benchmark indices into ``idx_global_bar_daily``."""
-    if end_date < start_date:
+    if not targets:
         return empty_lake_frame("idx_global_bar_daily")
+    id_map = _resolve_global_index_ids(
+        reference_store, [vc for vc, _ in targets], source="yahoo"
+    )
+    if not id_map:
+        return empty_lake_frame("idx_global_bar_daily")
+    fetch_start = start_date - timedelta(days=_YAHOO_INDEX_WARMUP_DAYS)
+    parts: list[pl.DataFrame] = []
+    for vendor_code, yahoo_sym in targets:
+        iid = id_map.get(vendor_code)
+        if iid is None:
+            continue
+        bar = _fetch_one_yahoo_global_bar(
+            yahoo_client,
+            vendor_code=vendor_code,
+            yahoo_sym=yahoo_sym,
+            iid=iid,
+            fetch_start=fetch_start,
+            end_date=end_date,
+        )
+        if bar is not None:
+            parts.append(bar)
+    if not parts:
+        return empty_lake_frame("idx_global_bar_daily")
+    merged = (
+        _normalize_index_ohlc_envelope(pl.concat(parts, how="vertical"))
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+        .sort(["instrument_id", "trade_date"])
+    )
+    if merged.is_empty():
+        return empty_lake_frame("idx_global_bar_daily")
+    prev_close = pl.col("close").shift(1).over("instrument_id")
+    enriched = merged.with_columns(
+        prev_close.alias("pre_close"),
+        pl.lit(None, dtype=pl.Float64).alias("amount"),
+        pl.when(
+            pl.col("close").is_not_null()
+            & prev_close.is_not_null()
+            & (prev_close > 0.0)
+        )
+        .then((pl.col("close") - prev_close) / prev_close)
+        .otherwise(None)
+        .cast(pl.Float64)
+        .alias("change_rate"),
+    ).filter((pl.col("trade_date") >= start_date) & (pl.col("trade_date") <= end_date))
+    if enriched.is_empty():
+        return empty_lake_frame("idx_global_bar_daily")
+    return enriched.select(
+        "instrument_id",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pre_close",
+        "volume",
+        "amount",
+        "change_rate",
+    )
+
+
+def _fetch_tushare_global_indices(
+    client: TushareClient,
+    *,
+    index_codes: Sequence[str],
+    start_date: date,
+    end_date: date,
+    reference_store: ReferenceReaderPort | None,
+) -> tuple[pl.DataFrame | None, set[str]]:
     parts: list[pl.DataFrame] = []
     for code in index_codes:
         raw = _safe_query(
@@ -472,19 +618,20 @@ def fetch_index_global_range(
                 raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
     if not parts:
-        return empty_lake_frame("idx_global_bar_daily")
+        return None, set()
     merged = pl.concat(parts, how="diagonal_relaxed")
     codes_seen = [
         str(c).strip().upper()
         for c in merged.get_column("ts_code").drop_nulls().unique().to_list()
     ]
-    id_map = _register_index_codes(reference_store, codes_seen, is_global=True)
+    id_map = _resolve_global_index_ids(reference_store, codes_seen, source="tushare")
     bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
     if bound.is_empty():
-        return empty_lake_frame("idx_global_bar_daily")
+        return None, set()
     cleaned = _normalize_index_ohlc_envelope(
         bound.select(
             pl.col("instrument_id").cast(pl.Int64),
+            pl.col("ts_code").cast(pl.String).alias("_hit_code"),
             _date_expr("trade_date").alias("trade_date"),
             _opt_float(bound, "open").alias("open"),
             _opt_float(bound, "high").alias("high"),
@@ -499,9 +646,107 @@ def fetch_index_global_range(
         .unique(subset=["instrument_id", "trade_date"], keep="last")
     )
     if cleaned.is_empty():
+        return None, set()
+    hit_codes = {
+        str(c).strip().upper()
+        for c in cleaned.get_column("_hit_code").drop_nulls().unique().to_list()
+    }
+    return cleaned.drop("_hit_code"), hit_codes
+
+
+def _collect_yahoo_global_targets(
+    index_codes: Sequence[str], tushare_hit_codes: set[str]
+) -> list[tuple[str, str]]:
+    targets: list[tuple[str, str]] = []
+    seen_vc: set[str] = set()
+    for vc, yahoo_sym in YAHOO_SUPPLEMENT_GLOBAL_INDICES:
+        if vc == "STOXX50E" and (
+            "CSX5P" in tushare_hit_codes or "STOXX50E" in tushare_hit_codes
+        ):
+            continue
+        targets.append((vc, yahoo_sym))
+        seen_vc.add(vc)
+    for code in index_codes:
+        norm = code.strip().upper()
+        if norm in tushare_hit_codes:
+            continue
+        yahoo_sym = _GLOBAL_INDEX_YAHOO_FALLBACK.get(norm)
+        canonical_vc = "STOXX50E" if norm == "CSX5P" else norm
+        if yahoo_sym is not None and canonical_vc not in seen_vc:
+            targets.append((canonical_vc, yahoo_sym))
+            seen_vc.add(canonical_vc)
+    return targets
+
+
+def fetch_index_global_range(
+    *,
+    client: TushareClient | None = None,
+    start_date: date,
+    end_date: date,
+    index_codes: Sequence[str] = CORE_GLOBAL_INDICES,
+    reference_store: ReferenceReaderPort | None = None,
+    yahoo_client: YahooChartClient | None = None,
+    provenance_out: list[str] | None = None,
+) -> pl.DataFrame:
+    """
+    Fetch global benchmark indices into ``idx_global_bar_daily``.
+
+    Combines Tushare ``index_global`` (20 codes) with optional Yahoo Finance v8
+    supplement for Tushare-missing benchmarks (``NDX / SOX / VIX / STOXX50E``)
+    plus automatic Yahoo hot-backup for any benchmark returning 0 Tushare rows.
+    """
+    if end_date < start_date:
         return empty_lake_frame("idx_global_bar_daily")
+
+    if isinstance(reference_store, ReferenceStore):
+        seed_cross_market_instruments(reference_store)
+
+    combined_frames: list[pl.DataFrame] = []
+    tushare_hit_codes: set[str] = set()
+    sources_used: set[str] = set()
+    if client is not None:
+        ts_df, tushare_hit_codes = _fetch_tushare_global_indices(
+            client,
+            index_codes=index_codes,
+            start_date=start_date,
+            end_date=end_date,
+            reference_store=reference_store,
+        )
+        if ts_df is not None:
+            combined_frames.append(ts_df)
+            sources_used.add("tushare")
+
+    if yahoo_client is not None:
+        yahoo_targets = _collect_yahoo_global_targets(index_codes, tushare_hit_codes)
+        yahoo_df = _fetch_yahoo_global_index_bars(
+            yahoo_client,
+            targets=yahoo_targets,
+            start_date=start_date,
+            end_date=end_date,
+            reference_store=reference_store,
+        )
+        if not yahoo_df.is_empty():
+            combined_frames.append(yahoo_df)
+            sources_used.add("yahoo_chart")
+
+    if not combined_frames:
+        return empty_lake_frame("idx_global_bar_daily")
+
+    if provenance_out is not None and sources_used:
+        provenance_out.extend(sorted(sources_used))
+
+    ordered_frames = (
+        [combined_frames[-1], *combined_frames[:-1]]
+        if len(combined_frames) > 1 and "tushare" in sources_used
+        else combined_frames
+    )
+    merged_all = (
+        pl.concat(ordered_frames, how="diagonal_relaxed")
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+        .sort(["instrument_id", "trade_date"])
+    )
     return _attach_available_date_next_open(
-        cleaned, date_col="trade_date", reference_store=reference_store
+        merged_all, date_col="trade_date", reference_store=reference_store
     ).select(
         "instrument_id",
         "trade_date",
@@ -702,32 +947,10 @@ def _prepare_spot_index_for_basis(
     return spot_index_daily.join(map_df, on="instrument_id", how="inner")
 
 
-def fetch_index_futures_basis_range(
-    *,
-    settings: DataSourceSettings,
-    client: TushareClient,
-    start_date: date,
-    end_date: date,
-    spot_index_daily: pl.DataFrame,
-    reference_store: ReferenceReaderPort | None = None,
-    prior_dominant_contracts: Mapping[str, str] | None = None,
+def _finalize_basis_output(
+    raw: pl.DataFrame,
+    reference_store: ReferenceReaderPort | None,
 ) -> pl.DataFrame:
-    """Fetch CFFEX IF/IC/IM/IH continuous basis into ``fut_index_basis_daily``."""
-    resolved_open_dates = (
-        reference_store.list_trading_days(start_date, end_date + timedelta(days=90))
-        or None
-        if reference_store is not None
-        else None
-    )
-    adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
-    spot_for_adapter = _prepare_spot_index_for_basis(spot_index_daily, reference_store)
-    raw = adapter.fetch_basis(
-        start_date=start_date,
-        end_date=end_date,
-        spot_index_daily=spot_for_adapter,
-        open_dates=resolved_open_dates,
-        prior_dominant_contracts=prior_dominant_contracts,
-    )
     if raw.is_empty():
         return empty_lake_frame("fut_index_basis_daily")
 
@@ -777,22 +1000,91 @@ def fetch_index_futures_basis_range(
     bound = _bind_code_to_instrument_id(raw, code_col="product", id_map=fut_id_map)
     if bound.is_empty():
         return empty_lake_frame("fut_index_basis_daily")
-    return bound.select(
-        pl.col("instrument_id").cast(pl.Int64),
-        pl.col("trade_date").cast(pl.Date),
-        pl.col("dominant_contract").cast(pl.String),
-        pl.col("futures_close").cast(pl.Float64),
-        pl.col("futures_settle").cast(pl.Float64),
-        pl.col("pre_settle").cast(pl.Float64),
-        pl.col("spot_close").cast(pl.Float64),
-        pl.col("basis").cast(pl.Float64),
-        pl.col("basis_rate").cast(pl.Float64),
-        pl.col("annualized_basis_rate").cast(pl.Float64),
-        pl.col("days_to_expiry").cast(pl.Int32),
-        pl.col("is_roll_day").cast(pl.Boolean),
-        pl.col("volume").cast(pl.Float64),
-        pl.col("open_interest").cast(pl.Float64),
-    ).unique(subset=["instrument_id", "trade_date"], keep="last")
+    return (
+        bound.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("dominant_contract").cast(pl.String),
+            pl.col("futures_close").cast(pl.Float64),
+            pl.col("futures_settle").cast(pl.Float64),
+            pl.col("pre_settle").cast(pl.Float64),
+            pl.col("spot_close").cast(pl.Float64),
+            pl.col("basis").cast(pl.Float64),
+            pl.col("basis_rate").cast(pl.Float64),
+            pl.col("annualized_basis_rate").cast(pl.Float64),
+            pl.col("days_to_expiry").cast(pl.Int32),
+            pl.col("is_roll_day").cast(pl.Boolean),
+            pl.col("volume").cast(pl.Float64),
+            pl.col("open_interest").cast(pl.Float64),
+        )
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+        .sort(["instrument_id", "trade_date"])
+    )
+
+
+def derive_index_futures_basis_from_cn_bars(
+    *,
+    settings: DataSourceSettings,
+    client: TushareClient,
+    fut_cn_bars: pl.DataFrame,
+    spot_index_daily: pl.DataFrame,
+    reference_store: ReferenceReaderPort,
+    prior_dominant_contracts: Mapping[str, str] | None = None,
+) -> pl.DataFrame:
+    """Derive ``fut_index_basis_daily`` from persisted ``fut_cn_bar_daily`` + spot."""
+    if fut_cn_bars.is_empty() or spot_index_daily.is_empty():
+        return empty_lake_frame("fut_index_basis_daily")
+    min_d = fut_cn_bars.get_column("trade_date").min()
+    max_d = fut_cn_bars.get_column("trade_date").max()
+    resolved_open_dates = (
+        reference_store.list_trading_days(min_d, max_d + timedelta(days=90)) or None
+        if isinstance(min_d, date) and isinstance(max_d, date)
+        else None
+    )
+    ids = [
+        int(i)
+        for i in fut_cn_bars.get_column("instrument_id").drop_nulls().unique().to_list()
+    ]
+    product_by_id = reference_store.get_ts_codes_by_ids(ids)
+    adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
+    spot_for_adapter = _prepare_spot_index_for_basis(spot_index_daily, reference_store)
+    raw = adapter.derive_basis_from_cn_bars(
+        fut_cn_bars=fut_cn_bars,
+        product_by_instrument_id=product_by_id,
+        spot_index_daily=spot_for_adapter,
+        open_dates=resolved_open_dates,
+        prior_dominant_contracts=prior_dominant_contracts,
+    )
+    return _finalize_basis_output(raw, reference_store)
+
+
+def fetch_index_futures_basis_range(
+    *,
+    settings: DataSourceSettings,
+    client: TushareClient,
+    start_date: date,
+    end_date: date,
+    spot_index_daily: pl.DataFrame,
+    reference_store: ReferenceReaderPort | None = None,
+    prior_dominant_contracts: Mapping[str, str] | None = None,
+) -> pl.DataFrame:
+    """Fetch CFFEX IF/IC/IM/IH continuous basis into ``fut_index_basis_daily``."""
+    resolved_open_dates = (
+        reference_store.list_trading_days(start_date, end_date + timedelta(days=90))
+        or None
+        if reference_store is not None
+        else None
+    )
+    adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
+    spot_for_adapter = _prepare_spot_index_for_basis(spot_index_daily, reference_store)
+    raw = adapter.fetch_basis(
+        start_date=start_date,
+        end_date=end_date,
+        spot_index_daily=spot_for_adapter,
+        open_dates=resolved_open_dates,
+        prior_dominant_contracts=prior_dominant_contracts,
+    )
+    return _finalize_basis_output(raw, reference_store)
 
 
 _INDEX_MEMBER_FIELDS: Final[str] = (

@@ -40,10 +40,7 @@ YAHOO_CHART_BASE_URL: Final[str] = "https://query1.finance.yahoo.com"
 _SOURCE_NAME: Final[str] = "yahoo_chart"
 _DEFAULT_MIN_INTERVAL_SECONDS: Final[float] = 0.5  # 2 req/s
 _DEFAULT_TIMEOUT_SECONDS: Final[float] = 15.0
-_DEFAULT_USER_AGENT: Final[str] = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+_DEFAULT_USER_AGENT: Final[str] = "Ditto/1.0"
 # Verified broken on Yahoo v8 (returns only 1 truncated bar).
 _FORBIDDEN_HISTORY_SYMBOLS: Final[frozenset[str]] = frozenset({"CNH=X"})
 _TRANSIENT_STATUSES: Final[frozenset[int]] = frozenset({500, 502, 503, 504})

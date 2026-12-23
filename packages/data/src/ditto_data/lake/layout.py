@@ -1,9 +1,9 @@
 """
-Canonical Tier 1 Parquet Golden Lake layout (34 orthogonal tables).
+Canonical Tier 1 Parquet Golden Lake layout (37 orthogonal tables).
 
 Enforces explicit root paths, year-partitioned vs single-file layout, Zstd
 level 3 compression, 64 KiB page index + full statistics, and wave/visibility/
-criticality/dependency metadata (local-221 G5B-2).
+criticality/dependency metadata (local-221 G5B-2 + local-224 G8B).
 """
 
 from __future__ import annotations
@@ -126,7 +126,7 @@ class LakeDatasetSpec:
         return (lake_root / self.relative_template).parent
 
 
-# 34 canonical <domain>_<singular_entity>_<topology> Tier 1 Parquet tables
+# 37 canonical <domain>_<singular_entity>_<topology> Tier 1 Parquet tables
 _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
     # --- Equity (7 tables) ---
     LakeDatasetSpec(
@@ -398,7 +398,44 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C3",
         authority_tier="vendor_modeled",
     ),
-    # --- Futures (1 table) ---
+    # --- Futures (3 tables) ---
+    LakeDatasetSpec(
+        dataset_key="fut_cn_bar_daily",
+        family="fut_cn",
+        relative_template="fut/cn_bar_daily/{year}.parquet",
+        partitioned_by_year=True,
+        date_column="trade_date",
+        sort_columns=("trade_date", "instrument_id"),
+        primary_key_columns=("instrument_id", "trade_date"),
+        wave="wave1",
+        visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
+        topology="grid",
+        availability_phase="POST_CLOSE",
+        alignment_mode="same_calendar_equi",
+        entity_columns=("instrument_id",),
+        criticality_tier="C2",
+        authority_tier="statutory_exchange",
+    ),
+    LakeDatasetSpec(
+        dataset_key="fut_global_bar_daily",
+        family="fut_global",
+        relative_template="fut/global_bar_daily/{year}.parquet",
+        partitioned_by_year=True,
+        date_column="trade_date",
+        sort_columns=("trade_date", "instrument_id"),
+        primary_key_columns=("instrument_id", "trade_date"),
+        wave="wave4",
+        visibility_rule="available_date",
+        auxiliary_permission_degradable=True,
+        topology="grid",
+        availability_phase="NEXT_PRE_OPEN",
+        alignment_mode="bounded_asof",
+        max_staleness=timedelta(days=15),
+        entity_columns=("instrument_id",),
+        criticality_tier="C2",
+        authority_tier="statutory_exchange",
+    ),
     LakeDatasetSpec(
         dataset_key="fut_index_basis_daily",
         family="fut_basis",
@@ -414,7 +451,28 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=("instrument_id",),
         criticality_tier="C2",
         authority_tier="statutory_exchange",
-        hard_dependencies=("idx_bar_daily",),
+        hard_dependencies=("idx_bar_daily", "fut_cn_bar_daily"),
+    ),
+    # --- Crypto (1 table, strictly BTC/ETH/SOL) ---
+    LakeDatasetSpec(
+        dataset_key="crypto_bar_daily",
+        family="crypto",
+        relative_template="crypto/bar_daily/{year}.parquet",
+        partitioned_by_year=True,
+        date_column="trade_date",
+        sort_columns=("trade_date", "instrument_id"),
+        primary_key_columns=("instrument_id", "trade_date"),
+        wave="wave4",
+        visibility_rule="available_date",
+        auxiliary_permission_degradable=True,
+        available_from=date(2017, 8, 17),
+        topology="grid",
+        availability_phase="NEXT_PRE_OPEN",
+        alignment_mode="bounded_asof",
+        max_staleness=timedelta(days=7),
+        entity_columns=("instrument_id",),
+        criticality_tier="C2",
+        authority_tier="vendor_modeled",
     ),
     # --- Rate (2 tables) ---
     LakeDatasetSpec(

@@ -541,6 +541,21 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
+    class _EmptyYahooClient:
+        def __enter__(self) -> _EmptyYahooClient:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_runtime.YahooChartClient",
+        lambda **_kw: _EmptyYahooClient(),
+    )
+
     handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -549,7 +564,7 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert len(handlers) == 34
+    assert len(handlers) == 37
 
     day = date(2026, 4, 20)
     fin_raw_batch = handlers["fin_statement_vintages"](day)
@@ -640,6 +655,21 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
+    class _EmptyYahooClient:
+        def __enter__(self) -> _EmptyYahooClient:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_runtime.YahooChartClient",
+        lambda **_kw: _EmptyYahooClient(),
+    )
+
     handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -681,9 +711,10 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
         == 2
     )
 
+    wave4_morning = date(2026, 4, 21)
     fx_dq = dq_gate.evaluate(
         "fx_bar_daily",
-        handlers["fx_bar_daily"](day).frame,
+        handlers["fx_bar_daily"](wave4_morning).frame,
         target_date=day,
     )
     assert fx_dq.status == "ready"
@@ -705,7 +736,7 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
 
     comm_dq = dq_gate.evaluate(
         "commodity_spot_bar_daily",
-        handlers["commodity_spot_bar_daily"](day).frame,
+        handlers["commodity_spot_bar_daily"](wave4_morning).frame,
         target_date=day,
     )
     assert comm_dq.status == "ready"
