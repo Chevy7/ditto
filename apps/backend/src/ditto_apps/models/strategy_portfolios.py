@@ -13,6 +13,7 @@ __all__ = [
     "CreateStrategyPortfolioRequest",
     "GenerateNettedSignalsRequest",
     "JointCashSimulationResponse",
+    "MarginCallEventResponse",
     "MemberSymbolContributionResponse",
     "NettedSignalItemResponse",
     "NettedSymbolDetailResponse",
@@ -250,9 +251,9 @@ class SimulateJointCashRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    start_date: date
-    end_date: date
-    as_of_date: date | None = None
+    start_date: date = Field(strict=False)
+    end_date: date = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
     initial_cash_cny: float = Field(default=1_000_000.0, gt=0.0, le=1e12)
     commission_rate: float = Field(default=0.00025, ge=0.0, le=0.01)
     slippage_bps: float = Field(default=5.0, ge=0.0, le=200.0)
@@ -260,6 +261,21 @@ class SimulateJointCashRequest(BaseModel):
     gc001_default_annual_rate: float = Field(default=0.018, ge=0.0, le=0.25)
     hedge_product: Literal["IF", "IC", "IM", "IH"] | None = None
     target_beta: float = Field(default=0.0, ge=0.0, le=1.5)
+    futures_margin_ratio: float | None = Field(default=None, gt=0.0, le=1.0)
+
+
+class MarginCallEventResponse(BaseModel):
+    """Single daily MTM maintenance margin call event during futures hedging."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: str
+    product: str
+    contract_count: int
+    required_margin_cny: float
+    maintenance_margin_cny: float
+    available_cash_cny: float
+    shortfall_cny: float
 
 
 class JointCashSimulationResponse(BaseModel):
@@ -292,6 +308,19 @@ class JointCashSimulationResponse(BaseModel):
     netted_max_drawdown: float
     netted_order_count: int
     unnetted_order_count: int
+    peak_locked_futures_margin_cny: float = 0.0
+    avg_locked_futures_margin_cny: float = 0.0
+    futures_roll_basis_spread_cny: float = 0.0
+    margin_call_events: tuple[MarginCallEventResponse, ...] = ()
+    futures_roll_count: int = 0
+    signal_source: Literal["persisted_packages", "pit_generated", "hybrid"] = (
+        "persisted_packages"
+    )
+    weighting_mode: WeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "independent"
+    blocked_limit_order_count: int = 0
+    deferred_suspended_order_count: int = 0
+    cash_dividends_cny: float = 0.0
 
     @model_validator(mode="before")
     @classmethod

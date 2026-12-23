@@ -29,6 +29,7 @@ from ditto_backtest.tearsheet_analytics import (
 from ditto_backtest.vectorized.engine import (
     VectorizedBacktestEngine,
     build_panel_from_dataframe,
+    signals_to_target_weights,
 )
 from ditto_backtest.vectorized.models import (
     AllocationMethod,
@@ -85,6 +86,10 @@ from ditto_application.contracts.validation import (
     WalkForwardVerificationStatus,
 )
 from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.processes.execution._pit_target_schedule import (
+    format_pit_weight_schedule,
+    select_pit_signal_rows,
+)
 
 __all__ = [
     "CapacityCurveOutput",
@@ -1488,6 +1493,68 @@ class DualSpeedBacktestService:
             ),
         )
         return vec_panel, signals
+
+    def generate_pit_target_weights(
+        self,
+        request: FastScreenRequest,
+        *,
+        rebalance_dates_override: frozenset[str] | None = None,
+    ) -> dict[str, dict[int, float]]:
+        """
+        Generate strictly PIT next-session target weights from a StrategySpec.
+
+        Signals evaluated at ``POST_CLOSE(D)`` are scheduled for execution on the
+        next open trading session ``D+1`` (never at day ``D``'s own close), using
+        the shared ``StrategyDecisionCore`` weight construction and regime filters.
+        """
+        min_panel_dates = 2
+        ext_req = FastScreenRequest(
+            expression=request.expression,
+            clock=request.clock,
+            start_date=request.start_date - timedelta(days=21),
+            end_date=request.end_date,
+            asset_class=request.asset_class,
+            strategy_family=request.strategy_family,
+            instrument_ids=request.instrument_ids,
+            mask=request.mask,
+            preprocess=request.preprocess,
+            config=request.config,
+            min_market_cap=request.min_market_cap,
+            max_market_cap=request.max_market_cap,
+            filter_rules=request.filter_rules,
+            spec_hash=request.spec_hash,
+            record_trial=False,
+        )
+        vec_panel, signals = self.prepare_panel_and_signals(ext_req)
+        if len(vec_panel.dates) < min_panel_dates or not vec_panel.instrument_ids:
+            return {}
+
+        cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
+        active_sig_rows, exec_for_sig = select_pit_signal_rows(
+            vec_panel.dates,
+            start_iso=request.start_date.isoformat(),
+            cutoff_iso=min(request.end_date, request.clock.as_of_date).isoformat(),
+            cfg=cfg,
+            rebalance_dates_override=rebalance_dates_override,
+        )
+        if not exec_for_sig:
+            return {}
+
+        weights_mat = signals_to_target_weights(
+            signals,
+            top_k=cfg.top_k,
+            exit_rank=cfg.exit_rank,
+            weight_scheme=cfg.weight_scheme,
+            config=cfg,
+            panel=vec_panel,
+            active_rows=active_sig_rows,
+        )
+        return format_pit_weight_schedule(
+            vec_panel=vec_panel,
+            weights_mat=weights_mat,
+            exec_for_sig=exec_for_sig,
+            cfg=cfg,
+        )
 
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""

@@ -37,10 +37,12 @@ from ditto_backtest.vectorized.models import (
 )
 
 __all__ = [
+    "RegimeSignals",
     "VectorizedBacktestEngine",
     "apply_weight_constraints",
     "build_panel_from_dataframe",
     "compute_causal_atr_20",
+    "compute_causal_regime",
     "compute_portfolio_realized_vol_annual",
     "compute_risk_parity_weights_np",
     "select_rebalance_mask",
@@ -686,10 +688,15 @@ class _DayContext:
 
 
 @dataclass(frozen=True, slots=True)
-class _RegimeSignals:
+class RegimeSignals:
+    """Strictly causal market regime indicators aligned to panel dates."""
+
     breadth_pct: FloatArray1D
     bench_below_ma: BoolArray1D
     macro_risk_off: BoolArray1D
+
+
+_RegimeSignals = RegimeSignals
 
 
 def _resolve_defensive_col(
@@ -783,6 +790,16 @@ def _equal_weight_return_index(
         if started and np.any(finite[t]):
             idx[t] = level
     return idx
+
+
+def compute_causal_regime(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
+) -> RegimeSignals:
+    """Compute strictly causal breadth, benchmark MA, and macro risk-off masks."""
+    return _compute_causal_regime(panel, cfg, exclude_col=exclude_col)
 
 
 def _compute_causal_regime(

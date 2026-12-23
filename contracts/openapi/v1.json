@@ -26356,6 +26356,21 @@
       "JointCashSimulationResponse": {
         "description": "Realized single-pool joint-cash netting vs separate-sleeve baseline report.",
         "properties": {
+          "avg_locked_futures_margin_cny": {
+            "default": 0.0,
+            "title": "Avg Locked Futures Margin Cny",
+            "type": "number"
+          },
+          "blocked_limit_order_count": {
+            "default": 0,
+            "title": "Blocked Limit Order Count",
+            "type": "integer"
+          },
+          "cash_dividends_cny": {
+            "default": 0.0,
+            "title": "Cash Dividends Cny",
+            "type": "number"
+          },
           "dates": {
             "items": {
               "type": "string"
@@ -26363,13 +26378,28 @@
             "title": "Dates",
             "type": "array"
           },
+          "deferred_suspended_order_count": {
+            "default": 0,
+            "title": "Deferred Suspended Order Count",
+            "type": "integer"
+          },
           "futures_hedge_pnl_cny": {
             "title": "Futures Hedge Pnl Cny",
+            "type": "number"
+          },
+          "futures_roll_basis_spread_cny": {
+            "default": 0.0,
+            "title": "Futures Roll Basis Spread Cny",
             "type": "number"
           },
           "futures_roll_cost_cny": {
             "title": "Futures Roll Cost Cny",
             "type": "number"
+          },
+          "futures_roll_count": {
+            "default": 0,
+            "title": "Futures Roll Count",
+            "type": "integer"
           },
           "gc001_repo_income_cny": {
             "title": "Gc001 Repo Income Cny",
@@ -26395,6 +26425,14 @@
               "type": "array"
             },
             "title": "Hedged Nav Series",
+            "type": "array"
+          },
+          "margin_call_events": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MarginCallEventResponse"
+            },
+            "title": "Margin Call Events",
             "type": "array"
           },
           "member_weights": {
@@ -26453,6 +26491,11 @@
             "title": "Netting Efficiency Ratio",
             "type": "number"
           },
+          "peak_locked_futures_margin_cny": {
+            "default": 0.0,
+            "title": "Peak Locked Futures Margin Cny",
+            "type": "number"
+          },
           "realized_hedged_beta": {
             "anyOf": [
               {
@@ -26479,9 +26522,23 @@
             ],
             "title": "Realized Unhedged Beta"
           },
+          "rebalance_sync_mode": {
+            "$ref": "#/components/schemas/RebalanceSyncMode",
+            "default": "independent"
+          },
           "saved_turnover": {
             "title": "Saved Turnover",
             "type": "number"
+          },
+          "signal_source": {
+            "default": "persisted_packages",
+            "enum": [
+              "persisted_packages",
+              "pit_generated",
+              "hybrid"
+            ],
+            "title": "Signal Source",
+            "type": "string"
           },
           "strategy_ids": {
             "items": {
@@ -26518,6 +26575,10 @@
           "unnetted_total_return": {
             "title": "Unnetted Total Return",
             "type": "number"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingMode",
+            "default": "fixed"
           }
         },
         "required": [
@@ -28716,6 +28777,50 @@
           }
         },
         "title": "MarginBlock",
+        "type": "object"
+      },
+      "MarginCallEventResponse": {
+        "description": "Single daily MTM maintenance margin call event during futures hedging.",
+        "properties": {
+          "available_cash_cny": {
+            "title": "Available Cash Cny",
+            "type": "number"
+          },
+          "contract_count": {
+            "title": "Contract Count",
+            "type": "integer"
+          },
+          "maintenance_margin_cny": {
+            "title": "Maintenance Margin Cny",
+            "type": "number"
+          },
+          "product": {
+            "title": "Product",
+            "type": "string"
+          },
+          "required_margin_cny": {
+            "title": "Required Margin Cny",
+            "type": "number"
+          },
+          "shortfall_cny": {
+            "title": "Shortfall Cny",
+            "type": "number"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "product",
+          "contract_count",
+          "required_margin_cny",
+          "maintenance_margin_cny",
+          "available_cash_cny",
+          "shortfall_cny"
+        ],
+        "title": "MarginCallEventResponse",
         "type": "object"
       },
       "MarginProfileRow": {
@@ -41428,6 +41533,19 @@
             "format": "date",
             "title": "End Date",
             "type": "string"
+          },
+          "futures_margin_ratio": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Futures Margin Ratio"
           },
           "gc001_default_annual_rate": {
             "default": 0.018,
