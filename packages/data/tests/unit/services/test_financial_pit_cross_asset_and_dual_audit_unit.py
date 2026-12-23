@@ -709,7 +709,7 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     assert "share_float" in NO_OFFSET_ENDPOINTS
     assert supports_offset_pagination("share_float") is False
     assert supports_offset_pagination("index_weight") is True
-    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 35  # + macro_us + rate_us = 37/37
+    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 37  # + macro_us + rate_us = 39/39
 
     # 2. Real TushareClient skips outer bisection for offset-paginated index_weight
     #    (1 call per index over 365-day span instead of 10+ bisected calls).

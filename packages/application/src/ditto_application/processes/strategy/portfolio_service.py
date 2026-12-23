@@ -64,6 +64,7 @@ from ditto_application.processes.strategy._joint_backtest_loader import (
     collect_or_generate_sleeve_targets,
     load_active_corporate_actions,
     load_causal_warmup_returns,
+    load_exchange_repo_rates,
     load_unadjusted_bars_and_microstructures,
     resolve_futures_hedge_config,
 )
@@ -900,6 +901,17 @@ class StrategyPortfolioService:
             if req.enable_gc001
             else None
         )
+        gc001_rates = (
+            load_exchange_repo_rates(
+                clock=clock,
+                start_date=req.start_date,
+                cutoff=cutoff,
+                lake_query=self._lake_query,
+                reference_store=self._reference_store,
+            )
+            if req.enable_gc001
+            else None
+        )
         return simulate_joint_cash_multi_strategy(
             dates=sim_dates,
             member_weights=member_weights,
@@ -923,6 +935,7 @@ class StrategyPortfolioService:
                 ),
             ),
             futures_bars=futures_bars or None,
+            gc001_rates_by_date=gc001_rates or None,
         )
 
     def _to_view(self, portfolio: StrategyPortfolio) -> StrategyPortfolioView:

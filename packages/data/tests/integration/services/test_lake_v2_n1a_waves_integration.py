@@ -564,7 +564,7 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert len(handlers) == 37
+    assert len(handlers) == 39
 
     day = date(2026, 4, 20)
     fin_raw_batch = handlers["fin_statement_vintages"](day)

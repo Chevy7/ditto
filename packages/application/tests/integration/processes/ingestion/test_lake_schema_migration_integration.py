@@ -732,7 +732,13 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
 
 
 _G8B_NEW_DATASETS: frozenset[str] = frozenset(
-    {"crypto_bar_daily", "fut_global_bar_daily", "fut_cn_bar_daily"}
+    {
+        "crypto_bar_daily",
+        "fut_global_bar_daily",
+        "fut_cn_bar_daily",
+        "cb_bar_daily",
+        "rate_exchange_repo_daily",
+    }
 )
 
 

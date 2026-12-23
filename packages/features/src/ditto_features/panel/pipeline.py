@@ -6,6 +6,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
@@ -338,6 +339,7 @@ class FactorLabService:
         custom_factor_store: CustomFactorStorePort | None = None,
         external_signal_store: ExternalAlphaSignalStorePort | None = None,
         field_dimension_lookup: FieldDimensionLookup | None = None,
+        external_signal_allowed_dirs: Sequence[Path | str] | None = None,
     ) -> None:
         self._panel_builder = panel_builder
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
@@ -348,6 +350,11 @@ class FactorLabService:
             else panel_builder.external_signal_store
         )
         self._field_dimension_lookup = field_dimension_lookup
+        self._external_signal_allowed_dirs = (
+            tuple(external_signal_allowed_dirs)
+            if external_signal_allowed_dirs is not None
+            else None
+        )
 
     def get_schema_dictionary(
         self,
@@ -457,7 +464,10 @@ class FactorLabService:
         """Validate and register an external Parquet/CSV alpha signal file."""
         if self._external_signal_store is None:
             raise FactorValidationError("external_signal_store is not configured")
-        return ExternalSignalRegistryService(self._external_signal_store).register_file(
+        return ExternalSignalRegistryService(
+            self._external_signal_store,
+            allowed_dirs=self._external_signal_allowed_dirs,
+        ).register_file(
             signal_name=signal_name,
             file_path=file_path,
             asset_class=asset_class,

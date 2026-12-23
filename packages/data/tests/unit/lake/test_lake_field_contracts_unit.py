@@ -19,7 +19,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
 
-EXPECTED_37_DATASETS: frozenset[str] = frozenset(
+EXPECTED_39_DATASETS: frozenset[str] = frozenset(
     {
         "eq_bar_daily",
         "eq_valuation_daily",
@@ -40,6 +40,7 @@ EXPECTED_37_DATASETS: frozenset[str] = frozenset(
         "etf_bar_daily",
         "etf_nav_daily",
         "etf_dividend_events",
+        "cb_bar_daily",
         "idx_bar_daily",
         "idx_global_bar_daily",
         "idx_valuation_daily",
@@ -52,6 +53,7 @@ EXPECTED_37_DATASETS: frozenset[str] = frozenset(
         "fx_bar_daily",
         "commodity_spot_bar_daily",
         "rate_cn_yield_daily",
+        "rate_exchange_repo_daily",
         "rate_us_yield_daily",
         "ref_industry_intervals",
         "ref_security_status_intervals",
@@ -150,11 +152,11 @@ FORBIDDEN_LEGACY_COLUMNS: frozenset[str] = frozenset(
 )
 
 
-def test_all_37_canonical_datasets_registered_with_complete_field_contracts() -> None:
-    assert set(LAKE_DATASET_SPECS) == EXPECTED_37_DATASETS
-    assert set(LAKE_FIELD_CONTRACTS) == EXPECTED_37_DATASETS
-    assert set(LAKE_SCHEMAS) == EXPECTED_37_DATASETS
-    assert len(LAKE_DATASET_SPECS) == 37
+def test_all_39_canonical_datasets_registered_with_complete_field_contracts() -> None:
+    assert set(LAKE_DATASET_SPECS) == EXPECTED_39_DATASETS
+    assert set(LAKE_FIELD_CONTRACTS) == EXPECTED_39_DATASETS
+    assert set(LAKE_SCHEMAS) == EXPECTED_39_DATASETS
+    assert len(LAKE_DATASET_SPECS) == 39
 
     for dataset_key, spec in LAKE_DATASET_SPECS.items():
         assert not dataset_key.endswith(("_pit", "_ttm"))
@@ -223,7 +225,7 @@ def test_eq_and_etf_bars_share_isomorphic_core_columns() -> None:
     assert shared_required <= etf_cols
 
 
-def test_parquet_writer_stamps_lineage_metadata_for_all_37_tables(
+def test_parquet_writer_stamps_lineage_metadata_for_all_39_tables(
     tmp_path: Path,
 ) -> None:
     lake_root = tmp_path / "lake"
@@ -252,7 +254,7 @@ def test_parquet_writer_stamps_lineage_metadata_for_all_37_tables(
         dk: store.latest_partition_checksums(dk) for dk in LAKE_DATASET_SPECS
     }
     insp = reader.inspect_lake_files(expected_hashes)
-    assert insp.checked_files == 37
+    assert insp.checked_files == 39
     assert insp.schema_errors == ()
     assert insp.checksum_errors == ()
 

@@ -24,6 +24,11 @@ from ditto_data.ingestion.fetchers.cn_macro import (
     shape_cn_bond_yield_to_rate_daily,
     split_us_macro_and_rate_yields,
 )
+from ditto_data.ingestion.fetchers.convertible_bonds import (
+    fetch_cb_bar_daily_dates,
+    fetch_rate_exchange_repo_daily_dates,
+    sync_cb_basic_and_profiles,
+)
 from ditto_data.ingestion.fetchers.corporate_events import (
     ShareFloatFetchOptions,
     fetch_corp_equity_pledge_weekly_dates,
@@ -1234,6 +1239,24 @@ def _build_tushare_wave_handlers(
             partition_key=str(d.year),
         ),
         **cross_handlers,
+        "cb_bar_daily": lambda d: _run_batch(
+            "cb_bar_daily",
+            lambda c: fetch_cb_bar_daily_dates(
+                client=c,
+                reference_store=reference_store,
+                trade_dates=(d,),
+            ),
+            partition_key=str(d.year),
+        ),
+        "rate_exchange_repo_daily": lambda d: _run_batch(
+            "rate_exchange_repo_daily",
+            lambda c: fetch_rate_exchange_repo_daily_dates(
+                client=c,
+                reference_store=reference_store,
+                trade_dates=(d,),
+            ),
+            partition_key=str(d.year),
+        ),
         "eq_limit_hit_daily": lambda d: _run_batch(
             "eq_limit_hit_daily",
             lambda c: fetch_smart_limit_list_dates(
@@ -2580,6 +2603,10 @@ def refresh_instrument_master_and_aliases(
             reference_store, source_settings, client=client
         )
         inst_count = reference_store.upsert_instruments(rows) if rows else 0
+        cb_count, _ = sync_cb_basic_and_profiles(
+            client=client, reference_store=reference_store
+        )
+        inst_count += cb_count
         alias_count = sync_bse_code_aliases(
             reference_store=reference_store, client=client
         )
@@ -2725,6 +2752,8 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "corp_holder_count_events",
     "corp_insider_trade_events",
     "rate_cn_yield_daily",
+    "rate_exchange_repo_daily",
+    "cb_bar_daily",
     "macro_cn_indicator_vintages",
     "fx_bar_daily",
     "commodity_spot_bar_daily",
@@ -3166,6 +3195,28 @@ def _build_bootstrap_dispatch(
             cn_bond_provider.fetch(start_date=full_start, end_date=full_end).frame,
             reference_store=reference_store,
         ),
+        "cb_bar_daily": lambda y: _ts(
+            lambda c: fetch_cb_bar_daily_dates(
+                client=c,
+                reference_store=reference_store,
+                trade_dates=reference_store.list_trading_days(
+                    max(full_start, date(y, 1, 1)),
+                    min(full_end, date(y, 12, 31)),
+                ),
+            ),
+            dataset_key="cb_bar_daily",
+        ),
+        "rate_exchange_repo_daily": lambda y: _ts(
+            lambda c: fetch_rate_exchange_repo_daily_dates(
+                client=c,
+                reference_store=reference_store,
+                trade_dates=reference_store.list_trading_days(
+                    max(full_start, date(y, 1, 1)),
+                    min(full_end, date(y, 12, 31)),
+                ),
+            ),
+            dataset_key="rate_exchange_repo_daily",
+        ),
         "macro_cn_indicator_vintages": lambda _y: _ts(
             lambda c: fetch_cn_macro_series_range(
                 client=c,
@@ -3538,7 +3589,10 @@ def build_lake_bootstrap_fetchers(
             bse_count = sync_bse_code_aliases(
                 reference_store=reference_store, client=client
             )
-        return seeded.aliases_written + bse_count
+            cb_count, _cb_profiles = sync_cb_basic_and_profiles(
+                client=client, reference_store=reference_store
+            )
+        return seeded.aliases_written + bse_count + cb_count
 
     return LakeBootstrapFetchers(
         calendar_fetcher=_fetch_calendar,

@@ -1,5 +1,5 @@
 """
-Canonical Tier 1 Parquet Golden Lake layout (37 orthogonal tables).
+Canonical Tier 1 Parquet Golden Lake layout (39 orthogonal tables).
 
 Enforces explicit root paths, year-partitioned vs single-file layout, Zstd
 level 3 compression, 64 KiB page index + full statistics, and wave/visibility/
@@ -126,7 +126,7 @@ class LakeDatasetSpec:
         return (lake_root / self.relative_template).parent
 
 
-# 37 canonical <domain>_<singular_entity>_<topology> Tier 1 Parquet tables
+# 39 canonical <domain>_<singular_entity>_<topology> Tier 1 Parquet tables
 _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
     # --- Equity (7 tables) ---
     LakeDatasetSpec(
@@ -840,6 +840,44 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=(),
         criticality_tier="C2",
         authority_tier="official_macro",
+    ),
+    # --- Convertible Bonds (1 table) ---
+    LakeDatasetSpec(
+        dataset_key="cb_bar_daily",
+        family="cb",
+        relative_template="cb/bar_daily/{year}.parquet",
+        partitioned_by_year=True,
+        date_column="trade_date",
+        sort_columns=("trade_date", "instrument_id"),
+        primary_key_columns=("instrument_id", "trade_date"),
+        wave="wave1",
+        visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
+        available_from=date(2018, 1, 2),
+        topology="grid",
+        availability_phase="POST_CLOSE",
+        alignment_mode="same_calendar_equi",
+        criticality_tier="C2",
+        authority_tier="statutory_exchange",
+    ),
+    # --- Exchange Repo Rates (1 table) ---
+    LakeDatasetSpec(
+        dataset_key="rate_exchange_repo_daily",
+        family="rate_repo",
+        relative_template="rate/exchange_repo_daily/{year}.parquet",
+        partitioned_by_year=True,
+        date_column="trade_date",
+        sort_columns=("trade_date", "instrument_id"),
+        primary_key_columns=("instrument_id", "trade_date"),
+        wave="wave1",
+        visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
+        available_from=date(2015, 1, 5),
+        topology="grid",
+        availability_phase="POST_CLOSE",
+        alignment_mode="same_calendar_equi",
+        criticality_tier="C1",
+        authority_tier="statutory_exchange",
     ),
 )
 

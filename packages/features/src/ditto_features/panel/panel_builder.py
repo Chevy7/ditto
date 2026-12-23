@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Final, Literal
 
 import polars as pl
@@ -22,6 +23,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_features.custom_factors import ExternalAlphaSignalStorePort
 from ditto_features.errors import PanelDatasetNotReadyError
 from ditto_features.expression.aliases import normalize_dsl_column_name
+from ditto_features.panel._cb_panel import build_cb_base_panel
 from ditto_features.panel.etf_price_limits import etf_limit_expr
 from ditto_features.panel.external_signals import (
     ExternalSignalRegistryService,
@@ -37,10 +39,12 @@ from ditto_features.panel.tradable_mask import TradableMaskConfig
 __all__ = [
     "AssetClass",
     "FactorPanelBuilder",
+    "PanelAssetClass",
     "PanelBuildRequest",
 ]
 
 type AssetClass = Literal["stock", "etf"]
+type PanelAssetClass = Literal["stock", "etf", "cb"]
 
 _EQUITY_BASE_QUERY_COLUMNS: tuple[str, ...] = (
     "instrument_id",
@@ -376,7 +380,7 @@ class PanelBuildRequest:
     clock: QueryClock
     start_date: date
     end_date: date
-    asset_class: AssetClass = "stock"
+    asset_class: PanelAssetClass = "stock"
     dependencies: tuple[str, ...] = ()
     lookback_days: int = 0
     instrument_ids: tuple[int, ...] | None = None
@@ -399,11 +403,17 @@ class FactorPanelBuilder:
         reference_store: ReferenceReaderPort,
         catalog_store: FactorCatalogPort,
         external_signal_store: ExternalAlphaSignalStorePort | None = None,
+        external_signal_allowed_dirs: Sequence[Path | str] | None = None,
     ) -> None:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
         self._external_signal_store = external_signal_store
+        self._external_signal_allowed_dirs = (
+            tuple(external_signal_allowed_dirs)
+            if external_signal_allowed_dirs is not None
+            else None
+        )
 
     @property
     def aligned_lake_reader(self) -> FactorLakePort:
@@ -428,11 +438,25 @@ class FactorPanelBuilder:
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
         effective_end = min(request.end_date, request.clock.as_of_date)
+        effective_lookback = (
+            max(request.lookback_days, 30)
+            if request.asset_class == "cb"
+            else request.lookback_days
+        )
         padded_start = request.start_date - timedelta(
-            days=_calendar_pad_days(request.lookback_days)
+            days=_calendar_pad_days(effective_lookback)
         )
         if request.asset_class == "etf":
             panel = self._build_etf_base(request, padded_start, effective_end)
+        elif request.asset_class == "cb":
+            panel = build_cb_base_panel(
+                lake=self._lake,
+                reference_store=self._reference_store,
+                clock=request.clock,
+                start_date=padded_start,
+                end_date=effective_end,
+                instrument_ids=request.instrument_ids,
+            )
         else:
             panel = self._build_equity_base(request, padded_start, effective_end)
 
@@ -471,7 +495,10 @@ class FactorPanelBuilder:
         if self._external_signal_store is None:
             msg = "external_signal_store is required to resolve ext.* dependencies"
             raise PanelDatasetNotReadyError(msg)
-        registry = ExternalSignalRegistryService(self._external_signal_store)
+        registry = ExternalSignalRegistryService(
+            self._external_signal_store,
+            allowed_dirs=self._external_signal_allowed_dirs,
+        )
         out = panel
         for dep in ext_deps:
             signal_name = dep.removeprefix("ext.")

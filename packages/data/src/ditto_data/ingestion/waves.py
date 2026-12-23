@@ -1,4 +1,4 @@
-"""Authoritative 4-wave (+ weekly/monthly) Lake v2 schedule definitions (37 tables)."""
+"""Authoritative 4-wave (+ weekly/monthly) Lake v2 schedule definitions (39 tables)."""
 
 from __future__ import annotations
 
@@ -89,6 +89,8 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
             "idx_bar_daily",
             "idx_valuation_daily",
             "rate_cn_yield_daily",
+            "rate_exchange_repo_daily",
+            "cb_bar_daily",
             "fut_cn_bar_daily",
             "fut_index_basis_daily",
         ),

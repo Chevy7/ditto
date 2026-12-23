@@ -471,6 +471,7 @@ def test_factor_lab_schema_dictionary_and_presets(tmp_path: Path) -> None:
         "eq",
         "fin",
         "etf",
+        "cb",
         "macro",
         "fx",
         "cmdty",

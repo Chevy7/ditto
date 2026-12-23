@@ -17,12 +17,17 @@ from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 
 __all__ = [
+    "CbConversionTransferRequest",
+    "CbConversionTransferResult",
     "LotConsumption",
+    "LotLedgerEventInput",
     "PositionLot",
     "add_position_lot",
     "apply_bonus_shares_to_lots",
+    "apply_ledger_event_to_lots",
     "consume_lots_fifo",
     "rescale_lots_for_conversion",
+    "transfer_cb_lots_to_stock",
 ]
 
 _ZERO = Decimal("0")
@@ -269,4 +274,142 @@ def apply_bonus_shares_to_lots(
         instrument_id=instrument_id,
         target_total_shares=target_total,
         exact_fn=lambda lot: lot.shares * ratio,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CbConversionTransferRequest:
+    """Parameters for transferring FIFO convertible bond lots into a stock lot."""
+
+    cb_instrument_id: int
+    convert_cb_shares: Decimal
+    stock_instrument_id: int
+    stock_ticker: str
+    converted_stock_shares: Decimal
+    trade_date: date
+    transfer_pair_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class CbConversionTransferResult:
+    """Cost-conserving result of converting convertible bond lots into stock."""
+
+    updated_lots: tuple[PositionLot, ...]
+    created_stock_lot: PositionLot
+    transferred_cost_cny: Decimal
+    cash_delta_cny: Decimal = _ZERO
+
+
+@dataclass(frozen=True, slots=True)
+class LotLedgerEventInput:
+    """Minimal account-event projection needed to advance FIFO ``PositionLot`` state."""
+
+    event_id: str
+    event_type: str
+    instrument_id: int | None
+    ticker: str
+    trade_date: date
+    quantity: Decimal
+    gross_amount: Decimal
+    fees: Decimal = _ZERO
+    tax: Decimal = _ZERO
+
+
+def _apply_split_or_merge_to_lots(
+    lots: Sequence[PositionLot],
+    *,
+    instrument_id: int,
+    delta_shares: Decimal,
+) -> tuple[PositionLot, ...]:
+    current_total = sum(
+        (lot.shares for lot in lots if lot.instrument_id == instrument_id),
+        _ZERO,
+    )
+    target_total = int(current_total + delta_shares)
+    if current_total <= _ZERO or target_total <= 0:
+        return tuple(lots)
+    ratio = Decimal(target_total) / current_total
+    return rescale_lots_for_conversion(
+        lots,
+        instrument_id=instrument_id,
+        target_total_shares=target_total,
+        exact_shares_fn=lambda sh: Decimal(sh) * ratio,
+    )
+
+
+def apply_ledger_event_to_lots(
+    lots: Sequence[PositionLot],
+    event: LotLedgerEventInput,
+) -> tuple[PositionLot, ...]:
+    """Advance FIFO ``PositionLot`` state for one effective account ledger event."""
+    if event.instrument_id is None:
+        return tuple(lots)
+    kind = event.event_type.upper()
+    if kind in {"BUY", "OPENING_POSITION", "TRANSFER_IN"} and event.quantity > _ZERO:
+        cost = (
+            event.gross_amount + event.fees + event.tax
+            if kind == "BUY"
+            else event.gross_amount
+        )
+        return add_position_lot(
+            lots,
+            PositionLot(
+                lot_id=event.event_id,
+                instrument_id=event.instrument_id,
+                ticker=event.ticker,
+                acquired_date=event.trade_date,
+                shares=event.quantity,
+                total_cost_cny=max(_ZERO, cost),
+            ),
+        )
+    if kind in {"SELL", "TRANSFER_OUT"} and event.quantity > _ZERO:
+        try:
+            return consume_lots_fifo(
+                lots,
+                instrument_id=event.instrument_id,
+                shares_to_consume=event.quantity,
+            ).remaining_lots
+        except ValueError:
+            return tuple(lots)
+    if kind in {"SPLIT", "MERGE"} and event.quantity != _ZERO:
+        return _apply_split_or_merge_to_lots(
+            lots,
+            instrument_id=event.instrument_id,
+            delta_shares=event.quantity,
+        )
+    return tuple(lots)
+
+
+def transfer_cb_lots_to_stock(
+    lots: Sequence[PositionLot],
+    request: CbConversionTransferRequest,
+) -> CbConversionTransferResult:
+    """
+    Transfer 100% of FIFO-consumed CB ``PositionLot`` book cost into a stock lot.
+
+    Invariants:
+    - ``cash_delta_cny == Decimal("0")``
+    - ``created_stock_lot.total_cost_cny == consumed_cb_cost`` (100% cost conservation)
+    - ``created_stock_lot.acquired_date == trade_date`` (holding period resets)
+    - ``created_stock_lot.cum_taxable_div_per_share == Decimal("0")``
+    """
+    consumption = consume_lots_fifo(
+        lots,
+        instrument_id=request.cb_instrument_id,
+        shares_to_consume=request.convert_cb_shares,
+    )
+    stock_lot = PositionLot(
+        lot_id=f"cbconv:{request.transfer_pair_id}",
+        instrument_id=request.stock_instrument_id,
+        ticker=request.stock_ticker,
+        acquired_date=request.trade_date,
+        shares=request.converted_stock_shares,
+        total_cost_cny=consumption.consumed_cost_cny,
+        cum_taxable_div_per_share=_ZERO,
+    )
+    return CbConversionTransferResult(
+        updated_lots=add_position_lot(consumption.remaining_lots, stock_lot),
+        created_stock_lot=stock_lot,
+        transferred_cost_cny=consumption.consumed_cost_cny,
+        cash_delta_cny=_ZERO,
     )

@@ -122,6 +122,11 @@ export function StrategyPortfolioJointSimSection({
 						<dt className="font-sans text-xs text-(--text-tertiary)">GC001 闲置逆回购收益</dt>
 						<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 							¥{jointResultVm.gc001RepoIncomeCny.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+							{jointResultVm.gc001RealRateCoverageRatio > 0 && (
+								<span className="ml-1.5 text-xs font-normal text-(--text-secondary)">
+									真实利率覆盖 {formatPct(jointResultVm.gc001RealRateCoverageRatio)}
+								</span>
+							)}
 						</dd>
 					</div>
 					<div>

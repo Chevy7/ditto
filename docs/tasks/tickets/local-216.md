@@ -6,16 +6,16 @@
 - 负责人：未认领
 - 父票：无（Pre-`v0.1.0` 全量收口总纲 **Stage S5** 终局收官票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册](../../../packages/data/docs/data-manual.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md)
-- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · `local-222`（Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · `local-223`（已核销，Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · `local-224`（已核销，Phase G8 跨市场多品类 37 表与实时六组看板） · [local-204](local-204.md)（Stage S4 39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-204](local-204.md)（前端 V15 17 路由底座 `local-202`/`203` 已全部核销就绪；待 `local-221 → local-222 → local-223 → local-224 → local-204` 依序收口后推进本票并签发 `v0.1.0` Tag）
-- 创建：2026-12-19 · 更新：2026-12-22
+- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-204`（已核销，Stage S4 39 表多资产、`StrategyDecisionCore`、真联合资金池 Track 2 与 `PositionLot` 批次账） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（已核销，Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · `local-222`（已核销，Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · `local-223`（已核销，Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · `local-224`（已核销，Phase G8 跨市场多品类 37 表与实时六组看板） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：无（前置 `local-204` 及 `local-202`/`203`/`221`..`224` 均已核销，当前唯一无阻塞 Pre-`v0.1.0` 终局收官 Frontier）
+- 创建：2026-12-19 · 更新：2026-12-23
 - GitHub 同步：无
 
 ---
 
 ## Problem Statement
 
-Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化工作站定位。在 `local-221`–`local-224`（34→37 表分品类正交存储、`AlignedLakeReader` 时间拓扑、摄取自愈、`C0–C3` 分级、AST 信号门与跨市场六组实时看板）和 [local-204](local-204.md)（39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账）夯实底层平台后，围绕个人投资者**每晚 `20:30` 审阅次日信号、早盘 `09:20` 券商挂单前最后一公里复核、以及日常分红扣税与手工交割对账**的真实实盘工作流，还剩 5 项决定“敢不敢拿真金白银跟单”的信任闭环缺口：
+Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化工作站定位。在 `local-221`–`local-224`（34→37 表分品类正交存储、`AlignedLakeReader` 时间拓扑、摄取自愈、`C0–C3` 分级、AST 信号门与跨市场六组实时看板）和 `local-204`（39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账）夯实底层平台后，围绕个人投资者**每晚 `20:30` 审阅次日信号、早盘 `09:20` 券商挂单前最后一公里复核、以及日常分红扣税与手工交割对账**的真实实盘工作流，还剩 5 项决定“敢不敢拿真金白银跟单”的信任闭环缺口：
 
 1. **决策面缺乏按策略真实依赖裁剪的溯源可信度呈现**：`local-222` `G6C` 在运维面（`/system`）建立了 39 表五维 SLO、应急源血统 `data_provenance` 与 `authority_tier`，但每日交易高频页（`/` 今日驾驶舱与 `/portfolio/signals` 次日信号）顶栏仍停留于笼统的全湖计数，未向决策者直观呈现“**当前这套策略实际引用的 $M$ 张表**是否全部来自交易所法定披露、是否混入供应商估算模型列、宏观指标顺延了几天、或当日是否启用了 `eltdx`/`fuyao` 应急行情源”。
 2. **`Manual` / `Paper` 账本缺少 A 股“派息全额入账 + 卖出日 FIFO 差别化红利税补扣”、TWR+XIRR 双收益对照及 `Paper` 原始价精确回撤重放（`local-206` B2）**：
@@ -30,7 +30,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 
 ## Solution
 
-零新增第三方生产依赖、零 SQLite `user_version` 重建迁移，深度复用 `local-221` 双时钟 `AlignedLakeReader`、`local-222` `extract_strategy_ast_datasets` / `authority_tier` / `data_provenance` 以及 [local-204](local-204.md) `PositionLot` / `StrategyDecisionCore`，按 **3 个正交原子 PR 批次（`S5A → S5B → S5C`）** 完成个人实盘信任终局收口并签发 `v0.1.0`：
+零新增第三方生产依赖、零 SQLite `user_version` 重建迁移，深度复用 `local-221` 双时钟 `AlignedLakeReader`、`local-222` `extract_strategy_ast_datasets` / `authority_tier` / `data_provenance` 以及 `local-204` `PositionLot` / `StrategyDecisionCore`，按 **3 个正交原子 PR 批次（`S5A → S5B → S5C`）** 完成个人实盘信任终局收口并签发 `v0.1.0`：
 
 1. **批次 `S5A`（`D1` + `D5`：AST 同源分层数据可信度胶囊与 Active 策略代际重算 Diff）**：打通策略级数据血统摘要 DTO 与 `/`、`/portfolio/signals` 顶栏可信度胶囊，并落地严格限定在策略 AST 依赖域内的无副作用代际重算 Diff 抽屉。
 2. **批次 `S5B`（`D2`：双阶段派息、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益/7 项资金守恒与 `Paper` 原始价回撤重放 [`local-206` B2]）**：基于 `PositionLot` 与 `wave1` 分红事件表闭合股票/ETF/转债转股税务与派息记账、双收益指标、7 项净值守恒断言及 `wave2_signal_automation.py` 未复权收盘价 + 完整账本重放精确回撤。
@@ -61,7 +61,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
    - **阶段一（除权/派息日）**：A 股派息（`cash_div_per_share_pretax`）、送红股（`bonus_share_ratio`）、资本公积转增（`transfer_share_ratio`）及场内公募 ETF 分红（`cash_div_per_unit`）当日 **100% 税前全额入账**（暂不扣缴个税）；送转新增股份并入母 `PositionLot`（严格继承母批次原始 `acquired_date`，按比例摊薄每股成本与每股累计应税股息 `cum_taxable_div_per_share`）；
    - **阶段二（A 股股票卖出转让交割日，中登 FIFO 核算补税）**：
      - 持股期限 $T_{\text{hold}}$（按自然月/年对日口径自批次 `acquired_date` 至卖出交割日）：$T_{\text{hold}} \le 1\text{ 个月}$ 税率 **`0.20`**；$1\text{ 个月} < T_{\text{hold}} \le 1\text{ 年}$ 税率 **`0.10`**；$T_{\text{hold}} > 1\text{ 年}$ **免税（`0.0`）**；
-     - **应税基数铁律**：仅含该 FIFO 卖出批次持有期内获派的 **现金股利** + **送红股（`bonus_share_ratio`，按每股 `1.00` 元法定面值计入税基）**；股份发行溢价形成的 **资本公积转增（`transfer_share_ratio`）** 与 **场内公募 ETF 分红** 税基恒为 **`0`**；由 [local-204](local-204.md) `S4C` **可转债转股（`TRANSFER_IN`）** 生成的正股 `PositionLot` 按中登规定自**转股交割日**起算 `acquired_date`，且转股时初始 `cum_taxable_div_per_share = 0`（转股前债券付息不混入正股红利税基）；
+     - **应税基数铁律**：仅含该 FIFO 卖出批次持有期内获派的 **现金股利** + **送红股（`bonus_share_ratio`，按每股 `1.00` 元法定面值计入税基）**；股份发行溢价形成的 **资本公积转增（`transfer_share_ratio`）** 与 **场内公募 ETF 分红** 税基恒为 **`0`**；由 `local-204` `S4C` **可转债转股（`TRANSFER_IN`）** 生成的正股 `PositionLot` 按中登规定自**转股交割日**起算 `acquired_date`，且转股时初始 `cum_taxable_div_per_share = 0`（转股前债券付息不混入正股红利税基）；
    - **三账户交互差异**：`Paper` 自动跟跑在除权日自动落库 `CASH_DIVIDEND` / `STOCK_DISTRIBUTION`（含份额拆合 `SPLIT`/`MERGE`）并在卖出命中 `< 1 年` 应税批次时自动追加 `DIVIDEND_TAX_WITHHOLDING` 扣现；`Manual` 在 `/` 与 `/portfolio/accounts` 生成待确认入账/补税卡片供用户一键核对入账。
 2. **Portfolio Performance 式双收益指标（AIP-140 `0..1` 小数）与 7 项资金守恒硬断言**：
    - 在 `/portfolio/accounts` 顶栏与 `/portfolio/review` 资金核对条并列输出 **`twr_rate`**（时间加权收益率，剔除外部出入金择时评价策略交易水平）与 **`mwr_xirr_rate`**（资金加权内部收益率，直接采用 `local-223` 显式授权给 `ditto_portfolio` 的 `scipy.optimize.brentq` 区间保底求根，避免手写牛顿法在多次大额申赎或极端负收益区间发散）；
@@ -121,4 +121,4 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 
 - 不连接券商自动报单，也不代扣真实券商柜台税款（所有派息与红利税均服务于本地 `Paper` 写实仿真与 `Manual` 交割对账核验）。
 - 不涉及个人综合所得年度汇算清缴或其他非证券类税种，严格限定在沪深北场内股票、公募 ETF 与可转债转股的法定股息红利差别化个人所得税口径。
-- 不触发任何 SQLite 或 Parquet 破坏性 Schema 迁移（完全运行在 `local-221` + `local-224` + [local-204](local-204.md) 定稿的 39 表分品类数据湖与 64 单数 `STRICT` SQLite 表之上）。
+- 不触发任何 SQLite 或 Parquet 破坏性 Schema 迁移（完全运行在 `local-221` + `local-224` + `local-204` 定稿的 39 表分品类数据湖与 64 单数 `STRICT` SQLite 表之上）。

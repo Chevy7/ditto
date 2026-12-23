@@ -13,9 +13,9 @@
   - **Phase G5（已完结核销）**：`local-221`（`G5A → G5B-1 → G5B-2 → G5C → G5D`，PR #97/#98/#99/#101/#103 全部合入并完成本机 16 年 27→34 表 + 三库 `v3`/`v2`/`v7` 零网络离线切库核销）
   - **Phase G6（已完结核销）**：`local-222`（`G6A` PR #105 / `G6B` PR #106 / `G6C` PR #107 全部合入并完成本机 16 年 34 表 `calendar_hole_audit` 验真核销）
   - **Phase G7（已完结核销）**：`local-223`（`G7A` PR #109 `fe72a26e0` / `G7B` PR #110 `57f14e290` 全部合入核销：Loguru 单栈宽事件、`spawn` 子进程日志闭环、Webhook 脱敏加固、OpenTelemetry 骨架彻底退役、卸载 `opentelemetry-*`/`xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控激活 `scipy`、可选 `duckdb` 研究组与 Ruff `ASYNC`/`TID251` + AST 门禁）
-  - **Phase G8（已完结核销）**：`local-224`（`G8A` PR #112 `07c0eee7a` / `G8B` PR #113 `872998381` / `G8C` 全部合入核销：34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 本机 222,799 行回补与 37/37 Doctor 签收］+ Tier 2 纯内存按需六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备 + `/api/v1/markets/live-overview` + Web `/markets` V15 六组矩阵］；当前唯一研发 Frontier 已移交 [local-204](../tasks/tickets/local-204.md)）
-  - **Stage S4**：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重、`ditto_application.research` 门面，含 `local-150`/`155` · **当前唯一研发 Frontier，无阻塞**）
-  - **Stage S5**：[local-216](../tasks/tickets/local-216.md)（`S5A → S5B → S5C`，AST 同源分层数据可信度胶囊、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`09:20` 竞价与隔夜增量复核、整手诊断与代际重算 Diff，含 `local-206` `B2` · Blocked by `local-204`）
+  - **Phase G8（已完结核销）**：`local-224`（`G8A` PR #112 `07c0eee7a` / `G8B` PR #113 `872998381` / `G8C` PR #114 全部合入核销：34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 本机 222,799 行回补与 37/37 Doctor 签收］+ Tier 2 纯内存按需六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备 + `/api/v1/markets/live-overview` + Web `/markets` V15 六组矩阵］）
+  - **Stage S4（已完结核销）**：`local-204`（`S4A` PR #115 `c06ad05ec` / `S4B` PR #116 `47ac242c8` / `S4C` 全部合入核销：LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重/债转股结转、`ditto_application.research` 门面与外部信号路径白名单，含 `local-150`/`155`）
+  - **Stage S5**：[local-216](../tasks/tickets/local-216.md)（`S5A → S5B → S5C`，AST 同源分层数据可信度胶囊、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`09:20` 竞价与隔夜增量复核、整手诊断与代际重算 Diff，含 `local-206` `B2` · **当前唯一无阻塞 Pre-`v0.1.0` 终局收官 Frontier**）
 
 ---
 
@@ -304,9 +304,9 @@ local-220: 2010–2026 16年全史回补                      Phase G5 (local-22
 
 ---
 
-## 4. Stage S4（[`local-204`](../tasks/tickets/local-204.md)）逐批细化执行清单（排在 Phase G5–G8 `local-221`–`local-224` 之后）
+## 4. Stage S4（`local-204`，已完结核销）逐批细化执行清单（排在 Phase G5–G8 `local-221`–`local-224` 之后）
 
-> **目标**：在 Phase G5（34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议）、Phase G6（AIMD/熔断、**Web `/system` 批量冷启动统一**、硬依赖 DAG、空洞自愈与 AST 单策略信号门）、Phase G7（单栈日志与 `pyrate-limiter`）及 Phase G8（跨市场 37 表 OHLC 补齐与实时六组看板）收官后，以零二次数据库迁移落地共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测与 **39 表正交多资产数据湖**（新增 `cb_bar_daily` + `rate_exchange_repo_daily`），完整技术规格以 [`local-204`](../tasks/tickets/local-204.md) 为权威准绳：
+> **目标**：在 Phase G5（34 表分品类三层正交解耦、64 单数 `STRICT` SQLite 表含预建 `reference.cb_profile`、`AlignedLakeReader` 双协议）、Phase G6（AIMD/熔断、**Web `/system` 批量冷启动统一**、硬依赖 DAG、空洞自愈与 AST 单策略信号门）、Phase G7（单栈日志与 `pyrate-limiter`）及 Phase G8（跨市场 37 表 OHLC 补齐与实时六组看板）收官后，以零二次数据库迁移落地共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测与 **39 表正交多资产数据湖**（新增 `cb_bar_daily` + `rate_exchange_repo_daily`），全部三批（`S4A` PR #115 / `S4B` PR #116 / `S4C`）已完成合入并核销：
 > - **`S4A`**：LEAN 五段式零 I/O `StrategyDecisionCore`（Track 1 / Track 2 / Wave 2 / Paper 四端同源）+ `target_diff` 边界收敛（`local-155` T+0 隔夜余量限卖、`local-150` 最小调仓门槛与同日整手+零股合并计佣）+ 不可变 `PositionLot` 配股接入 Track 2 + 基于 `AlignedLakeReader` 的因果 `MacroRegimeEvaluator`（消费 `rate_cn_yield_daily` + `rate_us_yield_daily` + `idx_valuation_daily` + `eq_bar_daily`）。
 > - **`S4B`**（原 Web `/system` 冷启动已前移并入 `local-222 G6A`）：纯粹聚焦**真多策略联合资金池 Track 2 轧差回测**——无预存 `eod_signal_package` 时实时生成成员 PIT 权重、60 日因果收益驱动 `inverse_vol` / `risk_parity`、未复权实价 + `InstrumentMicrostructure` 写实撮合、以及消费 `reference.futures_product` + `fut_index_basis_daily` 的期货真实保证金冻结与展期基差损益。
 > - **`S4C`**：填充 `reference.instrument`（`cb`/`repo`）与 `reference.cb_profile`，新增第 38 表 **`cb_bar_daily`**（纯 `(instrument_id, trade_date)` 主键，`cb_call` 严格按公告 `available_date <= trade_date` 因果门控）与第 39 表 **`rate_exchange_repo_daily`**（上交所 `204001.SH` `GC001` + 深交所 `131810.SZ` `R-001` `weighted_avg_rate` `0..1`）；打通因果强赎 30 日满 15 日计数、回测真实逆回购日利率、复用 `ledger_event.idempotency_key` 的交割单行指纹幂等去重与债转股 `PositionLot` 成本结转、以及同包门面 `ditto_application.research` 与外部信号路径白名单校验。

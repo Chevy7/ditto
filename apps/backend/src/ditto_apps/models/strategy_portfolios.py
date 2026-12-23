@@ -297,6 +297,7 @@ class JointCashSimulationResponse(BaseModel):
     netted_total_cost_cny: float
     realized_netting_savings_cny: float
     gc001_repo_income_cny: float
+    gc001_real_rate_coverage_ratio: float = 0.0
     futures_hedge_pnl_cny: float
     futures_roll_cost_cny: float
     realized_unhedged_beta: float | None = None

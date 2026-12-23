@@ -21,12 +21,13 @@ from ditto_backtest.multi_asset import (
 )
 from ditto_backtest.vectorized.engine import select_rebalance_mask
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.microstructure import (
     AssetClassKind,
     InstrumentMicrostructure,
     resolve_instrument_microstructure,
 )
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import (
     FuturesProductRow,
     InstrumentMasterRow,
@@ -632,4 +633,102 @@ def build_futures_bar_point(
         pre_settle=_opt_float(row.get("pre_settle")),
         basis=_opt_float(row.get("basis")),
         is_roll_day=bool(row.get("is_roll_day") or False),
+    )
+
+
+def _resolve_repo_instrument_ids(
+    reference_store: ReferenceReaderPort,
+) -> tuple[int | None, int | None]:
+    preferred_iid: int | None = None
+    fallback_iid: int | None = None
+    repo_rows = reference_store.list_instruments(asset_class="repo")
+    if isinstance(repo_rows, Sequence):
+        for row in repo_rows:
+            code = row.ts_code.upper()
+            if code == "204001.SH":
+                preferred_iid = row.instrument_id
+            elif code == "131810.SZ":
+                fallback_iid = row.instrument_id
+    return preferred_iid, fallback_iid
+
+
+def _extract_repo_rates_from_frame(
+    df: pl.DataFrame,
+    *,
+    preferred_iid: int | None,
+    fallback_iid: int | None,
+) -> dict[str, float]:
+    primary: dict[str, float] = {}
+    secondary: dict[str, float] = {}
+    for row in df.iter_rows(named=True):
+        td = row.get("trade_date")
+        iid_raw = row.get("instrument_id")
+        rate = _opt_float(row.get("weighted_avg_rate"))
+        if rate is None:
+            rate = _opt_float(row.get("close_rate"))
+        if td is None or iid_raw is None or rate is None or rate < 0.0:
+            continue
+        iso = td.isoformat() if isinstance(td, date) else str(td)[:_ISO_DATE_LEN]
+        iid = int(iid_raw)
+        if preferred_iid is not None and iid == preferred_iid:
+            primary[iso] = rate
+        elif fallback_iid is not None and iid == fallback_iid:
+            secondary[iso] = rate
+    return {**secondary, **primary}
+
+
+def load_exchange_repo_rates(
+    *,
+    clock: QueryClock,
+    start_date: date,
+    cutoff: date,
+    lake_query: LakeQueryService,
+    reference_store: ReferenceReaderPort,
+) -> dict[str, float]:
+    """
+    Load ``rate_exchange_repo_daily`` annualized rates (``0..1``) via aligned reader.
+
+    Prefers SSE ``204001.SH`` (GC001) and falls back to SZSE ``131810.SZ`` (R-001)
+    when GC001 is missing for a date. Returns ``{}`` when neither repo instrument
+    is registered in ``reference.instrument`` (never widens to all instruments).
+    """
+    preferred_iid, fallback_iid = _resolve_repo_instrument_ids(reference_store)
+    target_iids = [i for i in (preferred_iid, fallback_iid) if i is not None]
+    effective_cutoff = min(cutoff, clock.as_of_date)
+    window_start = start_date - timedelta(days=10)
+    if not target_iids or effective_cutoff < window_start:
+        return {}
+
+    open_days = reference_store.list_trading_days(window_start, effective_cutoff)
+    if not open_days:
+        return {}
+
+    spine_df = pl.DataFrame(
+        {
+            "instrument_id": [iid for iid in target_iids for _ in open_days],
+            "trade_date": [td for _ in target_iids for td in open_days],
+        },
+        schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+    )
+    decision_phase = (
+        ClockPhase.PRE_OPEN if clock.phase == "PRE_OPEN" else ClockPhase.POST_CLOSE
+    )
+    spine = EvaluationSpine(frame=spine_df, decision_phase=decision_phase)
+
+    try:
+        df = lake_query.query_aligned(
+            "rate_exchange_repo_daily",
+            spine=spine,
+            clock=clock,
+            columns=("weighted_avg_rate", "close_rate"),
+        )
+    except (FileNotFoundError, KeyError, LookupError):
+        return {}
+    if not isinstance(df, pl.DataFrame) or df.is_empty():
+        return {}
+
+    return _extract_repo_rates_from_frame(
+        df,
+        preferred_iid=preferred_iid,
+        fallback_iid=fallback_iid,
     )

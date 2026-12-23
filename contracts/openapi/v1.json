@@ -26401,6 +26401,11 @@
             "title": "Futures Roll Count",
             "type": "integer"
           },
+          "gc001_real_rate_coverage_ratio": {
+            "default": 0.0,
+            "title": "Gc001 Real Rate Coverage Ratio",
+            "type": "number"
+          },
           "gc001_repo_income_cny": {
             "title": "Gc001 Repo Income Cny",
             "type": "number"

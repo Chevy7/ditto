@@ -321,6 +321,14 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ColumnNonNullSla("pb", 0.98),
     ),
     "rate_cn_yield_daily": (ColumnNonNullSla("yield_rate", 1.0),),
+    "rate_exchange_repo_daily": (
+        ColumnNonNullSla("close_rate", 0.99),
+        ColumnNonNullSla("weighted_avg_rate", 0.99),
+    ),
+    "cb_bar_daily": (
+        ColumnNonNullSla("close", 0.99),
+        ColumnNonNullSla("conversion_value", 0.95),
+    ),
     "rate_us_yield_daily": (
         ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("yield_rate", 1.0),

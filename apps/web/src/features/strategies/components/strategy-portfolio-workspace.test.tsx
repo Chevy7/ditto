@@ -248,6 +248,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			netted_total_cost_cny: 7_200,
 			realized_netting_savings_cny: 5_200,
 			gc001_repo_income_cny: 1_850,
+			gc001_real_rate_coverage_ratio: 0.92,
 			futures_hedge_pnl_cny: -18_000,
 			futures_roll_cost_cny: 620,
 			futures_roll_basis_spread_cny: 8_600,

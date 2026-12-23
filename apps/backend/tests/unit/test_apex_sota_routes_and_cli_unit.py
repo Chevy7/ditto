@@ -137,7 +137,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
         save_token=True,
         probe_fn=lambda _t: (5000, None),
     )
-    assert d_pro.ready_datasets == 37
+    assert d_pro.ready_datasets == 39
     assert "专业档" in d_pro.tier_summary
     assert (tmp_path / "config" / "tushare.env").is_file()
 
@@ -178,7 +178,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
         )
         out_json = capsys.readouterr().out
         parsed = orjson.loads(out_json)
-        assert parsed["total_datasets"] == 37
+        assert parsed["total_datasets"] == 39
         assert parsed["detected_points"] == 2000
 
     with patch(
@@ -194,7 +194,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
             json_output=False,
         )
         captured = capsys.readouterr()
-        assert "37 表数据湖积分降级矩阵" in captured.out
+        assert "39 表数据湖积分降级矩阵" in captured.out
         assert "2023-01-01" in captured.out
         assert "low pts" in captured.err
 

@@ -2,10 +2,10 @@
 version: "15.0"
 name: Ditto V15 Mist / Carbon
 description: >
-  Local-first A-share stock and ETF quantitative decision, intraday microstructure,
-  paper-trading, and manual-account workstation built on the V15 Mist (Glacier Silver)
-  and Carbon (Pure Obsidian) OKLCH design system, 52px/44px/28px desktop shell, and
-  17 authoritative product routes.
+  Local-first A-share stock, ETF, and convertible bond quantitative decision,
+  intraday microstructure, paper-trading, and manual-account workstation built on
+  the 39-table Data Lake v2, V15 Mist (Glacier Silver) and Carbon (Pure Obsidian)
+  OKLCH design system, 52px/44px/28px desktop shell, and 17 authoritative routes.
 
 colors:
   # ── L1 Neutral Primitives — Mist (Glacier Silver Light Default) ──

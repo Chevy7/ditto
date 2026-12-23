@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ditto_execution.statements.parsers import (
+    CB_CONVERSION_TAG,
     BrokerTemplate,
     DittoStandardCsvParser,
     ParsedStatementEvent,
@@ -16,11 +17,14 @@ from ditto_execution.statements.parsers import (
     SymbolResolver,
     TonghuashunStatementParser,
     build_reference_symbol_resolver,
+    compute_statement_row_fingerprint,
     decode_statement_bytes,
+    parse_account_statement,
     parse_statement,
 )
 
 __all__ = [
+    "CB_CONVERSION_TAG",
     "BrokerTemplate",
     "DittoStandardCsvParser",
     "ParsedStatementEvent",
@@ -34,6 +38,8 @@ __all__ = [
     "SymbolResolver",
     "TonghuashunStatementParser",
     "build_reference_symbol_resolver",
+    "compute_statement_row_fingerprint",
     "decode_statement_bytes",
+    "parse_account_statement",
     "parse_statement",
 ]

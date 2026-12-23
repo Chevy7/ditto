@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 0bae02bc0c8b78dc1388375258b0e587af71b3afbec6d9b0c92adfed65261fd5
+ * Schema SHA-256: a2117574842c92b8ca5a6cb4bf27673676d4e3ac2c7044e5bcf0351d3ba0ba10
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -13793,6 +13793,11 @@ export interface components {
              * @default 0
              */
             futures_roll_count: number;
+            /**
+             * Gc001 Real Rate Coverage Ratio
+             * @default 0
+             */
+            gc001_real_rate_coverage_ratio: number;
             /** Gc001 Repo Income Cny */
             gc001_repo_income_cny: number;
             /** Gross Turnover */
