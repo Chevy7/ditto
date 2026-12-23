@@ -1131,7 +1131,7 @@ class TestTPlusOne:
         assert plan.blocked_orders[0].intended_quantity == 500
 
     def test_t0_sell_not_capped(self) -> None:
-        """T+0 标的: 可卖出全部 quantity。"""
+        """local-155: T+0 标的同样以早盘已交收 available_quantity 为当日可卖上限。"""
         av = _account_view(
             positions={
                 1: Position(
@@ -1161,11 +1161,12 @@ class TestTPlusOne:
         )
 
         sell_orders = [o for o in plan.orders if o.instrument_id == 1]
-        assert sum(o.quantity for o in sell_orders) == 1000
-        assert len(plan.blocked_orders) == 0
+        assert sum(o.quantity for o in sell_orders) == 500
+        assert len(plan.blocked_orders) == 1
+        assert plan.blocked_orders[0].intended_quantity == 500
 
     def test_no_rules_t1_not_applied(self) -> None:
-        """无规则时 T+1 不生效（使用 effective_qty 上限）。"""
+        """local-155: 无规则时同样受 available_quantity 上限约束，防止盘前卖空误拒。"""
         av = _account_view(
             positions={
                 1: Position(
@@ -1190,9 +1191,8 @@ class TestTPlusOne:
             trade_date="2026-03-21",
         )
 
-        # 无规则: sell capped at effective_qty (1000)
         sell_orders = [o for o in plan.orders if o.instrument_id == 1]
-        assert sum(o.quantity for o in sell_orders) == 1000
+        assert sum(o.quantity for o in sell_orders) == 500
 
 
 # ---------------------------------------------------------------------------
@@ -1456,7 +1456,7 @@ class TestRounding100Plus1:
         assert buy_orders[0].quantity == 500
 
     def test_sell_350_splits_round_and_odd(self) -> None:
-        """卖出 350 → 整手 300 + 零股 50（2 笔订单）。"""
+        """local-150: 卖出 350 合并为单一卖单 350（避免双倍 ¥5 最低佣金）。"""
         av = _account_view(
             positions={
                 1: _position(
@@ -1481,9 +1481,9 @@ class TestRounding100Plus1:
             for o in plan.orders
             if o.instrument_id == 1 and o.direction == OrderSide.SELL
         ]
-        quantities = sorted([o.quantity for o in sell_orders])
-        assert len(sell_orders) == 2
-        assert quantities == [50, 300]
+        quantities = [o.quantity for o in sell_orders]
+        assert len(sell_orders) == 1
+        assert quantities == [350]
 
     def test_sell_exact_lot_no_split(self) -> None:
         """卖出 300 → 1 笔订单（无零股）。"""

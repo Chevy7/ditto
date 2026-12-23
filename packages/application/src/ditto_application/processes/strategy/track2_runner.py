@@ -28,17 +28,14 @@ from ditto_backtest.lake_provider import (
     load_lake_stock_status,
     resolve_lake_roster,
 )
+from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
 from ditto_backtest.simulation import BrokerageModel, SlippageModel
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.statistics import BacktestReport
 from ditto_backtest.steps import StepContext
 from ditto_backtest.tearsheet_analytics import build_tearsheet_analytics
-from ditto_backtest.vectorized.engine import (
-    apply_weight_constraints,
-    compute_risk_parity_weights_np,
-    select_rebalance_mask,
-)
+from ditto_backtest.vectorized.engine import select_rebalance_mask
 from ditto_backtest.vectorized.models import (
     TRADING_DAYS_PER_YEAR,
     VectorizedBacktestResult,
@@ -90,6 +87,12 @@ from ditto_risk.pre_trade import (
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
+from ditto_strategy.decision_core import (
+    CoreAllocationMethod,
+    clamp_target_weights,
+    compute_raw_allocation_weights,
+)
+from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
@@ -169,6 +172,8 @@ class Track2RunRequest:
     end_date: date
     as_of_date: date | None
     initial_cash: float
+    paid_rights: tuple[PaidRightsTerms, ...] = ()
+    paid_rights_policy: PaidRightsPolicy = PaidRightsPolicy.SUBSCRIBE_AFFORDABLE
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,6 +460,20 @@ def _build_causal_context(
         macro_regime_filter=spec.regime.macro_regime_filter,
         benchmark_series=bench_series,
     )
+    if spec.regime.macro_regime_filter == "risk_on_only" and close_dates:
+        macro_dates = [
+            date.fromisoformat(d_s)
+            for d_s in close_dates
+            if start_date <= date.fromisoformat(d_s) <= cutoff
+        ]
+        risk_off_map = evaluate_macro_risk_off_map(
+            lake_reader=dual_speed.panel_builder.aligned_lake_reader,
+            reference_store=dual_speed.panel_builder.reference_store,
+            dates=macro_dates,
+            clock=clock,
+        )
+        if risk_off_map is not None:
+            macro_off = {day.isoformat(): flag for day, flag in risk_off_map.items()}
     return _CausalContextData(
         scores_by_date=scores_by_date,
         vol20_by_date=vol20_by_date,
@@ -893,32 +912,30 @@ def _compute_raw_weights_for_day(
             current_weights_by_id=current_weights_by_id,
             investable=investable,
         )
-    if method == "score_weight":
-        vals = np.asarray([scores[i] for i in selected_ids], dtype=np.float64)
-        shifted = vals - float(vals.min()) + _MIN_VOL_FLOOR
-        total = float(shifted.sum())
-        return shifted / total if total > _ZERO_TOL else np.full(k, 1.0 / k)
-    if method in {"inverse_vol", "risk_parity"}:
-        vols = causal.vol20_by_date.get(day_s, {})
-        fallback_v = np.asarray(
-            [vols.get(i, 0.02) for i in selected_ids], dtype=np.float64
-        )
+    core_method: CoreAllocationMethod = (
+        method
+        if method in ("equal_weight", "score_weight", "inverse_vol", "risk_parity")
+        else "equal_weight"
+    )
+    score_arr = np.asarray([float(scores[i]) for i in selected_ids], dtype=np.float64)
+    vols = causal.vol20_by_date.get(day_s, {})
+    vol_arr = np.asarray(
+        [float(vols.get(i, 0.02)) for i in selected_ids], dtype=np.float64
+    )
+    close_win: npt.NDArray[np.float64] | None = None
+    if core_method == "risk_parity":
         t_idx = causal.close_history_idx.get(day_s)
-        if (
-            method == "risk_parity"
-            and t_idx is not None
-            and all(i in causal.close_id_col for i in selected_ids)
-        ):
+        if t_idx is not None and all(i in causal.close_id_col for i in selected_ids):
             cols = [causal.close_id_col[i] for i in selected_ids]
             start = max(0, t_idx - _RISK_PARITY_LOOKBACK)
             close_win = causal.close_matrix[start : t_idx + 1, cols]
-            return compute_risk_parity_weights_np(close_win, fallback_v)
-        safe = np.where(
-            np.isfinite(fallback_v) & (fallback_v > _MIN_VOL_FLOOR), fallback_v, 0.02
-        )
-        inv = 1.0 / safe
-        return inv / float(inv.sum())
-    return np.full(k, 1.0 / float(k), dtype=np.float64)
+    return compute_raw_allocation_weights(
+        method=core_method,
+        scores=score_arr,
+        volatilities=vol_arr,
+        close_window=close_win,
+        risk_parity_lookback=_RISK_PARITY_LOOKBACK,
+    )
 
 
 def _evaluate_regime_gate(
@@ -1111,14 +1128,26 @@ class _StrategyBundlePlanner:
             else:
                 final_w = raw_w.copy()
         else:
-            final_w, cap_clips, min_drops = apply_weight_constraints(
+            ind_map = causal_ind = self._causal.industry_by_date.get(day_s, {})
+            industries = (
+                tuple(causal_ind.get(i) for i in selected)
+                if self._spec.allocation.max_industry_weight is not None and ind_map
+                else None
+            )
+            clamped = clamp_target_weights(
                 raw_w,
-                investable=investable,
+                cash_target=max(0.0, 1.0 - investable),
                 max_single_weight=self._spec.allocation.max_single_weight,
                 min_weight=self._spec.allocation.min_weight,
+                max_industry_weight=self._spec.allocation.max_industry_weight,
+                industries=industries,
+                redistribute_cap_excess=True,
             )
-            self._counters.single_weight_cap_clips += cap_clips
-            self._counters.min_weight_drops += min_drops
+            final_w = clamped.weights
+            self._counters.single_weight_cap_clips += (
+                clamped.single_weight_cap_clips + clamped.industry_cap_clips
+            )
+            self._counters.min_weight_drops += clamped.min_weight_drops
 
         target_vol = self._spec.regime.target_vol_annual
         if target_vol is None or target_vol <= _ZERO_TOL:
@@ -1508,6 +1537,8 @@ def _build_track2_env(
     clock: QueryClock,
     initial_cash: float,
     lake_market: LakeMarketReader,
+    paid_rights_bundle: tuple[tuple[PaidRightsTerms, ...], PaidRightsPolicy]
+    | None = None,
 ) -> _Track2Env:
     asset_class: Literal["stock", "etf"] = (
         "etf" if spec.universe.asset_class == "etf" else "stock"
@@ -1688,6 +1719,12 @@ def _build_track2_env(
             settlement_model=AShareSettlementModel(trading_calendar=settlement_days),
         ),
         rules_getter=_rules_getter,
+        paid_rights=paid_rights_bundle[0] if paid_rights_bundle else (),
+        paid_rights_policy=(
+            paid_rights_bundle[1]
+            if paid_rights_bundle and paid_rights_bundle[0]
+            else None
+        ),
         record_execution_gaps=True,
     )
     data_feed = ProviderBackedDataFeed(
@@ -1849,6 +1886,11 @@ def run_strategy_track2(
         clock=clock,
         initial_cash=request.initial_cash,
         lake_market=lake_market,
+        paid_rights_bundle=(
+            (request.paid_rights, request.paid_rights_policy)
+            if request.paid_rights
+            else None
+        ),
     )
 
     run_id = f"v3-{uuid.uuid4().hex[:8]}"
@@ -2006,6 +2048,11 @@ def run_strategy_track2_isolated(
         clock=clock,
         initial_cash=request.initial_cash,
         lake_market=lake_market,
+        paid_rights_bundle=(
+            (request.paid_rights, request.paid_rights_policy)
+            if request.paid_rights
+            else None
+        ),
     )
 
     run_id = f"drift-iso-{uuid.uuid4().hex[:8]}"

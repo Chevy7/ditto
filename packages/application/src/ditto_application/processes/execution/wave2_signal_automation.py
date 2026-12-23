@@ -55,9 +55,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.microstructure import (
     InstrumentMicrostructure,
     resolve_instrument_microstructure,
-    round_order_quantity,
 )
-from ditto_kernel.order import OrderSide
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import logger
@@ -74,10 +72,6 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.cash import CashBook
-from ditto_portfolio.rebalancing.allocation import (
-    InverseVolAllocator,
-    RiskParityAllocator,
-)
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
     estimate_causal_covariance,
@@ -100,6 +94,19 @@ from ditto_risk.kill_switch import (
     KillSwitchLevel,
     KillSwitchPolicy,
 )
+from ditto_strategy.decision_core import (
+    DEFAULT_RISK_PARITY_LOOKBACK,
+    CoreAllocationMethod,
+    TargetDiffExecutionPlannerStage,
+    TargetDiffPlanRequest,
+    TradeFeeConfig,
+    clamp_target_weights,
+    compute_raw_allocation_weights,
+    compute_risk_parity_weights,
+    historical_stamp_duty_rate,
+    historical_transfer_fee_rate,
+)
+from ditto_strategy.macro_regime import MacroRegimeEvaluator, MacroRegimeSnapshot
 from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.portfolio_store import (
@@ -149,8 +156,6 @@ _WEEKEND_WEEKDAY: Final[int] = 5
 _AUTO_FOLLOW_COMPLETED_REASON: Final[str] = "auto_follow_completed"
 _STOCK_COMMISSION_RATE: Final[float] = 0.0003
 _STOCK_MIN_COMMISSION: Final[float] = 5.0
-_STOCK_STAMP_DUTY: Final[float] = 0.0005
-_STOCK_TRANSFER_FEE: Final[float] = 0.00001
 _MIN_COV_OBSERVATIONS: Final[int] = 5
 _RISK_ON_MIN_SAMPLES: Final[int] = 5
 _BIWEEKLY_DAYS: Final[int] = 10
@@ -253,6 +258,7 @@ class _RebalancePlanRequest:
 
     all_iids: list[int]
     current_qty: dict[int, int]
+    available_qty: dict[int, int]
     target_weights: dict[int, float]
     available_cash: float
     equity: float
@@ -918,6 +924,7 @@ class Wave2EodSignalAutomation:
 
         masked, _ = apply_tradable_mask(panel, mask_cfg)
         bench_vals: tuple[float, ...] | None = None
+        macro_snapshot: MacroRegimeSnapshot | None = None
         if (
             spec.regime.benchmark_ma_window is not None
             or spec.regime.macro_regime_filter == "risk_on_only"
@@ -926,12 +933,18 @@ class Wave2EodSignalAutomation:
                 signal_date=signal_date,
                 window=max(60, int(spec.regime.benchmark_ma_window or 60)),
             )
-        # Block 3 · Market breadth & benchmark MA overlays (strictly PIT <= signal_date)
+        if spec.regime.macro_regime_filter == "risk_on_only":
+            macro_snapshot = MacroRegimeEvaluator(
+                lake_reader=self._panel_builder.aligned_lake_reader,
+                reference_store=self._reference_store,
+            ).evaluate_date(trade_date=signal_date, clock=clock)
+        # Block 3 · Market breadth, macro regime & benchmark MA (strictly PIT)
         regime_off_note = _evaluate_regime_overlay(
             masked,
             spec=spec,
             signal_date=signal_date,
             benchmark_vals=bench_vals,
+            macro_snapshot=macro_snapshot,
         )
         if regime_off_note is not None:
             pkg = self._defensive_or_empty_package(
@@ -1387,6 +1400,14 @@ class Wave2EodSignalAutomation:
             prior_weights=prior_weights,
         )
 
+        kept_selected = tuple(
+            iid for iid in selected if weights_by_id.get(iid, 0.0) > _EPS
+        )
+        dropped_holdings = tuple(
+            iid
+            for iid in selected
+            if weights_by_id.get(iid, 0.0) <= _EPS and iid in prior_holdings
+        )
         items: list[EodSignalItem] = [
             _build_equity_signal_item(
                 spec=spec,
@@ -1402,7 +1423,7 @@ class Wave2EodSignalAutomation:
                     industry=ind_map.get(iid, "Unclassified"),
                 ),
             )
-            for iid in selected
+            for iid in kept_selected
         ]
         if def_id is not None and defensive_alloc > _EPS:
             items.append(
@@ -1424,7 +1445,9 @@ class Wave2EodSignalAutomation:
                     inst_meta=inst_meta,
                 )
             )
-        exited_all = tuple(dict.fromkeys((*buffer_res.exited, *sorted(stopped_set))))
+        exited_all = tuple(
+            dict.fromkeys((*buffer_res.exited, *dropped_holdings, *sorted(stopped_set)))
+        )
         items.extend(
             _build_equity_signal_item(
                 spec=spec,
@@ -1600,6 +1623,9 @@ class Wave2EodSignalAutomation:
         current_qty = {
             int(p.instrument_id): int(p.quantity) for p in snapshot.positions
         }
+        available_qty = {
+            int(p.instrument_id): int(p.available_quantity) for p in snapshot.positions
+        }
         target_weights = {
             item.instrument_id: item.target_weight
             for item in pkg.items
@@ -1631,13 +1657,15 @@ class Wave2EodSignalAutomation:
             _RebalancePlanRequest(
                 all_iids=all_iids,
                 current_qty=current_qty,
+                available_qty=available_qty,
                 target_weights=target_weights,
                 available_cash=float(snapshot.cash.available),
                 equity=equity,
                 bars=bars,
                 inst_meta=inst_meta,
                 binding=binding,
-            )
+            ),
+            trade_date=trade_date,
         )
         # Skip any order leg already recorded before an interrupted run.
         sells = [
@@ -1721,9 +1749,11 @@ class Wave2EodSignalAutomation:
     def _resolve_rebalance_micro(
         meta: InstrumentMasterRow | None,
     ) -> tuple[InstrumentMicrostructure, bool]:
-        is_etf = meta is not None and meta.asset_class == "etf"
+        raw_asset = (meta.asset_class if meta is not None else "stock").strip().lower()
+        asset_class = raw_asset if raw_asset in {"etf", "cb", "stock"} else "stock"
+        is_etf = asset_class == "etf"
         micro = resolve_instrument_microstructure(
-            asset_class="etf" if is_etf else "stock",
+            asset_class=asset_class,
             board=meta.board if meta is not None else None,
             ticker=meta.ts_code if meta is not None else "",
             exchange=meta.exchange if meta is not None else None,
@@ -1740,12 +1770,11 @@ class Wave2EodSignalAutomation:
     def _plan_rebalance_orders(
         cls,
         plan: _RebalancePlanRequest,
+        *,
+        trade_date: date,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-        sells: list[tuple[int, int]] = []
-        raw_buys: list[tuple[int, int, float, InstrumentMicrostructure, bool]] = []
-        slip = plan.binding.slippage_bps / 10_000.0
-        projected_cash = plan.available_cash
-
+        prices: dict[int, float] = {}
+        microstructures: dict[int, InstrumentMicrostructure] = {}
         for iid in plan.all_iids:
             bar = plan.bars.get(iid)
             if bar is None:
@@ -1753,66 +1782,31 @@ class Wave2EodSignalAutomation:
             ref_px = _pick_bar_price(bar, plan.binding.price_mode)
             if ref_px <= 0.0:
                 continue
-            micro, is_etf = cls._resolve_rebalance_micro(plan.inst_meta.get(iid))
-            cur = plan.current_qty.get(iid, 0)
-            tgt_w = plan.target_weights.get(iid, 0.0)
-            xfer_rate = 0.0 if is_etf else _STOCK_TRANSFER_FEE
-            buy_unit_cost = ref_px * (1.0 + slip + _STOCK_COMMISSION_RATE + xfer_rate)
-            raw_tgt_qty = (
-                int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
-                if tgt_w > 0.0
-                else 0
-            )
-            tgt_qty = round_order_quantity(OrderSide.BUY, raw_tgt_qty, 0, micro)
-            delta = tgt_qty - cur
-            if delta < 0:
-                sell_qty = round_order_quantity(OrderSide.SELL, abs(delta), cur, micro)
-                if sell_qty > 0:
-                    sells.append((iid, sell_qty))
-                    sell_px = ref_px * max(0.0, 1.0 - slip)
-                    gross_proceeds = sell_qty * sell_px
-                    comm = max(
-                        0.0 if is_etf else _STOCK_MIN_COMMISSION,
-                        gross_proceeds * _STOCK_COMMISSION_RATE,
-                    )
-                    tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
-                    xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
-                    projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
-            else:
-                buy_qty = round_order_quantity(OrderSide.BUY, delta, 0, micro)
-                if buy_qty > 0:
-                    raw_buys.append((iid, buy_qty, ref_px, micro, is_etf))
+            prices[iid] = ref_px
+            micro, _ = cls._resolve_rebalance_micro(plan.inst_meta.get(iid))
+            microstructures[iid] = micro
 
-        buys: list[tuple[int, int]] = []
-        for iid, desired_qty, ref_px, micro, is_etf in raw_buys:
-            buy_px = ref_px * (1.0 + slip)
-            min_comm = 0.0 if is_etf else _STOCK_MIN_COMMISSION
-            rate = _STOCK_COMMISSION_RATE + (0.0 if is_etf else _STOCK_TRANSFER_FEE)
-            # Cap desired_qty to what projected_cash can genuinely fund after fees.
-            affordable_qty = desired_qty
-            while affordable_qty >= micro.min_buy_qty:
-                gross = affordable_qty * buy_px
-                fee = max(min_comm, gross * _STOCK_COMMISSION_RATE) + (
-                    0.0 if is_etf else gross * _STOCK_TRANSFER_FEE
-                )
-                total_need = gross + fee
-                if total_need <= projected_cash + 1e-9:
-                    projected_cash -= total_need
-                    buys.append((iid, affordable_qty))
-                    break
-                # Step down by buy_step_qty while preserving min_buy_qty.
-                max_gross = max(0.0, (projected_cash - min_comm) / (1.0 + rate))
-                next_qty = round_order_quantity(
-                    OrderSide.BUY,
-                    int(max_gross // max(buy_px, _EPS)),
-                    0,
-                    micro,
-                )
-                stepped = affordable_qty - micro.buy_step_qty
-                affordable_qty = (
-                    min(stepped, next_qty) if next_qty < affordable_qty else stepped
-                )
-        return sells, buys
+        sell_orders, buy_orders = TargetDiffExecutionPlannerStage.plan_orders(
+            TargetDiffPlanRequest(
+                target_weights=plan.target_weights,
+                current_qty=plan.current_qty,
+                available_qty=plan.available_qty,
+                prices=prices,
+                equity_cny=plan.equity,
+                available_cash_cny=plan.available_cash,
+                trade_date=trade_date,
+                microstructures=microstructures,
+                fee_config=TradeFeeConfig(
+                    commission_rate=_STOCK_COMMISSION_RATE,
+                    use_historical_segmented_rates=True,
+                ),
+                slippage_bps=plan.binding.slippage_bps,
+            )
+        )
+        return (
+            [(o.instrument_id, o.quantity) for o in sell_orders],
+            [(o.instrument_id, o.quantity) for o in buy_orders],
+        )
 
     def _execute_planned_orders(
         self,
@@ -1904,10 +1898,14 @@ class Wave2EodSignalAutomation:
                             if (meta is not None and meta.settlement_cycle is not None)
                             else 1
                         ),
-                        commission_rate=0.0003,
-                        min_commission=0.0 if is_etf else 5.0,
-                        stamp_duty_rate=0.0 if is_etf else 0.0005,
-                        transfer_fee_rate=0.0 if is_etf else 0.00001,
+                        commission_rate=_STOCK_COMMISSION_RATE,
+                        min_commission=0.0 if is_etf else _STOCK_MIN_COMMISSION,
+                        stamp_duty_rate=historical_stamp_duty_rate(
+                            trade_date, asset_class=micro.asset_class
+                        ),
+                        transfer_fee_rate=historical_transfer_fee_rate(
+                            trade_date, asset_class=micro.asset_class
+                        ),
                     ),
                     assumption=PaperFillAssumptionInput(
                         assumption_id=f"auto-follow-{binding.price_mode}",
@@ -2523,24 +2521,50 @@ def _check_index_below_ma(
     return None
 
 
+def _evaluate_macro_risk_on(
+    hist: pl.DataFrame,
+    *,
+    benchmark_vals: Sequence[float] | None,
+    macro_snapshot: MacroRegimeSnapshot | None,
+) -> str | None:
+    if macro_snapshot is not None and (
+        macro_snapshot.regime_mode == "full_macro"
+        or macro_snapshot.breadth_ratio is not None
+    ):
+        if not macro_snapshot.is_risk_on:
+            return (
+                f"macro_risk_on_only:{macro_snapshot.state}"
+                f":{macro_snapshot.regime_mode}"
+            )
+        return None
+    return _check_index_below_ma(
+        hist,
+        window=60,
+        min_samples=_RISK_ON_MIN_SAMPLES,
+        reason="macro_risk_on_only_below_ma60",
+        benchmark_vals=benchmark_vals,
+    )
+
+
 def _evaluate_regime_overlay(
     panel: pl.DataFrame,
     *,
     spec: StrategySpec,
     signal_date: date,
     benchmark_vals: Sequence[float] | None = None,
+    macro_snapshot: MacroRegimeSnapshot | None = None,
 ) -> str | None:
     pcol = _adj_price_col(panel)
     if (
         spec.regime.breadth_min_pct is None
         and spec.regime.benchmark_ma_window is None
         and spec.regime.macro_regime_filter != "risk_on_only"
-    ) or (pcol is None and benchmark_vals is None):
+    ) or (pcol is None and benchmark_vals is None and macro_snapshot is None):
         return None
     hist = panel.filter(pl.col("trade_date") <= signal_date)
-    if hist.is_empty():
+    if hist.is_empty() and macro_snapshot is None:
         return None
-    if spec.regime.breadth_min_pct is not None:
+    if spec.regime.breadth_min_pct is not None and not hist.is_empty():
         note = _check_breadth_overlay(
             hist,
             breadth_min_pct=spec.regime.breadth_min_pct,
@@ -2548,7 +2572,9 @@ def _evaluate_regime_overlay(
         )
         if note is not None:
             return note
-    if spec.regime.benchmark_ma_window is not None:
+    if spec.regime.benchmark_ma_window is not None and (
+        not hist.is_empty() or benchmark_vals is not None
+    ):
         win = spec.regime.benchmark_ma_window
         note = _check_index_below_ma(
             hist,
@@ -2560,12 +2586,10 @@ def _evaluate_regime_overlay(
         if note is not None:
             return note
     if spec.regime.macro_regime_filter == "risk_on_only":
-        return _check_index_below_ma(
+        return _evaluate_macro_risk_on(
             hist,
-            window=60,
-            min_samples=_RISK_ON_MIN_SAMPLES,
-            reason="macro_risk_on_only_below_ma60",
             benchmark_vals=benchmark_vals,
+            macro_snapshot=macro_snapshot,
         )
     return None
 
@@ -2607,10 +2631,7 @@ def _compute_target_weights(
 ) -> dict[int, float]:
     if not selected:
         return {}
-    investable = max(0.0, 1.0 - spec.allocation.cash_target)
     method = spec.allocation.allocation_method
-    raw_weights: dict[int, float]
-
     if method in {
         "cvxpy_turnover_penalized",
         "cvxpy_cvar",
@@ -2626,43 +2647,125 @@ def _compute_target_weights(
             industry_map=industry_map or {},
         )
     has_px = _adj_price_col(panel) is not None
-    if method == "risk_parity" and has_px:
-        raw_weights = _compute_risk_parity_weights(
-            selected=selected,
-            panel=panel,
-            signal_date=signal_date,
-            cash_target=spec.allocation.cash_target,
-        )
-    elif method == "inverse_vol" and has_px:
-        raw_weights = _compute_inverse_vol_weights(
-            selected=selected,
-            panel=panel,
-            signal_date=signal_date,
-            cash_target=spec.allocation.cash_target,
-        )
-    elif method == "score_weight":
-        vals = [scores.get(iid, 0.0) for iid in selected]
-        shift = -min(vals) + 1.0 if min(vals) <= 0.0 else 0.0
-        pos = [v + shift for v in vals]
-        total_s = sum(pos)
-        raw_weights = (
-            {
-                iid: (p / total_s) * investable
-                for iid, p in zip(selected, pos, strict=True)
-            }
-            if total_s > _EPS
-            else {iid: investable / len(selected) for iid in selected}
-        )
-    else:
-        raw_weights = {iid: investable / len(selected) for iid in selected}
-
-    cap = spec.allocation.max_single_weight
-    capped = {iid: min(cap, max(0.0, w)) for iid, w in raw_weights.items()}
-    return _apply_industry_weight_cap(
-        capped,
-        ind_cap=spec.allocation.max_industry_weight,
-        industry_map=industry_map,
+    core_method: CoreAllocationMethod = (
+        method
+        if method in ("equal_weight", "score_weight", "inverse_vol", "risk_parity")
+        else "equal_weight"
     )
+    if core_method in ("risk_parity", "inverse_vol") and not has_px:
+        core_method = "equal_weight"
+
+    score_arr = np.asarray(
+        [float(scores.get(iid, 0.0)) for iid in selected], dtype=np.float64
+    )
+    vol_arr: np.ndarray | None = None
+    close_win: np.ndarray | None = None
+    if core_method in ("inverse_vol", "risk_parity"):
+        vol_arr = _extract_selected_vol20_arr(
+            selected=selected, panel=panel, signal_date=signal_date
+        )
+    if core_method == "risk_parity":
+        close_win = _extract_selected_close_window_60d(
+            selected=selected, panel=panel, signal_date=signal_date
+        )
+
+    raw_arr = compute_raw_allocation_weights(
+        method=core_method,
+        scores=score_arr,
+        volatilities=vol_arr,
+        close_window=close_win,
+        risk_parity_lookback=DEFAULT_RISK_PARITY_LOOKBACK,
+    )
+    industries = (
+        tuple((industry_map or {}).get(iid) for iid in selected)
+        if spec.allocation.max_industry_weight is not None and industry_map
+        else None
+    )
+    clamped = clamp_target_weights(
+        raw_arr,
+        cash_target=spec.allocation.cash_target,
+        max_single_weight=spec.allocation.max_single_weight,
+        min_weight=spec.allocation.min_weight,
+        max_industry_weight=spec.allocation.max_industry_weight,
+        industries=industries,
+        redistribute_cap_excess=True,
+    )
+    return {
+        int(iid): float(w)
+        for iid, w in zip(selected, clamped.weights.tolist(), strict=True)
+        if float(w) > _EPS
+    }
+
+
+def _extract_selected_vol20_arr(
+    *,
+    selected: tuple[int, ...],
+    panel: pl.DataFrame,
+    signal_date: date,
+) -> np.ndarray:
+    pcol = _adj_price_col(panel) or "close"
+    sub = (
+        panel.filter(
+            (pl.col("trade_date") <= signal_date)
+            & pl.col("instrument_id").is_in(list(selected))
+        )
+        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
+                "ret"
+            )
+        )
+        .drop_nulls("ret")
+        .group_by("instrument_id")
+        .agg(pl.col("ret").tail(20).std().alias("volatility"))
+    )
+    vol_map = {
+        int(r["instrument_id"]): float(r["volatility"])
+        for r in sub.iter_rows(named=True)
+        if r["volatility"] is not None
+        and math.isfinite(float(r["volatility"]))
+        and float(r["volatility"]) > _EPS
+    }
+    return np.asarray([vol_map.get(iid, 0.02) for iid in selected], dtype=np.float64)
+
+
+def _extract_selected_close_window_60d(
+    *,
+    selected: tuple[int, ...],
+    panel: pl.DataFrame,
+    signal_date: date,
+) -> np.ndarray:
+    pcol = _adj_price_col(panel) or "close"
+    n = len(selected)
+    sub = (
+        panel.filter(
+            (pl.col("trade_date") <= signal_date)
+            & pl.col("instrument_id").is_in(list(selected))
+        )
+        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
+        .sort("trade_date")
+    )
+    if sub.is_empty():
+        return np.empty((0, n), dtype=np.float64)
+    pivoted = (
+        sub.pivot(values="_px", index="trade_date", on="instrument_id")
+        .sort("trade_date")
+        .tail(DEFAULT_RISK_PARITY_LOOKBACK + 1)
+    )
+    cols_arr: list[np.ndarray] = []
+    for iid in selected:
+        cname = str(iid)
+        if cname in pivoted.columns:
+            cols_arr.append(
+                pivoted[cname]
+                .cast(pl.Float64, strict=False)
+                .fill_null(float("nan"))
+                .to_numpy()
+            )
+        else:
+            cols_arr.append(np.full(pivoted.height, np.nan, dtype=np.float64))
+    return np.column_stack(cols_arr)
 
 
 def _compute_cvxpy_turnover_weights(
@@ -2810,41 +2913,23 @@ def _compute_risk_parity_weights(
     signal_date: date,
     cash_target: float,
 ) -> dict[int, float]:
-    pcol = _adj_price_col(panel) or "close"
-    sub = (
-        panel.filter(
-            (pl.col("trade_date") <= signal_date)
-            & pl.col("instrument_id").is_in(list(selected))
-        )
-        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
-        .sort(["instrument_id", "trade_date"])
-        .with_columns(
-            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
-                "ret"
-            )
-        )
-        .drop_nulls("ret")
+    if not selected:
+        return {}
+    close_win = _extract_selected_close_window_60d(
+        selected=selected, panel=panel, signal_date=signal_date
     )
-    pivoted = sub.pivot(values="ret", index="trade_date", on="instrument_id").sort(
-        "trade_date"
+    vol_arr = _extract_selected_vol20_arr(
+        selected=selected, panel=panel, signal_date=signal_date
     )
-    col_names = [str(iid) for iid in selected]
-    present = [c for c in col_names if c in pivoted.columns]
-    n = len(selected)
-    if len(present) == n and pivoted.height >= _MIN_COV_OBSERVATIONS:
-        mat = pivoted.select(col_names).fill_null(0.0).to_numpy().astype(np.float64)
-        cov = np.atleast_2d(np.cov(mat, rowvar=False))
-        cov = cov + np.eye(n, dtype=np.float64) * 1e-6
-    else:
-        cov = np.eye(n, dtype=np.float64) * 0.04
-    frame = pl.DataFrame({"instrument_id": list(selected)})
-    allocated = RiskParityAllocator(
-        cash_target=cash_target,
-        covariance=tuple(tuple(float(v) for v in row) for row in cov.tolist()),
-    ).allocate(frame)
+    raw = compute_risk_parity_weights(
+        close_win,
+        vol_arr,
+        lookback_days=DEFAULT_RISK_PARITY_LOOKBACK,
+    )
+    investable = max(0.0, 1.0 - cash_target)
     return {
-        int(row["instrument_id"]): float(row["weight"])
-        for row in allocated.iter_rows(named=True)
+        int(iid): float(w) * investable
+        for iid, w in zip(selected, raw.tolist(), strict=True)
     }
 
 
@@ -2855,40 +2940,20 @@ def _compute_inverse_vol_weights(
     signal_date: date,
     cash_target: float,
 ) -> dict[int, float]:
-    pcol = _adj_price_col(panel) or "close"
-    sub = (
-        panel.filter(
-            (pl.col("trade_date") <= signal_date)
-            & pl.col("instrument_id").is_in(list(selected))
-        )
-        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
-        .sort(["instrument_id", "trade_date"])
-        .with_columns(
-            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
-                "ret"
-            )
-        )
-        .drop_nulls("ret")
-        .group_by("instrument_id")
-        .agg(pl.col("ret").tail(20).std().alias("volatility"))
+    if not selected:
+        return {}
+    vol_arr = _extract_selected_vol20_arr(
+        selected=selected, panel=panel, signal_date=signal_date
     )
-    vol_map = {
-        int(r["instrument_id"]): float(r["volatility"])
-        for r in sub.iter_rows(named=True)
-        if r["volatility"] is not None
-        and math.isfinite(float(r["volatility"]))
-        and float(r["volatility"]) > _EPS
-    }
-    frame = pl.DataFrame(
-        {
-            "instrument_id": list(selected),
-            "volatility": [vol_map.get(iid, 0.02) for iid in selected],
-        }
+    raw = compute_raw_allocation_weights(
+        method="inverse_vol",
+        scores=np.zeros(len(selected), dtype=np.float64),
+        volatilities=vol_arr,
     )
-    allocated = InverseVolAllocator(cash_target=cash_target).allocate(frame)
+    investable = max(0.0, 1.0 - cash_target)
     return {
-        int(row["instrument_id"]): float(row["weight"])
-        for row in allocated.iter_rows(named=True)
+        int(iid): float(w) * investable
+        for iid, w in zip(selected, raw.tolist(), strict=True)
     }
 
 

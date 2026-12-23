@@ -406,6 +406,11 @@ class FactorPanelBuilder:
         self._external_signal_store = external_signal_store
 
     @property
+    def aligned_lake_reader(self) -> FactorLakePort:
+        """Return the narrow ``AlignedLakeReader`` port bound to this builder."""
+        return self._lake
+
+    @property
     def reference_store(self) -> ReferenceReaderPort:
         """Return the underlying RPO=0 security master & trading calendar reader."""
         return self._reference_store

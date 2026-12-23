@@ -151,9 +151,9 @@ test.describe.serial("backtest research loop: multi-run NAV compare, research ju
 
 		await page.getByRole("tab", { name: "成交" }).click();
 		await expect(page.locator("[data-info-unit='trade-record']")).toHaveCount(20);
-		await expect(page.getByText("显示 1–20 / 31 笔已平仓交易")).toBeVisible();
+		await expect(page.getByText("显示 1–20 / 30 笔已平仓交易")).toBeVisible();
 		await page.getByRole("button", { name: "下一页" }).press("Enter");
-		await expect(page.getByText("显示 21–31 / 31 笔已平仓交易")).toBeVisible();
+		await expect(page.getByText("显示 21–30 / 30 笔已平仓交易")).toBeVisible();
 
 		const exportButton = page.getByRole("button", { name: "导出全部已平仓交易 CSV" });
 		await exportButton.focus();
@@ -165,7 +165,7 @@ test.describe.serial("backtest research loop: multi-run NAV compare, research ju
 		const dataRows = csv
 			.split("\n")
 			.filter((line) => line && !line.startsWith("#") && !line.startsWith("trade_date,"));
-		expect(dataRows).toHaveLength(31);
+		expect(dataRows).toHaveLength(30);
 
 		// Keyboard drill-down: evidence drawer -> instrument chart buy marker -> return link
 		const firstEvidence = page.locator("[data-testid^='trade-evidence-']").first();

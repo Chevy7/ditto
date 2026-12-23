@@ -229,7 +229,7 @@ class TestRotationDayBuys:
 
     @pytest.mark.parametrize(
         ("engine_version", "final_nav"),
-        [("0.1.0", 1_245_785.81), ("0.2.0", 1_116_243.22)],
+        [("0.1.0", 1_245_801.04), ("0.2.0", 1_116_243.22)],
     )
     def test_older_engines_keep_rejecting_rotation_buys(
         self, tmp_path: Path, engine_version: str, final_nav: float

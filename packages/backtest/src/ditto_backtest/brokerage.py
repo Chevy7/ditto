@@ -7,8 +7,9 @@ BacktestBrokerage 是 state owner, 持有可变 Account 实例,
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
+from decimal import Decimal
 
 from ditto_execution.brokerage import ProcessInput
 from ditto_execution.errors import FillProcessingError
@@ -59,6 +60,16 @@ __all__ = ["BacktestBrokerage"]
 # 买单资金不足的原因词，与 Paper 成交拒绝用同一个词
 # （ditto_execution/paper/reality.py）；原因词按仓库惯例各自写字面量。
 _INSUFFICIENT_CASH = "insufficient_cash"
+
+
+@dataclass(frozen=True, slots=True)
+class _FillAttemptContext:
+    market: MarketSnapshot
+    trade_date: str
+    step_time: datetime
+    rules: InstrumentRules
+    slippage: float
+    funded_buys_only: bool
 
 
 # ---------------------------------------------------------------------------
@@ -245,17 +256,53 @@ class BacktestBrokerage:
         allocations: list[PaidShareAllocation] = []
         for issue_id, state in self._paid_rights_state.items():
             terms = self._paid_rights[issue_id]
-            allocation = terms.allocation(state.registered_quantity)
+            full_allocation = terms.allocation(state.registered_quantity)
+            allocation = terms.allocation(
+                state.registered_quantity,
+                max_shares=state.subscribed_quantity,
+            )
             if day == terms.payment_date and state.stage is PaidRightsStage.REGISTERED:
                 stage = PaidRightsStage.NO_WHOLE_SHARES
+                subscribed_qty: int | None = None
                 if state.registered_quantity > 0 and self._paid_rights_policy is None:
                     raise ValueError(f"paid rights policy missing: {issue_id}")
-                if allocation.quantity:
+                if full_allocation.quantity:
                     stage = PaidRightsStage.DECLINED
                     if self._paid_rights_policy is PaidRightsPolicy.SUBSCRIBE:
-                        self._account.reserve_paid_subscription(allocation)
+                        self._account.reserve_paid_subscription(full_allocation)
                         stage = PaidRightsStage.PAID
-                self._paid_rights_state[issue_id] = replace(state, stage=stage)
+                        subscribed_qty = full_allocation.quantity
+                    elif (
+                        self._paid_rights_policy
+                        is PaidRightsPolicy.SUBSCRIBE_AFFORDABLE
+                    ):
+                        spendable = max(
+                            0.0,
+                            min(
+                                self._account.cash.available,
+                                self._account.cash.settled,
+                            ),
+                        )
+                        affordable_shares = (
+                            int(Decimal(str(spendable)) // terms.subscription_price)
+                            if terms.subscription_price > Decimal("0")
+                            else full_allocation.quantity
+                        )
+                        actual_alloc = terms.allocation(
+                            state.registered_quantity,
+                            max_shares=affordable_shares,
+                        )
+                        if actual_alloc.quantity > 0:
+                            self._account.reserve_paid_subscription(actual_alloc)
+                            stage = PaidRightsStage.PAID
+                            subscribed_qty = actual_alloc.quantity
+                        else:
+                            subscribed_qty = 0
+                self._paid_rights_state[issue_id] = replace(
+                    state,
+                    stage=stage,
+                    subscribed_quantity=subscribed_qty,
+                )
             elif day == terms.ex_date and state.stage is PaidRightsStage.PAID:
                 self._account.credit_paid_subscription(allocation)
                 self._register_frozen(
@@ -291,7 +338,11 @@ class BacktestBrokerage:
             terms = self._paid_rights[state.issue_id]
             if terms.record_date > day:
                 continue
-            allocation = terms.allocation(state.registered_quantity)
+            full_allocation = terms.allocation(state.registered_quantity)
+            allocation = terms.allocation(
+                state.registered_quantity,
+                max_shares=state.subscribed_quantity,
+            )
             stage = state.stage
             if day < terms.payment_date:
                 stage = PaidRightsStage.REGISTERED
@@ -299,6 +350,13 @@ class BacktestBrokerage:
                 stage = PaidRightsStage.PAID
             allocated = stage is PaidRightsStage.ALLOCATED
             listed = day >= terms.sellable_on
+            forfeited = (
+                max(0, full_allocation.quantity - allocation.quantity)
+                if stage in (PaidRightsStage.PAID, PaidRightsStage.ALLOCATED)
+                else (
+                    full_allocation.quantity if stage is PaidRightsStage.DECLINED else 0
+                )
+            )
             decisions.append(
                 PaidRightsDecision(
                     issue_id=state.issue_id,
@@ -308,7 +366,7 @@ class BacktestBrokerage:
                     policy=self._paid_rights_policy,
                     stage=stage,
                     registered_quantity=state.registered_quantity,
-                    whole_share_quota=allocation.quantity,
+                    whole_share_quota=full_allocation.quantity,
                     subscription_price=float(terms.subscription_price),
                     paid_cash=allocation.cost
                     if allocated or stage is PaidRightsStage.PAID
@@ -323,6 +381,7 @@ class BacktestBrokerage:
                         for declared, source in terms.issuer_sources
                         if declared <= day
                     ),
+                    forfeited_quantity=forfeited,
                 )
             )
         return tuple(decisions)
@@ -396,10 +455,13 @@ class BacktestBrokerage:
             if terms is None or state.issue_id in paid or state.registered_quantity < 0:
                 raise ValueError(f"invalid paid rights checkpoint: {state.issue_id}")
             if state.stage in (PaidRightsStage.PAID, PaidRightsStage.ALLOCATED):
-                allocation = terms.allocation(state.registered_quantity)
-                if (
-                    allocation.quantity <= 0
-                    or self._paid_rights_policy is not PaidRightsPolicy.SUBSCRIBE
+                allocation = terms.allocation(
+                    state.registered_quantity,
+                    max_shares=state.subscribed_quantity,
+                )
+                if allocation.quantity <= 0 or self._paid_rights_policy not in (
+                    PaidRightsPolicy.SUBSCRIBE,
+                    PaidRightsPolicy.SUBSCRIBE_AFFORDABLE,
                 ):
                     raise ValueError(
                         f"invalid paid rights subscription: {state.issue_id}"
@@ -408,7 +470,11 @@ class BacktestBrokerage:
                     reserved += allocation.cost
             if (
                 state.stage is PaidRightsStage.DECLINED
-                and self._paid_rights_policy is not PaidRightsPolicy.DECLINE
+                and self._paid_rights_policy
+                not in (
+                    PaidRightsPolicy.DECLINE,
+                    PaidRightsPolicy.SUBSCRIBE_AFFORDABLE,
+                )
             ):
                 raise ValueError(f"invalid paid rights decline: {state.issue_id}")
             paid[state.issue_id] = state
@@ -563,66 +629,20 @@ class BacktestBrokerage:
         )
 
         if isinstance(outcome, Filled):
-            model_qty = _model_quantity(ticket, outcome)
-            # Re-estimate market-impact slippage at the actual capped quantity so
-            # ADV/volume-capped fills are not overcharged at uncapped order size.
-            effective_slippage = (
-                self._model.slippage_model.estimate(
-                    remaining_order.with_quantity(model_qty),
-                    market,
-                    definition,
-                )
-                if model_qty < remaining_order.quantity
-                else slippage
+            filled_or_none, outcome = self._finalize_filled_ticket(
+                ticket,
+                outcome,
+                _FillAttemptContext(
+                    market=market,
+                    trade_date=trade_date,
+                    step_time=step_time,
+                    rules=(definition, trading_rule, fee_schedule),
+                    slippage=slippage,
+                    funded_buys_only=funded_buys_only,
+                ),
             )
-            fill_price, paid_slippage = self._fill_price(
-                ticket.order,
-                outcome.fill_event.fill_price,
-                effective_slippage,
-                definition,
-                market,
-            )
-            fill_qty = model_qty
-            if funded_buys_only and ticket.order.direction == OrderSide.BUY:
-                fill_qty = self._funded_buy_quantity(
-                    ticket,
-                    model_qty,
-                    fill_price,
-                    definition,
-                    trading_rule,
-                    fee_schedule,
-                )
-                if 0 < fill_qty < model_qty:
-                    trimmed_slippage = self._model.slippage_model.estimate(
-                        remaining_order.with_quantity(fill_qty),
-                        market,
-                        definition,
-                    )
-                    fill_price, paid_slippage = self._fill_price(
-                        ticket.order,
-                        outcome.fill_event.fill_price,
-                        trimmed_slippage,
-                        definition,
-                        market,
-                    )
-            if fill_qty > 0:
-                fill_event = self._build_fill_event(
-                    ticket, fill_qty, fill_price, paid_slippage, step_time, fee_schedule
-                )
-                settle_date = self._model.settlement_model.settle_date(
-                    trade_date,
-                    trading_rule,
-                )
-                self._apply_fill(ticket, fill_event, settle_date)
-                if fill_qty < model_qty:
-                    # 买得起的数量已成交，余量不等待后续资金。
-                    self._record_execution_gap(
-                        ticket, trade_date, _INSUFFICIENT_CASH, False
-                    )
-                    self._order_book.cancel(ticket.order.client_id)
-                return fill_event
-            # 这一段一股都买不起：按资金不足终止，已成交的撤销余量。
-            outcome = NoFill(reason=_INSUFFICIENT_CASH, can_retry=False)
+            if filled_or_none is not None:
+                return filled_or_none
 
         if isinstance(outcome, NoFill):
             self._record_execution_gap(
@@ -633,6 +653,90 @@ class BacktestBrokerage:
         # can_retry=True: 保持 SUBMITTED, 下 step 再试
 
         return None
+
+    def _finalize_filled_ticket(
+        self,
+        ticket: OrderTicket,
+        outcome: Filled,
+        ctx: _FillAttemptContext,
+    ) -> tuple[FillEvent | None, Filled | NoFill]:
+        definition, trading_rule, fee_schedule = ctx.rules
+        remaining_order = ticket.order.with_quantity(ticket.leaves_quantity)
+        model_qty = _model_quantity(ticket, outcome)
+        effective_slippage = (
+            self._model.slippage_model.estimate(
+                remaining_order.with_quantity(model_qty),
+                ctx.market,
+                definition,
+            )
+            if model_qty < remaining_order.quantity
+            else ctx.slippage
+        )
+        fill_price, paid_slippage = self._fill_price(
+            ticket.order,
+            outcome.fill_event.fill_price,
+            effective_slippage,
+            definition,
+            ctx.market,
+        )
+        fill_qty = model_qty
+        if ctx.funded_buys_only and ticket.order.direction == OrderSide.BUY:
+            fill_qty = self._funded_buy_quantity(
+                ticket,
+                model_qty,
+                fill_price,
+                definition,
+                trading_rule,
+                fee_schedule,
+            )
+            if 0 < fill_qty < model_qty:
+                trimmed_slippage = self._model.slippage_model.estimate(
+                    remaining_order.with_quantity(fill_qty),
+                    ctx.market,
+                    definition,
+                )
+                fill_price, paid_slippage = self._fill_price(
+                    ticket.order,
+                    outcome.fill_event.fill_price,
+                    trimmed_slippage,
+                    definition,
+                    ctx.market,
+                )
+        if fill_qty <= 0:
+            return None, NoFill(reason=_INSUFFICIENT_CASH, can_retry=False)
+        fill_event = self._build_fill_event(
+            ticket, fill_qty, fill_price, paid_slippage, ctx.step_time, fee_schedule
+        )
+        if self._sell_would_overdraft_cash(
+            ticket.order.direction, fill_qty, fill_price, fill_event.fee
+        ):
+            return None, NoFill(
+                reason="sell_fee_exceeds_proceeds_negative_cash",
+                can_retry=False,
+            )
+        settle_date = self._model.settlement_model.settle_date(
+            ctx.trade_date,
+            trading_rule,
+        )
+        self._apply_fill(ticket, fill_event, settle_date)
+        if fill_qty < model_qty:
+            self._record_execution_gap(
+                ticket, ctx.trade_date, _INSUFFICIENT_CASH, False
+            )
+            self._order_book.cancel(ticket.order.client_id)
+        return fill_event, outcome
+
+    def _sell_would_overdraft_cash(
+        self,
+        direction: OrderSide,
+        fill_qty: int,
+        fill_price: float,
+        fee: float,
+    ) -> bool:
+        if direction != OrderSide.SELL:
+            return False
+        gross = fill_qty * fill_price
+        return fee > gross and (self._account.cash.available + gross - fee < 0.0)
 
     def _retire(self, ticket: OrderTicket, reason: str, step_time: datetime) -> None:
         """不可重试的未成交：从未成交的订单作废，已有成交的撤销余量。"""
