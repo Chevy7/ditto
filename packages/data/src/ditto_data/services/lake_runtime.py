@@ -33,6 +33,7 @@ from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_smart_share_float_range,
     ref_dividend_window_start,
 )
+from ditto_data.ingestion.fetchers.crypto import fetch_crypto_bar_daily_range
 from ditto_data.ingestion.fetchers.equities import (
     build_equity_adj_refetcher,
     fetch_equity_cyq_perf_dates,
@@ -69,9 +70,14 @@ from ditto_data.ingestion.fetchers.financials_incremental import (
     fetch_equity_financial_raw_window,
     fetch_equity_financial_ttm_incremental,
 )
+from ditto_data.ingestion.fetchers.futures import (
+    fetch_fut_cn_bar_daily_range,
+    fetch_fut_global_bar_daily_range,
+)
 from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
 from ditto_data.ingestion.fetchers.indices_futures import (
     CORE_CN_INDICES,
+    derive_index_futures_basis_from_cn_bars,
     fetch_index_daily_fuyao,
     fetch_index_daily_range,
     fetch_index_futures_basis_range,
@@ -81,6 +87,7 @@ from ditto_data.ingestion.fetchers.indices_futures import (
     fetch_ref_industry_member,
 )
 from ditto_data.ingestion.fetchers.macro_fx import (
+    CrossMarketFetchOptions,
     fetch_commodity_spot_bar_daily_range,
     fetch_fx_bar_daily_range,
 )
@@ -114,7 +121,9 @@ from ditto_data.quality.eltdx_market_sample_audit import (
     MarketSampleAuditReport,
     audit_market_sample_with_eltdx,
 )
+from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.sources.binance import BinanceVisionClient
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
     EmptyLakeBondCurveUnavailableError,
@@ -138,6 +147,8 @@ from ditto_data.sources.tushare.utils.aimd_limiter import (
     register_circuit_open_listener,
     tushare_criticality_tier,
 )
+from ditto_data.sources.twelvedata import TwelveDataClient
+from ditto_data.sources.yahoo import YahooChartClient
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 _WEEKDAY_SATURDAY: Final[int] = 5
@@ -906,6 +917,77 @@ def _finalize_non_trading_index_batch(batch: WaveFetchBatch) -> WaveFetchBatch:
     )
 
 
+def _load_prior_cn_futures_dominant_contracts(
+    lake_reader: LakePartitionReader | None,
+    *,
+    before_date: date,
+) -> dict[int, str]:
+    """Read latest persisted ``dominant_contract`` per instrument before cutoff."""
+    if lake_reader is None:
+        return {}
+    parts = [
+        p
+        for p in (str(before_date.year), str(before_date.year - 1))
+        if p in lake_reader.list_partitions("fut_cn_bar_daily")
+    ]
+    if not parts:
+        return {}
+    try:
+        df = (
+            lake_reader.scan_dataset(
+                "fut_cn_bar_daily",
+                partition_keys=parts,
+                columns=["instrument_id", "trade_date", "dominant_contract"],
+            )
+            .filter(pl.col("trade_date") < before_date)
+            .sort(["instrument_id", "trade_date"])
+            .group_by("instrument_id")
+            .agg(
+                pl.col("dominant_contract")
+                .drop_nulls()
+                .last()
+                .alias("dominant_contract")
+            )
+            .collect()
+        )
+    except (OSError, ValueError, pl.exceptions.PolarsError):
+        return {}
+    return {
+        int(row["instrument_id"]): str(row["dominant_contract"]).strip().upper()
+        for row in df.iter_rows(named=True)
+        if row.get("instrument_id") is not None and row.get("dominant_contract")
+    }
+
+
+def _load_persisted_cn_futures_range(
+    lake_reader: LakePartitionReader | None,
+    *,
+    start_date: date,
+    end_date: date,
+) -> pl.DataFrame | None:
+    """Read persisted ``fut_cn_bar_daily`` rows covering ``[start_date, end_date]``."""
+    if lake_reader is None:
+        return None
+    available = set(lake_reader.list_partitions("fut_cn_bar_daily"))
+    years = [
+        str(y) for y in range(start_date.year, end_date.year + 1) if str(y) in available
+    ]
+    if not years:
+        return None
+    try:
+        frame = (
+            lake_reader.scan_dataset("fut_cn_bar_daily", partition_keys=years)
+            .filter(
+                (pl.col("trade_date") >= start_date)
+                & (pl.col("trade_date") <= end_date)
+            )
+            .collect()
+        )
+    except (OSError, ValueError, pl.exceptions.PolarsError):
+        return None
+    return frame if not frame.is_empty() else None
+
+
 def _call_fetch_index_futures_basis(
     *,
     settings: DataSourceSettings,
@@ -1013,6 +1095,205 @@ def _pledge_weekly_batch_for(
     )
 
 
+def _run_cross_wave_with_provenance(
+    *,
+    ts_settings: DataSourceSettings,
+    catalog_store: LakeCatalogStore,
+    dataset_key: str,
+    partition_key: str,
+    default_source: str,
+    fn: Callable[[TushareClient, list[str]], pl.DataFrame],
+) -> WaveFetchBatch:
+    provenance: list[str] = []
+    batch = _run_tushare_wave_batch(
+        ts_settings=ts_settings,
+        dataset_key=dataset_key,
+        fn=lambda c: fn(c, provenance),
+        partition_key=partition_key,
+        source=default_source,
+        catalog_store=catalog_store,
+    )
+    return replace(batch, source="+".join(provenance) if provenance else batch.source)
+
+
+def _fetch_idx_global_wave_frame(
+    client: TushareClient,
+    provenance: list[str],
+    *,
+    reference_store: ReferenceReaderPort,
+    target_date: date,
+) -> pl.DataFrame:
+    with YahooChartClient() as yahoo_client:
+        return fetch_index_global_range(
+            client=client,
+            start_date=target_date - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
+            end_date=target_date,
+            reference_store=reference_store,
+            yahoo_client=yahoo_client,
+            provenance_out=provenance,
+        )
+
+
+def _fetch_fx_wave_frame(
+    client: TushareClient,
+    provenance: list[str],
+    *,
+    ts_settings: DataSourceSettings,
+    reference_store: ReferenceReaderPort,
+    target_date: date,
+) -> pl.DataFrame:
+    with (
+        TwelveDataClient(api_key=ts_settings.twelvedata_api_key) as td_client,
+        YahooChartClient() as yahoo_client,
+    ):
+        return fetch_fx_bar_daily_range(
+            client=client,
+            reference_store=reference_store,
+            start_date=target_date - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
+            end_date=target_date,
+            options=CrossMarketFetchOptions(
+                twelvedata_client=td_client,
+                yahoo_client=yahoo_client,
+                provenance_out=provenance,
+            ),
+        )
+
+
+def _fetch_commodity_spot_wave_frame(
+    client: TushareClient,
+    provenance: list[str],
+    *,
+    ts_settings: DataSourceSettings,
+    reference_store: ReferenceReaderPort,
+    target_date: date,
+) -> pl.DataFrame:
+    with TwelveDataClient(api_key=ts_settings.twelvedata_api_key) as td_client:
+        return fetch_commodity_spot_bar_daily_range(
+            client=client,
+            reference_store=reference_store,
+            start_date=target_date - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
+            end_date=target_date,
+            options=CrossMarketFetchOptions(
+                twelvedata_client=td_client,
+                include_sge=True,
+                provenance_out=provenance,
+            ),
+        )
+
+
+def _build_cross_market_tushare_wave_handlers(
+    *,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore,
+    ts_settings: DataSourceSettings,
+    lake_reader: LakePartitionReader | None,
+) -> dict[str, Callable[[date], WaveFetchBatch]]:
+    def _fut_cn_batch(target_date: date) -> WaveFetchBatch:
+        prior_cn_dom = _load_prior_cn_futures_dominant_contracts(
+            lake_reader, before_date=target_date
+        )
+        return _run_tushare_wave_batch(
+            ts_settings=ts_settings,
+            dataset_key="fut_cn_bar_daily",
+            fn=lambda c: fetch_fut_cn_bar_daily_range(
+                client=c,
+                start_date=target_date,
+                end_date=target_date,
+                reference_store=reference_store,
+                prior_dominant_contracts=prior_cn_dom,
+            ),
+            partition_key=str(target_date.year),
+            source="tushare",
+            catalog_store=catalog_store,
+        )
+
+    def _basis_batch(target_date: date) -> WaveFetchBatch:
+        prior_dom = _load_prior_dominant_contracts(
+            lake_reader, before_date=target_date, reference_store=reference_store
+        )
+        persisted_fut_cn = _load_persisted_cn_futures_range(
+            lake_reader, start_date=target_date, end_date=target_date
+        )
+
+        def _fetch(client: TushareClient) -> pl.DataFrame:
+            spot = fetch_index_daily_range(
+                client=client,
+                start_date=target_date,
+                end_date=target_date,
+                reference_store=reference_store,
+            )
+            if persisted_fut_cn is not None and not persisted_fut_cn.is_empty():
+                return derive_index_futures_basis_from_cn_bars(
+                    settings=ts_settings,
+                    client=client,
+                    fut_cn_bars=persisted_fut_cn,
+                    spot_index_daily=spot,
+                    reference_store=reference_store,
+                    prior_dominant_contracts=prior_dom,
+                )
+            return _call_fetch_index_futures_basis(
+                settings=ts_settings,
+                client=client,
+                start_date=target_date,
+                end_date=target_date,
+                spot_index_daily=spot,
+                reference_store=reference_store,
+                prior_dominant_contracts=prior_dom,
+            )
+
+        return _run_tushare_wave_batch(
+            ts_settings=ts_settings,
+            dataset_key="fut_index_basis_daily",
+            fn=_fetch,
+            partition_key="all",
+            source="tushare",
+            catalog_store=catalog_store,
+        )
+
+    return {
+        "fut_cn_bar_daily": _fut_cn_batch,
+        "fut_index_basis_daily": _basis_batch,
+        "idx_global_bar_daily": lambda d: _run_cross_wave_with_provenance(
+            ts_settings=ts_settings,
+            catalog_store=catalog_store,
+            dataset_key="idx_global_bar_daily",
+            partition_key=str(d.year),
+            default_source="tushare",
+            fn=lambda c, p: _fetch_idx_global_wave_frame(
+                c, p, reference_store=reference_store, target_date=d
+            ),
+        ),
+        "fx_bar_daily": lambda d: _run_cross_wave_with_provenance(
+            ts_settings=ts_settings,
+            catalog_store=catalog_store,
+            dataset_key="fx_bar_daily",
+            partition_key=str(d.year),
+            default_source="tushare_fxcm",
+            fn=lambda c, p: _fetch_fx_wave_frame(
+                c,
+                p,
+                ts_settings=ts_settings,
+                reference_store=reference_store,
+                target_date=d,
+            ),
+        ),
+        "commodity_spot_bar_daily": lambda d: _run_cross_wave_with_provenance(
+            ts_settings=ts_settings,
+            catalog_store=catalog_store,
+            dataset_key="commodity_spot_bar_daily",
+            partition_key=str(d.year),
+            default_source="tushare_fxcm",
+            fn=lambda c, p: _fetch_commodity_spot_wave_frame(
+                c,
+                p,
+                ts_settings=ts_settings,
+                reference_store=reference_store,
+                target_date=d,
+            ),
+        ),
+    }
+
+
 def _build_tushare_wave_handlers(
     *,
     reference_store: ReferenceReaderPort,
@@ -1051,30 +1332,12 @@ def _build_tushare_wave_handlers(
             _run_batch,
         )
     )
-
-    def _basis_batch(target_date: date) -> WaveFetchBatch:
-        prior_dom = _load_prior_dominant_contracts(
-            lake_reader, before_date=target_date, reference_store=reference_store
-        )
-
-        def _fetch(client: TushareClient) -> pl.DataFrame:
-            spot = fetch_index_daily_range(
-                client=client,
-                start_date=target_date,
-                end_date=target_date,
-                reference_store=reference_store,
-            )
-            return _call_fetch_index_futures_basis(
-                settings=ts_settings,
-                client=client,
-                start_date=target_date,
-                end_date=target_date,
-                spot_index_daily=spot,
-                reference_store=reference_store,
-                prior_dominant_contracts=prior_dom,
-            )
-
-        return _run_batch("fut_index_basis_daily", _fetch, partition_key="all")
+    cross_handlers = _build_cross_market_tushare_wave_handlers(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        ts_settings=ts_settings,
+        lake_reader=lake_reader,
+    )
 
     def _ref_dividend_batch(target_date: date) -> WaveFetchBatch:
         return _ref_dividend_batch_for(
@@ -1192,16 +1455,6 @@ def _build_tushare_wave_handlers(
             partition_key="all",
         ),
         "idx_bar_daily": _index_daily_batch,
-        "idx_global_bar_daily": lambda d: _run_batch(
-            "idx_global_bar_daily",
-            lambda c: fetch_index_global_range(
-                client=c,
-                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
-                end_date=d,
-                reference_store=reference_store,
-            ),
-            partition_key=str(d.year),
-        ),
         "idx_constituent_weight_monthly": lambda d: _run_batch(
             "idx_constituent_weight_monthly",
             lambda c: fetch_index_weights_range(
@@ -1224,29 +1477,7 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "fut_index_basis_daily": _basis_batch,
-        "fx_bar_daily": lambda d: _run_batch(
-            "fx_bar_daily",
-            lambda c: fetch_fx_bar_daily_range(
-                client=c,
-                reference_store=reference_store,
-                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
-                end_date=d,
-            ),
-            partition_key=str(d.year),
-            source="tushare_fxcm",
-        ),
-        "commodity_spot_bar_daily": lambda d: _run_batch(
-            "commodity_spot_bar_daily",
-            lambda c: fetch_commodity_spot_bar_daily_range(
-                client=c,
-                reference_store=reference_store,
-                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
-                end_date=d,
-            ),
-            partition_key=str(d.year),
-            source="tushare_fxcm",
-        ),
+        **cross_handlers,
         "eq_limit_hit_daily": lambda d: _run_batch(
             "eq_limit_hit_daily",
             lambda c: fetch_smart_limit_list_dates(
@@ -1738,6 +1969,54 @@ def _build_fred_wave_handlers(
     return _fetch_us_macro, _fetch_us_rates
 
 
+def _build_crypto_wave_handler(
+    *,
+    reference_store: ReferenceReaderPort,
+) -> Callable[[date], WaveFetchBatch]:
+    def _fetch_crypto_day(target_date: date) -> WaveFetchBatch:
+        end_d = target_date - timedelta(days=1)
+        start_d = end_d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS)
+        with BinanceVisionClient() as client:
+            frame = fetch_crypto_bar_daily_range(
+                start_date=start_d,
+                end_date=end_d,
+                reference_store=reference_store,
+                client=client,
+            )
+        return WaveFetchBatch(
+            frame=frame,
+            partition_key=str(end_d.year),
+            source="binance_vision",
+            optional_skip=frame.is_empty(),
+        )
+
+    return _fetch_crypto_day
+
+
+def _build_fut_global_wave_handler(
+    *,
+    reference_store: ReferenceReaderPort,
+) -> Callable[[date], WaveFetchBatch]:
+    def _fetch_fut_global_day(target_date: date) -> WaveFetchBatch:
+        end_d = target_date - timedelta(days=1)
+        start_d = end_d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS)
+        with YahooChartClient() as yahoo_client:
+            frame = fetch_fut_global_bar_daily_range(
+                start_date=start_d,
+                end_date=end_d,
+                reference_store=reference_store,
+                yahoo_client=yahoo_client,
+            )
+        return WaveFetchBatch(
+            frame=frame,
+            partition_key=str(end_d.year),
+            source="yahoo_chart",
+            optional_skip=frame.is_empty(),
+        )
+
+    return _fetch_fut_global_day
+
+
 def build_lake_wave_handlers(
     *,
     reference_store: ReferenceReaderPort,
@@ -1759,6 +2038,12 @@ def build_lake_wave_handlers(
             source_settings=source_settings,
             reference_store=reference_store,
             catalog_store=catalog_store,
+        ),
+        "crypto_bar_daily": _build_crypto_wave_handler(
+            reference_store=reference_store,
+        ),
+        "fut_global_bar_daily": _build_fut_global_wave_handler(
+            reference_store=reference_store,
         ),
     }
 
@@ -1914,28 +2199,37 @@ def build_lake_wave4_handlers(
     def _idx_global_wave4_batch(target_date: date) -> WaveFetchBatch:
         start_d = target_date - timedelta(days=7)
         end_d = target_date - timedelta(days=1)
+        provenance: list[str] = []
+
+        def _fetch(client: TushareClient) -> pl.DataFrame:
+            with YahooChartClient() as yahoo_client:
+                return fetch_index_global_range(
+                    client=client,
+                    start_date=start_d,
+                    end_date=end_d,
+                    reference_store=reference_store,
+                    yahoo_client=yahoo_client,
+                    provenance_out=provenance,
+                )
+
         batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
             dataset_key="idx_global_bar_daily",
-            fn=lambda c: fetch_index_global_range(
-                client=c,
-                start_date=start_d,
-                end_date=end_d,
-                reference_store=reference_store,
-            ),
+            fn=_fetch,
             partition_key=str(end_d.year),
             catalog_store=catalog_store,
             trade_date=target_date,
         )
+        source_label = "+".join(provenance) if provenance else batch.source
         if batch.frame.is_empty():
             return WaveFetchBatch(
                 frame=batch.frame,
                 partition_key=batch.partition_key,
-                source=batch.source,
+                source=source_label,
                 degraded_reason=batch.degraded_reason,
                 optional_skip=True,
             )
-        return batch
+        return replace(batch, source=source_label)
 
     return {
         "etf_nav_daily": _etf_nav_wave4_batch,
@@ -1977,20 +2271,29 @@ def build_lake_weekly_handlers(
 
     def _idx_global_weekly_batch(target_date: date) -> WaveFetchBatch:
         win_start = target_date - timedelta(days=7)
+        provenance: list[str] = []
+
+        def _fetch(client: TushareClient) -> pl.DataFrame:
+            with YahooChartClient() as yahoo_client:
+                return fetch_index_global_range(
+                    client=client,
+                    start_date=win_start,
+                    end_date=target_date,
+                    reference_store=reference_store,
+                    yahoo_client=yahoo_client,
+                    provenance_out=provenance,
+                )
+
         batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
             dataset_key="idx_global_bar_daily",
-            fn=lambda c: fetch_index_global_range(
-                client=c,
-                start_date=win_start,
-                end_date=target_date,
-                reference_store=reference_store,
-            ),
+            fn=_fetch,
             partition_key=str(target_date.year),
             catalog_store=catalog_store,
             trade_date=target_date,
         )
-        return _finalize_non_trading_index_batch(batch)
+        source_label = "+".join(provenance) if provenance else batch.source
+        return _finalize_non_trading_index_batch(replace(batch, source=source_label))
 
     def _pledge_weekly_batch(target_date: date) -> WaveFetchBatch:
         week_days = reference_store.list_trading_days(
@@ -2677,7 +2980,10 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "idx_bar_daily",
     "idx_global_bar_daily",
     "idx_valuation_daily",
+    "fut_cn_bar_daily",
+    "fut_global_bar_daily",
     "fut_index_basis_daily",
+    "crypto_bar_daily",
     "idx_constituent_weight_monthly",
     "ref_industry_intervals",
     "ref_security_status_intervals",
@@ -2875,8 +3181,18 @@ def _fetch_basis_bootstrap(
     date_range: tuple[date, date],
     reference_store: ReferenceReaderPort | None = None,
     catalog_store: LakeCatalogStore | None = None,
+    fut_cn_by_year: Mapping[int, pl.DataFrame] | None = None,
 ) -> pl.DataFrame:
     full_start, full_end = date_range
+    persisted_fut_cn: pl.DataFrame | None = None
+    if fut_cn_by_year:
+        non_empty = [f for f in fut_cn_by_year.values() if not f.is_empty()]
+        if non_empty:
+            persisted_fut_cn = pl.concat(non_empty, how="diagonal_relaxed")
+    if persisted_fut_cn is None:
+        persisted_fut_cn = _load_persisted_cn_futures_range(
+            lake_reader, start_date=full_start, end_date=full_end
+        )
     with (
         _field_omission_context(catalog_store, dataset_key="fut_index_basis_daily"),
         _make_tushare_client(source_settings) as client,
@@ -2889,6 +3205,18 @@ def _fetch_basis_bootstrap(
             lake_reader=lake_reader,
             reference_store=reference_store,
         )
+        if (
+            persisted_fut_cn is not None
+            and not persisted_fut_cn.is_empty()
+            and reference_store is not None
+        ):
+            return derive_index_futures_basis_from_cn_bars(
+                settings=source_settings,
+                client=client,
+                fut_cn_bars=persisted_fut_cn,
+                spot_index_daily=spot,
+                reference_store=reference_store,
+            )
         return _call_fetch_index_futures_basis(
             settings=source_settings,
             client=client,
@@ -3020,6 +3348,163 @@ def _make_fred_bootstrap_splitter(
     return _fetch_fred_split
 
 
+def _bootstrap_year_bounds(
+    full_range: tuple[date, date], year: int
+) -> tuple[date, date]:
+    return max(full_range[0], date(year, 1, 1)), min(full_range[1], date(year, 12, 31))
+
+
+def _bootstrap_crypto_year(
+    reference_store: ReferenceStore,
+    full_range: tuple[date, date],
+    year: int,
+) -> pl.DataFrame:
+    y_start, y_end = _bootstrap_year_bounds(full_range, year)
+    bounds = _clamped_bootstrap_range("crypto_bar_daily", y_start, y_end)
+    if bounds is None:
+        return empty_lake_frame("crypto_bar_daily")
+    with BinanceVisionClient() as binance_client:
+        return fetch_crypto_bar_daily_range(
+            start_date=bounds[0],
+            end_date=bounds[1],
+            reference_store=reference_store,
+            client=binance_client,
+        )
+
+
+def _bootstrap_fut_global_year(
+    reference_store: ReferenceStore,
+    full_range: tuple[date, date],
+    year: int,
+) -> pl.DataFrame:
+    y_start, y_end = _bootstrap_year_bounds(full_range, year)
+    if y_end < y_start:
+        return empty_lake_frame("fut_global_bar_daily")
+    with YahooChartClient() as yahoo_client:
+        return fetch_fut_global_bar_daily_range(
+            start_date=y_start,
+            end_date=y_end,
+            reference_store=reference_store,
+            yahoo_client=yahoo_client,
+        )
+
+
+def _bootstrap_tushare_cross_year(
+    *,
+    dataset_key: str,
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    source_settings: DataSourceSettings,
+    year_bounds: tuple[date, date],
+) -> pl.DataFrame:
+    y_start, y_end = year_bounds
+    with (
+        _dataset_tier_context(dataset_key),
+        _field_omission_context(catalog_store, dataset_key=dataset_key),
+        _borrow_tushare_client(source_settings) as client,
+    ):
+        if dataset_key == "idx_global_bar_daily":
+            with YahooChartClient() as yahoo_client:
+                return fetch_index_global_range(
+                    client=client,
+                    start_date=y_start,
+                    end_date=y_end,
+                    reference_store=reference_store,
+                    yahoo_client=yahoo_client,
+                )
+        if dataset_key == "fx_bar_daily":
+            with (
+                TwelveDataClient(
+                    api_key=source_settings.twelvedata_api_key
+                ) as td_client,
+                YahooChartClient() as yahoo_client,
+            ):
+                return fetch_fx_bar_daily_range(
+                    client=client,
+                    reference_store=reference_store,
+                    start_date=y_start,
+                    end_date=y_end,
+                    options=CrossMarketFetchOptions(
+                        twelvedata_client=td_client,
+                        yahoo_client=yahoo_client,
+                    ),
+                )
+        with TwelveDataClient(api_key=source_settings.twelvedata_api_key) as td_client:
+            return fetch_commodity_spot_bar_daily_range(
+                client=client,
+                reference_store=reference_store,
+                start_date=y_start,
+                end_date=y_end,
+                options=CrossMarketFetchOptions(
+                    twelvedata_client=td_client,
+                    include_sge=True,
+                ),
+            )
+
+
+def _build_cross_market_bootstrap_dispatch(
+    *,
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    source_settings: DataSourceSettings,
+    full_range: tuple[date, date],
+    lake_reader: LakePartitionReader | None,
+    acc_fut_cn_by_year: dict[int, pl.DataFrame],
+) -> dict[str, Callable[[int], pl.DataFrame]]:
+    def _fetch_fut_cn_year(year: int) -> pl.DataFrame:
+        y_start, y_end = _bootstrap_year_bounds(full_range, year)
+        reader = _resolve_bootstrap_lake_reader(catalog_store, lake_reader)
+        prior_cn_dom = _load_prior_cn_futures_dominant_contracts(
+            reader, before_date=y_start
+        )
+        with (
+            _dataset_tier_context("fut_cn_bar_daily"),
+            _field_omission_context(catalog_store, dataset_key="fut_cn_bar_daily"),
+            _borrow_tushare_client(source_settings) as client,
+        ):
+            frame = fetch_fut_cn_bar_daily_range(
+                client=client,
+                start_date=y_start,
+                end_date=y_end,
+                reference_store=reference_store,
+                prior_dominant_contracts=prior_cn_dom,
+            )
+        if not frame.is_empty():
+            acc_fut_cn_by_year[year] = frame
+        return frame
+
+    return {
+        "fut_cn_bar_daily": _fetch_fut_cn_year,
+        "fut_global_bar_daily": lambda y: _bootstrap_fut_global_year(
+            reference_store, full_range, y
+        ),
+        "crypto_bar_daily": lambda y: _bootstrap_crypto_year(
+            reference_store, full_range, y
+        ),
+        "idx_global_bar_daily": lambda y: _bootstrap_tushare_cross_year(
+            dataset_key="idx_global_bar_daily",
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            source_settings=source_settings,
+            year_bounds=_bootstrap_year_bounds(full_range, y),
+        ),
+        "fx_bar_daily": lambda y: _bootstrap_tushare_cross_year(
+            dataset_key="fx_bar_daily",
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            source_settings=source_settings,
+            year_bounds=_bootstrap_year_bounds(full_range, y),
+        ),
+        "commodity_spot_bar_daily": lambda y: _bootstrap_tushare_cross_year(
+            dataset_key="commodity_spot_bar_daily",
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            source_settings=source_settings,
+            year_bounds=_bootstrap_year_bounds(full_range, y),
+        ),
+    }
+
+
 def _build_bootstrap_dispatch(
     *,
     reference_store: ReferenceStore,
@@ -3035,6 +3520,7 @@ def _build_bootstrap_dispatch(
     expected_years = tuple(range(start_year, end_year + 1))
     acc_index_by_year: dict[int, pl.DataFrame] = {}
     fetched_index_years: set[int] = set()
+    acc_fut_cn_by_year: dict[int, pl.DataFrame] = {}
     acc_fin_raw_by_year: dict[int, pl.DataFrame] = {}
     acc_fina_ind_by_year: dict[int, pl.DataFrame] = {}
     fetched_fin_years: set[int] = set()
@@ -3105,6 +3591,15 @@ def _build_bootstrap_dispatch(
             acc_fina_ind_by_year[year] = fina_y
         return raw_y
 
+    cross_dispatch = _build_cross_market_bootstrap_dispatch(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        source_settings=source_settings,
+        full_range=(full_start, full_end),
+        lake_reader=lake_reader,
+        acc_fut_cn_by_year=acc_fut_cn_by_year,
+    )
+
     return {
         "rate_cn_yield_daily": lambda _y: shape_cn_bond_yield_to_rate_daily(
             cn_bond_provider.fetch(start_date=full_start, end_date=full_end).frame,
@@ -3123,15 +3618,6 @@ def _build_bootstrap_dispatch(
         "macro_us_indicator_vintages": lambda _y: _fetch_fred_split()[0],
         "rate_us_yield_daily": lambda _y: _fetch_fred_split()[1],
         "idx_bar_daily": _fetch_idx_year,
-        "idx_global_bar_daily": lambda y: _ts(
-            lambda c: fetch_index_global_range(
-                client=c,
-                start_date=max(full_start, date(y, 1, 1)),
-                end_date=min(full_end, date(y, 12, 31)),
-                reference_store=reference_store,
-            ),
-            dataset_key="idx_global_bar_daily",
-        ),
         "idx_valuation_daily": lambda y: _ts(
             lambda c: fetch_index_valuation_range(
                 client=c,
@@ -3142,6 +3628,7 @@ def _build_bootstrap_dispatch(
             ),
             dataset_key="idx_valuation_daily",
         ),
+        **cross_dispatch,
         "fut_index_basis_daily": lambda _y: (
             _fetch_basis_bootstrap(
                 source_settings=source_settings,
@@ -3153,6 +3640,7 @@ def _build_bootstrap_dispatch(
                 lake_reader=_reader(),
                 date_range=bounds,
                 reference_store=reference_store,
+                fut_cn_by_year=acc_fut_cn_by_year,
             )
             if (bounds := _clamped_range("fut_index_basis_daily", full_start, full_end))
             is not None
@@ -3280,24 +3768,6 @@ def _build_bootstrap_dispatch(
                 start_date=max(full_start, date(y, 1, 1)),
                 end_date=min(full_end, date(y, 12, 31)),
             )
-        ),
-        "fx_bar_daily": lambda y: _ts(
-            lambda c: fetch_fx_bar_daily_range(
-                client=c,
-                reference_store=reference_store,
-                start_date=max(full_start, date(y, 1, 1)),
-                end_date=min(full_end, date(y, 12, 31)),
-            ),
-            dataset_key="fx_bar_daily",
-        ),
-        "commodity_spot_bar_daily": lambda y: _ts(
-            lambda c: fetch_commodity_spot_bar_daily_range(
-                client=c,
-                reference_store=reference_store,
-                start_date=max(full_start, date(y, 1, 1)),
-                end_date=min(full_end, date(y, 12, 31)),
-            ),
-            dataset_key="commodity_spot_bar_daily",
         ),
         "eq_dragon_tiger_seat_daily": lambda y: _ts(
             lambda c: fetch_smart_top_list_inst_dates(
@@ -3499,11 +3969,15 @@ def build_lake_bootstrap_fetchers(
     )
 
     def _sync_aliases() -> int:
+        seeded = seed_cross_market_instruments(reference_store)
         with (
             tushare_criticality_tier("C0"),
             _borrow_tushare_client(source_settings) as client,
         ):
-            return sync_bse_code_aliases(reference_store=reference_store, client=client)
+            bse_count = sync_bse_code_aliases(
+                reference_store=reference_store, client=client
+            )
+        return seeded.aliases_written + bse_count
 
     return LakeBootstrapFetchers(
         calendar_fetcher=_fetch_calendar,

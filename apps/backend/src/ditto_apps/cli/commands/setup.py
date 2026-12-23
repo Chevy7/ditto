@@ -63,7 +63,7 @@ class SetupDiagnosis:
     probe_error: str | None = None
 
 
-# Explicit Tushare points requirement per lake dataset (authoritative 34 tables)
+# Explicit Tushare points requirement per lake dataset (authoritative 37 tables)
 TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
     "eq_bar_daily": (120, "日线行情与复权因子"),
     "eq_valuation_daily": (2000, "PE/PB/换手率/总市值"),
@@ -73,7 +73,10 @@ TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
     "idx_bar_daily": (2000, "A 股宽基与申万指数行情"),
     "idx_global_bar_daily": (2000, "全球主要指数行情"),
     "idx_valuation_daily": (2000, "指数估值 PE/PB"),
+    "fut_cn_bar_daily": (2000, "境内连续主力期货日线 (期指与大宗)"),
+    "fut_global_bar_daily": (0, "全球核心期货日线 (无需 Tushare 积分)"),
     "fut_index_basis_daily": (2000, "股指期货主力贴水/升水"),
+    "crypto_bar_daily": (0, "主流加密日线 BTC/ETH/SOL (无需 Tushare 积分)"),
     "eq_moneyflow_daily": (2000, "个股资金流"),
     "eq_chip_distribution_daily": (5000, "筹码胜率与分布"),
     "eq_limit_hit_daily": (2000, "涨跌停与连板统计"),
@@ -113,7 +116,7 @@ def _tier_label(points: int) -> Literal["free_or_120", "standard_2000", "pro_500
 def build_tushare_tier_matrix(
     detected_points: int | None,
 ) -> tuple[DatasetTierSpec, ...]:
-    """Build exact 34-table capability & degradation matrix for detected points."""
+    """Build exact 37-table capability & degradation matrix for detected points."""
     effective_pts = detected_points if detected_points is not None else 0
     rows: list[DatasetTierSpec] = []
     for ds_key in REGISTERED_LAKE_DATASETS:

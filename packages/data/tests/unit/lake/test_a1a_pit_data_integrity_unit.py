@@ -595,7 +595,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
         end_year=2025,
         lake_reader=LakePartitionReader(tmp_path / "lake"),
     )
-    assert len(LAKE_DATASET_SPECS) == 34
+    assert len(LAKE_DATASET_SPECS) == 37
     assert set(dispatch.keys()) == set(LAKE_DATASET_SPECS.keys())
 
 

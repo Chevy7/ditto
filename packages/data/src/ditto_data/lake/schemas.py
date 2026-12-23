@@ -1,5 +1,5 @@
 """
-Polars schemas and L1 pre-write validation for all 34 Tier 1 lake tables.
+Polars schemas and L1 pre-write validation for all 37 Tier 1 lake tables.
 
 Derived single-source from :mod:`ditto_data.lake.contracts`.
 

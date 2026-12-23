@@ -408,7 +408,7 @@ depends_on = ["ditto_data.catalog.lake_catalog_store", "ditto_data.lake", "ditto
 
 [[modules]]
 path = "ditto_data.ingestion"
-depends_on = ["ditto_data.errors", "ditto_platform.foundation.storage", "ditto_data.catalog.lake_catalog_store", "ditto_data.reference", "ditto_data.sources.fuyao.source", "ditto_data.models", "ditto_data.lake", "ditto_kernel.exceptions", "ditto_data.quality", "ditto_data.ingestion.guards", "ditto_platform.foundation.db", "ditto_kernel", "ditto_data.sources.tushare", "ditto_data.config", "ditto_platform"]
+depends_on = ["ditto_data.errors", "ditto_platform.foundation.storage", "ditto_data.catalog.lake_catalog_store", "ditto_data.reference", "ditto_data.sources.binance", "ditto_data.sources.fuyao.source", "ditto_data.sources.twelvedata", "ditto_data.sources.yahoo", "ditto_data.models", "ditto_data.lake", "ditto_kernel.exceptions", "ditto_data.quality", "ditto_data.ingestion.guards", "ditto_platform.foundation.db", "ditto_kernel", "ditto_data.sources.tushare", "ditto_data.config", "ditto_platform"]
 
 [[modules]]
 path = "ditto_data.ingestion.guards"
@@ -520,7 +520,7 @@ depends_on = ["ditto_data.models", "ditto_data.sources", "ditto_data.sources.fre
 
 [[modules]]
 path = "ditto_data.services"
-depends_on = ["ditto_data", "ditto_data.catalog.dataset_spec", "ditto_data.config", "ditto_data.errors", "ditto_data.ingestion", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.sources.bond", "ditto_data.sources.fred", "ditto_data.sources.fuyao.client", "ditto_data.sources.fuyao.source", "ditto_data.sources.tushare", "ditto_kernel", "ditto_data.reference", "ditto_data.catalog.lake_catalog_store", "ditto_platform", "ditto_kernel.exceptions"]
+depends_on = ["ditto_data", "ditto_data.catalog.dataset_spec", "ditto_data.config", "ditto_data.errors", "ditto_data.ingestion", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.sources.binance", "ditto_data.sources.bond", "ditto_data.sources.fred", "ditto_data.sources.fuyao.client", "ditto_data.sources.fuyao.source", "ditto_data.sources.tushare", "ditto_data.sources.twelvedata", "ditto_data.sources.yahoo", "ditto_kernel", "ditto_data.reference", "ditto_data.catalog.lake_catalog_store", "ditto_platform", "ditto_kernel.exceptions"]
 
 [[modules]]
 path = "ditto_data.di"

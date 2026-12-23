@@ -132,6 +132,7 @@ _DAILY_NON_EMPTY_DATASETS: Final[frozenset[str]] = frozenset(
         "idx_bar_daily",
         "idx_valuation_daily",
         "rate_cn_yield_daily",
+        "fut_cn_bar_daily",
         "fut_index_basis_daily",
         "eq_limit_hit_daily",
         "eq_dragon_tiger_seat_daily",

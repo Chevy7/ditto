@@ -541,6 +541,21 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
+    class _EmptyYahooClient:
+        def __enter__(self) -> _EmptyYahooClient:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_runtime.YahooChartClient",
+        lambda **_kw: _EmptyYahooClient(),
+    )
+
     handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -549,7 +564,7 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert len(handlers) == 34
+    assert len(handlers) == 37
 
     day = date(2026, 4, 20)
     fin_raw_batch = handlers["fin_statement_vintages"](day)
@@ -638,6 +653,21 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     monkeypatch.setattr(
         "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
+    )
+
+    class _EmptyYahooClient:
+        def __enter__(self) -> _EmptyYahooClient:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_runtime.YahooChartClient",
+        lambda **_kw: _EmptyYahooClient(),
     )
 
     handlers = build_lake_wave_handlers(

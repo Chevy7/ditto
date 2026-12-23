@@ -430,6 +430,37 @@ def _seed_post_close_datasets(
     )
     writer.write_partition("rate_cn_yield_daily", cn_yield_df, partition_key="all")
     raw_frames["rate_cn_yield_daily"] = cn_yield_df
+    _seed_fut_cn_bar_daily(all_dates, writer, raw_frames)
+
+
+def _seed_fut_cn_bar_daily(
+    all_dates: list[date],
+    writer: LakePartitionWriter,
+    raw_frames: dict[str, pl.DataFrame],
+) -> None:
+    """Seed 12. fut_cn_bar_daily (domestic POST_CLOSE)."""
+    n = len(all_dates)
+    fut_cn_df = pl.DataFrame(
+        {
+            "instrument_id": [1001] * n,
+            "trade_date": all_dates,
+            "dominant_contract": ["IF2606.CFX"] * n,
+            "open": [3990.0] * n,
+            "high": [4010.0] * n,
+            "low": [3970.0] * n,
+            "close": [999999.0 if d == _SENTINEL_DATE else 4000.0 for d in all_dates],
+            "settle": [999999.0 if d == _SENTINEL_DATE else 4002.0 for d in all_dates],
+            "pre_close": [3985.0] * n,
+            "pre_settle": [3988.0] * n,
+            "volume": [70000.0] * n,
+            "amount": [8.4e10] * n,
+            "open_interest": [110000.0] * n,
+            "change_rate": [0.003] * n,
+            "is_roll_day": [False] * n,
+        }
+    )
+    writer.write_partition("fut_cn_bar_daily", fut_cn_df, partition_key="2026")
+    raw_frames["fut_cn_bar_daily"] = fut_cn_df
 
 
 def _seed_available_date_datasets(
@@ -456,6 +487,44 @@ def _seed_available_date_datasets(
     )
     writer.write_partition("eq_margin_daily", margin_df, partition_key="2026")
     raw_frames["eq_margin_daily"] = margin_df
+
+    # 35. crypto_bar_daily (UTC 00:00 -> NEXT_PRE_OPEN available_date)
+    crypto_df = pl.DataFrame(
+        {
+            "instrument_id": [9501] * n,
+            "trade_date": all_dates,
+            "available_date": avail_dates,
+            "open": [90000.0] * n,
+            "high": [92000.0] * n,
+            "low": [89000.0] * n,
+            "close": [999999.0 if d == _SENTINEL_DATE else 91000.0 for d in all_dates],
+            "pre_close": [90000.0] * n,
+            "volume": [1000.0] * n,
+            "quote_amount": [9.1e7] * n,
+            "trade_count": [15000] * n,
+            "change_rate": [0.011] * n,
+        }
+    )
+    writer.write_partition("crypto_bar_daily", crypto_df, partition_key="2026")
+    raw_frames["crypto_bar_daily"] = crypto_df
+
+    # 36. fut_global_bar_daily (overnight -> NEXT_PRE_OPEN available_date)
+    fut_global_df = pl.DataFrame(
+        {
+            "instrument_id": [9601] * n,
+            "trade_date": all_dates,
+            "available_date": avail_dates,
+            "open": [5900.0] * n,
+            "high": [5960.0] * n,
+            "low": [5890.0] * n,
+            "close": [999999.0 if d == _SENTINEL_DATE else 5950.0 for d in all_dates],
+            "pre_close": [5900.0] * n,
+            "volume": [500000.0] * n,
+            "change_rate": [0.008] * n,
+        }
+    )
+    writer.write_partition("fut_global_bar_daily", fut_global_df, partition_key="2026")
+    raw_frames["fut_global_bar_daily"] = fut_global_df
 
     # 13. etf_nav_daily (domestic D+1, QDII D+3, delayed share_available_date)
     etf_nav_rows: list[dict[str, Any]] = []
@@ -1267,13 +1336,13 @@ def test_lake_query_service_fails_closed_without_query_clock(
 # ---------------------------------------------------------------------------
 
 
-def test_seeded_lake_covers_all_34_datasets_22_families_and_7_rules(
+def test_seeded_lake_covers_all_37_datasets_25_families_and_7_rules(
     seeded_lake: SeededPitLake,
 ) -> None:
     """Verify all registered datasets, families, and rules are oracle-exact."""
     assert set(seeded_lake.raw_frames) == set(LAKE_DATASET_SPECS)
-    assert len(LAKE_DATASET_SPECS) == 34
-    assert len(list_lake_families()) == 22
+    assert len(LAKE_DATASET_SPECS) == 37
+    assert len(list_lake_families()) == 25
 
     seeded_rules = {
         LAKE_DATASET_SPECS[key].visibility_rule
