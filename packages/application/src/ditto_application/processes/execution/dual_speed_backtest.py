@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 import threading
 import time
@@ -10,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Literal, Protocol, TypeVar, cast
+from typing import Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -69,7 +68,6 @@ from ditto_features.panel.tradable_mask import (
     apply_tradable_mask,
 )
 from ditto_kernel.query_clock import QueryClock
-from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.specs.models import ScreenerFilterRule
 from ditto_strategy.trial_counter import (
@@ -88,6 +86,19 @@ from ditto_application.contracts.validation import (
     WalkForwardVerificationStatus,
 )
 from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.processes.execution._dual_speed_dedup import (
+    CancelToken,
+    CandidateFingerprintSpec,
+    SingleflightBoundedGate,
+    SweepSingleflightSpec,
+    WalkForwardFingerprintSpec,
+    canonical_candidate_fingerprint,
+    canonical_sweep_singleflight_key,
+    canonical_walk_forward_fingerprint,
+    check_cancel,
+    effective_dedup_end_date,
+    make_dedup_key,
+)
 from ditto_application.processes.execution._pit_target_schedule import (
     format_pit_weight_schedule,
     select_pit_signal_rows,
@@ -406,7 +417,7 @@ class ParameterSweepOutput:
     trial_count: int
     strategy_family: str
     trial_incremented: bool = False
-    newly_recorded_trials: int = 0
+    newly_recorded_trial_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1047,11 +1058,6 @@ def mask_ineligible_scores(
     )
 
 
-_TResult = TypeVar("_TResult")
-_MAX_CONCURRENT_HEAVY_COMPUTE = 4
-_MAX_WAITERS_HEAVY_COMPUTE = 8
-
-
 def _apply_screen_config_param(
     cfg: DualSpeedScreenConfig,
     name: str,
@@ -1085,69 +1091,16 @@ def _apply_screen_config_param(
     return fn(value) if fn is not None else cfg
 
 
-def _make_dedup_key(
-    *,
-    scope: TrialScope,
-    strategy_family: str,
-    spec_fingerprint: str,
-    start_date: date,
-    end_date: date,
-) -> str:
-    payload = {
-        "scope": scope,
-        "strategy_family": strategy_family.strip(),
-        "spec_fingerprint": spec_fingerprint,
-        "start_date": start_date.isoformat(),
-        "end_date": end_date.isoformat(),
-    }
-    digest = hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
-    return f"{scope}:sha256:{digest}"
-
-
-@dataclass(frozen=True, slots=True)
-class _CandidateFingerprintSpec:
-    expression: str
-    spec_hash: str | None
-    asset_class: AssetClass
-    instrument_ids: tuple[int, ...] | None
-    mask: TradableMaskConfig
-    preprocess: PreprocessConfig
-    config: DualSpeedScreenConfig
-    min_market_cap: float | None
-    max_market_cap: float | None
-    filter_rules: Sequence[ScreenerFilterRule]
-
-
-def _canonical_candidate_fingerprint(spec: _CandidateFingerprintSpec) -> str:
-    if spec.spec_hash:
-        return spec.spec_hash
-    payload = {
-        "expression": spec.expression.strip(),
-        "asset_class": spec.asset_class,
-        "instrument_ids": (
-            list(spec.instrument_ids) if spec.instrument_ids is not None else None
-        ),
-        "mask": asdict(spec.mask),
-        "preprocess": asdict(spec.preprocess),
-        "min_market_cap": spec.min_market_cap,
-        "max_market_cap": spec.max_market_cap,
-        "filter_rules": [r.to_canonical_dict() for r in spec.filter_rules],
-        "config": asdict(spec.config),
-    }
-    digest = hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
-    return f"candidate:sha256:{digest}"
-
-
 def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
-    return _canonical_candidate_fingerprint(
-        _CandidateFingerprintSpec(
+    return canonical_candidate_fingerprint(
+        CandidateFingerprintSpec(
             expression=request.expression,
             spec_hash=request.spec_hash,
             asset_class=request.asset_class,
             instrument_ids=request.instrument_ids,
             mask=request.mask,
             preprocess=request.preprocess,
-            config=request.config,
+            config_dict=asdict(request.config),
             min_market_cap=request.min_market_cap,
             max_market_cap=request.max_market_cap,
             filter_rules=request.filter_rules,
@@ -1156,111 +1109,28 @@ def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
 
 
 def _canonical_walk_forward_fingerprint(request: WalkForwardRequest) -> str:
-    payload = {
-        "spec_hash": request.spec_hash,
-        "expression_template": request.expression_template.strip(),
-        "asset_class": request.asset_class,
-        "instrument_ids": (
-            list(request.instrument_ids) if request.instrument_ids is not None else None
-        ),
-        "mask": asdict(request.mask),
-        "preprocess": asdict(request.preprocess),
-        "min_market_cap": request.min_market_cap,
-        "max_market_cap": request.max_market_cap,
-        "filter_rules": [r.to_canonical_dict() for r in request.filter_rules],
-        "base_config": asdict(request.base_config),
-        "train_days": int(request.train_days),
-        "test_days": int(request.test_days),
-        "step_days": (
-            int(request.step_days) if request.step_days is not None else None
-        ),
-        "purge_days": int(request.purge_days),
-        "embargo_days": int(request.embargo_days),
-        "expanding": bool(request.expanding),
-        "param_name": request.param_name,
-        "param_values": list(request.param_values),
-    }
-    digest = hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
-    return f"walk-forward:sha256:{digest}"
-
-
-def _check_cancel(cancel_event: threading.Event | None) -> None:
-    if cancel_event is not None and cancel_event.is_set():
-        raise AppCommandError(
-            "Backtest computation cancelled by caller",
-            code="COMPUTATION_CANCELLED",
+    return canonical_walk_forward_fingerprint(
+        WalkForwardFingerprintSpec(
+            spec_hash=request.spec_hash,
+            expression_template=request.expression_template,
+            asset_class=request.asset_class,
+            instrument_ids=request.instrument_ids,
+            mask=request.mask,
+            preprocess=request.preprocess,
+            min_market_cap=request.min_market_cap,
+            max_market_cap=request.max_market_cap,
+            filter_rules=request.filter_rules,
+            base_config_dict=asdict(request.base_config),
+            train_days=request.train_days,
+            test_days=request.test_days,
+            step_days=request.step_days,
+            purge_days=request.purge_days,
+            embargo_days=request.embargo_days,
+            expanding=request.expanding,
+            param_name=request.param_name,
+            param_values=request.param_values,
         )
-
-
-@dataclass(slots=True)
-class _InFlightCall:
-    done: threading.Event = field(default_factory=threading.Event)
-    value: object = None
-    error: BaseException | None = None
-
-
-class _SingleflightBoundedGate:
-    """Coalesce identical heavy interactive computations with a bounded queue."""
-
-    def __init__(
-        self,
-        *,
-        max_in_flight: int = _MAX_CONCURRENT_HEAVY_COMPUTE,
-        max_waiters: int = _MAX_WAITERS_HEAVY_COMPUTE,
-    ) -> None:
-        self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
-        self._max_in_flight = max_in_flight
-        self._max_waiters = max_waiters
-        self._active = 0
-        self._waiting = 0
-        self._inflight: dict[str, _InFlightCall] = {}
-
-    def _acquire(self, key: str) -> tuple[_InFlightCall, bool]:
-        with self._cond:
-            if (existing := self._inflight.get(key)) is not None:
-                return existing, False
-            if self._active >= self._max_in_flight:
-                if self._waiting >= self._max_waiters:
-                    raise AppCommandError(
-                        "Interactive backtest queue is full; retry shortly",
-                        code="COMPUTATION_QUEUE_FULL",
-                    )
-                self._waiting += 1
-                try:
-                    while self._active >= self._max_in_flight:
-                        self._cond.wait()
-                finally:
-                    self._waiting -= 1
-                if (existing := self._inflight.get(key)) is not None:
-                    return existing, False
-            flight = _InFlightCall()
-            self._inflight[key] = flight
-            self._active += 1
-            return flight, True
-
-    def run(self, key: str, fn: Callable[[], _TResult]) -> _TResult:
-        """Execute ``fn`` once per concurrent ``key`` under bounded concurrency."""
-        flight, owner = self._acquire(key)
-        if not owner:
-            flight.done.wait()
-            if flight.error is not None:
-                raise flight.error
-            return cast("_TResult", flight.value)
-
-        try:
-            result = fn()
-            flight.value = result
-            return result
-        except BaseException as exc:
-            flight.error = exc
-            raise
-        finally:
-            with self._cond:
-                self._inflight.pop(key, None)
-                self._active -= 1
-                flight.done.set()
-                self._cond.notify_all()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1310,7 +1180,7 @@ class DualSpeedBacktestService:
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
         self._state_root = state_root
-        self._compute_gate = _SingleflightBoundedGate()
+        self._compute_gate = SingleflightBoundedGate()
         # In-memory fallback used ONLY when no SQLite trial_counter_store is wired.
         self._memory_dedup_keys: set[str] = set()
         self._memory_trial_counts: dict[str, int] = {}
@@ -1354,7 +1224,7 @@ class DualSpeedBacktestService:
             return (
                 max(min_count, batch.counter.trial_count),
                 samples,
-                batch.newly_recorded,
+                batch.newly_recorded_count,
             )
 
         with self._memory_lock:
@@ -1398,7 +1268,7 @@ class DualSpeedBacktestService:
         already_persisted: bool = False,
     ) -> tuple[int, tuple[float, ...], bool, str]:
         """Record a candidate trial atomically once per (family, spec, window)."""
-        dedup_key = _make_dedup_key(
+        dedup_key = make_dedup_key(
             scope="candidate",
             strategy_family=strategy_family,
             spec_fingerprint=spec_fingerprint,
@@ -1427,7 +1297,7 @@ class DualSpeedBacktestService:
                     "DSR evaluated against existing N."
                 ),
             )
-        if already_persisted:
+        if already_persisted and self._trial_counter_store is None:
             count, samples, _ = self._record_entries_idempotent(
                 strategy_family=strategy_family,
                 entries=(entry,),
@@ -1808,10 +1678,11 @@ class DualSpeedBacktestService:
         sf_key = (
             f"fast_screen:{request.strategy_family.strip()}:{fingerprint}:"
             f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
-            f"{request.clock.as_of_date.isoformat()}:{request.record_trial}"
+            f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
+            f"{request.record_trial}"
         )
         return self._compute_gate.run(
-            sf_key, lambda: self._run_fast_screen_impl(request, fingerprint)
+            sf_key, lambda _token: self._run_fast_screen_impl(request, fingerprint)
         )
 
     def _run_fast_screen_impl(
@@ -1854,12 +1725,13 @@ class DualSpeedBacktestService:
         cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
         res = self._engine.run(vec_panel, signals=signals, config=cfg)
 
+        dedup_end_date = effective_dedup_end_date(request.end_date, request.clock)
         trial_count, trial_samples, incremented, trial_note = (
             self.record_or_dedup_trial(
                 strategy_family=request.strategy_family,
                 spec_fingerprint=fingerprint,
                 start_date=request.start_date,
-                end_date=request.end_date,
+                end_date=dedup_end_date,
                 sharpe=res.sharpe,
                 record=request.record_trial,
             )
@@ -1921,36 +1793,41 @@ class DualSpeedBacktestService:
         cancel_event: threading.Event | None = None,
     ) -> ParameterSweepOutput:
         """Run 2D parameter sweep with per-cell atomic dedup and DSR/PBO."""
-        if cancel_event is not None:
-            return self._run_parameter_sweep_impl(request, cancel_event=cancel_event)
-        sweep_sig = hashlib.sha256(
-            json_dumps_bytes(
-                {
-                    "family": request.strategy_family.strip(),
-                    "template": request.expression_template.strip(),
-                    "x": [request.param_x_name, list(request.param_x_values)],
-                    "y": [request.param_y_name, list(request.param_y_values)],
-                    "start": request.start_date.isoformat(),
-                    "end": request.end_date.isoformat(),
-                    "clock": request.clock.as_of_date.isoformat(),
-                    "record": request.record_trials,
-                    "config": asdict(request.base_config),
-                },
-                sort_keys=True,
+        sf_key = canonical_sweep_singleflight_key(
+            SweepSingleflightSpec(
+                strategy_family=request.strategy_family,
+                expression_template=request.expression_template,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                preprocess=request.preprocess,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                base_config_dict=asdict(request.base_config),
+                param_x_name=request.param_x_name,
+                param_x_values=request.param_x_values,
+                param_y_name=request.param_y_name,
+                param_y_values=request.param_y_values,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                clock=request.clock,
+                record_trials=request.record_trials,
             )
-        ).hexdigest()
+        )
         return self._compute_gate.run(
-            f"sweep:{sweep_sig}",
-            lambda: self._run_parameter_sweep_impl(request, cancel_event=None),
+            sf_key,
+            lambda token: self._run_parameter_sweep_impl(request, cancel_token=token),
+            cancel_event=cancel_event,
         )
 
     def _run_parameter_sweep_impl(
         self,
         request: ParameterSweepRequest,
         *,
-        cancel_event: threading.Event | None,
+        cancel_token: CancelToken | None,
     ) -> ParameterSweepOutput:
-        _check_cancel(cancel_event)
+        check_cancel(cancel_token)
         rendered_exprs = list(
             dict.fromkeys(
                 _render_template(
@@ -1991,7 +1868,7 @@ class DualSpeedBacktestService:
         )
         expr_cache: dict[str, npt.NDArray[np.float64]] = {}
         for expr in rendered_exprs:
-            _check_cancel(cancel_event)
+            check_cancel(cancel_token)
             expr_cache[expr] = self._evaluate_signal_on_panel(expr, eval_spec)
 
         base_cfg = request.base_config.to_vectorized(
@@ -2003,7 +1880,7 @@ class DualSpeedBacktestService:
             vy: float | int,
             cfg: VectorizedBacktestConfig,
         ) -> tuple[VectorizedBacktestConfig, npt.NDArray[np.float64] | None]:
-            _check_cancel(cancel_event)
+            check_cancel(cancel_token)
             updated = cfg
             if request.param_x_name in _CONFIG_SWEEP_KEYS:
                 updated = _apply_config_param(updated, request.param_x_name, vx)
@@ -2029,6 +1906,7 @@ class DualSpeedBacktestService:
             cell_factory=_cell_factory,
             engine=self._engine,
         )
+        dedup_end_date = effective_dedup_end_date(request.end_date, request.clock)
         entries: list[TrialDedupEntry] = []
         for cell in sweep.cells:
             cell_expr = _render_template(
@@ -2047,15 +1925,15 @@ class DualSpeedBacktestService:
                 cell_cfg = _apply_screen_config_param(
                     cell_cfg, request.param_y_name, cell.y_value
                 )
-            cell_fp = _canonical_candidate_fingerprint(
-                _CandidateFingerprintSpec(
+            cell_fp = canonical_candidate_fingerprint(
+                CandidateFingerprintSpec(
                     expression=cell_expr,
                     spec_hash=None,
                     asset_class=request.asset_class,
                     instrument_ids=request.instrument_ids,
                     mask=request.mask,
                     preprocess=request.preprocess,
-                    config=cell_cfg,
+                    config_dict=asdict(cell_cfg),
                     min_market_cap=request.min_market_cap,
                     max_market_cap=request.max_market_cap,
                     filter_rules=request.filter_rules,
@@ -2063,12 +1941,12 @@ class DualSpeedBacktestService:
             )
             entries.append(
                 TrialDedupEntry(
-                    dedup_key=_make_dedup_key(
+                    dedup_key=make_dedup_key(
                         scope="candidate",
                         strategy_family=request.strategy_family,
                         spec_fingerprint=cell_fp,
                         start_date=request.start_date,
-                        end_date=request.end_date,
+                        end_date=dedup_end_date,
                     ),
                     spec_fingerprint=cell_fp,
                     sharpe=cell.sharpe,
@@ -2093,7 +1971,7 @@ class DualSpeedBacktestService:
             trial_count=trial_count,
             strategy_family=request.strategy_family,
             trial_incremented=newly_recorded > 0,
-            newly_recorded_trials=newly_recorded,
+            newly_recorded_trial_count=newly_recorded,
         )
 
     def run_walk_forward(
@@ -2104,20 +1982,18 @@ class DualSpeedBacktestService:
     ) -> WalkForwardOutput:
         """Execute flexible Walk-Forward validation with Purge & Embargo."""
         wf_fp = _canonical_walk_forward_fingerprint(request)
-        if cancel_event is not None:
-            return self._run_walk_forward_impl(
-                request, wf_fingerprint=wf_fp, cancel_event=cancel_event
-            )
         sf_key = (
             f"wf:{request.strategy_family.strip()}:{wf_fp}:"
             f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
-            f"{request.clock.as_of_date.isoformat()}:{request.record_trials}"
+            f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
+            f"{request.record_trials}"
         )
         return self._compute_gate.run(
             sf_key,
-            lambda: self._run_walk_forward_impl(
-                request, wf_fingerprint=wf_fp, cancel_event=None
+            lambda token: self._run_walk_forward_impl(
+                request, wf_fingerprint=wf_fp, cancel_token=token
             ),
+            cancel_event=cancel_event,
         )
 
     def _run_walk_forward_impl(
@@ -2125,10 +2001,10 @@ class DualSpeedBacktestService:
         request: WalkForwardRequest,
         *,
         wf_fingerprint: str,
-        cancel_event: threading.Event | None,
+        cancel_token: CancelToken | None,
     ) -> WalkForwardOutput:
         t0 = time.perf_counter()
-        _check_cancel(cancel_event)
+        check_cancel(cancel_token)
         rendered_exprs = list(
             dict.fromkeys(
                 _render_template(request.expression_template, {request.param_name: val})
@@ -2165,7 +2041,7 @@ class DualSpeedBacktestService:
         )
         expr_signals: dict[str, npt.NDArray[np.float64]] = {}
         for expr in rendered_exprs:
-            _check_cancel(cancel_event)
+            check_cancel(cancel_token)
             expr_signals[expr] = self._evaluate_signal_on_panel(expr, eval_spec)
 
         required_min_days = request.train_days + request.test_days
@@ -2186,7 +2062,7 @@ class DualSpeedBacktestService:
         fold_metrics: list[WalkForwardFoldSpec] = []
         stitched_oos_by_date: dict[str, float] = {}
         for split in splits:
-            _check_cancel(cancel_event)
+            check_cancel(cancel_token)
             def_id = request.base_config.defensive_asset_instrument_id
             train_panel = _slice_panel(
                 vec_panel,
@@ -2207,7 +2083,7 @@ class DualSpeedBacktestService:
             best_expr = rendered_exprs[0]
 
             for val in request.param_values:
-                _check_cancel(cancel_event)
+                check_cancel(cancel_token)
                 expr = _render_template(
                     request.expression_template, {request.param_name: val}
                 )
@@ -2318,13 +2194,14 @@ class DualSpeedBacktestService:
                     f"trial count unchanged (N={trial_count})."
                 ),
             )
+        dedup_end_date = effective_dedup_end_date(request.end_date, request.clock)
         entry = TrialDedupEntry(
-            dedup_key=_make_dedup_key(
+            dedup_key=make_dedup_key(
                 scope="walk_forward_design",
                 strategy_family=request.strategy_family,
                 spec_fingerprint=wf_fingerprint,
                 start_date=request.start_date,
-                end_date=request.end_date,
+                end_date=dedup_end_date,
             ),
             spec_fingerprint=wf_fingerprint,
             sharpe=combined_oos_sharpe,

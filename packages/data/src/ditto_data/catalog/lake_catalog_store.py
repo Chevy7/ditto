@@ -786,6 +786,8 @@ class LakeCatalogStore:
 
     def save_bootstrap_checkpoint(self, completed: Iterable[str]) -> None:
         """Atomically persist completed bootstrap partition tokens in ``catalog/``."""
+        if self._read_only:
+            raise PermissionError("LakeCatalogStore is open in read-only mode")
         checkpoint_path = self._checkpoint_path
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
@@ -808,6 +810,8 @@ class LakeCatalogStore:
 
     def clear_bootstrap_checkpoint(self) -> None:
         """Delete the bootstrap checkpoint file if present."""
+        if self._read_only:
+            raise PermissionError("LakeCatalogStore is open in read-only mode")
         self._checkpoint_path.unlink(missing_ok=True)
 
     def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:

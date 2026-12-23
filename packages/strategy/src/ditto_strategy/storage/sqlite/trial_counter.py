@@ -255,7 +255,7 @@ class SQLiteStrategyTrialCounterStore:
             )
             return TrialRecordBatchResult(
                 counter=counter,
-                newly_recorded=0,
+                newly_recorded_count=0,
                 duplicate_count=0,
             )
 
@@ -314,7 +314,7 @@ class SQLiteStrategyTrialCounterStore:
 
         return TrialRecordBatchResult(
             counter=counter,
-            newly_recorded=newly_recorded,
+            newly_recorded_count=newly_recorded,
             duplicate_count=in_batch_dupes + persisted_dupes,
         )
 
@@ -382,8 +382,8 @@ class SQLiteStrategyTrialCounterStore:
                 payload = {
                     "reset_at": now_iso,
                     "reason": reason,
-                    "cleared_counter_rows": len(counter_rows),
-                    "cleared_dedup_rows": dedup_count,
+                    "cleared_counter_count": len(counter_rows),
+                    "cleared_dedup_count": dedup_count,
                     "counters": [
                         {
                             "strategy_family": row.strategy_family,
@@ -406,7 +406,7 @@ class SQLiteStrategyTrialCounterStore:
         return TrialCounterResetAudit(
             archived_snapshot_path=snapshot_path,
             archived_counters=tuple(counter_rows),
-            cleared_counter_rows=len(counter_rows),
-            cleared_dedup_rows=dedup_count,
+            cleared_counter_count=len(counter_rows),
+            cleared_dedup_count=dedup_count,
             reset_at=now_iso,
         )

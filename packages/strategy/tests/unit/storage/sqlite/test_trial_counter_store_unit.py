@@ -108,7 +108,7 @@ def test_idempotent_recording_dedups_in_batch_and_rolls_back_atomically(
         trial_scope="walk_forward_design",
         record=False,
     )
-    assert noop.newly_recorded == 0
+    assert noop.newly_recorded_count == 0
     assert noop.duplicate_count == 0
     assert noop.counter.trial_count == 0
     assert store.get_strategy_trial_counter("wf_family") is None
@@ -123,7 +123,7 @@ def test_idempotent_recording_dedups_in_batch_and_rolls_back_atomically(
         ),
         trial_scope="walk_forward_design",
     )
-    assert batch.newly_recorded == 2
+    assert batch.newly_recorded_count == 2
     assert batch.duplicate_count == 1
     assert batch.counter.trial_count == 2
     assert batch.counter.best_sharpe == pytest.approx(1.6)
@@ -134,7 +134,7 @@ def test_idempotent_recording_dedups_in_batch_and_rolls_back_atomically(
         (TrialDedupEntry("k1", "fp1", 9.9), TrialDedupEntry("k2", "fp2", 9.9)),
         trial_scope="walk_forward_design",
     )
-    assert replay.newly_recorded == 0
+    assert replay.newly_recorded_count == 0
     assert replay.duplicate_count == 2
     assert replay.counter.trial_count == 2
     assert replay.counter.best_sharpe == pytest.approx(1.6)
@@ -180,14 +180,14 @@ def test_idempotent_recording_dedups_in_batch_and_rolls_back_atomically(
     audit = store.reset_strategy_trial_counters(
         archive_dir=archive_dir, reason="unit_test_reset"
     )
-    assert audit.cleared_counter_rows == 1
-    assert audit.cleared_dedup_rows == 2
+    assert audit.cleared_counter_count == 1
+    assert audit.cleared_dedup_count == 2
     assert audit.archived_snapshot_path is not None
     assert audit.archived_snapshot_path.is_file()
     snap = json.loads(audit.archived_snapshot_path.read_text(encoding="utf-8"))
     assert snap["reason"] == "unit_test_reset"
-    assert snap["cleared_counter_rows"] == 1
-    assert snap["cleared_dedup_rows"] == 2
+    assert snap["cleared_counter_count"] == 1
+    assert snap["cleared_dedup_count"] == 2
     assert snap["counters"][0]["strategy_family"] == "wf_family"
     assert store.list_strategy_trial_counters() == []
 

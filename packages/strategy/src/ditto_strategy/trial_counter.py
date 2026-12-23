@@ -44,7 +44,7 @@ class TrialRecordBatchResult:
     """Atomic result of idempotent trial deduplication + counter update."""
 
     counter: StrategyTrialCounterRow
-    newly_recorded: int
+    newly_recorded_count: int
     duplicate_count: int
 
 
@@ -54,8 +54,8 @@ class TrialCounterResetAudit:
 
     archived_snapshot_path: Path | None
     archived_counters: tuple[StrategyTrialCounterRow, ...]
-    cleared_counter_rows: int
-    cleared_dedup_rows: int
+    cleared_counter_count: int
+    cleared_dedup_count: int
     reset_at: str
 
 

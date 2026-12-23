@@ -1202,8 +1202,8 @@ def reset_trial_counters(
                         if audit.archived_snapshot_path is not None
                         else None
                     ),
-                    "cleared_counter_rows": audit.cleared_counter_rows,
-                    "cleared_dedup_rows": audit.cleared_dedup_rows,
+                    "cleared_counter_count": audit.cleared_counter_count,
+                    "cleared_dedup_count": audit.cleared_dedup_count,
                 }
             )
         except DittoError as exc:

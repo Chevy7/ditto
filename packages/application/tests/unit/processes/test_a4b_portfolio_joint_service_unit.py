@@ -258,7 +258,7 @@ def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
         ),
         trial_scope="candidate",
     )
-    assert r1.newly_recorded == 1
+    assert r1.newly_recorded_count == 1
     assert r1.counter.trial_count == 1
     r2 = store_b.record_strategy_trials_idempotent(
         "fam",
@@ -271,7 +271,7 @@ def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
         ),
         trial_scope="candidate",
     )
-    assert r2.newly_recorded == 0
+    assert r2.newly_recorded_count == 0
     assert r2.counter.trial_count == 1
 
     # Concurrent workers submitting disjoint + overlapping keys commit atomically.

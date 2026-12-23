@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-import time
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
@@ -31,13 +30,19 @@ import polars as pl
 import pytest
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.processes.execution._dual_speed_dedup import (
+    CancelToken,
+    SingleflightBoundedGate,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+    FastScreenOutput,
     FastScreenRequest,
+    ParameterSweepOutput,
     ParameterSweepRequest,
     WalkForwardOutput,
     WalkForwardRequest,
-    _SingleflightBoundedGate,
+    _PanelLoadSpec,
 )
 from ditto_application.research.client import open_research_client
 from ditto_apps.cli.commands.ops import app as ops_app
@@ -321,12 +326,12 @@ def test_fast_screen_and_5x5_parameter_sweep_atomic_dedup_and_generation_invaria
         sw1 = svc2.run_parameter_sweep(sweep_req)
         assert len(sw1.sweep.cells) == 25
         assert sw1.trial_count == 25
-        assert sw1.newly_recorded_trials == 25
+        assert sw1.newly_recorded_trial_count == 25
         assert sw1.trial_incremented is True
 
         sw2 = svc2.run_parameter_sweep(sweep_req)
         assert sw2.trial_count == 25
-        assert sw2.newly_recorded_trials == 0
+        assert sw2.newly_recorded_trial_count == 0
         assert sw2.trial_incremented is False
 
         # Partial overlap (win in {5, 6, 7} x top_k in {4, 5, 6} -> 4 seen, 5 new)
@@ -345,7 +350,7 @@ def test_fast_screen_and_5x5_parameter_sweep_atomic_dedup_and_generation_invaria
             )
         )
         assert sw3.trial_count == 30
-        assert sw3.newly_recorded_trials == 5
+        assert sw3.newly_recorded_trial_count == 5
         assert sw3.trial_incremented is True
         counter = store2.get_strategy_trial_counter("h2_sweep_5x5")
         assert counter is not None
@@ -482,8 +487,10 @@ def test_walk_forward_meta_counting_concurrent_and_backup_restore_invariance(
         pool_r.close_all()
 
 
-def test_cancel_checkpoint_and_bounded_singleflight_gate(tmp_path: Path) -> None:
-    """Pre-set cancel_event aborts with 0 trials; gate coalesces & caps waiters."""
+def test_cancel_checkpoint_aborts_sweep_and_wf_with_zero_trials(
+    tmp_path: Path,
+) -> None:
+    """Pre-set cancel_event aborts sweep & Walk-Forward with 0 recorded trials."""
     days = _seed_h2_workstation(tmp_path, n_days=55)
     mask = TradableMaskConfig(min_listing_days=0, min_adv_20d=0.0)
     clock = QueryClock.post_close(days[-1])
@@ -533,14 +540,17 @@ def test_cancel_checkpoint_and_bounded_singleflight_gate(tmp_path: Path) -> None
     finally:
         pool.close_all()
 
-    # Singleflight coalescing + bounded queue overflow rejection
-    gate = _SingleflightBoundedGate(max_in_flight=1, max_waiters=1)
+
+def test_bounded_singleflight_gate_coalesces_isolates_cancel_and_caps_waiters() -> None:
+    """Gate coalesces identical keys, isolates follower cancel, and caps waiters."""
+    gate = SingleflightBoundedGate(max_in_flight=1, max_waiters=1)
     started = threading.Event()
     release = threading.Event()
+    queued = threading.Event()
     executions = 0
     exec_lock = threading.Lock()
 
-    def _slow_job(val: str) -> str:
+    def _slow_job(_token: CancelToken, val: str) -> str:
         nonlocal executions
         with exec_lock:
             executions += 1
@@ -552,34 +562,61 @@ def test_cancel_checkpoint_and_bounded_singleflight_gate(tmp_path: Path) -> None
     sf_results: list[str] = []
     t_lead = threading.Thread(
         target=lambda: sf_results.append(
-            gate.run("same-key", lambda: _slow_job("shared"))
+            gate.run("same-key", lambda tok: _slow_job(tok, "shared"))
         )
     )
     t_lead.start()
     assert started.wait(timeout=5.0)
-    t_join = threading.Thread(
+    # Cancelled follower exits without aborting the live leader/follower flight
+    follower_cancel = threading.Event()
+    follower_errors: list[BaseException] = []
+
+    def _follower_cancelled() -> None:
+        try:
+            gate.run(
+                "same-key",
+                lambda tok: _slow_job(tok, "should-not-run"),
+                cancel_event=follower_cancel,
+            )
+        except BaseException as exc:
+            follower_errors.append(exc)
+
+    t_join_live = threading.Thread(
         target=lambda: sf_results.append(
-            gate.run("same-key", lambda: _slow_job("should-not-run"))
+            gate.run("same-key", lambda tok: _slow_job(tok, "should-not-run"))
         )
     )
-    t_join.start()
-    time.sleep(0.05)
+    t_join_cancel = threading.Thread(target=_follower_cancelled)
+    t_join_live.start()
+    t_join_cancel.start()
 
     # 2. One distinct waiter occupies max_waiters=1; second distinct waiter overflows
     waiter_done: list[str] = []
     t_waiter = threading.Thread(
-        target=lambda: waiter_done.append(gate.run("queued-key", lambda: "queued-ok"))
+        target=lambda: waiter_done.append(
+            gate.run(
+                "queued-key",
+                lambda _tok: "queued-ok",
+                on_queued=queued.set,
+            )
+        )
     )
     t_waiter.start()
-    time.sleep(0.05)
+    assert queued.wait(timeout=5.0)
 
     with pytest.raises(AppCommandError) as exc_full:
-        gate.run("overflow-key", lambda: "overflow")
+        gate.run("overflow-key", lambda _tok: "overflow")
     assert exc_full.value.details["code"] == "COMPUTATION_QUEUE_FULL"
+
+    follower_cancel.set()
+    t_join_cancel.join(timeout=5.0)
+    assert len(follower_errors) == 1
+    assert isinstance(follower_errors[0], AppCommandError)
+    assert follower_errors[0].details["code"] == "COMPUTATION_CANCELLED"
 
     release.set()
     t_lead.join(timeout=5.0)
-    t_join.join(timeout=5.0)
+    t_join_live.join(timeout=5.0)
     t_waiter.join(timeout=5.0)
 
     assert executions == 1
@@ -624,6 +661,12 @@ def test_open_research_client_default_readonly_zero_files_and_write_guard(
     with pytest.raises(AppValidationError) as exc_sig:
         ro_client.register_external_signal("blocked_sig", sig_df)
     assert exc_sig.value.error_code == "RESEARCH_READ_ONLY"
+
+    # Catalog checkpoint mutations are also blocked in read-only mode
+    with pytest.raises(PermissionError):
+        ro_client.catalog_store.save_bootstrap_checkpoint(["eq_bar_daily"])
+    with pytest.raises(PermissionError):
+        ro_client.catalog_store.clear_bootstrap_checkpoint()
 
     # Explicit read_only=False unlocks persistence
     rw_client = open_research_client(populated, read_only=False)
@@ -686,8 +729,8 @@ def test_ops_reset_trial_counters_cli_confirmation_archive_and_atomic_clear(
     assert with_yes.exit_code == 0, with_yes.stdout
     payload = json.loads(with_yes.stdout)
     assert payload["status"] == "reset"
-    assert payload["cleared_counter_rows"] == 1
-    assert payload["cleared_dedup_rows"] == 2
+    assert payload["cleared_counter_count"] == 1
+    assert payload["cleared_dedup_count"] == 2
     snap_path = Path(payload["archived_snapshot_path"])
     assert snap_path.is_file()
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
@@ -699,3 +742,171 @@ def test_ops_reset_trial_counters_cli_confirmation_archive_and_atomic_clear(
         assert (
             conn.execute("SELECT COUNT(*) FROM strategy_trial_dedup").fetchone()[0] == 0
         )
+
+
+def test_singleflight_isolates_clock_phase_and_sweep_universe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PRE_OPEN vs POST_CLOSE & distinct sweep universes never coalesce."""
+    days = _seed_h2_workstation(tmp_path, n_days=55)
+    mask = TradableMaskConfig(min_listing_days=0, min_adv_20d=0.0)
+
+    svc, pool, store = _make_dual_speed_service(tmp_path)
+    try:
+        orig_load = svc._load_evaluated_panel
+        barrier = threading.Barrier(2)
+
+        def _sync_load(spec: _PanelLoadSpec) -> object:
+            barrier.wait(timeout=5.0)
+            return orig_load(spec)
+
+        monkeypatch.setattr(svc, "_load_evaluated_panel", _sync_load)
+        out_pair: dict[str, FastScreenOutput] = {}
+
+        def _run_fs(phase: str, clk: QueryClock) -> None:
+            out_pair[phase] = svc.run_fast_screen(
+                FastScreenRequest(
+                    expression="ts_pct_change(eq.close, 5)",
+                    start_date=days[10],
+                    end_date=days[-1],
+                    clock=clk,
+                    strategy_family="pit_phase_family",
+                    mask=mask,
+                )
+            )
+
+        t_post = threading.Thread(
+            target=_run_fs, args=("post", QueryClock.post_close(days[-1]))
+        )
+        t_pre = threading.Thread(
+            target=_run_fs, args=("pre", QueryClock.pre_open(days[-1]))
+        )
+        t_post.start()
+        t_pre.start()
+        t_post.join(timeout=15.0)
+        t_pre.join(timeout=15.0)
+
+        assert days[-1].isoformat() in out_pair["post"].result.dates
+        assert days[-1].isoformat() not in out_pair["pre"].result.dates
+        counter = store.get_strategy_trial_counter("pit_phase_family")
+        assert counter is not None
+        assert counter.trial_count == 2
+
+        barrier2 = threading.Barrier(2)
+
+        def _sync_load2(spec: _PanelLoadSpec) -> object:
+            barrier2.wait(timeout=5.0)
+            return orig_load(spec)
+
+        monkeypatch.setattr(svc, "_load_evaluated_panel", _sync_load2)
+        sw_pair: dict[str, ParameterSweepOutput] = {}
+
+        def _run_sw(tag: str, ids: tuple[int, ...]) -> None:
+            sw_pair[tag] = svc.run_parameter_sweep(
+                ParameterSweepRequest(
+                    expression_template="ts_pct_change(eq.close, {win})",
+                    start_date=days[10],
+                    end_date=days[-1],
+                    clock=QueryClock.post_close(days[-1]),
+                    strategy_family="sweep_universe_family",
+                    instrument_ids=ids,
+                    param_x_name="win",
+                    param_x_values=(3, 5),
+                    param_y_name="top_k",
+                    param_y_values=(1, 2),
+                    mask=mask,
+                )
+            )
+
+        ta = threading.Thread(target=_run_sw, args=("a", (101, 102, 103)))
+        tb = threading.Thread(target=_run_sw, args=("b", (104, 105, 106)))
+        ta.start()
+        tb.start()
+        ta.join(timeout=15.0)
+        tb.join(timeout=15.0)
+
+        assert len(sw_pair) == 2
+        sw_counter = store.get_strategy_trial_counter("sweep_universe_family")
+        assert sw_counter is not None
+        assert sw_counter.trial_count == 8
+    finally:
+        pool.close_all()
+
+
+def test_effective_cutoff_dedup_and_track2_post_reset_baseline(
+    tmp_path: Path,
+) -> None:
+    """Truncated cutoff -> full window increments; Track 2 records after reset."""
+    days = _seed_h2_workstation(tmp_path, n_days=55)
+    mask = TradableMaskConfig(min_listing_days=0, min_adv_20d=0.0)
+
+    svc, pool, store = _make_dual_speed_service(tmp_path)
+    try:
+        trunc_out = svc.run_fast_screen(
+            FastScreenRequest(
+                expression="ts_pct_change(eq.close, 5)",
+                start_date=days[10],
+                end_date=days[-1],
+                clock=QueryClock.post_close(days[35]),
+                strategy_family="cutoff_family",
+                mask=mask,
+            )
+        )
+        assert trunc_out.trial_count == 1
+        assert trunc_out.trial_incremented is True
+
+        full_out = svc.run_fast_screen(
+            FastScreenRequest(
+                expression="ts_pct_change(eq.close, 5)",
+                start_date=days[10],
+                end_date=days[-1],
+                clock=QueryClock.post_close(days[-1]),
+                strategy_family="cutoff_family",
+                mask=mask,
+            )
+        )
+        assert full_out.trial_count == 2
+        assert full_out.trial_incremented is True
+
+        # Track 2 post-reset: already_persisted=True must NOT suppress fresh baseline
+        t2_before = svc.record_or_dedup_trial(
+            strategy_family="track2_reset_fam",
+            spec_fingerprint="spec:sha256:t2-hash",
+            start_date=days[10],
+            end_date=days[-1],
+            sharpe=1.35,
+            record=True,
+            already_persisted=False,
+        )
+        assert t2_before[0] == 1
+        assert t2_before[2] is True
+
+        svc.reset_trial_counters(reason="test_track2_reset")
+        assert store.get_strategy_trial_counter("track2_reset_fam") is None
+
+        t2_after_reset = svc.record_or_dedup_trial(
+            strategy_family="track2_reset_fam",
+            spec_fingerprint="spec:sha256:t2-hash",
+            start_date=days[10],
+            end_date=days[-1],
+            sharpe=1.35,
+            record=True,
+            already_persisted=True,
+        )
+        assert t2_after_reset[0] == 1
+        assert t2_after_reset[2] is True
+
+        t2_replay = svc.record_or_dedup_trial(
+            strategy_family="track2_reset_fam",
+            spec_fingerprint="spec:sha256:t2-hash",
+            start_date=days[10],
+            end_date=days[-1],
+            sharpe=1.35,
+            record=True,
+            already_persisted=True,
+        )
+        assert t2_replay[0] == 1
+        assert t2_replay[2] is False
+    finally:
+        pool.close_all()
