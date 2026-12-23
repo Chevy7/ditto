@@ -943,7 +943,9 @@ def test_macos_deploy_launchd_verify_and_version_ceiling_errors(
         return (1, "", "already loaded") if argv[1] == "bootstrap" else (0, "", "")
 
     md._kickstart_launchd(
-        plist_path=tmp_path / "out.plist", run_cmd=_fallback_launchctl
+        plist_path=tmp_path / "out.plist",
+        run_cmd=_fallback_launchctl,
+        retry_delay_seconds=0.0,
     )
     assert any(c[1] == "kickstart" for c in calls)
 
@@ -951,6 +953,7 @@ def test_macos_deploy_launchd_verify_and_version_ceiling_errors(
         md._kickstart_launchd(
             plist_path=tmp_path / "out.plist",
             run_cmd=lambda _a: (1, "", "denied"),
+            retry_delay_seconds=0.0,
         )
     assert exc_ld.value.details["code"] == "MACOS_LAUNCHD_FAILED"
 
@@ -976,3 +979,79 @@ def test_macos_deploy_launchd_verify_and_version_ceiling_errors(
     assert rep_low.ok is False
     assert any("exceeds" in e for e in rep_low.errors)
     assert any("absent" in e for e in rep_low.errors)
+
+
+def test_macos_deploy_preserves_custom_env_and_waits_for_bootout_unload(
+    tmp_path: Path,
+) -> None:
+    """Plist rendering preserves custom env vars; kickstart waits for bootout unload."""
+    import plistlib
+
+    from ditto_application.processes.maintenance import macos_deploy as md
+
+    # 1. Existing plist has custom operator env vars + stale release SHA
+    plist_path = tmp_path / "LaunchAgents" / "org.ditto.workstation.plist"
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_doc = {
+        "Label": "org.ditto.workstation",
+        "EnvironmentVariables": {
+            "DITTO_GIT_SHA": "old_sha",
+            "TUSHARE_HTTP_BASE_URL": "https://proxy.example.invalid/",
+            "DITTO_PUBLISH_A_SHARE_HISTORY": "true",
+        },
+    }
+    plist_path.write_bytes(plistlib.dumps(existing_doc))
+
+    template = tmp_path / "template.plist"
+    template.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": "org.ditto.workstation",
+                "ProgramArguments": ["__DITTO_BIN__", "serve", "--port", "8100"],
+                "EnvironmentVariables": {
+                    "DITTO_GIT_SHA": "__DITTO_GIT_SHA__",
+                    "DITTO_STATE_ROOT": "__DITTO_STATE_ROOT__",
+                },
+            }
+        )
+    )
+    render_launchd_plist(
+        template_path=template,
+        output_plist=plist_path,
+        values={
+            "__DITTO_BIN__": "/opt/ditto/bin/ditto",
+            "__DITTO_GIT_SHA__": "new_sha_2026",
+            "__DITTO_STATE_ROOT__": "/opt/ditto/data",
+        },
+        run_cmd=lambda _a: (0, "OK", ""),
+    )
+    merged = plistlib.loads(plist_path.read_bytes())
+    env = merged["EnvironmentVariables"]
+    # Template-managed keys take the new release values
+    assert env["DITTO_GIT_SHA"] == "new_sha_2026"
+    assert env["DITTO_STATE_ROOT"] == "/opt/ditto/data"
+    # Custom operator env vars are carried forward intact
+    assert env["TUSHARE_HTTP_BASE_URL"] == "https://proxy.example.invalid/"
+    assert env["DITTO_PUBLISH_A_SHARE_HISTORY"] == "true"
+
+    # 2. _kickstart_launchd polls `launchctl print` until unloaded before `bootstrap`
+    seq: list[str] = []
+    print_calls = 0
+
+    def _racy_launchctl(argv: Sequence[str]) -> tuple[int, str, str]:
+        nonlocal print_calls
+        sub = argv[1]
+        seq.append(sub)
+        if sub == "print":
+            print_calls += 1
+            # Still loaded on first 2 checks, unloaded on 3rd check
+            return (0, "state = running", "") if print_calls < 3 else (113, "", "")
+        return 0, "", ""
+
+    md._kickstart_launchd(
+        plist_path=plist_path,
+        run_cmd=_racy_launchctl,
+        retry_delay_seconds=0.0,
+        max_unload_attempts=5,
+    )
+    assert seq == ["bootout", "print", "print", "print", "bootstrap"]

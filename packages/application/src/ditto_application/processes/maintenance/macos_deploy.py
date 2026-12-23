@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import plistlib
 import sqlite3
 import subprocess
 import time
@@ -458,6 +459,29 @@ def run_macos_deploy_precheck(
     return report
 
 
+def _merge_existing_custom_env(rendered_bytes: bytes, existing_plist: Path) -> bytes:
+    """Carry forward custom operator env vars not managed by the release template."""
+    if not existing_plist.is_file():
+        return rendered_bytes
+    try:
+        rendered_obj = plistlib.loads(rendered_bytes)
+        existing_obj = plistlib.loads(existing_plist.read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return rendered_bytes
+    if not isinstance(rendered_obj, dict) or not isinstance(existing_obj, dict):
+        return rendered_bytes
+    rendered_env = rendered_obj.get("EnvironmentVariables")
+    existing_env = existing_obj.get("EnvironmentVariables")
+    if not isinstance(rendered_env, dict) or not isinstance(existing_env, dict):
+        return rendered_bytes
+    added = False
+    for key, val in existing_env.items():
+        if key not in rendered_env:
+            rendered_env[key] = val
+            added = True
+    return plistlib.dumps(rendered_obj) if added else rendered_bytes
+
+
 def render_launchd_plist(
     *,
     template_path: Path,
@@ -466,7 +490,7 @@ def render_launchd_plist(
     port: int = _DEFAULT_PORT,
     run_cmd: CommandRunner = _default_run_cmd,
 ) -> Path:
-    """Render macOS LaunchAgent plist, lint temp copy first, then atomically install."""
+    """Render macOS LaunchAgent plist, preserve custom env, lint temp, then install."""
     content = template_path.read_text(encoding="utf-8")
     for placeholder, replacement in values.items():
         content = content.replace(placeholder, xml_escape(replacement))
@@ -479,10 +503,11 @@ def render_launchd_plist(
             "Unresolved __DITTO_*__ placeholder remained in rendered plist",
             code="MACOS_PLIST_INCOMPLETE",
         )
+    rendered_bytes = _merge_existing_custom_env(content.encode("utf-8"), output_plist)
     output_plist.parent.mkdir(parents=True, exist_ok=True)
     tmp_plist = output_plist.with_name(f".{output_plist.name}.tmp.{os.getpid()}")
     try:
-        atomic_bytes_write(content.encode("utf-8"), tmp_plist)
+        atomic_bytes_write(rendered_bytes, tmp_plist)
         tmp_plist.chmod(0o600)
         rc, _out, err = run_cmd(("plutil", "-lint", str(tmp_plist)))
         if rc != 0:
@@ -534,10 +559,20 @@ def _kickstart_launchd(
     *,
     plist_path: Path,
     run_cmd: CommandRunner,
+    retry_delay_seconds: float = 0.5,
+    max_unload_attempts: int = 20,
 ) -> None:
     domain = f"gui/{os.getuid()}"
     target = f"{domain}/{_LAUNCHD_LABEL}"
     run_cmd(("launchctl", "bootout", target))
+    # macOS launchctl bootout tears down asynchronously; wait until print reports gone
+    # so immediate bootstrap does not fail with "Bootstrap failed: 5".
+    for attempt in range(max_unload_attempts):
+        rc_print, _pout, _perr = run_cmd(("launchctl", "print", target))
+        if rc_print != 0:
+            break
+        if attempt + 1 < max_unload_attempts and retry_delay_seconds > 0:
+            time.sleep(retry_delay_seconds)
     rc_boot, _out, err_boot = run_cmd(
         ("launchctl", "bootstrap", domain, str(plist_path))
     )
@@ -636,7 +671,11 @@ def _activate_release_plist_and_verify(
         port=target.port,
         run_cmd=runtime.run_cmd,
     )
-    _kickstart_launchd(plist_path=target.plist_path, run_cmd=runtime.run_cmd)
+    _kickstart_launchd(
+        plist_path=target.plist_path,
+        run_cmd=runtime.run_cmd,
+        retry_delay_seconds=runtime.retry_delay_seconds,
+    )
     ready_ok, actual_sha, sched_alive = _verify_live_endpoints(
         port=target.port,
         expected_git_sha=manifest.git_sha,
