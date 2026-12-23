@@ -8,6 +8,8 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.tushare.client import _should_retry_tushare_error
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.utils.http_utils import (
     map_http_error,
     response_to_dataframe,
@@ -83,6 +85,8 @@ class TestValidateTushareResponse:
         assert exc_info.value.details["code"] == 403
         assert exc_info.value.details["failure_code"] == "SOURCE_PERMISSION_DENIED"
         assert exc_info.value.details["retryable"] is False
+        assert _should_retry_tushare_error(exc_info.value) is False
+        assert is_permission_denied_error(exc_info.value) is True
 
     def test_missing_data_raises_fetch_error(self):
         """缺少 data 字段抛出 SourceFetchError."""
@@ -269,3 +273,17 @@ class TestResponseToDataFrame:
         # Assert
         assert result.columns == ["ts_code", "trade_date", "close"]
         assert result.height == 1
+
+    def test_mixed_int_and_float_column_past_100_rows(self):
+        """同列前 120 行为 int、后续为 float 时不触发 Polars strict TypeError."""
+        response_data: dict[str, object] = {
+            "fields": ["ts_code", "amount"],
+            "items": [[f"00000{i}.SZ", 0] for i in range(120)]
+            + [["600519.SH", 1.1891e8]],
+        }
+
+        result = response_to_dataframe(response_data)
+
+        assert result.height == 121
+        assert result.schema["amount"] == pl.Float64
+        assert result["amount"][-1] == pytest.approx(1.1891e8)

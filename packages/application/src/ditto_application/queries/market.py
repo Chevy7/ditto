@@ -535,7 +535,10 @@ class MarketQueryFacade:
         columns: dict[str, pl.Series] = {"trade_date": trade_dates}
         for name, values in series.items():
             columns[name] = pl.Series(name, values, dtype=pl.Float64)
-        return pl.DataFrame(columns)
+        return pl.DataFrame(
+            columns,
+            schema={name: col.dtype for name, col in columns.items()},
+        )
 
     def get_etf_nav(
         self,

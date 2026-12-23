@@ -2539,7 +2539,17 @@ class LakeBacktestDataProvider:
                     else None,
                 }
                 for row in rows
-            ]
+            ],
+            schema={
+                "instrument_id": pl.Int64,
+                "ts_code": pl.String,
+                "ticker": pl.String,
+                "name": pl.String,
+                "asset_class": pl.String,
+                "exchange": pl.String,
+                "list_date": pl.String,
+                "delist_date": pl.String,
+            },
         )
 
     def get_factor(

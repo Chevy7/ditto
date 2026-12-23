@@ -311,3 +311,49 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         non_q = result.frame.filter(pl.col("period_end_date") == date(2024, 5, 31))
         assert non_q.height == 2
         assert non_q["roe_stability_8q"].is_null().all()
+
+    def test_build_financial_ttm_handles_over_100_leading_null_rows(self) -> None:
+        """超过 100 条前导 NULL 后出现浮点值时不触发 Polars 推断崩溃."""
+        rows: list[dict[str, object]] = []
+        for idx in range(120):
+            rows.append(
+                {
+                    "instrument_id": idx + 1,
+                    "ticker": f"{600000 + idx:06d}.SH",
+                    "period_end_date": date(2024, 12, 31),
+                    "first_ann_date": date(2025, 3, 20),
+                    "ann_date": date(2025, 3, 20),
+                    "report_type": 1,
+                    "update_flag": 0,
+                    "statement_type": "income",
+                    "revenue": 100.0,
+                    "net_profit": 10.0,
+                    "operating_cash_flow": None,
+                }
+            )
+        rows.append(
+            {
+                "instrument_id": 121,
+                "ticker": "600121.SH",
+                "period_end_date": date(2024, 12, 31),
+                "first_ann_date": date(2025, 3, 20),
+                "ann_date": date(2025, 3, 20),
+                "report_type": 1,
+                "update_flag": 0,
+                "statement_type": "income",
+                "revenue": 500.0,
+                "net_profit": 50.0,
+                "operating_cash_flow": 1.1891e8,
+            }
+        )
+
+        result = build_financial_ttm(
+            pl.DataFrame(rows, infer_schema_length=None),
+            fina_indicator=None,
+            reference_store=None,
+            catalog_store=None,
+        )
+
+        assert result.frame.height == 121
+        last_row = result.frame.filter(pl.col("instrument_id") == 121)
+        assert last_row["ocf_ttm"][0] == pytest.approx(1.1891e8)

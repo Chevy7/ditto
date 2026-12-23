@@ -283,8 +283,12 @@ class StrategyInputAssembler:
             strategy_id=self._strategy_id,
             run_id=self._run_id if run_id is None else run_id,
             instruments=instruments,
-            market_data=pl.DataFrame(market_rows),
-            signal_values=None if signals_expired else pl.DataFrame(signal_rows),
+            market_data=pl.DataFrame(market_rows, infer_schema_length=None),
+            signal_values=(
+                None
+                if signals_expired
+                else pl.DataFrame(signal_rows, infer_schema_length=None)
+            ),
             parameters=self._parameters,
             benchmark_close=slice_.benchmark_close,
         )

@@ -34,6 +34,7 @@ def daily_participation(
             "delist_date": pl.String,
             "effective_to": pl.String,
         },
+        infer_schema_length=None,
     ).with_columns(
         pl.col(
             "effective_from", "effective_to", "list_date", "delist_date", "quote_from"

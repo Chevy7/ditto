@@ -104,7 +104,7 @@ class UniverseReader:
             sql += " WHERE universe_type = ?"
             params.append(universe_type)
         rows = self._client.fetchall(sql, params)
-        return pl.DataFrame(rows) if rows else pl.DataFrame()
+        return pl.DataFrame(rows, infer_schema_length=None) if rows else pl.DataFrame()
 
     def get_constituent_history(self, universe_id: str) -> list[dict[str, Any]]:
         """Read all membership intervals with observation timestamps."""
