@@ -355,6 +355,8 @@ class Wave2EodSignalAutomation:
        (``next_vwap``) bar through the audited ``OperatePaperSession`` lane.
     """
 
+    _catalog_store: LakeCatalogStore | None = None
+
     def __init__(
         self,
         *,
@@ -686,19 +688,16 @@ class Wave2EodSignalAutomation:
             if allowed_ids is not None and spec.strategy_id not in allowed_ids:
                 continue
             pre_read_wms = self._snapshot_watermarks()
-            pkg = self.preview_signal_package(
-                spec,
-                signal_date=target_date,
-                watermarks_override=pre_read_wms,
-            )
-            pkg = self._apply_signal_metadata(
+            pkg = self.generate_signal_package(spec, signal_date=target_date)
+            updated_pkg = self._apply_signal_metadata(
                 pkg,
                 spec=spec,
                 normalized_degraded=normalized_degraded,
                 normalized_provenance=normalized_provenance,
                 watermarks=pre_read_wms,
             )
-            pkg = self._signal_store.save_package(pkg)
+            if updated_pkg != pkg:
+                pkg = self._signal_store.save_package(updated_pkg)
             current_dd = self._compute_strategy_drawdown(
                 spec.strategy_id,
                 as_of_date=target_date,

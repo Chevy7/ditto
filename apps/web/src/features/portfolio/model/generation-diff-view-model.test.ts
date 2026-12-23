@@ -64,6 +64,14 @@ describe("generation-diff-view-model", () => {
 			resolveEffectiveDiffStrategyId({
 				selectedStrategyId: "strat-a",
 				strategyFilter: "strat-b",
+				availableOptions: [{ id: "strat-a" }, { id: "strat-b" }],
+			}),
+		).toBe("strat-a");
+
+		expect(
+			resolveEffectiveDiffStrategyId({
+				selectedStrategyId: "strat-a",
+				strategyFilter: "strat-b",
 				availableOptions: [{ id: "strat-b" }],
 			}),
 		).toBe("strat-b");

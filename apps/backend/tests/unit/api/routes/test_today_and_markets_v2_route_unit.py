@@ -584,6 +584,7 @@ class _TodaySummaryViewStub:
     macro_pulse: MacroSentimentPulseView
     watchlist_alerts: tuple[object, ...]
     active_strategy_signals: tuple[_StrategySignalStub, ...]
+    data_lineage_summary: object | None = None
 
 
 @pytest.mark.unit

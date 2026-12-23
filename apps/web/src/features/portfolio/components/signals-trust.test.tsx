@@ -234,4 +234,63 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		await waitFor(() => expect(screen.getByTestId("signals-kpi-active-strategies")).toHaveTextContent("2"));
 		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("1");
 	});
+
+	it("scopes data lineage capsule to the filtered strategy and opens generation diff drawer", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL],
+						data_lineage_summary: {
+							aligned_business_date: "2026-10-15",
+							max_lake_generation_id: 20,
+							referenced_dataset_count: 3,
+							authority_tiers: ["statutory_exchange"],
+							emergency_provenance_datasets: [],
+							emergency_provenance_sources: [],
+							degraded_datasets: [],
+							has_core_degradation: false,
+							macro_carry_forward_days: null,
+						},
+						strategy_lineage_summaries: [
+							{
+								strategy_id: "strat-v3-1",
+								strategy_name: "动量轮动 v3",
+								summary: {
+									aligned_business_date: "2026-10-15",
+									max_lake_generation_id: 18,
+									referenced_dataset_count: 2,
+									authority_tiers: ["statutory_exchange"],
+									emergency_provenance_datasets: [],
+									emergency_provenance_sources: [],
+									degraded_datasets: [],
+									has_core_degradation: false,
+									macro_carry_forward_days: null,
+								},
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+		expect(screen.getByTestId("signals-data-lineage-capsule")).toHaveTextContent("法定源齐备 (3/3)");
+
+		// Filtering to strat-v3-1 narrows the lineage capsule to that strategy's AST summary
+		fireEvent.change(screen.getByTestId("signals-strategy-filter"), { target: { value: "strat-v3-1" } });
+		await waitFor(() =>
+			expect(screen.getByTestId("signals-data-lineage-capsule")).toHaveTextContent("法定源齐备 (2/2)"),
+		);
+
+		// Clicking "代际修正重算" opens the read-only diff drawer preselected to strat-v3-1
+		fireEvent.click(screen.getByTestId("signals-generation-diff-btn"));
+		expect(await screen.findByTestId("generation-diff-body")).toBeInTheDocument();
+		expect(screen.getByTestId("generation-diff-strategy-select")).toHaveValue("strat-v3-1");
+	});
 });
