@@ -227,13 +227,17 @@ def compute_gc001_daily_repo_income(
 
 @dataclass(frozen=True, slots=True)
 class FuturesBarPoint:
-    """One daily observation from ``index_futures_basis`` for a dominant contract."""
+    """One daily observation from ``fut_index_basis_daily`` for a dominant contract."""
 
     trade_date: str
     contract_code: str
     futures_close: float
     spot_close: float
     annualized_basis_rate: float = 0.0
+    futures_settle: float | None = None
+    pre_settle: float | None = None
+    basis: float | None = None
+    is_roll_day: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,10 +248,23 @@ class FuturesHedgeConfig:
     target_beta: float = 0.0
     lookback_days: int = 60
     margin_ratio: float = 0.15
+    maintenance_margin_ratio: float = 0.10
+    contract_multiplier: float | None = None
     commission_bps: float = 0.25
     roll_slippage_bps: float = 1.0
     rebalance_band: float = 0.05
     max_hedge_ratio: float = 1.50
+
+    @property
+    def effective_multiplier(self) -> float:
+        """Authoritative contract multiplier (reference override or CFFEX default)."""
+        if (
+            self.contract_multiplier is not None
+            and math.isfinite(self.contract_multiplier)
+            and self.contract_multiplier > 0.0
+        ):
+            return float(self.contract_multiplier)
+        return float(FUTURES_CONTRACT_MULTIPLIERS[self.product])
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,11 +356,20 @@ def _compute_futures_leg_return(
     ):
         return 0.0, 0.0, 0.0, 0
     spot_ret = cur_bar.spot_close / prev_bar.spot_close - 1.0
-    if cur_bar.contract_code != prev_bar.contract_code:
+    is_roll = cur_bar.is_roll_day or (cur_bar.contract_code != prev_bar.contract_code)
+    if is_roll:
         roll_cost = current_ratio * (
             (2.0 * cfg.commission_bps + cfg.roll_slippage_bps) / 10_000.0
         )
-        return spot_ret, spot_ret, roll_cost, 1
+        if (
+            cur_bar.pre_settle is not None
+            and math.isfinite(cur_bar.pre_settle)
+            and cur_bar.pre_settle > _ZERO_TOL
+        ):
+            fut_ret = cur_bar.futures_close / cur_bar.pre_settle - 1.0
+        else:
+            fut_ret = spot_ret
+        return spot_ret, fut_ret, roll_cost, 1
     fut_ret = cur_bar.futures_close / prev_bar.futures_close - 1.0
     return spot_ret, fut_ret, 0.0, 0
 

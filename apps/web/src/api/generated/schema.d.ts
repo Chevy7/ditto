@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ba6e851405b358ba14f3a4a4318d79e8d099b4da4b9ecd2ca4d12d7d9a803992
+ * Schema SHA-256: 1088c1de03d0949c57147f7f8677ccedfe8702f24efe3b0077afdcdfd1c2434d
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -13757,12 +13757,37 @@ export interface components {
          * @description Realized single-pool joint-cash netting vs separate-sleeve baseline report.
          */
         JointCashSimulationResponse: {
+            /**
+             * Avg Locked Futures Margin Cny
+             * @default 0
+             */
+            avg_locked_futures_margin_cny: number;
+            /**
+             * Blocked Limit Orders
+             * @default 0
+             */
+            blocked_limit_orders: number;
+            /**
+             * Cash Dividends Cny
+             * @default 0
+             */
+            cash_dividends_cny: number;
             /** Dates */
             dates: string[];
+            /**
+             * Deferred Suspended Orders
+             * @default 0
+             */
+            deferred_suspended_orders: number;
             /** Futures Hedge Pnl Cny */
             futures_hedge_pnl_cny: number;
             /** Futures Roll Cost Cny */
             futures_roll_cost_cny: number;
+            /**
+             * Futures Roll Count
+             * @default 0
+             */
+            futures_roll_count: number;
             /** Gc001 Repo Income Cny */
             gc001_repo_income_cny: number;
             /** Gross Turnover */
@@ -13775,6 +13800,11 @@ export interface components {
                 string,
                 number
             ][];
+            /**
+             * Margin Call Events
+             * @default []
+             */
+            margin_call_events: components["schemas"]["MarginCallEventResponse"][];
             /** Member Weights */
             member_weights: {
                 [key: string]: number;
@@ -13800,14 +13830,27 @@ export interface components {
             netting_alpha_bps: number;
             /** Netting Efficiency Ratio */
             netting_efficiency_ratio: number;
+            /**
+             * Peak Locked Futures Margin Cny
+             * @default 0
+             */
+            peak_locked_futures_margin_cny: number;
             /** Realized Hedged Beta */
             realized_hedged_beta?: number | null;
             /** Realized Netting Savings Cny */
             realized_netting_savings_cny: number;
             /** Realized Unhedged Beta */
             realized_unhedged_beta?: number | null;
+            /** @default independent */
+            rebalance_sync_mode: components["schemas"]["RebalanceSyncMode"];
             /** Saved Turnover */
             saved_turnover: number;
+            /**
+             * Signal Source
+             * @default persisted_packages
+             * @enum {string}
+             */
+            signal_source: "persisted_packages" | "pit_generated" | "hybrid";
             /** Strategy Ids */
             strategy_ids: string[];
             /** Unnetted Nav Series */
@@ -13821,6 +13864,8 @@ export interface components {
             unnetted_total_cost_cny: number;
             /** Unnetted Total Return */
             unnetted_total_return: number;
+            /** @default fixed */
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         JsonPrimitive: boolean | number | string | null;
         /**
@@ -14562,6 +14607,26 @@ export interface components {
              * @description 行来源
              */
             sources?: string[];
+        };
+        /**
+         * MarginCallEventResponse
+         * @description Single daily MTM maintenance margin call event during futures hedging.
+         */
+        MarginCallEventResponse: {
+            /** Available Cash Cny */
+            available_cash_cny: number;
+            /** Contracts */
+            contracts: number;
+            /** Maintenance Margin Cny */
+            maintenance_margin_cny: number;
+            /** Product */
+            product: string;
+            /** Required Margin Cny */
+            required_margin_cny: number;
+            /** Shortfall Cny */
+            shortfall_cny: number;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
          * MarginProfileRow
@@ -19512,6 +19577,8 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /** Futures Margin Ratio */
+            futures_margin_ratio?: number | null;
             /**
              * Gc001 Default Annual Rate
              * @default 0.018

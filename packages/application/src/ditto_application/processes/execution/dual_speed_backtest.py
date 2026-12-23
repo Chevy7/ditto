@@ -29,6 +29,9 @@ from ditto_backtest.tearsheet_analytics import (
 from ditto_backtest.vectorized.engine import (
     VectorizedBacktestEngine,
     build_panel_from_dataframe,
+    compute_causal_regime,
+    select_rebalance_mask,
+    signals_to_target_weights,
 )
 from ditto_backtest.vectorized.models import (
     AllocationMethod,
@@ -1109,6 +1112,89 @@ class _SignalEvalSpec:
     filter_rules: Sequence[ScreenerFilterRule] = ()
 
 
+_MIN_TARGET_WEIGHT = 1e-9
+
+
+def _select_pit_signal_rows(
+    dates: tuple[str, ...],
+    *,
+    start_iso: str,
+    cutoff_iso: str,
+    cfg: VectorizedBacktestConfig,
+    rebalance_dates_override: frozenset[str] | None,
+) -> tuple[npt.NDArray[np.bool_], dict[int, str]]:
+    t_len = len(dates)
+    in_window = [
+        idx for idx, d_iso in enumerate(dates) if start_iso <= d_iso <= cutoff_iso
+    ]
+    active = np.zeros(t_len, dtype=np.bool_)
+    if not in_window:
+        return active, {}
+    win_dates = tuple(dates[i] for i in in_window)
+    if rebalance_dates_override is not None:
+        win_rebal = np.asarray(
+            [d in rebalance_dates_override for d in win_dates], dtype=np.bool_
+        )
+    else:
+        win_rebal = select_rebalance_mask(
+            win_dates,
+            cfg.rebalance_freq,
+            interval_days=cfg.rebalance_interval_days,
+            weekday_offset=cfg.rebalance_weekday_offset,
+        )
+    exec_for_sig: dict[int, str] = {}
+    for local_i, panel_idx in enumerate(in_window):
+        if bool(win_rebal[local_i]) and panel_idx > 0:
+            sig_idx = panel_idx - 1
+            active[sig_idx] = True
+            exec_for_sig[sig_idx] = dates[panel_idx]
+    return active, exec_for_sig
+
+
+def _format_pit_weight_schedule(
+    *,
+    vec_panel: VectorizedMarketPanel,
+    weights_mat: npt.NDArray[np.float64],
+    exec_for_sig: Mapping[int, str],
+    cfg: VectorizedBacktestConfig,
+) -> dict[str, dict[int, float]]:
+    def_col: int | None = None
+    if cfg.defensive_asset_instrument_id is not None:
+        try:
+            def_col = vec_panel.instrument_ids.index(cfg.defensive_asset_instrument_id)
+        except ValueError:
+            def_col = None
+    regime = compute_causal_regime(vec_panel, cfg, exclude_col=def_col)
+    targets: dict[str, dict[int, float]] = {}
+    for sig_idx in sorted(exec_for_sig):
+        row_w = weights_mat[sig_idx].copy()
+        is_off = (
+            (
+                cfg.macro_regime_filter in {"risk_on_only", "defensive_cash"}
+                and bool(regime.macro_risk_off[sig_idx])
+            )
+            or (
+                cfg.benchmark_ma_window is not None
+                and bool(regime.bench_below_ma[sig_idx])
+            )
+            or (
+                cfg.breadth_min_pct is not None
+                and np.isfinite(regime.breadth_pct[sig_idx])
+                and float(regime.breadth_pct[sig_idx]) < cfg.breadth_min_pct
+            )
+        )
+        if is_off:
+            row_w[:] = 0.0
+            if def_col is not None:
+                row_w[def_col] = max(0.0, 1.0 - cfg.cash_target)
+        targets[exec_for_sig[sig_idx]] = {
+            int(vec_panel.instrument_ids[c]): float(w)
+            for c, w in enumerate(row_w.tolist())
+            if np.isfinite(w) and float(w) > _MIN_TARGET_WEIGHT
+        }
+    return targets
+
+
 class DualSpeedBacktestService:
     """Application facade uniting FactorPanelBuilder, Track 1 engine, and DSR/PBO."""
 
@@ -1488,6 +1574,68 @@ class DualSpeedBacktestService:
             ),
         )
         return vec_panel, signals
+
+    def generate_pit_target_weights(
+        self,
+        request: FastScreenRequest,
+        *,
+        rebalance_dates_override: frozenset[str] | None = None,
+    ) -> dict[str, dict[int, float]]:
+        """
+        Generate strictly PIT next-session target weights from a StrategySpec.
+
+        Signals evaluated at ``POST_CLOSE(D)`` are scheduled for execution on the
+        next open trading session ``D+1`` (never at day ``D``'s own close), using
+        the shared ``StrategyDecisionCore`` weight construction and regime filters.
+        """
+        min_panel_dates = 2
+        ext_req = FastScreenRequest(
+            expression=request.expression,
+            clock=request.clock,
+            start_date=request.start_date - timedelta(days=10),
+            end_date=request.end_date,
+            asset_class=request.asset_class,
+            strategy_family=request.strategy_family,
+            instrument_ids=request.instrument_ids,
+            mask=request.mask,
+            preprocess=request.preprocess,
+            config=request.config,
+            min_market_cap=request.min_market_cap,
+            max_market_cap=request.max_market_cap,
+            filter_rules=request.filter_rules,
+            spec_hash=request.spec_hash,
+            record_trial=False,
+        )
+        vec_panel, signals = self.prepare_panel_and_signals(ext_req)
+        if len(vec_panel.dates) < min_panel_dates or not vec_panel.instrument_ids:
+            return {}
+
+        cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
+        active_sig_rows, exec_for_sig = _select_pit_signal_rows(
+            vec_panel.dates,
+            start_iso=request.start_date.isoformat(),
+            cutoff_iso=min(request.end_date, request.clock.as_of_date).isoformat(),
+            cfg=cfg,
+            rebalance_dates_override=rebalance_dates_override,
+        )
+        if not exec_for_sig:
+            return {}
+
+        weights_mat = signals_to_target_weights(
+            signals,
+            top_k=cfg.top_k,
+            exit_rank=cfg.exit_rank,
+            weight_scheme=cfg.weight_scheme,
+            config=cfg,
+            panel=vec_panel,
+            active_rows=active_sig_rows,
+        )
+        return _format_pit_weight_schedule(
+            vec_panel=vec_panel,
+            weights_mat=weights_mat,
+            exec_for_sig=exec_for_sig,
+            cfg=cfg,
+        )
 
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""

@@ -12,6 +12,7 @@ import polars as pl
 from ditto_backtest.joint_portfolio_netting import (
     JointCashBacktestConfig,
     JointCashBacktestResult,
+    JointMarketData,
     simulate_joint_cash_multi_strategy,
 )
 from ditto_backtest.multi_asset import (
@@ -56,6 +57,15 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     build_netted_portfolio_package,
     carry_forward_signal_package,
     is_strategy_rebalance_due,
+)
+from ditto_application.processes.strategy._joint_backtest_loader import (
+    SleeveTargetLoadRequest,
+    build_futures_bar_point,
+    collect_or_generate_sleeve_targets,
+    load_active_corporate_actions,
+    load_causal_warmup_returns,
+    load_unadjusted_bars_and_microstructures,
+    resolve_futures_hedge_config,
 )
 from ditto_application.processes.strategy.service import StrategyService
 
@@ -256,6 +266,7 @@ class JointCashSimulationInput:
     gc001_default_annual_rate: float = 0.018
     hedge_product: FuturesHedgeProduct | None = None
     target_beta: float = 0.0
+    futures_margin_ratio: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +732,7 @@ class StrategyPortfolioService:
         self,
         *,
         product: FuturesHedgeProduct,
+        product_instrument_id: int | None,
         clock: QueryClock,
         start_date: date,
         end_date: date,
@@ -730,8 +742,11 @@ class StrategyPortfolioService:
             clock=clock,
             start_date=start_date,
             end_date=end_date,
+            instrument_ids=(
+                [product_instrument_id] if product_instrument_id is not None else None
+            ),
         )
-        if frame.is_empty():
+        if not isinstance(frame, pl.DataFrame) or frame.is_empty():
             return {}
         prod_by_iid, ticker_map = (
             ({}, {})
@@ -742,16 +757,18 @@ class StrategyPortfolioService:
         for row in frame.iter_rows(named=True):
             iid_raw = row.get("instrument_id")
             iid = int(iid_raw) if isinstance(iid_raw, int) else None
-            row_prod = str(
-                row.get("product")
-                or (prod_by_iid.get(iid, "") if iid is not None else "")
-            ).upper()
-            if row_prod != product:
-                continue
+            if product_instrument_id is not None and iid is not None:
+                if iid != product_instrument_id:
+                    continue
+            else:
+                row_prod = str(
+                    row.get("product")
+                    or (prod_by_iid.get(iid, "") if iid is not None else "")
+                ).upper()
+                if row_prod != product:
+                    continue
             td = row.get("trade_date")
-            f_close = row.get("futures_close")
-            s_close = row.get("spot_close")
-            if td is None or f_close is None or s_close is None:
+            if td is None:
                 continue
             iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
             contract_code = str(
@@ -760,88 +777,10 @@ class StrategyPortfolioService:
                 or (ticker_map.get(iid, "") if iid is not None else "")
                 or product
             )
-            out[iso] = FuturesBarPoint(
-                trade_date=iso,
-                contract_code=contract_code,
-                futures_close=float(f_close),
-                spot_close=float(s_close),
-                annualized_basis_rate=float(row.get("annualized_basis_rate") or 0.0),
-            )
+            pt = build_futures_bar_point(row, iso=iso, contract_code=contract_code)
+            if pt is not None:
+                out[iso] = pt
         return out
-
-    def _collect_pit_sleeve_targets(
-        self,
-        *,
-        strategy_ids: tuple[str, ...],
-        start_date: date,
-        cutoff: date,
-    ) -> tuple[dict[str, dict[str, dict[int, float]]], set[int]]:
-        sleeve_targets: dict[str, dict[str, dict[int, float]]] = {}
-        instrument_ids: set[int] = set()
-        for sid in strategy_ids:
-            pkgs = self._signal_store.list_for_strategy_range(
-                sid,
-                start_date=start_date,
-                end_date=cutoff,
-            )
-            for pkg in pkgs:
-                if pkg.signal_date > cutoff:
-                    continue
-                # Execute POST_CLOSE(D) signal on intended_trade_date (D+1),
-                # never at day D's own close (prevents same-day EOD look-ahead).
-                intended = getattr(pkg, "intended_trade_date", None)
-                exec_date = intended if isinstance(intended, date) else pkg.signal_date
-                if exec_date > cutoff or exec_date < start_date:
-                    continue
-                d_iso = exec_date.isoformat()
-                by_iid = {
-                    int(item.instrument_id): float(item.target_weight)
-                    for item in pkg.items
-                    if item.target_weight > 0.0
-                }
-                instrument_ids.update(by_iid.keys())
-                sleeve_targets.setdefault(d_iso, {})[sid] = by_iid
-        return sleeve_targets, instrument_ids
-
-    def _load_pit_close_prices(
-        self,
-        *,
-        instrument_ids: set[int],
-        clock: QueryClock,
-        start_date: date,
-        cutoff: date,
-    ) -> dict[str, dict[int, float]]:
-        prices_by_date: dict[str, dict[int, float]] = {}
-        if not instrument_ids:
-            return prices_by_date
-        iid_list = sorted(instrument_ids)
-        for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
-            px_df = self._lake_query.query(
-                dataset_key,
-                clock=clock,
-                start_date=start_date,
-                end_date=cutoff,
-                instrument_ids=iid_list,
-            )
-            if px_df.is_empty():
-                continue
-            adj_col = "adj_factor"
-            has_adj = adj_col in px_df.columns
-            for row in px_df.iter_rows(named=True):
-                td = row.get("trade_date")
-                close = row.get("close")
-                iid = row.get("instrument_id")
-                if td is None or close is None or iid is None:
-                    continue
-                px_val = float(close)
-                if has_adj:
-                    adj_raw = row.get(adj_col)
-                    if adj_raw is None or float(adj_raw) <= 0.0:
-                        continue  # fail closed on missing/non-positive split factor
-                    px_val *= float(adj_raw)
-                iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
-                prices_by_date.setdefault(iso, {})[int(iid)] = px_val
-        return prices_by_date
 
     def simulate_joint_cash_backtest(
         self,
@@ -863,25 +802,62 @@ class StrategyPortfolioService:
             for m in enabled
             if m.fixed_weight is not None
         }
+        member_return_history = (
+            load_causal_warmup_returns(
+                strategy_ids=strategy_ids,
+                start_date=req.start_date,
+                lookback_days=60,
+                strategy_store=self._strategy_store,
+                strategy_v3=self._strategy_v3,
+            )
+            if portfolio.weighting_mode != "fixed"
+            else {}
+        )
+        warmup_series = {
+            sid: [
+                member_return_history[sid][d]
+                for d in sorted(member_return_history.get(sid, {}))[-60:]
+            ]
+            for sid in strategy_ids
+        }
         member_weights = compute_strategy_member_weights(
             strategy_ids=strategy_ids,
             weighting_mode=portfolio.weighting_mode,
             fixed_weights=fixed_map if fixed_map else None,
+            return_series=warmup_series if all(warmup_series.values()) else None,
         )
 
-        sleeve_targets_by_date, instrument_ids = self._collect_pit_sleeve_targets(
-            strategy_ids=strategy_ids,
-            start_date=req.start_date,
-            cutoff=cutoff,
+        loaded_targets = collect_or_generate_sleeve_targets(
+            SleeveTargetLoadRequest(
+                strategy_ids=strategy_ids,
+                rebalance_sync_mode=portfolio.rebalance_sync_mode,
+                start_date=req.start_date,
+                cutoff=cutoff,
+                effective_as_of=effective_as_of,
+                signal_store=self._signal_store,
+                strategy_store=self._strategy_store,
+                strategy_v3=self._strategy_v3,
+                reference_store=self._reference_store,
+            )
         )
-        prices_by_date = self._load_pit_close_prices(
-            instrument_ids=instrument_ids,
+        market_ctx = load_unadjusted_bars_and_microstructures(
+            instrument_ids=loaded_targets.instrument_ids,
             clock=clock,
             start_date=req.start_date,
             cutoff=cutoff,
+            lake_query=self._lake_query,
+            reference_store=self._reference_store,
+        )
+        corp_actions = load_active_corporate_actions(
+            instrument_ids=loaded_targets.instrument_ids,
+            clock=clock,
+            start_date=req.start_date,
+            cutoff=cutoff,
+            lake_query=self._lake_query,
         )
         sim_dates = sorted(
-            set(prices_by_date.keys()) | set(sleeve_targets_by_date.keys())
+            set(market_ctx.prices_by_date.keys())
+            | set(loaded_targets.sleeve_targets_by_date.keys())
         )
         if not sim_dates:
             raise AppValidationError(
@@ -892,12 +868,15 @@ class StrategyPortfolioService:
         futures_bars: dict[str, FuturesBarPoint] = {}
         hedge_cfg: FuturesHedgeConfig | None = None
         if req.hedge_product is not None:
-            hedge_cfg = FuturesHedgeConfig(
+            hedge_cfg, prod_iid = resolve_futures_hedge_config(
                 product=req.hedge_product,
                 target_beta=req.target_beta,
+                margin_ratio_override=req.futures_margin_ratio,
+                reference_store=self._reference_store,
             )
             futures_bars = self._load_futures_hedge_bars(
                 product=req.hedge_product,
+                product_instrument_id=prod_iid,
                 clock=clock,
                 start_date=req.start_date,
                 end_date=cutoff,
@@ -914,14 +893,24 @@ class StrategyPortfolioService:
         return simulate_joint_cash_multi_strategy(
             dates=sim_dates,
             member_weights=member_weights,
-            sleeve_targets_by_date=sleeve_targets_by_date,
-            prices_by_date=prices_by_date,
+            sleeve_targets_by_date=loaded_targets.sleeve_targets_by_date,
+            prices_by_date=market_ctx.prices_by_date,
             config=JointCashBacktestConfig(
                 initial_cash_cny=req.initial_cash_cny,
                 commission_rate=req.commission_rate,
                 slippage_bps=req.slippage_bps,
                 gc001=gc001_cfg,
                 futures_hedge=hedge_cfg,
+                weighting_mode=portfolio.weighting_mode,
+                rebalance_sync_mode=portfolio.rebalance_sync_mode,
+                enforce_t_plus_1=True,
+                market_data=JointMarketData(
+                    bars_by_date=market_ctx.bars_by_date or None,
+                    microstructures=market_ctx.microstructures or None,
+                    corporate_actions_by_date=corp_actions or None,
+                    member_return_history=member_return_history or None,
+                    signal_source=loaded_targets.signal_source,
+                ),
             ),
             futures_bars=futures_bars or None,
         )

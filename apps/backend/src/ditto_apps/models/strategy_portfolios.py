@@ -13,6 +13,7 @@ __all__ = [
     "CreateStrategyPortfolioRequest",
     "GenerateNettedSignalsRequest",
     "JointCashSimulationResponse",
+    "MarginCallEventResponse",
     "MemberSymbolContributionResponse",
     "NettedSignalItemResponse",
     "NettedSymbolDetailResponse",
@@ -260,6 +261,21 @@ class SimulateJointCashRequest(BaseModel):
     gc001_default_annual_rate: float = Field(default=0.018, ge=0.0, le=0.25)
     hedge_product: Literal["IF", "IC", "IM", "IH"] | None = None
     target_beta: float = Field(default=0.0, ge=0.0, le=1.5)
+    futures_margin_ratio: float | None = Field(default=None, gt=0.0, le=1.0)
+
+
+class MarginCallEventResponse(BaseModel):
+    """Single daily MTM maintenance margin call event during futures hedging."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: str
+    product: str
+    contracts: int
+    required_margin_cny: float
+    maintenance_margin_cny: float
+    available_cash_cny: float
+    shortfall_cny: float
 
 
 class JointCashSimulationResponse(BaseModel):
@@ -292,6 +308,18 @@ class JointCashSimulationResponse(BaseModel):
     netted_max_drawdown: float
     netted_order_count: int
     unnetted_order_count: int
+    peak_locked_futures_margin_cny: float = 0.0
+    avg_locked_futures_margin_cny: float = 0.0
+    margin_call_events: tuple[MarginCallEventResponse, ...] = ()
+    futures_roll_count: int = 0
+    signal_source: Literal["persisted_packages", "pit_generated", "hybrid"] = (
+        "persisted_packages"
+    )
+    weighting_mode: WeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "independent"
+    blocked_limit_orders: int = 0
+    deferred_suspended_orders: int = 0
+    cash_dividends_cny: float = 0.0
 
     @model_validator(mode="before")
     @classmethod

@@ -290,6 +290,7 @@ async def simulate_strategy_portfolio_joint_cash(
                 gc001_default_annual_rate=body.gc001_default_annual_rate,
                 hedge_product=body.hedge_product,
                 target_beta=body.target_beta,
+                futures_margin_ratio=body.futures_margin_ratio,
             ),
         )
     except AppError as exc:

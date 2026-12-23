@@ -389,11 +389,24 @@ export function StrategyPortfolioNettingSection({
 							</dd>
 						</div>
 						<div>
-							<dt className="font-sans text-xs text-(--text-tertiary)">期指对冲 Beta / 损益</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">期指对冲 Beta / 保证金</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 								{jointResult.realized_hedged_beta != null
 									? `β ${jointResult.realized_unhedged_beta?.toFixed(2) ?? "—"}→${jointResult.realized_hedged_beta.toFixed(2)}`
 									: "未启用对冲"}
+								{(jointResult.peak_locked_futures_margin_cny ?? 0) > 0 && (
+									<span className="ml-1.5 text-xs font-normal text-(--text-secondary)">
+										峰值冻结 ¥
+										{(jointResult.peak_locked_futures_margin_cny ?? 0).toLocaleString("en-US", {
+											maximumFractionDigits: 0,
+										})}
+									</span>
+								)}
+								{(jointResult.margin_call_events?.length ?? 0) > 0 && (
+									<span className="ml-1.5 text-xs font-medium text-(--status-danger-fg)">
+										追保 {jointResult.margin_call_events?.length} 次
+									</span>
+								)}
 							</dd>
 						</div>
 					</dl>

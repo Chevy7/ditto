@@ -259,6 +259,26 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			netted_max_drawdown: -0.055,
 			netted_order_count: 44,
 			unnetted_order_count: 72,
+			peak_locked_futures_margin_cny: 150_000,
+			avg_locked_futures_margin_cny: 148_000,
+			futures_roll_count: 1,
+			signal_source: "pit_generated",
+			weighting_mode: "inverse_vol",
+			rebalance_sync_mode: "unified",
+			blocked_limit_orders: 0,
+			deferred_suspended_orders: 0,
+			cash_dividends_cny: 0,
+			margin_call_events: [
+				{
+					trade_date: "2026-06-15",
+					product: "IC",
+					contracts: 1,
+					required_margin_cny: 150_000,
+					maintenance_margin_cny: 100_000,
+					available_cash_cny: 92_000,
+					shortfall_cny: 58_000,
+				},
+			],
 		});
 		const nettedSpy = vi.spyOn(strategyPortfoliosApi, "generateStrategyPortfolioNettedSignals").mockResolvedValue({
 			portfolio_id: "sp-existing-1",
@@ -353,6 +373,8 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		expect(jointPanel).toHaveTextContent("5,200");
 		expect(jointPanel).toHaveTextContent("1,850");
 		expect(jointPanel).toHaveTextContent("β 0.96→0.04");
+		expect(jointPanel).toHaveTextContent("峰值冻结 ¥150,000");
+		expect(jointPanel).toHaveTextContent("追保 1 次");
 		expect(nettedPanel).toHaveTextContent("160,000");
 		expect(nettedPanel).toHaveTextContent("38.1%");
 		expect(nettedPanel).toHaveTextContent("600519.SH");

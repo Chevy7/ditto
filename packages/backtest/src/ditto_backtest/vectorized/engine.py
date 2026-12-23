@@ -41,6 +41,7 @@ __all__ = [
     "apply_weight_constraints",
     "build_panel_from_dataframe",
     "compute_causal_atr_20",
+    "compute_causal_regime",
     "compute_portfolio_realized_vol_annual",
     "compute_risk_parity_weights_np",
     "select_rebalance_mask",
@@ -783,6 +784,16 @@ def _equal_weight_return_index(
         if started and np.any(finite[t]):
             idx[t] = level
     return idx
+
+
+def compute_causal_regime(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
+) -> _RegimeSignals:
+    """Compute strictly causal breadth, benchmark MA, and macro risk-off masks."""
+    return _compute_causal_regime(panel, cfg, exclude_col=exclude_col)
 
 
 def _compute_causal_regime(

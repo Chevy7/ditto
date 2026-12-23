@@ -1,12 +1,14 @@
 """
-True Joint-Cash Multi-Strategy Track 2 Netting Backtest Engine (Stage A4B).
+True Joint-Cash Multi-Strategy Track 2 Netting Backtest Engine (Stage S4B).
 
 Executes multiple strategy sleeves over ONE shared cash and position pool on
-every rebalance date, netting opposing buy/sell orders across sleeves BEFORE
-applying A-share 100-share lot rounding, commission (with 5 CNY min), historical
-sell-side stamp duty (0.10% pre-2023-08-28 -> 0.05% post-2023-08-28), and
-slippage. Also runs an identical un-netted separate-sleeve baseline so realized
-turnover reduction and CNY friction savings are verified directly in NAV.
+every rebalance date using unadjusted real market prices, A-share/ETF/CB
+``InstrumentMicrostructure`` lot rounding, T+1 sell freeze, limit-up/down
+rejection, suspension deferral, PIT-active corporate actions, causal 60-day
+rolling ``inverse_vol`` / ``risk_parity`` member weighting, SSE GC001 idle-cash
+reverse repo on free cash, and integrated CFFEX index-futures Beta hedging with
+real initial margin lockup, daily MTM margin-call detection, and roll-day basis
+cost accounting.
 """
 
 from __future__ import annotations
@@ -15,30 +17,53 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Final
+from typing import Final, Literal
 
 import numpy as np
+from ditto_kernel.microstructure import InstrumentMicrostructure
+from ditto_portfolio.strategy_portfolio_netting import (
+    StrategyWeightingMode,
+    compute_strategy_member_weights,
+)
 from ditto_strategy.trade_fees import historical_stamp_duty_rate
 
+from ditto_backtest._joint_netting_helpers import (
+    FeeSchedule,
+    FuturesPoolState,
+    JointBarQuote,
+    JointCorporateAction,
+    MarginCallEvent,
+    PoolBook,
+    PoolRebalanceContext,
+    apply_corporate_actions_to_pool,
+    rebalance_pool_realistic,
+    size_and_lock_futures_hedge,
+    step_futures_mtm_and_margin,
+)
 from ditto_backtest.multi_asset import (
     FuturesBarPoint,
     FuturesHedgeConfig,
-    FuturesHedgeResult,
     Gc001RepoConfig,
+    _estimate_ols_beta,
     compute_gc001_daily_repo_income,
-    simulate_beta_neutral_futures_hedge,
 )
 
 __all__ = [
+    "JointBarQuote",
     "JointCashBacktestConfig",
     "JointCashBacktestResult",
+    "JointCorporateAction",
+    "JointMarketData",
+    "MarginCallEvent",
     "historical_a_share_stamp_duty_rate",
     "simulate_joint_cash_multi_strategy",
 ]
 
+type RebalanceSyncMode = Literal["unified", "independent"]
+type JointSignalSource = Literal["persisted_packages", "pit_generated", "hybrid"]
+
 _ZERO_TOL: Final[float] = 1e-12
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
-_STAMP_CUTOFF_DATE: Final[str] = "2023-08-28"
 _MIN_SERIES_LEN: Final[int] = 2
 _THURSDAY_WEEKDAY: Final[int] = 3
 _THURSDAY_OCCUPANCY_DAYS: Final[int] = 3
@@ -47,6 +72,19 @@ _THURSDAY_OCCUPANCY_DAYS: Final[int] = 3
 def historical_a_share_stamp_duty_rate(trade_date: str) -> float:
     """Return authoritative A-share sell-side stamp duty rate for ``trade_date``."""
     return historical_stamp_duty_rate(trade_date, asset_class="stock")
+
+
+@dataclass(frozen=True, slots=True)
+class JointMarketData:
+    """Optional unadjusted bars, microstructure, corporate actions & warmup returns."""
+
+    bars_by_date: Mapping[str, Mapping[int, JointBarQuote]] | None = None
+    microstructures: Mapping[int, InstrumentMicrostructure] | None = None
+    corporate_actions_by_date: Mapping[str, Sequence[JointCorporateAction]] | None = (
+        None
+    )
+    member_return_history: Mapping[str, Mapping[str, float]] | None = None
+    signal_source: JointSignalSource = "persisted_packages"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +101,24 @@ class JointCashBacktestConfig:
     stamp_duty_override: float | None = None
     gc001: Gc001RepoConfig | None = None
     futures_hedge: FuturesHedgeConfig | None = None
+    weighting_mode: StrategyWeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "independent"
+    weighting_lookback_days: int = 60
+    enforce_t_plus_1: bool = True
+    market_data: JointMarketData | None = None
+
+    def to_fee_schedule(self) -> FeeSchedule:
+        """Build immutable execution fee schedule."""
+        return FeeSchedule(
+            commission_rate=self.commission_rate,
+            min_commission_cny=self.min_commission_cny,
+            transfer_fee_rate=self.transfer_fee_rate,
+            slippage_bps=self.slippage_bps,
+            lot_size=self.lot_size,
+            use_historical_stamp_duty=self.use_historical_stamp_duty,
+            stamp_duty_override=self.stamp_duty_override,
+            enforce_t_plus_1=self.enforce_t_plus_1,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,167 +150,16 @@ class JointCashBacktestResult:
     netted_max_drawdown: float
     netted_order_count: int
     unnetted_order_count: int
-
-
-def _order_cost_cny(
-    notional: float,
-    *,
-    is_sell: bool,
-    trade_date: str,
-    cfg: JointCashBacktestConfig,
-) -> float:
-    if notional <= _ZERO_TOL:
-        return 0.0
-    comm = max(cfg.min_commission_cny, notional * cfg.commission_rate)
-    transfer = notional * cfg.transfer_fee_rate
-    slip = notional * (cfg.slippage_bps / 10_000.0)
-    stamp_rate = (
-        cfg.stamp_duty_override
-        if cfg.stamp_duty_override is not None
-        else (
-            historical_a_share_stamp_duty_rate(trade_date)
-            if cfg.use_historical_stamp_duty
-            else 0.0005
-        )
-    )
-    stamp = notional * stamp_rate if is_sell else 0.0
-    return comm + transfer + slip + stamp
-
-
-def _pool_equity(
-    cash: float,
-    shares: Mapping[int, int],
-    prices: Mapping[int, float],
-) -> float:
-    return cash + sum(
-        qty * prices[iid]
-        for iid, qty in shares.items()
-        if qty > 0 and iid in prices and prices[iid] > _ZERO_TOL
-    )
-
-
-def _execute_pool_sells(
-    *,
-    cash: float,
-    shares: dict[int, int],
-    desired: Mapping[int, int],
-    prices: Mapping[int, float],
-    trade_date: str,
-    cfg: JointCashBacktestConfig,
-) -> tuple[float, float, float, int]:
-    traded = 0.0
-    cost_sum = 0.0
-    orders = 0
-    for iid in sorted(desired.keys()):
-        cur_qty = shares.get(iid, 0)
-        tgt_qty = desired[iid]
-        px = prices.get(iid, 0.0)
-        if tgt_qty >= cur_qty or px <= _ZERO_TOL:
-            continue
-        notional = (cur_qty - tgt_qty) * px
-        cost = _order_cost_cny(notional, is_sell=True, trade_date=trade_date, cfg=cfg)
-        cash += notional - cost
-        if tgt_qty == 0:
-            shares.pop(iid, None)
-        else:
-            shares[iid] = tgt_qty
-        traded += notional
-        cost_sum += cost
-        orders += 1
-    return cash, traded, cost_sum, orders
-
-
-def _execute_pool_buys(
-    *,
-    cash: float,
-    shares: dict[int, int],
-    desired: Mapping[int, int],
-    prices: Mapping[int, float],
-    trade_date: str,
-    cfg: JointCashBacktestConfig,
-) -> tuple[float, float, float, int]:
-    lot = max(1, int(cfg.lot_size))
-    per_share_mult = (
-        1.0
-        + cfg.commission_rate
-        + cfg.transfer_fee_rate
-        + (cfg.slippage_bps / 10_000.0)
-    )
-    traded = 0.0
-    cost_sum = 0.0
-    orders = 0
-    for iid in sorted(desired.keys()):
-        cur_qty = shares.get(iid, 0)
-        tgt_qty = desired[iid]
-        px = prices.get(iid, 0.0)
-        if tgt_qty <= cur_qty or px <= _ZERO_TOL:
-            continue
-        buy_qty = tgt_qty - cur_qty
-        notional = buy_qty * px
-        cost = _order_cost_cny(notional, is_sell=False, trade_date=trade_date, cfg=cfg)
-        if notional + cost > cash:
-            affordable = max(0.0, cash - cfg.min_commission_cny) / per_share_mult
-            buy_qty = int(math.floor(affordable / (px * lot)) * lot)
-            if buy_qty <= 0:
-                continue
-            notional = buy_qty * px
-            cost = _order_cost_cny(
-                notional, is_sell=False, trade_date=trade_date, cfg=cfg
-            )
-            if notional + cost > cash:
-                continue
-        cash -= notional + cost
-        shares[iid] = cur_qty + buy_qty
-        traded += notional
-        cost_sum += cost
-        orders += 1
-    return cash, traded, cost_sum, orders
-
-
-def _rebalance_single_pool(
-    *,
-    cash: float,
-    shares: dict[int, int],
-    target_weights: Mapping[int, float],
-    prices: Mapping[int, float],
-    trade_date: str,
-    cfg: JointCashBacktestConfig,
-) -> tuple[float, float, float, int]:
-    """Rebalance one cash/position pool (sells before buys)."""
-    equity = _pool_equity(cash, shares, prices)
-    if equity <= _ZERO_TOL:
-        return cash, 0.0, 0.0, 0
-
-    lot = max(1, int(cfg.lot_size))
-    all_iids = sorted(set(shares.keys()) | set(target_weights.keys()))
-    desired: dict[int, int] = {}
-    for iid in all_iids:
-        px = prices.get(iid, 0.0)
-        w = max(0.0, float(target_weights.get(iid, 0.0)))
-        desired[iid] = (
-            int(math.floor(((equity * w) / px) / lot) * lot)
-            if px > _ZERO_TOL and w > _ZERO_TOL
-            else 0
-        )
-
-    cash, sell_notional, sell_cost, sell_n = _execute_pool_sells(
-        cash=cash,
-        shares=shares,
-        desired=desired,
-        prices=prices,
-        trade_date=trade_date,
-        cfg=cfg,
-    )
-    cash, buy_notional, buy_cost, buy_n = _execute_pool_buys(
-        cash=cash,
-        shares=shares,
-        desired=desired,
-        prices=prices,
-        trade_date=trade_date,
-        cfg=cfg,
-    )
-    turnover = (sell_notional + buy_notional) / equity
-    return cash, turnover, sell_cost + buy_cost, sell_n + buy_n
+    peak_locked_futures_margin_cny: float = 0.0
+    avg_locked_futures_margin_cny: float = 0.0
+    margin_call_events: tuple[MarginCallEvent, ...] = ()
+    futures_roll_count: int = 0
+    signal_source: JointSignalSource = "persisted_packages"
+    weighting_mode: StrategyWeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "independent"
+    blocked_limit_orders: int = 0
+    deferred_suspended_orders: int = 0
+    cash_dividends_cny: float = 0.0
 
 
 def _calendar_days_between(prev_iso: str, cur_iso: str) -> int:
@@ -284,35 +189,33 @@ def _nav_metrics(nav_series: Sequence[tuple[str, float]]) -> tuple[float, float,
 
 def _combine_net_target_weights(
     sids: tuple[str, ...],
-    norm_weights: Mapping[str, float],
-    day_targets: Mapping[str, Mapping[int, float]],
+    member_weights: Mapping[str, float],
+    sleeve_targets: Mapping[str, Mapping[int, float]],
 ) -> dict[int, float]:
     combined: dict[int, float] = {}
     for s in sids:
-        s_tgt = day_targets.get(s)
+        s_tgt = sleeve_targets.get(s)
         if not s_tgt:
             continue
-        w_s = norm_weights[s]
+        w_s = member_weights[s]
         for iid, w_i in s_tgt.items():
             if w_i > _ZERO_TOL:
                 combined[int(iid)] = combined.get(int(iid), 0.0) + w_s * float(w_i)
     return combined
 
 
-@dataclass(slots=True)
-class _JointSimState:
-    net_cash: float
-    net_shares: dict[int, int]
-    sleeve_cash: dict[str, float]
-    sleeve_shares: dict[str, dict[int, int]]
-    net_total_cost: float = 0.0
-    net_turnover_sum: float = 0.0
-    net_order_count: int = 0
-    gc001_income_total: float = 0.0
-    unnetted_total_cost: float = 0.0
-    gross_turnover_sum: float = 0.0
-    unnetted_order_count: int = 0
-    active_sleeve_targets: dict[str, Mapping[int, float]] = field(default_factory=dict)
+def _drifted_sleeve_weights(
+    pool: PoolBook,
+    mark_prices: Mapping[int, float],
+) -> dict[int, float]:
+    eq = pool.equity(mark_prices)
+    if eq <= _ZERO_TOL:
+        return {}
+    return {
+        iid: (qty * mark_prices[iid]) / eq
+        for iid, qty in pool.shares.items()
+        if qty > 0 and iid in mark_prices and mark_prices[iid] > _ZERO_TOL
+    }
 
 
 def _sse_gc001_occupancy_days(
@@ -321,13 +224,6 @@ def _sse_gc001_occupancy_days(
     cur_date: str,
     next_date: str | None,
 ) -> int:
-    """
-    SSE GC001 T+1 occupancy days paired with ``prev_date``'s lending rate.
-
-    Under SSE T+1 settlement rules, lending on day ``t-1`` (``prev_date``) settles
-    on day ``t`` (``cur_date``) and earns interest through day ``t+1`` (``next_date``):
-    Thursday's rate occupies Fri-Sun (3 days), Friday's rate occupies Mon (1 day).
-    """
     if next_date is not None:
         return _calendar_days_between(cur_date, next_date)
     return (
@@ -337,95 +233,383 @@ def _sse_gc001_occupancy_days(
     )
 
 
+@dataclass(slots=True)
+class _JointSimState:
+    sids: tuple[str, ...]
+    cfg: JointCashBacktestConfig
+    fee: FeeSchedule
+    market: JointMarketData
+    net_pool: PoolBook
+    sleeve_pools: dict[str, PoolBook]
+    current_member_weights: dict[str, float]
+    base_member_weights: dict[str, float]
+    sleeve_daily_returns: dict[str, list[float]]
+    sleeve_prev_equity: dict[str, float]
+    hedged_pool: PoolBook | None = None
+    futures_state: FuturesPoolState | None = None
+    net_total_cost: float = 0.0
+    net_turnover_sum: float = 0.0
+    net_order_count: int = 0
+    gc001_income_net: float = 0.0
+    gc001_income_hedged: float = 0.0
+    unnetted_total_cost: float = 0.0
+    gross_turnover_sum: float = 0.0
+    unnetted_order_count: int = 0
+    active_sleeve_targets: dict[str, Mapping[int, float]] = field(default_factory=dict)
+    netted_nav: list[tuple[str, float]] = field(default_factory=list)
+    unnetted_nav: list[tuple[str, float]] = field(default_factory=list)
+    hedged_nav: list[tuple[str, float]] = field(default_factory=list)
+    last_close: dict[int, float] = field(default_factory=dict)
+    prev_date: str | None = None
+    prev_gc001_rate: float | None = None
+    prev_net_eq: float = 0.0
+    prev_hedged_eq: float = 0.0
+
+
 def _credit_gc001_interest(
     state: _JointSimState,
     *,
-    sids: tuple[str, ...],
-    prev_date: str | None,
     cur_date: str,
     next_date: str | None,
-    prev_rate: float | None,
-    cfg: JointCashBacktestConfig,
 ) -> None:
-    if prev_date is None or cfg.gc001 is None or not cfg.gc001.enabled:
+    gc = state.cfg.gc001
+    if state.prev_date is None or gc is None or not gc.enabled:
         return
     cal_days = _sse_gc001_occupancy_days(
-        prev_date=prev_date, cur_date=cur_date, next_date=next_date
+        prev_date=state.prev_date, cur_date=cur_date, next_date=next_date
     )
     repo_inc = compute_gc001_daily_repo_income(
-        state.net_cash,
-        prev_day_annual_rate=prev_rate,
+        state.net_pool.cash,
+        prev_day_annual_rate=state.prev_gc001_rate,
         calendar_days_held=cal_days,
-        config=cfg.gc001,
+        config=gc,
     )
-    state.net_cash += repo_inc
-    state.gc001_income_total += repo_inc
-    for s in sids:
-        state.sleeve_cash[s] += compute_gc001_daily_repo_income(
-            state.sleeve_cash[s],
-            prev_day_annual_rate=prev_rate,
-            calendar_days_held=cal_days,
-            config=cfg.gc001,
+    state.net_pool.cash += repo_inc
+    state.gc001_income_net += repo_inc
+
+    if state.hedged_pool is not None and state.futures_state is not None:
+        free_cash = max(
+            0.0, state.hedged_pool.cash - state.futures_state.locked_margin_cny
         )
+        hedged_inc = compute_gc001_daily_repo_income(
+            free_cash,
+            prev_day_annual_rate=state.prev_gc001_rate,
+            calendar_days_held=cal_days,
+            config=gc,
+        )
+        state.hedged_pool.cash += hedged_inc
+        state.gc001_income_hedged += hedged_inc
+
+    for s in state.sids:
+        state.sleeve_pools[s].cash += compute_gc001_daily_repo_income(
+            state.sleeve_pools[s].cash,
+            prev_day_annual_rate=state.prev_gc001_rate,
+            calendar_days_held=cal_days,
+            config=gc,
+        )
+
+
+def _update_causal_member_weights(state: _JointSimState) -> None:
+    if state.cfg.weighting_mode == "fixed":
+        return
+    win = max(_MIN_SERIES_LEN, int(state.cfg.weighting_lookback_days))
+    causal_series = {s: state.sleeve_daily_returns[s][-win:] for s in state.sids}
+    state.current_member_weights = compute_strategy_member_weights(
+        state.sids,
+        weighting_mode=state.cfg.weighting_mode,
+        fixed_weights=state.base_member_weights,
+        return_series=causal_series,
+    )
+
+
+def _resolve_effective_targets(
+    state: _JointSimState,
+    day_targets: Mapping[str, Mapping[int, float]],
+    mark_prices: Mapping[int, float],
+) -> dict[str, Mapping[int, float]]:
+    effective: dict[str, Mapping[int, float]] = {}
+    for s in state.sids:
+        if s in day_targets:
+            state.active_sleeve_targets[s] = day_targets[s]
+            effective[s] = day_targets[s]
+            continue
+        if state.cfg.rebalance_sync_mode == "independent":
+            drifted = _drifted_sleeve_weights(state.sleeve_pools[s], mark_prices)
+            if drifted:
+                effective[s] = drifted
+                continue
+        if s in state.active_sleeve_targets:
+            effective[s] = state.active_sleeve_targets[s]
+    return effective
+
+
+def _project_futures_margin_lock(
+    fut: FuturesPoolState,
+    pool: PoolBook,
+    *,
+    combined: Mapping[int, float],
+    mark_prices: Mapping[int, float],
+    cur_fut_bar: FuturesBarPoint | None,
+) -> float:
+    if cur_fut_bar is None or cur_fut_bar.futures_close <= _ZERO_TOL:
+        return fut.locked_margin_cny
+    exposure_w = min(1.0, sum(max(0.0, w) for w in combined.values()))
+    if exposure_w <= _ZERO_TOL:
+        return fut.locked_margin_cny
+    eq = pool.equity(mark_prices)
+    contract_notional = cur_fut_bar.futures_close * fut.config.effective_multiplier
+    if contract_notional <= _ZERO_TOL:
+        return fut.locked_margin_cny
+    desired_ratio = max(
+        0.0,
+        min(fut.config.max_hedge_ratio, 1.0 - fut.config.target_beta),
+    )
+    ratio = fut.current_ratio if fut.contracts > 0 else desired_ratio
+    est_contracts = max(
+        fut.contracts,
+        round((eq * exposure_w * ratio) / contract_notional),
+    )
+    return est_contracts * contract_notional * fut.config.margin_ratio
 
 
 def _step_rebalance_day(
     state: _JointSimState,
     *,
-    sids: tuple[str, ...],
-    norm_weights: Mapping[str, float],
     day_targets: Mapping[str, Mapping[int, float]],
-    last_prices: Mapping[int, float],
-    trade_date: str,
-    cfg: JointCashBacktestConfig,
+    rebal_ctx: PoolRebalanceContext,
+    cur_fut_bar: FuturesBarPoint | None,
 ) -> None:
-    # Carry forward non-rebalancing sleeves' last active targets so staggered
-    # rebalance schedules (e.g. weekly + monthly) retain non-rebalancing holdings
-    # identically to the separate-sleeve baseline instead of liquidating them.
-    for s, s_tgt in day_targets.items():
-        if s in norm_weights:
-            state.active_sleeve_targets[s] = s_tgt
-    combined = _combine_net_target_weights(
-        sids, norm_weights, state.active_sleeve_targets
+    _update_causal_member_weights(state)
+    effective_targets = _resolve_effective_targets(
+        state, day_targets, rebal_ctx.mark_prices
     )
-    state.net_cash, net_to, net_cost, net_orders = _rebalance_single_pool(
-        cash=state.net_cash,
-        shares=state.net_shares,
-        target_weights=combined,
-        prices=last_prices,
-        trade_date=trade_date,
-        cfg=cfg,
+    combined = _combine_net_target_weights(
+        state.sids, state.current_member_weights, effective_targets
+    )
+    net_to, net_cost, net_orders = rebalance_pool_realistic(
+        state.net_pool, combined, rebal_ctx, locked_cash_cny=0.0
     )
     state.net_turnover_sum += net_to
     state.net_total_cost += net_cost
     state.net_order_count += net_orders
 
+    if state.hedged_pool is not None and state.futures_state is not None:
+        projected_lock = _project_futures_margin_lock(
+            state.futures_state,
+            state.hedged_pool,
+            combined=combined,
+            mark_prices=rebal_ctx.mark_prices,
+            cur_fut_bar=cur_fut_bar,
+        )
+        rebalance_pool_realistic(
+            state.hedged_pool, combined, rebal_ctx, locked_cash_cny=projected_lock
+        )
+
     unnetted_eq_before = sum(
-        _pool_equity(state.sleeve_cash[s], state.sleeve_shares[s], last_prices)
-        for s in sids
+        state.sleeve_pools[s].equity(rebal_ctx.mark_prices) for s in state.sids
     )
     day_gross_notional = 0.0
-    for s in sids:
-        s_tgt = day_targets.get(s)
+    for s in state.sids:
+        s_tgt = (
+            effective_targets.get(s)
+            if state.cfg.rebalance_sync_mode == "unified"
+            else day_targets.get(s)
+        )
         if s_tgt is None:
             continue
-        s_eq_before = _pool_equity(
-            state.sleeve_cash[s], state.sleeve_shares[s], last_prices
+        s_eq_before = state.sleeve_pools[s].equity(rebal_ctx.mark_prices)
+        s_to, s_cost, s_orders = rebalance_pool_realistic(
+            state.sleeve_pools[s], s_tgt, rebal_ctx, locked_cash_cny=0.0
         )
-        s_cash_new, s_to, s_cost, s_orders = _rebalance_single_pool(
-            cash=state.sleeve_cash[s],
-            shares=state.sleeve_shares[s],
-            target_weights=s_tgt,
-            prices=last_prices,
-            trade_date=trade_date,
-            cfg=cfg,
-        )
-        state.sleeve_cash[s] = s_cash_new
         day_gross_notional += s_to * s_eq_before
         state.unnetted_total_cost += s_cost
         state.unnetted_order_count += s_orders
     if unnetted_eq_before > _ZERO_TOL:
         state.gross_turnover_sum += day_gross_notional / unnetted_eq_before
+
+
+def _extract_day_quotes(
+    trade_date: str,
+    *,
+    bars_by_date: Mapping[str, Mapping[int, JointBarQuote]] | None,
+    prices_by_date: Mapping[str, Mapping[int, float]],
+    last_close: dict[int, float],
+) -> tuple[dict[int, JointBarQuote], dict[int, float], dict[int, float]]:
+    day_bars: dict[int, JointBarQuote] = {}
+    exec_prices: dict[int, float] = dict(last_close)
+
+    if bars_by_date is not None and trade_date in bars_by_date:
+        for iid, bar in bars_by_date[trade_date].items():
+            key = int(iid)
+            day_bars[key] = bar
+            if not bar.is_suspended:
+                if math.isfinite(bar.open) and bar.open > _ZERO_TOL:
+                    exec_prices[key] = float(bar.open)
+                elif math.isfinite(bar.close) and bar.close > _ZERO_TOL:
+                    exec_prices[key] = float(bar.close)
+                if math.isfinite(bar.close) and bar.close > _ZERO_TOL:
+                    last_close[key] = float(bar.close)
+            elif key not in last_close and math.isfinite(bar.close) and bar.close > 0:
+                last_close[key] = float(bar.close)
+    else:
+        for iid, px in prices_by_date.get(trade_date, {}).items():
+            if math.isfinite(px) and px > _ZERO_TOL:
+                key = int(iid)
+                px_f = float(px)
+                day_bars[key] = JointBarQuote(open=px_f, close=px_f)
+                exec_prices[key] = px_f
+                last_close[key] = px_f
+
+    return day_bars, exec_prices, dict(last_close)
+
+
+def _init_member_return_history(
+    sids: tuple[str, ...],
+    first_date: str,
+    member_return_history: Mapping[str, Mapping[str, float]] | None,
+) -> dict[str, list[float]]:
+    if not member_return_history:
+        return {s: [] for s in sids}
+    out: dict[str, list[float]] = {}
+    for s in sids:
+        hist = member_return_history.get(s, {})
+        out[s] = [
+            float(hist[d])
+            for d in sorted(hist.keys())
+            if d < first_date and math.isfinite(float(hist[d]))
+        ]
+    return out
+
+
+def _thaw_and_apply_actions(state: _JointSimState, trade_date: str) -> None:
+    state.net_pool.thaw_all()
+    if state.hedged_pool is not None:
+        state.hedged_pool.thaw_all()
+    for s in state.sids:
+        state.sleeve_pools[s].thaw_all()
+
+    actions_map = state.market.corporate_actions_by_date
+    day_actions = actions_map.get(trade_date, ()) if actions_map else ()
+    if not day_actions:
+        return
+    apply_corporate_actions_to_pool(state.net_pool, day_actions)
+    if state.hedged_pool is not None:
+        apply_corporate_actions_to_pool(state.hedged_pool, day_actions)
+    for s in state.sids:
+        apply_corporate_actions_to_pool(state.sleeve_pools[s], day_actions)
+
+
+def _record_eod_metrics(
+    state: _JointSimState,
+    *,
+    idx: int,
+    trade_date: str,
+    mark_prices: Mapping[int, float],
+    spot_ret: float,
+) -> None:
+    denom = max(state.cfg.initial_cash_cny, _ZERO_TOL)
+    net_eq = state.net_pool.equity(mark_prices)
+    unnet_eq = sum(state.sleeve_pools[s].equity(mark_prices) for s in state.sids)
+    state.netted_nav.append((trade_date, net_eq / denom))
+    state.unnetted_nav.append((trade_date, unnet_eq / denom))
+
+    for s in state.sids:
+        s_eq = state.sleeve_pools[s].equity(mark_prices)
+        if idx > 0 and state.sleeve_prev_equity[s] > _ZERO_TOL:
+            state.sleeve_daily_returns[s].append(
+                s_eq / state.sleeve_prev_equity[s] - 1.0
+            )
+        state.sleeve_prev_equity[s] = s_eq
+
+    if state.hedged_pool is not None and state.futures_state is not None:
+        hedged_eq = state.hedged_pool.equity(mark_prices)
+        state.hedged_nav.append((trade_date, hedged_eq / denom))
+        if idx > 0:
+            if state.prev_net_eq > _ZERO_TOL:
+                state.futures_state.unhedged_rets.append(
+                    net_eq / state.prev_net_eq - 1.0
+                )
+            if state.prev_hedged_eq > _ZERO_TOL:
+                state.futures_state.hedged_rets.append(
+                    hedged_eq / state.prev_hedged_eq - 1.0
+                )
+            state.futures_state.spot_rets.append(spot_ret)
+        state.prev_hedged_eq = hedged_eq
+    state.prev_net_eq = net_eq
+
+
+def _build_result(
+    state: _JointSimState,
+    *,
+    ordered_dates: tuple[str, ...],
+    hedge_active: bool,
+) -> JointCashBacktestResult:
+    saved_turnover = max(0.0, state.gross_turnover_sum - state.net_turnover_sum)
+    efficiency_pct = (
+        (saved_turnover / state.gross_turnover_sum) * 100.0
+        if state.gross_turnover_sum > _ZERO_TOL
+        else 0.0
+    )
+    net_ret, net_sharpe, net_mdd = _nav_metrics(state.netted_nav)
+    unnet_ret, _, _ = _nav_metrics(state.unnetted_nav)
+    fut = state.futures_state
+    avg_margin = (
+        fut.margin_sum_cny / float(fut.margin_days)
+        if fut is not None and fut.margin_days > 0
+        else 0.0
+    )
+    primary_pool = (
+        state.hedged_pool if state.hedged_pool is not None else state.net_pool
+    )
+    return JointCashBacktestResult(
+        strategy_ids=state.sids,
+        member_weights=dict(state.current_member_weights),
+        dates=ordered_dates,
+        netted_nav_series=tuple(state.netted_nav),
+        unnetted_nav_series=tuple(state.unnetted_nav),
+        hedged_nav_series=tuple(state.hedged_nav),
+        gross_turnover=state.gross_turnover_sum,
+        net_turnover=state.net_turnover_sum,
+        saved_turnover=saved_turnover,
+        netting_efficiency_pct=efficiency_pct,
+        unnetted_total_cost_cny=state.unnetted_total_cost,
+        netted_total_cost_cny=state.net_total_cost,
+        realized_netting_savings_cny=state.unnetted_total_cost - state.net_total_cost,
+        gc001_repo_income_cny=(
+            state.gc001_income_hedged if hedge_active else state.gc001_income_net
+        ),
+        futures_hedge_pnl_cny=fut.total_futures_pnl_cny if fut is not None else 0.0,
+        futures_roll_cost_cny=fut.total_roll_cost_cny if fut is not None else 0.0,
+        realized_unhedged_beta=(
+            _estimate_ols_beta(fut.unhedged_rets, fut.spot_rets, default_beta=0.0)
+            if fut is not None
+            else None
+        ),
+        realized_hedged_beta=(
+            _estimate_ols_beta(fut.hedged_rets, fut.spot_rets, default_beta=0.0)
+            if fut is not None
+            else None
+        ),
+        netted_total_return=net_ret,
+        unnetted_total_return=unnet_ret,
+        netting_alpha_bps=(net_ret - unnet_ret) * 10_000.0,
+        netted_sharpe=net_sharpe,
+        netted_max_drawdown=net_mdd,
+        netted_order_count=state.net_order_count,
+        unnetted_order_count=state.unnetted_order_count,
+        peak_locked_futures_margin_cny=(
+            fut.peak_locked_margin_cny if fut is not None else 0.0
+        ),
+        avg_locked_futures_margin_cny=avg_margin,
+        margin_call_events=tuple(fut.margin_call_events) if fut is not None else (),
+        futures_roll_count=fut.roll_count if fut is not None else 0,
+        signal_source=state.market.signal_source,
+        weighting_mode=state.cfg.weighting_mode,
+        rebalance_sync_mode=state.cfg.rebalance_sync_mode,
+        blocked_limit_orders=primary_pool.blocked_limit_orders,
+        deferred_suspended_orders=primary_pool.deferred_suspended_orders,
+        cash_dividends_cny=primary_pool.cash_dividends_cny,
+    )
 
 
 def simulate_joint_cash_multi_strategy(
@@ -440,6 +624,7 @@ def simulate_joint_cash_multi_strategy(
 ) -> JointCashBacktestResult:
     """Simulate joint-cash multi-strategy netting vs separate-sleeve baseline."""
     cfg = config if config is not None else JointCashBacktestConfig()
+    market = cfg.market_data if cfg.market_data is not None else JointMarketData()
     sids = tuple(sorted(member_weights.keys()))
     raw_sum = sum(max(0.0, float(member_weights[s])) for s in sids)
     if not sids or raw_sum <= _ZERO_TOL:
@@ -449,106 +634,98 @@ def simulate_joint_cash_multi_strategy(
     if not ordered_dates:
         raise ValueError("dates must be non-empty")
 
-    state = _JointSimState(
-        net_cash=float(cfg.initial_cash_cny),
-        net_shares={},
-        sleeve_cash={s: float(cfg.initial_cash_cny) * norm_weights[s] for s in sids},
-        sleeve_shares={s: {} for s in sids},
+    hedge_active = cfg.futures_hedge is not None and bool(futures_bars)
+    init_hist = _init_member_return_history(
+        sids, ordered_dates[0], market.member_return_history
     )
-    netted_nav: list[tuple[str, float]] = []
-    unnetted_nav: list[tuple[str, float]] = []
-    last_prices: dict[int, float] = {}
-    prev_date: str | None = None
-    prev_gc001_rate: float | None = None
+    init_weights = (
+        compute_strategy_member_weights(
+            sids,
+            weighting_mode=cfg.weighting_mode,
+            fixed_weights=norm_weights,
+            return_series={
+                s: init_hist[s][-max(_MIN_SERIES_LEN, cfg.weighting_lookback_days) :]
+                for s in sids
+            },
+        )
+        if cfg.weighting_mode != "fixed" and all(init_hist[s] for s in sids)
+        else dict(norm_weights)
+    )
+    initial_cash = float(cfg.initial_cash_cny)
+    state = _JointSimState(
+        sids=sids,
+        cfg=cfg,
+        fee=cfg.to_fee_schedule(),
+        market=market,
+        net_pool=PoolBook(cash=initial_cash),
+        sleeve_pools={s: PoolBook(cash=initial_cash * init_weights[s]) for s in sids},
+        current_member_weights=dict(init_weights),
+        base_member_weights=dict(norm_weights),
+        sleeve_daily_returns=init_hist,
+        sleeve_prev_equity={s: initial_cash * init_weights[s] for s in sids},
+        hedged_pool=PoolBook(cash=initial_cash) if hedge_active else None,
+        futures_state=(
+            FuturesPoolState(config=cfg.futures_hedge)
+            if hedge_active and cfg.futures_hedge is not None
+            else None
+        ),
+        prev_net_eq=initial_cash,
+        prev_hedged_eq=initial_cash,
+    )
 
     for idx, d in enumerate(ordered_dates):
-        for iid, px in prices_by_date.get(d, {}).items():
-            if math.isfinite(px) and px > _ZERO_TOL:
-                last_prices[int(iid)] = float(px)
-
-        next_date = ordered_dates[idx + 1] if idx + 1 < len(ordered_dates) else None
-        _credit_gc001_interest(
-            state,
-            sids=sids,
-            prev_date=prev_date,
-            cur_date=d,
-            next_date=next_date,
-            prev_rate=prev_gc001_rate,
-            cfg=cfg,
+        day_bars, exec_prices, mark_prices = _extract_day_quotes(
+            d,
+            bars_by_date=market.bars_by_date,
+            prices_by_date=prices_by_date,
+            last_close=state.last_close,
         )
+        _thaw_and_apply_actions(state, d)
+        next_date = ordered_dates[idx + 1] if idx + 1 < len(ordered_dates) else None
+        _credit_gc001_interest(state, cur_date=d, next_date=next_date)
+
+        cur_fut_bar = futures_bars.get(d) if futures_bars else None
+        spot_ret = (
+            step_futures_mtm_and_margin(
+                state.futures_state,
+                state.hedged_pool,
+                cur_bar=cur_fut_bar,
+                trade_date=d,
+            )
+            if state.hedged_pool is not None and state.futures_state is not None
+            else 0.0
+        )
+
         day_targets = sleeve_targets_by_date.get(d)
         if day_targets:
+            rebal_ctx = PoolRebalanceContext(
+                exec_prices=exec_prices,
+                mark_prices=mark_prices,
+                day_bars=day_bars,
+                trade_date=d,
+                fee=state.fee,
+                microstructures=market.microstructures,
+            )
             _step_rebalance_day(
                 state,
-                sids=sids,
-                norm_weights=norm_weights,
                 day_targets=day_targets,
-                last_prices=last_prices,
-                trade_date=d,
-                cfg=cfg,
+                rebal_ctx=rebal_ctx,
+                cur_fut_bar=cur_fut_bar,
             )
 
-        net_eq = _pool_equity(state.net_cash, state.net_shares, last_prices)
-        unnet_eq = sum(
-            _pool_equity(state.sleeve_cash[s], state.sleeve_shares[s], last_prices)
-            for s in sids
+        if state.hedged_pool is not None and state.futures_state is not None:
+            size_and_lock_futures_hedge(
+                state.futures_state,
+                state.hedged_pool,
+                cur_bar=cur_fut_bar,
+                target_equity_basis=state.hedged_pool.stock_value(mark_prices),
+            )
+
+        _record_eod_metrics(
+            state, idx=idx, trade_date=d, mark_prices=mark_prices, spot_ret=spot_ret
         )
-        denom = max(cfg.initial_cash_cny, _ZERO_TOL)
-        netted_nav.append((d, net_eq / denom))
-        unnetted_nav.append((d, unnet_eq / denom))
-        prev_date = d
+        state.prev_date = d
         if gc001_rates_by_date is not None and d in gc001_rates_by_date:
-            prev_gc001_rate = float(gc001_rates_by_date[d])
+            state.prev_gc001_rate = float(gc001_rates_by_date[d])
 
-    hedge_res: FuturesHedgeResult | None = None
-    if cfg.futures_hedge is not None and futures_bars:
-        hedge_res = simulate_beta_neutral_futures_hedge(
-            unhedged_nav_series=netted_nav,
-            futures_bars=futures_bars,
-            config=cfg.futures_hedge,
-            initial_capital_cny=cfg.initial_cash_cny,
-        )
-
-    saved_turnover = max(0.0, state.gross_turnover_sum - state.net_turnover_sum)
-    efficiency_pct = (
-        (saved_turnover / state.gross_turnover_sum) * 100.0
-        if state.gross_turnover_sum > _ZERO_TOL
-        else 0.0
-    )
-    net_ret, net_sharpe, net_mdd = _nav_metrics(netted_nav)
-    unnet_ret, _, _ = _nav_metrics(unnetted_nav)
-    return JointCashBacktestResult(
-        strategy_ids=sids,
-        member_weights=norm_weights,
-        dates=ordered_dates,
-        netted_nav_series=tuple(netted_nav),
-        unnetted_nav_series=tuple(unnetted_nav),
-        hedged_nav_series=hedge_res.hedged_nav_series if hedge_res is not None else (),
-        gross_turnover=state.gross_turnover_sum,
-        net_turnover=state.net_turnover_sum,
-        saved_turnover=saved_turnover,
-        netting_efficiency_pct=efficiency_pct,
-        unnetted_total_cost_cny=state.unnetted_total_cost,
-        netted_total_cost_cny=state.net_total_cost,
-        realized_netting_savings_cny=state.unnetted_total_cost - state.net_total_cost,
-        gc001_repo_income_cny=state.gc001_income_total,
-        futures_hedge_pnl_cny=(
-            hedge_res.total_futures_pnl_cny if hedge_res is not None else 0.0
-        ),
-        futures_roll_cost_cny=(
-            hedge_res.total_roll_and_fee_cost_cny if hedge_res is not None else 0.0
-        ),
-        realized_unhedged_beta=(
-            hedge_res.realized_unhedged_beta if hedge_res is not None else None
-        ),
-        realized_hedged_beta=(
-            hedge_res.realized_hedged_beta if hedge_res is not None else None
-        ),
-        netted_total_return=net_ret,
-        unnetted_total_return=unnet_ret,
-        netting_alpha_bps=(net_ret - unnet_ret) * 10_000.0,
-        netted_sharpe=net_sharpe,
-        netted_max_drawdown=net_mdd,
-        netted_order_count=state.net_order_count,
-        unnetted_order_count=state.unnetted_order_count,
-    )
+    return _build_result(state, ordered_dates=ordered_dates, hedge_active=hedge_active)

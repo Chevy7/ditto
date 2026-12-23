@@ -928,6 +928,41 @@ class StrategyService:
             )
         )
 
+    def generate_pit_target_weights(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date,
+        end_date: date,
+        as_of_date: date | None = None,
+        version: int | None = None,
+        rebalance_dates_override: frozenset[str] | None = None,
+    ) -> dict[str, dict[int, float]]:
+        """Generate PIT next-session target weights from a StrategySpec on the fly."""
+        spec = self.get_strategy(strategy_id, version=version)
+        clock = QueryClock.post_close(as_of_date or end_date)
+        cfg = self._build_screen_config(spec, initial_cash=1_000_000.0)
+        return self._dual_speed.generate_pit_target_weights(
+            FastScreenRequest(
+                expression=spec.alpha.composite_expression,
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+                asset_class=spec.universe.asset_class,
+                strategy_family=spec.strategy_id,
+                instrument_ids=spec.universe.instrument_ids,
+                mask=spec_to_mask_config(spec),
+                preprocess=spec_to_preprocess_config(spec),
+                config=cfg,
+                min_market_cap=spec.universe.min_market_cap,
+                max_market_cap=spec.universe.max_market_cap,
+                filter_rules=spec.alpha.filter_rules,
+                spec_hash=spec.spec_hash,
+                record_trial=False,
+            ),
+            rebalance_dates_override=rebalance_dates_override,
+        )
+
     def run_full_backtest(
         self,
         strategy_id: str,

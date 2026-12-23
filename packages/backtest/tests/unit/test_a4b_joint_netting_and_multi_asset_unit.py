@@ -9,7 +9,10 @@ import numpy as np
 import polars as pl
 import pytest
 from ditto_backtest.joint_portfolio_netting import (
+    JointBarQuote,
     JointCashBacktestConfig,
+    JointCorporateAction,
+    JointMarketData,
     historical_a_share_stamp_duty_rate,
     simulate_joint_cash_multi_strategy,
 )
@@ -22,6 +25,7 @@ from ditto_backtest.multi_asset import (
     screen_double_low_convertible_bonds,
     simulate_beta_neutral_futures_hedge,
 )
+from ditto_kernel.microstructure import resolve_instrument_microstructure
 
 
 @pytest.mark.unit
@@ -318,3 +322,303 @@ def test_futures_hedge_reports_negative_realized_hedged_beta_honestly() -> None:
         initial_capital_cny=1_000_000.0,
     )
     assert hedge.realized_hedged_beta < -0.10
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_joint_cash_causal_risk_parity_and_no_future_leak() -> None:
+    """Causal 60d risk_parity/inverse_vol tilts to low-vol sleeve without look-ahead."""
+    start = date(2025, 1, 2)
+    dates = [(start + timedelta(days=i)).isoformat() for i in range(40)]
+    rng = np.random.default_rng(123)
+
+    # Asset 101 (low vol: ~0.3%/day) vs Asset 102 (high vol: ~3.5%/day)
+    p1 = 10.0
+    p2 = 10.0
+    prices_clean: dict[str, dict[int, float]] = {}
+    prices_tampered: dict[str, dict[int, float]] = {}
+    for i, d in enumerate(dates):
+        if i > 0:
+            p1 *= 1.0 + float(rng.normal(0.0002, 0.003))
+            p2 *= 1.0 + float(rng.normal(0.0002, 0.035))
+        prices_clean[d] = {101: p1, 102: p2}
+        # Tamper future prices AFTER day 25 wildly
+        prices_tampered[d] = (
+            {101: p1, 102: p2} if i <= 25 else {101: p1 * 5.0, 102: p2 * 0.2}
+        )
+
+    targets = {
+        d: {"s_low": {101: 0.9}, "s_high": {102: 0.9}}
+        for i, d in enumerate(dates)
+        if i in {0, 10, 20, 25, 30}
+    }
+
+    res_eq = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s_low": 0.5, "s_high": 0.5},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices_clean,
+        config=JointCashBacktestConfig(
+            weighting_mode="fixed",
+            rebalance_sync_mode="unified",
+            commission_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+        ),
+    )
+    res_rp = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s_low": 0.5, "s_high": 0.5},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices_clean,
+        config=JointCashBacktestConfig(
+            weighting_mode="risk_parity",
+            rebalance_sync_mode="unified",
+            commission_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+        ),
+    )
+    res_iv = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s_low": 0.5, "s_high": 0.5},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices_clean,
+        config=JointCashBacktestConfig(
+            weighting_mode="inverse_vol",
+            rebalance_sync_mode="unified",
+            commission_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+        ),
+    )
+    assert res_eq.member_weights["s_low"] == pytest.approx(0.5)
+    assert res_rp.member_weights["s_low"] > 0.70
+    assert res_iv.member_weights["s_low"] > 0.70
+
+    # PIT future-sentinel: NAV through day 25 is bit-identical despite future tamper
+    res_tampered = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s_low": 0.5, "s_high": 0.5},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices_tampered,
+        config=JointCashBacktestConfig(
+            weighting_mode="risk_parity",
+            rebalance_sync_mode="unified",
+            commission_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+        ),
+    )
+    assert res_rp.netted_nav_series[:26] == res_tampered.netted_nav_series[:26]
+
+
+@pytest.mark.unit
+def test_joint_cash_unadjusted_microstructure_and_etf_zero_stamp() -> None:
+    """Verify STAR 200+1, ETF 0% stamp, limit-up/down, suspension, and dividends."""
+    # 1. ETF 0% stamp duty vs Stock 0.05% stamp duty on identical buy+sell round trip
+    dates = ["2025-06-02", "2025-06-03", "2025-06-04"]
+    prices = {d: {1001: 10.0} for d in dates}
+    targets = {
+        "2025-06-02": {"s1": {1001: 0.9}},
+        "2025-06-03": {"s1": {}},
+    }
+    stock_res = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=100_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            market_data=JointMarketData(
+                microstructures={
+                    1001: resolve_instrument_microstructure(asset_class="stock")
+                }
+            ),
+        ),
+    )
+    etf_res = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=100_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            market_data=JointMarketData(
+                microstructures={
+                    1001: resolve_instrument_microstructure(asset_class="etf")
+                }
+            ),
+        ),
+    )
+    # 90,000 CNY sell: stock pays 0.05% = 45 CNY stamp duty, ETF pays 0.0 CNY!
+    assert stock_res.netted_total_cost_cny == pytest.approx(45.0)
+    assert etf_res.netted_total_cost_cny == pytest.approx(0.0)
+
+    # 2. STAR 200+1 rounding + limit-up buy block + suspension defer + cash dividend
+    star_micro = resolve_instrument_microstructure(asset_class="stock", board="star")
+    bars = {
+        "2025-06-02": {
+            # Limit-up on day 1 -> buy blocked!
+            688001: JointBarQuote(
+                open=110.0, close=110.0, up_limit=110.0, down_limit=90.0
+            ),
+        },
+        "2025-06-03": {
+            # Tradable on day 2: 25,000 * 0.99 / 100 = 247 shares (STAR 200+1!)
+            688001: JointBarQuote(
+                open=100.0, close=100.0, up_limit=120.0, down_limit=80.0
+            ),
+        },
+        "2025-06-04": {
+            # Suspended on day 3 while target exits -> sell deferred; receives dividend!
+            688001: JointBarQuote(open=100.0, close=100.0, is_suspended=True),
+        },
+    }
+    res_micro = simulate_joint_cash_multi_strategy(
+        dates=["2025-06-02", "2025-06-03", "2025-06-04"],
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date={
+            "2025-06-02": {"s1": {688001: 0.99}},
+            "2025-06-03": {"s1": {688001: 0.99}},
+            "2025-06-04": {"s1": {}},
+        },
+        prices_by_date={},
+        config=JointCashBacktestConfig(
+            initial_cash_cny=25_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+            market_data=JointMarketData(
+                bars_by_date=bars,
+                microstructures={688001: star_micro},
+                corporate_actions_by_date={
+                    "2025-06-04": [
+                        JointCorporateAction(
+                            instrument_id=688001,
+                            ex_date="2025-06-04",
+                            cash_div_per_share=1.0,
+                        )
+                    ]
+                },
+            ),
+        ),
+    )
+    assert res_micro.blocked_limit_orders >= 1
+    assert res_micro.deferred_suspended_orders >= 1
+    # 247 shares * 1.0 CNY/share = 247.0 CNY cash dividend (proves STAR 200+1 buy!)
+    assert res_micro.cash_dividends_cny == pytest.approx(247.0)
+
+
+@pytest.mark.unit
+def test_joint_cash_futures_margin_gc001_margin_call_and_roll_basis() -> None:
+    """CFFEX margin lock cuts free cash/GC001, flags margin calls & roll basis."""
+    dates = ["2025-06-02", "2025-06-03", "2025-06-04", "2025-06-05", "2025-06-06"]
+    prices = {d: {1001: 10.0} for d in dates}
+    # 80% equity weight leaves ~32% total cash (~17% free after 15% margin)
+    targets = {"2025-06-02": {"s1": {1001: 0.80}}}
+    # IC (mult=200): 1 contract @ 5000 = 1,000,000 notional -> 150,000 margin (15%).
+    # Day 3 (06-04): is_roll_day=True with basis jump from -2 to -45.
+    # Day 5 (06-06): futures surge causes MTM loss breaching maintenance margin!
+    fut_bars = {
+        "2025-06-02": FuturesBarPoint(
+            trade_date="2025-06-02",
+            contract_code="IC2506.CFX",
+            futures_close=4998.0,
+            spot_close=5000.0,
+            basis=-2.0,
+            is_roll_day=False,
+        ),
+        "2025-06-03": FuturesBarPoint(
+            trade_date="2025-06-03",
+            contract_code="IC2506.CFX",
+            futures_close=4998.0,
+            spot_close=5000.0,
+            basis=-2.0,
+            is_roll_day=False,
+        ),
+        "2025-06-04": FuturesBarPoint(
+            trade_date="2025-06-04",
+            contract_code="IC2509.CFX",
+            futures_close=4955.0,
+            spot_close=5000.0,
+            pre_settle=4955.0,
+            basis=-45.0,
+            is_roll_day=True,
+        ),
+        "2025-06-05": FuturesBarPoint(
+            trade_date="2025-06-05",
+            contract_code="IC2509.CFX",
+            futures_close=4955.0,
+            spot_close=5000.0,
+            basis=-45.0,
+            is_roll_day=False,
+        ),
+        "2025-06-06": FuturesBarPoint(
+            trade_date="2025-06-06",
+            contract_code="IC2509.CFX",
+            futures_close=6500.0,
+            spot_close=6500.0,
+            basis=0.0,
+            is_roll_day=False,
+        ),
+    }
+    gc001 = Gc001RepoConfig(
+        enabled=True, default_annual_rate=0.0365, commission_rate=0.0
+    )
+    unhedged = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=1_000_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+            gc001=gc001,
+        ),
+    )
+    hedged = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date=targets,
+        prices_by_date=prices,
+        futures_bars=fut_bars,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=1_000_000.0,
+            commission_rate=0.0,
+            min_commission_cny=0.0,
+            transfer_fee_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+            gc001=gc001,
+            futures_hedge=FuturesHedgeConfig(
+                product="IC",
+                target_beta=0.0,
+                margin_ratio=0.15,
+                maintenance_margin_ratio=0.10,
+                contract_multiplier=200.0,
+            ),
+        ),
+    )
+    assert hedged.peak_locked_futures_margin_cny >= 149_000.0
+    assert hedged.gc001_repo_income_cny < unhedged.gc001_repo_income_cny
+    assert hedged.futures_roll_count == 1
+    # Basis jump (-2 -> -45) = 43 pts * 200 = 8,600 CNY roll drag reflected
+    assert hedged.futures_roll_cost_cny >= 8_600.0
+    assert len(hedged.margin_call_events) >= 1
+    assert hedged.margin_call_events[0].trade_date == "2025-06-06"
+    assert hedged.margin_call_events[0].shortfall_cny > 0.0
