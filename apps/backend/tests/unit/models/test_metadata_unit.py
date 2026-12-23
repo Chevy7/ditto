@@ -334,3 +334,52 @@ class TestToInstrumentList:
 
         assert len(result) == 1
         assert result[0].list_date is None
+
+    def test_skips_non_http_reference_asset_classes_including_repo(self) -> None:
+        """验证 rate/repo/fx/commodity/crypto 基准资产被过滤，cb 映射为 BOND."""
+        from ditto_apps.models.metadata import to_instrument_list
+        from ditto_kernel.instrument import AssetClass
+
+        df = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4, 5, 6, 7],
+                "ticker": [
+                    "600000",
+                    "110059",
+                    "204001",
+                    "CN10Y",
+                    "USDCNY",
+                    "XAUUSD",
+                    "BTCUSDT",
+                ],
+                "name": [
+                    "浦发银行",
+                    "浦发转债",
+                    "GC001",
+                    "10Y国债",
+                    "美元人民币",
+                    "黄金",
+                    "比特币",
+                ],
+                "asset_class": [
+                    "stock",
+                    "cb",
+                    "repo",
+                    "rate",
+                    "fx",
+                    "commodity",
+                    "crypto",
+                ],
+                "exchange": ["SSE", "SSE", "SSE", "CNBOND", "FX", "CMDTY", "CRYPTO"],
+                "list_date": [None] * 7,
+                "is_active": [1] * 7,
+            }
+        )
+
+        result = to_instrument_list(df)
+
+        assert [item.ticker for item in result] == ["600000", "110059"]
+        assert [item.asset_class for item in result] == [
+            AssetClass.STOCK,
+            AssetClass.BOND,
+        ]
