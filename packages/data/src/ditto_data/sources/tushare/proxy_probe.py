@@ -55,6 +55,7 @@ _PERMISSION_DENIED_MARKERS = (
     "没有权限",
     "权限不足",
     "积分不足",
+    "添加此权限",
     "permission denied",
     "source_permission_denied",
     "source_unsupported",
@@ -245,9 +246,9 @@ def is_permission_denied_error(exc: Exception) -> bool:
         return False
     if isinstance(exc, SourceAuthenticationError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
-        return (
-            status_code == _HTTP_FORBIDDEN
-            or exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE
+        return status_code == _HTTP_FORBIDDEN or exc.details.get("code") in (
+            _TUSHARE_NO_PERMISSION_CODE,
+            _HTTP_FORBIDDEN,
         )
     if isinstance(exc, DataSourceError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
@@ -255,7 +256,7 @@ def is_permission_denied_error(exc: Exception) -> bool:
         if (
             status_code == _HTTP_FORBIDDEN
             or failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED")
-            or exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE
+            or exc.details.get("code") in (_TUSHARE_NO_PERMISSION_CODE, _HTTP_FORBIDDEN)
         ):
             return True
     text = str(exc)
