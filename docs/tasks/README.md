@@ -2,21 +2,24 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **1 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217` / `local-218` / `local-219` 前置底座、前端 Stage S2 `local-202` / Stage S3 `local-203`、16 年全史回补 `local-220`、Phase G5 数据层终极纯化 `local-221`、Phase G6 摄取韧性与监控闭环 `local-222`、Phase G7 可观测性闭环与 Python 技术栈纯化 `local-223`、Phase G8 跨市场 37 表及实时六组看板 `local-224` 与 Stage S4 39 表多资产及策略同源闭环 `local-204` 均已完成实现验证并核销退出工作树；**当前唯一无阻塞研发 Frontier 为 Pre-`v0.1.0` 终局收官票 Stage S5 [local-216](tickets/local-216.md)**，主线收尾 **`local-216 (Stage S5: S5A → S5B → S5C) → v0.1.0`**；`0` 张 `backlog`、`0` 张 `needs-triage`）。
-- **编号水位**：历史与现行编号已使用至 `local-224`；新建票面从 **`local-225`** 起递增，禁止复用已退役编号。
+- **当前队列收敛状态**：全仓共 **2 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217` / `local-218` / `local-219` 前置底座、前端 Stage S2 `local-202` / Stage S3 `local-203`、16 年全史回补 `local-220`、Phase G5 数据层终极纯化 `local-221`、Phase G6 摄取韧性与监控闭环 `local-222`、Phase G7 可观测性闭环与 Python 技术栈纯化 `local-223`、Phase G8 跨市场 37 表及实时六组看板 `local-224` 与 Stage S4 39 表多资产及策略同源闭环 `local-204` 均已完成实现验证并核销退出工作树；**当前唯一无阻塞研发 Frontier 为 Stage S5 [local-216](tickets/local-216.md)**，紧接 Pre-`v0.1.0` 工程封板硬化票 **[local-225](tickets/local-225.md)**，主线串行收尾 **`本机常驻追平 main (39 表) → local-216 (S5A → S5B → S5C) → local-225 (H1 → H2 → H3) → v0.1.0`**；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **编号水位**：历史与现行编号已使用至 `local-225`；新建票面从 **`local-226`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（Stage S5）：个人实盘决策信任终局闭环（1 票）
+## 一、当前活跃主线（Stage S5 + 工程封板硬化）：个人实盘决策信任与 `v0.1.0` 收官闭环（2 票）
 
-总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成实盘升级签收核销；前端 Stage S2 `local-202`（PR #90）与 Stage S3 `local-203`（PR #91）均已完成全 17 路由 V15 工艺重构、单源清单与真实像素门禁核销；16 年全史回补 `local-220` 与 Phase G5 数据层终极纯化 `local-221`（PR #97/#98/#99/#101/#103）已完成实盘 27→34 表 + 三库 `v3`/`v2`/`v7` 零网络离线切库核销；Phase G6 摄取韧性、DAG、空洞自愈与五维监控闭环 `local-222`（`G6A` PR #105 / `G6B` PR #106 / `G6C` PR #107）已完成全部三批合入与本机 16 年 34 表 `calendar_hole_audit` 验真核销；Phase G7 可观测性闭环治理与 Python 技术栈现代化纯化 `local-223`（`G7A` PR #109 / `G7B` PR #110）已完成单栈日志、子进程闭环、脱敏加固、OTel 彻底退役与 `pyrate-limiter`/`python-calamine`/`scipy`/Ruff `ASYNC` 门禁合入核销；Phase G8 跨市场多品类 37 表与 Tier 2 六组实时看板 `local-224`（`G8A` PR #112 / `G8B` PR #113 / `G8C` PR #114）已完成 16 年 222,799 行实盘回补、`ditto data doctor` 37/37 签收与纯内存 `/api/v1/markets/live-overview` 全栈闭环核销；**Stage S4 真多资产 39 表、共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、交割单指纹/债转股与 `ditto_application.research` 安全收口 `local-204`（`S4A` PR #115 / `S4B` PR #116 / `S4C`）已完成三批合入核销**）。现研发主线进入终局 **`Stage S5 (local-216)`**（剩余 **3 个原子 PR 批次**），收官后签发 `v0.1.0` Tag：
+总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成实盘升级签收核销；前端 Stage S2 `local-202`（PR #90）与 Stage S3 `local-203`（PR #91）均已完成全 17 路由 V15 工艺重构、单源清单与真实像素门禁核销；16 年全史回补 `local-220` 与 Phase G5 数据层终极纯化 `local-221`（PR #97/#98/#99/#101/#103）已完成实盘 27→34 表 + 三库 `v3`/`v2`/`v7` 零网络离线切库核销；Phase G6 摄取韧性、DAG、空洞自愈与五维监控闭环 `local-222`（`G6A` PR #105 / `G6B` PR #106 / `G6C` PR #107）已完成全部三批合入与本机 16 年 34 表 `calendar_hole_audit` 验真核销；Phase G7 可观测性闭环治理与 Python 技术栈现代化纯化 `local-223`（`G7A` PR #109 / `G7B` PR #110）已完成单栈日志、子进程闭环、脱敏加固、OTel 彻底退役与 `pyrate-limiter`/`python-calamine`/`scipy`/Ruff `ASYNC` 门禁合入核销；Phase G8 跨市场多品类 37 表与 Tier 2 六组实时看板 `local-224`（`G8A` PR #112 / `G8B` PR #113 / `G8C` PR #114）已完成 16 年 222,799 行实盘回补、`ditto data doctor` 37/37 签收与纯内存 `/api/v1/markets/live-overview` 全栈闭环核销；**Stage S4 真多资产 39 表、共享 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、交割单指纹/债转股与 `ditto_application.research` 安全收口 `local-204`（`S4A` PR #115 / `S4B` PR #116 / `S4C` PR #117）已完成三批合入核销**）。
+
+在启动代码批次前，常开 Mac mini 本机先完成一次零代码变更实盘追平（补齐 `#38 cb_bar_daily` 与 `#39 rate_exchange_repo_daily` 水位 → `ditto data doctor` 39/39 → `core` 热备 → 常驻 `:8100` `launchd` 服务切至最新 `main`），随后进入终局 **`Stage S5 (local-216)` + 工程封板硬化 `(local-225)`**（共剩余 **6 个原子 PR 批次**），收官后签发 `v0.1.0` Tag 并停止基建改造转入纯量化研究：
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-216](tickets/local-216.md) | **Stage S5**：个人实盘决策信任闭环 — AST 同源分层数据可信度胶囊、`Manual`/`Paper` 双阶段派息与 `财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒（含 `local-206` B2 原始价回撤重放）、`09:20` 竞价与隔夜增量复核、整手诊断与策略代际重算 Diff（`S5A → S5B → S5C`） | `ready-for-agent` · **当前唯一无阻塞 Pre-`v0.1.0` 终局收官 Frontier（3 批次规格已锁定）** | 无阻塞（前置 `local-204` 及 `local-202`/`203`/`221`..`224` 均已核销）；收官后执行全栈 39 表 + 17 路由终验并签发 `v0.1.0` Tag |
+| [local-216](tickets/local-216.md) | **Stage S5**：个人实盘决策信任闭环 — AST 同源分层数据可信度胶囊、`Manual`/`Paper` 双阶段派息与 `财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒（含 `local-206` B2 原始价回撤重放）、`09:20` 竞价与隔夜增量复核（含 Wave 4 未就绪防假绿灯）、整手诊断与策略代际修正重算 Diff（`S5A → S5B → S5C`） | `ready-for-agent` · **当前唯一无阻塞研发 Frontier（3 批次规格已锁定）** | 无阻塞（前置 `local-204` 及 `local-202`/`203`/`221`..`224` 均已核销）；收官后解锁 [local-225](tickets/local-225.md) |
+| [local-225](tickets/local-225.md) | **Pre-`v0.1.0` 工程封板硬化**：清退 `orjson` 单轨 JSON 收口（`pydantic_core.to_json` + 标准库 `json`，OSV 零豁免）、DSR 试验计数同事务幂等（`workstation v8` `strategy_trial_dedup`）与分层统计口径 + `ResearchClient` 真只读、前端开市日历与跨日代际缓存、`workstation`/`reference` `FULL` 写入耐久及常开 Mac mini 可验证切版（`H1 → H2 → H3`） | `ready-for-agent` · **终局封板硬化票（3 批次规格已锁定）** | Blocked by `local-216`；完成后执行全栈 39 表 + 17 路由实机终验、签发 `v0.1.0` Tag 并冻结基础架构改造周期 |
 
-### 1.1 直达 `v0.1.0` 的 19 批次串行执行顺序总表
+### 1.1 直达 `v0.1.0` 的 22 批次串行执行顺序总表
 
 | 顺序 | 所属票号 | 批次代号 | 核心交付物与边界 | 前置解锁条件 |
 | --- | --- | --- | --- | --- |
@@ -36,9 +39,12 @@
 | 14 | `local-204` | **`S4A`** | LEAN 五段式 `StrategyDecisionCore`（四端同源）+ `target_diff` `150/155` + `PositionLot` 配股 + 基于 `AlignedLakeReader`（`rate_cn_yield_daily` / `rate_us_yield_daily`）的 `MacroRegimeEvaluator` | **已完成（PR #115，`c06ad05ec`）** |
 | 15 | `local-204` | **`S4B`** | 真多策略联合资金池 Track 2 轧差回测（实时 PIT 权重、真 60d `risk_parity`、未复权整手撮合、`futures_product` 保证金冻结与展期基差） | **已完成（PR #116，`47ac242c8`）** |
 | 16 | `local-204` | **`S4C`** | 37→39 表（`cb_bar_daily` + `rate_exchange_repo_daily` + `cb_profile` 填充）+ 因果强赎计数 + 交割单 `idempotency_key` 指纹去重/债转股结转 + `ditto_application.research` & 外部信号白名单 | **已完成（随本 PR 合入 `main`，核销 `local-204`）** |
-| 17 | `local-216` | **`S5A`** | `D1` AST 同源分层数据可信度胶囊（`/` & `/portfolio/signals`）+ `D5` 限定 AST 依赖域的 Active 策略代际重算 Diff | **已解锁（当前唯一研发 Frontier）** |
+| 17 | `local-216` | **`S5A`** | `D1` AST 同源分层数据可信度胶囊（`/` & `/portfolio/signals`）+ `D5` 限定 AST 依赖域的 Active 策略代际修正重算 Diff | **已解锁（当前唯一研发 Frontier）** |
 | 18 | `local-216` | **`S5B`** | `D2` 双阶段派息、`财税〔2015〕101号` FIFO 红利税（含转增/ETF 免税与债转股起算边界）、TWR+XIRR 双收益、7 项资金守恒与 `Paper` 原始价回撤重放（`B2`） | `S5A` 合入 `main` |
-| 19 | `local-216` | **`S5C`** | `D3` `09:20` 竞价与 Wave 4 隔夜增量复核 + `D4` 真实净值整手离散化诊断 + **全栈 39 表 & 17 路由终验签发 `v0.1.0` Tag** | `S5B` 合入 `main` |
+| 19 | `local-216` | **`S5C`** | `D3` `09:20` 竞价与 Wave 4 隔夜增量复核（含 Wave 4 未就绪防假绿灯）+ `D4` 真实净值整手离散化诊断 | `S5B` 合入 `main` |
+| 20 | `local-225` | **`H1`** | 卸载 `orjson`（直接生产依赖 `26 → 25`）、切换 `pydantic_core.to_json` + 标准库 `json` 单轨规范原语、清空 `osv-scanner.toml` 全部豁免 + Ruff `TID251` 封口 | `S5C` 合入 `main` |
+| 21 | `local-225` | **`H2`** | `workstation v7 → v8` `strategy_trial_dedup` 同事务幂等去重（退役脱管 JSON）+ 二维网格逐点去重 + Walk-Forward 元策略独立计次与封板前审计归零 + `ResearchClient` 默认真只读 | `H1` 合入 `main` |
+| 22 | `local-225` | **`H3`** | 前端 `QueryClock` 绑定 `reference` 开市日历与跨日/代际精确缓存失效 + `workstation`/`reference` 逐写连接 `FULL` 耐久与短命线程连接释放 + 常开 Mac mini 可验证切版防盲退 + **全栈 39 表 & 17 路由终验签发 `v0.1.0` Tag** | `H2` 合入 `main` |
 
 ---
 
