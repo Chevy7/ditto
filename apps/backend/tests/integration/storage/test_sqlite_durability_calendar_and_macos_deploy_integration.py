@@ -694,3 +694,285 @@ def test_frontend_dataset_cache_invalidation_map_matches_all_39_lake_datasets() 
         f"missing={sorted(backend_keys - web_keys)}, "
         f"extra={sorted(web_keys - backend_keys)}"
     )
+
+
+def test_deploy_macos_cli_modes_and_error_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover deploy-macos CLI precheck/cutover/rollback branches and exit codes."""
+    from ditto_application.processes.maintenance.macos_deploy import (
+        MacOSCutoverReceipt,
+        MacOSDeployPrecheckReport,
+    )
+    from ditto_apps.cli.commands import ops_deploy
+
+    rel = _seed_release_dir(tmp_path / "rel_cli", version="0.1.0")
+    sr = tmp_path / "state_cli"
+    _seed_state_with_all_watermarks(sr)
+
+    # 1. Unsupported mode -> exit 2
+    bad_mode = _RUNNER.invoke(ops_app, ["deploy-macos", "--mode", "bogus"])
+    assert bad_mode.exit_code == 2
+    assert "unsupported mode" in json.loads(bad_mode.stdout)["reason"]
+
+    # 2. Cutover without --git-sha (and no env) -> exit 2
+    monkeypatch.delenv("DITTO_GIT_SHA", raising=False)
+    no_sha = _RUNNER.invoke(
+        ops_app,
+        [
+            "deploy-macos",
+            "--mode",
+            "cutover",
+            "--release-dir",
+            str(rel),
+            "--state-root",
+            str(sr),
+            "--yes",
+        ],
+    )
+    assert no_sha.exit_code == 2
+    assert json.loads(no_sha.stdout)["reason"] == "MACOS_GIT_SHA_REQUIRED"
+
+    # 3. Precheck ok -> exit 0, precheck fail -> exit 1
+    monkeypatch.setattr(
+        ops_deploy,
+        "run_macos_deploy_precheck",
+        lambda **_kw: MacOSDeployPrecheckReport(
+            ok=True,
+            product_version="0.1.0",
+            git_sha="sha1",
+            api_contract_sha256="c1",
+            registered_dataset_count=39,
+            populated_dataset_count=39,
+            missing_core_datasets=(),
+            doctor_ok=True,
+            doctor_failed_checks=(),
+            sqlite_versions={"workstation": 8},
+            max_supported_sqlite_versions={"workstation": 8},
+            errors=(),
+        ),
+    )
+    ok_pre = _RUNNER.invoke(
+        ops_app,
+        ["deploy-macos", "--mode", "precheck", "--release-dir", str(rel)],
+    )
+    assert ok_pre.exit_code == 0
+    assert json.loads(ok_pre.stdout)["ok"] is True
+
+    monkeypatch.setattr(
+        ops_deploy,
+        "run_macos_deploy_precheck",
+        lambda **_kw: MacOSDeployPrecheckReport(
+            ok=False,
+            product_version="0.1.0",
+            git_sha=None,
+            api_contract_sha256="c1",
+            registered_dataset_count=39,
+            populated_dataset_count=0,
+            missing_core_datasets=("eq_bar_daily",),
+            doctor_ok=False,
+            doctor_failed_checks=("integrity",),
+            sqlite_versions={},
+            max_supported_sqlite_versions={"workstation": 8},
+            errors=("missing core",),
+        ),
+    )
+    fail_pre = _RUNNER.invoke(
+        ops_app,
+        ["deploy-macos", "--mode", "precheck", "--release-dir", str(rel)],
+    )
+    assert fail_pre.exit_code == 1
+
+    # 4. Cutover & Rollback happy paths via CLI
+    dummy_receipt = MacOSCutoverReceipt(
+        mode="cutover",
+        release_dir=str(rel),
+        plist_path=str(tmp_path / "p.plist"),
+        port=8100,
+        product_version="0.1.0",
+        git_sha="abc123",
+        api_contract_sha256="c1",
+        pre_cutover_backup_path="/b.tar.gz",
+        readyz_ok=True,
+        status_git_sha="abc123",
+        scheduler_alive=True,
+        sqlite_versions={"workstation": 8},
+        completed_at="2026-12-24T00:00:00Z",
+    )
+    monkeypatch.setattr(
+        ops_deploy, "execute_macos_cutover", lambda *_a, **_kw: dummy_receipt
+    )
+    ok_cut = _RUNNER.invoke(
+        ops_app,
+        [
+            "deploy-macos",
+            "--mode",
+            "cutover",
+            "--release-dir",
+            str(rel),
+            "--git-sha",
+            "abc123",
+            "--yes",
+        ],
+    )
+    assert ok_cut.exit_code == 0
+    assert json.loads(ok_cut.stdout)["mode"] == "cutover"
+
+    monkeypatch.setattr(
+        ops_deploy, "execute_macos_rollback", lambda *_a, **_kw: dummy_receipt
+    )
+    ok_rb = _RUNNER.invoke(
+        ops_app,
+        ["deploy-macos", "--mode", "rollback", "--release-dir", str(rel), "--yes"],
+    )
+    assert ok_rb.exit_code == 0
+
+
+def test_macos_deploy_internal_helpers_and_failure_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover _default_run_cmd, _default_http_get_json, manifest & verify errors."""
+    import io
+    import sys
+    import urllib.error
+    import urllib.request
+    from email.message import Message
+
+    from ditto_application.processes.maintenance import macos_deploy as md
+
+    # 1. _default_run_cmd runs a real subprocess without shell
+    rc, out, _err = md._default_run_cmd((sys.executable, "-c", "print('ok')"))
+    assert rc == 0
+    assert out.strip() == "ok"
+
+    # 2. _default_http_get_json: 200 JSON, HTTPError (JSON + non-JSON), OSError
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"status":"ready"}'
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_kw: _FakeResp())
+    assert md._default_http_get_json("http://127.0.0.1:8100/readyz") == (
+        200,
+        {"status": "ready"},
+    )
+
+    def _raise_http_json(*_a: object, **_kw: object) -> object:
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8100/readyz",
+            503,
+            "unavailable",
+            Message(),
+            io.BytesIO(b'{"detail":"down"}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise_http_json)
+    assert md._default_http_get_json("http://127.0.0.1:8100/readyz") == (
+        503,
+        {"detail": "down"},
+    )
+
+    def _raise_http_bad(*_a: object, **_kw: object) -> object:
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8100/readyz",
+            502,
+            "bad",
+            Message(),
+            io.BytesIO(b"not-json"),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise_http_bad)
+    assert md._default_http_get_json("http://127.0.0.1:8100/readyz") == (502, {})
+
+    def _raise_os(*_a: object, **_kw: object) -> object:
+        raise OSError("refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise_os)
+    code, body = md._default_http_get_json("http://127.0.0.1:8100/readyz")
+    assert code == 0
+    assert "refused" in str(body["error"])
+
+    # 3. Manifest & contract validation error paths
+    empty_rel = tmp_path / "empty_rel"
+    empty_rel.mkdir()
+    with pytest.raises(MacOSDeployError):
+        md.verify_three_manifests_and_contract(empty_rel)
+    with pytest.raises(MacOSDeployError):
+        read_release_manifest(empty_rel)
+
+    (empty_rel / RELEASE_MANIFEST_FILENAME).write_text("[]", encoding="utf-8")
+    with pytest.raises(MacOSDeployError):
+        read_release_manifest(empty_rel)
+    (empty_rel / RELEASE_MANIFEST_FILENAME).write_text(
+        json.dumps({"max_supported_sqlite_versions": {}}), encoding="utf-8"
+    )
+    with pytest.raises(MacOSDeployError):
+        read_release_manifest(empty_rel)
+
+
+def test_macos_deploy_launchd_verify_and_version_ceiling_errors(
+    tmp_path: Path,
+) -> None:
+    """Cover placeholder, launchctl fallback/error, live verify & version ceilings."""
+    from ditto_application.processes.maintenance import macos_deploy as md
+
+    bad_tpl = tmp_path / "bad.plist"
+    bad_tpl.write_text("<plist>__DITTO_MISSING__</plist>", encoding="utf-8")
+    with pytest.raises(MacOSDeployError) as exc_ph:
+        render_launchd_plist(
+            template_path=bad_tpl,
+            output_plist=tmp_path / "out.plist",
+            values={},
+            run_cmd=lambda _a: (0, "", ""),
+        )
+    assert exc_ph.value.details["code"] == "MACOS_PLIST_INCOMPLETE"
+
+    calls: list[tuple[str, ...]] = []
+
+    def _fallback_launchctl(argv: Sequence[str]) -> tuple[int, str, str]:
+        calls.append(tuple(argv))
+        return (1, "", "already loaded") if argv[1] == "bootstrap" else (0, "", "")
+
+    md._kickstart_launchd(
+        plist_path=tmp_path / "out.plist", run_cmd=_fallback_launchctl
+    )
+    assert any(c[1] == "kickstart" for c in calls)
+
+    with pytest.raises(MacOSDeployError) as exc_ld:
+        md._kickstart_launchd(
+            plist_path=tmp_path / "out.plist",
+            run_cmd=lambda _a: (1, "", "denied"),
+        )
+    assert exc_ld.value.details["code"] == "MACOS_LAUNCHD_FAILED"
+
+    with pytest.raises(MacOSDeployError) as exc_live:
+        md._verify_live_endpoints(
+            port=8199,
+            expected_git_sha="expected",
+            http_get_json=lambda _u: (503, {}),
+            max_attempts=2,
+            retry_delay_seconds=0.0,
+        )
+    assert exc_live.value.details["code"] == "MACOS_LIVE_VERIFY_FAILED"
+
+    sr = tmp_path / "state_ver"
+    _seed_state_with_all_watermarks(sr)
+    good_rel = _seed_release_dir(tmp_path / "rel_ver", version="0.1.0")
+    rep_low = run_macos_deploy_precheck(
+        release_dir=good_rel,
+        state_root=sr,
+        supported_sqlite_versions={"workstation": 7, "reference": 3},
+        doctor_runner=lambda _s: (True, ()),
+    )
+    assert rep_low.ok is False
+    assert any("exceeds" in e for e in rep_low.errors)
+    assert any("absent" in e for e in rep_low.errors)

@@ -1,3 +1,5 @@
+import type { Query, QueryClient } from "@tanstack/react-query";
+import { type QueryClockPhase, useQueryClockStore } from "@/features/shell";
 import type { DatasetHealthEntry } from "../api/system";
 
 export type QueryKeyPrefix = readonly string[];
@@ -166,4 +168,195 @@ export function queryKeyMatchesPrefix(queryKey: readonly unknown[], prefix: Quer
 		if (queryKey[i] !== prefix[i]) return false;
 	}
 	return true;
+}
+
+export interface DataHealthSyncState {
+	committedClock: { readonly date: string; readonly phase: QueryClockPhase } | null;
+	committedGenerations: Record<string, number> | null;
+	readonly pendingFailedDatasets: Set<string>;
+	lastProcessedUpdatedAt: number;
+	syncToken: number;
+}
+
+function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): boolean {
+	const key = query.queryKey;
+	if (!prefixes.some((prefix) => queryKeyMatchesPrefix(key, prefix))) {
+		return false;
+	}
+	for (const segment of key) {
+		if (
+			typeof segment === "object" &&
+			segment !== null &&
+			"mode" in segment &&
+			(segment as { readonly mode?: unknown }).mode === "historical"
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function markInactiveLiveQueriesStale(queryClient: QueryClient, prefixes: readonly QueryKeyPrefix[]): void {
+	if (prefixes.length === 0) return;
+	void queryClient.invalidateQueries({
+		predicate: (query) => isLiveDomainQuery(query, prefixes),
+		refetchType: "none",
+	});
+}
+
+async function refetchActivePrefixesAndCountErrors(
+	queryClient: QueryClient,
+	prefixes: readonly QueryKeyPrefix[],
+): Promise<number> {
+	if (prefixes.length === 0) return 0;
+	const activeQueries = queryClient
+		.getQueryCache()
+		.findAll({ type: "active" })
+		.filter((query) => isLiveDomainQuery(query, prefixes));
+	if (activeQueries.length === 0) return 0;
+
+	await Promise.allSettled(
+		activeQueries.map((query) =>
+			queryClient.refetchQueries({
+				queryKey: query.queryKey,
+				exact: true,
+				type: "active",
+			}),
+		),
+	);
+	let failed = 0;
+	for (const query of activeQueries) {
+		const latest = queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true });
+		if (latest?.state.status === "error") {
+			failed += 1;
+		}
+	}
+	return failed;
+}
+
+export interface LiveHealthTransitionInput {
+	readonly queryClient: QueryClient;
+	readonly sync: DataHealthSyncState;
+	readonly token: number;
+	readonly asOfDate: string;
+	readonly phase: QueryClockPhase;
+	readonly previousDate: string;
+	readonly previousPhase: QueryClockPhase;
+	readonly clockChanged: boolean;
+	readonly changedDatasets: readonly string[];
+	readonly nextGenerations: Record<string, number>;
+	readonly calendarQueryKey: readonly unknown[];
+}
+
+export async function syncLiveHealthTransition(input: LiveHealthTransitionInput): Promise<void> {
+	const {
+		queryClient,
+		sync,
+		token,
+		asOfDate,
+		phase,
+		previousDate,
+		previousPhase,
+		clockChanged,
+		changedDatasets,
+		nextGenerations,
+		calendarQueryKey,
+	} = input;
+	if (sync.syncToken !== token) return;
+
+	const store = useQueryClockStore.getState();
+	if (store.mode === "historical") {
+		if (changedDatasets.length > 0) {
+			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
+		}
+		sync.committedClock = { date: asOfDate, phase };
+		sync.committedGenerations = nextGenerations;
+		sync.pendingFailedDatasets.clear();
+		store.setLiveBoundary(asOfDate, phase);
+		store.setLiveRefreshError(null);
+		if (previousDate !== asOfDate) {
+			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
+		}
+		return;
+	}
+
+	if (clockChanged) {
+		if (previousDate !== asOfDate) {
+			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
+		}
+		if (changedDatasets.length > 0) {
+			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
+		}
+		store.setLiveBoundary(asOfDate, phase);
+		await Promise.resolve();
+		if (sync.syncToken !== token) return;
+
+		const activeNewQueries = queryClient
+			.getQueryCache()
+			.findAll({ type: "active" })
+			.filter((q) => isLiveDomainQuery(q, ALL_LIVE_DOMAIN_QUERY_PREFIXES));
+		await Promise.allSettled(
+			activeNewQueries.map((q) => {
+				if (q.state.fetchStatus === "fetching" && q.promise) {
+					return q.promise;
+				}
+				return queryClient.refetchQueries({ queryKey: q.queryKey, exact: true, type: "active" });
+			}),
+		);
+		if (sync.syncToken !== token) return;
+
+		const currentState = useQueryClockStore.getState();
+		if (currentState.mode !== "live") return;
+
+		const failedCount = activeNewQueries.filter((q) => {
+			const latest = queryClient.getQueryCache().find({ queryKey: q.queryKey, exact: true });
+			return latest?.state.status === "error";
+		}).length;
+
+		if (failedCount > 0) {
+			currentState.setLiveBoundary(previousDate, previousPhase);
+			currentState.setLiveRefreshError({
+				targetDate: asOfDate,
+				targetPhase: phase,
+				failedCount,
+				message: `刷新至 ${asOfDate} 失败，已保留 ${previousDate} 快照`,
+			});
+			return;
+		}
+		sync.committedClock = { date: asOfDate, phase };
+		sync.committedGenerations = nextGenerations;
+		sync.pendingFailedDatasets.clear();
+		currentState.setLiveRefreshError(null);
+		return;
+	}
+
+	if (changedDatasets.length > 0) {
+		const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
+		if (affectedPrefixes.length === 0) {
+			sync.committedGenerations = nextGenerations;
+			sync.pendingFailedDatasets.clear();
+			return;
+		}
+		markInactiveLiveQueriesStale(queryClient, affectedPrefixes);
+
+		const failedCount = await refetchActivePrefixesAndCountErrors(queryClient, affectedPrefixes);
+		if (sync.syncToken !== token) return;
+		const currentState = useQueryClockStore.getState();
+		if (currentState.mode !== "live") return;
+		if (failedCount > 0) {
+			for (const ds of changedDatasets) {
+				sync.pendingFailedDatasets.add(ds);
+			}
+			currentState.setLiveRefreshError({
+				targetDate: asOfDate,
+				targetPhase: phase,
+				failedCount,
+				message: `数据湖新代际刷新失败（${changedDatasets.join(", ")}），当前仍显示旧快照`,
+			});
+		} else {
+			sync.committedGenerations = nextGenerations;
+			sync.pendingFailedDatasets.clear();
+			currentState.setLiveRefreshError(null);
+		}
+	}
 }
