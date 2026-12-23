@@ -193,6 +193,17 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 					status: "completed",
 				},
 			],
+			data_lineage_summary: {
+				aligned_business_date: asOfDate,
+				max_lake_generation_id: 42,
+				referenced_dataset_count: 3,
+				authority_tiers: ["statutory_exchange"],
+				emergency_provenance_datasets: [],
+				emergency_provenance_sources: [],
+				degraded_datasets: [],
+				has_core_degradation: false,
+				macro_carry_forward_days: null,
+			},
 		},
 	});
 });

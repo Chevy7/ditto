@@ -118,6 +118,9 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
+from ditto_application.processes.execution.strategy_generation_diff import (
+    ActiveStrategyGenerationDiffService,
+)
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
@@ -171,7 +174,10 @@ from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.signals import SignalsQueryFacade
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
-from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_application.queries.today_summary import (
+    TodayStrategyDeps,
+    TodaySummaryQueryService,
+)
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 
 __all__ = [
@@ -921,15 +927,31 @@ class AppLakeProvider(Provider):
         )
 
     @provide
+    def today_strategy_deps(
+        self,
+        strategy_run_store: StrategyRunLifecycleStore,
+        strategy_artifacts: StrategyArtifactService,
+        strategy_catalog: StrategyCatalogReader,
+        strategy_store: SQLiteStrategySpecStore,
+        signal_store: SQLiteEodSignalStore,
+    ) -> TodayStrategyDeps:
+        """Provide optional strategy and signal store bundle for Today v2."""
+        return TodayStrategyDeps(
+            strategy_run_store=strategy_run_store,
+            strategy_artifacts=strategy_artifacts,
+            strategy_catalog=strategy_catalog,
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+        )
+
+    @provide
     def today_summary_query(
         self,
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         account_journal: AccountEventJournalPort,
-        strategy_run_store: StrategyRunLifecycleStore,
-        strategy_artifacts: StrategyArtifactService,
-        strategy_catalog: StrategyCatalogReader,
+        strategy_deps: TodayStrategyDeps,
     ) -> TodaySummaryQueryService:
         """Provide Today Workspace v2 summary query service."""
         return TodaySummaryQueryService(
@@ -937,9 +959,7 @@ class AppLakeProvider(Provider):
             reference_store=reference_store,
             catalog_store=catalog_store,
             account_journal=account_journal,
-            strategy_run_store=strategy_run_store,
-            strategy_artifacts=strategy_artifacts,
-            strategy_catalog=strategy_catalog,
+            strategy_deps=strategy_deps,
         )
 
     @provide
@@ -1072,6 +1092,7 @@ class AppLakeProvider(Provider):
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
         portfolio_store: SQLiteStrategyPortfolioStore,
+        catalog_store: LakeCatalogStore,
     ) -> Wave2AutomationStores:
         """Provide store bundle for Wave 2 EOD signal automation."""
         return Wave2AutomationStores(
@@ -1081,6 +1102,7 @@ class AppLakeProvider(Provider):
             paper_store=paper_store,
             account_journal=account_journal,
             portfolio_store=portfolio_store,
+            catalog_store=catalog_store,
         )
 
     @provide
@@ -1214,6 +1236,7 @@ class AppLakeProvider(Provider):
         veto_store: SignalVetoStorePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
+        catalog_store: LakeCatalogStore,
     ) -> SignalsQueryFacade:
         """Provide today's signals, pre-trade 1R sizing, and veto query service."""
         return SignalsQueryFacade(
@@ -1223,6 +1246,23 @@ class AppLakeProvider(Provider):
             veto_store=veto_store,
             account_journal=account_journal,
             lake_query=lake_query,
+            catalog_store=catalog_store,
+        )
+
+    @provide
+    def active_strategy_generation_diff_service(
+        self,
+        strategy_store: SQLiteStrategySpecStore,
+        signal_store: SQLiteEodSignalStore,
+        catalog_store: LakeCatalogStore,
+        wave2_automation: Wave2EodSignalAutomation,
+    ) -> ActiveStrategyGenerationDiffService:
+        """Provide read-only Active strategy generation recompute diff service."""
+        return ActiveStrategyGenerationDiffService(
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+            catalog_store=catalog_store,
+            wave2_automation=wave2_automation,
         )
 
     @provide

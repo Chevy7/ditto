@@ -30,7 +30,10 @@ from ditto_application.queries.markets import (
     _normalize_etf_asset_group,
     _pick_first_matching_symbol,
 )
-from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_application.queries.today_summary import (
+    TodayStrategyDeps,
+    TodaySummaryQueryService,
+)
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -707,7 +710,9 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
-        strategy_run_store=_StubRunStore(ineligible),
+        strategy_deps=TodayStrategyDeps(
+            strategy_run_store=_StubRunStore(ineligible),
+        ),
     )
     assert (
         svc_none.get_summary(clock=QueryClock.post_close(d2)).active_strategy_signals
@@ -757,7 +762,9 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
-        strategy_run_store=_StubRunStore(runs),
+        strategy_deps=TodayStrategyDeps(
+            strategy_run_store=_StubRunStore(runs),
+        ),
     )
     sigs = svc_no_art.get_summary(
         clock=QueryClock.post_close(d2)
@@ -808,9 +815,11 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
-        strategy_run_store=_StubRunStore([runs[0], runs[2]]),
-        strategy_artifacts=mock_artifacts,
-        strategy_catalog=catalog,
+        strategy_deps=TodayStrategyDeps(
+            strategy_run_store=_StubRunStore([runs[0], runs[2]]),
+            strategy_artifacts=mock_artifacts,
+            strategy_catalog=catalog,
+        ),
     )
     art_sigs = svc_with_art.get_summary(
         clock=QueryClock.post_close(d2)

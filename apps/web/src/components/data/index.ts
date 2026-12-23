@@ -11,6 +11,15 @@ export {
 } from "./brinson-attribution-chart";
 export { ContributionBar, type ContributionBarProps } from "./contribution-bar";
 export { CorrelationMatrixGrid, type CorrelationMatrixGridProps } from "./correlation-matrix-grid";
+export {
+	DataLineageCapsule,
+	type DataLineageCapsuleProps,
+	type DataLineageSummaryViewModel,
+	describeDataLineageCapsule,
+	type LineageCapsulePresentation,
+	type LineageCapsuleTone,
+	type SourceAuthorityTier,
+} from "./data-lineage-capsule";
 export { DeviationBar, type DeviationBarItem, type DeviationBarProps } from "./deviation-bar";
 export {
 	cycleSortState,

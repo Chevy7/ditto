@@ -3,6 +3,10 @@ import { apiClient } from "@/api/transport";
 
 export type TodaySignalRowResponse = components["schemas"]["TodaySignalRowResponse"];
 export type TodaySignalsResponse = components["schemas"]["TodaySignalsResponse"];
+export type DataLineageSummaryResponse = components["schemas"]["DataLineageSummaryResponse"];
+export type StrategyDataLineageSummaryResponse = components["schemas"]["StrategyDataLineageSummaryResponse"];
+export type StrategyGenerationDiffResponse = components["schemas"]["StrategyGenerationDiffResponse"];
+export type GenerationDiffItemResponse = components["schemas"]["GenerationDiffItemResponse"];
 export type PreTrade1RRequest = components["schemas"]["PreTrade1RRequest"];
 export type PreTrade1RResponse = components["schemas"]["PreTrade1RResponse"];
 export type RecordSignalVetoRequest = components["schemas"]["RecordSignalVetoRequest"];
@@ -22,6 +26,8 @@ export const signalsKeys = {
 	}) => [...signalsKeys.all, "today", params] as const,
 	vetoes: (params?: { readonly startDate?: string | undefined; readonly endDate?: string | undefined }) =>
 		[...signalsKeys.all, "vetoes", params ?? {}] as const,
+	generationDiff: (params: { readonly strategyId: string; readonly signalDate?: string | undefined }) =>
+		[...signalsKeys.all, "generation-diff", params] as const,
 };
 
 export async function fetchTodaySignals(params: {
@@ -77,6 +83,24 @@ export async function runSignalsPreOpenCheck(
 ): Promise<PreOpenCheckResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/pre-open-check", {
 		body,
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function fetchStrategyGenerationDiff(
+	params: {
+		readonly strategyId: string;
+		readonly signalDate?: string | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<StrategyGenerationDiffResponse> {
+	return apiClient.get("/api/v1/portfolio/signals/generation-diff", {
+		params: {
+			query: {
+				strategy_id: params.strategyId,
+				...(params.signalDate ? { signal_date: params.signalDate } : {}),
+			},
+		},
 		...(signal ? { signal } : {}),
 	});
 }

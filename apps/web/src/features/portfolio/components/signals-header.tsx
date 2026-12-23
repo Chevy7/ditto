@@ -1,3 +1,4 @@
+import { DataLineageCapsule, type DataLineageSummaryViewModel } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
@@ -53,6 +54,10 @@ export interface SignalsHeaderProps {
 	readonly vetoCount: number;
 	readonly preOpenPending: boolean;
 	readonly onRunPreOpenCheck: () => void;
+	readonly dataLineageSummary?: DataLineageSummaryViewModel | null | undefined;
+	readonly lineageScopeLabel?: string | undefined;
+	readonly canOpenGenerationDiff?: boolean | undefined;
+	readonly onOpenGenerationDiff?: (() => void) | undefined;
 	readonly basketFormat: OrderBasketFormat;
 	readonly onBasketFormatChange: (fmt: OrderBasketFormat) => void;
 	readonly exportableBasketCount: number;
@@ -104,6 +109,10 @@ export function SignalsHeader({
 	vetoCount,
 	preOpenPending,
 	onRunPreOpenCheck,
+	dataLineageSummary,
+	lineageScopeLabel,
+	canOpenGenerationDiff = false,
+	onOpenGenerationDiff,
 	basketFormat,
 	onBasketFormatChange,
 	exportableBasketCount,
@@ -157,6 +166,11 @@ export function SignalsHeader({
 							</strong>
 						</span>
 					</div>
+					<DataLineageCapsule
+						summary={dataLineageSummary}
+						scopeLabel={lineageScopeLabel}
+						testId="signals-data-lineage-capsule"
+					/>
 					{liveQuotesActive && (
 						<span
 							data-testid="signals-live-reference-badge"
@@ -191,6 +205,20 @@ export function SignalsHeader({
 							<DittoIcon name="warning" size={12} />
 							<span>竞价异动 ({anomalyCount})</span>
 						</button>
+					)}
+
+					{onOpenGenerationDiff && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="signals-generation-diff-btn"
+							disabled={!canOpenGenerationDiff}
+							onClick={onOpenGenerationDiff}
+						>
+							<DittoIcon name="arrows-left-right" size={12} />
+							<span>代际重算 Diff</span>
+						</Button>
 					)}
 
 					<Button

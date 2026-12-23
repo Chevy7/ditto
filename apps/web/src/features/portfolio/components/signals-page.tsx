@@ -1,6 +1,6 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
 	AuctionPrecheckBadge,
 	DittoTable,
@@ -20,6 +20,10 @@ import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import type { TodaySignalRowResponse } from "../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
+import {
+	mapTodaySignalsLineageDtoToViewModel,
+	resolveEffectiveDiffStrategyId,
+} from "../model/generation-diff-view-model";
 import { fmtSignalPct, type SignalsViewMode } from "../model/signals-view-model";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
@@ -27,6 +31,7 @@ import { SignalsEmptyState } from "./signals-empty-state";
 import { SignalsHeader } from "./signals-header";
 import { SignalsManualFillPanel } from "./signals-manual-fill-panel";
 import { SignalsVetoPanel } from "./signals-veto-panel";
+import { StrategyGenerationDiffDrawer } from "./strategy-generation-diff-drawer";
 
 export interface SignalsQuickChartSlotProps {
 	readonly children: ReactNode;
@@ -103,6 +108,46 @@ export function SignalsPage({
 	const vetoCount = signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0;
 	const bookedCount = baseSignals.filter((s) => (getPlanForSignal(s)?.progress.booked_shares ?? 0) > 0).length;
 	const pendingReviewCount = Math.max(0, baseSignals.length - bookedCount - vetoCount);
+
+	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+	const [diffStrategyId, setDiffStrategyId] = useState("");
+
+	const lineageVm = useMemo(() => mapTodaySignalsLineageDtoToViewModel(signalsQuery.data), [signalsQuery.data]);
+
+	const nonPortfolioStrategyOptions = useMemo(() => {
+		const opts = wb.strategyFilterOptions.filter((o) => !o.isPortfolio).map((o) => ({ id: o.id, name: o.name }));
+		if (opts.length > 0) return opts;
+		return lineageVm.strategies.map((item) => ({
+			id: item.id,
+			name: item.name,
+		}));
+	}, [lineageVm.strategies, wb.strategyFilterOptions]);
+
+	const activeLineageEntry = useMemo(() => {
+		if (wb.strategyFilter && !wb.nettedPortfolioOnly) {
+			const matched = lineageVm.strategies.find((item) => item.id === wb.strategyFilter);
+			if (matched) {
+				return {
+					summary: matched.summary,
+					label: matched.name,
+				};
+			}
+		}
+		return {
+			summary: lineageVm.aggregateSummary,
+			label: undefined,
+		};
+	}, [lineageVm.aggregateSummary, lineageVm.strategies, wb.nettedPortfolioOnly, wb.strategyFilter]);
+
+	const effectiveDiffStrategyId = useMemo(
+		() =>
+			resolveEffectiveDiffStrategyId({
+				selectedStrategyId: diffStrategyId,
+				strategyFilter: wb.strategyFilter,
+				availableOptions: nonPortfolioStrategyOptions,
+			}),
+		[diffStrategyId, nonPortfolioStrategyOptions, wb.strategyFilter],
+	);
 
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
@@ -722,6 +767,18 @@ export function SignalsPage({
 				vetoCount={vetoCount}
 				preOpenPending={wb.preOpenMutation.isPending}
 				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
+				dataLineageSummary={activeLineageEntry.summary}
+				lineageScopeLabel={activeLineageEntry.label}
+				canOpenGenerationDiff={nonPortfolioStrategyOptions.length > 0}
+				onOpenGenerationDiff={() => {
+					const initialId = resolveEffectiveDiffStrategyId({
+						selectedStrategyId: "",
+						strategyFilter: wb.strategyFilter,
+						availableOptions: nonPortfolioStrategyOptions,
+					});
+					setDiffStrategyId(initialId);
+					setDiffDrawerOpen(true);
+				}}
 				basketFormat={wb.basketFormat}
 				onBasketFormatChange={wb.setBasketFormat}
 				exportableBasketCount={wb.exportableBasketRows.length}
@@ -739,6 +796,15 @@ export function SignalsPage({
 					rightHint="1R 核对与分笔守恒 · 已成交后 Tab 直达登记"
 				/>
 			</div>
+
+			<StrategyGenerationDiffDrawer
+				open={diffDrawerOpen}
+				onOpenChange={setDiffDrawerOpen}
+				strategyId={effectiveDiffStrategyId}
+				onStrategyIdChange={setDiffStrategyId}
+				strategyOptions={nonPortfolioStrategyOptions}
+				signalDate={signalDate}
+			/>
 		</div>
 	);
 

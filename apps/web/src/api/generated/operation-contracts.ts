@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a2117574842c92b8ca5a6cb4bf27673676d4e3ac2c7044e5bcf0351d3ba0ba10
+ * Schema SHA-256: 2faeed8e615f6c56979a23f2957a5ca9dd17a2b9d93fd9e9c77b78d1ecd42a9f
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -816,6 +816,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/portfolio/signal-plans": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/portfolio/signals/generation-diff": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2605,6 +2615,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["account_id", "instrument_id", "signal_date", "status"],
+    },
+  },
+  "get /api/v1/portfolio/signals/generation-diff": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["signal_date", "strategy_id"],
     },
   },
   "get /api/v1/portfolio/signals/today": {

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 from ditto_apps.models.today import (
     CoreIndexQuoteResponse,
@@ -173,6 +174,11 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
             )
             for s in view.active_strategy_signals
         ],
+        data_lineage_summary=(
+            DataLineageSummaryResponse.model_validate(view.data_lineage_summary)
+            if view.data_lineage_summary is not None
+            else None
+        ),
     )
 
 

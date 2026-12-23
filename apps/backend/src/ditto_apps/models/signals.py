@@ -11,14 +11,23 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
+    "DataLineageSummaryResponse",
+    "GenerationDiffItemResponse",
     "IndustryConcentrationItemResponse",
     "PreTrade1RRequest",
     "PreTrade1RResponse",
     "RecordSignalVetoRequest",
     "SignalVetoListResponse",
     "SignalVetoResponse",
+    "SourceAuthorityTier",
+    "StrategyDataLineageSummaryResponse",
+    "StrategyGenerationDiffResponse",
     "TodaySignalRowResponse",
     "TodaySignalsResponse",
+]
+
+type SourceAuthorityTier = Literal[
+    "statutory_exchange", "official_macro", "vendor_modeled"
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -59,6 +68,32 @@ class TodaySignalRowResponse(BaseModel):
         return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
+class DataLineageSummaryResponse(BaseModel):
+    """AST-scoped data credibility and provenance summary for decision surfaces."""
+
+    model_config = _RESPONSE_CONFIG
+
+    aligned_business_date: date | None = None
+    max_lake_generation_id: int
+    referenced_dataset_count: int
+    authority_tiers: tuple[SourceAuthorityTier, ...] = ()
+    emergency_provenance_datasets: tuple[str, ...] = ()
+    emergency_provenance_sources: tuple[str, ...] = ()
+    degraded_datasets: tuple[str, ...] = ()
+    has_core_degradation: bool = False
+    macro_carry_forward_days: int | None = None
+
+
+class StrategyDataLineageSummaryResponse(BaseModel):
+    """Per-strategy AST-scoped data credibility summary."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    strategy_name: str
+    summary: DataLineageSummaryResponse
+
+
 class TodaySignalsResponse(BaseModel):
     """Active strategy targets vs Paper/Manual holdings on one signal date."""
 
@@ -68,6 +103,54 @@ class TodaySignalsResponse(BaseModel):
     active_strategy_count: int
     signals: tuple[TodaySignalRowResponse, ...]
     veto_count: int
+    data_lineage_summary: DataLineageSummaryResponse | None = None
+    strategy_lineage_summaries: tuple[StrategyDataLineageSummaryResponse, ...] = ()
+
+
+class GenerationDiffItemResponse(BaseModel):
+    """One instrument delta between persisted EOD signal snapshot and recompute."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ticker: str
+    name: str
+    industry: str
+    original_weight: float
+    recomputed_weight: float
+    weight_delta: float
+    original_direction: Literal["buy", "sell", "hold"] | None = None
+    recomputed_direction: Literal["buy", "sell", "hold"] | None = None
+    original_rank: int | None = None
+    recomputed_rank: int | None = None
+
+
+class StrategyGenerationDiffResponse(BaseModel):
+    """Read-only generation recompute diff for an Active strategy EOD package."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    strategy_name: str
+    strategy_version: int
+    original_package_id: str
+    signal_date: date
+    intended_trade_date: date
+    clock_as_of_date: date
+    clock_phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    recompute_semantics_note: str
+    original_max_lake_generation_id: int
+    current_max_lake_generation_id: int
+    referenced_datasets: tuple[str, ...]
+    changed_candidate_datasets: tuple[str, ...]
+    added_items: tuple[GenerationDiffItemResponse, ...]
+    removed_items: tuple[GenerationDiffItemResponse, ...]
+    reweighted_items: tuple[GenerationDiffItemResponse, ...]
+    has_material_diff: bool
+    max_abs_weight_delta: float
+    original_item_count: int
+    recomputed_item_count: int
+    data_lineage_summary: DataLineageSummaryResponse
 
 
 class PreTrade1RRequest(BaseModel):

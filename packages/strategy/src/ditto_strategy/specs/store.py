@@ -55,6 +55,7 @@ from ditto_strategy.specs.screener import (
 )
 
 __all__ = [
+    "EodDataLineageSummary",
     "EodSignalItem",
     "EodSignalPackage",
     "EodSignalStorePort",
@@ -91,6 +92,26 @@ class EodSignalItem:
     industry: str = "Unclassified"
 
 
+type SourceAuthorityTier = Literal[
+    "statutory_exchange", "official_macro", "vendor_modeled"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class EodDataLineageSummary:
+    """AST-scoped data credibility and provenance snapshot attached to a signal."""
+
+    aligned_business_date: date | None
+    max_lake_generation_id: int
+    referenced_dataset_count: int
+    authority_tiers: tuple[SourceAuthorityTier, ...] = ()
+    emergency_provenance_datasets: tuple[str, ...] = ()
+    emergency_provenance_sources: tuple[str, ...] = ()
+    degraded_datasets: tuple[str, ...] = ()
+    has_core_degradation: bool = False
+    macro_carry_forward_days: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class EodSignalPackage:
     """One deterministic Wave 2 EOD signal package for an Active StrategySpec."""
@@ -108,6 +129,8 @@ class EodSignalPackage:
     regime_note: str = ""
     degraded_datasets: tuple[str, ...] = ()
     data_provenance: tuple[tuple[str, str], ...] = ()
+    dataset_generations: tuple[tuple[str, int], ...] = ()
+    data_lineage_summary: EodDataLineageSummary | None = None
 
 
 def _serialize_spec(spec: StrategySpec) -> str:
@@ -1299,6 +1322,43 @@ class SQLiteEodSignalStore:
             "regime_note": package.regime_note,
             "degraded_datasets": list(package.degraded_datasets),
             "data_provenance": dict(package.data_provenance),
+            "dataset_generations": dict(package.dataset_generations),
+            "data_lineage_summary": (
+                {
+                    "aligned_business_date": (
+                        package.data_lineage_summary.aligned_business_date.isoformat()
+                        if package.data_lineage_summary.aligned_business_date
+                        is not None
+                        else None
+                    ),
+                    "max_lake_generation_id": (
+                        package.data_lineage_summary.max_lake_generation_id
+                    ),
+                    "referenced_dataset_count": (
+                        package.data_lineage_summary.referenced_dataset_count
+                    ),
+                    "authority_tiers": list(
+                        package.data_lineage_summary.authority_tiers
+                    ),
+                    "emergency_provenance_datasets": list(
+                        package.data_lineage_summary.emergency_provenance_datasets
+                    ),
+                    "emergency_provenance_sources": list(
+                        package.data_lineage_summary.emergency_provenance_sources
+                    ),
+                    "degraded_datasets": list(
+                        package.data_lineage_summary.degraded_datasets
+                    ),
+                    "has_core_degradation": (
+                        package.data_lineage_summary.has_core_degradation
+                    ),
+                    "macro_carry_forward_days": (
+                        package.data_lineage_summary.macro_carry_forward_days
+                    ),
+                }
+                if package.data_lineage_summary is not None
+                else None
+            ),
             "items": [
                 {
                     "signal_id": i.signal_id,
@@ -1468,4 +1528,53 @@ def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackage:
                 ).items()
             )
         ),
+        dataset_generations=tuple(
+            sorted(
+                (str(k), int(cast(int, v)))
+                for k, v in cast(
+                    dict[object, object], data.get("dataset_generations", {})
+                ).items()
+            )
+        ),
+        data_lineage_summary=_deserialize_eod_lineage_summary(
+            data.get("data_lineage_summary")
+        ),
+    )
+
+
+def _deserialize_eod_lineage_summary(raw: object) -> EodDataLineageSummary | None:
+    if not isinstance(raw, dict):
+        return None
+    raw_d = cast(dict[str, object], raw)
+    raw_date = raw_d.get("aligned_business_date")
+    aligned_date = (
+        date.fromisoformat(str(raw_date))
+        if isinstance(raw_date, str) and raw_date
+        else None
+    )
+    raw_macro_lag = raw_d.get("macro_carry_forward_days")
+    macro_lag = int(cast(int, raw_macro_lag)) if raw_macro_lag is not None else None
+    return EodDataLineageSummary(
+        aligned_business_date=aligned_date,
+        max_lake_generation_id=int(cast(int, raw_d.get("max_lake_generation_id", 0))),
+        referenced_dataset_count=int(
+            cast(int, raw_d.get("referenced_dataset_count", 0))
+        ),
+        authority_tiers=tuple(
+            cast(SourceAuthorityTier, str(tier))
+            for tier in cast(list[object], raw_d.get("authority_tiers", ()))
+        ),
+        emergency_provenance_datasets=tuple(
+            str(ds)
+            for ds in cast(list[object], raw_d.get("emergency_provenance_datasets", ()))
+        ),
+        emergency_provenance_sources=tuple(
+            str(src)
+            for src in cast(list[object], raw_d.get("emergency_provenance_sources", ()))
+        ),
+        degraded_datasets=tuple(
+            str(ds) for ds in cast(list[object], raw_d.get("degraded_datasets", ()))
+        ),
+        has_core_degradation=bool(raw_d.get("has_core_degradation", False)),
+        macro_carry_forward_days=macro_lag,
     )

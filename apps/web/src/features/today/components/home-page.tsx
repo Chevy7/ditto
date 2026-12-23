@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LiveMarketPulseBar } from "@/components/data";
+import { DataLineageCapsule, LiveMarketPulseBar } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { AlertRibbon, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -224,13 +224,14 @@ export function HomePage({
 	const leftPane = (
 		<div data-testid="today-canvas" className="day-sheet flex min-h-full flex-col bg-(--surface-panel-base)">
 			<header className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2">
-				<div className="flex items-baseline gap-2.5">
+				<div className="flex flex-wrap items-center gap-2.5">
 					<h1 className="text-sm font-semibold text-(--text-primary)">今日驾驶舱</h1>
 					{vm?.asOfDate && (
 						<span className="font-tabular text-xs text-(--text-tertiary)">
 							{vm.asOfDate} · {vm.accountPnl?.accountName ?? "默认账户"}
 						</span>
 					)}
+					<DataLineageCapsule summary={vm?.dataLineageSummary} testId="today-data-lineage-capsule" />
 				</div>
 				<div className="flex items-center gap-3 text-xs text-(--text-tertiary)">
 					<Link to="/portfolio/review" className="hover:text-(--text-primary) hover:underline">

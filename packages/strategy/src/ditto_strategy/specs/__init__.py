@@ -64,6 +64,7 @@ from ditto_strategy.specs.screener import (
     ScreenerSpec,
 )
 from ditto_strategy.specs.store import (
+    EodDataLineageSummary,
     EodSignalItem,
     EodSignalPackage,
     SQLiteEodSignalStore,
@@ -83,6 +84,7 @@ __all__ = [
     "AssetClassV3",
     "BufferSelectionResult",
     "CombineMethodV3",
+    "EodDataLineageSummary",
     "EodSignalItem",
     "EodSignalPackage",
     "ExecutionAssumptionsBlock",

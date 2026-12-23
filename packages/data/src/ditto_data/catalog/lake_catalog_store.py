@@ -250,6 +250,19 @@ def _parse_optional_date(raw: object) -> date | None:
     return date.fromisoformat(str(raw))
 
 
+def _parse_utc_datetime(raw: str | datetime) -> datetime | None:
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        try:
+            dt = datetime.fromisoformat(str(raw))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 def _load_catalog_sql(filename: str) -> str:
     return files("ditto_data.catalog").joinpath(filename).read_text(encoding="utf-8")
 
@@ -685,6 +698,33 @@ class LakeCatalogStore:
             source=str(row["source"]),
             committed_at=str(row["committed_at"]),
         )
+
+    def has_generation_committed_after(
+        self,
+        dataset_key: str,
+        *,
+        committed_after: str | datetime,
+    ) -> bool:
+        """Return whether ``dataset_key`` has any generation committed after cutoff."""
+        cutoff_dt = _parse_utc_datetime(committed_after)
+        if cutoff_dt is None:
+            return False
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT committed_at
+                FROM lake_generation
+                WHERE dataset_key = ?
+                ORDER BY lake_generation_id DESC
+                LIMIT 20
+                """,
+                (dataset_key,),
+            ).fetchall()
+        for row in rows:
+            ts = _parse_utc_datetime(str(row["committed_at"]))
+            if ts is not None and ts > cutoff_dt:
+                return True
+        return False
 
     def partition_generations(self, dataset_key: str) -> dict[str, int]:
         """Return ``{partition_key: max_lake_generation_id}`` for cache refresh."""

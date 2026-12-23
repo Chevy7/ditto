@@ -4976,6 +4976,47 @@
         "title": "APIResponse[StrategyFullBacktestResponse]",
         "type": "object"
       },
+      "APIResponse_StrategyGenerationDiffResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StrategyGenerationDiffResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StrategyGenerationDiffResponse]",
+        "type": "object"
+      },
       "APIResponse_StrategyPortfolioAnalyticsResponse_": {
         "properties": {
           "data": {
@@ -17161,6 +17202,85 @@
         "title": "DataCoverageInfo",
         "type": "object"
       },
+      "DataLineageSummaryResponse": {
+        "description": "AST-scoped data credibility and provenance summary for decision surfaces.",
+        "properties": {
+          "aligned_business_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aligned Business Date"
+          },
+          "authority_tiers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SourceAuthorityTier"
+            },
+            "title": "Authority Tiers",
+            "type": "array"
+          },
+          "degraded_datasets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Datasets",
+            "type": "array"
+          },
+          "emergency_provenance_datasets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Emergency Provenance Datasets",
+            "type": "array"
+          },
+          "emergency_provenance_sources": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Emergency Provenance Sources",
+            "type": "array"
+          },
+          "has_core_degradation": {
+            "default": false,
+            "title": "Has Core Degradation",
+            "type": "boolean"
+          },
+          "macro_carry_forward_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Carry Forward Days"
+          },
+          "max_lake_generation_id": {
+            "title": "Max Lake Generation Id",
+            "type": "integer"
+          },
+          "referenced_dataset_count": {
+            "title": "Referenced Dataset Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_lake_generation_id",
+          "referenced_dataset_count"
+        ],
+        "title": "DataLineageSummaryResponse",
+        "type": "object"
+      },
       "DataRevisionLogResponse": {
         "description": "Historical lake revision entry overlapping the reconciliation window.",
         "properties": {
@@ -22753,6 +22873,104 @@
           }
         },
         "title": "GenerateNettedSignalsRequest",
+        "type": "object"
+      },
+      "GenerationDiffItemResponse": {
+        "description": "One instrument delta between persisted EOD signal snapshot and recompute.",
+        "properties": {
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "hold"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Direction"
+          },
+          "original_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Rank"
+          },
+          "original_weight": {
+            "title": "Original Weight",
+            "type": "number"
+          },
+          "recomputed_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "hold"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recomputed Direction"
+          },
+          "recomputed_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recomputed Rank"
+          },
+          "recomputed_weight": {
+            "title": "Recomputed Weight",
+            "type": "number"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "weight_delta": {
+            "title": "Weight Delta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ticker",
+          "name",
+          "industry",
+          "original_weight",
+          "recomputed_weight",
+          "weight_delta"
+        ],
+        "title": "GenerationDiffItemResponse",
         "type": "object"
       },
       "HealthFeatures": {
@@ -41870,6 +42088,14 @@
         "title": "SinglePositionRiskCheckResponse",
         "type": "object"
       },
+      "SourceAuthorityTier": {
+        "enum": [
+          "statutory_exchange",
+          "official_macro",
+          "vendor_modeled"
+        ],
+        "type": "string"
+      },
       "SpecFieldDiffResponse": {
         "description": "One field-level change between parent and current StrategySpecV3.",
         "properties": {
@@ -42303,6 +42529,29 @@
         "title": "StrategyBlock2FactorResponse",
         "type": "object"
       },
+      "StrategyDataLineageSummaryResponse": {
+        "description": "Per-strategy AST-scoped data credibility summary.",
+        "properties": {
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DataLineageSummaryResponse"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "summary"
+        ],
+        "title": "StrategyDataLineageSummaryResponse",
+        "type": "object"
+      },
       "StrategyFullBacktestResponse": {
         "description": "Full realistic backtest bundle for a 5-block StrategySpecV3.",
         "properties": {
@@ -42463,6 +42712,141 @@
           "status"
         ],
         "title": "StrategyGateDecisionResponse",
+        "type": "object"
+      },
+      "StrategyGenerationDiffResponse": {
+        "description": "Read-only generation recompute diff for an Active strategy EOD package.",
+        "properties": {
+          "added_items": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationDiffItemResponse"
+            },
+            "title": "Added Items",
+            "type": "array"
+          },
+          "changed_candidate_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Candidate Datasets",
+            "type": "array"
+          },
+          "clock_as_of_date": {
+            "format": "date",
+            "title": "Clock As Of Date",
+            "type": "string"
+          },
+          "clock_phase": {
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Clock Phase",
+            "type": "string"
+          },
+          "current_max_lake_generation_id": {
+            "title": "Current Max Lake Generation Id",
+            "type": "integer"
+          },
+          "data_lineage_summary": {
+            "$ref": "#/components/schemas/DataLineageSummaryResponse"
+          },
+          "has_material_diff": {
+            "title": "Has Material Diff",
+            "type": "boolean"
+          },
+          "intended_trade_date": {
+            "format": "date",
+            "title": "Intended Trade Date",
+            "type": "string"
+          },
+          "max_abs_weight_delta": {
+            "title": "Max Abs Weight Delta",
+            "type": "number"
+          },
+          "original_item_count": {
+            "title": "Original Item Count",
+            "type": "integer"
+          },
+          "original_max_lake_generation_id": {
+            "title": "Original Max Lake Generation Id",
+            "type": "integer"
+          },
+          "original_package_id": {
+            "title": "Original Package Id",
+            "type": "string"
+          },
+          "recompute_semantics_note": {
+            "title": "Recompute Semantics Note",
+            "type": "string"
+          },
+          "recomputed_item_count": {
+            "title": "Recomputed Item Count",
+            "type": "integer"
+          },
+          "referenced_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Referenced Datasets",
+            "type": "array"
+          },
+          "removed_items": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationDiffItemResponse"
+            },
+            "title": "Removed Items",
+            "type": "array"
+          },
+          "reweighted_items": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationDiffItemResponse"
+            },
+            "title": "Reweighted Items",
+            "type": "array"
+          },
+          "signal_date": {
+            "format": "date",
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "strategy_version",
+          "original_package_id",
+          "signal_date",
+          "intended_trade_date",
+          "clock_as_of_date",
+          "clock_phase",
+          "recompute_semantics_note",
+          "original_max_lake_generation_id",
+          "current_max_lake_generation_id",
+          "referenced_datasets",
+          "changed_candidate_datasets",
+          "added_items",
+          "removed_items",
+          "reweighted_items",
+          "has_material_diff",
+          "max_abs_weight_delta",
+          "original_item_count",
+          "recomputed_item_count",
+          "data_lineage_summary"
+        ],
+        "title": "StrategyGenerationDiffResponse",
         "type": "object"
       },
       "StrategyPaperBindingReceiptResponse": {
@@ -44804,6 +45188,16 @@
             "title": "Active Strategy Count",
             "type": "integer"
           },
+          "data_lineage_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataLineageSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "signal_date": {
             "format": "date",
             "title": "Signal Date",
@@ -44814,6 +45208,14 @@
               "$ref": "#/components/schemas/TodaySignalRowResponse"
             },
             "title": "Signals",
+            "type": "array"
+          },
+          "strategy_lineage_summaries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StrategyDataLineageSummaryResponse"
+            },
+            "title": "Strategy Lineage Summaries",
             "type": "array"
           },
           "veto_count": {
@@ -44907,6 +45309,16 @@
           "data_available": {
             "title": "Data Available",
             "type": "boolean"
+          },
+          "data_lineage_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataLineageSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "macro_pulse": {
             "$ref": "#/components/schemas/MacroSentimentPulseResponse"
@@ -76766,6 +77178,207 @@
           }
         },
         "summary": "Batch Simulate Signals",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/signals/generation-diff": {
+      "get": {
+        "description": "Read-only generation recompute diff for an Active strategy EOD snapshot.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_signals_get_generation_diff",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选指定原信号生成交易日 (YYYY-MM-DD), 默认取最近一期",
+            "in": "query",
+            "name": "signal_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选指定原信号生成交易日 (YYYY-MM-DD), 默认取最近一期",
+              "title": "Signal Date"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyGenerationDiffResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Get Strategy Generation Diff",
         "tags": [
           "portfolio"
         ],

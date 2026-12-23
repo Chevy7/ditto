@@ -17,7 +17,10 @@ from ditto_application.queries.markets import (
     CANONICAL_ETF_ASSET_CLASSES,
     MarketsQueryFacade,
 )
-from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_application.queries.today_summary import (
+    TodayStrategyDeps,
+    TodaySummaryQueryService,
+)
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     LakeCatalogStore,
@@ -1834,9 +1837,11 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
         lake_query=lake_query,
         reference_store=store,
         catalog_store=cat_store,
-        strategy_run_store=run_store,
-        strategy_artifacts=artifacts,
-        strategy_catalog=catalog,
+        strategy_deps=TodayStrategyDeps(
+            strategy_run_store=run_store,
+            strategy_artifacts=artifacts,
+            strategy_catalog=catalog,
+        ),
     )
     post_d2 = svc.get_summary(clock=QueryClock.post_close(d2))
     assert post_d2.active_strategy_signals == (

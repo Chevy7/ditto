@@ -18,6 +18,9 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppQueryError,
 )
+from ditto_application.processes.execution.strategy_generation_diff import (
+    ActiveStrategyGenerationDiffService,
+)
 from ditto_application.queries.signals import (
     SignalsQueryFacade,
     Size1RQueryRequest,
@@ -34,6 +37,7 @@ from ditto_apps.models.signals import (
     RecordSignalVetoRequest,
     SignalVetoListResponse,
     SignalVetoResponse,
+    StrategyGenerationDiffResponse,
     TodaySignalsResponse,
 )
 
@@ -79,6 +83,35 @@ async def get_today_signals(
         _raise_signals_error(exc)
     return APIResponse(
         data=TodaySignalsResponse.model_validate(view),
+        read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/generation-diff",
+    response_model=APIResponse[StrategyGenerationDiffResponse],
+    operation_id="portfolio_signals_get_generation_diff",
+)
+@inject
+async def get_strategy_generation_diff(
+    strategy_id: Annotated[str, Query(min_length=1, max_length=128)],
+    service: Annotated[ActiveStrategyGenerationDiffService, FromComponent()],
+    signal_date: Annotated[
+        date | None,
+        Query(description="可选指定原信号生成交易日 (YYYY-MM-DD), 默认取最近一期"),
+    ] = None,
+) -> APIResponse[StrategyGenerationDiffResponse]:
+    """Read-only generation recompute diff for an Active strategy EOD snapshot."""
+    try:
+        view = await asyncio.to_thread(
+            service.compute_diff,
+            strategy_id,
+            signal_date=signal_date,
+        )
+    except (AppError, ValueError) as exc:
+        _raise_signals_error(exc)
+    return APIResponse(
+        data=StrategyGenerationDiffResponse.model_validate(view),
         read_semantics="pit_asof",
     )
 
