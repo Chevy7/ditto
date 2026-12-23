@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 2faeed8e615f6c56979a23f2957a5ca9dd17a2b9d93fd9e9c77b78d1ecd42a9f
+ * Schema SHA-256: 85570e50d7f3be39eeeeb13439e8453e59de082922b1999c216b2cdebca2adde
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -586,6 +586,26 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/portfolio/accounts/{account_id}/ledger": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/portfolio/accounts/{account_id}/pending-corporate-actions": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/portfolio/accounts/{account_id}/performance-summary": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2475,6 +2495,20 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["account_id"],
       "query": ["as_of_date", "consolidated_manual", "phase", "recorded_through"],
+    },
+  },
+  "get /api/v1/portfolio/accounts/{account_id}/pending-corporate-actions": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["account_id"],
+      "query": ["as_of_date", "phase"],
+    },
+  },
+  "get /api/v1/portfolio/accounts/{account_id}/performance-summary": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["account_id"],
+      "query": ["end_date", "phase", "start_date"],
     },
   },
   "get /api/v1/portfolio/comparison": {

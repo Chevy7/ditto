@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -419,5 +419,93 @@ describe("Today v2 (HomePage)", () => {
 		window.localStorage.setItem("ditto.recent-research.v1", "{bad-json");
 		render(<HomePage />, { wrapper: createWrapper() });
 		expect(await screen.findByText("因子实验室")).toBeInTheDocument();
+	});
+
+	it("renders Manual pending dividend/tax strip on Today and books one-click with idempotency key", async () => {
+		const postedKeys: string[] = [];
+		server.use(
+			http.get("*/api/v1/today/summary", () =>
+				HttpResponse.json({
+					success: true,
+					data: {
+						clock: { as_of_date: "2026-05-08", phase: "POST_CLOSE", is_historical: false },
+						data_available: true,
+						macro_pulse: {
+							cn_10y_yield: null,
+							us_10y_yield: null,
+							csi300_erp: null,
+							fed_net_liquidity_bn_usd: null,
+							a_share_turnover_cny: null,
+							limit_up_count: 0,
+							limit_down_count: 0,
+						},
+						market_breadth: {
+							trade_date: "2026-05-08",
+							up_count: 100,
+							down_count: 50,
+							flat_count: 10,
+							valid_count: 160,
+							suspended_count: 0,
+							limit_up_count: 2,
+							limit_down_count: 0,
+							broken_limit_count: 0,
+							up_ratio: 0.625,
+							core_indices: [],
+						},
+						account_pnl: null,
+						watchlist_alerts: [],
+						active_strategy_signals: [],
+						pending_corporate_actions: [
+							{
+								action_id: "manual-ca:div:manual-1:101:2026-05-08",
+								account_id: "manual-1",
+								account_name: "主实盘账本",
+								action_kind: "cash_dividend",
+								instrument_id: 101,
+								ticker: "600519.SH",
+								instrument_name: "贵州茅台",
+								asset_class: "stock",
+								event_date: "2026-05-08",
+								suggested_event_type: "dividend",
+								suggested_quantity: "0",
+								suggested_gross_amount: "1000.00",
+								tax_rate: null,
+								holding_period_bucket: null,
+								taxable_base_cny: "1000.00",
+								idempotency_key: "manual-ca:div:manual-1:101:2026-05-08",
+								explanation: "除权日 100% 税前派息入账",
+							},
+						],
+					},
+				}),
+			),
+			http.post("*/api/v1/portfolio/accounts/:accountId/events", ({ request }) => {
+				postedKeys.push(request.headers.get("Idempotency-Key") ?? "");
+				if (postedKeys.length > 1) {
+					return HttpResponse.json({ detail: "ledger locked" }, { status: 422 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: "manual-1" },
+							event: { event_id: "ev-div-1" },
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<HomePage />, { wrapper: createWrapper() });
+
+		const strip = await screen.findByTestId("today-pending-ca-strip");
+		expect(strip).toHaveTextContent("600519.SH 贵州茅台");
+		const bookBtn = screen.getByTestId("today-pending-ca-book-manual-ca:div:manual-1:101:2026-05-08");
+		fireEvent.click(bookBtn);
+		await waitFor(() => expect(postedKeys).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]));
+
+		fireEvent.click(bookBtn);
+		expect(await screen.findByTestId("today-pending-ca-error")).toBeInTheDocument();
 	});
 });

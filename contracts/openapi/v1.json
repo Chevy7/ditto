@@ -97,6 +97,47 @@
         "title": "APIResponse[AccountLedgerResponse]",
         "type": "object"
       },
+      "APIResponse_AccountPerformanceSummaryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccountPerformanceSummaryResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[AccountPerformanceSummaryResponse]",
+        "type": "object"
+      },
       "APIResponse_AccountResponse_": {
         "properties": {
           "data": {
@@ -3623,6 +3664,47 @@
         "title": "APIResponse[ParticipationPageResponse]",
         "type": "object"
       },
+      "APIResponse_PendingCorporateActionListResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PendingCorporateActionListResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[PendingCorporateActionListResponse]",
+        "type": "object"
+      },
       "APIResponse_PortfolioComparisonResponse_": {
         "properties": {
           "data": {
@@ -7051,6 +7133,63 @@
           "ledger_revision"
         ],
         "title": "AccountLedgerResponse",
+        "type": "object"
+      },
+      "AccountPerformanceSummaryResponse": {
+        "description": "Dual return metrics (TWR + XIRR, 0..1) and 7-term equity conservation.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_kind": {
+            "title": "Account Kind",
+            "type": "string"
+          },
+          "conservation": {
+            "$ref": "#/components/schemas/SevenTermEquityConservationResponse"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "mwr_xirr_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mwr Xirr Rate"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "twr_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twr Rate"
+          }
+        },
+        "required": [
+          "account_id",
+          "account_kind",
+          "start_date",
+          "end_date",
+          "conservation"
+        ],
+        "title": "AccountPerformanceSummaryResponse",
         "type": "object"
       },
       "AccountResponse": {
@@ -34392,6 +34531,166 @@
         "title": "PausePaperSessionRequest",
         "type": "object"
       },
+      "PendingCorporateActionListResponse": {
+        "description": "Pending Manual dividend and FIFO dividend tax confirmations as of a date.",
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PendingCorporateActionResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of_date",
+          "items"
+        ],
+        "title": "PendingCorporateActionListResponse",
+        "type": "object"
+      },
+      "PendingCorporateActionResponse": {
+        "description": "One unbooked Manual dividend, split, or FIFO dividend tax confirmation.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_kind": {
+            "enum": [
+              "cash_dividend",
+              "stock_distribution",
+              "dividend_tax_withholding"
+            ],
+            "title": "Action Kind",
+            "type": "string"
+          },
+          "asset_class": {
+            "enum": [
+              "stock",
+              "etf",
+              "cb"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "event_date": {
+            "format": "date",
+            "title": "Event Date",
+            "type": "string"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "holding_period_bucket": {
+            "anyOf": [
+              {
+                "enum": [
+                  "le_1m",
+                  "gt_1m_le_1y",
+                  "gt_1y"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Period Bucket"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "instrument_name": {
+            "title": "Instrument Name",
+            "type": "string"
+          },
+          "suggested_event_type": {
+            "enum": [
+              "dividend",
+              "split",
+              "tax"
+            ],
+            "title": "Suggested Event Type",
+            "type": "string"
+          },
+          "suggested_gross_amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Suggested Gross Amount",
+            "type": "string"
+          },
+          "suggested_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Suggested Quantity",
+            "type": "string"
+          },
+          "tax_rate": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Rate"
+          },
+          "taxable_base_cny": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxable Base Cny"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "account_id",
+          "account_name",
+          "action_kind",
+          "instrument_id",
+          "ticker",
+          "instrument_name",
+          "asset_class",
+          "event_date",
+          "suggested_event_type",
+          "suggested_quantity",
+          "suggested_gross_amount",
+          "idempotency_key",
+          "explanation"
+        ],
+        "title": "PendingCorporateActionResponse",
+        "type": "object"
+      },
       "PlanDeviationItemResponse": {
         "description": "Deviation-first comparison row between NextDayPlan and actual executions.",
         "properties": {
@@ -38792,6 +39091,27 @@
             "title": "End Date",
             "type": "string"
           },
+          "equity_conservation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SevenTermEquityConservationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mwr_xirr_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mwr Xirr Rate"
+          },
           "plan_deviations": {
             "items": {
               "$ref": "#/components/schemas/PlanDeviationItemResponse"
@@ -38835,6 +39155,17 @@
           "trade_count": {
             "title": "Trade Count",
             "type": "integer"
+          },
+          "twr_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twr Rate"
           }
         },
         "required": [
@@ -41273,6 +41604,90 @@
           "tick_count"
         ],
         "title": "SessionVolumeProfileResponse",
+        "type": "object"
+      },
+      "SevenTermEquityConservationResponse": {
+        "description": "Exact 7-term Decimal equity conservation identity (residual == 0.00).",
+        "properties": {
+          "dividend_and_withholding_taxes": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Dividend And Withholding Taxes",
+            "type": "string"
+          },
+          "ending_as_of": {
+            "title": "Ending As Of",
+            "type": "string"
+          },
+          "ending_equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ending Equity",
+            "type": "string"
+          },
+          "expected_ending_equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Expected Ending Equity",
+            "type": "string"
+          },
+          "is_reconciled": {
+            "title": "Is Reconciled",
+            "type": "boolean"
+          },
+          "net_external_inflow": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net External Inflow",
+            "type": "string"
+          },
+          "opening_as_of": {
+            "title": "Opening As Of",
+            "type": "string"
+          },
+          "opening_equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Opening Equity",
+            "type": "string"
+          },
+          "pretax_cash_dividends": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Pretax Cash Dividends",
+            "type": "string"
+          },
+          "realized_price_pnl": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Realized Price Pnl",
+            "type": "string"
+          },
+          "residual": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Residual",
+            "type": "string"
+          },
+          "trading_fees_and_charges": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Trading Fees And Charges",
+            "type": "string"
+          },
+          "unrealized_pnl_delta": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Unrealized Pnl Delta",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opening_as_of",
+          "ending_as_of",
+          "opening_equity",
+          "net_external_inflow",
+          "realized_price_pnl",
+          "unrealized_pnl_delta",
+          "pretax_cash_dividends",
+          "dividend_and_withholding_taxes",
+          "trading_fees_and_charges",
+          "ending_equity",
+          "expected_ending_equity",
+          "residual",
+          "is_reconciled"
+        ],
+        "title": "SevenTermEquityConservationResponse",
         "type": "object"
       },
       "ShareFloatEventResponse": {
@@ -45325,6 +45740,13 @@
           },
           "market_breadth": {
             "$ref": "#/components/schemas/MarketBreadthResponse"
+          },
+          "pending_corporate_actions": {
+            "items": {
+              "$ref": "#/components/schemas/PendingCorporateActionResponse"
+            },
+            "title": "Pending Corporate Actions",
+            "type": "array"
           },
           "watchlist_alerts": {
             "items": {
@@ -66396,6 +66818,423 @@
           }
         },
         "summary": "Get Manual Account Ledger",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/accounts/{account_id}/pending-corporate-actions": {
+      "get": {
+        "description": "List unbooked Manual ex-date dividends/splits and sell-date FIFO dividend tax.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_list_pending_corporate_actions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "As Of Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/QueryPhase",
+              "default": "POST_CLOSE"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PendingCorporateActionListResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "List Pending Corporate Actions",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/accounts/{account_id}/performance-summary": {
+      "get": {
+        "description": "Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_get_account_performance_summary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/QueryPhase",
+              "default": "POST_CLOSE"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_AccountPerformanceSummaryResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Get Account Performance Summary",
         "tags": [
           "portfolio"
         ],

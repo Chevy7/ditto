@@ -14,6 +14,7 @@ __all__ = [
     "AccountCommandReceiptResponse",
     "AccountEventResponse",
     "AccountLedgerResponse",
+    "AccountPerformanceSummaryResponse",
     "AccountResponse",
     "AccountRiskResponse",
     "AccountRiskSegmentResponse",
@@ -36,6 +37,8 @@ __all__ = [
     "ManualEventRequest",
     "ManualHistoryQueryParams",
     "ManualHistoryResponse",
+    "PendingCorporateActionListResponse",
+    "PendingCorporateActionResponse",
     "PortfolioPositionSnapshotResponse",
     "PortfolioSnapshotResponse",
     "PositionReconciliationDiffResponse",
@@ -46,6 +49,7 @@ __all__ = [
     "ReversalPositionDeltaResponse",
     "ReversalPreviewResponse",
     "ReverseManualEventRequest",
+    "SevenTermEquityConservationResponse",
     "StatementImportPreviewResponse",
     "StatementPreviewRowResponse",
     "UploadManualAttachmentRequest",
@@ -771,3 +775,74 @@ class AccountSnapshotReconciliationResponse(BaseModel):
     position_diffs: tuple[PositionReconciliationDiffResponse, ...]
     adjustment_drafts: tuple[ReconciliationAdjustmentDraftResponse, ...]
     warnings: tuple[str, ...]
+
+
+class SevenTermEquityConservationResponse(BaseModel):
+    """Exact 7-term Decimal equity conservation identity (residual == 0.00)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    opening_as_of: str
+    ending_as_of: str
+    opening_equity: Decimal
+    net_external_inflow: Decimal
+    realized_price_pnl: Decimal
+    unrealized_pnl_delta: Decimal
+    pretax_cash_dividends: Decimal
+    dividend_and_withholding_taxes: Decimal
+    trading_fees_and_charges: Decimal
+    ending_equity: Decimal
+    expected_ending_equity: Decimal
+    residual: Decimal
+    is_reconciled: bool
+
+
+class AccountPerformanceSummaryResponse(BaseModel):
+    """Dual return metrics (TWR + XIRR, 0..1) and 7-term equity conservation."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    account_kind: str
+    start_date: date
+    end_date: date
+    twr_rate: float | None = None
+    mwr_xirr_rate: float | None = None
+    conservation: SevenTermEquityConservationResponse
+
+
+class PendingCorporateActionResponse(BaseModel):
+    """One unbooked Manual dividend, split, or FIFO dividend tax confirmation."""
+
+    model_config = _RESPONSE_CONFIG
+
+    action_id: str
+    account_id: str
+    account_name: str
+    action_kind: Literal[
+        "cash_dividend",
+        "stock_distribution",
+        "dividend_tax_withholding",
+    ]
+    instrument_id: int
+    ticker: str
+    instrument_name: str
+    asset_class: Literal["stock", "etf", "cb"]
+    event_date: date
+    suggested_event_type: Literal["dividend", "split", "tax"]
+    suggested_quantity: Decimal
+    suggested_gross_amount: Decimal
+    tax_rate: Decimal | None = None
+    holding_period_bucket: Literal["le_1m", "gt_1m_le_1y", "gt_1y"] | None = None
+    taxable_base_cny: Decimal | None = None
+    idempotency_key: str
+    explanation: str
+
+
+class PendingCorporateActionListResponse(BaseModel):
+    """Pending Manual dividend and FIFO dividend tax confirmations as of a date."""
+
+    model_config = _RESPONSE_CONFIG
+
+    as_of_date: date
+    items: tuple[PendingCorporateActionResponse, ...]

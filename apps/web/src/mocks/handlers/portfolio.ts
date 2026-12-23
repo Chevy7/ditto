@@ -564,6 +564,49 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
+	http.get("/api/v1/portfolio/accounts/:accountId/performance-summary", ({ params, request }) => {
+		const url = new URL(request.url);
+		const endDate = url.searchParams.get("end_date") ?? "2026-10-15";
+		const startDate = url.searchParams.get("start_date") ?? "2026-09-01";
+		const accountId = String(params["accountId"] ?? "manual-main");
+		return HttpResponse.json({
+			data: {
+				account_id: accountId,
+				account_kind: accountId.startsWith("paper") ? "paper" : "manual",
+				start_date: startDate,
+				end_date: endDate,
+				twr_rate: 0.0842,
+				mwr_xirr_rate: 0.1925,
+				conservation: {
+					opening_as_of: startDate,
+					ending_as_of: endDate,
+					opening_equity: "100000.00",
+					net_external_inflow: "0.00",
+					realized_price_pnl: "4200.00",
+					unrealized_pnl_delta: "3620.00",
+					pretax_cash_dividends: "1000.00",
+					dividend_and_withholding_taxes: "200.00",
+					trading_fees_and_charges: "200.00",
+					ending_equity: "108420.00",
+					expected_ending_equity: "108420.00",
+					residual: "0.00",
+					is_reconciled: true,
+				},
+			},
+		});
+	}),
+
+	http.get("/api/v1/portfolio/accounts/:accountId/pending-corporate-actions", ({ request }) => {
+		const url = new URL(request.url);
+		const asOfDate = url.searchParams.get("as_of_date") ?? "2026-10-15";
+		return HttpResponse.json({
+			data: {
+				as_of_date: asOfDate,
+				items: [],
+			},
+		});
+	}),
+
 	http.get("/api/v1/portfolio/signals/generation-diff", ({ request }) => {
 		const url = new URL(request.url);
 		const strategyId = url.searchParams.get("strategy_id") ?? "strat-v3-1";

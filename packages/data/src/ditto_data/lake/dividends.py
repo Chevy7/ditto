@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Final, Literal, Protocol
 
 import polars as pl
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 
@@ -48,8 +49,10 @@ __all__ = [
     "IMPLEMENTED_DIV_PROCS",
     "DividendRuling",
     "DividendUnresolvedConflict",
+    "ImplementedDividendRecord",
     "ResolvedDividendsResult",
     "annotate_raw_dividends",
+    "load_implemented_statutory_dividends",
     "resolve_implemented_dividends",
 ]
 
@@ -1196,3 +1199,176 @@ def annotate_raw_dividends(frame: pl.DataFrame) -> pl.DataFrame:
         is_stage.alias("is_stage_row"),
         is_dup.alias("is_duplicate_ex_date"),
     )
+
+
+class _ActiveEventsQueryPort(Protocol):
+    def query_active_events(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pl.DataFrame: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ImplementedDividendRecord:
+    """PIT-visible implemented corporate or ETF dividend for ``(iid, ex_date)``."""
+
+    instrument_id: int
+    asset_class: Literal["stock", "etf"]
+    ex_date: date
+    cash_div_per_share_pretax: float
+    bonus_share_ratio: float
+    transfer_share_ratio: float
+
+
+def _load_active_events_safe(
+    lake_query: _ActiveEventsQueryPort,
+    dataset_key: str,
+    *,
+    clock: QueryClock,
+    instrument_ids: list[int] | None,
+) -> pl.DataFrame:
+    try:
+        frame = lake_query.query_active_events(
+            dataset_key,
+            clock=clock,
+            instrument_ids=instrument_ids,
+        )
+    except FileNotFoundError:
+        return pl.DataFrame()
+    if frame.is_empty():
+        return frame
+    # PIT invariant: restrict to currently active (non-superseded) versions at
+    # clock BEFORE dropping cancelled rows so a T1 row cancelled/revised at T2
+    # never resurrects.
+    if "superseded_date" in frame.columns:
+        frame = frame.filter(
+            pl.col("superseded_date").is_null()
+            | (pl.col("superseded_date") > clock.as_of_date)
+        )
+    if "is_cancelled" in frame.columns:
+        frame = frame.filter(~pl.col("is_cancelled").fill_null(False))
+    return frame
+
+
+def _extract_stock_dividend_records(
+    corp_raw: pl.DataFrame,
+    *,
+    clock: _ClockLike,
+    reference_store: ReferenceReaderPort | None,
+    instrument_ids: list[int] | None,
+    ex_date_eq: date | None,
+) -> list[ImplementedDividendRecord]:
+    # Always invoke resolve_implemented_dividends even when corp_raw is empty so
+    # announcement-backed inject_missing rulings (e.g. omitted upstream dividends)
+    # are never short-circuited.
+    resolved = resolve_implemented_dividends(
+        corp_raw,
+        clock=clock,
+        reference_store=reference_store,
+        instrument_ids=instrument_ids,
+    ).frame
+    if ex_date_eq is not None and not resolved.is_empty():
+        resolved = resolved.filter(pl.col("ex_date") == ex_date_eq)
+    records: list[ImplementedDividendRecord] = []
+    for row in resolved.iter_rows(named=True):
+        ex_d = _as_date(row.get("ex_date"))
+        iid_raw = row.get("instrument_id")
+        if ex_d is None or iid_raw is None:
+            continue
+        cash = max(0.0, _as_float(row.get("cash_div_per_share_pretax")))
+        bonus = max(0.0, _as_float(row.get("bonus_share_ratio")))
+        transfer = max(0.0, _as_float(row.get("transfer_share_ratio")))
+        # Never coerce unsplit stock_div_per_share into taxable bonus shares:
+        # only explicit bonus_share_ratio carries 1.00 CNY par-value tax base.
+        stk_div = max(0.0, _as_float(row.get("stock_div_per_share")))
+        if bonus == 0.0 and transfer == 0.0 and stk_div > 0.0:
+            transfer = stk_div
+        if cash > 0.0 or bonus > 0.0 or transfer > 0.0:
+            records.append(
+                ImplementedDividendRecord(
+                    instrument_id=int(iid_raw),
+                    asset_class="stock",
+                    ex_date=ex_d,
+                    cash_div_per_share_pretax=cash,
+                    bonus_share_ratio=bonus,
+                    transfer_share_ratio=transfer,
+                )
+            )
+    return records
+
+
+def _extract_etf_dividend_records(
+    etf_raw: pl.DataFrame,
+    *,
+    ex_date_eq: date | None,
+) -> list[ImplementedDividendRecord]:
+    if etf_raw.is_empty():
+        return []
+    frame = etf_raw
+    if "stage" in frame.columns:
+        frame = frame.filter(
+            pl.col("stage")
+            .cast(pl.String)
+            .fill_null("")
+            .str.strip_chars()
+            .is_in(list(IMPLEMENTED_DIV_PROCS))
+        )
+    if ex_date_eq is not None and "ex_date" in frame.columns:
+        frame = frame.filter(pl.col("ex_date") == ex_date_eq)
+    etf_totals: dict[tuple[int, date], float] = {}
+    for row in frame.iter_rows(named=True):
+        ex_d = _as_date(row.get("ex_date"))
+        iid_raw = row.get("instrument_id")
+        cash_u = max(0.0, _as_float(row.get("cash_div_per_unit")))
+        if ex_d is not None and iid_raw is not None and cash_u > 0.0:
+            etf_totals[(int(iid_raw), ex_d)] = cash_u
+    return [
+        ImplementedDividendRecord(
+            instrument_id=iid,
+            asset_class="etf",
+            ex_date=ex_d,
+            cash_div_per_share_pretax=cash_u,
+            bonus_share_ratio=0.0,
+            transfer_share_ratio=0.0,
+        )
+        for (iid, ex_d), cash_u in sorted(etf_totals.items())
+    ]
+
+
+def load_implemented_statutory_dividends(
+    lake_query: _ActiveEventsQueryPort,
+    *,
+    clock: QueryClock,
+    reference_store: ReferenceReaderPort | None = None,
+    instrument_ids: Sequence[int] | None = None,
+    ex_date_eq: date | None = None,
+) -> tuple[ImplementedDividendRecord, ...]:
+    """
+    Load PIT-visible implemented stock and ETF dividends from the data lake.
+
+    Strictly enforces ``~is_cancelled`` and ``stage == '实施'`` (plus ruling-table
+    resolution via :func:`resolve_implemented_dividends` for stocks).
+    """
+    iids = list(instrument_ids) if instrument_ids is not None else None
+    corp_raw = _load_active_events_safe(
+        lake_query, "corp_dividend_events", clock=clock, instrument_ids=iids
+    )
+    etf_raw = _load_active_events_safe(
+        lake_query, "etf_dividend_events", clock=clock, instrument_ids=iids
+    )
+    records = _extract_stock_dividend_records(
+        corp_raw,
+        clock=clock,
+        reference_store=reference_store,
+        instrument_ids=iids,
+        ex_date_eq=ex_date_eq,
+    )
+    records.extend(_extract_etf_dividend_records(etf_raw, ex_date_eq=ex_date_eq))
+    records.sort(key=lambda r: (r.ex_date, r.instrument_id, r.asset_class))
+    return tuple(records)

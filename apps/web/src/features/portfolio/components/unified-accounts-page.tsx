@@ -13,6 +13,7 @@ import { configurePaperAutoFollow, runPaperAutoFollow } from "../api/paper-accou
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
 import {
+	accountPerformanceSummaryQueryOptions,
 	activeStrategyPortfoliosForPaperQueryOptions,
 	manualAccountsQueryOptions,
 	manualLedgerQueryOptions,
@@ -20,8 +21,11 @@ import {
 	paperAutoFollowQueryOptions,
 	paperLedgerQueryOptions,
 	paperSessionsQueryOptions,
+	pendingCorporateActionsQueryOptions,
 } from "../queries/accounts-queries";
 import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
+import { AccountPerformanceStrip } from "./account-performance-strip";
+import { PendingCorporateActionsCard } from "./pending-corporate-actions-card";
 
 const LazyHistoryComparisonPanel = lazy(() =>
 	import("./history-comparison-panel").then((module) => ({ default: module.HistoryComparisonPanel })),
@@ -348,6 +352,7 @@ export function UnifiedAccountsPage({
 
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const manualAccountsQuery = useQuery(manualAccountsQueryOptions());
@@ -408,6 +413,25 @@ export function UnifiedAccountsPage({
 	);
 	const paperSummaryLedger = useQuery(
 		paperLedgerQueryOptions(currentTab === "paper" ? activePaperId : "", effectiveAsOf),
+	);
+
+	const activePerformanceAccountId =
+		currentTab === "manual" ? activeManualId : currentTab === "paper" ? activePaperId : "";
+	const performanceSummaryQuery = useQuery(
+		accountPerformanceSummaryQueryOptions(
+			activePerformanceAccountId,
+			effectiveAsOf,
+			clockPhase,
+			Boolean(activePerformanceAccountId),
+		),
+	);
+	const pendingCorporateActionsQuery = useQuery(
+		pendingCorporateActionsQueryOptions(
+			currentTab === "manual" ? activeManualId : "",
+			effectiveAsOf,
+			clockPhase,
+			currentTab === "manual" && Boolean(activeManualId),
+		),
 	);
 
 	const headerEquity =
@@ -507,6 +531,8 @@ export function UnifiedAccountsPage({
 				</div>
 			</header>
 
+			<AccountPerformanceStrip summary={performanceSummaryQuery.data} />
+
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`} className="min-h-0 flex-1 overflow-y-auto">
 				<Suspense fallback={<div className="p-6 text-center text-xs text-(--text-secondary)">正在加载账户工作区…</div>}>
 					{currentTab === "model" &&
@@ -536,18 +562,21 @@ export function UnifiedAccountsPage({
 						</div>
 					)}
 					{currentTab === "manual" && (
-						<LazyManualAccountWorkspace
-							accountId={selectedManualAccountId}
-							asOf={effectiveAsOf}
-							onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
-							onSwitchAccount={() => setSelectedManualAccountId(undefined)}
-							instrumentOptions={instrumentOptions}
-							isSearchingInstruments={isSearchingInstruments}
-							onInstrumentSearchChange={onInstrumentSearchChange}
-							availableDataVersionIds={availableDataVersionIds}
-							incomingPlanDraft={incomingPlanDraft}
-							onConsumeIncomingDraft={onConsumeIncomingDraft}
-						/>
+						<div className="flex h-full min-h-0 flex-col">
+							<PendingCorporateActionsCard items={pendingCorporateActionsQuery.data ?? []} asOfDate={effectiveAsOf} />
+							<LazyManualAccountWorkspace
+								accountId={selectedManualAccountId}
+								asOf={effectiveAsOf}
+								onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
+								onSwitchAccount={() => setSelectedManualAccountId(undefined)}
+								instrumentOptions={instrumentOptions}
+								isSearchingInstruments={isSearchingInstruments}
+								onInstrumentSearchChange={onInstrumentSearchChange}
+								availableDataVersionIds={availableDataVersionIds}
+								incomingPlanDraft={incomingPlanDraft}
+								onConsumeIncomingDraft={onConsumeIncomingDraft}
+							/>
+						</div>
 					)}
 				</Suspense>
 			</div>

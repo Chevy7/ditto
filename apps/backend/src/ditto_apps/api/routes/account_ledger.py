@@ -34,6 +34,7 @@ from ditto_application.exceptions import (
 )
 from ditto_application.queries.account_catalog import ListManualAccountsQuery
 from ditto_application.queries.account_ledger import AccountLedgerQuery
+from ditto_application.queries.dividend_actions import AccountTrustQueryService
 from ditto_application.queries.portfolio_history import (
     AccountHistoryRequest,
     GetManualHistoryQuery,
@@ -55,6 +56,7 @@ from ditto_apps.api.query_clock import (
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,
+    AccountPerformanceSummaryResponse,
     AccountResponse,
     AccountSnapshotReconciliationResponse,
     CorrectManualEventRequest,
@@ -66,6 +68,8 @@ from ditto_apps.models.account_ledger import (
     ManualEventRequest,
     ManualHistoryQueryParams,
     ManualHistoryResponse,
+    PendingCorporateActionListResponse,
+    PendingCorporateActionResponse,
     PreviewReversalRequest,
     PreviewStatementImportRequest,
     ReconcileAccountSnapshotRequest,
@@ -552,5 +556,72 @@ async def get_manual_account_history(
         ) from exc
     return APIResponse(
         data=ManualHistoryResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/{account_id}/performance-summary",
+    response_model=APIResponse[AccountPerformanceSummaryResponse],
+    operation_id="portfolio_get_account_performance_summary",
+)
+@inject
+async def get_account_performance_summary(
+    query: Annotated[AccountTrustQueryService, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+    end_date: Annotated[date, Query()],
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+    start_date: Annotated[date | None, Query()] = None,
+) -> APIResponse[AccountPerformanceSummaryResponse]:
+    """Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation."""
+    effective_end = clock_daily_end_bound(end_date, phase)
+    try:
+        summary = await asyncio.to_thread(
+            query.get_performance_summary,
+            account_id=account_id,
+            start_date=start_date,
+            end_date=effective_end,
+        )
+    except AppNotFoundError as exc:
+        raise NotFoundError(str(exc)) from exc
+    except AppQueryError as exc:
+        _raise_query_error(exc)
+    return APIResponse(
+        data=AccountPerformanceSummaryResponse.model_validate(summary),
+        read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/{account_id}/pending-corporate-actions",
+    response_model=APIResponse[PendingCorporateActionListResponse],
+    operation_id="portfolio_list_pending_corporate_actions",
+)
+@inject
+async def list_pending_corporate_actions(
+    query: Annotated[AccountTrustQueryService, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+    as_of_date: Annotated[date, Query()],
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+) -> APIResponse[PendingCorporateActionListResponse]:
+    """List unbooked Manual ex-date dividends/splits and sell-date FIFO dividend tax."""
+    effective_as_of = clock_daily_end_bound(as_of_date, phase)
+    try:
+        items = await asyncio.to_thread(
+            query.list_pending_corporate_actions,
+            account_id=account_id,
+            as_of_date=effective_as_of,
+        )
+    except AppNotFoundError as exc:
+        raise NotFoundError(str(exc)) from exc
+    except AppQueryError as exc:
+        _raise_query_error(exc)
+    return APIResponse(
+        data=PendingCorporateActionListResponse(
+            as_of_date=effective_as_of,
+            items=tuple(
+                PendingCorporateActionResponse.model_validate(item) for item in items
+            ),
+        ),
         read_semantics="pit_asof",
     )

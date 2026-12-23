@@ -205,10 +205,18 @@ def _distribute_integer_delta(
         pos = order[step_idx % len(order)]
         new_counts[pos] += 1 if residual > 0 else -1
 
-    # Preserve total book cost even if a tiny lot rounds down to zero shares.
+    # Preserve book cost & taxable dividend pool if a tiny lot rounds to zero shares.
     dropped_cost = sum(
         (
             selected[i][1].total_cost_cny
+            for i in range(len(selected))
+            if new_counts[i] <= 0
+        ),
+        _ZERO,
+    )
+    dropped_tax_pool = sum(
+        (
+            selected[i][1].shares * selected[i][1].cum_taxable_div_per_share
             for i in range(len(selected))
             if new_counts[i] <= 0
         ),
@@ -218,17 +226,30 @@ def _distribute_integer_delta(
     result = list(lots)
     for i, (orig_idx, lot) in enumerate(selected):
         if new_counts[i] <= 0:
-            result[orig_idx] = replace(lot, shares=Decimal("1"), total_cost_cny=_ZERO)
-        else:
-            extra_cost = (
-                dropped_cost
-                if surviving and i == surviving[0] and dropped_cost > _ZERO
-                else _ZERO
-            )
             result[orig_idx] = replace(
                 lot,
-                shares=Decimal(new_counts[i]),
+                shares=Decimal("1"),
+                total_cost_cny=_ZERO,
+                cum_taxable_div_per_share=_ZERO,
+            )
+        else:
+            is_first_surviving = bool(surviving) and i == surviving[0]
+            extra_cost = (
+                dropped_cost if is_first_surviving and dropped_cost > _ZERO else _ZERO
+            )
+            extra_tax_pool = (
+                dropped_tax_pool
+                if is_first_surviving and dropped_tax_pool > _ZERO
+                else _ZERO
+            )
+            new_shares = Decimal(new_counts[i])
+            lot_tax_pool = lot.shares * lot.cum_taxable_div_per_share + extra_tax_pool
+            diluted_div = lot_tax_pool / new_shares if lot_tax_pool > _ZERO else _ZERO
+            result[orig_idx] = replace(
+                lot,
+                shares=new_shares,
                 total_cost_cny=lot.total_cost_cny + extra_cost,
+                cum_taxable_div_per_share=diluted_div,
             )
     zero_orig_indices = {
         selected[i][0] for i in range(len(selected)) if new_counts[i] <= 0
@@ -372,10 +393,11 @@ def apply_ledger_event_to_lots(
         except ValueError:
             return tuple(lots)
     if kind in {"SPLIT", "MERGE"} and event.quantity != _ZERO:
+        signed_delta = -event.quantity if kind == "MERGE" else event.quantity
         return _apply_split_or_merge_to_lots(
             lots,
             instrument_id=event.instrument_id,
-            delta_shares=event.quantity,
+            delta_shares=signed_delta,
         )
     return tuple(lots)
 

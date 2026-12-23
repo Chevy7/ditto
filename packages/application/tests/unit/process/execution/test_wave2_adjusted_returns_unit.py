@@ -88,7 +88,10 @@ def test_adjusted_prices_refuse_to_fall_back_to_raw_closes() -> None:
     frame = _bars().drop("adj_factor")
 
     assert _proxy_returns(frame) is None
-    assert _drawdown_prices(frame) == {}
+    # Drawdown replay (local-206 B2 / local-216 D2) uses raw unadjusted closes
+    # paired with AccountLedgerRebuilder corporate-action events.
+    prices = _drawdown_prices(frame)
+    assert [prices[day.isoformat()][1] for day in _DATES] == pytest.approx(_CLOSES)
 
 
 @pytest.mark.parametrize(
@@ -99,19 +102,16 @@ def test_adjusted_prices_refuse_to_fall_back_to_raw_closes() -> None:
 def test_a_bar_without_a_usable_factor_is_skipped_not_priced_raw(
     factors: list[float | None],
 ) -> None:
-    # One suspended-valuation bar has no factor. It is dropped and the other
-    # days stay adjusted, instead of blanking the whole scan or reading -50%.
+    # Proxy returns drop bars with missing/non-positive adjustment factors.
     frame = _bars(factors=factors)
 
     assert _proxy_returns(frame) == pytest.approx([0.0, 0.02])
-    assert sorted(_drawdown_prices(frame)) == [
-        day.isoformat() for day in (_DATES[0], _DATES[2], _DATES[3])
-    ]
 
 
-def test_drawdown_scan_marks_positions_on_the_latest_price_scale() -> None:
+def test_drawdown_scan_marks_positions_with_raw_unadjusted_closes() -> None:
+    """local-206 B2: drawdown scan marks positions at raw closes for ledger replay."""
     prices = _drawdown_prices(_bars())
 
     assert [prices[day.isoformat()][1] for day in _DATES] == pytest.approx(
-        [5.0, 5.0, 5.0, 5.1]
+        [10.0, 10.0, 5.0, 5.1]
     )
