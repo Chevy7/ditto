@@ -208,7 +208,7 @@ def run_setup_diagnosis(
     save_token: bool = True,
     probe_fn: Callable[[str], tuple[int | None, str | None]] = probe_tushare_points,
 ) -> SetupDiagnosis:
-    """Resolve/save token, probe Tushare tier, and compute 34-table degradation."""
+    """Resolve/save token, probe Tushare tier, and compute 37-table degradation."""
     resolved_token = (token or "").strip()
     credential_origin = "none"
     if resolved_token:
@@ -275,7 +275,7 @@ def setup(
     ] = None,
     check_only: Annotated[
         bool,
-        typer.Option("--check-only", help="仅检测积分档位与 34 表降级矩阵, 不写入配置"),
+        typer.Option("--check-only", help="仅检测积分档位与 37 表降级矩阵, 不写入配置"),
     ] = False,
     start_date: Annotated[
         str | None,
@@ -286,7 +286,7 @@ def setup(
         typer.Option("--json", help="输出机器可读 JSON 诊断结果"),
     ] = False,
 ) -> None:
-    """冷启动引导: 校验 Tushare 积分档位、输出 34 表降级矩阵与首日回补指引。"""
+    """冷启动引导: 校验 Tushare 积分档位、输出 37 表降级矩阵与首日回补指引。"""
     ctx_root = ctx.obj.get("data_root") if ctx.obj else None
     raw_root = data_root or (
         str(ctx_root) if isinstance(ctx_root, str) and ctx_root else None
@@ -342,7 +342,7 @@ def setup(
     if diag.probe_error:
         typer.echo(f"Probe: {diag.probe_error}", err=True)
     typer.echo(
-        f"\n34 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
+        f"\n37 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
     )
     for row in diag.matrix:
         mark = "OK  " if row.available else "DEGR"
@@ -351,6 +351,6 @@ def setup(
             f">= {row.required_points:<4} pts | {row.note}"
         )
     typer.echo(
-        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 34 表历史回补」"
+        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 37 表历史回补」"
         f"(建议起始日 {suggested_start})。"
     )

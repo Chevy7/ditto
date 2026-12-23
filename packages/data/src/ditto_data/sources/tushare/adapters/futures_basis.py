@@ -237,6 +237,66 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
             .unique(subset=["trade_date"], keep="last")
         )
 
+    def _finalize_basis_from_joined(
+        self,
+        joined: pl.DataFrame,
+        *,
+        delist_by_contract: Mapping[str, date],
+        sorted_open_dates: Sequence[date] | None,
+        days_to_expiry: int,
+        prior_dominant_contracts: Mapping[str, str] | None,
+        source: str,
+        preserve_existing_roll_col: bool = False,
+    ) -> pl.DataFrame:
+        dte_series = _compute_dte_series(
+            joined,
+            delist_by_contract=delist_by_contract,
+            sorted_open_dates=sorted_open_dates,
+            fallback_days=days_to_expiry,
+        )
+        can_preserve_roll = (
+            preserve_existing_roll_col
+            and not prior_dominant_contracts
+            and "is_roll_day" in joined.columns
+            and joined.get_column("is_roll_day").null_count() == 0
+        )
+        with_roll = (
+            joined
+            if can_preserve_roll
+            else _attach_roll_day_flag(joined, prior_dominant_contracts)
+        )
+        return (
+            with_roll.with_columns(
+                dte_series,
+                (pl.col("futures_close") - pl.col("spot_close")).alias("basis"),
+            )
+            .with_columns(
+                pl.when(pl.col("spot_close") > 0.0)
+                .then(pl.col("basis") / pl.col("spot_close"))
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .alias("basis_rate"),
+            )
+            .with_columns(
+                # Zero-division & delivery-day distortion protection (local-214 D3):
+                # days_to_expiry <= 0 -> annualized_basis_rate = None.
+                pl.when(
+                    pl.col("basis_rate").is_not_null() & (pl.col("days_to_expiry") > 0)
+                )
+                .then(
+                    pl.col("basis_rate")
+                    * (
+                        _TRADING_DAYS_PER_YEAR
+                        / pl.col("days_to_expiry").cast(pl.Float64)
+                    )
+                )
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .alias("annualized_basis_rate"),
+                pl.lit(source, dtype=pl.String).alias("source"),
+            )
+            .select(list(_FUTURES_BASIS_SCHEMA))
+            .sort(["product", "trade_date"])
+        )
+
     def derive_basis_from_cn_bars(
         self,
         *,
@@ -268,7 +328,8 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
                 spec_by_product[prod].spot_index_code,
             )
             for iid, raw_prod in product_by_instrument_id.items()
-            if (prod := str(raw_prod).strip().upper()) in spec_by_product
+            if (prod := str(raw_prod).split(".", maxsplit=1)[0].strip().upper())
+            in spec_by_product
         ]
         if not cffex_id_rows:
             return pl.DataFrame(schema=_FUTURES_BASIS_SCHEMA)
@@ -301,14 +362,14 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         )
         settle_expr = (
             pl.coalesce(
-                pl.col("settle").cast(pl.Float64, strict=False),
-                pl.col("close").cast(pl.Float64, strict=False),
+                pl.col("settle").cast(pl.Float64),
+                pl.col("close").cast(pl.Float64),
             )
             if "settle" in futures_df.columns
-            else pl.col("close").cast(pl.Float64, strict=False)
+            else pl.col("close").cast(pl.Float64)
         )
         pre_settle_expr = (
-            pl.col("pre_settle").cast(pl.Float64, strict=False)
+            pl.col("pre_settle").cast(pl.Float64)
             if "pre_settle" in futures_df.columns
             else pl.lit(None, dtype=pl.Float64)
         )
@@ -319,13 +380,11 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
             pl.col("ts_code"),
             dom_expr.alias("dominant_contract"),
             pl.col("spot_index_code"),
-            pl.col("close").cast(pl.Float64, strict=False).alias("futures_close"),
+            pl.col("close").cast(pl.Float64).alias("futures_close"),
             settle_expr.alias("futures_settle"),
             pre_settle_expr.alias("pre_settle"),
-            pl.col("open_interest")
-            .cast(pl.Float64, strict=False)
-            .alias("open_interest"),
-            pl.col("volume").cast(pl.Float64, strict=False).alias("volume"),
+            pl.col("open_interest").cast(pl.Float64).alias("open_interest"),
+            pl.col("volume").cast(pl.Float64).alias("volume"),
         ]
         if has_roll_col:
             select_exprs.append(pl.col("is_roll_day").cast(pl.Boolean))
@@ -337,7 +396,7 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         spot_lookup = spot_index_daily.select(
             pl.col(spot_code_col).cast(pl.String).alias("spot_index_code"),
             pl.col("trade_date").cast(pl.Date).alias("trade_date"),
-            pl.col("close").cast(pl.Float64, strict=False).alias("spot_close"),
+            pl.col("close").cast(pl.Float64).alias("spot_close"),
         )
         joined = normalized.join(
             spot_lookup,
@@ -347,47 +406,14 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         if joined.is_empty():
             return pl.DataFrame(schema=_FUTURES_BASIS_SCHEMA)
 
-        delist_by_contract = self._fetch_cffex_delist_dates()
-        sorted_open_dates = sorted(set(open_dates)) if open_dates else None
-        dte_series = _compute_dte_series(
+        return self._finalize_basis_from_joined(
             joined,
-            delist_by_contract=delist_by_contract,
-            sorted_open_dates=sorted_open_dates,
-            fallback_days=days_to_expiry,
-        )
-        with_roll = (
-            joined
-            if has_roll_col and joined.get_column("is_roll_day").null_count() == 0
-            else _attach_roll_day_flag(joined, prior_dominant_contracts)
-        )
-        return (
-            with_roll.with_columns(
-                dte_series,
-                (pl.col("futures_close") - pl.col("spot_close")).alias("basis"),
-            )
-            .with_columns(
-                pl.when(pl.col("spot_close") > 0.0)
-                .then(pl.col("basis") / pl.col("spot_close"))
-                .otherwise(pl.lit(None, dtype=pl.Float64))
-                .alias("basis_rate"),
-            )
-            .with_columns(
-                pl.when(
-                    pl.col("basis_rate").is_not_null() & (pl.col("days_to_expiry") > 0)
-                )
-                .then(
-                    pl.col("basis_rate")
-                    * (
-                        _TRADING_DAYS_PER_YEAR
-                        / pl.col("days_to_expiry").cast(pl.Float64)
-                    )
-                )
-                .otherwise(pl.lit(None, dtype=pl.Float64))
-                .alias("annualized_basis_rate"),
-                pl.lit("fut_cn_bar_daily", dtype=pl.String).alias("source"),
-            )
-            .select(list(_FUTURES_BASIS_SCHEMA))
-            .sort(["product", "trade_date"])
+            delist_by_contract=self._fetch_cffex_delist_dates(),
+            sorted_open_dates=sorted(set(open_dates)) if open_dates else None,
+            days_to_expiry=days_to_expiry,
+            prior_dominant_contracts=prior_dominant_contracts,
+            source="fut_cn_bar_daily",
+            preserve_existing_roll_col=has_roll_col,
         )
 
     def fetch_basis(
@@ -494,42 +520,12 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         if joined.is_empty():
             return pl.DataFrame(schema=_FUTURES_BASIS_SCHEMA)
 
-        dte_series = _compute_dte_series(
+        return self._finalize_basis_from_joined(
             joined,
             delist_by_contract=delist_by_contract,
             sorted_open_dates=sorted_open_dates,
-            fallback_days=days_to_expiry,
-        )
-        with_roll = _attach_roll_day_flag(joined, prior_dominant_contracts)
-
-        return (
-            with_roll.with_columns(
-                dte_series,
-                (pl.col("futures_close") - pl.col("spot_close")).alias("basis"),
-            )
-            .with_columns(
-                pl.when(pl.col("spot_close") > 0.0)
-                .then(pl.col("basis") / pl.col("spot_close"))
-                .otherwise(pl.lit(None, dtype=pl.Float64))
-                .alias("basis_rate"),
-            )
-            .with_columns(
-                # Zero-division & delivery-day distortion protection (local-214 D3):
-                # days_to_expiry <= 0 -> annualized_basis_rate = None.
-                pl.when(
-                    pl.col("basis_rate").is_not_null() & (pl.col("days_to_expiry") > 0)
-                )
-                .then(
-                    pl.col("basis_rate")
-                    * (
-                        _TRADING_DAYS_PER_YEAR
-                        / pl.col("days_to_expiry").cast(pl.Float64)
-                    )
-                )
-                .otherwise(pl.lit(None, dtype=pl.Float64))
-                .alias("annualized_basis_rate"),
-                pl.lit("tushare", dtype=pl.String).alias("source"),
-            )
-            .select(list(_FUTURES_BASIS_SCHEMA))
-            .sort(["product", "trade_date"])
+            days_to_expiry=days_to_expiry,
+            prior_dominant_contracts=prior_dominant_contracts,
+            source="tushare",
+            preserve_existing_roll_col=False,
         )

@@ -25,7 +25,7 @@ from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import DataSourceError, SourceConfigurationError
 from ditto_data.ingestion.fetchers._common import (
     _LOTS_TO_SHARES,
     _PCT_TO_DECIMAL,
@@ -33,6 +33,7 @@ from ditto_data.ingestion.fetchers._common import (
     _WEEKDAY_SATURDAY,
     _attach_available_date_next_open,
     _date_expr,
+    _enforce_positive_ohlc_envelope,
     _FuturesProductWriterPort,
     _instrument_lookup_df,
     _opt_float,
@@ -284,32 +285,8 @@ def _iter_sw_trade_dates(
 
 
 def _normalize_index_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
-    """Drop null/non-positive ``close`` ghost rows and clamp upstream OHLC quirks."""
-    if frame.is_empty():
-        return frame
-    valid = frame.filter(pl.col("close").is_not_null() & (pl.col("close") > 0))
-    if valid.is_empty():
-        return valid
-    open_clean = (
-        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0))
-        .then(pl.col("open"))
-        .otherwise(pl.col("close"))
-    )
-    high_clean = (
-        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0))
-        .then(pl.col("high"))
-        .otherwise(pl.col("close"))
-    )
-    low_clean = (
-        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0))
-        .then(pl.col("low"))
-        .otherwise(pl.col("close"))
-    )
-    return valid.with_columns(
-        open_clean.alias("open"),
-        pl.max_horizontal(high_clean, open_clean, pl.col("close")).alias("high"),
-        pl.min_horizontal(low_clean, open_clean, pl.col("close")).alias("low"),
-    )
+    """Drop null/non-finite/non-positive ``close`` rows and clamp OHLC quirks."""
+    return _enforce_positive_ohlc_envelope(frame)
 
 
 def _extract_sw_names_by_code(merged: pl.DataFrame) -> dict[str, str]:
@@ -482,7 +459,7 @@ _GLOBAL_INDEX_YAHOO_FALLBACK: Final[dict[str, str]] = {
     "CKLSE": "^KLSE",
 }
 
-_YAHOO_INDEX_WARMUP_DAYS: Final[int] = 10
+_YAHOO_INDEX_WARMUP_DAYS: Final[int] = 15
 
 
 def _resolve_global_index_ids(
@@ -511,6 +488,43 @@ def _resolve_global_index_ids(
     return resolved
 
 
+def _fetch_one_yahoo_global_bar(
+    yahoo_client: YahooChartClient,
+    *,
+    vendor_code: str,
+    yahoo_sym: str,
+    iid: int,
+    fetch_start: date,
+    end_date: date,
+) -> pl.DataFrame | None:
+    try:
+        raw = yahoo_client.fetch_daily_bars(
+            yahoo_sym, start_date=fetch_start, end_date=end_date
+        )
+    except SourceConfigurationError:
+        raise
+    except DataSourceError as exc:
+        logger.warning(
+            "Yahoo Chart global index fetch failed; continuing",
+            event="global_index_yahoo_fetch_failed",
+            vendor_code=vendor_code,
+            yahoo_symbol=yahoo_sym,
+            error=failure_detail(exc),
+        )
+        return None
+    if raw.is_empty():
+        return None
+    return raw.select(
+        pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
+        pl.col("trade_date").cast(pl.Date),
+        pl.col("open").cast(pl.Float64),
+        pl.col("high").cast(pl.Float64),
+        pl.col("low").cast(pl.Float64),
+        pl.col("close").cast(pl.Float64),
+        pl.col("volume").cast(pl.Float64),
+    )
+
+
 def _fetch_yahoo_global_index_bars(
     yahoo_client: YahooChartClient,
     *,
@@ -532,32 +546,16 @@ def _fetch_yahoo_global_index_bars(
         iid = id_map.get(vendor_code)
         if iid is None:
             continue
-        try:
-            raw = yahoo_client.fetch_daily_bars(
-                yahoo_sym, start_date=fetch_start, end_date=end_date
-            )
-        except DataSourceError as exc:
-            logger.warning(
-                "Yahoo Chart global index fetch failed; continuing",
-                event="global_index_yahoo_fetch_failed",
-                vendor_code=vendor_code,
-                yahoo_symbol=yahoo_sym,
-                error=failure_detail(exc),
-            )
-            continue
-        if raw.is_empty():
-            continue
-        parts.append(
-            raw.select(
-                pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
-                pl.col("trade_date").cast(pl.Date),
-                pl.col("open").cast(pl.Float64),
-                pl.col("high").cast(pl.Float64),
-                pl.col("low").cast(pl.Float64),
-                pl.col("close").cast(pl.Float64),
-                pl.col("volume").cast(pl.Float64),
-            )
+        bar = _fetch_one_yahoo_global_bar(
+            yahoo_client,
+            vendor_code=vendor_code,
+            yahoo_sym=yahoo_sym,
+            iid=iid,
+            fetch_start=fetch_start,
+            end_date=end_date,
         )
+        if bar is not None:
+            parts.append(bar)
     if not parts:
         return empty_lake_frame("idx_global_bar_daily")
     merged = (
@@ -606,7 +604,6 @@ def _fetch_tushare_global_indices(
     reference_store: ReferenceReaderPort | None,
 ) -> tuple[pl.DataFrame | None, set[str]]:
     parts: list[pl.DataFrame] = []
-    hit_codes: set[str] = set()
     for code in index_codes:
         raw = _safe_query(
             client,
@@ -620,9 +617,8 @@ def _fetch_tushare_global_indices(
             if "ts_code" not in raw.columns:
                 raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
-            hit_codes.add(code.strip().upper())
     if not parts:
-        return None, hit_codes
+        return None, set()
     merged = pl.concat(parts, how="diagonal_relaxed")
     codes_seen = [
         str(c).strip().upper()
@@ -631,10 +627,11 @@ def _fetch_tushare_global_indices(
     id_map = _resolve_global_index_ids(reference_store, codes_seen, source="tushare")
     bound = _bind_code_to_instrument_id(merged, code_col="ts_code", id_map=id_map)
     if bound.is_empty():
-        return None, hit_codes
+        return None, set()
     cleaned = _normalize_index_ohlc_envelope(
         bound.select(
             pl.col("instrument_id").cast(pl.Int64),
+            pl.col("ts_code").cast(pl.String).alias("_hit_code"),
             _date_expr("trade_date").alias("trade_date"),
             _opt_float(bound, "open").alias("open"),
             _opt_float(bound, "high").alias("high"),
@@ -648,14 +645,27 @@ def _fetch_tushare_global_indices(
         .drop_nulls(subset=["instrument_id", "trade_date"])
         .unique(subset=["instrument_id", "trade_date"], keep="last")
     )
-    return (cleaned if not cleaned.is_empty() else None), hit_codes
+    if cleaned.is_empty():
+        return None, set()
+    hit_codes = {
+        str(c).strip().upper()
+        for c in cleaned.get_column("_hit_code").drop_nulls().unique().to_list()
+    }
+    return cleaned.drop("_hit_code"), hit_codes
 
 
 def _collect_yahoo_global_targets(
     index_codes: Sequence[str], tushare_hit_codes: set[str]
 ) -> list[tuple[str, str]]:
-    targets: list[tuple[str, str]] = list(YAHOO_SUPPLEMENT_GLOBAL_INDICES)
-    seen_vc = {vc for vc, _ in targets}
+    targets: list[tuple[str, str]] = []
+    seen_vc: set[str] = set()
+    for vc, yahoo_sym in YAHOO_SUPPLEMENT_GLOBAL_INDICES:
+        if vc == "STOXX50E" and (
+            "CSX5P" in tushare_hit_codes or "STOXX50E" in tushare_hit_codes
+        ):
+            continue
+        targets.append((vc, yahoo_sym))
+        seen_vc.add(vc)
     for code in index_codes:
         norm = code.strip().upper()
         if norm in tushare_hit_codes:
@@ -688,7 +698,7 @@ def fetch_index_global_range(
     if end_date < start_date:
         return empty_lake_frame("idx_global_bar_daily")
 
-    if yahoo_client is not None and isinstance(reference_store, ReferenceStore):
+    if isinstance(reference_store, ReferenceStore):
         seed_cross_market_instruments(reference_store)
 
     combined_frames: list[pl.DataFrame] = []

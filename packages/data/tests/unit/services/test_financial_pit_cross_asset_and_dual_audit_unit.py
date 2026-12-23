@@ -709,7 +709,7 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     assert "share_float" in NO_OFFSET_ENDPOINTS
     assert supports_offset_pagination("share_float") is False
     assert supports_offset_pagination("index_weight") is True
-    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 32  # + macro_us + rate_us = 34/34
+    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 35  # + macro_us + rate_us = 37/37
 
     # 2. Real TushareClient skips outer bisection for offset-paginated index_weight
     #    (1 call per index over 365-day span instead of 10+ bisected calls).
@@ -1873,6 +1873,15 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
     etf_rf = build_etf_adj_refetcher_for_settings(settings)
     assert etf_rf is not None
     assert etf_rf("510300.SH").is_empty()
+
+    class _NoopYahoo:
+        def fetch_daily_bars(self, *_a: Any, **_kw: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("ditto_data.services.lake_runtime.YahooChartClient", _NoopYahoo)
 
     # Weekly & Wave 4 handler empty / non-empty paths.
     assert (

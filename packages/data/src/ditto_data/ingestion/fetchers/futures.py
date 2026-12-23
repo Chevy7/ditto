@@ -11,10 +11,11 @@ import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import failure_detail, logger
 
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import DataSourceError, SourceConfigurationError
 from ditto_data.ingestion.fetchers._common import (
     _attach_available_date_next_open,
     _date_expr,
+    _enforce_positive_ohlc_envelope,
     _opt_float,
     _query_range_with_bisection,
     _resolve_or_register_instruments,
@@ -78,43 +79,11 @@ CORE_CN_FUTURES: Final[tuple[CnFuturesSpec, ...]] = (
     CnFuturesSpec("I", "I.DCE", "DCE"),
 )
 
-_FUT_WARMUP_DAYS: Final[int] = 10
+_FUT_WARMUP_DAYS: Final[int] = 15
 _FUT_DAILY_FIELDS: Final[str] = (
     "ts_code,trade_date,open,high,low,close,settle,pre_close,pre_settle,vol,amount,oi"
 )
 _FUT_AMOUNT_SCALE_YUAN: Final[float] = 10_000.0  # Tushare fut_daily.amount is in 万元
-
-
-def _enforce_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
-    if frame.is_empty():
-        return frame
-    valid = frame.filter(
-        pl.col("close").is_not_null()
-        & pl.col("close").is_finite()
-        & (pl.col("close") > 0.0)
-    )
-    if valid.is_empty():
-        return valid
-    open_c = (
-        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0.0))
-        .then(pl.col("open"))
-        .otherwise(pl.col("close"))
-    )
-    high_c = (
-        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0.0))
-        .then(pl.col("high"))
-        .otherwise(pl.col("close"))
-    )
-    low_c = (
-        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0.0))
-        .then(pl.col("low"))
-        .otherwise(pl.col("close"))
-    )
-    return valid.with_columns(
-        open_c.alias("open"),
-        pl.max_horizontal(high_c, open_c, pl.col("close")).alias("high"),
-        pl.min_horizontal(low_c, open_c, pl.col("close")).alias("low"),
-    )
 
 
 def _resolve_global_futures_ids(
@@ -170,6 +139,8 @@ def _fetch_global_futures_frames(
                 start_date=fetch_start,
                 end_date=end_date,
             )
+        except SourceConfigurationError:
+            raise
         except DataSourceError as exc:
             errors.append((spec.vendor_code, exc))
             logger.warning(
@@ -228,12 +199,12 @@ def fetch_fut_global_bar_daily_range(
             active_client.close()
 
     if not parts:
-        if errors and len(errors) == len(id_map):
+        if errors:
             raise errors[0][1]
         return empty_lake_frame("fut_global_bar_daily")
 
     merged = (
-        _enforce_ohlc_envelope(pl.concat(parts, how="vertical"))
+        _enforce_positive_ohlc_envelope(pl.concat(parts, how="vertical"))
         .unique(subset=["instrument_id", "trade_date"], keep="last")
         .sort(["instrument_id", "trade_date"])
     )
@@ -352,7 +323,9 @@ def _attach_cn_roll_flags(
         for k, v in (prior_dominant_contracts or {}).items()
         if v
     }
-    prev_in_batch = pl.col("dominant_contract").shift(1).over("instrument_id")
+    prev_in_batch = (
+        pl.col("dominant_contract").forward_fill().shift(1).over("instrument_id")
+    )
     working = frame
     if prior_map:
         prior_series = pl.Series(
@@ -395,18 +368,32 @@ def _fetch_single_cn_futures_product(
     if raw.is_empty() or "trade_date" not in raw.columns:
         return None
     close_expr = _opt_float(raw, "close")
-    settle_expr = pl.coalesce(_opt_float(raw, "settle"), close_expr)
+    raw_settle = _opt_float(raw, "settle")
+    settle_expr = (
+        pl.when(raw_settle.is_not_null() & raw_settle.is_finite() & (raw_settle > 0.0))
+        .then(raw_settle)
+        .otherwise(close_expr)
+    )
+    raw_pre_close = _opt_float(raw, "pre_close")
+    pre_close_expr = (
+        pl.when(
+            raw_pre_close.is_not_null()
+            & raw_pre_close.is_finite()
+            & (raw_pre_close > 0.0)
+        )
+        .then(raw_pre_close)
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+    )
     base = (
         raw.select(
             pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
             _date_expr("trade_date").alias("trade_date"),
-            pl.lit(spec.tushare_ts_code, dtype=pl.String).alias("_fallback_ts"),
             _opt_float(raw, "open").alias("open"),
             _opt_float(raw, "high").alias("high"),
             _opt_float(raw, "low").alias("low"),
             close_expr.alias("close"),
             settle_expr.alias("settle"),
-            _opt_float(raw, "pre_close").alias("pre_close"),
+            pre_close_expr.alias("pre_close"),
             _opt_float(raw, "pre_settle").alias("pre_settle"),
             _opt_float(raw, "vol").alias("volume"),
             _opt_float(raw, "amount", _FUT_AMOUNT_SCALE_YUAN).alias("amount"),
@@ -424,18 +411,10 @@ def _fetch_single_cn_futures_product(
         end_date=end_date,
     )
     if not mapping.is_empty():
-        return (
-            base.join(mapping, on="trade_date", how="left")
-            .with_columns(
-                pl.coalesce("_mapping_contract", "_fallback_ts").alias(
-                    "dominant_contract"
-                )
-            )
-            .drop("_mapping_contract", "_fallback_ts")
+        return base.join(mapping, on="trade_date", how="left").rename(
+            {"_mapping_contract": "dominant_contract"}
         )
-    return base.with_columns(pl.col("_fallback_ts").alias("dominant_contract")).drop(
-        "_fallback_ts"
-    )
+    return base.with_columns(pl.lit(None, dtype=pl.String).alias("dominant_contract"))
 
 
 def fetch_fut_cn_bar_daily_range(
@@ -477,7 +456,7 @@ def fetch_fut_cn_bar_daily_range(
         return empty_lake_frame("fut_cn_bar_daily")
 
     merged = (
-        _enforce_ohlc_envelope(pl.concat(parts, how="diagonal_relaxed"))
+        _enforce_positive_ohlc_envelope(pl.concat(parts, how="diagonal_relaxed"))
         .unique(subset=["instrument_id", "trade_date"], keep="last")
         .sort(["instrument_id", "trade_date"])
     )

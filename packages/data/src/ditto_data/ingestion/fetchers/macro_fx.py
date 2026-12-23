@@ -11,10 +11,16 @@ import polars as pl
 from ditto_kernel.reference import ReferenceAssetClass, ReferenceReaderPort
 from ditto_platform.foundation import failure_detail, logger
 
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import (
+    DataSourceError,
+    SourceAuthenticationError,
+    SourceConfigurationError,
+    SourceRateLimitError,
+)
 from ditto_data.ingestion.fetchers._common import (
     _attach_available_date_next_open,
     _date_expr,
+    _enforce_positive_ohlc_envelope,
     _opt_float,
     _query_range_with_bisection,
     _resolve_or_register_instruments,
@@ -34,7 +40,7 @@ __all__ = [
     "FX_BENCHMARK_SPECS",
     "SPOT_METAL_SPECS",
     "CrossMarketFetchOptions",
-    "FxBenchmarkSpec",
+    "FXBenchmarkSpec",
     "SpotMetalSpec",
     "clean_fx_commodity_weekend_noise",
     "fetch_commodity_spot_bar_daily_range",
@@ -53,7 +59,7 @@ class CrossMarketFetchOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class FxBenchmarkSpec:
+class FXBenchmarkSpec:
     """Multi-source symbol bindings for one canonical FX / DXY benchmark."""
 
     vendor_code: str
@@ -72,47 +78,47 @@ class SpotMetalSpec:
     sge_ts_code: str | None = None
 
 
-FX_BENCHMARK_SPECS: Final[tuple[FxBenchmarkSpec, ...]] = (
-    FxBenchmarkSpec(
+FX_BENCHMARK_SPECS: Final[tuple[FXBenchmarkSpec, ...]] = (
+    FXBenchmarkSpec(
         "DXY", twelvedata_symbol=None, tushare_fxcm_code=None, yahoo_symbol="DX-Y.NYB"
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "USDCNH",
         twelvedata_symbol="USD/CNH",
         tushare_fxcm_code="USDCNH.FXCM",
         yahoo_symbol=None,
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "USDCNY",
         twelvedata_symbol="USD/CNY",
         tushare_fxcm_code=None,
         yahoo_symbol="CNY=X",
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "EURUSD",
         twelvedata_symbol="EUR/USD",
         tushare_fxcm_code="EURUSD.FXCM",
         yahoo_symbol="EURUSD=X",
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "USDJPY",
         twelvedata_symbol="USD/JPY",
         tushare_fxcm_code="USDJPY.FXCM",
         yahoo_symbol="JPY=X",
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "GBPUSD",
         twelvedata_symbol="GBP/USD",
         tushare_fxcm_code="GBPUSD.FXCM",
         yahoo_symbol="GBPUSD=X",
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "AUDUSD",
         twelvedata_symbol="AUD/USD",
         tushare_fxcm_code="AUDUSD.FXCM",
         yahoo_symbol="AUDUSD=X",
     ),
-    FxBenchmarkSpec(
+    FXBenchmarkSpec(
         "USDCAD",
         twelvedata_symbol="USD/CAD",
         tushare_fxcm_code="USDCAD.FXCM",
@@ -152,16 +158,31 @@ CORE_SGE_SPOT_CODES: Final[tuple[str, ...]] = (
     "Ag(T+D)",
 )
 
-_FX_PCT_CHANGE_WARMUP_DAYS: Final[int] = 10
+_FX_PCT_CHANGE_WARMUP_DAYS: Final[int] = 15
 _POLARS_SATURDAY: Final[int] = 6
 _POLARS_SUNDAY: Final[int] = 7
-_SUNDAY_MIN_REL_RANGE: Final[float] = 1e-4
 
-_FX_SPEC_BY_CODE: Final[dict[str, FxBenchmarkSpec]] = {
-    s.vendor_code: s for s in FX_BENCHMARK_SPECS
+_FX_SPEC_BY_ALIAS: Final[dict[str, FXBenchmarkSpec]] = {
+    alias.strip().upper(): spec
+    for spec in FX_BENCHMARK_SPECS
+    for alias in (
+        spec.vendor_code,
+        spec.twelvedata_symbol,
+        spec.tushare_fxcm_code,
+        spec.yahoo_symbol,
+    )
+    if alias
 }
-_SPOT_SPEC_BY_CODE: Final[dict[str, SpotMetalSpec]] = {
-    s.vendor_code: s for s in SPOT_METAL_SPECS
+_SPOT_SPEC_BY_ALIAS: Final[dict[str, SpotMetalSpec]] = {
+    alias.strip().upper(): spec
+    for spec in SPOT_METAL_SPECS
+    for alias in (
+        spec.vendor_code,
+        spec.twelvedata_symbol,
+        spec.tushare_fxcm_code,
+        spec.sge_ts_code,
+    )
+    if alias
 }
 _FX_DAILY_FIELDS: Final[str] = (
     "ts_code,trade_date,bid_open,bid_high,bid_low,bid_close,"
@@ -191,80 +212,19 @@ def _midpoint_expr(raw: pl.DataFrame, field: str) -> pl.Expr:
     return _opt_float(raw, field)
 
 
-def _enforce_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
-    if frame.is_empty():
-        return frame
-    valid = frame.filter(
-        pl.col("close").is_not_null()
-        & pl.col("close").is_finite()
-        & (pl.col("close") > 0.0)
-    )
-    if valid.is_empty():
-        return valid
-    open_c = (
-        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0.0))
-        .then(pl.col("open"))
-        .otherwise(pl.col("close"))
-    )
-    high_c = (
-        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0.0))
-        .then(pl.col("high"))
-        .otherwise(pl.col("close"))
-    )
-    low_c = (
-        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0.0))
-        .then(pl.col("low"))
-        .otherwise(pl.col("close"))
-    )
-    return valid.with_columns(
-        open_c.alias("open"),
-        pl.max_horizontal(high_c, open_c, pl.col("close")).alias("high"),
-        pl.min_horizontal(low_c, open_c, pl.col("close")).alias("low"),
-    )
-
-
 def clean_fx_commodity_weekend_noise(frame: pl.DataFrame) -> pl.DataFrame:
     """
-    Strip Saturday bars and zero-liquidity Sunday ghost rows, clamping OHLC bounds.
+    Strip Saturday/Sunday weekend noise bars and clamp OHLC envelope bounds.
 
-    Per ``local-224`` §3.2 #2:
-    - Always drops Saturday (ISO weekday 6) zero-liquidity artifacts.
-    - Drops Sunday (ISO weekday 7) ghost rows whose relative range ``(H-L)/C < 1e-4``
-      or where Monday (``trade_date + 1d``) already exists for the same instrument.
-    - Guarantees ``low <= open <= high`` and ``low <= close <= high``.
+    Standard FX and spot precious-metal daily sessions are Mon-Fri; dropping both
+    Saturday (ISO weekday 6) and Sunday (ISO weekday 7) guarantees zero weekend
+    ghost rows ever persist into Parquet before Monday closes.
     """
-    cleaned = _enforce_ohlc_envelope(frame)
+    cleaned = _enforce_positive_ohlc_envelope(frame)
     if cleaned.is_empty():
         return cleaned
     weekday = pl.col("trade_date").dt.weekday()
-    no_sat = cleaned.filter(weekday != _POLARS_SATURDAY)
-    if no_sat.is_empty():
-        return no_sat
-
-    # Identify (instrument_id, monday_date) pairs already present.
-    mondays = (
-        no_sat.filter(pl.col("trade_date").dt.weekday() == 1)
-        .select(
-            pl.col("instrument_id"),
-            (pl.col("trade_date") - pl.duration(days=1)).alias("trade_date"),
-            pl.lit(True).alias("_has_monday"),
-        )
-        .unique(subset=["instrument_id", "trade_date"])
-    )
-    if not mondays.is_empty():
-        checked = no_sat.join(mondays, on=["instrument_id", "trade_date"], how="left")
-        has_mon = pl.col("_has_monday").fill_null(False)
-    else:
-        checked = no_sat
-        has_mon = pl.lit(False)
-
-    is_sun = pl.col("trade_date").dt.weekday() == _POLARS_SUNDAY
-    rel_range = (pl.col("high") - pl.col("low")) / pl.col("close")
-    drop_sun = is_sun & ((rel_range < _SUNDAY_MIN_REL_RANGE) | has_mon)
-    filtered = checked.filter(~drop_sun)
-    return (
-        filtered.drop("_has_monday") if "_has_monday" in filtered.columns else filtered
-    )
+    return cleaned.filter((weekday != _POLARS_SATURDAY) & (weekday != _POLARS_SUNDAY))
 
 
 def _resolve_cross_ids(
@@ -319,14 +279,36 @@ def _fetch_single_fxcm_series(
     end_date: date,
     include_volume_amount: bool,
 ) -> pl.DataFrame | None:
-    raw = _query_range_with_bisection(
-        client,
-        "fx_daily",
-        _FX_DAILY_FIELDS,
-        start_date=fetch_start,
-        end_date=end_date,
-        extra_params={"ts_code": raw_code},
-    )
+    try:
+        raw = _query_range_with_bisection(
+            client,
+            "fx_daily",
+            _FX_DAILY_FIELDS,
+            start_date=fetch_start,
+            end_date=end_date,
+            extra_params={"ts_code": raw_code},
+        )
+    except (
+        SourceAuthenticationError,
+        SourceConfigurationError,
+        SourceRateLimitError,
+    ) as exc:
+        if not is_permission_denied_error(exc):
+            raise
+        logger.info(
+            "Tushare fx_daily permission denied; falling back to next source",
+            event="fx_daily_permission_denied",
+            ts_code=raw_code,
+        )
+        return None
+    except DataSourceError as exc:
+        logger.warning(
+            "Tushare fx_daily fetch failed; falling back to next source",
+            event="fx_daily_fetch_fallback",
+            ts_code=raw_code,
+            error=failure_detail(exc),
+        )
+        return None
     if raw.is_empty() or "trade_date" not in raw.columns:
         return None
     close_expr = _midpoint_expr(raw, "close")
@@ -371,6 +353,8 @@ def _fetch_single_twelvedata_series(
         res = td_client.fetch_daily_bars(
             td_symbol, start_date=fetch_start, end_date=end_date
         )
+    except SourceConfigurationError:
+        raise
     except DataSourceError as exc:
         logger.warning(
             "Twelve Data daily bars failed; falling back to secondary source",
@@ -410,6 +394,8 @@ def _fetch_single_yahoo_series(
         raw = yahoo_client.fetch_daily_bars(
             yahoo_symbol, start_date=fetch_start, end_date=end_date
         )
+    except SourceConfigurationError:
+        raise
     except DataSourceError as exc:
         logger.warning(
             "Yahoo Chart daily bars failed for FX/spot series",
@@ -451,7 +437,20 @@ def _fetch_sge_spot_series(
             end_date=end_date,
             extra_params={"ts_code": sge_code},
         )
-    except Exception as exc:
+    except (
+        SourceAuthenticationError,
+        SourceConfigurationError,
+        SourceRateLimitError,
+    ) as exc:
+        if not is_permission_denied_error(exc):
+            raise
+        logger.info(
+            "Tushare sge_daily permission denied; skipping SGE spot contract",
+            event="sge_daily_permission_denied",
+            ts_code=sge_code,
+        )
+        return None
+    except DataSourceError as exc:
         if is_permission_denied_error(exc):
             logger.info(
                 "Tushare sge_daily permission denied; skipping SGE spot contract",
@@ -541,31 +540,38 @@ def _finalize_cross_daily_frame(
     return with_avail.select(cols)
 
 
-def _fx_specs_from_codes(fx_codes: Sequence[str] | None) -> list[FxBenchmarkSpec]:
+def _fx_specs_from_codes(fx_codes: Sequence[str] | None) -> list[FXBenchmarkSpec]:
     if fx_codes is None:
         return list(FX_BENCHMARK_SPECS)
-    specs: list[FxBenchmarkSpec] = []
+    specs: list[FXBenchmarkSpec] = []
     seen: set[str] = set()
     for raw in fx_codes:
-        clean = raw.split(".", maxsplit=1)[0].strip().upper()
-        if not clean or clean in seen:
+        full_norm = raw.strip().upper()
+        if not full_norm:
             continue
-        seen.add(clean)
-        known = _FX_SPEC_BY_CODE.get(clean)
+        known = _FX_SPEC_BY_ALIAS.get(full_norm)
+        if known is None:
+            clean = full_norm.split(".", maxsplit=1)[0]
+            known = _FX_SPEC_BY_ALIAS.get(clean)
         if known is not None:
-            specs.append(known)
-        else:
+            if known.vendor_code not in seen:
+                specs.append(known)
+                seen.add(known.vendor_code)
+            continue
+        clean = full_norm.split(".", maxsplit=1)[0]
+        if clean and clean not in seen:
+            seen.add(clean)
             specs.append(
-                FxBenchmarkSpec(
+                FXBenchmarkSpec(
                     vendor_code=clean,
-                    tushare_fxcm_code=raw.strip().upper(),
+                    tushare_fxcm_code=full_norm,
                 )
             )
     return specs
 
 
 def _fetch_one_fx_spec(
-    spec: FxBenchmarkSpec,
+    spec: FXBenchmarkSpec,
     *,
     iid: int,
     client: TushareClient | None,
@@ -756,6 +762,22 @@ def _fetch_one_spot_spec(
     return None
 
 
+def _resolve_spot_spec(raw: str) -> SpotMetalSpec | None:
+    full_norm = raw.strip().upper()
+    if not full_norm:
+        return None
+    known = _SPOT_SPEC_BY_ALIAS.get(full_norm)
+    if known is not None:
+        return known
+    clean = full_norm.split(".", maxsplit=1)[0]
+    if not clean:
+        return None
+    return _SPOT_SPEC_BY_ALIAS.get(clean) or SpotMetalSpec(
+        vendor_code=clean,
+        tushare_fxcm_code=full_norm,
+    )
+
+
 def _spot_specs_from_codes(
     commodity_codes: Sequence[str] | None, *, include_sge: bool
 ) -> list[SpotMetalSpec]:
@@ -764,20 +786,10 @@ def _spot_specs_from_codes(
     specs: list[SpotMetalSpec] = []
     seen: set[str] = set()
     for raw in commodity_codes:
-        clean = raw.split(".", maxsplit=1)[0].strip().upper()
-        if not clean or clean in seen:
-            continue
-        seen.add(clean)
-        known = _SPOT_SPEC_BY_CODE.get(clean)
-        if known is not None:
-            specs.append(known)
-        else:
-            specs.append(
-                SpotMetalSpec(
-                    vendor_code=clean,
-                    tushare_fxcm_code=raw.strip().upper(),
-                )
-            )
+        resolved = _resolve_spot_spec(raw)
+        if resolved is not None and resolved.vendor_code not in seen:
+            specs.append(resolved)
+            seen.add(resolved.vendor_code)
     if include_sge:
         for s in SPOT_METAL_SPECS:
             if s.sge_ts_code is not None and s.vendor_code not in seen:

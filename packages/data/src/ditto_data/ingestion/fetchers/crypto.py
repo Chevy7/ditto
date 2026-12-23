@@ -10,9 +10,10 @@ import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import failure_detail, logger
 
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import DataSourceError, SourceConfigurationError
 from ditto_data.ingestion.fetchers._common import (
     _attach_available_date_next_open,
+    _enforce_positive_ohlc_envelope,
     _resolve_or_register_instruments,
 )
 from ditto_data.lake.schemas import empty_lake_frame
@@ -70,38 +71,6 @@ def _resolve_crypto_instrument_ids(
     return resolved
 
 
-def _normalize_crypto_ohlc(frame: pl.DataFrame) -> pl.DataFrame:
-    if frame.is_empty():
-        return frame
-    valid = frame.filter(
-        pl.col("close").is_not_null()
-        & pl.col("close").is_finite()
-        & (pl.col("close") > 0.0)
-    )
-    if valid.is_empty():
-        return valid
-    open_c = (
-        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0.0))
-        .then(pl.col("open"))
-        .otherwise(pl.col("close"))
-    )
-    high_c = (
-        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0.0))
-        .then(pl.col("high"))
-        .otherwise(pl.col("close"))
-    )
-    low_c = (
-        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0.0))
-        .then(pl.col("low"))
-        .otherwise(pl.col("close"))
-    )
-    return valid.with_columns(
-        open_c.alias("open"),
-        pl.max_horizontal(high_c, open_c, pl.col("close")).alias("high"),
-        pl.min_horizontal(low_c, open_c, pl.col("close")).alias("low"),
-    )
-
-
 def _fetch_crypto_symbol_frames(
     active_client: BinanceVisionClient,
     *,
@@ -121,9 +90,9 @@ def _fetch_crypto_symbol_frames(
             raw = active_client.fetch_daily_klines(
                 sym, start_date=fetch_start, end_date=end_date
             )
+        except SourceConfigurationError:
+            raise
         except DataSourceError as exc:
-            if exc.__class__.__name__ == "SourceConfigurationError":
-                raise
             errors.append((sym, exc))
             logger.warning(
                 "Binance Vision daily klines fetch failed for symbol",
@@ -188,12 +157,12 @@ def fetch_crypto_bar_daily_range(
             active_client.close()
 
     if not parts:
-        if errors and len(errors) == len(id_map):
+        if errors:
             raise errors[0][1]
         return empty_lake_frame("crypto_bar_daily")
 
     merged = (
-        _normalize_crypto_ohlc(pl.concat(parts, how="vertical"))
+        _enforce_positive_ohlc_envelope(pl.concat(parts, how="vertical"))
         .unique(subset=["instrument_id", "trade_date"], keep="last")
         .sort(["instrument_id", "trade_date"])
     )

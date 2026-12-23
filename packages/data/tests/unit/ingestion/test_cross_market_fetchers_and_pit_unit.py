@@ -1,4 +1,4 @@
-"""Unit & PIT tests for Phase G8B (37-table lake, cross-market fetchers & alignment)."""
+"""Unit & PIT tests for 37-table cross-market lake, fetchers & PIT alignment."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def _kline_row(day: date, o: float, h: float, lo: float, c: float) -> list[objec
 
 
 @pytest.mark.unit
-def test_g8b_37_table_contracts_waves_dependencies_and_schema_dictionary() -> None:
+def test_37_table_contracts_waves_dependencies_and_schema_dictionary() -> None:
     """Exit criterion 1: 37 tables, zero cross tables, basis depends on fut_cn."""
     assert len(LAKE_DATASET_SPECS) == 37
     assert set(LAKE_FIELD_CONTRACTS) == set(LAKE_DATASET_SPECS)
@@ -156,7 +156,7 @@ def test_g8b_37_table_contracts_waves_dependencies_and_schema_dictionary() -> No
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_g8b_cross_timezone_pit_visibility_and_7day_holiday_folding(
+def test_cross_timezone_pit_visibility_and_7day_holiday_folding(
     tmp_path: Path, respx_mock: Any
 ) -> None:
     """
@@ -315,6 +315,81 @@ def test_g8b_cross_timezone_pit_visibility_and_7day_holiday_folding(
         "fut_cn_bar_daily", clock=QueryClock.post_close(date(2025, 10, 8))
     )
     assert vis_cn_post["trade_date"].to_list() == [date(2025, 9, 30), date(2025, 10, 8)]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_fx_and_sge_spot_cross_timezone_pit_visibility(tmp_path: Path) -> None:
+    """fx_bar_daily & SGE commodity_spot_bar_daily hide day D at POST_CLOSE(D)."""
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    holiday_closed = {date(2025, 10, d) for d in range(1, 8)}
+    _seed_calendar(
+        ref_store, date(2025, 9, 20), date(2025, 10, 20), closed_days=holiday_closed
+    )
+    seeded = seed_cross_market_instruments(ref_store)
+    writer = LakePartitionWriter(
+        lake_root=lake_root, catalog_store=cat_store, reference_store=ref_store
+    )
+    cnh_id = seeded.instrument_ids["USDCNH"]
+    au9999_id = seeded.instrument_ids["AU9999"]
+    writer.write_partition(
+        "fx_bar_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [cnh_id, cnh_id],
+                "trade_date": [date(2025, 9, 29), date(2025, 9, 30)],
+                "available_date": [date(2025, 9, 30), date(2025, 10, 8)],
+                "open": [7.20, 7.22],
+                "high": [7.23, 7.25],
+                "low": [7.19, 7.21],
+                "close": [7.22, 7.24],
+                "pre_close": [7.19, 7.22],
+                "change_rate": [0.004, 0.0028],
+            }
+        ),
+        partition_key="2025",
+    )
+    writer.write_partition(
+        "commodity_spot_bar_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [au9999_id, au9999_id],
+                "trade_date": [date(2025, 9, 29), date(2025, 9, 30)],
+                "available_date": [date(2025, 9, 30), date(2025, 10, 8)],
+                "open": [600.0, 610.0],
+                "high": [605.0, 615.0],
+                "low": [598.0, 608.0],
+                "close": [604.0, 614.0],
+                "pre_close": [599.0, 604.0],
+                "volume": [1000.0, 1200.0],
+                "amount": [6e8, 7.3e8],
+                "change_rate": [0.008, 0.0165],
+            }
+        ),
+        partition_key="2025",
+    )
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
+    )
+    clk_sep30_close = QueryClock.post_close(date(2025, 9, 30))
+    clk_oct08_open = QueryClock.pre_open(date(2025, 10, 8))
+    assert query_svc.query("fx_bar_daily", clock=clk_sep30_close)[
+        "trade_date"
+    ].to_list() == [date(2025, 9, 29)]
+    assert query_svc.query("fx_bar_daily", clock=clk_oct08_open)[
+        "trade_date"
+    ].to_list() == [date(2025, 9, 29), date(2025, 9, 30)]
+    assert query_svc.query("commodity_spot_bar_daily", clock=clk_sep30_close)[
+        "trade_date"
+    ].to_list() == [date(2025, 9, 29)]
+    assert query_svc.query("commodity_spot_bar_daily", clock=clk_oct08_open)[
+        "trade_date"
+    ].to_list() == [date(2025, 9, 29), date(2025, 9, 30)]
 
 
 @pytest.mark.unit
@@ -720,7 +795,7 @@ def test_doctor_validates_all_37_tables_and_cross_market_fk_existence(
 
 
 @pytest.mark.unit
-def test_g8b_fetcher_edge_errors_and_twelvedata_happy_path(
+def test_cross_market_fetcher_edge_errors_and_twelvedata_happy_path(
     tmp_path: Path,
     respx_mock: Any,
 ) -> None:
@@ -816,6 +891,8 @@ def test_g8b_fetcher_edge_errors_and_twelvedata_happy_path(
             )
 
     # 3. CN futures: inverted range, missing fut_mapping fallback & prior roll flag.
+    from ditto_data.errors.network import SourceFetchError as _NetFetchError
+
     class _SingleDayCnTs:
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             _ = fields, params
@@ -837,7 +914,7 @@ def test_g8b_fetcher_edge_errors_and_twelvedata_happy_path(
                     }
                 )
             if api_name == "sge_daily":
-                raise RuntimeError("permission denied: 没有接口访问权限")
+                raise _NetFetchError("permission denied: 没有接口访问权限", "tushare")
             return pl.DataFrame()
 
     ts_single = cast(TushareClient, _SingleDayCnTs())
@@ -855,8 +932,8 @@ def test_g8b_fetcher_edge_errors_and_twelvedata_happy_path(
         products=(CnFuturesSpec("IF", "IF.CFX", "CFFEX"),),
         prior_dominant_contracts={seeded.instrument_ids["IF"]: "IF2512.CFX"},
     )
-    assert cn_no_map["dominant_contract"].to_list() == ["IF.CFX"]
-    assert cn_no_map["is_roll_day"].to_list() == [True]
+    assert cn_no_map["dominant_contract"].to_list() == [None]
+    assert cn_no_map["is_roll_day"].to_list() == [False]
     assert cn_no_map["settle"][0] == pytest.approx(4040.0)
 
     # 4. TwelveData primary happy path for FX & spot gold + SGE permission-denied skip.
@@ -926,7 +1003,7 @@ def test_g8b_fetcher_edge_errors_and_twelvedata_happy_path(
 
 
 @pytest.mark.unit
-def test_g8b_runtime_wave_and_bootstrap_wiring(
+def test_cross_market_runtime_wave_and_bootstrap_wiring(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1011,9 +1088,9 @@ def test_g8b_runtime_wave_and_bootstrap_wiring(
     assert handlers["fut_global_bar_daily"](day).optional_skip is True
     assert handlers["fut_cn_bar_daily"](day).frame.is_empty()
     assert handlers["fut_index_basis_daily"](day).frame.is_empty()
-    assert handlers["idx_global_bar_daily"](day).frame.is_empty()
-    assert handlers["fx_bar_daily"](day).frame.is_empty()
-    assert handlers["commodity_spot_bar_daily"](day).frame.is_empty()
+    assert handlers["idx_global_bar_daily"](day).optional_skip is True
+    assert handlers["fx_bar_daily"](day).optional_skip is True
+    assert handlers["commodity_spot_bar_daily"](day).optional_skip is True
 
     w4 = lr.build_lake_wave4_handlers(
         reference_store=ref_store,
@@ -1055,7 +1132,7 @@ def test_g8b_runtime_wave_and_bootstrap_wiring(
 
 
 @pytest.mark.unit
-def test_g8b_null_store_empty_and_midpoint_fallback_branches(
+def test_cross_market_null_store_empty_and_midpoint_fallback_branches(
     tmp_path: Path, respx_mock: Any
 ) -> None:
     """Exercise empty/None-store guards, midpoint single-side, and error fallbacks."""
@@ -1140,11 +1217,13 @@ def test_g8b_null_store_empty_and_midpoint_fallback_branches(
         ]
     )
 
+    from ditto_data.errors.network import SourceFetchError as _DataFetchError
+
     class _ErrSgeTs:
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             _ = fields, params
             if api_name == "sge_daily":
-                raise RuntimeError("transient network drop")
+                raise _DataFetchError("transient network drop", "tushare")
             return pl.DataFrame()
 
     ts_err = cast(TushareClient, _ErrSgeTs())
@@ -1192,3 +1271,287 @@ def test_g8b_null_store_empty_and_midpoint_fallback_branches(
         reference_store=ref_store,
         products=(CnFuturesSpec("IF", "IF.CFX", "CFFEX"),),
     ).is_empty()
+
+
+@pytest.mark.unit
+def test_cross_market_alias_failover_and_sunday_cleaning(
+    tmp_path: Path, respx_mock: Any
+) -> None:
+    """Verify alias routing, unconditional Sunday drop, +Inf OHLC & FX failover."""
+    from ditto_data.errors.network import SourceFetchError
+
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    _seed_calendar(ref_store, date(2025, 1, 1), date(2026, 3, 1))
+    seeded = seed_cross_market_instruments(ref_store)
+
+    # 1. Unconditional Sunday drop + +Inf/NaN OHLC clamping.
+    dirty = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "trade_date": [date(2026, 1, 11), date(2026, 1, 12)],
+            "open": [7.20, float("inf")],
+            "high": [7.50, float("nan")],
+            "low": [7.00, -1.0],
+            "close": [7.25, 7.22],
+        }
+    )
+    clean = clean_fx_commodity_weekend_noise(dirty)
+    assert clean["trade_date"].to_list() == [date(2026, 1, 12)]
+    assert clean["open"][0] == pytest.approx(7.22)
+    assert clean["high"][0] == pytest.approx(7.22)
+    assert clean["low"][0] == pytest.approx(7.22)
+
+    # 2. Alias routing & Tushare fx_daily permission-denied fallback to Yahoo.
+    class _PermDeniedFxTs:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            ts_code = str(params.get("ts_code") or "")
+            if api_name == "fx_daily":
+                raise SourceFetchError("permission denied: 没有接口访问权限", "tushare")
+            if api_name == "sge_daily" and ts_code == "Au99.99":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["Au99.99"],
+                        "trade_date": ["20260112"],
+                        "open": [620.0],
+                        "high": [625.0],
+                        "low": [618.0],
+                        "close": [623.0],
+                        "vol": [100.0],
+                        "amount": [6e7],
+                    }
+                )
+            if api_name == "index_global" and ts_code == "SPX":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["SPX"],
+                        "trade_date": ["20260112"],
+                        "open": [0.0],
+                        "high": [0.0],
+                        "low": [0.0],
+                        "close": [0.0],
+                    }
+                )
+            if api_name == "index_global" and ts_code == "CSX5P":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["CSX5P"],
+                        "trade_date": ["20260112"],
+                        "open": [5000.0],
+                        "high": [5050.0],
+                        "low": [4990.0],
+                        "close": [5040.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/EURUSD=X").mock(
+        return_value=httpx.Response(
+            200,
+            json=_yahoo_chart_json(
+                symbol="EURUSD=X",
+                bars=[(date(2026, 1, 12), 1.08, 1.09, 1.07, 1.085, 0.0)],
+            ),
+        )
+    )
+    respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/DX-Y.NYB").mock(
+        return_value=httpx.Response(
+            200,
+            json=_yahoo_chart_json(
+                symbol="DX-Y.NYB",
+                bars=[(date(2026, 1, 12), 106.0, 106.5, 105.8, 106.2, 0.0)],
+            ),
+        )
+    )
+    for enc, raw_s, cv in (
+        ("%5EGSPC", "^GSPC", 5950.0),
+        ("%5ENDX", "^NDX", 21500.0),
+        ("%5ESOX", "^SOX", 5200.0),
+        ("%5EVIX", "^VIX", 16.5),
+    ):
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/{enc}").mock(
+            return_value=httpx.Response(
+                200,
+                json=_yahoo_chart_json(
+                    symbol=raw_s,
+                    bars=[(date(2026, 1, 12), cv - 5, cv + 5, cv - 10, cv, 10.0)],
+                ),
+            )
+        )
+    # ^STOXX50E is NOT mocked: CSX5P succeeded in Tushare, so Yahoo skips it.
+
+    ts_perm = cast(TushareClient, _PermDeniedFxTs())
+    with YahooChartClient(min_request_interval=0.0) as y_cli:
+        fx_res = fetch_fx_bar_daily_range(
+            client=ts_perm,
+            reference_store=ref_store,
+            start_date=date(2026, 1, 12),
+            end_date=date(2026, 1, 12),
+            fx_codes=("DX-Y.NYB", "EUR/USD"),
+            options=CrossMarketFetchOptions(yahoo_client=y_cli),
+        )
+        assert set(fx_res["instrument_id"].to_list()) == {
+            seeded.instrument_ids["DXY"],
+            seeded.instrument_ids["EURUSD"],
+        }
+
+        sge_res = fetch_commodity_spot_bar_daily_range(
+            client=ts_perm,
+            reference_store=ref_store,
+            start_date=date(2026, 1, 12),
+            end_date=date(2026, 1, 12),
+            commodity_codes=("Au99.99",),
+        )
+        assert sge_res["instrument_id"].to_list() == [seeded.instrument_ids["AU9999"]]
+
+        gidx_res = fetch_index_global_range(
+            client=ts_perm,
+            start_date=date(2026, 1, 12),
+            end_date=date(2026, 1, 12),
+            index_codes=("SPX", "CSX5P"),
+            reference_store=ref_store,
+            yahoo_client=y_cli,
+        )
+        assert seeded.instrument_ids["SPX"] in gidx_res["instrument_id"].to_list()
+        assert seeded.instrument_ids["STOXX50E"] in gidx_res["instrument_id"].to_list()
+
+
+@pytest.mark.unit
+def test_cross_market_shared_pool_basis_roll_and_resume_merge(
+    tmp_path: Path, respx_mock: Any
+) -> None:
+    """Verify pre-listing error raise, IF.CFX roll flag, client pool & disk merge."""
+    from ditto_data.errors.network import SourceFetchError
+    from ditto_data.services._cross_market_runtime import (
+        SharedCrossMarketClients,
+        load_bootstrap_cn_futures,
+    )
+    from ditto_data.sources.tushare.adapters.futures_basis import (
+        FuturesBasisTushareAdapter,
+    )
+
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    _seed_calendar(ref_store, date(2025, 1, 1), date(2026, 3, 1))
+    seeded = seed_cross_market_instruments(ref_store)
+
+    # 1. Pre-listing empty SOLUSDT + BTCUSDT 503 raises instead of silent empty.
+    respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/klines").mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=[])]
+    )
+    with (
+        BinanceVisionClient(min_request_interval=0.0, max_attempts=1) as b_cli,
+        pytest.raises(SourceFetchError),
+    ):
+        fetch_crypto_bar_daily_range(
+            start_date=date(2019, 1, 5),
+            end_date=date(2019, 1, 5),
+            reference_store=ref_store,
+            client=b_cli,
+            symbols=("BTCUSDT", "SOLUSDT"),
+        )
+
+    # 2. derive_basis_from_cn_bars normalizes "IF.CFX" & honors prior contract.
+    class _BasicTs:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields, params
+            if api_name == "fut_basic":
+                return pl.DataFrame(
+                    {"ts_code": ["IF2601.CFX"], "delist_date": ["20260116"]}
+                )
+            return pl.DataFrame()
+
+    adapter = FuturesBasisTushareAdapter(
+        settings=DataSourceSettings(tushare_token="tok"),
+        _client=cast(TushareClient, _BasicTs()),
+    )
+    fut_bars = pl.DataFrame(
+        {
+            "instrument_id": [seeded.instrument_ids["IF"]],
+            "trade_date": [date(2026, 1, 12)],
+            "dominant_contract": ["IF2601.CFX"],
+            "close": [4050.0],
+            "settle": [4045.0],
+            "pre_settle": [4000.0],
+            "open_interest": [80000.0],
+            "volume": [10000.0],
+            "is_roll_day": [False],
+        }
+    )
+    spot = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"],
+            "trade_date": [date(2026, 1, 12)],
+            "close": [4060.0],
+        }
+    )
+    derived = adapter.derive_basis_from_cn_bars(
+        fut_cn_bars=fut_bars,
+        product_by_instrument_id={seeded.instrument_ids["IF"]: "IF.CFX"},
+        spot_index_daily=spot,
+        prior_dominant_contracts={"IF": "IF2512.CFX"},
+    )
+    assert derived.height == 1
+    assert derived["is_roll_day"].to_list() == [True]
+
+    # 3. SharedCrossMarketClients reuses instances; resume loader merges disk.
+    created: list[str] = []
+
+    class _CountingClient:
+        def __init__(self, tag: str) -> None:
+            created.append(tag)
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    pool = SharedCrossMarketClients(
+        twelvedata_api_key="k",
+        binance_factory=lambda: cast(BinanceVisionClient, _CountingClient("b")),
+        yahoo_factory=lambda: cast(YahooChartClient, _CountingClient("y")),
+        twelvedata_factory=lambda **_kw: cast(TwelveDataClient, _CountingClient("td")),
+    )
+    assert pool.binance() is pool.binance()
+    assert pool.yahoo() is pool.yahoo()
+    assert pool.twelvedata() is pool.twelvedata()
+    assert created == ["b", "y", "td"]
+    pool.close()
+
+    writer = LakePartitionWriter(
+        lake_root=lake_root, catalog_store=cat_store, reference_store=ref_store
+    )
+    disk_2025 = pl.DataFrame(
+        {
+            "instrument_id": [seeded.instrument_ids["IF"]],
+            "trade_date": [date(2025, 12, 31)],
+            "dominant_contract": ["IF2601.CFX"],
+            "open": [3990.0],
+            "high": [4010.0],
+            "low": [3980.0],
+            "close": [4000.0],
+            "settle": [4000.0],
+            "pre_close": [3990.0],
+            "pre_settle": [3990.0],
+            "volume": [1000.0],
+            "amount": [1e9],
+            "open_interest": [50000.0],
+            "change_rate": [0.0025],
+            "is_roll_day": [False],
+        }
+    )
+    writer.write_partition("fut_cn_bar_daily", disk_2025, partition_key="2025")
+    mem_2026 = disk_2025.with_columns(pl.lit(date(2026, 1, 5)).alias("trade_date"))
+    combined_cn = load_bootstrap_cn_futures(
+        fut_cn_by_year={2026: mem_2026},
+        expected_years=(2025, 2026),
+        lake_reader=LakePartitionReader(lake_root=lake_root),
+        date_range=(date(2025, 1, 1), date(2026, 12, 31)),
+    )
+    assert combined_cn is not None
+    assert sorted(combined_cn["trade_date"].to_list()) == [
+        date(2025, 12, 31),
+        date(2026, 1, 5),
+    ]

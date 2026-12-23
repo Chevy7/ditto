@@ -711,9 +711,10 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
         == 2
     )
 
+    wave4_morning = date(2026, 4, 21)
     fx_dq = dq_gate.evaluate(
         "fx_bar_daily",
-        handlers["fx_bar_daily"](day).frame,
+        handlers["fx_bar_daily"](wave4_morning).frame,
         target_date=day,
     )
     assert fx_dq.status == "ready"
@@ -735,7 +736,7 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
 
     comm_dq = dq_gate.evaluate(
         "commodity_spot_bar_daily",
-        handlers["commodity_spot_bar_daily"](day).frame,
+        handlers["commodity_spot_bar_daily"](wave4_morning).frame,
         target_date=day,
     )
     assert comm_dq.status == "ready"

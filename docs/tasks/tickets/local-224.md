@@ -263,4 +263,21 @@ flowchart TB
   - 清退 `source_codes.py` 全部 `4_000_00*` / `5_000_00*` / `5_100_00*` 硬编码整型字典与 `MetalTushareAdapter.METAL_CODE_TO_INSTRUMENT_ID`，全仓适配器与查询门面（`FxTushareAdapter`、`MetalTushareAdapter`、`CommodityFredAdapter`、`FXQueryFacade`、`CommodityQueryFacade`）统一切向 `ReferenceReaderPort` 别名解析并做资产域校验；解除 `PublishedMarketContextSource` 旧 `#451` 全球指数展示-only 阻断（以 PIT 可见的 `idx_global_bar_daily` 安全输出 `global_return_1d`）；
   - 接线 `DataSourceSettings.twelvedata_api_key`（`DITTO_DATA_TWELVEDATA_API_KEY` > `TWELVEDATA_API_KEY` > keyring > `data_source.env`），同步 `tach.toml` 与配置/可观测性文档。
 - **三轴审查与修复**：完成 Standards / Spec / Correctness 并行首审，集中修复 9 项正确性与规格边界（`Yahoo` `HALF_OPEN` 取消锁泄漏与 4xx 双释放 TOCTOU、`G5` `HKTECH`/`CSX5P` 原地规范化、CNBC 收益率 `change` 100× 量纲修正、`Yahoo` `period1` `-1d` BST 边界、Binance/TwelveData 分页 fail-closed、`NaN`/`Inf` 防护与 OHLC 包络、`MinIntervalThrottle.await_wait()` 异步节流、空 `instrument_ids` 短路与资产域隔离、`TwelveData` 付费指数拦截/先脱敏后截断/日 429 配额锁存）并补齐全部回归测试。
-- **下一步**：`G8A` 合入 `main` 后即解锁 **`G8B`**（`34 → 37` 表 `crypto_bar_daily` / `fut_global_bar_daily` / `fut_cn_bar_daily` + 存量三表 16y OHLC 补齐与本机回补签收）。
+- **下一步**：`G8A` 已随 PR #112（`07c0eee7a`）合入 `main`，解锁 **`G8B`**。
+
+### 2026-12-23 · `G8B` 批次交付
+
+- **范围与实现**：
+  - 将 Data Lake v2 Tier 1 正交黄金表由 **34 表扩展至 37 表**（零 `cross` 表、零 `ticker`/`source` 列）：注册 `crypto_bar_daily`（`Binance Vision` `BTCUSDT/ETHUSDT/SOLUSDT`，`NEXT_PRE_OPEN`、`bounded_asof`、`max_staleness=7d`）、`fut_global_bar_daily`（`Yahoo Finance v8` `ES/NQ/YM/GC/SI/HG/CL/BZ`，`NEXT_PRE_OPEN`、`max_staleness=15d`）、`fut_cn_bar_daily`（Tushare `fut_daily` + `fut_mapping` `IF/IH/IC/IM + AU/AG/CU/SC/RB/I`，保留真实未复权价 + `is_roll_day`，`POST_CLOSE`、`same_calendar_equi`），并将 `fut_index_basis_daily.hard_dependencies` 升级为 `("idx_bar_daily", "fut_cn_bar_daily")`；同步更新 `LAKE_FIELD_CONTRACTS`、`LAKE_SCHEMAS`、`WAVE_DEFINITIONS`、`DATASET_AFFECTED_USES`、`TUSHARE_TIER_MATRIX`、`setup` CLI（37 表文案）、`config/default/dq_rules/{crypto_daily,futures_daily}.yml`、`Dataset` 枚举及 `schema_dictionary.py`（补齐 `fx.*`/`cmdty.*`/`fut.*`/`crypto.*`/`rate.*`/`gidx.*` 与正确 `手`/`枚` 单位）。
+  - 实现并加固跨市场 Fetcher 与运行时：`ingestion/fetchers/{crypto.py,futures.py}`、升级 `macro_fx.py`（`DXY` + 7 货币对：`TwelveData` → `Tushare fx_daily` `0.5*(bid+ask)` 中间价 → `Yahoo v8` 禁止 `CNH=X`；`XAUUSD/XAGUSD` + 上金所 `sge_daily` `Au99.99/Au(T+D)/Ag(T+D)` 统一 `available_date = first_trading_day_strictly_after(trade_date)`；无条件剔除周六/周日零流动性杂波并统一 `_enforce_positive_ohlc_envelope` 拦截 `+Inf`/`NaN`）、升级 `indices_futures.py`（20 支 Tushare `index_global` + Yahoo 补缺 `NDX/SOX/VIX/STOXX50E` 及热备，`derive_index_futures_basis_from_cn_bars` 零重复查询 `fut_daily`/`fut_mapping` 派生基差）与独立模块 `services/_cross_market_runtime.py`（线程安全 `SharedCrossMarketClients` 共享连接池/配额锁存/熔断器，Wave 4 跨市场统一 `end_date = target_date - 1d` + 3 天未封账回看窗口 + 空帧 `optional_skip`，冷启动单次全史抓取按年切片兼顾断点续跑磁盘合并）；修正 `YahooChartClient` 默认 UA 为 `"Ditto/1.0"` 消除 Yahoo ATS 对伪装 Chrome UA 的 429 限流。
+- **三轴审查与修复**：完成 Standards / Spec / Correctness 并行审查并全量落地修复（补齐 `Dataset` 枚举与 DQ 接线表消除 17 项质量测试失败、抽离 `_cross_market_runtime.py` 共享池、Wave 4 `target_date - 1d` + 3d 防历史封账篡改熔断、无条件去周末行、完整别名查找表、`fx_daily` 权限不足无感回落 Yahoo、缺失 `fut_mapping` 留空防假换月毛刺、断点续跑磁盘合并、15d 长假热身窗与全部回归/FX+SGE PIT 测试）。
+- **本机 2010–2026 真实跨市场全史回补与 `ditto data doctor` 37/37 签收**：
+  - 种子化 71 个跨市场主档与 170 条多源别名（`reference.sqlite` 总计 `9,043` 标的），6 张跨市场表总耗时 `539.5s` 回补 **222,799 行**（全量 `bad_ohlc=0`，`fx_bar_daily` / `commodity_spot_bar_daily` `weekend_rows=0`）：
+    - `crypto_bar_daily`：`9,158` 行 · `3` 标的 · `10` 年（`2017-08-17..2026-12-23`）
+    - `fut_global_bar_daily`：`34,122` 行 · `8` 标的 · `17` 年（`2010-01-04..2026-12-22`）
+    - `fut_cn_bar_daily`：`32,056` 行 · `10` 标的 · `17` 年（`2010-01-04..2026-12-22`）
+    - `fx_bar_daily`：`31,104` 行 · `8` 标的（含 `DXY`/`USDCNY`）· `17` 年（`2010-01-04..2026-12-22`）
+    - `commodity_spot_bar_daily`：`19,926` 行 · `5` 标的（含上金所 `Au99.99`/`Au(T+D)`/`Ag(T+D)`）· `17` 年（`2010-01-04..2026-12-22`）
+    - `idx_global_bar_daily`：`96,433` 行 · `23` 标的（含 Yahoo `NDX`/`SOX`/`VIX`/`STOXX50E`）· `17` 年（`2010-01-04..2026-12-22`）
+  - 独立运行 `ditto data doctor --data-root .../data --state-root .../data`：**`ok: true`**，`watermarks=37/37`，`parquet_files_checked=328`（`errors=0`），`sqlite_integrity=ok`（`10.23 MB / 50 MB`），`non_null_sla=pass`，`intervals_invariants=pass`，`reference_instrument_fk=pass`（34 张含 `instrument_id` 数据集对 9,043 主档 0 外键冲突）。
+- **下一步**：`G8B` 合入 `main` 后即解锁 **`G8C`**（Tier 2 纯内存按需六组实时全球宏观/加密看板 `LiveMarketOverviewService` + `/api/v1/markets/live-overview` + Web `/markets` V15 六组看板）。
