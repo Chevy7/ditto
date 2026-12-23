@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from typing import Annotated, Literal, Never
 
 from dishka import FromComponent
@@ -28,6 +29,10 @@ from ditto_application.processes.strategy.inputs import (
     StrategyUpdateInput,
 )
 from ditto_application.processes.strategy.service import StrategyService
+from ditto_application.queries.lot_diagnostics import (
+    LotSizeDiagnosticsQueryService,
+)
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
@@ -35,6 +40,7 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.api.routes._factor_common import raise_factor_validation_error
 from ditto_apps.api.routes._strategy_v3_mappers import (
     to_alpha_input,
@@ -54,6 +60,7 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardResponse,
 )
 from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.signals import StrategyPromotionPrecheckResponse
 from ditto_apps.models.strategy_v3 import (
     ActivateStrategyRequest,
     AllocationRebalanceBlockRequest,
@@ -413,6 +420,38 @@ async def diff_strategy_v3(
             parent_spec_hash=parent.spec_hash if parent is not None else None,
             diffs=tuple(SpecFieldDiffResponse.model_validate(d) for d in diffs),
         ),
+    )
+
+
+@router.get(
+    "/{strategy_id}/promotion-precheck",
+    response_model=APIResponse[StrategyPromotionPrecheckResponse],
+    operation_id="strategies_get_promotion_precheck",
+)
+@inject
+async def get_strategy_promotion_precheck(
+    strategy_id: Annotated[str, Path(min_length=1)],
+    as_of_date: Annotated[date, Query(description="评估基准交易日 (YYYY-MM-DD)")],
+    service: Annotated[LotSizeDiagnosticsQueryService, FromComponent()],
+    phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
+    account_id: Annotated[str | None, Query(min_length=1)] = None,
+    account_nav_cny: Annotated[float | None, Query(gt=0.0)] = None,
+) -> APIResponse[StrategyPromotionPrecheckResponse]:
+    """Run Draft -> Active real-account NAV lot-size discretization precheck."""
+    effective_as_of = clock_daily_end_bound(as_of_date, phase)
+    try:
+        view = await asyncio.to_thread(
+            service.diagnose_strategy_promotion,
+            strategy_id=strategy_id,
+            as_of_date=effective_as_of,
+            account_id=account_id,
+            account_nav_cny=account_nav_cny,
+        )
+    except (AppError, ValueError) as exc:
+        _raise_strategy_error(exc)
+    return APIResponse(
+        data=StrategyPromotionPrecheckResponse.model_validate(view),
+        read_semantics="pit_asof",
     )
 
 

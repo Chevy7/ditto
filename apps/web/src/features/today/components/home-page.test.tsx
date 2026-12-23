@@ -508,4 +508,116 @@ describe("Today v2 (HomePage)", () => {
 		fireEvent.click(bookBtn);
 		expect(await screen.findByTestId("today-pending-ca-error")).toBeInTheDocument();
 	});
+
+	it("runs 09:20 pre-open check on Today and renders amber Wave 4 pending badge and ready warnings", async () => {
+		let callCount = 0;
+		server.use(
+			http.post("/api/v1/portfolio/signals/pre-open-check", () => {
+				callCount += 1;
+				if (callCount === 1) {
+					return HttpResponse.json({
+						data: {
+							as_of_date: "2026-10-15",
+							account_id: "manual-main",
+							market_session: "AUCTION",
+							freshness_semantics: "live_eltdx",
+							short_circuited: false,
+							short_circuit_reason: null,
+							degraded_reason: null,
+							fetched_at: "2026-10-15T09:21:00+08:00",
+							executable_count: 1,
+							chase_warning_count: 0,
+							tight_liquidity_count: 0,
+							blocked_count: 0,
+							wave4_status: "pending",
+							wave4_ready_datasets: [],
+							wave4_pending_datasets: ["fin_earnings_events"],
+							cross_market_overnight_alerts: [],
+							items: [],
+						},
+					});
+				}
+				return HttpResponse.json({
+					data: {
+						as_of_date: "2026-10-15",
+						account_id: "manual-main",
+						market_session: "AUCTION",
+						freshness_semantics: "live_eltdx",
+						short_circuited: false,
+						short_circuit_reason: null,
+						degraded_reason: null,
+						fetched_at: "2026-10-15T09:22:00+08:00",
+						executable_count: 0,
+						chase_warning_count: 1,
+						tight_liquidity_count: 0,
+						blocked_count: 0,
+						wave4_status: "ready",
+						wave4_ready_datasets: ["fin_earnings_events"],
+						wave4_pending_datasets: [],
+						cross_market_overnight_alerts: [
+							{
+								dataset_key: "fx_bar_daily",
+								instrument_id: 9002,
+								ticker: "USDCNH.FX",
+								name: "离岸人民币",
+								trade_date: "2026-10-14",
+								available_date: "2026-10-15",
+								change_rate: 0.008,
+								summary: "离岸人民币 +0.8%",
+							},
+						],
+						items: [
+							{
+								instrument_id: 1,
+								ticker: "600519.SH",
+								side: "buy",
+								verdict: "chase_warning",
+								auction_trend_0920_0925: "rising",
+								auction_unmatched_bias: "buy_imbalance",
+								bid_depth_5_cny: 1_000_000,
+								ask_depth_5_cny: 1_000_000,
+								same_side_depth_5_cny: 1_000_000,
+								is_suspended: false,
+								is_st: false,
+								is_one_word_limit: false,
+								is_limit_up_blocked: false,
+								is_limit_down_blocked: false,
+								has_near_up_limit_warning: true,
+								etf_nav_premium_rate: 0.02,
+								has_etf_nav_premium_warning: true,
+								has_gap_below_stop_loss_warning: true,
+								overnight_minefields: [
+									{
+										instrument_id: 1,
+										category: "earnings_warning",
+										dataset_key: "fin_earnings_events",
+										available_date: "2026-10-15",
+										summary: "业绩预亏",
+									},
+								],
+								reasons: [],
+							},
+						],
+					},
+				});
+			}),
+		);
+
+		render(<HomePage availableAccounts={[{ accountId: "manual-main", name: "主手工实盘", kind: "manual" }]} />, {
+			wrapper: createWrapper(),
+		});
+
+		const checkBtn = await screen.findByTestId("today-preopen-check-btn");
+		fireEvent.click(checkBtn);
+		expect(await screen.findByTestId("today-wave4-pending-badge")).toHaveTextContent("隔夜公告补拉中（未知）");
+
+		fireEvent.click(checkBtn);
+		expect(await screen.findByTestId("today-wave4-ready-badge")).toBeInTheDocument();
+		expect(screen.getByTestId("today-cross-market-count")).toHaveTextContent("1 项");
+		const strip = screen.getByTestId("today-preopen-summary-strip");
+		expect(strip).toHaveTextContent("逼近涨停 1");
+		expect(strip).toHaveTextContent("ETF溢价 1");
+		expect(strip).toHaveTextContent("破1R止损 1");
+		expect(strip).toHaveTextContent("隔夜排雷 1");
+	});
 });

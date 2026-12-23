@@ -275,6 +275,34 @@ export type ActivateStrategyInput = Omit<ActivateStrategyRequest, "initial_cash"
 	readonly confirm_rebind?: boolean;
 };
 
+export type StrategyPromotionPrecheckResponse = components["schemas"]["StrategyPromotionPrecheckResponse"];
+
+export async function fetchStrategyPromotionPrecheck(
+	strategyId: string,
+	params: {
+		readonly asOfDate: string;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
+		readonly accountId?: string | undefined;
+		readonly accountNavCny?: number | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<StrategyPromotionPrecheckResponse> {
+	return apiClient.get("/api/v1/strategies/{strategy_id}/promotion-precheck", {
+		params: {
+			path: { strategy_id: strategyId },
+			query: {
+				as_of_date: params.asOfDate,
+				phase: params.phase ?? "POST_CLOSE",
+				...(params.accountId ? { account_id: params.accountId } : {}),
+				...(params.accountNavCny !== undefined && params.accountNavCny > 0
+					? { account_nav_cny: params.accountNavCny }
+					: {}),
+			},
+		},
+		...(signal ? { signal } : {}),
+	});
+}
+
 export async function activateStrategy(
 	strategyId: string,
 	body: ActivateStrategyInput = {},

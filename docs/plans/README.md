@@ -6,7 +6,7 @@
 
 | 文档 | 状态 | 说明 |
 | --- | --- | --- |
-| [2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md](2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md) | Active (`Stage S5`) | V15 真实视觉工艺重构、全栈命名/Schema/API/架构规范治理、39 表多资产量化 SOTA 与个人实盘信任闭环总纲（前置底座 Phase G1–G8 `local-212..215`、`local-217..224` 及 Stage S2–S4 `local-202`/`203`/`204` 均已合入核销；当前唯一无阻塞终局 Frontier 为 [`local-216`](../tasks/tickets/local-216.md)） |
+| [2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md](2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md) | Active (`Pre-v0.1.0 Seal-Off`) | V15 真实视觉工艺重构、全栈命名/Schema/API/架构规范治理、39 表多资产量化 SOTA 与个人实盘信任闭环总纲（前置底座 Phase G1–G8 `local-212..215`、`local-217..224` 及 Stage S2–S5 `local-202`/`203`/`204`/`216` 均已合入核销；当前唯一无阻塞终局封板 Frontier 为 [`local-225`](../tasks/tickets/local-225.md)） |
 | [task-template.md](task-template.md) | Active | 新建复杂任务票面时的结构提纲参考 |
 
 已 100% 合入主干或已被现行架构取代的历史计划均已按 [知识生命周期](../engineering/knowledge-lifecycle.md) 退出当前工作树（可通过 `git show 782f3a22c:docs/plans/<filename>` 查阅），长期架构结论均已沉淀入 [`docs/adr/`](../adr/README.md)。

@@ -15,6 +15,8 @@ export type PreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
 export type PreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 export type PreOpenCheckItemResponse = components["schemas"]["PreOpenCheckItemResponse"];
 export type PrecheckVerdictLiteral = components["schemas"]["PrecheckVerdictLiteral"];
+export type LotDiagnosticsRequest = components["schemas"]["LotDiagnosticsRequest"];
+export type LotDiscretizationDiagnosticsResponse = components["schemas"]["LotDiscretizationDiagnosticsResponse"];
 
 export const signalsKeys = {
 	all: ["portfolio-signals-v2"] as const,
@@ -82,6 +84,16 @@ export async function runSignalsPreOpenCheck(
 	signal?: AbortSignal,
 ): Promise<PreOpenCheckResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/pre-open-check", {
+		body,
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function diagnoseSignalBasketLots(
+	body: LotDiagnosticsRequest,
+	signal?: AbortSignal,
+): Promise<LotDiscretizationDiagnosticsResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/lot-diagnostics", {
 		body,
 		...(signal ? { signal } : {}),
 	});

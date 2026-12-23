@@ -443,4 +443,38 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		});
 	}),
+	http.get("/api/v1/strategies/:strategyId/promotion-precheck", ({ params, request }) => {
+		const url = new URL(request.url);
+		const asOf = url.searchParams.get("as_of_date") ?? "2026-10-15";
+		const nav = Number(url.searchParams.get("account_nav_cny") ?? "1000000") || 1_000_000;
+		const strategyId = String(params["strategyId"] ?? "strat-demo");
+		const warn = nav < 200_000;
+		return HttpResponse.json({
+			data: {
+				strategy_id: strategyId,
+				strategy_name: "核心质量趋势策略",
+				strategy_state: "draft",
+				account_id: url.searchParams.get("account_id"),
+				as_of_date: asOf,
+				basket_source: "reference_sample",
+				diagnostics: {
+					account_nav_cny: nav,
+					max_single_weight: 0.25,
+					target_count: 10,
+					realized_count: warn ? 4 : 10,
+					excluded_over_cap_count: warn ? 2 : 0,
+					truncated_to_zero_count: warn ? 6 : 0,
+					target_weight_sum: 1.0,
+					realized_weight_sum: warn ? 0.62 : 0.96,
+					l1_truncation_error_rate: warn ? 0.19 : 0.02,
+					idle_cash_drag_rate: warn ? 0.38 : 0.04,
+					is_adjustment_recommended: warn,
+					recommended_max_positions: warn ? 5 : null,
+					recommended_etf_tickers: warn ? ["510300.SH", "510500.SH"] : [],
+					advice_summary: warn ? "当前账户净值下整手截断误差 > 15%，建议缩减至 ≤ 5 只或换配宽基 ETF。" : null,
+					items: [],
+				},
+			},
+		});
+	}),
 ];

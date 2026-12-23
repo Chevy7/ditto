@@ -91,6 +91,9 @@ from ditto_application.commands.account_ledger import ManualAccountCommandHandle
 from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
 from ditto_application.commands.signals import SignalVetoCommandHandler
 from ditto_application.config.backup_spec import ditto_backup_layout
+from ditto_application.contracts.pre_open_watermarks import (
+    Wave4WatermarkReaderPort,
+)
 from ditto_application.contracts.research_workspace import ResearchMathPort
 from ditto_application.contracts.review_cockpit import IsolatedTrack2Snapshot
 from ditto_application.contracts.validation import ValidationToolsPort
@@ -170,6 +173,9 @@ from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
 from ditto_application.queries.live_backtest_drift import IsolatedTrack2RunnerFn
+from ditto_application.queries.lot_diagnostics import (
+    LotSizeDiagnosticsQueryService,
+)
 from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.signals import SignalsQueryFacade
@@ -1263,6 +1269,32 @@ class AppLakeProvider(Provider):
             signal_store=signal_store,
             catalog_store=catalog_store,
             wave2_automation=wave2_automation,
+        )
+
+    @provide
+    def wave4_watermark_reader_port(
+        self,
+        catalog_store: LakeCatalogStore,
+    ) -> Wave4WatermarkReaderPort:
+        """Provide read-only Wave 4 watermark view for intraday pre-open checks."""
+        return catalog_store
+
+    @provide
+    def lot_size_diagnostics_query_service(
+        self,
+        reference_store: ReferenceReaderPort,
+        lake_query: LakeQueryService,
+        account_journal: AccountEventJournalPort,
+        strategy_store: SQLiteStrategySpecStore,
+        signal_store: SQLiteEodSignalStore,
+    ) -> LotSizeDiagnosticsQueryService:
+        """Provide real-account NAV lot-size discretization diagnostics service."""
+        return LotSizeDiagnosticsQueryService(
+            reference_store=reference_store,
+            lake_query=lake_query,
+            account_journal=account_journal,
+            strategy_store=strategy_store,
+            signal_store=signal_store,
         )
 
     @provide

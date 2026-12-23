@@ -21,6 +21,10 @@ from ditto_application.exceptions import (
 from ditto_application.processes.execution.strategy_generation_diff import (
     ActiveStrategyGenerationDiffService,
 )
+from ditto_application.queries.lot_diagnostics import (
+    LotBasketItemInput,
+    LotSizeDiagnosticsQueryService,
+)
 from ditto_application.queries.signals import (
     SignalsQueryFacade,
     Size1RQueryRequest,
@@ -32,6 +36,8 @@ from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import (
+    LotDiagnosticsRequest,
+    LotDiscretizationDiagnosticsResponse,
     PreTrade1RRequest,
     PreTrade1RResponse,
     RecordSignalVetoRequest,
@@ -112,6 +118,41 @@ async def get_strategy_generation_diff(
         _raise_signals_error(exc)
     return APIResponse(
         data=StrategyGenerationDiffResponse.model_validate(view),
+        read_semantics="pit_asof",
+    )
+
+
+@router.post(
+    "/lot-diagnostics",
+    response_model=APIResponse[LotDiscretizationDiagnosticsResponse],
+    operation_id="portfolio_signals_diagnose_lots",
+)
+@inject
+async def diagnose_signal_basket_lots(
+    body: LotDiagnosticsRequest,
+    service: Annotated[LotSizeDiagnosticsQueryService, FromComponent()],
+) -> APIResponse[LotDiscretizationDiagnosticsResponse]:
+    """Diagnose real-account NAV lot-size truncation error & idle cash drag."""
+    try:
+        result = await asyncio.to_thread(
+            service.diagnose_basket,
+            as_of_date=body.as_of_date,
+            account_id=body.account_id,
+            account_nav_cny=body.account_nav_cny,
+            max_single_weight=body.max_single_weight,
+            items=[
+                LotBasketItemInput(
+                    instrument_id=it.instrument_id,
+                    target_weight=it.target_weight,
+                    price=it.price,
+                )
+                for it in body.items
+            ],
+        )
+    except (AppError, ValueError) as exc:
+        _raise_signals_error(exc)
+    return APIResponse(
+        data=LotDiscretizationDiagnosticsResponse.model_validate(result),
         read_semantics="pit_asof",
     )
 

@@ -12,6 +12,8 @@ export type MacroSentimentPulseResponse = components["schemas"]["MacroSentimentP
 export type WatchlistAlertResponse = components["schemas"]["WatchlistAlertResponse"];
 export type TodayStrategySignalItem = components["schemas"]["TodayStrategySignalItem"];
 export type TodayPendingCorporateActionResponse = components["schemas"]["PendingCorporateActionResponse"];
+export type TodayPreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
+export type TodayPreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 
 export interface TodayPendingCorporateActionViewModel {
 	readonly actionId: string;
@@ -245,5 +247,15 @@ export async function fetchTodaySummary(request: TodaySummaryRequest = {}): Prom
 	}
 	return apiClient.get("/api/v1/today/summary", {
 		params: { query },
+	});
+}
+
+export async function runTodayPreOpenCheck(
+	body: TodayPreOpenCheckRequest,
+	signal?: AbortSignal,
+): Promise<TodayPreOpenCheckResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/pre-open-check", {
+		body,
+		...(signal ? { signal } : {}),
 	});
 }

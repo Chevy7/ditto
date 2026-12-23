@@ -1747,6 +1747,11 @@ export const portfolioHandlers: RequestHandler[] = [
 				is_one_word_limit: false,
 				is_limit_up_blocked: false,
 				is_limit_down_blocked: false,
+				has_near_up_limit_warning: false,
+				etf_nav_premium_rate: null,
+				has_etf_nav_premium_warning: false,
+				has_gap_below_stop_loss_warning: false,
+				overnight_minefields: [],
 			};
 		});
 		return HttpResponse.json({
@@ -1759,12 +1764,74 @@ export const portfolioHandlers: RequestHandler[] = [
 				short_circuit_reason: body.clock_mode === "historical" ? "historical_clock_mode" : null,
 				fetched_at: `${body.as_of_date}T09:24:15+08:00`,
 				degraded_reason: null,
+				wave4_status: "ready",
+				wave4_ready_datasets: [
+					"fin_earnings_events",
+					"corp_insider_trade_events",
+					"corp_share_unlock_events",
+					"etf_nav_daily",
+				],
+				wave4_pending_datasets: [],
+				signal_package_date: body.as_of_date,
+				signal_package_lake_generation_id: 100,
+				current_lake_generation_id: 101,
+				cross_market_overnight_alerts: [],
 				executable_count: items.filter((i) => i.verdict === "executable").length,
 				chase_warning_count: items.filter((i) => i.verdict === "chase_warning").length,
 				tight_liquidity_count: items.filter((i) => i.verdict === "tight_liquidity").length,
 				blocked_count: items.filter((i) => i.verdict === "halted_or_limit_blocked").length,
 				items,
 			} satisfies PreOpenCheckResponse,
+		});
+	}),
+	http.post("/api/v1/portfolio/signals/lot-diagnostics", async ({ request }) => {
+		const body = (await request.json()) as components["schemas"]["LotDiagnosticsRequest"];
+		const nav = body.account_nav_cny ?? 500_000;
+		const items = body.items.map((it) => {
+			const px = it.price ?? 20;
+			const minLot = 100 * px;
+			const overCap = minLot > (body.max_single_weight ?? 0.25) * nav;
+			const qty = overCap ? 0 : Math.floor((it.target_weight * nav) / px / 100) * 100;
+			const rw = (qty * px) / nav;
+			return {
+				instrument_id: it.instrument_id,
+				ticker: it.instrument_id === 1 ? "600519.SH" : `000${String(it.instrument_id).padStart(3, "0")}.SZ`,
+				name: `标的 ${it.instrument_id}`,
+				asset_class: "stock",
+				board: "main",
+				min_buy_qty: 100,
+				buy_step_qty: 100,
+				price: px,
+				min_lot_notional_cny: minLot,
+				target_weight: it.target_weight,
+				realized_weight: rw,
+				weight_abs_diff: Math.abs(it.target_weight - rw),
+				realized_qty: qty,
+				is_excluded_over_cap: overCap,
+				is_truncated_to_zero: it.target_weight > 0 && qty === 0,
+			};
+		});
+		const l1 = 0.5 * items.reduce((s, r) => s + r.weight_abs_diff, 0);
+		const tgtSum = items.reduce((s, r) => s + r.target_weight, 0);
+		const realSum = items.reduce((s, r) => s + r.realized_weight, 0);
+		return HttpResponse.json({
+			data: {
+				account_nav_cny: nav,
+				max_single_weight: body.max_single_weight ?? 0.25,
+				target_count: items.length,
+				realized_count: items.filter((i) => i.realized_qty > 0).length,
+				excluded_over_cap_count: items.filter((i) => i.is_excluded_over_cap).length,
+				truncated_to_zero_count: items.filter((i) => i.is_truncated_to_zero).length,
+				target_weight_sum: tgtSum,
+				realized_weight_sum: realSum,
+				l1_truncation_error_rate: l1,
+				idle_cash_drag_rate: Math.max(0, tgtSum - realSum),
+				is_adjustment_recommended: l1 > 0.15,
+				recommended_max_positions: l1 > 0.15 ? 5 : null,
+				recommended_etf_tickers: l1 > 0.15 ? ["510300.SH", "510500.SH"] : [],
+				advice_summary: l1 > 0.15 ? "建议缩减持仓只数或改配宽基 ETF。" : null,
+				items,
+			},
 		});
 	}),
 	...n3abPortfolioHandlers,

@@ -5,6 +5,7 @@ import {
 	AuctionPrecheckBadge,
 	DittoTable,
 	type DittoTableColumn,
+	LotDiscretizationStrip,
 	OrderBookDepthLadder,
 	PreTrade1RCalculator,
 	ShareConservationBar,
@@ -346,6 +347,47 @@ export function SignalsPage({
 									reasons={precheck.reasons}
 								/>
 							)}
+							{precheck?.has_near_up_limit_warning && (
+								<span
+									data-testid={`signal-near-up-limit-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+								>
+									逼近涨停 ≤0.5%
+								</span>
+							)}
+							{precheck?.has_etf_nav_premium_warning && (
+								<span
+									data-testid={`signal-etf-premium-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+								>
+									ETF 折溢价{" "}
+									{precheck.etf_nav_premium_rate != null
+										? `${(precheck.etf_nav_premium_rate * 100).toFixed(1)}%`
+										: ">1.5%"}
+								</span>
+							)}
+							{precheck?.has_gap_below_stop_loss_warning && (
+								<span
+									data-testid={`signal-gap-stop-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+								>
+									跳空破 1R 止损
+								</span>
+							)}
+							{(precheck?.overnight_minefields ?? []).map((mf) => (
+								<span
+									key={`${mf.dataset_key}-${mf.category}-${mf.available_date}-${mf.summary}`}
+									data-testid={`signal-overnight-mf-${row.instrument_id}-${mf.category}`}
+									title={mf.summary}
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+								>
+									{mf.category === "earnings_warning"
+										? "隔夜业绩预警"
+										: mf.category === "insider_reduction"
+											? "隔夜减持披露"
+											: "隔夜解禁披露"}
+								</span>
+							))}
 							{row.is_one_word_limit && (
 								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
 									一字板
@@ -478,6 +520,39 @@ export function SignalsPage({
 					<span className="font-data text-(--text-tertiary)">
 						口径：{wb.preOpenResult.freshness_semantics} · 会话 {wb.preOpenResult.market_session}
 					</span>
+					{wb.preOpenResult.wave4_status === "pending" && (
+						<span
+							data-testid="signals-wave4-pending-badge"
+							className="basis-full rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 font-medium text-(--risk-medium-fg)"
+						>
+							隔夜公告补拉中（未知）· 待就绪 {(wb.preOpenResult.wave4_pending_datasets ?? []).length} 表
+							{(wb.preOpenResult.wave4_pending_datasets ?? []).length > 0
+								? `（${(wb.preOpenResult.wave4_pending_datasets ?? []).join(", ")}）`
+								: ""}
+							，请勿视为零排雷
+						</span>
+					)}
+					{wb.preOpenResult.wave4_status === "ready" && (
+						<span data-testid="signals-wave4-ready-badge" className="text-(--status-ok-fg)">
+							Wave 4 隔夜增量已就绪（{(wb.preOpenResult.wave4_ready_datasets ?? []).length} 表）
+						</span>
+					)}
+					{(wb.preOpenResult.cross_market_overnight_alerts ?? []).length > 0 && (
+						<div
+							data-testid="signals-cross-market-alerts"
+							className="flex basis-full flex-wrap items-center gap-1.5 pt-0.5"
+						>
+							<span className="font-medium text-(--text-secondary)">隔夜跨市场异动：</span>
+							{(wb.preOpenResult.cross_market_overnight_alerts ?? []).map((alert) => (
+								<span
+									key={`${alert.dataset_key}-${alert.instrument_id}`}
+									className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-tabular text-(--text-primary)"
+								>
+									{alert.summary}
+								</span>
+							))}
+						</div>
+					)}
 					{wb.preOpenResult.degraded_reason && (
 						<span data-testid="signals-pre-open-degraded" className="basis-full text-(--status-warn-fg)">
 							{wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback"
@@ -524,6 +599,14 @@ export function SignalsPage({
 				>
 					{wb.feedback.text}
 				</div>
+			)}
+
+			{hasSignals && (
+				<LotDiscretizationStrip
+					diagnostics={wb.lotDiagnostics}
+					testId="signals-lot-diagnostics-strip"
+					label="次日篮子整手可买性诊断"
+				/>
 			)}
 
 			{showBatchBar && (

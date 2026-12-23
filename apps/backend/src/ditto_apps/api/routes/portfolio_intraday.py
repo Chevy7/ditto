@@ -24,6 +24,8 @@ from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
     BootstrapCi95Response,
     IntradayTcaResponse,
+    OvernightCrossMarketAlertResponse,
+    OvernightMinefieldItemResponse,
     PreOpenCheckItemResponse,
     PreOpenCheckRequest,
     PreOpenCheckResponse,
@@ -226,12 +228,14 @@ async def post_portfolio_signals_pre_open_check(
             service.run_pre_open_check,
             as_of_date=body.as_of_date,
             account_id=body.account_id,
+            strategy_id=body.strategy_id,
             clock_mode=body.clock_mode,
             items=[
                 PreOpenCheckItemInput(
                     instrument_id=item.instrument_id,
                     side=item.side,
                     planned_order_cny=item.planned_order_cny,
+                    stop_loss_price=item.stop_loss_price,
                 )
                 for item in body.items
             ],
@@ -249,6 +253,29 @@ async def post_portfolio_signals_pre_open_check(
             short_circuit_reason=view.short_circuit_reason,
             fetched_at=view.fetched_at.isoformat(),
             degraded_reason=view.degraded_reason,
+            wave4_status=view.wave4_status,
+            wave4_ready_datasets=list(view.wave4_ready_datasets),
+            wave4_pending_datasets=list(view.wave4_pending_datasets),
+            signal_package_date=(
+                view.signal_package_date.isoformat()
+                if view.signal_package_date is not None
+                else None
+            ),
+            signal_package_lake_generation_id=view.signal_package_lake_generation_id,
+            current_lake_generation_id=view.current_lake_generation_id,
+            cross_market_overnight_alerts=[
+                OvernightCrossMarketAlertResponse(
+                    dataset_key=a.dataset_key,
+                    instrument_id=a.instrument_id,
+                    ticker=a.ticker,
+                    name=a.name,
+                    trade_date=a.trade_date.isoformat(),
+                    available_date=a.available_date.isoformat(),
+                    change_rate=a.change_rate,
+                    summary=a.summary,
+                )
+                for a in view.cross_market_overnight_alerts
+            ],
             executable_count=view.executable_count,
             chase_warning_count=view.chase_warning_count,
             tight_liquidity_count=view.tight_liquidity_count,
@@ -285,6 +312,22 @@ async def post_portfolio_signals_pre_open_check(
                     is_limit_up_blocked=row.assessment.is_limit_up_blocked,
                     is_limit_down_blocked=row.assessment.is_limit_down_blocked,
                     is_one_word_limit=row.assessment.is_one_word_limit,
+                    has_near_up_limit_warning=row.assessment.near_up_limit_warning,
+                    etf_nav_premium_rate=row.assessment.etf_nav_premium_rate,
+                    has_etf_nav_premium_warning=row.assessment.etf_nav_premium_warning,
+                    has_gap_below_stop_loss_warning=(
+                        row.assessment.gap_below_stop_loss_warning
+                    ),
+                    overnight_minefields=[
+                        OvernightMinefieldItemResponse(
+                            instrument_id=m.instrument_id,
+                            dataset_key=m.dataset_key,
+                            category=m.category,
+                            available_date=m.available_date.isoformat(),
+                            summary=m.summary,
+                        )
+                        for m in row.overnight_minefields
+                    ],
                     reasons=list(row.assessment.reasons),
                 )
                 for row in view.items

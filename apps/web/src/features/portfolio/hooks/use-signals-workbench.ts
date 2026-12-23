@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
+	mapLotDiagnosticsDtoToViewModel,
 	type PreTrade1RApplyPayload,
 	type PreTrade1RCalcInput,
 	type PreTrade1RServerResult,
@@ -31,6 +32,7 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { recordManualAccountEvent } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
+	diagnoseSignalBasketLots,
 	type PreOpenCheckItemResponse,
 	type PreOpenCheckResponse,
 	recordSignalVeto,
@@ -500,13 +502,21 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					instrument_id: row.instrument_id,
 					side,
 					...(local.valid && local.notionalAmount > 0 ? { planned_order_cny: local.notionalAmount } : {}),
+					...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
 				};
 			});
+			const singleStrategyId =
+				strategyFilter && !strategyFilter.startsWith("portfolio:")
+					? strategyFilter
+					: strategyFilterOptions.length === 1 && !strategyFilterOptions[0]!.isPortfolio
+						? strategyFilterOptions[0]!.id
+						: undefined;
 			const res = await runSignalsPreOpenCheck({
 				as_of_date: signalDate,
 				clock_mode: clockMode,
 				items,
 				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+				...(singleStrategyId ? { strategy_id: singleStrategyId } : {}),
 			});
 			let microItem: LiveMicrostructureItemResponse | null = null;
 			if (selectedSignal) {
@@ -943,6 +953,47 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		return { qtyDelta, priceDelta, priceDeltaPct };
 	}, [fillDraft]);
 
+	const lotBasketItems = useMemo(
+		() =>
+			baseSignals
+				.filter((row) => !row.is_vetoed && row.target_weight > 0 && row.reference_price > 0)
+				.slice(0, 100)
+				.map((row) => ({
+					instrument_id: row.instrument_id,
+					ticker: row.ticker,
+					name: row.name,
+					target_weight: row.target_weight,
+					reference_price: row.reference_price,
+				})),
+		[baseSignals],
+	);
+
+	const lotDiagnosticsQuery = useQuery({
+		queryKey: [
+			...signalsKeys.all,
+			"lot-diagnostics",
+			signalDate,
+			effectiveManualId || "nav",
+			effectiveCapitalNum,
+			lotBasketItems.map((it) => `${it.instrument_id}:${it.target_weight.toFixed(4)}`).join(","),
+		] as const,
+		queryFn: ({ signal }) =>
+			diagnoseSignalBasketLots(
+				{
+					as_of_date: signalDate,
+					...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+					account_nav_cny: effectiveCapitalNum,
+					max_single_weight: 0.25,
+					items: lotBasketItems,
+				},
+				signal,
+			),
+		select: mapLotDiagnosticsDtoToViewModel,
+		enabled: lotBasketItems.length > 0,
+		staleTime: 60_000,
+		retry: false,
+	});
+
 	const showMorningAuctionPill = useMemo(() => isMorningAuctionWindow(), []);
 
 	return {
@@ -1010,6 +1061,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		preOpenResult,
 		preOpenByInstrumentId,
 		preOpenMutation,
+		lotDiagnostics: lotDiagnosticsQuery.data ?? null,
 		checkedMicrostructure,
 		basketFormat,
 		setBasketFormat,

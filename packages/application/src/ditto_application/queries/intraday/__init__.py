@@ -31,10 +31,15 @@ from ditto_application.queries.intraday.ops_query import (
     IntradaySystemHealthView,
 )
 from ditto_application.queries.intraday.precheck_query import (
+    OvernightCrossMarketAlert,
+    OvernightMinefieldItem,
     PreOpenCheckItemInput,
     PreOpenCheckItemView,
     PreOpenCheckQueryService,
     PreOpenCheckView,
+    PreOpenPlanCheckService,
+    Wave4Status,
+    Wave4WatermarkReaderPort,
 )
 from ditto_application.queries.intraday.pulse_query import (
     LivePulseQueryService,
@@ -85,11 +90,16 @@ __all__ = [
     "LiveStopBreachFinding",
     "LiveWatchlistBreakoutFinding",
     "MarketSessionState",
+    "OvernightCrossMarketAlert",
+    "OvernightMinefieldItem",
     "PreOpenCheckItemInput",
     "PreOpenCheckItemView",
     "PreOpenCheckQueryService",
     "PreOpenCheckView",
+    "PreOpenPlanCheckService",
     "WatchlistEntryTarget",
+    "Wave4Status",
+    "Wave4WatermarkReaderPort",
     "evaluate_live_intraday_stop_breaches",
     "evaluate_live_preopen_anomalies",
     "evaluate_live_session_gate",

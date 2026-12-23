@@ -25,8 +25,17 @@ from ditto_data.intraday_cache import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.intraday._overnight_diff import (
+    OvernightCrossMarketAlert,
+    OvernightDiffRequest,
+    OvernightMinefieldItem,
+    Wave4Status,
+    Wave4WatermarkReaderPort,
+    evaluate_wave4_overnight_diff,
+)
 from ditto_application.queries.intraday.market_queries import fetch_live_full_quotes
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
@@ -39,10 +48,15 @@ from ditto_application.queries.intraday.session import (
 )
 
 __all__ = [
+    "OvernightCrossMarketAlert",
+    "OvernightMinefieldItem",
     "PreOpenCheckItemInput",
     "PreOpenCheckItemView",
     "PreOpenCheckQueryService",
     "PreOpenCheckView",
+    "PreOpenPlanCheckService",
+    "Wave4Status",
+    "Wave4WatermarkReaderPort",
 ]
 
 _MAX_PREOPEN_ITEMS: Final = 50
@@ -55,6 +69,7 @@ class PreOpenCheckItemInput:
     instrument_id: int
     side: Literal["buy", "sell"] = "buy"
     planned_order_cny: float | None = None
+    stop_loss_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +87,7 @@ class PreOpenCheckItemView:
     atr_20: float | None
     adv_20_shares: float | None
     assessment: PreOpenLiquidityAssessment
+    overnight_minefields: tuple[OvernightMinefieldItem, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +107,13 @@ class PreOpenCheckView:
     tight_liquidity_count: int
     blocked_count: int
     items: tuple[PreOpenCheckItemView, ...]
+    wave4_status: Wave4Status = "unavailable"
+    wave4_ready_datasets: tuple[str, ...] = ()
+    wave4_pending_datasets: tuple[str, ...] = ()
+    signal_package_date: date | None = None
+    signal_package_lake_generation_id: int | None = None
+    current_lake_generation_id: int | None = None
+    cross_market_overnight_alerts: tuple[OvernightCrossMarketAlert, ...] = ()
 
 
 def _to_auction_input(data: LiveAuctionData | None) -> AuctionSnapshotInput | None:
@@ -142,12 +165,16 @@ class PreOpenCheckQueryService:
         reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
+        catalog_store: Wave4WatermarkReaderPort | None = None,
+        signal_store: EodSignalStorePort | None = None,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._live_store = live_store
         self._store = reference_store
         self._lake = lake_query
         self._fallback_quote_source = fallback_quote_source
+        self._catalog_store = catalog_store
+        self._signal_store = signal_store
         self._cst_clock = cst_clock
 
     def _fetch_live_batch_context(
@@ -195,9 +222,10 @@ class PreOpenCheckQueryService:
         as_of_date: date,
         items: Sequence[PreOpenCheckItemInput],
         account_id: str | None = None,
+        strategy_id: str | None = None,
         clock_mode: ClockMode = "live",
     ) -> PreOpenCheckView:
-        """Evaluate <=50 symbols into 4-level traffic lights (short-circuits closed)."""
+        """Evaluate <=50 symbols into 4-level traffic lights & Wave 4 overnight diff."""
         if not items:
             raise AppQueryError(
                 "At least one item is required for pre-open check",
@@ -208,6 +236,30 @@ class PreOpenCheckQueryService:
                 f"Maximum {_MAX_PREOPEN_ITEMS} symbols allowed per pre-open check",
                 code="PREOPEN_CHECK_LIMIT_EXCEEDED",
             )
+
+        resolved_pairs = [
+            (req_item, meta)
+            for req_item in items
+            if (meta := self._store.get_instrument(req_item.instrument_id)) is not None
+        ]
+        all_iids = [meta.instrument_id for _, meta in resolved_pairs]
+        etf_iids = [
+            meta.instrument_id
+            for _, meta in resolved_pairs
+            if meta.asset_class.lower() == "etf"
+        ]
+        overnight = evaluate_wave4_overnight_diff(
+            lake_query=self._lake,
+            reference_store=self._store,
+            catalog_store=self._catalog_store,
+            signal_store=self._signal_store,
+            request=OvernightDiffRequest(
+                as_of_date=as_of_date,
+                instrument_ids=all_iids,
+                etf_instrument_ids=etf_iids,
+                strategy_id=strategy_id,
+            ),
+        )
 
         now_cst = to_cst(self._cst_clock())
         gate = evaluate_live_session_gate(
@@ -231,13 +283,17 @@ class PreOpenCheckQueryService:
                 tight_liquidity_count=0,
                 blocked_count=0,
                 items=(),
+                wave4_status=overnight.wave4_status,
+                wave4_ready_datasets=overnight.wave4_ready_datasets,
+                wave4_pending_datasets=overnight.wave4_pending_datasets,
+                signal_package_date=overnight.signal_package_date,
+                signal_package_lake_generation_id=(
+                    overnight.signal_package_lake_generation_id
+                ),
+                current_lake_generation_id=overnight.current_lake_generation_id,
+                cross_market_overnight_alerts=overnight.cross_market_alerts,
             )
 
-        resolved_pairs = [
-            (req_item, meta)
-            for req_item in items
-            if (meta := self._store.get_instrument(req_item.instrument_id)) is not None
-        ]
         if not resolved_pairs:
             return PreOpenCheckView(
                 as_of_date=as_of_date,
@@ -253,6 +309,15 @@ class PreOpenCheckQueryService:
                 tight_liquidity_count=0,
                 blocked_count=0,
                 items=(),
+                wave4_status=overnight.wave4_status,
+                wave4_ready_datasets=overnight.wave4_ready_datasets,
+                wave4_pending_datasets=overnight.wave4_pending_datasets,
+                signal_package_date=overnight.signal_package_date,
+                signal_package_lake_generation_id=(
+                    overnight.signal_package_lake_generation_id
+                ),
+                current_lake_generation_id=overnight.current_lake_generation_id,
+                cross_market_overnight_alerts=overnight.cross_market_alerts,
             )
 
         symbols = list(
@@ -294,6 +359,9 @@ class PreOpenCheckQueryService:
                 except (SourceFetchError, ValueError) as exc:
                     degraded_notes.append(f"auction({sym}): {exc}")
 
+            item_minefields = overnight.minefields_by_instrument.get(
+                meta.instrument_id, ()
+            )
             assessment = evaluate_pre_open_and_liquidity(
                 PreOpenEvaluationInput(
                     side=req_item.side,
@@ -306,8 +374,46 @@ class PreOpenCheckQueryService:
                     is_suspended=sym in suspended_codes,
                     is_st=(sym in st_codes) or ("ST" in meta.name.upper()),
                     limit_pct=meta.price_limit_rate,
+                    stop_loss_price=req_item.stop_loss_price,
+                    etf_unit_nav=overnight.etf_unit_nav_by_instrument.get(
+                        meta.instrument_id
+                    ),
                 )
             )
+            if item_minefields:
+                extra_reasons = tuple(m.summary for m in item_minefields)
+                elevated_verdict = (
+                    "chase_warning"
+                    if assessment.verdict == "executable" and req_item.side == "buy"
+                    else assessment.verdict
+                )
+                assessment = PreOpenLiquidityAssessment(
+                    verdict=elevated_verdict,
+                    gap_pct=assessment.gap_pct,
+                    gap_atr=assessment.gap_atr,
+                    auction_vol_ratio=assessment.auction_vol_ratio,
+                    auction_trend_0920_0925=assessment.auction_trend_0920_0925,
+                    auction_price_change_0920_0925_pct=(
+                        assessment.auction_price_change_0920_0925_pct
+                    ),
+                    auction_unmatched_bias=assessment.auction_unmatched_bias,
+                    spread_bps=assessment.spread_bps,
+                    obi_5=assessment.obi_5,
+                    bid_depth_5_cny=assessment.bid_depth_5_cny,
+                    ask_depth_5_cny=assessment.ask_depth_5_cny,
+                    same_side_depth_5_cny=assessment.same_side_depth_5_cny,
+                    order_to_depth_ratio=assessment.order_to_depth_ratio,
+                    is_suspended=assessment.is_suspended,
+                    is_st=assessment.is_st,
+                    is_limit_up_blocked=assessment.is_limit_up_blocked,
+                    is_limit_down_blocked=assessment.is_limit_down_blocked,
+                    is_one_word_limit=assessment.is_one_word_limit,
+                    reasons=assessment.reasons + extra_reasons,
+                    near_up_limit_warning=assessment.near_up_limit_warning,
+                    etf_nav_premium_rate=assessment.etf_nav_premium_rate,
+                    etf_nav_premium_warning=assessment.etf_nav_premium_warning,
+                    gap_below_stop_loss_warning=assessment.gap_below_stop_loss_warning,
+                )
             results.append(
                 PreOpenCheckItemView(
                     instrument_id=meta.instrument_id,
@@ -326,6 +432,7 @@ class PreOpenCheckQueryService:
                     atr_20=ref.atr_20,
                     adv_20_shares=ref.adv_20_shares,
                     assessment=assessment,
+                    overnight_minefields=item_minefields,
                 )
             )
 
@@ -358,4 +465,16 @@ class PreOpenCheckQueryService:
             tight_liquidity_count=tight_n,
             blocked_count=blocked_n,
             items=tuple(results),
+            wave4_status=overnight.wave4_status,
+            wave4_ready_datasets=overnight.wave4_ready_datasets,
+            wave4_pending_datasets=overnight.wave4_pending_datasets,
+            signal_package_date=overnight.signal_package_date,
+            signal_package_lake_generation_id=(
+                overnight.signal_package_lake_generation_id
+            ),
+            current_lake_generation_id=overnight.current_lake_generation_id,
+            cross_market_overnight_alerts=overnight.cross_market_alerts,
         )
+
+
+PreOpenPlanCheckService = PreOpenCheckQueryService

@@ -34,6 +34,8 @@ __all__ = [
     "LiveQuotesRequest",
     "LiveQuotesResponse",
     "MarketSessionLiteral",
+    "OvernightCrossMarketAlertResponse",
+    "OvernightMinefieldItemResponse",
     "PreOpenCheckItemRequest",
     "PreOpenCheckItemResponse",
     "PreOpenCheckRequest",
@@ -579,6 +581,33 @@ class IntradayTcaResponse(BaseModel):
 # --- Pre-Open Check (POST /api/v1/portfolio/signals/pre-open-check) ---
 
 
+class OvernightMinefieldItemResponse(BaseModel):
+    """One newly visible overnight disclosure risk item at PRE_OPEN(D)."""
+
+    model_config = _RESP_CFG
+
+    instrument_id: int
+    dataset_key: str
+    category: Literal["earnings_warning", "insider_reduction", "share_unlock"]
+    available_date: str
+    summary: str
+
+
+class OvernightCrossMarketAlertResponse(BaseModel):
+    """One significant overnight overseas/FX/commodity/US-yield alert."""
+
+    model_config = _RESP_CFG
+
+    dataset_key: str
+    instrument_id: int
+    ticker: str
+    name: str
+    trade_date: str
+    available_date: str
+    change_rate: float
+    summary: str
+
+
 class PreOpenCheckItemRequest(BaseModel):
     """One signal/plan item submitted to pre-open auction & depth check."""
 
@@ -587,15 +616,17 @@ class PreOpenCheckItemRequest(BaseModel):
     instrument_id: int = Field(gt=0)
     side: Literal["buy", "sell"] = "buy"
     planned_order_cny: float | None = Field(default=None, gt=0)
+    stop_loss_price: float | None = Field(default=None, gt=0)
 
 
 class PreOpenCheckRequest(BaseModel):
-    """Request body for <=50 symbols pre-open auction + 5-level depth traffic light."""
+    """Request body for <=50 symbols pre-open auction + Wave 4 overnight diff."""
 
     model_config = _REQ_CFG
 
     as_of_date: date
     account_id: str | None = Field(default=None, min_length=1)
+    strategy_id: str | None = Field(default=None, min_length=1)
     items: list[PreOpenCheckItemRequest] = Field(min_length=1, max_length=50)
     clock_mode: ClockModeLiteral = "live"
 
@@ -635,6 +666,13 @@ class PreOpenCheckItemResponse(BaseModel):
     is_limit_up_blocked: bool
     is_limit_down_blocked: bool
     is_one_word_limit: bool
+    has_near_up_limit_warning: bool = False
+    etf_nav_premium_rate: float | None = None
+    has_etf_nav_premium_warning: bool = False
+    has_gap_below_stop_loss_warning: bool = False
+    overnight_minefields: list[OvernightMinefieldItemResponse] = Field(
+        default_factory=list
+    )
     reasons: list[str] = Field(default_factory=list)
 
 
@@ -651,6 +689,15 @@ class PreOpenCheckResponse(BaseModel):
     short_circuit_reason: str | None = None
     fetched_at: str
     degraded_reason: str | None = None
+    wave4_status: Literal["ready", "pending", "unavailable"] = "unavailable"
+    wave4_ready_datasets: list[str] = Field(default_factory=list)
+    wave4_pending_datasets: list[str] = Field(default_factory=list)
+    signal_package_date: str | None = None
+    signal_package_lake_generation_id: int | None = None
+    current_lake_generation_id: int | None = None
+    cross_market_overnight_alerts: list[OvernightCrossMarketAlertResponse] = Field(
+        default_factory=list
+    )
     executable_count: int
     chase_warning_count: int
     tight_liquidity_count: int
