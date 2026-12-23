@@ -74,6 +74,11 @@ export {
 	type LiveMarketPulseViewModel,
 } from "./live-market-pulse-bar";
 export {
+	LotDiscretizationStrip,
+	type LotDiscretizationStripProps,
+	type LotDiscretizationViewModel,
+} from "./lot-discretization-strip";
+export {
 	MacroMiniChart,
 	type MacroMiniChartBand,
 	type MacroMiniChartProps,

@@ -436,4 +436,40 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		fireEvent.click(toggleSwitch);
 		await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith("strat-demo", { auto_follow_paper: true }));
 	});
+
+	it("renders draft promotion lot discretization precheck strip with real account NAV warning", async () => {
+		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue(DRAFT_SPEC);
+		const precheckSpy = vi.spyOn(strategyV3Api, "fetchStrategyPromotionPrecheck").mockResolvedValue({
+			strategy_id: "strat-demo",
+			strategy_name: "缓冲动量 v2",
+			strategy_state: "draft",
+			as_of_date: "2026-10-15",
+			basket_source: "reference_sample",
+			account_id: null,
+			diagnostics: {
+				account_nav_cny: 100_000,
+				max_single_weight: 0.15,
+				target_count: 10,
+				realized_count: 3,
+				excluded_over_cap_count: 4,
+				truncated_to_zero_count: 7,
+				target_weight_sum: 1.0,
+				realized_weight_sum: 0.3,
+				l1_truncation_error_rate: 0.7,
+				idle_cash_drag_rate: 0.7,
+				is_adjustment_recommended: true,
+				recommended_max_positions: 3,
+				recommended_etf_tickers: ["510300.SH", "510500.SH"],
+				advice_summary: "10 万净值下 10 股等权 L1 截断误差 70.0% > 15%，建议缩减至 3 只或替换 ETF。",
+				items: [],
+			},
+		});
+
+		renderWithQuery(<StrategyStudioPage strategyId="strat-demo" />);
+
+		const strip = await screen.findByTestId("strategy-promotion-lot-diagnostics");
+		expect(strip).toHaveTextContent("70.0%");
+		expect(screen.getByTestId("strategy-promotion-lot-diagnostics-advice")).toHaveTextContent("建议缩减至 3 只");
+		expect(precheckSpy).toHaveBeenCalled();
+	});
 });

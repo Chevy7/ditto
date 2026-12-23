@@ -9,6 +9,9 @@ from datetime import date
 
 from dishka import Provider, Scope, provide
 from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.pre_open_watermarks import (
+    Wave4WatermarkReaderPort,
+)
 from ditto_application.contracts.research_workspace import AppBlindReplayBar
 from ditto_application.contracts.review_cockpit import (
     IntradayTcaLoaderPort,
@@ -504,13 +507,17 @@ class IntradayCompositionProvider(Provider):
         reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback: TencentIfzqFallbackSource,
+        watermark_reader: Wave4WatermarkReaderPort,
+        signal_store: EodSignalStorePort,
     ) -> PreOpenCheckQueryService:
-        """Provide isolated 4-level pre-open auction & 5-level depth precheck."""
+        """Provide isolated 4-level pre-open auction & Wave 4 overnight precheck."""
         return PreOpenCheckQueryService(
             live_store=live_store,
             reference_store=reference_store,
             lake_query=lake_query,
             fallback_quote_source=fallback,
+            catalog_store=watermark_reader,
+            signal_store=signal_store,
         )
 
     @provide

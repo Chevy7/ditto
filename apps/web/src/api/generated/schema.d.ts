@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 85570e50d7f3be39eeeeb13439e8453e59de082922b1999c216b2cdebca2adde
+ * Schema SHA-256: b8f51ff51d9f8c42a40f96814c7c3dd1238f8fa72db1882ecb61d50df48de499
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2799,6 +2799,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/portfolio/signals/lot-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Diagnose Signal Basket Lots
+         * @description Diagnose real-account NAV lot-size truncation error & idle cash drag.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_signals_diagnose_lots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/portfolio/signals/pre-open-check": {
         parameters: {
             query?: never;
@@ -3641,6 +3663,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["strategies_run_full_backtest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/promotion-precheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Promotion Precheck
+         * @description Run Draft -> Active real-account NAV lot-size discretization precheck.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["strategies_get_promotion_precheck"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4915,6 +4959,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[LotDiscretizationDiagnosticsResponse] */
+        APIResponse_LotDiscretizationDiagnosticsResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["LotDiscretizationDiagnosticsResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[MacroQuadrantsResponse] */
         APIResponse_MacroQuadrantsResponse_: {
             /** @description 响应数据 */
@@ -5687,6 +5743,18 @@ export interface components {
         APIResponse_StrategyPortfolioResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["StrategyPortfolioResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[StrategyPromotionPrecheckResponse] */
+        APIResponse_StrategyPromotionPrecheckResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["StrategyPromotionPrecheckResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -14522,6 +14590,124 @@ export interface components {
             rationale: string;
         };
         /**
+         * LotBasketItemRequest
+         * @description One target position submitted for lot-size discretization diagnostics.
+         */
+        LotBasketItemRequest: {
+            /** Instrument Id */
+            instrument_id: number;
+            /** Price */
+            price?: number | null;
+            /** Target Weight */
+            target_weight: number;
+        };
+        /**
+         * LotDiagnosticsRequest
+         * @description Request body for ``POST /api/v1/portfolio/signals/lot-diagnostics``.
+         */
+        LotDiagnosticsRequest: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Nav Cny */
+            account_nav_cny?: number | null;
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /** Items */
+            items: components["schemas"]["LotBasketItemRequest"][];
+            /**
+             * Max Single Weight
+             * @default 0.25
+             */
+            max_single_weight: number;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
+        };
+        /**
+         * LotDiscretizationDiagnosticsResponse
+         * @description Account-NAV lot-size discretization diagnostics (AIP-140 ``0..1`` rates).
+         */
+        LotDiscretizationDiagnosticsResponse: {
+            /** Account Nav Cny */
+            account_nav_cny: number;
+            /** Advice Summary */
+            advice_summary?: string | null;
+            /** Excluded Over Cap Count */
+            excluded_over_cap_count: number;
+            /** Idle Cash Drag Rate */
+            idle_cash_drag_rate: number;
+            /** Is Adjustment Recommended */
+            is_adjustment_recommended: boolean;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["LotDiscretizationItemResponse"][];
+            /** L1 Truncation Error Rate */
+            l1_truncation_error_rate: number;
+            /** Max Single Weight */
+            max_single_weight: number;
+            /** Realized Count */
+            realized_count: number;
+            /** Realized Weight Sum */
+            realized_weight_sum: number;
+            /**
+             * Recommended Etf Tickers
+             * @default []
+             */
+            recommended_etf_tickers: string[];
+            /** Recommended Max Positions */
+            recommended_max_positions?: number | null;
+            /** Target Count */
+            target_count: number;
+            /** Target Weight Sum */
+            target_weight_sum: number;
+            /** Truncated To Zero Count */
+            truncated_to_zero_count: number;
+        };
+        /**
+         * LotDiscretizationItemResponse
+         * @description Per-instrument lot discretization outcome under A-share board rules.
+         */
+        LotDiscretizationItemResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Board */
+            board: string;
+            /** Buy Step Qty */
+            buy_step_qty: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Is Excluded Over Cap */
+            is_excluded_over_cap: boolean;
+            /** Is Truncated To Zero */
+            is_truncated_to_zero: boolean;
+            /** Min Buy Qty */
+            min_buy_qty: number;
+            /** Min Lot Notional Cny */
+            min_lot_notional_cny: number;
+            /** Name */
+            name: string;
+            /** Price */
+            price: number;
+            /** Realized Qty */
+            realized_qty: number;
+            /** Realized Weight */
+            realized_weight: number;
+            /** Target Weight */
+            target_weight: number;
+            /** Ticker */
+            ticker: string;
+            /** Weight Abs Diff */
+            weight_abs_diff: number;
+        };
+        /**
          * MacroCategory
          * @description 宏观指标类别枚举。
          * @enum {string}
@@ -15926,6 +16112,47 @@ export interface components {
             stress_status?: "uncomputed" | null;
             /** Var Status */
             var_status?: "uncomputed" | null;
+        };
+        /**
+         * OvernightCrossMarketAlertResponse
+         * @description One significant overnight overseas/FX/commodity/US-yield alert.
+         */
+        OvernightCrossMarketAlertResponse: {
+            /** Available Date */
+            available_date: string;
+            /** Change Rate */
+            change_rate: number;
+            /** Dataset Key */
+            dataset_key: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Ticker */
+            ticker: string;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
+         * OvernightMinefieldItemResponse
+         * @description One newly visible overnight disclosure risk item at PRE_OPEN(D).
+         */
+        OvernightMinefieldItemResponse: {
+            /** Available Date */
+            available_date: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "earnings_warning" | "insider_reduction" | "share_unlock";
+            /** Dataset Key */
+            dataset_key: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Summary */
+            summary: string;
         };
         /**
          * PaginationResponse
@@ -17525,6 +17752,8 @@ export interface components {
              * @enum {string}
              */
             side: "buy" | "sell";
+            /** Stop Loss Price */
+            stop_loss_price?: number | null;
         };
         /**
          * PreOpenCheckItemResponse
@@ -17553,10 +17782,27 @@ export interface components {
             auction_vol_ratio?: number | null;
             /** Bid Depth 5 Cny */
             bid_depth_5_cny: number;
+            /** Etf Nav Premium Rate */
+            etf_nav_premium_rate?: number | null;
             /** Gap Atr */
             gap_atr?: number | null;
             /** Gap Rate */
             gap_rate?: number | null;
+            /**
+             * Has Etf Nav Premium Warning
+             * @default false
+             */
+            has_etf_nav_premium_warning: boolean;
+            /**
+             * Has Gap Below Stop Loss Warning
+             * @default false
+             */
+            has_gap_below_stop_loss_warning: boolean;
+            /**
+             * Has Near Up Limit Warning
+             * @default false
+             */
+            has_near_up_limit_warning: boolean;
             /** Instrument Id */
             instrument_id: number;
             /** Is Limit Down Blocked */
@@ -17579,6 +17825,8 @@ export interface components {
             open_price?: number | null;
             /** Order To Depth Ratio */
             order_to_depth_ratio?: number | null;
+            /** Overnight Minefields */
+            overnight_minefields?: components["schemas"]["OvernightMinefieldItemResponse"][];
             /** Planned Order Cny */
             planned_order_cny?: number | null;
             /** Pre Close */
@@ -17600,7 +17848,7 @@ export interface components {
         };
         /**
          * PreOpenCheckRequest
-         * @description Request body for <=50 symbols pre-open auction + 5-level depth traffic light.
+         * @description Request body for <=50 symbols pre-open auction + Wave 4 overnight diff.
          */
         PreOpenCheckRequest: {
             /** Account Id */
@@ -17614,6 +17862,8 @@ export interface components {
             clock_mode: components["schemas"]["ClockModeLiteral"];
             /** Items */
             items: components["schemas"]["PreOpenCheckItemRequest"][];
+            /** Strategy Id */
+            strategy_id?: string | null;
         };
         /**
          * PreOpenCheckResponse
@@ -17628,6 +17878,10 @@ export interface components {
             blocked_count: number;
             /** Chase Warning Count */
             chase_warning_count: number;
+            /** Cross Market Overnight Alerts */
+            cross_market_overnight_alerts?: components["schemas"]["OvernightCrossMarketAlertResponse"][];
+            /** Current Lake Generation Id */
+            current_lake_generation_id?: number | null;
             /** Degraded Reason */
             degraded_reason?: string | null;
             /** Executable Count */
@@ -17642,8 +17896,22 @@ export interface components {
             short_circuit_reason?: string | null;
             /** Short Circuited */
             short_circuited: boolean;
+            /** Signal Package Date */
+            signal_package_date?: string | null;
+            /** Signal Package Lake Generation Id */
+            signal_package_lake_generation_id?: number | null;
             /** Tight Liquidity Count */
             tight_liquidity_count: number;
+            /** Wave4 Pending Datasets */
+            wave4_pending_datasets?: string[];
+            /** Wave4 Ready Datasets */
+            wave4_ready_datasets?: string[];
+            /**
+             * Wave4 Status
+             * @default unavailable
+             * @enum {string}
+             */
+            wave4_status: "ready" | "pending" | "unavailable";
         };
         /**
          * PreTrade1RRequest
@@ -20429,6 +20697,28 @@ export interface components {
              */
             updated_at: string;
             weighting_mode: components["schemas"]["WeightingMode"];
+        };
+        /**
+         * StrategyPromotionPrecheckResponse
+         * @description Draft -> Active strategy promotion precheck with lot-size diagnostics.
+         */
+        StrategyPromotionPrecheckResponse: {
+            /** Account Id */
+            account_id?: string | null;
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /** Basket Source */
+            basket_source: string;
+            diagnostics: components["schemas"]["LotDiscretizationDiagnosticsResponse"];
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Name */
+            strategy_name: string;
+            /** Strategy State */
+            strategy_state: string;
         };
         /**
          * StrategySpecDiffResponse
@@ -37636,6 +37926,112 @@ export interface operations {
             };
         };
     };
+    portfolio_signals_diagnose_lots: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LotDiagnosticsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_LotDiscretizationDiagnosticsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     portfolio_signals_pre_open_check: {
         parameters: {
             query?: never;
@@ -42615,6 +43011,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_StrategyFullBacktestResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    strategies_get_promotion_precheck: {
+        parameters: {
+            query: {
+                /** @description 评估基准交易日 (YYYY-MM-DD) */
+                as_of_date: string;
+                /** @description 日内时相 */
+                phase?: components["schemas"]["QueryPhase"];
+                account_id?: string | null;
+                account_nav_cny?: number | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_StrategyPromotionPrecheckResponse_"];
                 };
             };
             /** @description Bad request */

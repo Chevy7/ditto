@@ -31,6 +31,8 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { recordManualAccountEvent } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
+	adaptLotDiagnosticsToViewModel,
+	diagnoseSignalBasketLots,
 	type PreOpenCheckItemResponse,
 	type PreOpenCheckResponse,
 	recordSignalVeto,
@@ -69,6 +71,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 
@@ -95,6 +98,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [serverSizeResult, setServerSizeResult] = useState<PreTrade1RServerResult | null>(null);
 	const sizeRequestSeqRef = useRef(0);
+	const preOpenSeqRef = useRef(0);
 	const selectedSignalIdRef = useRef<string | null>(null);
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
@@ -136,6 +140,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		setServerSizeResult(null);
 		setSelectedSignalId(null);
 		setQuickChartOpen(false);
+		preOpenSeqRef.current += 1;
 		setPreOpenResult(null);
 		setCheckedMicrostructure(null);
 		if (clockMode === "historical" && clockAsOfDate) {
@@ -476,6 +481,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const preOpenMutation = useMutation({
 		mutationFn: async () => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不执行盘前实时预检");
+			const reqSeq = ++preOpenSeqRef.current;
 			const riskPctNum = Number(riskPctStr) / 100;
 			const items = signals.slice(0, 50).map((row) => {
 				const plan = getPlanForRow(row);
@@ -500,13 +506,22 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					instrument_id: row.instrument_id,
 					side,
 					...(local.valid && local.notionalAmount > 0 ? { planned_order_cny: local.notionalAmount } : {}),
+					...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
 				};
 			});
+			const singleStrategyId =
+				strategyFilter && !strategyFilter.startsWith("portfolio:")
+					? strategyFilter
+					: strategyFilterOptions.length === 1 && !strategyFilterOptions[0]!.isPortfolio
+						? strategyFilterOptions[0]!.id
+						: undefined;
+			const preOpenAsOfDate = clockMode === "live" ? shanghaiTodayIso() : signalDate;
 			const res = await runSignalsPreOpenCheck({
-				as_of_date: signalDate,
+				as_of_date: preOpenAsOfDate,
 				clock_mode: clockMode,
 				items,
 				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+				...(singleStrategyId ? { strategy_id: singleStrategyId } : {}),
 			});
 			let microItem: LiveMicrostructureItemResponse | null = null;
 			if (selectedSignal) {
@@ -524,9 +539,10 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					// Microstructure depth is best-effort enrichment
 				}
 			}
-			return { res, microItem };
+			return { reqSeq, res, microItem };
 		},
-		onSuccess: ({ res, microItem }) => {
+		onSuccess: ({ reqSeq, res, microItem }) => {
+			if (reqSeq !== preOpenSeqRef.current) return;
 			setPreOpenResult(res);
 			if (microItem) setCheckedMicrostructure(microItem);
 			setFeedback({
@@ -943,6 +959,47 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		return { qtyDelta, priceDelta, priceDeltaPct };
 	}, [fillDraft]);
 
+	const lotBasketItems = useMemo(
+		() =>
+			baseSignals
+				.filter((row) => !row.is_vetoed && row.target_weight > 0 && row.reference_price > 0)
+				.slice(0, 100)
+				.map((row) => ({
+					instrument_id: row.instrument_id,
+					target_weight: row.target_weight,
+					price: row.reference_price,
+				})),
+		[baseSignals],
+	);
+
+	const lotDiagnosticsQuery = useQuery({
+		queryKey: [
+			...signalsKeys.all,
+			"lot-diagnostics",
+			signalDate,
+			clockPhase,
+			effectiveManualId || "nav",
+			effectiveCapitalNum,
+			lotBasketItems.map((it) => `${it.instrument_id}:${it.target_weight.toFixed(4)}`).join(","),
+		] as const,
+		queryFn: ({ signal }) =>
+			diagnoseSignalBasketLots(
+				{
+					as_of_date: signalDate,
+					phase: clockPhase,
+					...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+					account_nav_cny: effectiveCapitalNum,
+					max_single_weight: 0.25,
+					items: lotBasketItems,
+				},
+				signal,
+			),
+		select: adaptLotDiagnosticsToViewModel,
+		enabled: lotBasketItems.length > 0,
+		staleTime: 60_000,
+		retry: false,
+	});
+
 	const showMorningAuctionPill = useMemo(() => isMorningAuctionWindow(), []);
 
 	return {
@@ -954,6 +1011,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
 			setSignalDate(clamped);
+			preOpenSeqRef.current += 1;
+			setPreOpenResult(null);
+			setCheckedMicrostructure(null);
 			setFillDraft(null);
 			setVetoDraft(null);
 			setServerSizeResult(null);
@@ -961,6 +1021,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		effectiveManualId,
 		setManualAccountId: (id: string) => {
 			setManualAccountId(id);
+			preOpenSeqRef.current += 1;
+			setPreOpenResult(null);
+			setCheckedMicrostructure(null);
 			setFillDraft(null);
 			setVetoDraft(null);
 			setServerSizeResult(null);
@@ -1010,6 +1073,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		preOpenResult,
 		preOpenByInstrumentId,
 		preOpenMutation,
+		lotDiagnostics: lotDiagnosticsQuery.data ?? null,
 		checkedMicrostructure,
 		basketFormat,
 		setBasketFormat,

@@ -130,6 +130,10 @@ export function isAuctionAnomaly(row: TodaySignalRowResponse, precheck?: PreOpen
 		precheck.is_suspended ||
 		precheck.is_limit_up_blocked ||
 		precheck.is_limit_down_blocked ||
+		precheck.has_near_up_limit_warning ||
+		precheck.has_etf_nav_premium_warning ||
+		precheck.has_gap_below_stop_loss_warning ||
+		(precheck.overnight_minefields?.length ?? 0) > 0 ||
 		(precheck.gap_atr != null && Math.abs(precheck.gap_atr) >= 1.0)
 	);
 }

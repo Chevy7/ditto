@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 85570e50d7f3be39eeeeb13439e8453e59de082922b1999c216b2cdebca2adde
+ * Schema SHA-256: b8f51ff51d9f8c42a40f96814c7c3dd1238f8fa72db1882ecb61d50df48de499
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -1025,6 +1025,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/strategies/{strategy_id}/promotion-precheck": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/strategy-portfolios": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1697,6 +1707,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "post /api/v1/portfolio/signals/batch-simulate": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signals/lot-diagnostics": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2756,6 +2776,13 @@ export const operationRequestContracts = {
       "query": ["version"],
     },
   },
+  "get /api/v1/strategies/{strategy_id}/promotion-precheck": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["strategy_id"],
+      "query": ["account_id", "account_nav_cny", "as_of_date", "phase"],
+    },
+  },
   "get /api/v1/strategy-portfolios": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3125,6 +3152,11 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/portfolio/signals/batch-simulate": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/portfolio/signals/lot-diagnostics": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },

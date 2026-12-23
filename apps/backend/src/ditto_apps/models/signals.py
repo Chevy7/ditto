@@ -14,6 +14,10 @@ __all__ = [
     "DataLineageSummaryResponse",
     "GenerationDiffItemResponse",
     "IndustryConcentrationItemResponse",
+    "LotBasketItemRequest",
+    "LotDiagnosticsRequest",
+    "LotDiscretizationDiagnosticsResponse",
+    "LotDiscretizationItemResponse",
     "PreTrade1RRequest",
     "PreTrade1RResponse",
     "RecordSignalVetoRequest",
@@ -22,6 +26,7 @@ __all__ = [
     "SourceAuthorityTier",
     "StrategyDataLineageSummaryResponse",
     "StrategyGenerationDiffResponse",
+    "StrategyPromotionPrecheckResponse",
     "TodaySignalRowResponse",
     "TodaySignalsResponse",
 ]
@@ -285,3 +290,84 @@ class SignalVetoListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     vetoes: tuple[SignalVetoResponse, ...]
+
+
+class LotBasketItemRequest(BaseModel):
+    """One target position submitted for lot-size discretization diagnostics."""
+
+    model_config = _REQUEST_CONFIG
+
+    instrument_id: int = Field(gt=0)
+    target_weight: float = Field(ge=0.0, le=1.0)
+    price: float | None = Field(default=None, gt=0.0)
+
+
+class LotDiagnosticsRequest(BaseModel):
+    """Request body for ``POST /api/v1/portfolio/signals/lot-diagnostics``."""
+
+    model_config = _REQUEST_CONFIG
+
+    as_of_date: date = Field(strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    account_nav_cny: float | None = Field(default=None, gt=0.0)
+    max_single_weight: float = Field(default=0.25, gt=0.0, le=1.0)
+    items: list[LotBasketItemRequest] = Field(min_length=1, max_length=200)
+
+
+class LotDiscretizationItemResponse(BaseModel):
+    """Per-instrument lot discretization outcome under A-share board rules."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ticker: str
+    name: str
+    asset_class: str
+    board: str
+    min_buy_qty: int
+    buy_step_qty: int
+    price: float
+    min_lot_notional_cny: float
+    target_weight: float
+    realized_weight: float
+    weight_abs_diff: float
+    realized_qty: int
+    is_excluded_over_cap: bool
+    is_truncated_to_zero: bool
+
+
+class LotDiscretizationDiagnosticsResponse(BaseModel):
+    """Account-NAV lot-size discretization diagnostics (AIP-140 ``0..1`` rates)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_nav_cny: float
+    max_single_weight: float
+    target_count: int
+    realized_count: int
+    excluded_over_cap_count: int
+    truncated_to_zero_count: int
+    target_weight_sum: float
+    realized_weight_sum: float
+    l1_truncation_error_rate: float
+    idle_cash_drag_rate: float
+    is_adjustment_recommended: bool
+    recommended_max_positions: int | None = None
+    recommended_etf_tickers: tuple[str, ...] = ()
+    advice_summary: str | None = None
+    items: tuple[LotDiscretizationItemResponse, ...] = ()
+
+
+class StrategyPromotionPrecheckResponse(BaseModel):
+    """Draft -> Active strategy promotion precheck with lot-size diagnostics."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    strategy_name: str
+    strategy_state: str
+    account_id: str | None = None
+    as_of_date: date
+    basket_source: str
+    diagnostics: LotDiscretizationDiagnosticsResponse

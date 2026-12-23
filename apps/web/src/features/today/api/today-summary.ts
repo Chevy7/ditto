@@ -12,6 +12,8 @@ export type MacroSentimentPulseResponse = components["schemas"]["MacroSentimentP
 export type WatchlistAlertResponse = components["schemas"]["WatchlistAlertResponse"];
 export type TodayStrategySignalItem = components["schemas"]["TodayStrategySignalItem"];
 export type TodayPendingCorporateActionResponse = components["schemas"]["PendingCorporateActionResponse"];
+export type TodayPreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
+export type TodayPreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 
 export interface TodayPendingCorporateActionViewModel {
 	readonly actionId: string;
@@ -245,5 +247,51 @@ export async function fetchTodaySummary(request: TodaySummaryRequest = {}): Prom
 	}
 	return apiClient.get("/api/v1/today/summary", {
 		params: { query },
+	});
+}
+
+export interface TodayPreOpenSummaryViewModel {
+	readonly executableCount: number;
+	readonly chaseWarningCount: number;
+	readonly blockedCount: number;
+	readonly wave4Status: "ready" | "pending" | "unavailable";
+	readonly nearUpLimitCount: number;
+	readonly etfPremiumCount: number;
+	readonly gapStopCount: number;
+	readonly overnightMinefieldCount: number;
+	readonly crossMarketAlertCount: number;
+}
+
+export function adaptTodayPreOpenCheck(dto: TodayPreOpenCheckResponse): TodayPreOpenSummaryViewModel {
+	let nearUpLimitCount = 0;
+	let etfPremiumCount = 0;
+	let gapStopCount = 0;
+	let overnightMinefieldCount = 0;
+	for (const item of dto.items ?? []) {
+		if (item.has_near_up_limit_warning) nearUpLimitCount += 1;
+		if (item.has_etf_nav_premium_warning) etfPremiumCount += 1;
+		if (item.has_gap_below_stop_loss_warning) gapStopCount += 1;
+		overnightMinefieldCount += item.overnight_minefields?.length ?? 0;
+	}
+	return {
+		executableCount: dto.executable_count,
+		chaseWarningCount: dto.chase_warning_count,
+		blockedCount: dto.blocked_count,
+		wave4Status: dto.wave4_status,
+		nearUpLimitCount,
+		etfPremiumCount,
+		gapStopCount,
+		overnightMinefieldCount,
+		crossMarketAlertCount: dto.cross_market_overnight_alerts?.length ?? 0,
+	};
+}
+
+export async function runTodayPreOpenCheck(
+	body: TodayPreOpenCheckRequest,
+	signal?: AbortSignal,
+): Promise<TodayPreOpenCheckResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/pre-open-check", {
+		body,
+		...(signal ? { signal } : {}),
 	});
 }

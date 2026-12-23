@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import type { LotDiscretizationViewModel } from "@/components/data";
 
 export type StrategySpecResponse = components["schemas"]["StrategySpecResponse"];
 export type StrategySpecListResponse = components["schemas"]["StrategySpecListResponse"];
@@ -274,6 +275,52 @@ export type ActivateStrategyInput = Omit<ActivateStrategyRequest, "initial_cash"
 	readonly initial_cash?: number;
 	readonly confirm_rebind?: boolean;
 };
+
+export type StrategyPromotionPrecheckResponse = components["schemas"]["StrategyPromotionPrecheckResponse"];
+
+export function adaptStrategyPromotionPrecheck(dto: StrategyPromotionPrecheckResponse): LotDiscretizationViewModel {
+	const d = dto.diagnostics;
+	return {
+		accountNavCny: d.account_nav_cny,
+		maxSingleWeight: d.max_single_weight,
+		targetCount: d.target_count,
+		realizedCount: d.realized_count,
+		excludedOverCapCount: d.excluded_over_cap_count,
+		truncatedToZeroCount: d.truncated_to_zero_count,
+		l1TruncationErrorRate: d.l1_truncation_error_rate,
+		idleCashDragRate: d.idle_cash_drag_rate,
+		isAdjustmentRecommended: d.is_adjustment_recommended,
+		recommendedMaxPositions: d.recommended_max_positions ?? null,
+		recommendedEtfTickers: d.recommended_etf_tickers ?? [],
+		adviceSummary: d.advice_summary ?? null,
+	};
+}
+
+export async function fetchStrategyPromotionPrecheck(
+	strategyId: string,
+	params: {
+		readonly asOfDate: string;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
+		readonly accountId?: string | undefined;
+		readonly accountNavCny?: number | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<StrategyPromotionPrecheckResponse> {
+	return apiClient.get("/api/v1/strategies/{strategy_id}/promotion-precheck", {
+		params: {
+			path: { strategy_id: strategyId },
+			query: {
+				as_of_date: params.asOfDate,
+				phase: params.phase ?? "POST_CLOSE",
+				...(params.accountId ? { account_id: params.accountId } : {}),
+				...(params.accountNavCny !== undefined && params.accountNavCny > 0
+					? { account_nav_cny: params.accountNavCny }
+					: {}),
+			},
+		},
+		...(signal ? { signal } : {}),
+	});
+}
 
 export async function activateStrategy(
 	strategyId: string,

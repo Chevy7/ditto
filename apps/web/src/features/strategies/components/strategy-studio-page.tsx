@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
+import { BACKTEST_EXECUTION_STAGES, LotDiscretizationStrip, StageProgressBar } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
@@ -14,10 +14,12 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategy,
+	adaptStrategyPromotionPrecheck,
 	archiveStrategy,
 	cloneStrategy,
 	deleteDraftStrategy,
 	type FastScreenResponse,
+	fetchStrategyPromotionPrecheck,
 	runStrategyFastScreen,
 	runStrategyFullBacktest,
 	type StrategyFullBacktestResponse,
@@ -153,6 +155,7 @@ export function StrategyStudioPage({
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const isHistoricalReadOnly = clockMode === "historical";
 	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
@@ -228,6 +231,39 @@ export function StrategyStudioPage({
 	const isDraft = draft?.state === "draft";
 	const diffBlocks = useMemo(() => new Set((diffQuery.data?.diffs ?? []).map((d) => d.block)), [diffQuery.data?.diffs]);
 
+	const precheckNavParam = useMemo(() => {
+		if (paperBindingMode === "bind_existing") return undefined;
+		const parsed = Number(dedicatedInitialCash);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+	}, [dedicatedInitialCash, paperBindingMode]);
+
+	const promotionPrecheckQuery = useQuery({
+		queryKey: [
+			...strategyKeys.detail(strategyId),
+			"promotion-precheck",
+			draft?.spec_hash ?? "",
+			anchorDate,
+			clockPhase,
+			paperBindingMode === "bind_existing" ? targetPaperAccountId : "",
+			precheckNavParam ?? "",
+		] as const,
+		queryFn: ({ signal }) =>
+			fetchStrategyPromotionPrecheck(
+				strategyId,
+				{
+					asOfDate: anchorDate,
+					phase: clockPhase,
+					...(paperBindingMode === "bind_existing" && targetPaperAccountId ? { accountId: targetPaperAccountId } : {}),
+					...(precheckNavParam !== undefined ? { accountNavCny: precheckNavParam } : {}),
+				},
+				signal,
+			),
+		select: adaptStrategyPromotionPrecheck,
+		enabled: Boolean(isDraft),
+		staleTime: 60_000,
+		retry: false,
+	});
+
 	const patchDraft = (updater: (prev: StrategySpecResponse) => StrategySpecResponse) => {
 		setDraft((prev) => {
 			if (!prev) return prev;
@@ -257,6 +293,7 @@ export function StrategyStudioPage({
 				text: `已保存草稿 v${updated.version}（spec_hash ${shortIdentity(updated.spec_hash)}）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.diff(strategyId) });
+			void queryClient.invalidateQueries({ queryKey: [...strategyKeys.detail(strategyId), "promotion-precheck"] });
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.list() });
 		},
 		onError: (err) => setFeedback({ kind: "error", text: `保存草稿失败：${describeApiError(err)}` }),
@@ -652,6 +689,15 @@ export function StrategyStudioPage({
 			</header>
 
 			<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-(--density-panel-padding)">
+				{isDraft && (
+					<div className="-mx-(--density-panel-padding) -mt-(--density-panel-padding)">
+						<LotDiscretizationStrip
+							diagnostics={promotionPrecheckQuery.data ?? null}
+							testId="strategy-promotion-lot-diagnostics"
+							label="晋升预检 · 整手离散化诊断"
+						/>
+					</div>
+				)}
 				{pendingStoredDraft && isDraft && (
 					<div
 						role="status"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Final, Literal
 
@@ -25,12 +25,23 @@ from ditto_data.intraday_cache import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.intraday._overnight_diff import (
+    OvernightCrossMarketAlert,
+    OvernightDiffRequest,
+    OvernightDiffSnapshot,
+    OvernightMinefieldItem,
+    Wave4Status,
+    Wave4WatermarkReaderPort,
+    evaluate_wave4_overnight_diff,
+)
 from ditto_application.queries.intraday.market_queries import fetch_live_full_quotes
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
     ClockMode,
+    LiveSessionGate,
     MarketSessionState,
     default_cst_now,
     evaluate_live_session_gate,
@@ -39,10 +50,14 @@ from ditto_application.queries.intraday.session import (
 )
 
 __all__ = [
+    "OvernightCrossMarketAlert",
+    "OvernightMinefieldItem",
     "PreOpenCheckItemInput",
     "PreOpenCheckItemView",
     "PreOpenCheckQueryService",
     "PreOpenCheckView",
+    "Wave4Status",
+    "Wave4WatermarkReaderPort",
 ]
 
 _MAX_PREOPEN_ITEMS: Final = 50
@@ -55,6 +70,7 @@ class PreOpenCheckItemInput:
     instrument_id: int
     side: Literal["buy", "sell"] = "buy"
     planned_order_cny: float | None = None
+    stop_loss_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +88,7 @@ class PreOpenCheckItemView:
     atr_20: float | None
     adv_20_shares: float | None
     assessment: PreOpenLiquidityAssessment
+    overnight_minefields: tuple[OvernightMinefieldItem, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +108,13 @@ class PreOpenCheckView:
     tight_liquidity_count: int
     blocked_count: int
     items: tuple[PreOpenCheckItemView, ...]
+    wave4_status: Wave4Status = "unavailable"
+    wave4_ready_datasets: tuple[str, ...] = ()
+    wave4_pending_datasets: tuple[str, ...] = ()
+    signal_package_date: date | None = None
+    signal_package_lake_generation_id: int | None = None
+    current_lake_generation_id: int | None = None
+    cross_market_overnight_alerts: tuple[OvernightCrossMarketAlert, ...] = ()
 
 
 def _to_auction_input(data: LiveAuctionData | None) -> AuctionSnapshotInput | None:
@@ -142,12 +166,16 @@ class PreOpenCheckQueryService:
         reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
+        catalog_store: Wave4WatermarkReaderPort | None = None,
+        signal_store: EodSignalStorePort | None = None,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._live_store = live_store
         self._store = reference_store
         self._lake = lake_query
         self._fallback_quote_source = fallback_quote_source
+        self._catalog_store = catalog_store
+        self._signal_store = signal_store
         self._cst_clock = cst_clock
 
     def _fetch_live_batch_context(
@@ -195,9 +223,10 @@ class PreOpenCheckQueryService:
         as_of_date: date,
         items: Sequence[PreOpenCheckItemInput],
         account_id: str | None = None,
+        strategy_id: str | None = None,
         clock_mode: ClockMode = "live",
     ) -> PreOpenCheckView:
-        """Evaluate <=50 symbols into 4-level traffic lights (short-circuits closed)."""
+        """Evaluate <=50 symbols into 4-level traffic lights & Wave 4 overnight diff."""
         if not items:
             raise AppQueryError(
                 "At least one item is required for pre-open check",
@@ -209,6 +238,30 @@ class PreOpenCheckQueryService:
                 code="PREOPEN_CHECK_LIMIT_EXCEEDED",
             )
 
+        resolved_pairs = [
+            (req_item, meta)
+            for req_item in items
+            if (meta := self._store.get_instrument(req_item.instrument_id)) is not None
+        ]
+        all_iids = [meta.instrument_id for _, meta in resolved_pairs]
+        etf_iids = [
+            meta.instrument_id
+            for _, meta in resolved_pairs
+            if meta.asset_class.lower() == "etf"
+        ]
+        overnight = evaluate_wave4_overnight_diff(
+            lake_query=self._lake,
+            reference_store=self._store,
+            catalog_store=self._catalog_store,
+            signal_store=self._signal_store,
+            request=OvernightDiffRequest(
+                as_of_date=as_of_date,
+                instrument_ids=all_iids,
+                etf_instrument_ids=etf_iids,
+                strategy_id=strategy_id,
+            ),
+        )
+
         now_cst = to_cst(self._cst_clock())
         gate = evaluate_live_session_gate(
             self._store,
@@ -216,43 +269,24 @@ class PreOpenCheckQueryService:
             clock_mode=clock_mode,
             as_of_date=as_of_date,
         )
+        header = _PreOpenHeader(
+            as_of_date=as_of_date,
+            account_id=account_id,
+            fetched_at=now_cst,
+            gate=gate,
+        )
         if not gate.allow_live_network:
-            return PreOpenCheckView(
-                as_of_date=as_of_date,
-                account_id=account_id,
+            return _build_pre_open_view(
+                header=header,
                 freshness_semantics="intraday_live_ephemeral",
-                market_session=gate.market_session,
-                short_circuited=True,
-                short_circuit_reason=gate.short_circuit_reason,
-                fetched_at=now_cst,
-                degraded_reason=None,
-                executable_count=0,
-                chase_warning_count=0,
-                tight_liquidity_count=0,
-                blocked_count=0,
-                items=(),
+                overnight=overnight,
             )
 
-        resolved_pairs = [
-            (req_item, meta)
-            for req_item in items
-            if (meta := self._store.get_instrument(req_item.instrument_id)) is not None
-        ]
         if not resolved_pairs:
-            return PreOpenCheckView(
-                as_of_date=as_of_date,
-                account_id=account_id,
+            return _build_pre_open_view(
+                header=header,
                 freshness_semantics="intraday_live_ephemeral",
-                market_session=gate.market_session,
-                short_circuited=False,
-                short_circuit_reason=None,
-                fetched_at=now_cst,
-                degraded_reason=None,
-                executable_count=0,
-                chase_warning_count=0,
-                tight_liquidity_count=0,
-                blocked_count=0,
-                items=(),
+                overnight=overnight,
             )
 
         symbols = list(
@@ -294,6 +328,9 @@ class PreOpenCheckQueryService:
                 except (SourceFetchError, ValueError) as exc:
                     degraded_notes.append(f"auction({sym}): {exc}")
 
+            item_minefields = overnight.minefields_by_instrument.get(
+                meta.instrument_id, ()
+            )
             assessment = evaluate_pre_open_and_liquidity(
                 PreOpenEvaluationInput(
                     side=req_item.side,
@@ -306,8 +343,24 @@ class PreOpenCheckQueryService:
                     is_suspended=sym in suspended_codes,
                     is_st=(sym in st_codes) or ("ST" in meta.name.upper()),
                     limit_pct=meta.price_limit_rate,
+                    stop_loss_price=req_item.stop_loss_price,
+                    etf_unit_nav=overnight.etf_unit_nav_by_instrument.get(
+                        meta.instrument_id
+                    ),
                 )
             )
+            if item_minefields:
+                extra_reasons = tuple(m.summary for m in item_minefields)
+                elevated_verdict = (
+                    "chase_warning"
+                    if assessment.verdict == "executable" and req_item.side == "buy"
+                    else assessment.verdict
+                )
+                assessment = replace(
+                    assessment,
+                    verdict=elevated_verdict,
+                    reasons=assessment.reasons + extra_reasons,
+                )
             results.append(
                 PreOpenCheckItemView(
                     instrument_id=meta.instrument_id,
@@ -326,15 +379,10 @@ class PreOpenCheckQueryService:
                     atr_20=ref.atr_20,
                     adv_20_shares=ref.adv_20_shares,
                     assessment=assessment,
+                    overnight_minefields=item_minefields,
                 )
             )
 
-        exec_n = sum(1 for r in results if r.assessment.verdict == "executable")
-        chase_n = sum(1 for r in results if r.assessment.verdict == "chase_warning")
-        tight_n = sum(1 for r in results if r.assessment.verdict == "tight_liquidity")
-        blocked_n = sum(
-            1 for r in results if r.assessment.verdict == "halted_or_limit_blocked"
-        )
         freshness: ApiIntradayFreshness = (
             quote_freshness
             if full_quotes
@@ -344,18 +392,59 @@ class PreOpenCheckQueryService:
                 else "intraday_live_ephemeral"
             )
         )
-        return PreOpenCheckView(
-            as_of_date=as_of_date,
-            account_id=account_id,
+        return _build_pre_open_view(
+            header=header,
             freshness_semantics=freshness,
-            market_session=gate.market_session,
-            short_circuited=False,
-            short_circuit_reason=None,
-            fetched_at=now_cst,
+            overnight=overnight,
             degraded_reason="; ".join(degraded_notes) if degraded_notes else None,
-            executable_count=exec_n,
-            chase_warning_count=chase_n,
-            tight_liquidity_count=tight_n,
-            blocked_count=blocked_n,
             items=tuple(results),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class _PreOpenHeader:
+    as_of_date: date
+    account_id: str | None
+    fetched_at: datetime
+    gate: LiveSessionGate
+
+
+def _build_pre_open_view(
+    *,
+    header: _PreOpenHeader,
+    freshness_semantics: ApiIntradayFreshness,
+    overnight: OvernightDiffSnapshot,
+    degraded_reason: str | None = None,
+    items: tuple[PreOpenCheckItemView, ...] = (),
+) -> PreOpenCheckView:
+    short_circuited = not header.gate.allow_live_network
+    return PreOpenCheckView(
+        as_of_date=header.as_of_date,
+        account_id=header.account_id,
+        freshness_semantics=freshness_semantics,
+        market_session=header.gate.market_session,
+        short_circuited=short_circuited,
+        short_circuit_reason=(
+            header.gate.short_circuit_reason if short_circuited else None
+        ),
+        fetched_at=header.fetched_at,
+        degraded_reason=degraded_reason,
+        executable_count=sum(1 for r in items if r.assessment.verdict == "executable"),
+        chase_warning_count=sum(
+            1 for r in items if r.assessment.verdict == "chase_warning"
+        ),
+        tight_liquidity_count=sum(
+            1 for r in items if r.assessment.verdict == "tight_liquidity"
+        ),
+        blocked_count=sum(
+            1 for r in items if r.assessment.verdict == "halted_or_limit_blocked"
+        ),
+        items=items,
+        wave4_status=overnight.wave4_status,
+        wave4_ready_datasets=overnight.wave4_ready_datasets,
+        wave4_pending_datasets=overnight.wave4_pending_datasets,
+        signal_package_date=overnight.signal_package_date,
+        signal_package_lake_generation_id=overnight.signal_package_lake_generation_id,
+        current_lake_generation_id=overnight.current_lake_generation_id,
+        cross_market_overnight_alerts=overnight.cross_market_alerts,
+    )

@@ -14,15 +14,18 @@ import { useNavigationTrailStore } from "@/features/navigation";
 import { useUIPreferences } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
-import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { formatSignedPct, pctDirectionClass, shanghaiTodayIso } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
 import {
+	adaptTodayPreOpenCheck,
 	bookTodayPendingCorporateAction,
 	type HomeAccountOption,
 	resolveHomeAccountSelection,
+	runTodayPreOpenCheck,
 	type TodayPendingCorporateActionViewModel,
+	type TodayPreOpenSummaryViewModel,
 } from "../api/today-summary";
 import { todaySummaryKeys, useTodaySummary } from "../hooks";
 import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
@@ -103,7 +106,19 @@ export function HomePage({
 	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [quickChartTarget, setQuickChartTarget] = useState<TodayQuickChartTarget | null>(null);
+	const [todayPreOpenVm, setTodayPreOpenVm] = useState<TodayPreOpenSummaryViewModel | null>(null);
+	const [todayPreOpenError, setTodayPreOpenError] = useState<string | null>(null);
+	const todayPreOpenEpochRef = useRef(0);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	useEffect(() => {
+		void clockMode;
+		void clockAsOfDate;
+		void defaultHomeAccount;
+		todayPreOpenEpochRef.current += 1;
+		setTodayPreOpenVm(null);
+		setTodayPreOpenError(null);
+	}, [clockAsOfDate, clockMode, defaultHomeAccount]);
 
 	useEffect(() => {
 		setSortMode(initialSortMode);
@@ -250,6 +265,69 @@ export function HomePage({
 			? signalPlansProgress.plans.length
 			: (vm?.activeStrategySignals.reduce((acc, s) => acc + s.target_count, 0) ?? 0);
 
+	const preOpenRequestItems = useMemo(() => {
+		const byInstrument = new Map<
+			number,
+			{ readonly instrument_id: number; readonly side: "buy" | "sell"; readonly stop_loss_price?: number }
+		>();
+		for (const plan of signalPlansProgress.plans) {
+			const stopNum = plan.stop_price != null ? Number(plan.stop_price) : Number.NaN;
+			byInstrument.set(plan.instrument_id, {
+				instrument_id: plan.instrument_id,
+				side: plan.side === "sell" ? "sell" : "buy",
+				...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
+			});
+		}
+		for (const item of vm?.accountPnl?.contributions ?? []) {
+			if (byInstrument.has(item.instrumentId)) continue;
+			const matchedPlan = signalPlansProgress.byInstrumentId.get(item.instrumentId);
+			const stopNum = matchedPlan?.stop_price != null ? Number(matchedPlan.stop_price) : Number.NaN;
+			byInstrument.set(item.instrumentId, {
+				instrument_id: item.instrumentId,
+				side: "sell",
+				...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
+			});
+		}
+		for (const alert of vm?.watchlistAlerts ?? []) {
+			if (byInstrument.has(alert.instrument_id)) continue;
+			byInstrument.set(alert.instrument_id, {
+				instrument_id: alert.instrument_id,
+				side: "buy",
+			});
+		}
+		return Array.from(byInstrument.values()).slice(0, 30);
+	}, [
+		signalPlansProgress.byInstrumentId,
+		signalPlansProgress.plans,
+		vm?.accountPnl?.contributions,
+		vm?.watchlistAlerts,
+	]);
+
+	const todayPreOpenMutation = useMutation({
+		mutationFn: async () => {
+			const epoch = ++todayPreOpenEpochRef.current;
+			setTodayPreOpenError(null);
+			const asOfDate =
+				clockMode === "live" ? shanghaiTodayIso() : (clockAsOfDate ?? vm?.asOfDate ?? shanghaiTodayIso());
+			const firstStrategyId = vm?.activeStrategySignals?.[0]?.strategy_id;
+			const dto = await runTodayPreOpenCheck({
+				as_of_date: asOfDate,
+				clock_mode: clockMode,
+				...(vm?.accountPnl?.accountId ? { account_id: vm.accountPnl.accountId } : {}),
+				...(firstStrategyId ? { strategy_id: firstStrategyId } : {}),
+				items: preOpenRequestItems,
+			});
+			return { epoch, vm: adaptTodayPreOpenCheck(dto) };
+		},
+		onSuccess: ({ epoch, vm: nextVm }) => {
+			if (epoch !== todayPreOpenEpochRef.current) return;
+			setTodayPreOpenVm(nextVm);
+		},
+		onError: (err) => {
+			setTodayPreOpenError(describeApiError(err));
+		},
+	});
+
 	const leftPane = (
 		<div data-testid="today-canvas" className="day-sheet flex min-h-full flex-col bg-(--surface-panel-base)">
 			<header className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2">
@@ -263,6 +341,18 @@ export function HomePage({
 					<DataLineageCapsule summary={vm?.dataLineageSummary} testId="today-data-lineage-capsule" />
 				</div>
 				<div className="flex items-center gap-3 text-xs text-(--text-tertiary)">
+					{clockMode !== "historical" && preOpenRequestItems.length > 0 && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="today-preopen-check-btn"
+							disabled={todayPreOpenMutation.isPending}
+							onClick={() => todayPreOpenMutation.mutate()}
+						>
+							{todayPreOpenMutation.isPending ? "盘前复核中…" : "09:20 盘前复核"}
+						</Button>
+					)}
 					<Link to="/portfolio/review" className="hover:text-(--text-primary) hover:underline">
 						复盘与归因
 					</Link>
@@ -297,6 +387,69 @@ export function HomePage({
 						reconcileOpen={reconcileOpen}
 						onToggleReconcile={() => setReconcileOpen((prev) => !prev)}
 					/>
+
+					{/* 1b. Conditional 09:20 Pre-Open Auction + Wave 4 Overnight Diff Strip */}
+					{(todayPreOpenVm || todayPreOpenError) && (
+						<section
+							aria-label="09:20 盘前复核摘要"
+							data-testid="today-preopen-summary-strip"
+							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs"
+						>
+							{todayPreOpenError ? (
+								<span role="alert" className="text-(--risk-critical-fg)">
+									盘前复核失败：{todayPreOpenError}
+								</span>
+							) : (
+								todayPreOpenVm && (
+									<>
+										<div className="flex flex-wrap items-center gap-2 font-tabular">
+											<span className="font-semibold text-(--text-primary)">09:20 盘前复核</span>
+											<span className="text-(--status-ok-fg)">可执行 {todayPreOpenVm.executableCount}</span>
+											<span className="text-(--status-warn-fg)">追高 {todayPreOpenVm.chaseWarningCount}</span>
+											<span className="text-(--status-danger-fg)">拦截 {todayPreOpenVm.blockedCount}</span>
+											{todayPreOpenVm.nearUpLimitCount > 0 && (
+												<span className="text-(--risk-medium-fg)">逼近涨停 {todayPreOpenVm.nearUpLimitCount}</span>
+											)}
+											{todayPreOpenVm.etfPremiumCount > 0 && (
+												<span className="text-(--risk-medium-fg)">ETF溢价 {todayPreOpenVm.etfPremiumCount}</span>
+											)}
+											{todayPreOpenVm.gapStopCount > 0 && (
+												<span className="text-(--risk-critical-fg)">破1R止损 {todayPreOpenVm.gapStopCount}</span>
+											)}
+											{todayPreOpenVm.overnightMinefieldCount > 0 && (
+												<span className="text-(--risk-critical-fg)">
+													隔夜排雷 {todayPreOpenVm.overnightMinefieldCount}
+												</span>
+											)}
+										</div>
+										<div className="flex flex-wrap items-center gap-2">
+											{todayPreOpenVm.wave4Status === "pending" && (
+												<span
+													data-testid="today-wave4-pending-badge"
+													className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 font-medium text-(--risk-medium-fg)"
+												>
+													隔夜公告补拉中（未知）
+												</span>
+											)}
+											{todayPreOpenVm.wave4Status === "ready" && (
+												<span data-testid="today-wave4-ready-badge" className="text-(--status-ok-fg)">
+													Wave 4 已就绪
+												</span>
+											)}
+											{todayPreOpenVm.crossMarketAlertCount > 0 && (
+												<span data-testid="today-cross-market-count" className="text-(--risk-medium-fg)">
+													跨市场异动 {todayPreOpenVm.crossMarketAlertCount} 项
+												</span>
+											)}
+											<Link to="/portfolio/signals" className="text-(--text-link) hover:underline">
+												前往信号台
+											</Link>
+										</div>
+									</>
+								)
+							)}
+						</section>
+					)}
 
 					{/* 2. Conditional V15 Priority Decision AlertRibbon (only when urgent conflict exists) */}
 					{vm.priorityDecision && (

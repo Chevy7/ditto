@@ -4,11 +4,11 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（承接 [Stage S5 · local-216](local-216.md) 之后、签发 `v0.1.0` 并执行“停止基建改造转入纯量化研究”前的终局工程硬化收官票）
+- 父票：无（承接已核销的 Stage S5 `local-216` 之后、签发 `v0.1.0` 并执行“停止基建改造转入纯量化研究”前的终局工程硬化收官票）
 - 权威规范：[领域词汇表](../../../CONTEXT.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [可观测性规范](../../architecture/observability-standards.md) · [OpenAPI 契约与兼容性](../../../contracts/openapi/README.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- 关联：[local-216](local-216.md)（前置 Stage S5 个人实盘决策信任闭环） · `local-221`（已核销，34 表正交湖与三库 `STRICT` 基线） · `local-222`（已核销，摄取 DAG、自愈与 AST 单策略信号门） · `local-223`（已核销，单栈宽事件日志与 Python 依赖纯化） · `local-224`（已核销，跨市场 37 表与实时六组看板） · `local-204`（已核销，39 表多资产与零 DI 研究门面）
-- Blocked by：[local-216](local-216.md)（保持单一串行 Frontier：待 `S5A → S5B → S5C` 合入后紧接执行本票 `H1 → H2 → H3` 并签发 `v0.1.0` Tag）
-- 创建：2026-12-23 · 更新：2026-12-23
+- 关联：`local-216`（已核销，Stage S5 个人实盘决策信任闭环） · `local-221`（已核销，34 表正交湖与三库 `STRICT` 基线） · `local-222`（已核销，摄取 DAG、自愈与 AST 单策略信号门） · `local-223`（已核销，单栈宽事件日志与 Python 依赖纯化） · `local-224`（已核销，跨市场 37 表与实时六组看板） · `local-204`（已核销，39 表多资产与零 DI 研究门面）
+- Blocked by：无（前置 Stage S5 `local-216` 已核销；当前唯一无阻塞 Pre-`v0.1.0` 终局封板硬化 Frontier，执行 `H1 → H2 → H3` 并签发 `v0.1.0` Tag）
+- 创建：2026-12-23 · 更新：2026-12-24
 - GitHub 同步：无
 
 ---
