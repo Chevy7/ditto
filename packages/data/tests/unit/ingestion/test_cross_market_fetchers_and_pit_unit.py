@@ -118,9 +118,9 @@ def _kline_row(day: date, o: float, h: float, lo: float, c: float) -> list[objec
 
 
 @pytest.mark.unit
-def test_37_table_contracts_waves_dependencies_and_schema_dictionary() -> None:
-    """Exit criterion 1: 37 tables, zero cross tables, basis depends on fut_cn."""
-    assert len(LAKE_DATASET_SPECS) == 37
+def test_39_table_contracts_waves_dependencies_and_schema_dictionary() -> None:
+    """Exit criterion 1: 39 tables, zero cross tables, basis depends on fut_cn."""
+    assert len(LAKE_DATASET_SPECS) == 39
     assert set(LAKE_FIELD_CONTRACTS) == set(LAKE_DATASET_SPECS)
     assert set(LAKE_SCHEMAS) == set(LAKE_DATASET_SPECS)
     assert all("cross" not in key for key in LAKE_DATASET_SPECS)
@@ -790,8 +790,8 @@ def test_doctor_validates_all_37_tables_and_cross_market_fk_existence(
     )
     report = doctor.run()
     assert report.ok is True, f"Doctor failed: {report.checks}"
-    assert report.parquet_files_checked == 37
-    assert report.dataset_watermarks_count == 37
+    assert report.parquet_files_checked == 39
+    assert report.dataset_watermarks_count == 39
 
 
 @pytest.mark.unit

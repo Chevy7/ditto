@@ -185,6 +185,9 @@ export function SystemOverviewRight({
 						{health.latest_backup.error && (
 							<p className="mt-0.5 truncate text-(--status-danger-fg)">错误：{health.latest_backup.error}</p>
 						)}
+						<p className="mt-0.5 text-(--text-tertiary)">
+							注：外部信号目录 &lt;state_root&gt;/external_signals 属用户自管区，不纳入 SQLite 热备。
+						</p>
 					</div>
 				)}
 

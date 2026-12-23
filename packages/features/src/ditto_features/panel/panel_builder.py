@@ -22,6 +22,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_features.custom_factors import ExternalAlphaSignalStorePort
 from ditto_features.errors import PanelDatasetNotReadyError
 from ditto_features.expression.aliases import normalize_dsl_column_name
+from ditto_features.panel._cb_panel import build_cb_base_panel
 from ditto_features.panel.etf_price_limits import etf_limit_expr
 from ditto_features.panel.external_signals import (
     ExternalSignalRegistryService,
@@ -37,10 +38,12 @@ from ditto_features.panel.tradable_mask import TradableMaskConfig
 __all__ = [
     "AssetClass",
     "FactorPanelBuilder",
+    "PanelAssetClass",
     "PanelBuildRequest",
 ]
 
 type AssetClass = Literal["stock", "etf"]
+type PanelAssetClass = Literal["stock", "etf", "cb"]
 
 _EQUITY_BASE_QUERY_COLUMNS: tuple[str, ...] = (
     "instrument_id",
@@ -376,7 +379,7 @@ class PanelBuildRequest:
     clock: QueryClock
     start_date: date
     end_date: date
-    asset_class: AssetClass = "stock"
+    asset_class: PanelAssetClass = "stock"
     dependencies: tuple[str, ...] = ()
     lookback_days: int = 0
     instrument_ids: tuple[int, ...] | None = None
@@ -433,6 +436,15 @@ class FactorPanelBuilder:
         )
         if request.asset_class == "etf":
             panel = self._build_etf_base(request, padded_start, effective_end)
+        elif request.asset_class == "cb":
+            panel = build_cb_base_panel(
+                lake=self._lake,
+                reference_store=self._reference_store,
+                clock=request.clock,
+                start_date=padded_start,
+                end_date=effective_end,
+                instrument_ids=request.instrument_ids,
+            )
         else:
             panel = self._build_equity_base(request, padded_start, effective_end)
 

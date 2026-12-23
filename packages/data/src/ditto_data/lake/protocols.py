@@ -28,7 +28,7 @@ __all__ = [
     "RawLakeReader",
 ]
 
-type BarSpineDatasetKey = Literal["eq_bar_daily", "etf_bar_daily"]
+type BarSpineDatasetKey = Literal["eq_bar_daily", "etf_bar_daily", "cb_bar_daily"]
 
 
 @runtime_checkable

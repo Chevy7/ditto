@@ -163,6 +163,7 @@ class JointCashBacktestResult:
     blocked_limit_order_count: int = 0
     deferred_suspended_order_count: int = 0
     cash_dividends_cny: float = 0.0
+    gc001_real_rate_coverage_ratio: float = 0.0
 
 
 def _calendar_days_between(prev_iso: str, cur_iso: str) -> int:
@@ -265,6 +266,8 @@ class _JointSimState:
     last_close: dict[int, float] = field(default_factory=dict)
     prev_date: str | None = None
     prev_gc001_rate: float | None = None
+    gc001_real_rate_days: int = 0
+    gc001_total_rate_days: int = 0
     prev_net_eq: float = 0.0
     prev_hedged_eq: float = 0.0
 
@@ -278,6 +281,9 @@ def _credit_gc001_interest(
     gc = state.cfg.gc001
     if state.prev_date is None or gc is None or not gc.enabled:
         return
+    state.gc001_total_rate_days += 1
+    if state.prev_gc001_rate is not None:
+        state.gc001_real_rate_days += 1
     cal_days = _sse_gc001_occupancy_days(
         prev_date=state.prev_date, cur_date=cur_date, next_date=next_date
     )
@@ -718,6 +724,11 @@ def _build_result(
         blocked_limit_order_count=primary_pool.blocked_limit_order_count,
         deferred_suspended_order_count=primary_pool.deferred_suspended_order_count,
         cash_dividends_cny=primary_pool.cash_dividends_cny,
+        gc001_real_rate_coverage_ratio=(
+            state.gc001_real_rate_days / float(state.gc001_total_rate_days)
+            if state.gc001_total_rate_days > 0
+            else 0.0
+        ),
     )
 
 
@@ -843,5 +854,7 @@ def simulate_joint_cash_multi_strategy(
         state.prev_date = d
         if gc001_rates_by_date is not None and d in gc001_rates_by_date:
             state.prev_gc001_rate = float(gc001_rates_by_date[d])
+        else:
+            state.prev_gc001_rate = None
 
     return _build_result(state, ordered_dates=ordered_dates, hedge_active=hedge_active)

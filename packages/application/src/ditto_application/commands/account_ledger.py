@@ -20,9 +20,10 @@ from ditto_execution.statements import (
     StatementParserFormat,
     StatementParseValidationError,
     SymbolResolver,
-    parse_statement,
+    parse_account_statement,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import CBProfileRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -41,6 +42,7 @@ from ditto_portfolio.account_projection import (
     resolve_control_state,
 )
 
+from ditto_application.commands._cb_conversion import resolve_cb_conversion_items
 from ditto_application.commands.account_reconciliation import (
     AccountSnapshotReconciliationResult,
     BrokerPositionSnapshotInput,
@@ -479,6 +481,7 @@ class ManualAccountCommandHandler:
         attachment_store: AttachmentStorePort | None = None,
         symbol_resolver: SymbolResolver | None = None,
         instrument_label_lookup: InstrumentLabelLookup | None = None,
+        cb_profile_lookup: Callable[[int], CBProfileRow | None] | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
@@ -486,6 +489,7 @@ class ManualAccountCommandHandler:
         self._attachment_store = attachment_store
         self._symbol_resolver = symbol_resolver
         self._instrument_label_lookup = instrument_label_lookup
+        self._cb_profile_lookup = cb_profile_lookup
 
     def reconcile_snapshot(
         self,
@@ -748,25 +752,32 @@ class ManualAccountCommandHandler:
             else f"csv:{sha256(raw_bytes).hexdigest()[:16]}"
         )
         try:
-            parsed = parse_statement(
+            parsed = parse_account_statement(
                 raw_content,
                 parser_format=parser_format,
                 actor=actor,
                 batch_key=resolved_batch_key,
+                account_id=account.account_id,
                 symbol_resolver=self._symbol_resolver,
                 merge_same_order=merge_same_order,
             )
         except StatementParseValidationError as exc:
             raise AppCommandError(str(exc)) from exc
 
+        resolved_items, cb_errors = resolve_cb_conversion_items(
+            account_id=account.account_id,
+            items=parsed.items,
+            journal=self._journal,
+            cb_profile_lookup=self._cb_profile_lookup,
+        )
         existing_events = tuple(self._journal.list_events(account_id))
         now = self._clock()
         base_as_of = (
             max(ev.trade_date for ev in existing_events)
             if existing_events
             else (
-                max(it.event.trade_date for it in parsed.items)
-                if parsed.items
+                max(it.event.trade_date for it in resolved_items)
+                if resolved_items
                 else now.date().isoformat()
             )
         )
@@ -781,11 +792,14 @@ class ManualAccountCommandHandler:
             CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
             for e in parsed.errors
         ]
+        errors.extend(
+            CsvImportErrorRow(row_number=rn, reason=msg) for rn, msg in cb_errors
+        )
         warnings = list(parsed.warnings)
         candidate_new_events: list[AccountEvent] = []
         counts = {"new": 0, "duplicate": 0, "conflict": 0}
 
-        for item in parsed.items:
+        for item in resolved_items:
             p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
                 account=account,
                 item=item,
@@ -858,11 +872,12 @@ class ManualAccountCommandHandler:
             batch_idempotency_key=batch_idempotency_key,
         )
         try:
-            parsed = parse_statement(
+            parsed = parse_account_statement(
                 raw_input,
                 parser_format=parser_format,
                 actor=actor,
                 batch_key=resolved_batch_key,
+                account_id=account.account_id,
                 symbol_resolver=self._symbol_resolver,
                 merge_same_order=merge_same_order,
             )
@@ -959,15 +974,24 @@ class ManualAccountCommandHandler:
         parsed: StatementParseResult,
     ) -> tuple[list[AccountEvent], list[str], list[CsvImportErrorRow]]:
         now = self._clock()
+        resolved_items, cb_errors = resolve_cb_conversion_items(
+            account_id=account.account_id,
+            items=parsed.items,
+            journal=self._journal,
+            cb_profile_lookup=self._cb_profile_lookup,
+        )
         errors: list[CsvImportErrorRow] = [
             CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
             for e in parsed.errors
         ]
+        errors.extend(
+            CsvImportErrorRow(row_number=rn, reason=msg) for rn, msg in cb_errors
+        )
         candidate_new_events: list[AccountEvent] = []
         replayed_event_ids: list[str] = []
         seen_in_batch: dict[str, AccountEvent] = {}
 
-        for item in parsed.items:
+        for item in resolved_items:
             p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
                 account=account,
                 item=item,

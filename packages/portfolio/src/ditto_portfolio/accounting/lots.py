@@ -17,12 +17,15 @@ from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 
 __all__ = [
+    "CbConversionTransferRequest",
+    "CbConversionTransferResult",
     "LotConsumption",
     "PositionLot",
     "add_position_lot",
     "apply_bonus_shares_to_lots",
     "consume_lots_fifo",
     "rescale_lots_for_conversion",
+    "transfer_cb_lots_to_stock",
 ]
 
 _ZERO = Decimal("0")
@@ -269,4 +272,62 @@ def apply_bonus_shares_to_lots(
         instrument_id=instrument_id,
         target_total_shares=target_total,
         exact_fn=lambda lot: lot.shares * ratio,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CbConversionTransferRequest:
+    """Parameters for transferring FIFO convertible bond lots into a stock lot."""
+
+    cb_instrument_id: int
+    convert_cb_shares: Decimal
+    stock_instrument_id: int
+    stock_ticker: str
+    converted_stock_shares: Decimal
+    trade_date: date
+    transfer_pair_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class CbConversionTransferResult:
+    """Cost-conserving result of converting convertible bond lots into stock."""
+
+    updated_lots: tuple[PositionLot, ...]
+    created_stock_lot: PositionLot
+    transferred_cost_cny: Decimal
+    cash_delta_cny: Decimal = _ZERO
+
+
+def transfer_cb_lots_to_stock(
+    lots: Sequence[PositionLot],
+    request: CbConversionTransferRequest,
+) -> CbConversionTransferResult:
+    """
+    Transfer 100% of FIFO-consumed CB ``PositionLot`` book cost into a stock lot.
+
+    Invariants:
+    - ``cash_delta_cny == Decimal("0")``
+    - ``created_stock_lot.total_cost_cny == consumed_cb_cost`` (100% cost conservation)
+    - ``created_stock_lot.acquired_date == trade_date`` (holding period resets)
+    - ``created_stock_lot.cum_taxable_div_per_share == Decimal("0")``
+    """
+    consumption = consume_lots_fifo(
+        lots,
+        instrument_id=request.cb_instrument_id,
+        shares_to_consume=request.convert_cb_shares,
+    )
+    stock_lot = PositionLot(
+        lot_id=f"cbconv:{request.transfer_pair_id}",
+        instrument_id=request.stock_instrument_id,
+        ticker=request.stock_ticker,
+        acquired_date=request.trade_date,
+        shares=request.converted_stock_shares,
+        total_cost_cny=consumption.consumed_cost_cny,
+        cum_taxable_div_per_share=_ZERO,
+    )
+    return CbConversionTransferResult(
+        updated_lots=add_position_lot(consumption.remaining_lots, stock_lot),
+        created_stock_lot=stock_lot,
+        transferred_cost_cny=consumption.consumed_cost_cny,
+        cash_delta_cny=_ZERO,
     )

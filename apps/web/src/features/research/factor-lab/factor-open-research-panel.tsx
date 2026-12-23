@@ -304,7 +304,9 @@ export function FactorOpenResearchPanel({
 				{externalSignals.length === 0 ? (
 					<p className="text-xs text-(--text-tertiary)">
 						暂无已注册外部信号。亦可在 Jupyter 中调用{" "}
-						<code className="font-data">ditto_application.processes.research.sdk.register_external_signal</code>。
+						<code className="font-data">from ditto_application.research import open_research_client</code>
+						（外部信号文件须存放于 <code className="font-data">&lt;state_root&gt;/external_signals</code>{" "}
+						用户自管白名单目录）。
 					</p>
 				) : (
 					<ul className="max-h-44 space-y-1 overflow-y-auto" data-testid="ext-signal-list">

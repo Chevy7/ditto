@@ -116,8 +116,10 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
     assert ws.reference_store.user_version() == 3
     assert ws.catalog_store.user_version() == 2
 
-    # 1) Invalid schema / missing columns fail closed
-    bad_csv = tmp_path / "bad.csv"
+    # 1) Invalid schema / missing columns fail closed (inside whitelisted dir)
+    ext_dir = tmp_path / "external_signals"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    bad_csv = ext_dir / "bad.csv"
     bad_csv.write_text("trade_date,score\n2025-01-02,1.5\n", encoding="utf-8")
     with pytest.raises(AppValidationError, match="missing required columns"):
         ws.register_external_signal("bad_sig", bad_csv)
@@ -233,8 +235,10 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
     assert ws.custom_factor_store.delete_custom_factor(saved.factor_id) is True
     assert ws.list_custom_factors() == ()
 
-    # Evaluate external signal directly through Factor Lab SDK
-    sig_csv = tmp_path / "ext_alpha.csv"
+    # Evaluate external signal directly through Factor Lab SDK (inside whitelisted dir)
+    ext_dir = tmp_path / "external_signals"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    sig_csv = ext_dir / "ext_alpha.csv"
     csv_lines = ["trade_date,instrument_id,alpha_score"]
     for td in days:
         for i in range(1, 7):

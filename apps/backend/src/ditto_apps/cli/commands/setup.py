@@ -63,13 +63,15 @@ class SetupDiagnosis:
     probe_error: str | None = None
 
 
-# Explicit Tushare points requirement per lake dataset (authoritative 37 tables)
+# Explicit Tushare points requirement per lake dataset (authoritative 39 tables)
 TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
     "eq_bar_daily": (120, "日线行情与复权因子"),
     "eq_valuation_daily": (2000, "PE/PB/换手率/总市值"),
     "etf_bar_daily": (2000, "ETF 日线行情与复权"),
     "etf_nav_daily": (2000, "ETF 单位净值与场内份额"),
     "etf_dividend_events": (2000, "ETF 分红"),
+    "cb_bar_daily": (2000, "可转债日线行情、双低估值与因果强赎公告"),
+    "rate_exchange_repo_daily": (2000, "交易所逆回购日频加权利率 (GC001/R-001)"),
     "idx_bar_daily": (2000, "A 股宽基与申万指数行情"),
     "idx_global_bar_daily": (2000, "全球主要指数行情"),
     "idx_valuation_daily": (2000, "指数估值 PE/PB"),
@@ -116,7 +118,7 @@ def _tier_label(points: int) -> Literal["free_or_120", "standard_2000", "pro_500
 def build_tushare_tier_matrix(
     detected_points: int | None,
 ) -> tuple[DatasetTierSpec, ...]:
-    """Build exact 37-table capability & degradation matrix for detected points."""
+    """Build exact 39-table capability & degradation matrix for detected points."""
     effective_pts = detected_points if detected_points is not None else 0
     rows: list[DatasetTierSpec] = []
     for ds_key in REGISTERED_LAKE_DATASETS:
@@ -208,7 +210,7 @@ def run_setup_diagnosis(
     save_token: bool = True,
     probe_fn: Callable[[str], tuple[int | None, str | None]] = probe_tushare_points,
 ) -> SetupDiagnosis:
-    """Resolve/save token, probe Tushare tier, and compute 37-table degradation."""
+    """Resolve/save token, probe Tushare tier, and compute 39-table degradation."""
     resolved_token = (token or "").strip()
     credential_origin = "none"
     if resolved_token:
@@ -275,7 +277,7 @@ def setup(
     ] = None,
     check_only: Annotated[
         bool,
-        typer.Option("--check-only", help="仅检测积分档位与 37 表降级矩阵, 不写入配置"),
+        typer.Option("--check-only", help="仅检测积分档位与 39 表降级矩阵, 不写入配置"),
     ] = False,
     start_date: Annotated[
         str | None,
@@ -286,7 +288,7 @@ def setup(
         typer.Option("--json", help="输出机器可读 JSON 诊断结果"),
     ] = False,
 ) -> None:
-    """冷启动引导: 校验 Tushare 积分档位、输出 37 表降级矩阵与首日回补指引。"""
+    """冷启动引导: 校验 Tushare 积分档位、输出 39 表降级矩阵与首日回补指引。"""
     ctx_root = ctx.obj.get("data_root") if ctx.obj else None
     raw_root = data_root or (
         str(ctx_root) if isinstance(ctx_root, str) and ctx_root else None
@@ -342,7 +344,7 @@ def setup(
     if diag.probe_error:
         typer.echo(f"Probe: {diag.probe_error}", err=True)
     typer.echo(
-        f"\n37 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
+        f"\n39 表数据湖积分降级矩阵 ({diag.ready_datasets}/{diag.total_datasets} 就绪):"
     )
     for row in diag.matrix:
         mark = "OK  " if row.available else "DEGR"
@@ -351,6 +353,6 @@ def setup(
             f">= {row.required_points:<4} pts | {row.note}"
         )
     typer.echo(
-        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 37 表历史回补」"
+        "\n下一步: 启动 `ditto serve` 后在 /system 页面点击「启动 39 表历史回补」"
         f"(建议起始日 {suggested_start})。"
     )

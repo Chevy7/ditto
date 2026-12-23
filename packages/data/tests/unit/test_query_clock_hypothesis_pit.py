@@ -461,6 +461,46 @@ def _seed_fut_cn_bar_daily(
     )
     writer.write_partition("fut_cn_bar_daily", fut_cn_df, partition_key="2026")
     raw_frames["fut_cn_bar_daily"] = fut_cn_df
+    cb_df = pl.DataFrame(
+        {
+            "instrument_id": [1101] * n,
+            "trade_date": all_dates,
+            "open": [110.0] * n,
+            "high": [112.0] * n,
+            "low": [109.0] * n,
+            "close": [999.0 if d == _SENTINEL_DATE else 111.0 for d in all_dates],
+            "pre_close": [110.0] * n,
+            "volume": [10000.0] * n,
+            "amount": [1.11e6] * n,
+            "current_convert_price": [10.0] * n,
+            "conversion_value": [105.0] * n,
+            "conversion_premium_rate": [0.057] * n,
+            "pure_bond_value": [95.0] * n,
+            "pure_bond_premium_rate": [0.168] * n,
+            "active_call_waiver_until": [None] * n,
+            "call_status": ["none"] * n,
+        }
+    )
+    writer.write_partition("cb_bar_daily", cb_df, partition_key="2026")
+    raw_frames["cb_bar_daily"] = cb_df
+    repo_df = pl.DataFrame(
+        {
+            "instrument_id": [204001] * n,
+            "trade_date": all_dates,
+            "open_rate": [0.02] * n,
+            "high_rate": [0.025] * n,
+            "low_rate": [0.018] * n,
+            "close_rate": [0.99 if d == _SENTINEL_DATE else 0.021 for d in all_dates],
+            "pre_close_rate": [0.02] * n,
+            "weighted_avg_rate": [
+                0.99 if d == _SENTINEL_DATE else 0.0205 for d in all_dates
+            ],
+            "volume": [5000.0] * n,
+            "amount": [5.0e9] * n,
+        }
+    )
+    writer.write_partition("rate_exchange_repo_daily", repo_df, partition_key="2026")
+    raw_frames["rate_exchange_repo_daily"] = repo_df
 
 
 def _seed_available_date_datasets(
@@ -1336,13 +1376,13 @@ def test_lake_query_service_fails_closed_without_query_clock(
 # ---------------------------------------------------------------------------
 
 
-def test_seeded_lake_covers_all_37_datasets_25_families_and_7_rules(
+def test_seeded_lake_covers_all_39_datasets_27_families_and_7_rules(
     seeded_lake: SeededPitLake,
 ) -> None:
     """Verify all registered datasets, families, and rules are oracle-exact."""
     assert set(seeded_lake.raw_frames) == set(LAKE_DATASET_SPECS)
-    assert len(LAKE_DATASET_SPECS) == 37
-    assert len(list_lake_families()) == 25
+    assert len(LAKE_DATASET_SPECS) == 39
+    assert len(list_lake_families()) == 27
 
     seeded_rules = {
         LAKE_DATASET_SPECS[key].visibility_rule

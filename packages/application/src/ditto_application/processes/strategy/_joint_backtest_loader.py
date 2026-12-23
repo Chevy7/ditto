@@ -633,3 +633,68 @@ def build_futures_bar_point(
         basis=_opt_float(row.get("basis")),
         is_roll_day=bool(row.get("is_roll_day") or False),
     )
+
+
+def _resolve_repo_instrument_ids(
+    reference_store: ReferenceReaderPort,
+) -> tuple[int | None, int | None]:
+    preferred_iid: int | None = None
+    fallback_iid: int | None = None
+    repo_rows = reference_store.list_instruments(asset_class="repo")
+    if isinstance(repo_rows, Sequence):
+        for row in repo_rows:
+            code = row.ts_code.upper()
+            if code == "204001.SH":
+                preferred_iid = row.instrument_id
+            elif code == "131810.SZ":
+                fallback_iid = row.instrument_id
+    return preferred_iid, fallback_iid
+
+
+def load_exchange_repo_rates(
+    *,
+    clock: QueryClock,
+    start_date: date,
+    cutoff: date,
+    lake_query: LakeQueryService,
+    reference_store: ReferenceReaderPort,
+) -> dict[str, float]:
+    """
+    Load real ``rate_exchange_repo_daily`` annualized rates (``0..1``) via lake query.
+
+    Prefers SSE ``204001.SH`` (GC001) and falls back to SZSE ``131810.SZ`` (R-001)
+    when GC001 is missing for a date.
+    """
+    preferred_iid, fallback_iid = _resolve_repo_instrument_ids(reference_store)
+    target_iids = [i for i in (preferred_iid, fallback_iid) if i is not None]
+    try:
+        df = lake_query.query(
+            "rate_exchange_repo_daily",
+            clock=clock,
+            start_date=start_date - timedelta(days=10),
+            end_date=cutoff,
+            instrument_ids=target_iids or None,
+        )
+    except (FileNotFoundError, KeyError, LookupError):
+        return {}
+    if not isinstance(df, pl.DataFrame) or df.is_empty():
+        return {}
+
+    primary: dict[str, float] = {}
+    secondary: dict[str, float] = {}
+    for row in df.iter_rows(named=True):
+        td = row.get("trade_date")
+        iid_raw = row.get("instrument_id")
+        rate = _opt_float(row.get("weighted_avg_rate"))
+        if rate is None:
+            rate = _opt_float(row.get("close_rate"))
+        if td is None or iid_raw is None or rate is None or rate < 0.0:
+            continue
+        iso = td.isoformat() if isinstance(td, date) else str(td)[:_ISO_DATE_LEN]
+        target = (
+            primary
+            if preferred_iid is None or int(iid_raw) == preferred_iid
+            else secondary
+        )
+        target[iso] = rate
+    return {**secondary, **primary}

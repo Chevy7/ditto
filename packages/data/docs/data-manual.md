@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.6（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217..223` + Phase G8 `G8A`/`G8B` 37 表跨市场正交湖）
+- **版本**：v3.7（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217..224` + Stage S4 `local-204` 39 表跨市场多资产正交湖）
 - **最后更新**：2026-12-23
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
@@ -26,7 +26,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 
 | 存储域 | 默认相对路径（`DITTO_STATE_ROOT` 下） | 职责与灾备等级 |
 | --- | --- | --- |
-| **`lake`** | `lake/` | Tier 1 Golden Parquet 数据湖（37 张分品类正交表，Zstd level 3，`row_group_size = 131_072`，`statistics="full"` + `data_page_size = 65_536`）；可由上游重拉重建 |
+| **`lake`** | `lake/` | Tier 1 Golden Parquet 数据湖（39 张分品类正交表，Zstd level 3，`row_group_size = 131_072`，`statistics="full"` + `data_page_size = 65_536`）；可由上游重拉重建 |
 | **`reference`** | `reference/reference.sqlite` | `v3` `STRICT` 7 张单数主数据表（`instrument` [10 类正交 `asset_class`]、`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`、`instrument_alias` [含外键前导索引]、`trading_calendar`，其中 5 张紧凑表启用 `WITHOUT ROWID`）；**RPO=0，纳入每日 Wave 3 `--profile core` 强制热备**，确保 `instrument_id` 跨湖重建永不漂移 |
 | **`workstation`** | `workstation/workstation.sqlite` + `attachments/` | 单事件溯源三账户账本（`Model`/`Paper`/`Manual`）、策略/信号/组合/复盘/告警偏好；**RPO=0，纳入每日 `--profile core` 强制热备** |
 | **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_v2_checkpoint.json` | `v2` `STRICT` 6 张单数运维表：数据湖分区代际（`lake_generation`）、水位（`dataset_watermark` `WITHOUT ROWID`）、摄取记录（`ingestion_run`）、DQ 隔离台账（`dq_anomaly`，仅保留 `instrument_id` 并带 `WHERE disposition = 'open'` 部分索引）、历史回写漂移日志（`historical_drift_log` 含 `json_valid`）与告警去重日志（`alert_dispatch_log`）；可重建 |
@@ -141,11 +141,11 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 - **`<singular_entity>`（ISO/IEC 11179-5 单数英文业务名词，严禁 `smart`/`alpha`/`hot`、供应商前缀 `ths`/`alfred` 或将单一证券代码写死在表名中）**。
 - **`<topology>`（4 类正交物理时间拓扑，全面淘汰 `_pit` 与 `_ttm` 表后缀）**：`_daily` / `_weekly` / `_monthly`（单一发布时钟固定频率网格）、`_vintages`（多版本重述序列）、`_events`（离散公告事件）、`_intervals`（已知生效轴链式零重叠半开区间，未完结段以 `9999-12-31` 非空哨兵封口）。
 
-### 4.2 全数据集清单（37 张分品类正交黄金表 + 后续 S4 扩展）
+### 4.2 全数据集清单（39 张分品类正交黄金表）
 
-> **去冗余与单源契约**：37 表全部声明 `criticality_tier`、`authority_tier`、`hard_dependencies` / `soft_ordering_dependencies`、`companion_coverage_anchor` 与 `max_staleness`；全湖事实表零 `ticker`/`source` 列、零 `_pit`/`_ttm`/`cross` 表，展示用 `ticker`/`name` 统一由消费边界经 `ReferenceStore` 内存 `O(1)` 缓存拼装，涨跌停布尔与 ETF 折溢价/份额流在面板与查询层动态无前视派生。
+> **去冗余与单源契约**：39 表全部声明 `criticality_tier`、`authority_tier`、`hard_dependencies` / `soft_ordering_dependencies`、`companion_coverage_anchor` 与 `max_staleness`；全湖事实表零 `ticker`/`source` 列、零 `_pit`/`_ttm`/`cross` 表，展示用 `ticker`/`name` 统一由消费边界经 `ReferenceStore` 内存 `O(1)` 缓存拼装，涨跌停布尔与 ETF 折溢价/份额流在面板与查询层动态无前视派生。
 
-| 规范 `dataset_key`（37 表） | 分区方式 | 自然主键（严禁含 `Float64` 列；括号注明可空主键列） | 归属波次 | 核心规范列非空率 SLA 下限 |
+| 规范 `dataset_key`（39 表） | 分区方式 | 自然主键（严禁含 `Float64` 列；括号注明可空主键列） | 归属波次 | 核心规范列非空率 SLA 下限 |
 | --- | --- | --- | --- | --- |
 | `eq_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | 交易行 `close`/`adj_factor`/`up_limit`/`limit_source` $\ge 99.9\%$（`is_st` 迁入 `ref_security_status_intervals`，`is_limit_*` 向量化派生） |
 | `eq_valuation_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | `total_market_cap`/`float_market_cap`/`free_float_turnover_rate` $\ge 99\%$ |
@@ -184,7 +184,8 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 | `ref_margin_eligibility_intervals` | 单文件 | `(instrument_id, effective_from)` | `wave4` | 零重叠、非空 `9999-12-31` 哨兵与 `is_margin_buy_eligible`/`available_date` 100%（含调出 `False` 退出跃迁） |
 | `macro_us_indicator_vintages` | 单文件 | `(indicator_code, obs_date, available_date)` | `wave4` + `weekly` | 非空 `available_date`（`strict > max(obs_date, realtime_start)`）100%，`%` 序列已乘 `0.01` |
 | `macro_cn_indicator_vintages` | 单文件 | `(indicator_code, obs_date, available_date)` | `wave3` + `weekly` | 非空 `available_date`/`obs_date`/`value`/`unit` 100%，无非交易日伪顺延 |
-| *(S4 扩展)* `cb_bar_daily` / `rate_exchange_repo_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave2` / `wave1` | 归属 `local-204`，`37 → 39` 表 |
+| `cb_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | `C2` 权限可降级；显式请求隐藏估值列（`conversion_value`/`conversion_premium_rate`/`pure_bond_value`/`pure_bond_premium_rate` 乘 `0.01` 存 `0..1`）且 `cb_call` 严格按 `available_date <= trade_date` 因果投影 `active_call_waiver_until`/`call_status`，`close` $\ge 99\%$（`2018-01-02` 起） |
+| `rate_exchange_repo_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | `C1`；上交所 `204001.SH`（`GC001`）+ 深交所 `131810.SZ`（`R-001`）`weighted_avg_rate`/`close_rate`（`0..1` 小数）$\ge 99\%$ |
 
 ---
 
@@ -211,7 +212,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 | 数据类别与代表表/列 | 业务时间锚点列 $B$ | 最早可见 `QueryClock` 槽位 | 时间语义依据 |
 | --- | --- | --- | --- |
-| **A 股/ETF/境内宽基与申万指数收盘行情、复权、涨跌停、估值、分档资金流、筹码、龙虎榜、触板榜、期指基差、中债日频曲线** | `trade_date = D` | **`POST_CLOSE(D)`** | `15:00` 收盘确定，`Wave 1 (17:30)` / `Wave 2 (20:15)` 实盘已齐备 |
+| **A 股/ETF/可转债/境内宽基与申万指数收盘行情、复权、涨跌停、估值、分档资金流、筹码、龙虎榜、触板榜、期指基差、中债与交易所逆回购日频曲线** | `trade_date = D`（注：`cb_bar_daily` 伴随 `cb_call` 公告按 `available_date = next_cn_trading_day(ann_date) <= trade_date` 因果投影） | **`POST_CLOSE(D)`** | `15:00` 收盘确定，`Wave 1 (17:30)` / `Wave 2 (20:15)` 实盘已齐备；转债不强赎公告杜绝回填至公告日前历史行 |
 | **上市公司财务三表、财务指标、TTM（`fin_*`）** | `eff_ann = coalesce(f_ann_date, ann_date) = A` | **`PRE_OPEN(next_cn_trading_day(A))`** | 对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)“自公告日次日起可用”，消除 `20:15` 后晚间公告前视 |
 | **全部公司行为与披露事件（业绩预告/快报/审计、分红 `imp_ann_date`/`ann_date`、回购、解禁、股东户数、股东增减持）** | `ann_date`（分红实施取 `imp_ann_date`）`= A` | **`PRE_OPEN(next_cn_trading_day(A))`** | 无盘中精确时间戳，经 `Wave 3 (22:15)` / `Wave 4 (08:45)` 收敛后于次一交易日盘前 100% 对齐 |
 | **境内 ETF 净值（`etf_nav_daily.unit_nav`/`accum_nav`）及大盘指数估值（`idx_valuation_daily`）** | `available_date` / `trade_date = D` | **`PRE_OPEN(next_cn_trading_day(D))`** | 官方 `fund_nav` `20:30+` 更新晚于 `20:15` Wave 2，`Wave 3/4` 入湖后次晨盘前稳定可得；折溢价在查询/面板层按 `QueryClock` 无前视动态派生 |
@@ -243,10 +244,10 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 | 时间梯队 | 物理起始日 | 涵盖数据集与制度里程碑 |
 | --- | --- | --- |
 | **T0 · 财报热身基期** | **`2008-01-01`** | `fin_statement_vintages`、`fin_metric_vintages`（含 `fina_indicator_vip`，新会计准则已实施，为 `2010+` 提供完整 8Q 与 TTM 基期） |
-| **T1 · 现代 A 股量化基准起点** | **`2010-01-01`** | `eq_bar_daily`（`stk_limit` 已完备）、`eq_valuation_daily`、`eq_moneyflow_daily`（`2010-01-04` 起）、`etf_bar_daily`、`etf_nav_daily`、`idx_bar_daily`、`idx_global_bar_daily`、`idx_valuation_daily`、`idx_constituent_weight_monthly`、`corp_dividend_events`、`etf_dividend_events`、`ref_industry_intervals`、`ref_security_status_intervals`、`fin_earnings_events`、`corp_share_unlock_events`、`corp_repurchase_events`、`corp_holder_count_events`、`corp_insider_trade_events`、`corp_equity_pledge_weekly`、`rate_cn_yield_daily`、`rate_us_yield_daily`、`fx_bar_daily`、`commodity_spot_bar_daily`、`macro_us_indicator_vintages`、`macro_cn_indicator_vintages` |
+| **T1 · 现代 A 股量化基准起点** | **`2010-01-01`** | `eq_bar_daily`（`stk_limit` 已完备）、`eq_valuation_daily`、`eq_moneyflow_daily`（`2010-01-04` 起）、`etf_bar_daily`、`etf_nav_daily`、`idx_bar_daily`、`idx_global_bar_daily`、`idx_valuation_daily`、`idx_constituent_weight_monthly`、`corp_dividend_events`、`etf_dividend_events`、`ref_industry_intervals`、`ref_security_status_intervals`、`fin_earnings_events`、`corp_share_unlock_events`、`corp_repurchase_events`、`corp_holder_count_events`、`corp_insider_trade_events`、`corp_equity_pledge_weekly`、`rate_cn_yield_daily`、`rate_us_yield_daily`、`rate_exchange_repo_daily`、`fx_bar_daily`、`commodity_spot_bar_daily`、`macro_us_indicator_vintages`、`macro_cn_indicator_vintages` |
 | **T2 · 两融与股指期货元年** | **`2010-03-31` / `2010-04-16`** | `eq_margin_daily`、`ref_margin_eligibility_intervals`（两融 `2010-03-31` 起）、`fut_index_basis_daily`（`IF` 上市 `2010-04-16` 起） |
 | **T3 · 申万一/二/三级行业全量起点** | **`2012-08-01`** | `sw_daily`（`SW2021` L1/L2/L3 共 `439` 条行业指数行情与 PE/PB 统一自 `2012-08-01` 起） |
-| **T4 · 现代特色微观数据集起点** | **`2018` / `2019` / `2020` / `2024`** | `eq_chip_distribution_daily`（`2018-01-02`）、`etf_limit` 接口（`2019-06-26`）、`eq_limit_hit_daily`（`2020-01-02`）、`idx_sector_moneyflow_daily`（`2024-09-10`） |
+| **T4 · 现代特色微观数据集起点** | **`2018` / `2019` / `2020` / `2024`** | `eq_chip_distribution_daily`（`2018-01-02`）、`cb_bar_daily`（`2018-01-02`）、`etf_limit` 接口（`2019-06-26`）、`eq_limit_hit_daily`（`2020-01-02`）、`idx_sector_moneyflow_daily`（`2024-09-10`） |
 
 ### 6.3 策略研究与参数校准“双窗口准则”
 

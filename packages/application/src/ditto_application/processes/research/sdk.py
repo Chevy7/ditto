@@ -51,6 +51,7 @@ from ditto_features.panel.external_signals import (
 from ditto_features.panel.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
+    PanelAssetClass,
     PanelBuildRequest,
 )
 from ditto_features.panel.pipeline import (
@@ -104,7 +105,7 @@ def _parse_date(value: date | str) -> date:
 class SdkPanelOptions:
     """Optional parameters for ``ResearchWorkspace.load_panel``."""
 
-    asset_class: AssetClass = "stock"
+    asset_class: PanelAssetClass = "stock"
     dependencies: tuple[str, ...] = ()
     as_of_date: date | str | None = None
     instrument_ids: tuple[int, ...] | None = None
@@ -219,9 +220,11 @@ class ResearchWorkspace:
             panel_builder=self._panel_builder,
             custom_factor_store=self._custom_factor_store,
             external_signal_store=self._external_signal_store,
+            external_signal_allowed_dirs=(self._external_signals_dir,),
         )
         self._external_signals = ExternalSignalRegistryService(
-            self._external_signal_store
+            self._external_signal_store,
+            state_root=self._state_root,
         )
         self._lake_market = LakeMarketReader(
             lake_query=self._lake_query,

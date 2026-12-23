@@ -37,7 +37,9 @@ __all__ = [
     "SymbolResolver",
     "TonghuashunStatementParser",
     "build_reference_symbol_resolver",
+    "compute_statement_row_fingerprint",
     "decode_statement_bytes",
+    "parse_account_statement",
     "parse_statement",
 ]
 
@@ -415,6 +417,7 @@ class StatementParser(Protocol):
         *,
         actor: str,
         batch_key: str,
+        account_id: str = "",
         symbol_resolver: SymbolResolver | None = None,
         merge_same_order: bool = True,
     ) -> StatementParseResult:
@@ -657,34 +660,51 @@ def _event_chronological_sort_key(
     )
 
 
+def compute_statement_row_fingerprint(
+    event: ParsedStatementEvent,
+    *,
+    account_id: str,
+    contract_no_or_row_ord: str,
+) -> str:
+    """Compute deterministic SHA-256 content fingerprint for one statement row."""
+    payload = "|".join(
+        (
+            account_id,
+            event.trade_date,
+            (
+                str(_instrument_id_int(event.instrument_id))
+                if event.instrument_id is not None
+                else ""
+            ),
+            event.event_type.value,
+            str(event.quantity.normalize()),
+            str(event.price.normalize()),
+            str(event.gross_amount.normalize()),
+            contract_no_or_row_ord,
+        )
+    )
+    return sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _business_fingerprint(
     *,
     parser_name: StatementFormat,
     event: ParsedStatementEvent,
     order_id: str | None,
     occurrence_index: int,
+    account_id: str = "",
 ) -> str:
-    payload = "|".join(
-        (
-            parser_name,
-            event.event_type.value,
-            event.trade_date,
-            event.executed_at or "",
-            (
-                str(_instrument_id_int(event.instrument_id))
-                if event.instrument_id is not None
-                else ""
-            ),
-            order_id or "",
-            str(event.quantity.normalize()),
-            str(event.price.normalize()),
-            str(event.gross_amount.normalize()),
-            str(event.fees.normalize()),
-            str(event.tax.normalize()),
-            str(occurrence_index),
-        )
+    _ = parser_name
+    contract_or_ord = (
+        f"{order_id}:{occurrence_index}"
+        if order_id and occurrence_index > 0
+        else (order_id or f"ord:{occurrence_index}")
     )
-    return sha256(payload.encode("utf-8")).hexdigest()
+    return compute_statement_row_fingerprint(
+        event,
+        account_id=account_id,
+        contract_no_or_row_ord=contract_or_ord,
+    )
 
 
 def _infer_cn_ts_code(raw_symbol: str) -> tuple[str, ...]:
@@ -791,10 +811,11 @@ class DittoStandardCsvParser:
         *,
         actor: str,
         batch_key: str,
+        account_id: str = "",
         symbol_resolver: SymbolResolver | None = None,
         merge_same_order: bool = True,
     ) -> StatementParseResult:
-        """Parse Ditto standard CSV preserving backward-compatible row semantics."""
+        """Parse Ditto standard CSV with deterministic content fingerprinting."""
         del symbol_resolver, merge_same_order
         text, encoding = decode_statement_bytes(raw)
         normalized = text.strip()
@@ -843,6 +864,7 @@ class DittoStandardCsvParser:
                 event=ev,
                 order_id=ev.external_reference,
                 occurrence_index=0,
+                account_id=account_id,
             )
             occ = seen_fp_counts.get(base_fp, 0)
             seen_fp_counts[base_fp] = occ + 1
@@ -851,15 +873,19 @@ class DittoStandardCsvParser:
                 event=ev,
                 order_id=ev.external_reference,
                 occurrence_index=occ,
+                account_id=account_id,
+            )
+            final_ev = (
+                ev if ev.idempotency_key else replace(ev, idempotency_key=f"stmt:{fp}")
             )
             items.append(
                 ParsedStatementItem(
                     row_numbers=(idx,),
-                    event=ev,
+                    event=final_ev,
                     business_fingerprint=fp,
                     merged_fill_count=1,
-                    raw_operation=ev.event_type.value,
-                    order_id=ev.external_reference,
+                    raw_operation=final_ev.event_type.value,
+                    order_id=final_ev.external_reference,
                 )
             )
 
@@ -910,7 +936,7 @@ class DittoStandardCsvParser:
         )
         raw_flow = _cell("flow_position")
         flow_pos = _parse_flow_position(raw_flow) if raw_flow else None
-        row_idem = _cell("idempotency_key") or f"{batch_key}:row:{row_index}"
+        row_idem = _cell("idempotency_key")
         executed_at = _extract_executed_at(row)
         return ParsedStatementEvent(
             event_type=event_type,
@@ -1171,6 +1197,7 @@ class TonghuashunStatementParser:
         *,
         actor: str,
         batch_key: str,
+        account_id: str = "",
         symbol_resolver: SymbolResolver | None = None,
         merge_same_order: bool = True,
         broker_template_override: BrokerTemplate | None = None,
@@ -1223,6 +1250,7 @@ class TonghuashunStatementParser:
         items, merged_groups, merge_warnings = self._assemble_items(
             parsed_rows=parsed_rows,
             actor=actor,
+            account_id=account_id,
             merge_same_order=merge_same_order,
         )
         warnings.extend(merge_warnings)
@@ -1282,6 +1310,7 @@ class TonghuashunStatementParser:
         gross: Decimal,
         fees: Decimal,
         tax: Decimal,
+        allow_zero_price: bool = False,
     ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, FlowPosition | None]:
         if qty <= _ZERO:
             raise StatementParseValidationError(
@@ -1289,11 +1318,11 @@ class TonghuashunStatementParser:
             )
         if price <= _ZERO and gross > _ZERO:
             price = _quantize_price(gross / qty)
-        if price <= _ZERO:
+        if price <= _ZERO and not allow_zero_price:
             raise StatementParseValidationError(
                 f"{ev_type.value} price must be positive"
             )
-        if gross <= _ZERO:
+        if gross <= _ZERO and price > _ZERO:
             gross = _quantize_money(qty * price)
         return qty, price, gross, fees, tax, None
 
@@ -1307,6 +1336,7 @@ class TonghuashunStatementParser:
         gross: Decimal,
         fees: Decimal,
         tax: Decimal,
+        allow_zero_transfer_price: bool = False,
     ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, FlowPosition | None]:
         if ev_type in {
             AccountEventType.BUY,
@@ -1321,6 +1351,11 @@ class TonghuashunStatementParser:
                 gross=gross,
                 fees=fees,
                 tax=tax,
+                allow_zero_price=(
+                    allow_zero_transfer_price
+                    and ev_type
+                    in {AccountEventType.TRANSFER_IN, AccountEventType.TRANSFER_OUT}
+                ),
             )
 
         if ev_type is AccountEventType.SPLIT:
@@ -1452,6 +1487,7 @@ class TonghuashunStatementParser:
             gross=raw_gross,
             fees=_quantize_money(comm + other_fees),
             tax=_quantize_money(stamp),
+            allow_zero_transfer_price="可转债转股" in extra_tags,
         )
         note_parts = [part for part in (raw_op, raw_name, note) if part]
         row_warnings = (op_warning,) if op_warning is not None else ()
@@ -1533,6 +1569,7 @@ class TonghuashunStatementParser:
         *,
         parsed_rows: Sequence[_RawThsRow],
         actor: str,
+        account_id: str = "",
         merge_same_order: bool,
     ) -> tuple[list[ParsedStatementItem], int, list[str]]:
         type _MergeKey = tuple[str, str, int, AccountEventType]
@@ -1612,6 +1649,7 @@ class TonghuashunStatementParser:
                 event=draft_ev,
                 order_id=meta_row.order_id,
                 occurrence_index=0,
+                account_id=account_id,
             )
             occ = seen_fp_counts.get(base_fp, 0)
             seen_fp_counts[base_fp] = occ + 1
@@ -1620,10 +1658,11 @@ class TonghuashunStatementParser:
                 event=draft_ev,
                 order_id=meta_row.order_id,
                 occurrence_index=occ,
+                account_id=account_id,
             )
             final_ev = replace(
                 draft_ev,
-                idempotency_key=f"stmt:tonghuashun:{fp[:32]}",
+                idempotency_key=f"stmt:{fp}",
             )
             items.append(
                 ParsedStatementItem(
@@ -1676,18 +1715,12 @@ def _as_cn_broker_template(value: StatementParserFormat) -> BrokerTemplate | Non
     return None
 
 
-def parse_statement(
-    raw: bytes | str,
+def _select_statement_parser(
+    text: str,
     *,
-    parser_format: StatementParserFormat = "auto",
-    actor: str,
-    batch_key: str,
-    symbol_resolver: SymbolResolver | None = None,
-    merge_same_order: bool = True,
-    parsers: Sequence[StatementParser] = _DEFAULT_PARSERS,
-) -> StatementParseResult:
-    """Detect or select a StatementParser and parse raw broker statement data."""
-    text, _encoding = decode_statement_bytes(raw)
+    parser_format: StatementParserFormat,
+    parsers: Sequence[StatementParser],
+) -> tuple[StatementParser, BrokerTemplate | None]:
     broker_override = _as_cn_broker_template(parser_format)
     if parser_format == "ditto_csv":
         selected: StatementParser | None = next(
@@ -1707,6 +1740,59 @@ def parse_statement(
         raise StatementParseValidationError(
             f"unsupported statement parser_format: {parser_format}"
         )
+    return selected, broker_override
+
+
+def parse_account_statement(
+    raw: bytes | str,
+    *,
+    account_id: str,
+    actor: str,
+    batch_key: str,
+    parser_format: StatementParserFormat = "auto",
+    symbol_resolver: SymbolResolver | None = None,
+    merge_same_order: bool = True,
+) -> StatementParseResult:
+    """Parse raw broker statement scoped to ``account_id`` for row fingerprinting."""
+    text, _encoding = decode_statement_bytes(raw)
+    selected, broker_override = _select_statement_parser(
+        text, parser_format=parser_format, parsers=_DEFAULT_PARSERS
+    )
+    if isinstance(selected, TonghuashunStatementParser):
+        return selected.parse(
+            raw,
+            actor=actor,
+            batch_key=batch_key,
+            account_id=account_id,
+            symbol_resolver=symbol_resolver,
+            merge_same_order=merge_same_order,
+            broker_template_override=broker_override,
+        )
+    return selected.parse(
+        raw,
+        actor=actor,
+        batch_key=batch_key,
+        account_id=account_id,
+        symbol_resolver=symbol_resolver,
+        merge_same_order=merge_same_order,
+    )
+
+
+def parse_statement(
+    raw: bytes | str,
+    *,
+    parser_format: StatementParserFormat = "auto",
+    actor: str,
+    batch_key: str,
+    symbol_resolver: SymbolResolver | None = None,
+    merge_same_order: bool = True,
+    parsers: Sequence[StatementParser] = _DEFAULT_PARSERS,
+) -> StatementParseResult:
+    """Detect or select a StatementParser and parse raw broker statement data."""
+    text, _encoding = decode_statement_bytes(raw)
+    selected, broker_override = _select_statement_parser(
+        text, parser_format=parser_format, parsers=parsers
+    )
     if isinstance(selected, TonghuashunStatementParser):
         return selected.parse(
             raw,

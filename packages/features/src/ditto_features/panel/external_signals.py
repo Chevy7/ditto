@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 import polars as pl
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
@@ -19,12 +21,15 @@ from ditto_features.custom_factors import (
 from ditto_features.errors import FactorValidationError
 
 __all__ = [
+    "EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV",
     "EXTERNAL_SIGNAL_REQUIRED_COLUMNS",
     "ExternalSignalRegistryService",
     "normalize_external_signal_frame",
+    "resolve_external_signal_allowed_dirs",
     "validate_external_signal_name",
 ]
 
+EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV: Final[str] = "DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS"
 EXTERNAL_SIGNAL_REQUIRED_COLUMNS: tuple[str, ...] = (
     "trade_date",
     "instrument_id",
@@ -129,14 +134,82 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def resolve_external_signal_allowed_dirs(
+    *,
+    state_root: Path | str | None = None,
+    allowed_dirs: Sequence[Path | str] | None = None,
+) -> tuple[Path, ...]:
+    """Resolve canonical allowed root directories for external alpha signal files."""
+    roots: list[Path] = []
+    if state_root is not None:
+        roots.append(
+            (Path(state_root).expanduser() / "external_signals").resolve(strict=False)
+        )
+    if allowed_dirs is not None:
+        for entry in allowed_dirs:
+            roots.append(Path(entry).expanduser().resolve(strict=False))
+    raw_env = os.environ.get(EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV, "").strip()
+    if raw_env:
+        for token in raw_env.split(os.pathsep):
+            cleaned = token.strip()
+            if cleaned:
+                roots.append(Path(cleaned).expanduser().resolve(strict=False))
+    return tuple(dict.fromkeys(roots))
+
+
 class ExternalSignalRegistryService:
     """Register and PIT-load external ML/custom alpha signal tables."""
 
     def __init__(
         self,
         store: ExternalAlphaSignalStorePort,
+        *,
+        state_root: Path | str | None = None,
+        allowed_dirs: Sequence[Path | str] | None = None,
     ) -> None:
         self._store: ExternalAlphaSignalStorePort = store
+        self._state_root = state_root
+        self._explicit_allowed_dirs = (
+            tuple(allowed_dirs) if allowed_dirs is not None else None
+        )
+
+    def _allowed_dirs(self) -> tuple[Path, ...]:
+        return resolve_external_signal_allowed_dirs(
+            state_root=self._state_root,
+            allowed_dirs=self._explicit_allowed_dirs,
+        )
+
+    def _validate_allowed_path(
+        self,
+        raw_path: str | Path,
+        *,
+        require_exists: bool,
+    ) -> Path:
+        expanded = Path(raw_path).expanduser()
+        if require_exists:
+            try:
+                resolved = expanded.resolve(strict=True)
+            except OSError as exc:
+                raise FactorValidationError(
+                    f"external signal file not found: {expanded}",
+                    error_code="EXTERNAL_SIGNAL_FILE_NOT_FOUND",
+                ) from exc
+            if not resolved.is_file():
+                raise FactorValidationError(
+                    f"external signal file not found: {resolved}",
+                    error_code="EXTERNAL_SIGNAL_FILE_NOT_FOUND",
+                )
+        else:
+            resolved = expanded.resolve(strict=False)
+
+        allowed = self._allowed_dirs()
+        if allowed and not any(resolved.is_relative_to(root) for root in allowed):
+            raise FactorValidationError(
+                f"external signal path {resolved} escapes allowed directories "
+                f"({', '.join(str(r) for r in allowed)})",
+                error_code="EXTERNAL_SIGNAL_PATH_NOT_ALLOWED",
+            )
+        return resolved
 
     def register_file(
         self,
@@ -148,12 +221,7 @@ class ExternalSignalRegistryService:
     ) -> ExternalAlphaSignalRow:
         """Validate a Parquet/CSV signal file and register it in workstation.sqlite."""
         clean_name = validate_external_signal_name(signal_name)
-        resolved = Path(file_path).expanduser().resolve(strict=False)
-        if not resolved.exists() or not resolved.is_file():
-            raise FactorValidationError(
-                f"external signal file not found: {resolved}",
-                error_code="EXTERNAL_SIGNAL_FILE_NOT_FOUND",
-            )
+        resolved = self._validate_allowed_path(file_path, require_exists=True)
         raw, fmt = _read_signal_file(resolved)
         norm = normalize_external_signal_frame(raw)
         has_available_at = "available_at" in norm.columns
@@ -194,9 +262,10 @@ class ExternalSignalRegistryService:
         """Validate, atomically write a signal frame to Parquet, and register it."""
         clean_name = validate_external_signal_name(signal_name)
         norm = normalize_external_signal_frame(frame)
-        target = Path(output_path).expanduser().resolve(strict=False)
+        target = self._validate_allowed_path(output_path, require_exists=False)
         if target.suffix.lower() != ".parquet":
             target = target.with_suffix(".parquet")
+        target = self._validate_allowed_path(target, require_exists=False)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(f".{target.name}.tmp")
         norm.write_parquet(tmp)

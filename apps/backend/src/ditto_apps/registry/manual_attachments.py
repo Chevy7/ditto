@@ -76,4 +76,5 @@ class ManualAccountAttachmentWiringProvider(Provider):
             attachment_store=attachment_store,
             symbol_resolver=build_reference_symbol_resolver(reference_store),
             instrument_label_lookup=_label_lookup,
+            cb_profile_lookup=reference_store.get_cb_profile,
         )

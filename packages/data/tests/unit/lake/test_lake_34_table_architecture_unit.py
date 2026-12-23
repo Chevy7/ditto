@@ -64,8 +64,8 @@ from ditto_kernel.reference import InstrumentMasterRow
 
 @pytest.mark.unit
 def test_g5b2_34_table_registry_naming_columns_and_governance_metadata() -> None:
-    """Exit criterion 1: 37 orthogonal tables (G5B-2 + G8B), zero forbidden cols."""
-    assert len(LAKE_DATASET_SPECS) == 37
+    """Exit criterion 1: 39 orthogonal tables, zero forbidden legacy columns."""
+    assert len(LAKE_DATASET_SPECS) == 39
     assert set(LAKE_SCHEMAS) == set(LAKE_DATASET_SPECS)
     assert set(LAKE_FIELD_CONTRACTS) == set(LAKE_DATASET_SPECS)
 

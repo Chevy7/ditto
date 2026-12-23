@@ -49,7 +49,7 @@ from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 __all__ = ["LakeQueryService"]
 
 _BAR_SPINE_DATASETS: Final[frozenset[str]] = frozenset(
-    {"eq_bar_daily", "etf_bar_daily"}
+    {"eq_bar_daily", "etf_bar_daily", "cb_bar_daily"}
 )
 
 

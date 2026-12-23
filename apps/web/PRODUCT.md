@@ -14,7 +14,7 @@ Ditto 面向单个本地操作者的全栈个人量化投资者。用户盘前�
 
 ## Product Purpose
 
-Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading 与手工实盘账户管理工作站。A 股核心/行业指数、全球核心指数、中债/美债利率、汇率、商品与宏观数据构成市场环境与风险解释层。
+Ditto 是本地优先的 A 股个股、境内 ETF 与可转债量化决策、Paper Trading 与手工实盘账户管理工作站。39 张分品类正交 Data Lake v2 表覆盖 A 股、ETF、可转债（`cb_bar_daily`）、交易所逆回购（`rate_exchange_repo_daily`）、核心/申万与全球指数、境内外期指与商品期货、中债/美债利率、汇率、贵金属、加密资产与宏观数据，构成完整市场环境、多资产交易与风险解释层。
 
 核心工作链路：
 
@@ -26,7 +26,7 @@ Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading �
 - **三类组合事实物理隔离**：
   - **`Model`（钢蓝）**：`Active` 策略每晚 Wave 2 后自动生成的目标组合与信号包，只读、表达研究意图。
   - **`Paper`（灰紫）**：绑定 `Active` 策略并支持 `auto_follow`（按 `next_open` / `next_vwap` 自动机械调仓成交、保留人工覆盖口）的模拟验证账户。
-  - **`Manual`（赤铜 Burnished Copper，H=42°）**：基于单事件溯源账本（`account_journal_*`）维护的个人真实账户，支持买卖（含可选 `executed_at` 精确时刻）、银证转账、费用、税费、分红、拆合、多券商 CSV / 真二进制 `.xlsx`/`.xls` 交割单导入（同花顺/东方财富/华泰/中信/招商，支持 GC001/可转债/IPO 分类）、券商持仓与资金快照一键差异对账、以及冲正更正，不强制绑定系统信号。
+  - **`Manual`（赤铜 Burnished Copper，H=42°）**：基于单事件溯源账本（`ledger_account` / `ledger_event`）维护的个人真实账户，支持买卖（含可选 `executed_at` 精确时刻）、银证转账、费用、税费、分红、拆合、多券商 CSV / 真二进制 `.xlsx`/`.xls` 交割单确定性指纹幂等导入（`stmt:{row_fingerprint}`，同花顺/东方财富/华泰/中信/招商，支持 GC001/可转债/IPO 分类与可转债转股 `TRANSFER_OUT`/`TRANSFER_IN` `PositionLot` 成本无损结转）、券商持仓与资金快照一键差异对账、以及冲正更正，不强制绑定系统信号。
 
 ## 本版任务与范围
 
@@ -42,7 +42,7 @@ Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading �
 | | `/markets/watchlist` | SQLite 持久化混合股票/ETF 自选（`WorkspaceSplitLayout` + 右侧 `340px` 交互式 `PriceRuler` 相对位置尺、关注依据、失效条件与 `核对计划 / 看图` 入口；计划编辑抽屉化零截断；支持各看最新/最近共同交易日切换与 QDII `T+1` 滞后标注）。 |
 | | `/markets/calendar` | 三源合一事件日历（第 17 条权威路由）：100vh 62/38 极细线双栏分屏（左完整月历高亮今天与紧凑事件胶囊，右选中日期/即将到来事件明细与持仓分批退出进度），新增个人事件收进触发抽屉零截断。 |
 | | `/instruments/$id` | 标的看图驾驶舱：2 行精炼控制栏（`≤ 80px`）、裸 K 优先、`周 \| 日 \| 60m \| 15m \| 5m` 五档周期、`ChartCockpit`（LWC 5.3+）基准归一对比叠加、按标的持久化画线、右侧决策留白槽、A 股休市接缝/停牌空槽/2.5% 涨跌停临近线、图上拖拽 `◇` 1R 试算、悬停 vs 锚点日 `Δ` 区间测算、`1+2` 非对称主从多图与 4 个 `ISeriesPrimitive` 图层插件。 |
-| **研究** | `/research/factors` | 2 秒级因子 IDE + 开放研究生态：懒加载 CodeMirror 6 DSL 编辑器（语法高亮/字段与算子补全/行号诊断）、可交易掩码与 MAD/行业/CNE6-Lite 6 风格中性化、Bartlett Newey-West HAC 统计与严格因果 Expanding-Window ICIR 合成、SQLite 持久化自定义因子库、零重 ML 依赖外部 Alpha 信号表协议（`ext.<name>` Parquet/CSV + 严格 PIT 截断）、零 DI Python/Jupyter SDK（`ditto_application.processes.research.sdk`）与 IC CSV/Parquet 导出。 |
+| **研究** | `/research/factors` | 2 秒级因子 IDE + 开放研究生态：懒加载 CodeMirror 6 DSL 编辑器（语法高亮/字段与算子补全/行号诊断，覆盖股票/ETF/可转债 `cb.*` 含因果 30 日强赎计数）、可交易掩码与 MAD/行业/CNE6-Lite 6 风格中性化、Bartlett Newey-West HAC 统计与严格因果 Expanding-Window ICIR 合成、SQLite 持久化自定义因子库、零重 ML 依赖外部 Alpha 信号表协议（`ext.<name>` 严格限定 `<state_root>/external_signals` 白名单目录 Parquet/CSV + 严格 PIT 截断）、零 DI Python/Jupyter SDK（`ditto_application.research`）与 IC CSV/Parquet 导出。 |
 | | `/research/strategies` | 策略库与多策略组合（`StrategyPortfolio`）：按 `Draft / Active / Archived` 3 态筛选、草稿安全删除、3 套经典模板与克隆；内置多策略配权、滚动相关性、Wave 2 净额轧差信号包，以及**联合资金池 Track 2 真实轧差仿真**（单现金池内部对冲真实省费/印花税 + GC001 闲置资金逆回购生息 + IF/IC/IM/IH 股指期货因果 Beta 中性对冲）。 |
 | | `/research/strategies/$id` | 统一 5 积木 Strategy Studio：`1. 宇宙与排雷` → `2. 打分排序（CodeMirror 6 DSL + ext.* 外部信号）` → `3. 宏观与择时滤网（含标的联想防御资产）` → `4. 权重（含 Ledoit-Wolf MVO / CVXPY CVaR / Risk Parity）与 Buffer 缓冲换仓` → `5. 执行假设`；支持 `3 秒极速初筛`、`20 秒写实终验` 与 `3 态激活 + 开启 Paper 自动跟跑`。 |
 | | `/research/backtests` + `/$id` | 全中文双速回测与绩效对比工作台（62/38 双栏）：直接展示策略名/引擎/区间/年化/夏普/最大回撤/换手成本（零哈希截断），勾选 ≥2 条原地双缩放净值对比与首分歧归因；单运行详情配备 `d3-scale` AUM 资金容量衰减曲线、Walk-Forward / CSCV / DSR 防过拟合灯与 5×5 参数高原热图。 |
@@ -50,7 +50,7 @@ Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading �
 | | `/portfolio/accounts` | 全幅极细线双栏三账户账本：顶部 `34px` 当前账户权益 + 紧凑 `Model / Paper / Manual` 分段切户（默认落位首个有数据账户），左侧三轨 TWR 对比与持仓/流水表，右侧 `348px` 灰底常驻 6 字段实盘登记单及券商快照对账/交割单导入抽屉入口。 |
 | | `/portfolio/review` | 量化 × PA/ICT/威科夫 × **T+1 日内微观复盘**驾驶舱：左栏 Weekly Review B 带符号资金恒等式；右栏 `d3-scale` **Model → Paper → Manual 闭合执行 Alpha 瀑布**；`IntradayTcaCard`（剔除跨期 Bar + 按日期块聚类 Bootstrap 95% CI）；精确换仓日 Brinson–Fachler 与风格归因、6 列月度日历热力图、交易回放抽屉与 PNG / Markdown / CSV 导出。 |
 | | `/portfolio/risk` | 实盘风险中心：62/38 双栏呈现持仓集中度、申万一级行业暴露标尺、多笔篮子情景 VaR 重算、**现仓 120 日真实日收益序列驱动的 `FatTailHistogram` 肥尾分布直方图（95%/99% CVaR、Cornish-Fisher VaR、偏度与超额峰度）**、以及持仓相关性/拥挤度预警与激活因子滚动 IC 健康灯。 |
-| **系统** | `/system` | 单屏 58/42 双栏 Data Lake v2 与日内通道运维台：左栏 `22px` 人话业务就绪结论 + 5 用途单行条 + 4 波次 `08:45 / 17:30 / 20:15 / 22:15` 比例时钟轴 + 4 行可点选波次表；右栏选中波次详情、ADR 0024 三纯净 SQLite 存储（`workstation`/`reference`/`lake_catalog`）与每日热备回执、日内主备源熔断器/缓存清理及 26 表冷启动回补；表水位矩阵、DQ 隔离与历史漂移收入二级 Tab。 |
+| **系统** | `/system` | 单屏 58/42 双栏 Data Lake v2（39 表）与日内通道运维台：左栏 `22px` 人话业务就绪结论 + 5 用途单行条 + 4 波次 `08:45 / 17:30 / 20:15 / 22:15` 比例时钟轴 + 4 行可点选波次表；右栏选中波次详情、ADR 0024 三纯净 SQLite 存储（`workstation`/`reference`/`lake_catalog`）与每日热备回执（明确标注 `<state_root>/external_signals` 归属用户自管区）、AIMD/熔断遥测、日内主备源熔断器/缓存清理及 39 表冷启动回补；表水位矩阵、DQ 隔离与历史漂移收入二级 Tab。 |
 | | `/system/settings` | 50/50 极细线分屏偏好设置：左侧外观主题（银雾/纯炭，`T` 瞬切）、涨跌配色（CN/Intl）、四档固定密度（28/35/42/50px）、首页默认账户、默认折叠的 P0/P1 分级告警规则矩阵、只读上游源状态与 TradingView Apache 2.0 署名；右侧常驻 `+¥8,530.00` 主数字与 5 行实时密度表活体预览。 |
 
 **V15 终局视觉与架构全覆盖闭环已交付（`local-201`..`local-203`）**：

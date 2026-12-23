@@ -994,6 +994,7 @@ class AppLakeProvider(Provider):
         panel_builder: FactorPanelBuilder,
         custom_factor_store: CustomFactorStorePort,
         external_signal_store: ExternalAlphaSignalStorePort,
+        catalog_store: LakeCatalogStore,
     ) -> FactorLabService:
         """Provide in-memory Factor Lab evaluation & correlation service."""
         return FactorLabService(
@@ -1002,6 +1003,9 @@ class AppLakeProvider(Provider):
             external_signal_store=external_signal_store,
             field_dimension_lookup=lambda ds, col: (
                 get_lake_field_contract(ds, col).dimension
+            ),
+            external_signal_allowed_dirs=(
+                catalog_store.state_root / "external_signals",
             ),
         )
 

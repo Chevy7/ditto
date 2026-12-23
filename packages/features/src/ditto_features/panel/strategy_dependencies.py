@@ -155,7 +155,9 @@ def _resolve_field_dataset(
     if direct is not None:
         return direct
     if "." not in normalized:
-        default_ns = "etf" if asset_class == "etf" else "eq"
+        default_ns = (
+            "etf" if asset_class == "etf" else ("cb" if asset_class == "cb" else "eq")
+        )
         scoped = normalize_dsl_column_name(f"{default_ns}.{normalized}")
         scoped_hit = canonical_map.get(scoped)
         if scoped_hit is not None:
@@ -196,7 +198,11 @@ def _extract_universe_and_regime_datasets(
     deps: set[str] = (
         {"etf_bar_daily"}
         if asset_class == "etf"
-        else {"eq_bar_daily", "eq_valuation_daily"}
+        else (
+            {"cb_bar_daily"}
+            if asset_class == "cb"
+            else {"eq_bar_daily", "eq_valuation_daily"}
+        )
     )
     universe = spec.universe
     if universe.exclude_recent_unlock_30d:
