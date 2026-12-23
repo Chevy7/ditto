@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from collections.abc import Sequence
 from datetime import date
@@ -138,6 +137,8 @@ def resolve_external_signal_allowed_dirs(
     *,
     state_root: Path | str | None = None,
     allowed_dirs: Sequence[Path | str] | None = None,
+    extra_dirs_env_value: str | None = None,
+    path_sep: str = ":",
 ) -> tuple[Path, ...]:
     """Resolve canonical allowed root directories for external alpha signal files."""
     roots: list[Path] = []
@@ -148,9 +149,9 @@ def resolve_external_signal_allowed_dirs(
     if allowed_dirs is not None:
         for entry in allowed_dirs:
             roots.append(Path(entry).expanduser().resolve(strict=False))
-    raw_env = os.environ.get(EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV, "").strip()
+    raw_env = (extra_dirs_env_value or "").strip()
     if raw_env:
-        for token in raw_env.split(os.pathsep):
+        for token in raw_env.split(path_sep):
             cleaned = token.strip()
             if cleaned:
                 roots.append(Path(cleaned).expanduser().resolve(strict=False))
@@ -203,10 +204,13 @@ class ExternalSignalRegistryService:
             resolved = expanded.resolve(strict=False)
 
         allowed = self._allowed_dirs()
-        if allowed and not any(resolved.is_relative_to(root) for root in allowed):
+        if not allowed or not any(resolved.is_relative_to(root) for root in allowed):
+            allowed_desc = (
+                ", ".join(str(r) for r in allowed) if allowed else "none configured"
+            )
             raise FactorValidationError(
                 f"external signal path {resolved} escapes allowed directories "
-                f"({', '.join(str(r) for r in allowed)})",
+                f"({allowed_desc})",
                 error_code="EXTERNAL_SIGNAL_PATH_NOT_ALLOWED",
             )
         return resolved
@@ -301,12 +305,7 @@ class ExternalSignalRegistryService:
                 f"external alpha signal 'ext.{clean_name}' is not registered",
                 error_code="EXTERNAL_SIGNAL_NOT_FOUND",
             )
-        path = Path(meta.storage_path)
-        if not path.exists():
-            raise FactorValidationError(
-                f"registered external signal file missing on disk: {path}",
-                error_code="EXTERNAL_SIGNAL_FILE_NOT_FOUND",
-            )
+        path = self._validate_allowed_path(meta.storage_path, require_exists=True)
         raw, _ = _read_signal_file(path)
         norm = normalize_external_signal_frame(raw)
 

@@ -153,7 +153,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
     assert reg.instrument_count == 6
 
     # 3) Strict PIT load excludes future_day and retroactive available_at > trade_date
-    svc = ExternalSignalRegistryService(ws.external_signal_store)
+    svc = ExternalSignalRegistryService(ws.external_signal_store, state_root=tmp_path)
     pit_df = svc.load_pit_signal(
         "lgbm_alpha_v1",
         clock=QueryClock.post_close(cutoff),
@@ -261,8 +261,10 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
 def test_external_signal_pre_open_strictly_excludes_same_day_d(tmp_path: Path) -> None:
     """PRE_OPEN(D) must exclude trade_date == D and available_at == D signals."""
     store = SQLiteExternalAlphaSignalStore(tmp_path / "workstation.sqlite")
-    svc = ExternalSignalRegistryService(store)
-    sig_path = tmp_path / "ext_preopen.parquet"
+    svc = ExternalSignalRegistryService(store, state_root=tmp_path)
+    ext_dir = tmp_path / "external_signals"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    sig_path = ext_dir / "ext_preopen.parquet"
     pl.DataFrame(
         {
             "trade_date": [date(2026, 6, 1), date(2026, 6, 2)],

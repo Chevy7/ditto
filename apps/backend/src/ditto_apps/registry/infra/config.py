@@ -93,6 +93,12 @@ def load_data_store_settings(
         values["sqlite_path"] = override
     if override := os.getenv("DITTO_LOG_DIR") or os.getenv("LOG_DIR"):
         values["logs_path_override"] = override
+    if raw_ext_dirs := os.getenv("DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS", "").strip():
+        values["external_signal_allowed_dirs"] = tuple(
+            Path(token.strip())
+            for token in raw_ext_dirs.split(os.pathsep)
+            if token.strip()
+        )
 
     return _DataStoreSettings.model_validate(values)
 

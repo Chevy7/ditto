@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime
 from typing import Final
 
 import polars as pl
@@ -38,9 +38,17 @@ _COMPACT_DATE_LEN: Final[int] = 8
 _ISO_DATE_LEN: Final[int] = 10
 
 
+_CALL_STATUS_PRIORITY: Final[dict[str, int]] = {
+    "none": 0,
+    "waived": 1,
+    "announced": 2,
+    "executed": 3,
+}
+
+
 def _parse_date(val: object) -> date | None:
     if isinstance(val, date):
-        return val
+        return val.date() if isinstance(val, datetime) else val
     if val is None:
         return None
     text = str(val).strip()
@@ -82,39 +90,44 @@ def _first_trading_day_after(
     reference_store: ReferenceReaderPort,
     ann_date: date,
 ) -> date:
-    """Return ``first_trading_day_strictly_after(ann_date)`` for causal PIT gating."""
-    try:
-        nxt = reference_store.next_trading_day(ann_date)
-        if isinstance(nxt, date) and nxt > ann_date:
-            return nxt
-    except (LookupError, ValueError):
-        pass
-    return ann_date + timedelta(days=1)
+    """Return ``first_trading_day_strictly_after(ann_date)`` fail-closed."""
+    return reference_store.first_trading_day_strictly_after(ann_date)
 
 
 def _classify_cb_call_row(row: Mapping[str, object]) -> tuple[str, date | None]:
     """Classify one Tushare ``cb_call`` row into ``(call_status, waiver_until)``."""
     raw_call = str(row.get("is_call") or row.get("call_status") or "").strip().lower()
-    raw_type = str(row.get("call_type") or "").strip().lower()
-    combined = f"{raw_call} {raw_type}"
     waiver_until = (
         _parse_date(row.get("active_call_waiver_until"))
         or _parse_date(row.get("waiver_until"))
         or _parse_date(row.get("non_call_end_date"))
         or _parse_date(row.get("rem_end_date"))
     )
+    if not raw_call:
+        return "none", waiver_until
     if any(
-        tok in combined
+        tok in raw_call
         for tok in ("不强赎", "不行使", "waive", "non_call", "不提前赎回", "放弃")
     ):
         # Some Tushare cb_call schemas store non-call end date in call_date.
         effective_waiver = waiver_until or _parse_date(row.get("call_date"))
         return "waived", effective_waiver
-    if any(tok in combined for tok in ("已强赎", "已赎回", "executed", "摘牌")):
+    if any(tok in raw_call for tok in ("提示", "满足", "可能", "预计")):
+        return "none", waiver_until
+    if any(tok in raw_call for tok in ("已强赎", "已赎回", "executed", "摘牌")):
         return "executed", None
     if any(
-        tok in combined
-        for tok in ("公告实施强赎", "强赎", "提前赎回", "announced", "实施赎回")
+        tok in raw_call
+        for tok in (
+            "公告实施强赎",
+            "实施强赎",
+            "已公告强赎",
+            "公告强赎",
+            "强赎实施",
+            "公告提前赎回",
+            "实施提前赎回",
+            "announced",
+        )
     ):
         return "announced", None
     return "none", waiver_until
@@ -241,7 +254,14 @@ def _index_cb_call_events(
         status, waiver_until = _classify_cb_call_row(row)
         events_by_iid.setdefault(iid, []).append((avail_d, ann_d, status, waiver_until))
     for ev_list in events_by_iid.values():
-        ev_list.sort(key=lambda item: (item[0], item[1]))
+        ev_list.sort(
+            key=lambda item: (
+                item[0],
+                item[1],
+                _CALL_STATUS_PRIORITY.get(item[2], 0),
+                item[3] or date.min,
+            )
+        )
     return events_by_iid
 
 

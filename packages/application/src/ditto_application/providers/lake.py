@@ -979,6 +979,7 @@ class AppLakeProvider(Provider):
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         external_signal_store: ExternalAlphaSignalStorePort,
+        data_store_settings: DataStoreSettings,
     ) -> FactorPanelBuilder:
         """Provide PIT-safe in-memory Lake v2 factor panel builder."""
         return FactorPanelBuilder(
@@ -986,6 +987,9 @@ class AppLakeProvider(Provider):
             reference_store=reference_store,
             catalog_store=catalog_store,
             external_signal_store=external_signal_store,
+            external_signal_allowed_dirs=(
+                data_store_settings.resolved_external_signal_allowed_dirs
+            ),
         )
 
     @provide
@@ -994,7 +998,7 @@ class AppLakeProvider(Provider):
         panel_builder: FactorPanelBuilder,
         custom_factor_store: CustomFactorStorePort,
         external_signal_store: ExternalAlphaSignalStorePort,
-        catalog_store: LakeCatalogStore,
+        data_store_settings: DataStoreSettings,
     ) -> FactorLabService:
         """Provide in-memory Factor Lab evaluation & correlation service."""
         return FactorLabService(
@@ -1005,7 +1009,7 @@ class AppLakeProvider(Provider):
                 get_lake_field_contract(ds, col).dimension
             ),
             external_signal_allowed_dirs=(
-                catalog_store.state_root / "external_signals",
+                data_store_settings.resolved_external_signal_allowed_dirs
             ),
         )
 

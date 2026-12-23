@@ -634,16 +634,17 @@ def test_research_client_facade_and_external_signal_path_whitelist(
     row = client.register_external_signal("good_sig", good_file)
     assert row.signal_name == "good_sig"
 
-    # 5. DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS extends whitelist cleanly
+    # 5. DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS extends whitelist cleanly via ResearchClient
     monkeypatch.setenv(EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV, str(outside_dir))
+    env_client = open_research_client(data_root)
+    row_ext = env_client.register_external_signal("env_allowed_sig", outside_file)
+    assert row_ext.signal_name == "env_allowed_sig"
+
+    # 6. Non-existent file raises EXTERNAL_SIGNAL_FILE_NOT_FOUND
     svc = ExternalSignalRegistryService(
         client.external_signal_store,
         state_root=data_root,
     )
-    row_ext = svc.register_file(signal_name="env_allowed_sig", file_path=outside_file)
-    assert row_ext.signal_name == "env_allowed_sig"
-
-    # 6. Non-existent file raises EXTERNAL_SIGNAL_FILE_NOT_FOUND
     with pytest.raises(FactorValidationError, match="not found"):
         svc.register_file(
             signal_name="missing_sig",
@@ -700,7 +701,7 @@ def test_cb_conversion_edge_errors_and_cb_panel_fallback_branches(
         account_id="acct-cb-1", raw_content=unpaired, actor="user"
     )
     assert p_unpaired.can_commit is False
-    assert any("缺少配对双腿" in e.reason for e in p_unpaired.errors)
+    assert any("缺少对应正股" in e.reason for e in p_unpaired.errors)
 
     insufficient = "\n".join(
         [
@@ -728,3 +729,412 @@ def test_cb_conversion_edge_errors_and_cb_panel_fallback_branches(
     )
     assert p_noprof.can_commit is False
     assert any("缺少转债" in e.reason for e in p_noprof.errors)
+
+    # 4. cb_profile_lookup=None must fail closed (never silently pass)
+    none_lookup_handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
+        symbol_resolver=build_reference_symbol_resolver(ref_store),
+        cb_profile_lookup=None,
+    )
+    p_none_lookup = none_lookup_handler.preview_statement_import(
+        account_id="acct-cb-1", raw_content=insufficient, actor="user"
+    )
+    assert p_none_lookup.can_commit is False
+    assert any("未配置 reference.cb_profile" in e.reason for e in p_none_lookup.errors)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_cb_call_trigger_waived_without_date_and_holiday_30d_lookback_not_truncated(
+    tmp_path: Path,
+) -> None:
+    """Single-day CB panel keeps full 30-session window; waived status resets."""
+    from ditto_features.panel._cb_panel import compute_causal_cb_call_trigger_days
+    from ditto_features.panel.panel_builder import FactorPanelBuilder, PanelBuildRequest
+
+    # 1. call_status == "waived" with active_call_waiver_until=None still resets window
+    w_days = _open_days(date(2025, 4, 1), 6)
+    waive_df = pl.DataFrame(
+        {
+            "instrument_id": [5001] * 6,
+            "trade_date": w_days,
+            "active_call_waiver_until": [None] * 6,
+            "call_status": ["none", "none", "none", "waived", "none", "none"],
+            "underlying_close": [15.0] * 6,
+            "current_convert_price": [10.0] * 6,
+            "conversion_value": [150.0] * 6,
+        }
+    )
+    w_out = compute_causal_cb_call_trigger_days(waive_df, profiles={})
+    assert w_out["cb.call_trigger_days_30d"].to_list() == [1, 2, 3, 0, 1, 2]
+
+    # 2. Single-day CB panel (lookback_days=0) after a 7-day holiday keeps 15/30 count
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
+    holiday_span = {date(2025, 1, d) for d in range(28, 32)} | {
+        date(2025, 2, d) for d in range(1, 5)
+    }
+    cal_rows: list[tuple[date, bool]] = []
+    open_days: list[date] = []
+    cur = date(2025, 1, 2)
+    while len(open_days) < 35:
+        is_open = cur.weekday() < 5 and cur not in holiday_span
+        cal_rows.append((cur, is_open))
+        if is_open:
+            open_days.append(cur)
+        cur += timedelta(days=1)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=5001,
+                ts_code="110099.SH",
+                ticker="110099",
+                name="茅台转债",
+                asset_class="cb",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+        ]
+    )
+    ref_store.upsert_cb_profiles(
+        [
+            CBProfileRow(
+                instrument_id=5001,
+                underlying_instrument_id=101,
+                convert_start_date=date(2024, 1, 1),
+                initial_convert_price=10.0,
+                redeem_trigger_ratio=1.30,
+            )
+        ]
+    )
+    # Trigger on 7 sessions BEFORE holiday (indices 5..11) + 8 sessions at tail (27..34)
+    # Total within the final 30 sessions (indices 5..34) == 15!
+    trigger_indices = set(range(5, 12)) | set(range(27, 35))
+    writer.write_partition(
+        "eq_bar_daily",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 101,
+                    "trade_date": td,
+                    "open": 14.0 if i in trigger_indices else 10.0,
+                    "high": 14.0 if i in trigger_indices else 10.0,
+                    "low": 14.0 if i in trigger_indices else 10.0,
+                    "close": 14.0 if i in trigger_indices else 10.0,
+                    "pre_close": 10.0,
+                    "volume": 1000.0,
+                    "amount": 10_000.0,
+                    "adj_factor": 1.0,
+                    "up_limit": 20.0,
+                    "down_limit": 5.0,
+                    "is_suspended": False,
+                    "limit_source": "exchange",
+                    "limit_rule": "main_10pct",
+                    "adj_status": "OK",
+                }
+                for i, td in enumerate(open_days)
+            ]
+        ),
+        partition_key="2025",
+    )
+    writer.write_partition(
+        "cb_bar_daily",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 5001,
+                    "trade_date": td,
+                    "open": 120.0,
+                    "high": 122.0,
+                    "low": 119.0,
+                    "close": 121.0,
+                    "pre_close": 120.0,
+                    "volume": 500.0,
+                    "amount": 60_500.0,
+                    "current_convert_price": 10.0,
+                    "conversion_value": 140.0 if i in trigger_indices else 100.0,
+                    "conversion_premium_rate": 0.10,
+                    "pure_bond_value": 95.0,
+                    "pure_bond_premium_rate": 0.27,
+                    "active_call_waiver_until": None,
+                    "call_status": "none",
+                }
+                for i, td in enumerate(open_days)
+            ]
+        ),
+        partition_key="2025",
+    )
+    reader = LakePartitionReader(tmp_path / "lake")
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
+    )
+    builder = FactorPanelBuilder(
+        lake_query=query_svc,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+    )
+    target_day = open_days[-1]
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(target_day),
+            start_date=target_day,
+            end_date=target_day,
+            asset_class="cb",
+            lookback_days=0,
+        )
+    )
+    last_row = panel.filter(pl.col("trade_date") == pl.lit(target_day))
+    assert last_row["cb.call_trigger_days_30d"].item() == 15
+
+
+@pytest.mark.unit
+def test_repo_rates_empty_master_returns_empty_not_all_instruments(
+    tmp_path: Path,
+) -> None:
+    """Absence of GC001/R-001 returns {} and never queries unrelated tenors."""
+    from ditto_application.processes.strategy._joint_backtest_loader import (
+        load_exchange_repo_rates,
+    )
+
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
+    days = _open_days(date(2025, 4, 1), 5)
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    # Only register unrelated repo tenor 204007.SH (GC007), NOT 204001.SH / 131810.SZ
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=9907,
+                ts_code="204007.SH",
+                ticker="204007",
+                name="GC007",
+                asset_class="repo",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            )
+        ]
+    )
+    writer.write_partition(
+        "rate_exchange_repo_daily",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 9907,
+                    "trade_date": d,
+                    "open_rate": 0.03,
+                    "high_rate": 0.03,
+                    "low_rate": 0.03,
+                    "close_rate": 0.03,
+                    "pre_close_rate": 0.03,
+                    "weighted_avg_rate": 0.03,
+                    "volume": 100.0,
+                    "amount": 1_000_000.0,
+                }
+                for d in days
+            ]
+        ),
+        partition_key="2025",
+    )
+    reader = LakePartitionReader(tmp_path / "lake")
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
+    )
+    rates = load_exchange_repo_rates(
+        clock=QueryClock.post_close(days[-1]),
+        start_date=days[0],
+        cutoff=days[-1],
+        lake_query=query_svc,
+        reference_store=ref_store,
+    )
+    assert rates == {}
+
+
+@pytest.mark.unit
+def test_cb_conversion_multi_cb_inverted_ids_intraday_order_and_back_import_fifo(
+    tmp_path: Path,
+) -> None:
+    """Match multi-CB same-day legs by underlying ID and preserve FIFO order."""
+    state_dir = tmp_path / "multi_cb"
+    ref_store = ReferenceStore(state_dir)
+    # Inverted sort order: cb1 (501) < cb2 (502), while stock1 (200) > stock2 (100)!
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=100,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="MAIN",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=200,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=501,
+                ts_code="110001.SH",
+                ticker="110001",
+                name="茅台转债",
+                asset_class="cb",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=502,
+                ts_code="110002.SH",
+                ticker="110002",
+                name="平安转债",
+                asset_class="cb",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+        ]
+    )
+    ref_store.upsert_cb_profiles(
+        [
+            CBProfileRow(instrument_id=501, underlying_instrument_id=200),
+            CBProfileRow(instrument_id=502, underlying_instrument_id=100),
+        ]
+    )
+    db_path = state_dir / "workstation" / "workstation.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    journal = SqliteAccountEventJournal(str(db_path))
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="acct-multi-cb",
+            name="Multi CB",
+            opened_at=datetime(2026, 5, 1, tzinfo=UTC),
+        )
+    )
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2026, 6, 30, 12, 0, tzinfo=UTC),
+        symbol_resolver=build_reference_symbol_resolver(ref_store),
+        cb_profile_lookup=ref_store.get_cb_profile,
+    )
+
+    # Seed 2 lots of CB 501 (100@100 May 1, 100@150 May 10) + 1 lot of CB 502 (100@130)
+    seed_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t佣金\t印花税\t合同编号",
+            "2026-05-01\t09:00:00\t\t\t银证转入\t0\t0\t500000.00\t0\t0\tDEP-1",
+            "2026-05-01\t09:31:00\t110001.SH\t茅台转债\t证券买入\t100\t100.00\t10000.00\t0\t0\tB1",
+            "2026-05-10\t09:31:00\t110001.SH\t茅台转债\t证券买入\t100\t150.00\t15000.00\t0\t0\tB2",
+            "2026-05-10\t09:32:00\t110002.SH\t平安转债\t证券买入\t100\t130.00\t13000.00\t0\t0\tB3",
+            # Future sell of 50 CB 501 on June 20 already committed before back-import
+            "2026-06-20\t14:00:00\t110001.SH\t茅台转债\t证券卖出\t-50\t160.00\t8000.00\t0\t0\tS-FUT",
+        ]
+    )
+    seed_res = handler.import_csv(
+        account_id="acct-multi-cb", csv_text=seed_csv, actor="user"
+    )
+    assert seed_res.imported_count == 5
+
+    # Back-import June 10 with:
+    # - 09:35 CB 501 -> stock 200 (takes May 1 lot = 10,000, not May 10 = 15,000)
+    # - 09:36 CB 502 -> stock 100 (cost = 13,000)
+    # - 14:30 same-day SELL of remaining CB 501 (executes AFTER 09:35 conv)
+    june10_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t佣金\t印花税\t合同编号",
+            "2026-06-10\t09:35:00\t110001.SH\t茅台转债\t可转债转股\t-100\t0\t0\t0\t0\tC1",
+            "2026-06-10\t09:35:00\t600519.SH\t贵州茅台\t可转债转股\t100\t0\t0\t0\t0\tC1",
+            "2026-06-10\t09:36:00\t110002.SH\t平安转债\t可转债转股\t-100\t0\t0\t0\t0\tC2",
+            "2026-06-10\t09:36:00\t000001.SZ\t平安银行\t可转债转股\t1000\t0\t0\t0\t0\tC2",
+            "2026-06-10\t14:30:00\t110001.SH\t茅台转债\t证券卖出\t-50\t155.00\t7750.00\t0\t0\tS-PM",
+        ]
+    )
+    preview = handler.preview_statement_import(
+        account_id="acct-multi-cb", raw_content=june10_csv, actor="user"
+    )
+    assert preview.can_commit is True, preview.errors
+    stock_200_rows = [
+        r
+        for r in preview.items
+        if r.instrument_id == 200 and r.event_type == "transfer_in"
+    ]
+    stock_100_rows = [
+        r
+        for r in preview.items
+        if r.instrument_id == 100 and r.event_type == "transfer_in"
+    ]
+    assert len(stock_200_rows) == 1
+    assert len(stock_100_rows) == 1
+    # CB 501 converted at 09:35 took the May 1 ¥10,000 lot
+    assert stock_200_rows[0].gross_amount == Decimal("10000.00")
+    assert stock_100_rows[0].gross_amount == Decimal("13000.00")
+
+
+@pytest.mark.unit
+def test_external_signal_fail_closed_unconfigured_and_toctou_symlink_read_rejected(
+    tmp_path: Path,
+) -> None:
+    """Empty allowed_dirs fails closed; post-registration symlink swap fails on read."""
+    from ditto_features.storage.sqlite.custom_factors import (
+        SQLiteExternalAlphaSignalStore,
+    )
+
+    store = SQLiteExternalAlphaSignalStore(tmp_path / "ws.sqlite")
+    allowed_dir = tmp_path / "external_signals"
+    allowed_dir.mkdir(parents=True, exist_ok=True)
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+
+    valid_csv = "trade_date,instrument_id,alpha_score\n2025-05-06,101,0.5\n"
+    good_csv = allowed_dir / "alpha.csv"
+    good_csv.write_text(valid_csv, encoding="utf-8")
+    outside_csv = outside_dir / "secret.csv"
+    outside_csv.write_text(valid_csv, encoding="utf-8")
+
+    # 1. Unconfigured service (no state_root, no allowed_dirs) MUST fail closed
+    unconfigured = ExternalSignalRegistryService(store)
+    with pytest.raises(FactorValidationError, match="escapes allowed") as e1:
+        unconfigured.register_file(signal_name="blocked_unconf", file_path=good_csv)
+    assert e1.value.error_code == "EXTERNAL_SIGNAL_PATH_NOT_ALLOWED"
+
+    # 2. Explicit empty allowed_dirs=() MUST also fail closed
+    empty_allowed = ExternalSignalRegistryService(store, allowed_dirs=())
+    with pytest.raises(FactorValidationError, match="escapes allowed") as e2:
+        empty_allowed.register_file(signal_name="blocked_empty", file_path=good_csv)
+    assert e2.value.error_code == "EXTERNAL_SIGNAL_PATH_NOT_ALLOWED"
+
+    # 3. TOCTOU symlink swap after registration MUST be rejected on load_pit_signal
+    configured = ExternalSignalRegistryService(store, state_root=tmp_path)
+    configured.register_file(signal_name="toctou_sig", file_path=good_csv)
+    good_csv.unlink()
+    good_csv.symlink_to(outside_csv)
+    with pytest.raises(FactorValidationError, match="escapes allowed") as e3:
+        configured.load_pit_signal(
+            "toctou_sig",
+            clock=QueryClock.post_close(date(2025, 5, 6)),
+        )
+    assert e3.value.error_code == "EXTERNAL_SIGNAL_PATH_NOT_ALLOWED"

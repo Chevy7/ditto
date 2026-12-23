@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
@@ -17,6 +17,7 @@ __all__ = [
 ]
 
 _CALL_WINDOW_SESSIONS = 30
+_CALL_LOOKBACK_CALENDAR_PAD_DAYS = 70
 _DEFAULT_REDEEM_RATIO = 1.30
 _CB_PAR_VALUE = 100.0
 
@@ -63,7 +64,10 @@ def _compute_instrument_call_triggers(
             counts.append(0)
             continue
         waiver_until = row.get("active_call_waiver_until")
-        if isinstance(waiver_until, date) and td <= waiver_until:
+        call_status = str(row.get("call_status") or "").strip().lower()
+        if (isinstance(waiver_until, date) and td <= waiver_until) or (
+            call_status == "waived"
+        ):
             window.clear()
             counts.append(0)
             continue
@@ -138,10 +142,11 @@ def build_cb_base_panel(
     ``cb.pure_bond_premium_rate``, ``cb.double_low``, and
     ``cb.call_trigger_days_30d``.
     """
+    padded_start = start_date - timedelta(days=_CALL_LOOKBACK_CALENDAR_PAD_DAYS)
     cb_df = lake.query_bar_spine(
         "cb_bar_daily",
         clock=clock,
-        start_date=start_date,
+        start_date=padded_start,
         end_date=end_date,
         instrument_ids=list(instrument_ids) if instrument_ids is not None else None,
     )
@@ -160,7 +165,7 @@ def build_cb_base_panel(
         eq_df = lake.query_bar_spine(
             "eq_bar_daily",
             clock=clock,
-            start_date=start_date,
+            start_date=padded_start,
             end_date=end_date,
             instrument_ids=underlying_iids,
             columns=("instrument_id", "trade_date", "close"),
@@ -192,7 +197,8 @@ def build_cb_base_panel(
         )
 
     with_call = compute_causal_cb_call_trigger_days(enriched, profiles=profiles)
-    return with_call.with_columns(
+    trimmed = with_call.filter(pl.col("trade_date") >= pl.lit(start_date))
+    return trimmed.with_columns(
         pl.col("close").cast(pl.Float64).alias("cb.raw_close"),
         pl.col("conversion_value").cast(pl.Float64).alias("cb.conversion_value"),
         pl.col("conversion_premium_rate")

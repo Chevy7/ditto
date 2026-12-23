@@ -2739,7 +2739,7 @@ LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
         _fc(
             "volume",
             pl.Float64,
-            "count",
+            "shares",
             "tushare.repo_daily",
             "num",
             optional=True,

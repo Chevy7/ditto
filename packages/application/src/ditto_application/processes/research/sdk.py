@@ -10,6 +10,7 @@ run realistic Track 2 A-share/ETF backtests without any Dishka DI boilerplate.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -46,7 +47,9 @@ from ditto_features.di.storage import (
 )
 from ditto_features.errors import FactorValidationError
 from ditto_features.panel.external_signals import (
+    EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV,
     ExternalSignalRegistryService,
+    resolve_external_signal_allowed_dirs,
 )
 from ditto_features.panel.panel_builder import (
     AssetClass,
@@ -210,21 +213,27 @@ class ResearchWorkspace:
             cache=self._cache,
             reference_store=self._reference_store,
         )
+        allowed_signal_dirs = resolve_external_signal_allowed_dirs(
+            state_root=self._state_root,
+            extra_dirs_env_value=os.environ.get(EXTERNAL_SIGNAL_ALLOWED_DIRS_ENV),
+            path_sep=os.pathsep,
+        )
         self._panel_builder = FactorPanelBuilder(
             lake_query=self._lake_query,
             reference_store=self._reference_store,
             catalog_store=self._catalog_store,
             external_signal_store=self._external_signal_store,
+            external_signal_allowed_dirs=allowed_signal_dirs,
         )
         self._factor_lab = FactorLabService(
             panel_builder=self._panel_builder,
             custom_factor_store=self._custom_factor_store,
             external_signal_store=self._external_signal_store,
-            external_signal_allowed_dirs=(self._external_signals_dir,),
+            external_signal_allowed_dirs=allowed_signal_dirs,
         )
         self._external_signals = ExternalSignalRegistryService(
             self._external_signal_store,
-            state_root=self._state_root,
+            allowed_dirs=allowed_signal_dirs,
         )
         self._lake_market = LakeMarketReader(
             lake_query=self._lake_query,

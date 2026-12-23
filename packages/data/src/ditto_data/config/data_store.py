@@ -339,6 +339,10 @@ class DataStoreSettings(BaseModel):
     logs_path_override: Path | None = Field(
         default=None, description="日志路径覆盖 (Docker 部署用)"
     )
+    external_signal_allowed_dirs: tuple[Path, ...] = Field(
+        default=(),
+        description="附加的外部 Alpha 信号文件白名单目录 (由组合根解析环境变量注入)",
+    )
 
     # ========== 嵌套路径组（推荐入口）==========
 
@@ -404,6 +408,18 @@ class DataStoreSettings(BaseModel):
     def resolved_workstation_attachments_dir(self) -> Path:
         """解析后的手工账户轻量附件目录。"""
         return (self.resolved_state_root / "workstation" / "attachments").expanduser()
+
+    @property
+    def resolved_external_signal_allowed_dirs(self) -> tuple[Path, ...]:
+        """解析后的外部 Alpha 信号文件白名单目录集合（含 ``external_signals``）。"""
+        roots: list[Path] = [
+            (self.resolved_state_root / "external_signals").resolve(strict=False),
+            *(
+                entry.expanduser().resolve(strict=False)
+                for entry in self.external_signal_allowed_dirs
+            ),
+        ]
+        return tuple(dict.fromkeys(roots))
 
     @property
     def resolved_sqlite_path(self) -> Path:

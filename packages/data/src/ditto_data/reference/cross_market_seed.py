@@ -1006,6 +1006,36 @@ def _reconcile_preexisting_alias_identities(
         reference_store.upsert_instruments(to_canonicalize)
 
 
+def _register_seeds_and_aliases(
+    reference_store: ReferenceStore,
+    seeds: tuple[CrossMarketInstrumentSeed, ...],
+    *,
+    effective_from: date,
+) -> tuple[dict[str, int], int]:
+    reg_specs = [
+        InstrumentRegistrationSpec(
+            asset_class=seed.asset_class,
+            vendor_code=seed.vendor_code,
+            exchange=seed.exchange,
+            ticker=seed.ticker,
+            name=seed.name,
+            market_region=seed.market_region,
+            currency=seed.currency,
+        )
+        for seed in seeds
+    ]
+    assigned = reference_store.register_instruments(reg_specs)
+    alias_rows: list[tuple[int, str, str, date, date | None]] = []
+    for seed in seeds:
+        iid = assigned.get(seed.vendor_code)
+        if iid is None:
+            continue
+        for source, alias_code in seed.aliases:
+            alias_rows.append((iid, source, alias_code, effective_from, None))
+    aliases_written = reference_store.upsert_aliases(alias_rows) if alias_rows else 0
+    return assigned, aliases_written
+
+
 def seed_cross_market_instruments(
     reference_store: ReferenceStore,
     *,
@@ -1018,28 +1048,11 @@ def seed_cross_market_instruments(
     and populates ``reference.instrument_alias`` for O(1) multi-source lookup.
     """
     _reconcile_preexisting_alias_identities(reference_store)
-    reg_specs = [
-        InstrumentRegistrationSpec(
-            asset_class=seed.asset_class,
-            vendor_code=seed.vendor_code,
-            exchange=seed.exchange,
-            ticker=seed.ticker,
-            name=seed.name,
-            market_region=seed.market_region,
-            currency=seed.currency,
-        )
-        for seed in CROSS_MARKET_INSTRUMENT_SEEDS
-    ]
-    assigned = reference_store.register_instruments(reg_specs)
-
-    alias_rows: list[tuple[int, str, str, date, date | None]] = []
-    for seed in CROSS_MARKET_INSTRUMENT_SEEDS:
-        iid = assigned.get(seed.vendor_code)
-        if iid is None:
-            continue
-        for source, alias_code in seed.aliases:
-            alias_rows.append((iid, source, alias_code, effective_from, None))
-    aliases_written = reference_store.upsert_aliases(alias_rows)
+    assigned, aliases_written = _register_seeds_and_aliases(
+        reference_store,
+        CROSS_MARKET_INSTRUMENT_SEEDS,
+        effective_from=effective_from,
+    )
 
     futures_rows: list[FuturesProductRow] = []
     for spec in CROSS_MARKET_FUTURES_SPECS:
@@ -1076,26 +1089,9 @@ def seed_exchange_repo_instruments(
     effective_from: date = DEFAULT_ALIAS_EFFECTIVE_FROM,
 ) -> dict[str, int]:
     """Idempotently register SSE GC001 (``204001.SH``) & SZSE R-001 (``131810.SZ``)."""
-    reg_specs = [
-        InstrumentRegistrationSpec(
-            asset_class=seed.asset_class,
-            vendor_code=seed.vendor_code,
-            exchange=seed.exchange,
-            ticker=seed.ticker,
-            name=seed.name,
-            market_region=seed.market_region,
-            currency=seed.currency,
-        )
-        for seed in EXCHANGE_REPO_SEEDS
-    ]
-    assigned = reference_store.register_instruments(reg_specs)
-    alias_rows: list[tuple[int, str, str, date, date | None]] = []
-    for seed in EXCHANGE_REPO_SEEDS:
-        iid = assigned.get(seed.vendor_code)
-        if iid is None:
-            continue
-        for source, alias_code in seed.aliases:
-            alias_rows.append((iid, source, alias_code, effective_from, None))
-    if alias_rows:
-        reference_store.upsert_aliases(alias_rows)
+    assigned, _aliases_written = _register_seeds_and_aliases(
+        reference_store,
+        EXCHANGE_REPO_SEEDS,
+        effective_from=effective_from,
+    )
     return assigned

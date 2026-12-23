@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ditto_execution.statements.parsers import (
+    CB_CONVERSION_TAG,
     BrokerTemplate,
     DittoStandardCsvParser,
     ParsedStatementEvent,
@@ -23,6 +24,7 @@ from ditto_execution.statements.parsers import (
 )
 
 __all__ = [
+    "CB_CONVERSION_TAG",
     "BrokerTemplate",
     "DittoStandardCsvParser",
     "ParsedStatementEvent",

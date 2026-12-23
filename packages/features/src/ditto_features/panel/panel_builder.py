@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Final, Literal
 
 import polars as pl
@@ -402,11 +403,17 @@ class FactorPanelBuilder:
         reference_store: ReferenceReaderPort,
         catalog_store: FactorCatalogPort,
         external_signal_store: ExternalAlphaSignalStorePort | None = None,
+        external_signal_allowed_dirs: Sequence[Path | str] | None = None,
     ) -> None:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
         self._external_signal_store = external_signal_store
+        self._external_signal_allowed_dirs = (
+            tuple(external_signal_allowed_dirs)
+            if external_signal_allowed_dirs is not None
+            else None
+        )
 
     @property
     def aligned_lake_reader(self) -> FactorLakePort:
@@ -431,8 +438,13 @@ class FactorPanelBuilder:
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
         effective_end = min(request.end_date, request.clock.as_of_date)
+        effective_lookback = (
+            max(request.lookback_days, 30)
+            if request.asset_class == "cb"
+            else request.lookback_days
+        )
         padded_start = request.start_date - timedelta(
-            days=_calendar_pad_days(request.lookback_days)
+            days=_calendar_pad_days(effective_lookback)
         )
         if request.asset_class == "etf":
             panel = self._build_etf_base(request, padded_start, effective_end)
@@ -483,7 +495,10 @@ class FactorPanelBuilder:
         if self._external_signal_store is None:
             msg = "external_signal_store is required to resolve ext.* dependencies"
             raise PanelDatasetNotReadyError(msg)
-        registry = ExternalSignalRegistryService(self._external_signal_store)
+        registry = ExternalSignalRegistryService(
+            self._external_signal_store,
+            allowed_dirs=self._external_signal_allowed_dirs,
+        )
         out = panel
         for dep in ext_deps:
             signal_name = dep.removeprefix("ext.")

@@ -24,6 +24,7 @@ from python_calamine import CalamineWorkbook
 from ditto_execution.errors import ExecutionError
 
 __all__ = [
+    "CB_CONVERSION_TAG",
     "BrokerTemplate",
     "DittoStandardCsvParser",
     "ParsedStatementEvent",
@@ -46,6 +47,9 @@ __all__ = [
 
 class StatementParseValidationError(ExecutionError):
     """Raised when a broker statement payload violates format or domain rules."""
+
+
+CB_CONVERSION_TAG: Final[str] = "可转债转股"
 
 
 type StatementFormat = Literal["ditto_csv", "tonghuashun"]
@@ -1487,7 +1491,7 @@ class TonghuashunStatementParser:
             gross=raw_gross,
             fees=_quantize_money(comm + other_fees),
             tax=_quantize_money(stamp),
-            allow_zero_transfer_price="可转债转股" in extra_tags,
+            allow_zero_transfer_price=CB_CONVERSION_TAG in extra_tags,
         )
         note_parts = [part for part in (raw_op, raw_name, note) if part]
         row_warnings = (op_warning,) if op_warning is not None else ()
@@ -1743,6 +1747,45 @@ def _select_statement_parser(
     return selected, broker_override
 
 
+@dataclass(frozen=True, slots=True)
+class _StatementDispatchConfig:
+    parser_format: StatementParserFormat
+    actor: str
+    batch_key: str
+    account_id: str
+    symbol_resolver: SymbolResolver | None
+    merge_same_order: bool
+    parsers: Sequence[StatementParser]
+
+
+def _dispatch_statement_parse(
+    raw: bytes | str,
+    cfg: _StatementDispatchConfig,
+) -> StatementParseResult:
+    text, _encoding = decode_statement_bytes(raw)
+    selected, broker_override = _select_statement_parser(
+        text, parser_format=cfg.parser_format, parsers=cfg.parsers
+    )
+    if isinstance(selected, TonghuashunStatementParser):
+        return selected.parse(
+            raw,
+            actor=cfg.actor,
+            batch_key=cfg.batch_key,
+            account_id=cfg.account_id,
+            symbol_resolver=cfg.symbol_resolver,
+            merge_same_order=cfg.merge_same_order,
+            broker_template_override=broker_override,
+        )
+    return selected.parse(
+        raw,
+        actor=cfg.actor,
+        batch_key=cfg.batch_key,
+        account_id=cfg.account_id,
+        symbol_resolver=cfg.symbol_resolver,
+        merge_same_order=cfg.merge_same_order,
+    )
+
+
 def parse_account_statement(
     raw: bytes | str,
     *,
@@ -1754,27 +1797,17 @@ def parse_account_statement(
     merge_same_order: bool = True,
 ) -> StatementParseResult:
     """Parse raw broker statement scoped to ``account_id`` for row fingerprinting."""
-    text, _encoding = decode_statement_bytes(raw)
-    selected, broker_override = _select_statement_parser(
-        text, parser_format=parser_format, parsers=_DEFAULT_PARSERS
-    )
-    if isinstance(selected, TonghuashunStatementParser):
-        return selected.parse(
-            raw,
+    return _dispatch_statement_parse(
+        raw,
+        _StatementDispatchConfig(
+            parser_format=parser_format,
             actor=actor,
             batch_key=batch_key,
             account_id=account_id,
             symbol_resolver=symbol_resolver,
             merge_same_order=merge_same_order,
-            broker_template_override=broker_override,
-        )
-    return selected.parse(
-        raw,
-        actor=actor,
-        batch_key=batch_key,
-        account_id=account_id,
-        symbol_resolver=symbol_resolver,
-        merge_same_order=merge_same_order,
+            parsers=_DEFAULT_PARSERS,
+        ),
     )
 
 
@@ -1789,23 +1822,15 @@ def parse_statement(
     parsers: Sequence[StatementParser] = _DEFAULT_PARSERS,
 ) -> StatementParseResult:
     """Detect or select a StatementParser and parse raw broker statement data."""
-    text, _encoding = decode_statement_bytes(raw)
-    selected, broker_override = _select_statement_parser(
-        text, parser_format=parser_format, parsers=parsers
-    )
-    if isinstance(selected, TonghuashunStatementParser):
-        return selected.parse(
-            raw,
+    return _dispatch_statement_parse(
+        raw,
+        _StatementDispatchConfig(
+            parser_format=parser_format,
             actor=actor,
             batch_key=batch_key,
+            account_id="",
             symbol_resolver=symbol_resolver,
             merge_same_order=merge_same_order,
-            broker_template_override=broker_override,
-        )
-    return selected.parse(
-        raw,
-        actor=actor,
-        batch_key=batch_key,
-        symbol_resolver=symbol_resolver,
-        merge_same_order=merge_same_order,
+            parsers=parsers,
+        ),
     )

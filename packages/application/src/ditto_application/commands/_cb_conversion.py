@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from hashlib import sha256
 
-from ditto_execution.statements import ParsedStatementItem
+from ditto_execution.statements import CB_CONVERSION_TAG, ParsedStatementItem
 from ditto_kernel.reference import CBProfileRow
 from ditto_portfolio.account_ledger import (
     AccountEvent,
@@ -18,21 +19,28 @@ from ditto_portfolio.account_ledger import (
 from ditto_portfolio.account_projection import resolve_effective_events
 from ditto_portfolio.accounting.lots import (
     CbConversionTransferRequest,
+    LotLedgerEventInput,
     PositionLot,
-    add_position_lot,
-    consume_lots_fifo,
+    apply_ledger_event_to_lots,
     transfer_cb_lots_to_stock,
 )
 
 __all__ = [
-    "CB_CONVERSION_TAG",
     "resolve_cb_conversion_items",
 ]
 
-CB_CONVERSION_TAG = "可转债转股"
 _ZERO = Decimal("0")
 _MONEY_Q = Decimal("0.01")
 _PRICE_Q = Decimal("0.0001")
+_INFLOW_TYPES = frozenset(
+    {
+        AccountEventType.BUY,
+        AccountEventType.OPENING_POSITION,
+        AccountEventType.TRANSFER_IN,
+        AccountEventType.SPLIT,
+        AccountEventType.MERGE,
+    }
+)
 
 
 def _q_money(v: Decimal) -> Decimal:
@@ -43,51 +51,6 @@ def _q_price(v: Decimal) -> Decimal:
     return v.quantize(_PRICE_Q, rounding=ROUND_HALF_UP)
 
 
-def _lots_from_effective_events(
-    events: Sequence[AccountEvent],
-) -> tuple[PositionLot, ...]:
-    """Reconstruct FIFO PositionLots from prior effective journal events."""
-    lots: tuple[PositionLot, ...] = ()
-    for ev in resolve_effective_events(events):
-        etype = ev.replacement_event_type or ev.event_type
-        iid = ev.instrument_id
-        if iid is None:
-            continue
-        td = date.fromisoformat(ev.trade_date)
-        ticker = ev.ts_code or str(iid)
-        if etype in {
-            AccountEventType.BUY,
-            AccountEventType.OPENING_POSITION,
-            AccountEventType.TRANSFER_IN,
-        }:
-            cost = (
-                ev.gross_amount + ev.fees + ev.tax
-                if etype is AccountEventType.BUY
-                else ev.gross_amount
-            )
-            lots = add_position_lot(
-                lots,
-                PositionLot(
-                    lot_id=ev.event_id,
-                    instrument_id=iid,
-                    ticker=ticker,
-                    acquired_date=td,
-                    shares=ev.quantity,
-                    total_cost_cny=max(_ZERO, cost),
-                ),
-            )
-        elif etype in {AccountEventType.SELL, AccountEventType.TRANSFER_OUT}:
-            try:
-                lots = consume_lots_fifo(
-                    lots,
-                    instrument_id=iid,
-                    shares_to_consume=ev.quantity,
-                ).remaining_lots
-            except ValueError:
-                pass
-    return lots
-
-
 def _is_cb_conv_item(item: ParsedStatementItem) -> bool:
     return CB_CONVERSION_TAG in item.event.tags and item.event.event_type in {
         AccountEventType.TRANSFER_OUT,
@@ -95,46 +58,46 @@ def _is_cb_conv_item(item: ParsedStatementItem) -> bool:
     }
 
 
-def _apply_regular_item_to_lots(
+def _apply_committed_event(
+    lots: tuple[PositionLot, ...],
+    ev: AccountEvent,
+) -> tuple[PositionLot, ...]:
+    etype = ev.replacement_event_type or ev.event_type
+    return apply_ledger_event_to_lots(
+        lots,
+        LotLedgerEventInput(
+            event_id=ev.event_id,
+            event_type=etype.value,
+            instrument_id=ev.instrument_id,
+            ticker=ev.ts_code or str(ev.instrument_id or ""),
+            trade_date=date.fromisoformat(ev.trade_date),
+            quantity=ev.quantity,
+            gross_amount=ev.gross_amount,
+            fees=ev.fees,
+            tax=ev.tax,
+        ),
+    )
+
+
+def _apply_batch_regular_item(
     lots: tuple[PositionLot, ...],
     item: ParsedStatementItem,
 ) -> tuple[PositionLot, ...]:
     ev = item.event
-    iid = ev.instrument_id
-    if iid is None or ev.quantity <= _ZERO:
-        return lots
-    td = date.fromisoformat(ev.trade_date)
-    if ev.event_type in {
-        AccountEventType.BUY,
-        AccountEventType.OPENING_POSITION,
-        AccountEventType.TRANSFER_IN,
-    }:
-        cost = (
-            ev.gross_amount + ev.fees + ev.tax
-            if ev.event_type is AccountEventType.BUY
-            else ev.gross_amount
-        )
-        return add_position_lot(
-            lots,
-            PositionLot(
-                lot_id=f"batch:{ev.idempotency_key}",
-                instrument_id=iid,
-                ticker=item.raw_symbol or str(iid),
-                acquired_date=td,
-                shares=ev.quantity,
-                total_cost_cny=max(_ZERO, cost),
-            ),
-        )
-    if ev.event_type in {AccountEventType.SELL, AccountEventType.TRANSFER_OUT}:
-        try:
-            return consume_lots_fifo(
-                lots,
-                instrument_id=iid,
-                shares_to_consume=ev.quantity,
-            ).remaining_lots
-        except ValueError:
-            return lots
-    return lots
+    return apply_ledger_event_to_lots(
+        lots,
+        LotLedgerEventInput(
+            event_id=f"batch:{ev.idempotency_key}",
+            event_type=ev.event_type.value,
+            instrument_id=ev.instrument_id,
+            ticker=item.raw_symbol or str(ev.instrument_id or ""),
+            trade_date=date.fromisoformat(ev.trade_date),
+            quantity=ev.quantity,
+            gross_amount=ev.gross_amount,
+            fees=ev.fees,
+            tax=ev.tax,
+        ),
+    )
 
 
 def _align_existing_leg(
@@ -155,25 +118,6 @@ def _align_existing_leg(
     )
 
 
-def _validate_cb_underlying(
-    *,
-    cb_iid: int,
-    stock_iid: int,
-    cb_profile_lookup: Callable[[int], CBProfileRow | None] | None,
-) -> str | None:
-    if cb_profile_lookup is None:
-        return None
-    profile = cb_profile_lookup(cb_iid)
-    if profile is None:
-        return f"可转债转股校验失败: reference.cb_profile 缺少转债 {cb_iid} 的合约档案"
-    if profile.underlying_instrument_id != stock_iid:
-        return (
-            f"可转债转股校验失败: 转债 {cb_iid} 对应正股应为 "
-            f"{profile.underlying_instrument_id}, 实际转入 {stock_iid}"
-        )
-    return None
-
-
 @dataclass(slots=True)
 class _CbPairContext:
     account_id: str
@@ -183,32 +127,67 @@ class _CbPairContext:
     errors: list[tuple[int, str]]
 
 
-def _pair_and_enrich_date_legs(
+@dataclass(frozen=True, slots=True)
+class _MatchedCbPair:
+    out_idx: int
+    in_idx: int
+    cb_iid: int
+    stock_iid: int
+    pair_ord: int
+    sort_time: str
+    row_order: int
+
+
+def _item_order_key(item: ParsedStatementItem) -> tuple[str, int]:
+    return (item.event.executed_at or "", item.row_numbers[0])
+
+
+def _index_transfer_in_by_stock(
+    ctx: _CbPairContext,
+    in_indices: Sequence[int],
+) -> dict[int, deque[int]]:
+    in_by_stock: dict[int, deque[int]] = defaultdict(deque)
+    ordered = sorted(in_indices, key=lambda idx: _item_order_key(ctx.resolved[idx]))
+    for i in ordered:
+        stock_iid = ctx.resolved[i].event.instrument_id
+        if stock_iid is None:
+            ctx.errors.append(
+                (
+                    ctx.resolved[i].row_numbers[0],
+                    "可转债转股双腿必须解析有效转债与正股 instrument_id",
+                )
+            )
+            continue
+        in_by_stock[stock_iid].append(i)
+    return in_by_stock
+
+
+def _match_same_day_cb_pairs(
     ctx: _CbPairContext,
     *,
     trade_date: str,
     out_indices: Sequence[int],
     in_indices: Sequence[int],
-) -> None:
-    if len(out_indices) != len(in_indices):
+) -> list[_MatchedCbPair]:
+    """Match CB TRANSFER_OUT to TRANSFER_IN legs by underlying_instrument_id."""
+    if ctx.cb_profile_lookup is None:
         first_idx = out_indices[0] if out_indices else in_indices[0]
-        row_num = ctx.resolved[first_idx].row_numbers[0]
         ctx.errors.append(
             (
-                row_num,
-                f"可转债转股 {trade_date} 缺少配对双腿 "
-                f"(转出 {len(out_indices)} 笔, 转入 {len(in_indices)} 笔)",
+                ctx.resolved[first_idx].row_numbers[0],
+                "可转债转股校验失败: 未配置 reference.cb_profile 档案查询器",
             )
         )
-        return
+        return []
 
-    td = date.fromisoformat(trade_date)
-    for pair_ord, (out_i, in_i) in enumerate(zip(out_indices, in_indices, strict=True)):
+    sorted_out = sorted(out_indices, key=lambda i: _item_order_key(ctx.resolved[i]))
+    in_by_stock = _index_transfer_in_by_stock(ctx, in_indices)
+    matched: list[_MatchedCbPair] = []
+
+    for out_i in sorted_out:
         out_item = ctx.resolved[out_i]
-        in_item = ctx.resolved[in_i]
         cb_iid = out_item.event.instrument_id
-        stock_iid = in_item.event.instrument_id
-        if cb_iid is None or stock_iid is None:
+        if cb_iid is None:
             ctx.errors.append(
                 (
                     out_item.row_numbers[0],
@@ -216,74 +195,220 @@ def _pair_and_enrich_date_legs(
                 )
             )
             continue
-        err_msg = _validate_cb_underlying(
-            cb_iid=cb_iid,
-            stock_iid=stock_iid,
-            cb_profile_lookup=ctx.cb_profile_lookup,
-        )
-        if err_msg is not None:
-            ctx.errors.append((in_item.row_numbers[0], err_msg))
+        profile = ctx.cb_profile_lookup(cb_iid)
+        if profile is None:
+            ctx.errors.append(
+                (
+                    out_item.row_numbers[0],
+                    f"可转债转股校验失败: cb_profile 缺少转债 {cb_iid} 档案",
+                )
+            )
             continue
+        expected_stock = profile.underlying_instrument_id
+        stock_queue = in_by_stock.get(expected_stock)
+        if not stock_queue:
+            ctx.errors.append(
+                (
+                    out_item.row_numbers[0],
+                    f"可转债转股校验失败: {trade_date} 转债 {cb_iid} "
+                    f"缺少对应正股 {expected_stock} 的转入腿",
+                )
+            )
+            continue
+        in_i = stock_queue.popleft()
+        in_item = ctx.resolved[in_i]
+        matched.append(
+            _MatchedCbPair(
+                out_idx=out_i,
+                in_idx=in_i,
+                cb_iid=cb_iid,
+                stock_iid=expected_stock,
+                pair_ord=len(matched),
+                sort_time=out_item.event.executed_at or in_item.event.executed_at or "",
+                row_order=min(out_item.row_numbers[0], in_item.row_numbers[0]),
+            )
+        )
 
-        pair_id = sha256(
-            f"{ctx.account_id}|{trade_date}|{cb_iid}|{stock_iid}|"
-            f"{out_item.event.quantity.normalize()}|"
-            f"{in_item.event.quantity.normalize()}|{pair_ord}".encode()
-        ).hexdigest()[:16]
-        try:
-            xfer = transfer_cb_lots_to_stock(
-                ctx.lots,
-                CbConversionTransferRequest(
-                    cb_instrument_id=cb_iid,
-                    convert_cb_shares=out_item.event.quantity,
-                    stock_instrument_id=stock_iid,
-                    stock_ticker=in_item.raw_symbol or str(stock_iid),
-                    converted_stock_shares=in_item.event.quantity,
-                    trade_date=td,
-                    transfer_pair_id=pair_id,
-                ),
+    for leftover in (i for q in in_by_stock.values() for i in q):
+        ctx.errors.append(
+            (
+                ctx.resolved[leftover].row_numbers[0],
+                f"可转债转股校验失败: {trade_date} 正股转入腿缺少匹配的转债转出腿",
             )
-        except ValueError as exc:
-            ctx.errors.append(
-                (out_item.row_numbers[0], f"可转债转股批次结转失败: {exc}")
-            )
-            continue
-        ctx.lots = xfer.updated_lots
-        cost = _q_money(xfer.transferred_cost_cny)
-        if cost <= _ZERO:
-            ctx.errors.append(
-                (out_item.row_numbers[0], "可转债转股批次账面成本必须为正数")
-            )
-            continue
-        pair_tag = f"transfer_pair:{pair_id}"
-        out_price = _q_price(cost / out_item.event.quantity)
-        in_price = _q_price(cost / in_item.event.quantity)
-        ctx.resolved[out_i] = replace(
-            out_item,
-            event=replace(
-                out_item.event,
-                price=out_price,
-                gross_amount=cost,
-                net_cash=_ZERO,
-                external_reference=(
-                    out_item.event.external_reference or f"cb_transfer:{pair_id}"
-                ),
-                tags=(*out_item.event.tags, pair_tag),
+        )
+    return matched
+
+
+def _enrich_matched_pair(
+    ctx: _CbPairContext,
+    *,
+    trade_date: str,
+    pair: _MatchedCbPair,
+) -> None:
+    td = date.fromisoformat(trade_date)
+    out_item = ctx.resolved[pair.out_idx]
+    in_item = ctx.resolved[pair.in_idx]
+    pair_id = sha256(
+        f"{ctx.account_id}|{trade_date}|{pair.cb_iid}|{pair.stock_iid}|"
+        f"{out_item.event.quantity.normalize()}|"
+        f"{in_item.event.quantity.normalize()}|{pair.pair_ord}".encode()
+    ).hexdigest()[:16]
+    try:
+        xfer = transfer_cb_lots_to_stock(
+            ctx.lots,
+            CbConversionTransferRequest(
+                cb_instrument_id=pair.cb_iid,
+                convert_cb_shares=out_item.event.quantity,
+                stock_instrument_id=pair.stock_iid,
+                stock_ticker=in_item.raw_symbol or str(pair.stock_iid),
+                converted_stock_shares=in_item.event.quantity,
+                trade_date=td,
+                transfer_pair_id=pair_id,
             ),
         )
-        ctx.resolved[in_i] = replace(
-            in_item,
-            event=replace(
-                in_item.event,
-                price=in_price,
-                gross_amount=cost,
-                net_cash=_ZERO,
-                external_reference=(
-                    in_item.event.external_reference or f"cb_transfer:{pair_id}"
-                ),
-                tags=(*in_item.event.tags, pair_tag),
+    except ValueError as exc:
+        ctx.errors.append((out_item.row_numbers[0], f"可转债转股批次结转失败: {exc}"))
+        return
+    ctx.lots = xfer.updated_lots
+    cost = _q_money(xfer.transferred_cost_cny)
+    if cost <= _ZERO:
+        ctx.errors.append((out_item.row_numbers[0], "可转债转股批次账面成本必须为正数"))
+        return
+    pair_tag = f"transfer_pair:{pair_id}"
+    out_price = _q_price(cost / out_item.event.quantity)
+    in_price = _q_price(cost / in_item.event.quantity)
+    ctx.resolved[pair.out_idx] = replace(
+        out_item,
+        event=replace(
+            out_item.event,
+            price=out_price,
+            gross_amount=cost,
+            net_cash=_ZERO,
+            external_reference=(
+                out_item.event.external_reference or f"cb_transfer:{pair_id}"
             ),
+            tags=(*out_item.event.tags, pair_tag),
+        ),
+    )
+    ctx.resolved[pair.in_idx] = replace(
+        in_item,
+        event=replace(
+            in_item.event,
+            price=in_price,
+            gross_amount=cost,
+            net_cash=_ZERO,
+            external_reference=(
+                in_item.event.external_reference or f"cb_transfer:{pair_id}"
+            ),
+            tags=(*in_item.event.tags, pair_tag),
+        ),
+    )
+
+
+def _process_same_day_chronologically(
+    ctx: _CbPairContext,
+    *,
+    trade_date: str,
+    committed_same_day: Sequence[AccountEvent],
+    new_regular_indices: Sequence[int],
+    matched_pairs: Sequence[_MatchedCbPair],
+) -> None:
+    """Replay same-day committed events, regular items & CB pairs chronologically."""
+    actions: list[tuple[tuple[str, int, int, int], str, object]] = []
+    has_any_timestamp = (
+        any(ev.executed_at for ev in committed_same_day)
+        or any(ctx.resolved[i].event.executed_at for i in new_regular_indices)
+        or any(p.sort_time for p in matched_pairs)
+    )
+
+    def _key(
+        executed_at: str | None,
+        *,
+        is_inflow: bool,
+        source_rank: int,
+        order_idx: int,
+    ) -> tuple[str, int, int, int]:
+        flow_rank = 0 if is_inflow else 1
+        if has_any_timestamp and executed_at:
+            return (executed_at, flow_rank, source_rank, order_idx)
+        return ("" if is_inflow else "~", flow_rank, source_rank, order_idx)
+
+    for seq_idx, ev in enumerate(committed_same_day):
+        etype = ev.replacement_event_type or ev.event_type
+        actions.append(
+            (
+                _key(
+                    ev.executed_at,
+                    is_inflow=etype in _INFLOW_TYPES,
+                    source_rank=0,
+                    order_idx=seq_idx,
+                ),
+                "committed",
+                ev,
+            )
         )
+    for pos in new_regular_indices:
+        item = ctx.resolved[pos]
+        actions.append(
+            (
+                _key(
+                    item.event.executed_at,
+                    is_inflow=item.event.event_type in _INFLOW_TYPES,
+                    source_rank=1,
+                    order_idx=item.row_numbers[0],
+                ),
+                "regular",
+                item,
+            )
+        )
+    for pair in matched_pairs:
+        actions.append(
+            (
+                _key(
+                    pair.sort_time or None,
+                    is_inflow=False,
+                    source_rank=1,
+                    order_idx=pair.row_order,
+                ),
+                "cb_pair",
+                pair,
+            )
+        )
+
+    actions.sort(key=lambda entry: entry[0])
+    for _sort_key, kind, payload in actions:
+        if kind == "committed" and isinstance(payload, AccountEvent):
+            ctx.lots = _apply_committed_event(ctx.lots, payload)
+        elif kind == "regular" and isinstance(payload, ParsedStatementItem):
+            ctx.lots = _apply_batch_regular_item(ctx.lots, payload)
+        elif kind == "cb_pair" and isinstance(payload, _MatchedCbPair):
+            _enrich_matched_pair(ctx, trade_date=trade_date, pair=payload)
+
+
+def _partition_date_batch_items(
+    ctx: _CbPairContext,
+    *,
+    positions: Sequence[int],
+    journal: AccountEventJournalPort,
+) -> tuple[list[int], list[int], list[int]]:
+    out_new: list[int] = []
+    in_new: list[int] = []
+    regular_new: list[int] = []
+    for pos in positions:
+        item = ctx.resolved[pos]
+        existing = journal.find_by_idempotency_key(
+            ctx.account_id, item.event.idempotency_key
+        )
+        if _is_cb_conv_item(item):
+            if existing is not None:
+                ctx.resolved[pos] = _align_existing_leg(item, existing)
+            elif item.event.event_type is AccountEventType.TRANSFER_OUT:
+                out_new.append(pos)
+            else:
+                in_new.append(pos)
+        elif existing is None:
+            regular_new.append(pos)
+    return out_new, in_new, regular_new
 
 
 def resolve_cb_conversion_items(
@@ -303,46 +428,63 @@ def resolve_cb_conversion_items(
     if not any(_is_cb_conv_item(it) for it in items):
         return tuple(items), []
 
+    effective_committed = sorted(
+        resolve_effective_events(journal.list_events(account_id)),
+        key=lambda ev: (
+            ev.trade_date,
+            ev.executed_at or "",
+            ev.recorded_at,
+            ev.event_id,
+        ),
+    )
+    j_cursor = 0
+    j_total = len(effective_committed)
+
     ctx = _CbPairContext(
         account_id=account_id,
         resolved=list(items),
-        lots=_lots_from_effective_events(journal.list_events(account_id)),
+        lots=(),
         cb_profile_lookup=cb_profile_lookup,
         errors=[],
     )
 
-    idx = 0
-    total = len(ctx.resolved)
-    while idx < total:
-        cur_date = ctx.resolved[idx].event.trade_date
-        end = idx
-        while end < total and ctx.resolved[end].event.trade_date == cur_date:
-            end += 1
+    indices_by_date: dict[str, list[int]] = defaultdict(list)
+    for pos, item in enumerate(ctx.resolved):
+        indices_by_date[item.event.trade_date].append(pos)
 
-        out_new: list[int] = []
-        in_new: list[int] = []
-        for pos in range(idx, end):
-            item = ctx.resolved[pos]
-            existing = journal.find_by_idempotency_key(
-                account_id, item.event.idempotency_key
-            )
-            if _is_cb_conv_item(item):
-                if existing is not None:
-                    ctx.resolved[pos] = _align_existing_leg(item, existing)
-                elif item.event.event_type is AccountEventType.TRANSFER_OUT:
-                    out_new.append(pos)
-                else:
-                    in_new.append(pos)
-            elif existing is None:
-                ctx.lots = _apply_regular_item_to_lots(ctx.lots, item)
+    for cur_date in sorted(indices_by_date):
+        while (
+            j_cursor < j_total and effective_committed[j_cursor].trade_date < cur_date
+        ):
+            ctx.lots = _apply_committed_event(ctx.lots, effective_committed[j_cursor])
+            j_cursor += 1
 
-        if out_new or in_new:
-            _pair_and_enrich_date_legs(
+        committed_same_day: list[AccountEvent] = []
+        while (
+            j_cursor < j_total and effective_committed[j_cursor].trade_date == cur_date
+        ):
+            committed_same_day.append(effective_committed[j_cursor])
+            j_cursor += 1
+
+        out_new, in_new, regular_new = _partition_date_batch_items(
+            ctx, positions=indices_by_date[cur_date], journal=journal
+        )
+        matched_pairs = (
+            _match_same_day_cb_pairs(
                 ctx,
                 trade_date=cur_date,
                 out_indices=out_new,
                 in_indices=in_new,
             )
-        idx = end
+            if (out_new or in_new)
+            else []
+        )
+        _process_same_day_chronologically(
+            ctx,
+            trade_date=cur_date,
+            committed_same_day=committed_same_day,
+            new_regular_indices=regular_new,
+            matched_pairs=matched_pairs,
+        )
 
     return tuple(ctx.resolved), ctx.errors

@@ -8,6 +8,7 @@ export interface JointCashSimulationViewModel {
 	readonly nettedTotalReturn: number;
 	readonly nettedSharpe: number;
 	readonly gc001RepoIncomeCny: number;
+	readonly gc001RealRateCoverageRatio: number;
 	readonly realizedUnhedgedBeta: number | null;
 	readonly realizedHedgedBeta: number | null;
 	readonly peakLockedFuturesMarginCny: number;
@@ -24,6 +25,7 @@ export function mapJointCashSimulationDtoToViewModel(dto: JointCashSimulationRes
 		nettedTotalReturn: dto.netted_total_return,
 		nettedSharpe: dto.netted_sharpe,
 		gc001RepoIncomeCny: dto.gc001_repo_income_cny,
+		gc001RealRateCoverageRatio: dto.gc001_real_rate_coverage_ratio ?? 0,
 		realizedUnhedgedBeta: dto.realized_unhedged_beta ?? null,
 		realizedHedgedBeta: dto.realized_hedged_beta ?? null,
 		peakLockedFuturesMarginCny: dto.peak_locked_futures_margin_cny ?? 0,

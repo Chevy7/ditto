@@ -302,7 +302,7 @@ def test_project_causal_cb_call_events_status_transitions() -> None:
     from unittest.mock import MagicMock
 
     ref = MagicMock()
-    ref.next_trading_day.side_effect = lambda d: d + timedelta(days=1)
+    ref.first_trading_day_strictly_after.side_effect = lambda d: d + timedelta(days=1)
     call_df = pl.DataFrame(
         {
             "ts_code": ["110001.SH", "110001.SH", "110001.SH"],
@@ -458,3 +458,183 @@ def test_cb_and_repo_fetcher_empty_degraded_and_fallback_branches(
     assert sorted(repo_df["weighted_avg_rate"].to_list()) == pytest.approx(
         [0.0195, 0.0205]
     )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_cb_call_reminder_rows_deterministic_tiebreak_datetime_and_fail_closed_calendar(
+    tmp_path: Path,
+) -> None:
+    """Reminder notices must not wipe waivers; missing calendar fails closed."""
+    from datetime import datetime
+
+    ref_store = ReferenceStore(tmp_path)
+    open_days = _seed_calendar_and_stock(ref_store)
+    # 1. Reminder row with call_type="强赎" & is_call="公告提示强赎" must NOT
+    #    classify as "announced" or wipe an active waiver.
+    ann_waive = open_days[1]
+    avail_waive = open_days[2]
+    ann_remind = open_days[3]
+    waiver_end = open_days[10]
+    rows_a = [
+        {
+            "ts_code": "110099.SH",
+            "ann_date": ann_waive.strftime("%Y%m%d"),
+            "call_type": "强赎",
+            "is_call": "公告不强赎",
+            "rem_end_date": waiver_end.strftime("%Y%m%d"),
+        },
+        {
+            "ts_code": "110099.SH",
+            "ann_date": ann_remind.strftime("%Y%m%d"),
+            "call_type": "强赎",
+            "is_call": "公告提示强赎",
+            "rem_end_date": None,
+        },
+        {
+            "ts_code": "110099.SH",
+            "ann_date": ann_remind.strftime("%Y%m%d"),
+            "call_type": "强赎",
+            "is_call": "已满足强赎条件",
+            "rem_end_date": None,
+        },
+        {
+            "ts_code": "110099.SH",
+            "ann_date": ann_remind.strftime("%Y%m%d"),
+            "call_type": "强赎",
+            "is_call": "",
+            "rem_end_date": None,
+        },
+    ]
+    proj_fwd = project_causal_cb_call_events(
+        pl.DataFrame(rows_a),
+        reference_store=ref_store,
+        code_to_iid={"110099.SH": 9001},
+        target_pairs=[(9001, d) for d in open_days[:8]],
+    )
+    proj_rev = project_causal_cb_call_events(
+        pl.DataFrame(list(reversed(rows_a))),
+        reference_store=ref_store,
+        code_to_iid={"110099.SH": 9001},
+        target_pairs=[(9001, d) for d in open_days[:8]],
+    )
+    assert proj_fwd == proj_rev
+    # After ann_remind, waiver remains intact (never wiped by reminder notices)
+    assert proj_fwd[(9001, avail_waive)] == (waiver_end, "waived")
+    assert proj_fwd[(9001, open_days[5])][0] == waiver_end
+    assert proj_fwd[(9001, open_days[5])][1] != "announced"
+
+    # datetime ann_date column normalizes cleanly to date without TypeError
+    dt_proj = project_causal_cb_call_events(
+        pl.DataFrame(
+            {
+                "ts_code": ["110099.SH"],
+                "ann_date": [
+                    datetime(ann_waive.year, ann_waive.month, ann_waive.day, 18, 0)
+                ],
+                "is_call": ["公告不强赎"],
+                "rem_end_date": [waiver_end.strftime("%Y%m%d")],
+            }
+        ),
+        reference_store=ref_store,
+        code_to_iid={"110099.SH": 9001},
+        target_pairs=[(9001, avail_waive)],
+    )
+    assert dt_proj[(9001, avail_waive)] == (waiver_end, "waived")
+
+    # 2. Missing calendar coverage beyond last open day must fail closed (LookupError)
+    beyond_cal = open_days[-1]
+    with pytest.raises(LookupError):
+        project_causal_cb_call_events(
+            pl.DataFrame(
+                {
+                    "ts_code": ["110099.SH"],
+                    "ann_date": [beyond_cal.strftime("%Y%m%d")],
+                    "is_call": ["公告不强赎"],
+                    "rem_end_date": ["20251231"],
+                }
+            ),
+            reference_store=ref_store,
+            code_to_iid={"110099.SH": 9001},
+            target_pairs=[(9001, beyond_cal)],
+        )
+
+
+@pytest.mark.unit
+def test_bootstrap_sync_aliases_populates_cb_profiles_and_repo_instruments(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cold-start bootstrap Phase 2 must populate cb_profile & repo instruments."""
+    from contextlib import contextmanager
+
+    from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+    from ditto_data.config.data_source import DataSourceSettings
+    from ditto_data.lake.reader import LakePartitionReader
+    from ditto_data.services import lake_runtime
+    from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            )
+        ]
+    )
+
+    stub_client = _FakeTushareClient(
+        {
+            "bse_mapping": pl.DataFrame(),
+            "cb_basic": pl.DataFrame(
+                {
+                    "ts_code": ["110099.SH"],
+                    "bond_short_name": ["茅台转债"],
+                    "stk_code": ["600519.SH"],
+                    "par": [100.0],
+                    "issue_size": [1_000_000.0],
+                    "maturity_date": ["20300101"],
+                    "list_date": ["20240115"],
+                    "delist_date": [None],
+                    "conv_start_date": ["20240715"],
+                    "conv_end_date": ["20300101"],
+                    "first_conv_price": [10.0],
+                    "force_redeem_price": [13.0],
+                    "put_convert_price": [7.0],
+                }
+            ),
+        }
+    )
+
+    @contextmanager
+    def _fake_borrow(_settings: DataSourceSettings):
+        yield stub_client
+
+    monkeypatch.setattr(lake_runtime, "_borrow_tushare_client", _fake_borrow)
+    fetchers = lake_runtime.build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        cn_bond_provider=CnBondYieldProvider(),
+        source_settings=DataSourceSettings(tushare_token="test-token"),
+        year_range=(2025, 2025),
+        lake_reader=LakePartitionReader(tmp_path / "lake"),
+    )
+    assert fetchers.alias_syncer is not None
+    written = fetchers.alias_syncer()
+    assert written >= 1
+    cb_rows = ref_store.list_instruments(asset_class="cb")
+    assert any(r.ts_code == "110099.SH" for r in cb_rows)
+    cb_row = next(r for r in cb_rows if r.ts_code == "110099.SH")
+    prof = ref_store.get_cb_profile(cb_row.instrument_id)
+    assert prof is not None
+    assert prof.underlying_instrument_id == 101
+    repo_codes = {r.ts_code for r in ref_store.list_instruments(asset_class="repo")}
+    assert {"204001.SH", "131810.SZ"}.issubset(repo_codes)

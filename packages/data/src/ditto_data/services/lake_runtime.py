@@ -3589,7 +3589,10 @@ def build_lake_bootstrap_fetchers(
             bse_count = sync_bse_code_aliases(
                 reference_store=reference_store, client=client
             )
-        return seeded.aliases_written + bse_count
+            cb_count, _cb_profiles = sync_cb_basic_and_profiles(
+                client=client, reference_store=reference_store
+            )
+        return seeded.aliases_written + bse_count + cb_count
 
     return LakeBootstrapFetchers(
         calendar_fetcher=_fetch_calendar,
