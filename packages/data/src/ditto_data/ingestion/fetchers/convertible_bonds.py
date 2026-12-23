@@ -410,8 +410,12 @@ def fetch_cb_bar_daily_dates(
     Fetch canonical ``cb_bar_daily`` rows with hidden valuation & causal ``cb_call``.
 
     Requests non-default ``bond_value,bond_over_rate,cb_value,cb_over_rate`` columns,
-    scales percentage rates by ``0.01`` into ``0..1`` decimals, joins ``cb_price_chg``,
-    and projects ``cb_call`` strictly causally (``available_date <= trade_date``).
+    scales percentage rates by ``0.01`` into ``0..1`` decimals, and projects
+    ``cb_call`` strictly causally (``available_date <= trade_date``). Does not
+    query ``cb_price_chg`` over HTTP: ``current_convert_price`` is populated only
+    when ``price_chg_df`` is explicitly supplied; otherwise it remains ``None``
+    so downstream call-trigger logic uses the exact server-side ``conversion_value``
+    rather than a stale ``initial_convert_price``.
     """
     dates = sorted(set(trade_dates))
     code_to_iid = {
@@ -444,15 +448,6 @@ def fetch_cb_bar_daily_dates(
             fields="ts_code,call_type,is_call,ann_date,call_date,rem_end_date",
         )
     )
-    resolved_chg = (
-        price_chg_df
-        if price_chg_df is not None
-        else _query_optional_tushare_table(
-            client,
-            api_name="cb_price_chg",
-            fields="ts_code,change_date,convertprice_aft",
-        )
-    )
 
     parsed_entries: list[tuple[int, date, dict[str, object]]] = []
     seen_pk: set[tuple[int, date]] = set()
@@ -466,8 +461,12 @@ def fetch_cb_bar_daily_dates(
     if not parsed_entries:
         return empty_lake_frame("cb_bar_daily")
 
-    profiles = reference_store.list_cb_profiles()
-    chg_cache = _build_convert_price_cache(resolved_chg, code_to_iid=code_to_iid)
+    profiles = reference_store.list_cb_profiles() if price_chg_df is not None else {}
+    chg_cache = (
+        _build_convert_price_cache(price_chg_df, code_to_iid=code_to_iid)
+        if price_chg_df is not None
+        else {}
+    )
     call_proj = project_causal_cb_call_events(
         resolved_call,
         reference_store=reference_store,
@@ -479,8 +478,12 @@ def fetch_cb_bar_daily_dates(
             iid=iid,
             td=td,
             row=row,
-            conv_px=_resolve_causal_convert_price(
-                chg_cache, profiles=profiles, iid=iid, trade_date=td
+            conv_px=(
+                _resolve_causal_convert_price(
+                    chg_cache, profiles=profiles, iid=iid, trade_date=td
+                )
+                if price_chg_df is not None
+                else None
             ),
             call_meta=call_proj.get((iid, td), (None, "none")),
         )

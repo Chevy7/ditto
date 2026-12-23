@@ -189,11 +189,13 @@ def test_cb_basic_profile_sync_cb_bar_daily_and_causal_call_pit(
         client=cast(TushareClient, client),
         reference_store=ref_store,
         trade_dates=days[:10],
+        price_chg_df=cb_price_chg_df,
     )
     # Verify explicit hidden valuation fields were requested from Tushare cb_daily
     cb_daily_calls = [c for c in client.calls if c[0] == "cb_daily"]
     assert cb_daily_calls
     assert cb_daily_calls[0][1] == CB_DAILY_TUSHARE_FIELDS
+    assert not any(c[0] == "cb_price_chg" for c in client.calls)
 
     assert frame.height == 10
     day3 = frame.filter(pl.col("trade_date") == days[3]).row(0, named=True)
@@ -757,8 +759,10 @@ def test_cb_and_repo_fetchers_use_explicit_schema_past_infer_length(
     assert cb_df["active_call_waiver_until"][-1] == dates[-1]
 
 
-def test_cb_bar_daily_degrades_on_proxy_code_403_price_chg(tmp_path: Path) -> None:
-    """Proxy code=403 on optional cb_price_chg degrades to initial convert price."""
+def test_cb_bar_daily_skips_price_chg_http_and_degrades_proxy_403_cb_call(
+    tmp_path: Path,
+) -> None:
+    """Skip cb_price_chg HTTP, keep convert_price None, degrade 403 cb_call."""
     with pytest.raises(Exception) as exc_info:
         validate_tushare_response({"code": 403, "msg": "请联系管理员添加此权限"})
     proxy_403_exc = exc_info.value
@@ -803,8 +807,8 @@ def test_cb_bar_daily_degrades_on_proxy_code_403_price_chg(tmp_path: Path) -> No
                     "cb_over_rate": [16.6],
                 }
             ),
-            "cb_call": pl.DataFrame(),
-            "cb_price_chg": proxy_403_exc,
+            "cb_call": proxy_403_exc,
+            "cb_price_chg": RuntimeError("cb_price_chg must not be queried"),
         }
     )
     sync_cb_basic_and_profiles(
@@ -816,5 +820,7 @@ def test_cb_bar_daily_degrades_on_proxy_code_403_price_chg(tmp_path: Path) -> No
         reference_store=ref_store,
         trade_dates=(td,),
     )
+    assert not any(c[0] == "cb_price_chg" for c in client.calls)
     assert cb_df.height == 1
-    assert cb_df["current_convert_price"][0] == pytest.approx(15.05)
+    assert cb_df["current_convert_price"][0] is None
+    assert cb_df["call_status"][0] == "none"
