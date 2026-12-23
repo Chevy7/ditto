@@ -876,7 +876,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         topology="grid",
         availability_phase="POST_CLOSE",
         alignment_mode="same_calendar_equi",
-        criticality_tier="C1",
+        criticality_tier="C2",
         authority_tier="statutory_exchange",
     ),
 )

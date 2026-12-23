@@ -182,7 +182,7 @@ _REF_TO_HTTP_ASSET_CLASS: dict[str, AssetClass] = {
     "fund": AssetClass.FUND,
 }
 _NON_HTTP_REFERENCE_ASSET_CLASSES: frozenset[str] = frozenset(
-    {"rate", "fx", "commodity", "crypto"}
+    {"rate", "repo", "fx", "commodity", "crypto"}
 )
 
 
