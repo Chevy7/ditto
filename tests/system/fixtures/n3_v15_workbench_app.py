@@ -9,6 +9,7 @@ for all 17 authoritative production routes and Stage N3 E2E journeys.
 from __future__ import annotations
 
 import importlib
+import json
 import math
 import os
 from collections.abc import Mapping, Sequence
@@ -16,7 +17,6 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-import orjson
 import polars as pl
 from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_analysis.workspace import ResearchStudyDraftRecord
@@ -726,7 +726,11 @@ def _seed_backtest_runs(
                     "fills": fills,
                 },
             }
-            (run_dir / "backtest_report.json").write_bytes(orjson.dumps(report))
+            (run_dir / "backtest_report.json").write_bytes(
+                json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
+            )
 
             run_writer.save(
                 StrategyRunRecord(
@@ -737,12 +741,14 @@ def _seed_backtest_runs(
                     status="completed",
                     started_at="2026-06-05T09:00:00+00:00",
                     completed_at="2026-06-05T09:02:00+00:00",
-                    config_json=orjson.dumps(
+                    config_json=json.dumps(
                         {
                             "strategy_id": "strat-n3-alpha",
                             "rebalance_freq": "weekly",
-                        }
-                    ).decode(),
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
                 )
             )
             art_writer.save(
@@ -1229,7 +1235,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 active_month="2026-06",
                 trial_max_weight=0.10,
                 checked_at=D_END.isoformat(),
-                origin_snapshot_json=orjson.dumps(
+                origin_snapshot_json=json.dumps(
                     {
                         "monthly_observations": [
                             {
@@ -1251,8 +1257,10 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                                 "regime": "急跌",
                             },
                         ]
-                    }
-                ).decode(),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
                 updated_at=now,
             )
         )

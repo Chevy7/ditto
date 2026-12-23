@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import NoReturn, cast
-
-import orjson
 
 from ditto_strategy.alpha._canonical_values import canonicalize_float_identity
 from ditto_strategy.alpha._parameter_paths import (
@@ -83,7 +82,7 @@ def _canonical_scalar(value: object, *, path: str) -> ParameterValue:
         return canonicalize_float_identity(value)
     if isinstance(value, int) and not isinstance(value, bool):
         try:
-            orjson.dumps(value)
+            json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (TypeError, ValueError, OverflowError):
             _spec_invalid(
                 "candidate parameter integer has no canonical JSON identity",
@@ -564,7 +563,9 @@ def canonical_parameter_hash(values: Sequence[EffectiveParameter]) -> str:
         for path, value in sorted(canonical_values, key=lambda item: item[0])
     ]
     try:
-        encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+        encoded = json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
     except (TypeError, ValueError, OverflowError) as exc:
         _spec_invalid(
             "effective parameters have no canonical JSON identity",

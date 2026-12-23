@@ -26,7 +26,6 @@ dependencies = [
     "keyring>=25.0,<26",
     "loguru>=0.7,<1",
     "numpy>=2.0,<3",
-    "orjson>=3.10,<4",
     "polars>=1.9,<2",
     "pydantic>=2.10,<3",
     "pyrate-limiter>=4.5,<5",
@@ -272,6 +271,7 @@ max-complexity = 10
 "xlrd".msg = "Retired in local-223; use python-calamine instead"
 "limits".msg = "Retired in local-223; use pyrate-limiter instead"
 "xxhash".msg = "Retired in local-223; use stdlib hashlib instead"
+"orjson".msg = "Retired in local-225; use pydantic_core.to_json for HTTP responses or ditto_platform.foundation.json_dumps/json_loads / stdlib json"
 
 # ===================================================================
 # Astral ty (Rust 类型检查)

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-import orjson
 import typer
+from ditto_platform.foundation import json_dumps
 from pydantic import BaseModel
 
 #: 表格显示记录数上限
@@ -22,7 +22,7 @@ def output_json(items: Sequence[BaseModel]) -> None:
 
     """
     data = [item.model_dump() for item in items]
-    typer.echo(orjson.dumps(data, option=orjson.OPT_INDENT_2).decode())
+    typer.echo(json_dumps(data, indent=2))
 
 
 def output_json_single(item: BaseModel) -> None:
@@ -33,7 +33,7 @@ def output_json_single(item: BaseModel) -> None:
         item: 包含 model_dump() 方法的对象
 
     """
-    typer.echo(orjson.dumps(item.model_dump(), option=orjson.OPT_INDENT_2).decode())
+    typer.echo(json_dumps(item.model_dump(), indent=2))
 
 
 def output_json_dicts(data: list[dict[str, Any]]) -> None:
@@ -44,7 +44,7 @@ def output_json_dicts(data: list[dict[str, Any]]) -> None:
         data: 字典列表
 
     """
-    typer.echo(orjson.dumps(data, option=orjson.OPT_INDENT_2).decode())
+    typer.echo(json_dumps(data, indent=2))
 
 
 def output_json_dict(data: dict[str, Any]) -> None:
@@ -55,7 +55,7 @@ def output_json_dict(data: dict[str, Any]) -> None:
         data: 字典对象
 
     """
-    typer.echo(orjson.dumps(data, option=orjson.OPT_INDENT_2).decode())
+    typer.echo(json_dumps(data, indent=2))
 
 
 def print_truncated_hint(total: int) -> None:

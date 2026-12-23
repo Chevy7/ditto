@@ -6,10 +6,10 @@ BacktestArtifactReader — 回测产物文件读取服务，封装 parquet/json 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-import orjson
 import polars as pl
 
 __all__ = ["BacktestArtifactReader", "BacktestArtifactReaderProtocol"]
@@ -47,11 +47,11 @@ class BacktestArtifactReader:
 
         """
         if isinstance(file_path, bytes):
-            return orjson.loads(file_path)
+            return json.loads(file_path)
         path = Path(file_path)
         if not path.exists():
             return None
-        return orjson.loads(path.read_bytes())
+        return json.loads(path.read_bytes())
 
     def read_parquet(self, file_path: str | bytes) -> pl.DataFrame | None:
         """

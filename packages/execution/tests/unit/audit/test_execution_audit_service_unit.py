@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.audit.models import (
@@ -123,7 +123,7 @@ def test_save_account_baseline_log_uses_typed_import_and_correction_records(
         "account_baseline_import",
         "account_baseline_correction",
     ]
-    payload = orjson.loads(rows[1]["payload"])
+    payload = json.loads(rows[1]["payload"])
     assert payload["old_baseline"] == {"total_value": 900.0}
     assert payload["new_baseline"] == {"total_value": 1000.0}
 
@@ -210,7 +210,7 @@ class TestSaveRiskLog:
         audit_service.save_risk_log("run-001", (rec,))
 
         rows = audit_service.query("run-001")
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["trade_date"] == "2026-03-20"
         assert payload["rule_id"] == "max_drawdown"
         assert payload["severity"] == "warning"
@@ -223,10 +223,12 @@ class TestSaveRiskLog:
     ) -> None:
         """Serialization failures should cross the boundary as AuditError."""
 
-        def _fail_dump(_: object) -> bytes:
+        from ditto_execution.audit import execution_audit_service as audit_mod
+
+        def _fail_dump(_: object) -> str:
             raise TypeError("bad payload")
 
-        monkeypatch.setattr(orjson, "dumps", _fail_dump)
+        monkeypatch.setattr(audit_mod, "json_dumps", _fail_dump)
 
         with pytest.raises(AuditError, match="serialize audit payload") as exc_info:
             audit_service.save_risk_log("run-001", (_make_risk_payload(),))
@@ -281,7 +283,7 @@ class TestSavePreTradeLog:
         audit_service.save_pre_trade_log("run-001", (rec,))
 
         rows = audit_service.query("run-001", record_type="pre_trade_decision")
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["trade_date"] == "2026-03-20"
         assert payload["order_id"] == "ORD-001"
         assert payload["direction"] == "buy"
@@ -312,7 +314,7 @@ class TestSavePreTradeLog:
         assert count == 1
 
         rows = audit_service.query("run-001", record_type="pre_trade_decision")
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["decision"] == "rejected"
         assert payload["final_quantity"] == 0
         assert payload["reason"] == "insufficient buying power"

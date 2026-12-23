@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Literal, cast
 
-import orjson
+from ditto_platform.foundation import json_dumps
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_failure import (
@@ -472,15 +472,15 @@ class EodCoordinator:
         outcome: Literal["blocked", "running"],
     ) -> str:
         """以 deterministic batch key 写入当前 EOD 尝试的可查询控制面事实。"""
-        config_json = orjson.dumps(
+        config_json = json_dumps(
             {
                 "batch_key": batch_key,
                 "outcome": outcome,
                 "required_dataset_states": [asdict(state) for state in required],
                 "signal_date": signal_date,
             },
-            option=orjson.OPT_SORT_KEYS,
-        ).decode("utf-8")
+            sort_keys=True,
+        )
         self._run_service.create_run(
             run_id=batch_key,
             strategy_id=request.strategy_id,

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import asdict
 
-import orjson
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.alpha.spec_canonical_diff import SpecChange
 from ditto_strategy.alpha.spec_deserialization import (
@@ -200,7 +200,9 @@ class TestCanonicalSpecPayloadForRecord:
         record = _seed_record()
         payload = canonical_spec_payload_for_record(record)
         digest = hashlib.sha256(
-            orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+            json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
         ).hexdigest()
         assert digest == canonical_spec_hash_for_record(record)
 

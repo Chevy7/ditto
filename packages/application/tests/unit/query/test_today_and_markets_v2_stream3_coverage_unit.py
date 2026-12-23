@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries import today_summary as today_summary_mod
 from ditto_application.queries.markets import (
     IndustryHeatmapConstituentView,
     MarketsQueryFacade,
@@ -698,8 +695,6 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
     fx = build_lake_fixture(tmp_path, name="today_signals")
     d2 = date(2026, 6, 2)
     seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
-    # Use stdlib json.loads to avoid Python 3.13 + coverage + orjson C-exception bug
-    monkeypatch.setattr(today_summary_mod, "orjson", SimpleNamespace(loads=json.loads))
 
     ineligible = [
         StrategyRunRecord(

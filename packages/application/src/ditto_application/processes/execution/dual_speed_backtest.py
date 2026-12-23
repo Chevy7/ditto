@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import math
 import os
 import threading
@@ -17,7 +18,6 @@ from typing import Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
-import orjson
 import polars as pl
 from ditto_backtest.tearsheet_analytics import (
     DEFAULT_CAPACITY_LEVELS,
@@ -73,6 +73,7 @@ from ditto_features.panel.tradable_mask import (
     apply_tradable_mask,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.specs.models import ScreenerFilterRule
 from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
@@ -1079,9 +1080,7 @@ def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
         "impact_y": request.config.impact_y,
         "max_adv_participation": request.config.max_adv_participation,
     }
-    digest = hashlib.sha256(
-        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
-    ).hexdigest()
+    digest = hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
     return f"fast-screen:sha256:{digest}"
 
 
@@ -1142,7 +1141,7 @@ class DualSpeedBacktestService:
         if self._trial_dedup_path is None or not self._trial_dedup_path.exists():
             return set()
         try:
-            raw = orjson.loads(self._trial_dedup_path.read_bytes())
+            raw = json.loads(self._trial_dedup_path.read_bytes())
         except (OSError, ValueError):
             return set()
         if isinstance(raw, list):
@@ -1161,7 +1160,7 @@ class DualSpeedBacktestService:
                     merged = set(self._recorded_trial_keys)
                     if self._trial_dedup_path.exists():
                         with contextlib.suppress(OSError, ValueError):
-                            raw = orjson.loads(self._trial_dedup_path.read_bytes())
+                            raw = json.loads(self._trial_dedup_path.read_bytes())
                             if isinstance(raw, list):
                                 merged.update(
                                     str(item) for item in raw if isinstance(item, str)
@@ -1170,7 +1169,7 @@ class DualSpeedBacktestService:
                     tmp = self._trial_dedup_path.with_name(
                         f".{self._trial_dedup_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
                     )
-                    tmp.write_bytes(orjson.dumps(sorted(merged)))
+                    tmp.write_bytes(json_dumps_bytes(sorted(merged)))
                     tmp.replace(self._trial_dedup_path)
                 finally:
                     fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)

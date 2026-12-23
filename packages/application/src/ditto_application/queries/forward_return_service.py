@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-import orjson
 import polars as pl
 from ditto_data.services.lake_market import LakeMarketReader, open_trading_schedule
 from ditto_data.services.market_types import AdjType
@@ -21,7 +20,7 @@ from ditto_features.evaluation.sample import (
 )
 from ditto_features.materialization.time_evidence import section_membership_refused
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
-from ditto_platform.foundation import get_environment
+from ditto_platform.foundation import get_environment, json_dumps_bytes
 
 from ditto_application.exceptions import AppQueryError
 
@@ -323,7 +322,7 @@ class ForwardReturnService:
             "forward_return",
         )
         for batch in keys.iter_slices(n_rows=16_384):
-            digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
+            digest.update(json_dumps_bytes(batch.rows(), append_newline=True))
 
         ids = candidates["instrument_id"].unique().to_list()
         ts_map = self._lake_market.reference_store.get_ts_codes_by_ids(ids)

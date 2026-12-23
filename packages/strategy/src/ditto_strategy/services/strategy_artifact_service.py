@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
-
-import orjson
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
@@ -211,9 +211,21 @@ def _same_artifact_payload(
     )
 
 
+def _stringify_keys(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(k): _stringify_keys(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_stringify_keys(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_stringify_keys(item) for item in value)
+    return value
+
+
 def _canonical_metadata(metadata: dict[str, object]) -> bytes:
     """Compare metadata using the same JSON semantics as SQLite persistence."""
-    return orjson.dumps(
-        metadata,
-        option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS,
-    )
+    return json.dumps(
+        _stringify_keys(metadata),
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")

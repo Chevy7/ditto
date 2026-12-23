@@ -6,8 +6,7 @@ import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, json_dumps
 
 from ditto_analysis.errors import ResearchDatasetError
 from ditto_analysis.research.domain import (
@@ -79,7 +78,7 @@ class SQLiteResearchCatalogWriter:
             (
                 record.dataset_id,
                 record.spine_id,
-                orjson.dumps(record.derived_ids).decode(),
+                json_dumps(record.derived_ids),
                 record.join_policy,
                 record.known_at_policy,
                 record.late_arrival_policy,
@@ -136,9 +135,9 @@ class SQLiteResearchCatalogWriter:
                 record.known_at_policy,
                 record.effective_cutoff,
                 record.spine_spec_version,
-                orjson.dumps(record.resolved_versions).decode(),
-                orjson.dumps(record.resolved_inputs).decode(),
-                orjson.dumps(record.source_snapshot_ids).decode(),
+                json_dumps(record.resolved_versions),
+                json_dumps(record.resolved_inputs),
+                json_dumps(record.source_snapshot_ids),
                 record.builder_version,
                 record.created_at,
             ),

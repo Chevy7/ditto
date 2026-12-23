@@ -22,9 +22,13 @@ from ditto_strategy.specs.models import (
 from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
 _NOW = datetime(2026, 12, 13, 16, 0, tzinfo=UTC)
-_GOLDEN_BASELINE_HASH = (
+_LEGACY_ORJSON_BASELINE_HASH = (
     "strategy-spec-v3:sha256:"
     "a989e3938b2e5bd6cb45d55891cb5a6c39e5d5f34fa37769d999926f7025db7b"
+)
+_GOLDEN_BASELINE_HASH = (
+    "strategy-spec-v3:sha256:"
+    "30158e52d448e74998d091e8b8cd3c2e27ad8f2b1ff9fd718daf50d49ed4610e"
 )
 
 
@@ -107,6 +111,10 @@ def test_default_new_block3_and_block4_fields_preserve_exact_legacy_spec_hash() 
 
     assert implicit.spec_hash == _GOLDEN_BASELINE_HASH
     assert explicit_defaults.spec_hash == _GOLDEN_BASELINE_HASH
+    from ditto_strategy.specs.models import matches_spec_hash
+
+    assert matches_spec_hash(implicit, _LEGACY_ORJSON_BASELINE_HASH)
+    assert not matches_spec_hash(implicit, "strategy-spec-v3:sha256:0000")
     assert set(explicit_defaults.regime.to_canonical_dict()) == {
         "april_small_cap_empty",
         "benchmark_ma_window",

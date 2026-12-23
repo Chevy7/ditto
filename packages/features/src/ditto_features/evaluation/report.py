@@ -9,7 +9,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from types import MappingProxyType
 from typing import cast
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
@@ -212,7 +212,7 @@ def _diagnostic_values_hash(
             for metric_id, value in values.items()
         ],
     }
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    encoded = json_dumps_bytes(payload, sort_keys=True)
     return hashlib.sha256(encoded).hexdigest()
 
 

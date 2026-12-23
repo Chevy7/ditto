@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
@@ -12,8 +13,8 @@ from pathlib import Path
 from typing import Literal, Protocol, cast, overload
 from zoneinfo import ZoneInfo
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_platform.foundation.json_types import JsonDict
 from ditto_platform.foundation.util.io import sha256_file
 
@@ -244,7 +245,7 @@ class DerivedArtifactReader:
         )
         if not path.exists():
             return None
-        payload = orjson.loads(path.read_bytes())
+        payload = json.loads(path.read_bytes())
         run = self._catalog_service.get_run(derived_id, version, run_id)
         verified_run = _verify_run_payload_identity(
             run,
@@ -584,7 +585,7 @@ def _extract_verified_manifest(publication: object) -> JsonDict:
     unsigned = {
         key: value for key, value in typed_manifest.items() if key != "manifest_hash"
     }
-    actual = sha256(orjson.dumps(unsigned, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    actual = sha256(json_dumps_bytes(unsigned, sort_keys=True)).hexdigest()
     if claimed != actual or pub_map.get("manifest_hash") != actual:
         raise ValueError("derived run manifest integrity mismatch")
     return typed_manifest

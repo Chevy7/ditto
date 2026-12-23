@@ -26,10 +26,9 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-import orjson
 import polars as pl
 from ditto_kernel.exceptions import DataError
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import json_dumps_bytes, json_loads, logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -412,7 +411,7 @@ class FuyaoEmergencyFallbackGuard:
                 reason=None,
                 updated_at="",
             )
-        payload = orjson.loads(self._state_path.read_bytes())
+        payload = json_loads(self._state_path.read_bytes())
         enabled = bool(payload.get("enabled", False))
         return FallbackSourceState(
             enabled=enabled,
@@ -439,7 +438,7 @@ class FuyaoEmergencyFallbackGuard:
             reason=reason,
             updated_at=now,
         )
-        raw = orjson.dumps(
+        raw = json_dumps_bytes(
             {
                 "enabled": state.enabled,
                 "source": state.source,

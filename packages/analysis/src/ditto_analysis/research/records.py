@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import cast
-
-import orjson
 
 from ditto_analysis.errors import ResearchDatasetError
 
@@ -33,7 +32,7 @@ def _json_to_tuple_str(
 ) -> tuple[str, ...]:
     """将 JSON 字符串 / 序列 / 其他 反序列化为 ``tuple[str, ...]``."""
     if isinstance(raw, str):
-        return tuple(orjson.loads(raw))
+        return tuple(json.loads(raw))
     if isinstance(raw, (tuple, list)):
         return tuple(str(x) for x in cast("list[str]", raw))
     return ()
@@ -46,7 +45,7 @@ def _json_to_dict_str_int(
 ) -> dict[str, int]:
     """将 JSON 字符串 / dict / 其他 反序列化为 ``dict[str, int]``."""
     if isinstance(raw, str):
-        return orjson.loads(raw)
+        return json.loads(raw)
     if isinstance(raw, dict):
         return {str(k): int(v) for k, v in cast("dict[str, int]", raw).items()}
     return {}
@@ -59,7 +58,7 @@ def _json_to_tuple_dicts(
 ) -> tuple[dict[str, str | int | list[str]], ...]:
     """Deserialize resolved inputs, retaining per-input source snapshot lists."""
     if isinstance(raw, str):
-        return tuple(orjson.loads(raw))
+        return tuple(json.loads(raw))
     if isinstance(raw, (tuple, list)):
         return tuple(
             {str(k): v for k, v in d.items()}

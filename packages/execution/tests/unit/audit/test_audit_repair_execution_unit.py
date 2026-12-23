@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_execution.audit import ExecutionAuditService, ExecutionRepairAuditSink
 from ditto_execution.audit.models import AuditRecordType, RepairExecutionPayload
@@ -190,7 +190,7 @@ class TestSaveRepairExecutionLog:
         assert rows[0]["fill_id"] == "fill-001"
         assert rows[0]["correlation_id"] == "rec-001:0"
 
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["report_id"] == "rec-001"
         assert payload["action_id"] == "rec-001:0"
         assert payload["action_type"] == "import_broker_fill"
@@ -229,7 +229,7 @@ class TestExecutionRepairAuditSink:
 
         rows = audit_service.query("run-001", record_type="repair_execution")
         assert len(rows) == 1
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["report_id"] == "rec-001"
         assert payload["action_id"] == "rec-001:0"
         assert payload["trade_date"] == "2026-05-31"
@@ -268,7 +268,7 @@ class TestExecutionRepairAuditSink:
         ]
         rows = audit_service.query("run-001", record_type="repair_execution")
         assert len(rows) == 1
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["action_id"] == "rec-001:0"
         assert payload["fill_id"] == "fill-001"
         assert payload["client_order_id"] == "client-001"

@@ -5,7 +5,6 @@ from datetime import UTC, date, datetime
 from typing import Any, cast
 
 import httpx
-import orjson
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
@@ -557,7 +556,7 @@ class TestTushareSourceStockBasic:
         batch_rows = {"L": [row_a], "D": [row_b], "P": []}
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             rows = batch_rows.get(params.get("list_status"), [])
             offset = params.get("offset", 0)
             page = rows[offset : offset + params.get("limit", 2000)]

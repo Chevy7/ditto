@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import sqlite3
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import orjson
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import (
@@ -716,7 +716,7 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
 
     ckpt_path = catalog_dir / "bootstrap_v2_checkpoint.json"
     ckpt_path.write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "version": 1,
                 "completed_partitions": [
@@ -725,8 +725,10 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
                     "macro_fx_commodity:all:2015-2026",
                 ],
                 "updated_at": datetime.now(UTC).isoformat(),
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     return checksums, row_counts
 
@@ -850,7 +852,7 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
         conn.close()
 
     # Verify checkpoint translated cleanly (incl. yearly FX/commodity split)
-    ckpt = orjson.loads((catalog_dir / "bootstrap_v2_checkpoint.json").read_bytes())
+    ckpt = json.loads((catalog_dir / "bootstrap_v2_checkpoint.json").read_bytes())
     assert "eq_bar_daily:2026" in ckpt["completed_partitions"]
     assert "eq_margin_daily:2026" in ckpt["completed_partitions"]
     assert "corp_equity_pledge_weekly:2026" in ckpt["completed_partitions"]
@@ -919,7 +921,7 @@ def test_stage3_io_failure_rolls_back_100_percent(
         catalog_dir / "bootstrap_v2_checkpoint.json"
     ).read_bytes() == orig_ckpt_bytes
 
-    journal = orjson.loads(
+    journal = json.loads(
         (runtime_dir / "migrate_lake_schema_journal.json").read_bytes()
     )
     assert journal["status"] == "rolled_back"
@@ -968,7 +970,11 @@ def test_crash_mid_stage3_fails_closed_without_deleting_backup(tmp_path: Path) -
     backup_file.write_bytes(b"preserved-backup-bytes")
     journal = tmp_path / "runtime" / "migrate_lake_schema_journal.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
-    journal.write_bytes(orjson.dumps({"status": "in_progress"}))
+    journal.write_bytes(
+        json.dumps(
+            {"status": "in_progress"}, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    )
 
     with pytest.raises(LakeSchemaMigrationError, match="Incomplete prior"):
         execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
@@ -1005,7 +1011,7 @@ def test_single_side_pledge_margin_does_not_fabricate_empty_target_watermark(
     finally:
         conn.close()
 
-    ckpt = orjson.loads(
+    ckpt = json.loads(
         (tmp_path / "catalog" / "bootstrap_v2_checkpoint.json").read_bytes()
     )
     assert "eq_margin_daily:2026" in ckpt["completed_partitions"]

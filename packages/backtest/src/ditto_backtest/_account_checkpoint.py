@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import cast
 
-import orjson
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.accounting import AccountView
 from ditto_portfolio.accounting.dividends import DividendBook
@@ -126,7 +126,9 @@ class BacktestAccountStateSnapshot:
 
     def to_json(self) -> str:
         """Serialize the account state with deterministic key ordering."""
-        return orjson.dumps(self.to_payload(), option=orjson.OPT_SORT_KEYS).decode()
+        return json.dumps(
+            self.to_payload(), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
 
     @property
     def state_hash(self) -> str:
@@ -155,7 +157,7 @@ class BacktestAccountStateSnapshot:
     @classmethod
     def from_json(cls, payload_json: str) -> BacktestAccountStateSnapshot:
         """Deserialize deterministic account-state JSON."""
-        return cls.from_payload(cast(object, orjson.loads(payload_json)))
+        return cls.from_payload(cast(object, json.loads(payload_json)))
 
 
 def _snapshot_positions(

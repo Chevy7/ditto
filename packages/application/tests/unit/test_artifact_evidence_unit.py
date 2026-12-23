@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
-import orjson
 import polars as pl
 import pytest
 from ditto_strategy.errors import StrategyError
@@ -121,7 +121,9 @@ def test_legacy_inline_metadata_passes_through_unchanged() -> None:
 def test_checksum_mismatch_fails_closed(tmp_path: Path) -> None:
     record = _record(tmp_path)
     roster_path = Path(record.file_path) / "roster.json"
-    roster_path.write_bytes(orjson.dumps([]))
+    roster_path.write_bytes(
+        json.dumps([], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     with pytest.raises(StrategyError, match="checksum mismatch: roster"):
         load_historical_inputs_scope(record)
 
@@ -178,7 +180,14 @@ def test_metadata_size_is_independent_of_participation_scale(tmp_path: Path) -> 
         participation=pl.DataFrame(rows),
     )
     assert summary["participation"]["rows"] == 100_000
-    assert len(orjson.dumps({"evidence_files": summary})) < 10_000
+    assert (
+        len(
+            json.dumps(
+                {"evidence_files": summary}, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
+        < 10_000
+    )
 
 
 def test_service_replay_of_identical_file_identity_is_idempotent(

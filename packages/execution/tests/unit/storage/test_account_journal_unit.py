@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
-import orjson
 import pytest
 from ditto_execution.storage.sqlite.account_journal import (
     AccountJournalConflictError,
@@ -250,7 +250,7 @@ def _stored_payload(client: SQLiteClient, event_id: str) -> dict[str, object]:
         (event_id,),
     ).fetchone()
     assert row is not None
-    return cast(dict[str, object], orjson.loads(cast(str, row["payload_json"])))
+    return cast(dict[str, object], json.loads(cast(str, row["payload_json"])))
 
 
 def _replace_stored_payload(
@@ -260,7 +260,7 @@ def _replace_stored_payload(
 ) -> None:
     client.conn.execute(
         "UPDATE ledger_event SET payload_json = ? WHERE event_id = ?",
-        (orjson.dumps(payload).decode(), event_id),
+        (json.dumps(payload, ensure_ascii=False, separators=(",", ":")), event_id),
     )
     client.conn.commit()
 

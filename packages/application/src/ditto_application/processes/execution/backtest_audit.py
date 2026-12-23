@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NamedTuple, Protocol, cast
 
-import orjson
 import polars as pl
 from ditto_backtest.config import (
     validate_canonical_sha256,
@@ -35,7 +34,12 @@ from ditto_execution.audit.models import (
     RiskScanPayload,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import atomic_bytes_write, logger
+from ditto_platform.foundation import (
+    atomic_bytes_write,
+    json_dumps_bytes,
+    json_loads,
+    logger,
+)
 from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -365,11 +369,11 @@ def _stable_report_files(
     payloads = dict(package.files)
     if "manifest.json" in payloads:
         manifest = cast(
-            dict[str, object], orjson.loads((directory / "manifest.json").read_bytes())
+            dict[str, object], json_loads((directory / "manifest.json").read_bytes())
         )
         manifest.pop("created_at", None)
         payloads["manifest.json"] = hashlib.sha256(
-            orjson.dumps(manifest, option=orjson.OPT_SORT_KEYS)
+            json_dumps_bytes(manifest, sort_keys=True)
         ).hexdigest()
     return payloads
 
@@ -386,7 +390,7 @@ def _publish_report_directory(
     ) as stage:
         staging = Path(stage) / "report"
         files = write(staging)
-        report = orjson.loads(files["backtest_report"].read_bytes())
+        report = json_loads(files["backtest_report"].read_bytes())
         if (
             not isinstance(report, dict)
             or cast(dict[str, object], report).get("run_id") != package.run_id

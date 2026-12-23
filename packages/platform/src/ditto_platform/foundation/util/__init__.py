@@ -10,6 +10,11 @@ from ditto_platform.foundation.util.io import (
     sha256_file,
     writer_unique_tmp,
 )
+from ditto_platform.foundation.util.json_codec import (
+    json_dumps,
+    json_dumps_bytes,
+    json_loads,
+)
 
 __all__ = [
     "DateInput",
@@ -18,6 +23,9 @@ __all__ = [
     "atomic_write",
     "canonical_json_bytes",
     "file_md5",
+    "json_dumps",
+    "json_dumps_bytes",
+    "json_loads",
     "normalize_date",
     "sha256_file",
     "writer_unique_tmp",

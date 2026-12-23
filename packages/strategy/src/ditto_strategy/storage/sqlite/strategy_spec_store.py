@@ -13,11 +13,11 @@ Readers are strictly read-only: no DDL or implicit commits ever run on reads.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any, cast
 
-import orjson
-from ditto_platform.foundation import SQLitePool, logger
+from ditto_platform.foundation import SQLitePool, json_dumps, json_loads, logger
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.errors import CorruptMutationReceiptError
@@ -302,14 +302,14 @@ def _row_to_record(row: sqlite3.Row) -> StrategySpecRecord:
     return StrategySpecRecord(
         strategy_id=str(d["strategy_id"]),
         name=str(d["name"]),
-        spec_json=dict(orjson.loads(d["spec_json"])),
+        spec_json=dict(json_loads(d["spec_json"])),
         spec_hash=str(d["spec_hash"]),
         version=int(d["version"]),
         parent_version=(
             None if d["parent_version"] is None else int(d["parent_version"])
         ),
         created_at=str(d["created_at"]),
-        tags=tuple(orjson.loads(d["tags"])),
+        tags=tuple(json_loads(d["tags"])),
     )
 
 
@@ -321,10 +321,10 @@ def insert_spec_payload(conn: sqlite3.Connection, record: StrategySpecRecord) ->
             record.strategy_id,
             record.version,
             record.name,
-            orjson.dumps(record.spec_json).decode(),
+            json_dumps(record.spec_json),
             record.spec_hash,
             record.parent_version,
-            orjson.dumps(record.tags).decode(),
+            json_dumps(record.tags),
             record.created_at,
         ),
     )
@@ -401,7 +401,7 @@ class SQLiteStrategySpecWriter:
                         receipt.operation_id,
                         receipt.request_hash,
                         receipt.version,
-                        orjson.dumps(receipt.receipt).decode(),
+                        json_dumps(receipt.receipt),
                         receipt.created_at,
                     ),
                 )
@@ -618,8 +618,8 @@ class SQLiteStrategySpecReader:
         if row is None:
             return None
         try:
-            parsed = orjson.loads(row["receipt_json"])
-        except (orjson.JSONDecodeError, TypeError, ValueError) as exc:
+            parsed = json_loads(row["receipt_json"])
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
             msg = f"Corrupt strategy mutation receipt JSON for event_id={event_id}"
             raise CorruptMutationReceiptError(msg) from exc
         if not isinstance(parsed, dict):

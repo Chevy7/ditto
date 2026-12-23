@@ -8,6 +8,7 @@ Handler 编排: StrategyCatalogService（读策略）+ FactorBridge（预编译�
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -15,8 +16,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import cast
 
-import orjson
 from ditto_kernel.strategy import RunStatus
+from ditto_platform.foundation import json_dumps
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
     EffectiveParameter,
@@ -288,7 +289,7 @@ class BacktestRunHandler:
                 },
                 detail=config_data,
             )
-        config_json = orjson.dumps(config_data).decode("utf-8")
+        config_json = json_dumps(config_data)
 
         # 6. 创建 RunRecord with the same exact catalog version.
         self._run_service.create_run(
@@ -371,8 +372,8 @@ class BacktestRunHandler:
         if record is None:
             return None
         try:
-            decoded = orjson.loads(record.config_json)
-        except orjson.JSONDecodeError as exc:
+            decoded = json.loads(record.config_json)
+        except json.JSONDecodeError as exc:
             raise AppCommandError("Invalid backtest submission receipt") from exc
         if not isinstance(decoded, dict):
             raise AppCommandError("Invalid backtest submission receipt")
@@ -541,7 +542,7 @@ def restore_candidate_parameter_overrides(
         path = fields.get("path")
         if not isinstance(path, str) or not path or "value" not in fields:
             raise AppCommandError("Invalid saved backtest candidate parameter")
-        overrides.append(path + "=" + orjson.dumps(fields["value"]).decode())
+        overrides.append(path + "=" + json_dumps(fields["value"]))
     return tuple(overrides)
 
 
@@ -594,8 +595,8 @@ def parse_candidate_parameters(
                 },
             )
         try:
-            decoded = orjson.loads(value_text)
-        except orjson.JSONDecodeError:
+            decoded = json.loads(value_text)
+        except json.JSONDecodeError:
             if value_text in {"NaN", "Infinity", "-Infinity"}:
                 raise AppCommandError(
                     "parameter override value is not a finite JSON scalar",
@@ -743,7 +744,7 @@ class RetryRunHandler:
         config["strategy_version"], config["data_version_id"] = pin
         # A fresh run resolves the declared frequency against the same strategy.
         config.pop("rebalance_freq", None)
-        return orjson.dumps(without_validated_mutation_receipt(config)).decode()
+        return json_dumps(without_validated_mutation_receipt(config))
 
     def handle(self, command: RetryRunCommand) -> str:
         """
@@ -779,7 +780,7 @@ class RetryRunHandler:
         )
         expected = {"run_id": new_run_id, "parent_run_id": run_id}
         if command.idempotency is not None:
-            config_json = orjson.dumps(
+            config_json = json_dumps(
                 mutation_receipt_detail(
                     command.idempotency,
                     response=expected,
@@ -787,7 +788,7 @@ class RetryRunHandler:
                         _load_config_json(config_json)
                     ),
                 )
-            ).decode()
+            )
         if command.workbench_code_version is not None:
             owned_config = _load_config_json(config_json)
             if "resume_from_run_id" in owned_config:
@@ -795,7 +796,7 @@ class RetryRunHandler:
                     owned_config, command.workbench_code_version
                 )
             owned_config["workbench_code_version"] = command.workbench_code_version
-            config_json = orjson.dumps(owned_config).decode()
+            config_json = json_dumps(owned_config)
         self._run_service.create_run(
             run_id=new_run_id,
             strategy_id=record.strategy_id,
@@ -808,7 +809,7 @@ class RetryRunHandler:
             child = self._run_service.get_run(new_run_id)
             if child is None or child.parent_run_id != run_id:
                 raise AppCommandError("Retry request was not persisted")
-            saved: object = orjson.loads(child.config_json)
+            saved: object = json.loads(child.config_json)
             if (
                 not isinstance(saved, dict)
                 or find_mutation_receipt(
@@ -898,7 +899,7 @@ class ResumeRunHandler:
             "resume_runtime_state_hash": checkpoint.runtime_state_hash,
         }
         config_data.update({key: value for key, value in state.items() if value})
-        config_json = orjson.dumps(config_data).decode("utf-8")
+        config_json = json_dumps(config_data)
 
         new_run_id = uuid.uuid4().hex[:8]
         self._run_service.create_run(
@@ -932,7 +933,7 @@ def _load_config_json(config_json: str) -> dict[str, object]:
     """Load run config JSON as a mutable dict."""
     if not config_json:
         return {}
-    raw = orjson.loads(config_json)
+    raw = json.loads(config_json)
     if not isinstance(raw, dict):
         msg = "Run config_json must be an object"
         raise AppCommandError(msg)

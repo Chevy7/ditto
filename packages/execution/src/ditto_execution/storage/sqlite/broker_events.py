@@ -5,8 +5,7 @@ from __future__ import annotations
 import builtins
 from typing import Any, cast
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, json_dumps, json_loads
 
 from ditto_execution.models import BrokerEventRecord
 
@@ -166,7 +165,7 @@ class BrokerEventReader:
 
     @staticmethod
     def _row_to_broker_event(row: dict[str, Any]) -> BrokerEventRecord:
-        payload = cast(dict[str, object], orjson.loads(row["payload"]))
+        payload = cast(dict[str, object], json_loads(row["payload"]))
         return BrokerEventRecord(
             event_id=str(row["event_id"]),
             run_id=str(row["run_id"]),
@@ -206,7 +205,7 @@ class BrokerEventWriter:
                 record.instrument_id,
                 record.status,
                 record.correlation_id,
-                orjson.dumps(record.payload).decode("utf-8"),
+                json_dumps(record.payload),
                 record.created_at,
             ),
         )

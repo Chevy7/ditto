@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-
-import orjson
 
 from ditto_apps.errors import AppsError
 
@@ -150,12 +149,16 @@ def write_performance_report(
     path = destination.expanduser().resolve(strict=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(
-        orjson.dumps(asdict(report), option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS)
+        json.dumps(asdict(report), ensure_ascii=False, indent=2, sort_keys=True).encode(
+            "utf-8"
+        )
     )
 
 
 def _hash(payload: object) -> str:
-    canonical = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    canonical = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     return f"sha256:{hashlib.sha256(canonical).hexdigest()}"
 
 

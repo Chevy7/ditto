@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_apps.errors import AppsError
 
@@ -134,7 +134,7 @@ def _candidate_fingerprint(path: Path) -> tuple[int, int, str]:
             }
         )
     fingerprint = hashlib.sha256(
-        orjson.dumps(fingerprint_rows, option=orjson.OPT_SORT_KEYS)
+        json_dumps_bytes(fingerprint_rows, sort_keys=True)
     ).hexdigest()
     return size_bytes, modified_ns, fingerprint
 
@@ -192,9 +192,7 @@ def build_fresh_bootstrap_plan(raw_target: str) -> FreshBootstrapPlan:
         if (item := _candidate(data_root, spec)) is not None
     )
     payload = _plan_payload(data_root=data_root, candidates=candidates)
-    plan_hash = hashlib.sha256(
-        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
-    ).hexdigest()
+    plan_hash = hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
     return FreshBootstrapPlan(
         mode="dry_run",
         schema_version=1,

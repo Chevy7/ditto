@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-import orjson
 from ditto_backtest.manifest import RunManifest
 from ditto_backtest.replay import ReplayValidationResult, ReplayValidator
 from ditto_backtest.statistics import BacktestReport
-from ditto_platform.foundation import atomic_bytes_write
+from ditto_platform.foundation import atomic_bytes_write, json_dumps_bytes, json_loads
 from ditto_portfolio.accounting.fills import FillEvent
 from ditto_strategy.alpha.parameters import CandidateParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -393,7 +393,7 @@ class ReplayProcess:
         if not manifest_path.exists():
             msg = f"manifest.json not found: {manifest_path}"
             raise FileNotFoundError(msg)
-        raw: dict[str, Any] = orjson.loads(manifest_path.read_bytes())
+        raw: dict[str, Any] = json_loads(manifest_path.read_bytes())
         return _deserialize_manifest(raw)
 
     @staticmethod
@@ -403,7 +403,7 @@ class ReplayProcess:
         if not report_path.exists():
             msg = f"backtest_report.json not found: {report_path}"
             raise FileNotFoundError(msg)
-        return orjson.loads(report_path.read_bytes())
+        return json_loads(report_path.read_bytes())
 
     @staticmethod
     def _build_config(
@@ -528,8 +528,8 @@ class ReplayProcess:
         if record is None or not record.config_json:
             return None
         try:
-            raw = orjson.loads(record.config_json)
-        except orjson.JSONDecodeError as exc:
+            raw = json_loads(record.config_json)
+        except json.JSONDecodeError as exc:
             msg = f"Invalid config_json for replay run: {run_id}"
             raise AppProcessError(msg) from exc
         if not isinstance(raw, dict):
@@ -563,7 +563,7 @@ class ReplayProcess:
             created_at=created_at,
         )
         atomic_bytes_write(
-            orjson.dumps(payload, option=orjson.OPT_INDENT_2),
+            json_dumps_bytes(payload, indent=2),
             proof_path,
         )
 

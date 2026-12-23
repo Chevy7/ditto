@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from types import MappingProxyType
 from typing import cast
 
-import orjson
 from ditto_execution.trade_builder import TradeRecord
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide
@@ -36,6 +36,7 @@ from ditto_backtest._checkpoint_codec import (
     payload_str,
     require_exact_keys,
 )
+from ditto_backtest._json_codec import backtest_json_dumps
 from ditto_backtest.audit.records import (
     PreTradeDecisionRecord,
     RiskScanRecord,
@@ -95,9 +96,8 @@ class ExecutionAuditStateSnapshot:
             for trade_date, snapshot in self.daily_snapshots
         )
 
-    def _encoded(self, encoding: str | None) -> bytes:
-        # Each temporary row dictionary can be released before encoding the next.
-        return orjson.dumps(
+    def _encoded(self, encoding: str | None) -> str:
+        return json.dumps(
             {
                 **({"dividend_history_encoding": encoding} if encoding else {}),
                 **(
@@ -105,30 +105,33 @@ class ExecutionAuditStateSnapshot:
                     if self.target_turnover
                     else {}
                 ),
-                "closed_trades": _encoded_rows(
+                "closed_trades": [
                     _trade_to_payload(item) for item in self.closed_trades
-                ),
-                "daily_snapshots": _encoded_rows(
+                ],
+                "daily_snapshots": list(
                     _daily_payloads(self.daily_snapshots, encoding)
                 ),
-                "fills": _encoded_rows(_fill_to_payload(item) for item in self.fills),
-                "pre_trade_log": _encoded_rows(
+                "fills": [_fill_to_payload(item) for item in self.fills],
+                "pre_trade_log": [
                     _pre_trade_to_payload(item) for item in self.pre_trade_log
-                ),
-                "risk_log": _encoded_rows(
-                    _risk_to_payload(item) for item in self.risk_log
-                ),
+                ],
+                "risk_log": [_risk_to_payload(item) for item in self.risk_log],
             },
-            option=orjson.OPT_SORT_KEYS,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
         )
 
     def to_payload(self, *, compact: bool = True) -> dict[str, object]:
         """Return the same primitive payload as the on-disk representation."""
-        return orjson.loads(self._encoded("insertions-v2" if compact else None))
+        return cast(
+            dict[str, object],
+            json.loads(self._encoded("insertions-v2" if compact else None)),
+        )
 
     def to_json(self) -> str:
         """Serialize audit history with deterministic object-key ordering."""
-        return self._encoded("insertions-v2").decode()
+        return self._encoded("insertions-v2")
 
     @classmethod
     def from_payload(cls, payload: object) -> ExecutionAuditStateSnapshot:
@@ -160,12 +163,12 @@ class ExecutionAuditStateSnapshot:
     @classmethod
     def from_json(cls, payload_json: str) -> ExecutionAuditStateSnapshot:
         """Deserialize canonical audit-history JSON."""
-        return cls.from_payload(cast(object, orjson.loads(payload_json)))
+        return cls.from_payload(cast(object, json.loads(payload_json)))
 
     @staticmethod
     def verify_canonical_json(payload_json: str) -> None:
         """Verify each row while retaining only the previous expanded account."""
-        data = payload_mapping(orjson.loads(payload_json))
+        data = payload_mapping(json.loads(payload_json))
         encoding = payload_optional_str(data, "dividend_history_encoding")
         keys = (
             (*_AUDIT_COLLECTIONS, "dividend_history_encoding")
@@ -178,7 +181,15 @@ class ExecutionAuditStateSnapshot:
                 data["target_turnover"], dict(_target_turnover_from_payload(data))
             )
         require_exact_keys(data, keys, subject="canonical audit history")
-        if orjson.dumps(data, option=orjson.OPT_SORT_KEYS).decode() != payload_json:
+        if (
+            json.dumps(
+                data,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            != payload_json
+        ):
             raise ValueError("checkpoint audit history JSON is not canonical")
         _verify_records(data, "closed_trades", _trade_from_payload, _trade_to_payload)
         _verify_records(data, "fills", _fill_from_payload, _fill_to_payload)
@@ -195,11 +206,11 @@ class ExecutionAuditStateSnapshot:
     @classmethod
     def from_canonical_json(cls, payload_json: str) -> ExecutionAuditStateSnapshot:
         """Decode only the one canonical JSON representation used for hashing."""
-        data = payload_mapping(orjson.loads(payload_json))
+        data = payload_mapping(json.loads(payload_json))
         encoding = payload_optional_str(data, "dividend_history_encoding")
         snapshot = cls.from_payload(data)
         del data
-        canonical = snapshot._encoded(encoding).decode()
+        canonical = snapshot._encoded(encoding)
         if canonical != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
         return snapshot
@@ -268,9 +279,9 @@ def _daily_payloads(
 
 
 def _verify_row(raw: object, rebuilt: dict[str, object]) -> None:
-    if orjson.dumps(raw, option=orjson.OPT_SORT_KEYS) != orjson.dumps(
-        rebuilt, option=orjson.OPT_SORT_KEYS
-    ):
+    if json.dumps(
+        raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ) != json.dumps(rebuilt, ensure_ascii=False, separators=(",", ":"), sort_keys=True):
         raise ValueError("checkpoint audit history JSON is not canonical")
 
 
@@ -287,7 +298,7 @@ def _verify_records[T](
 def _same_record(left: object, right: object) -> bool:
     # Signed zeros compare equal in Python but have different account hashes.
     return left is right or (
-        left == right and orjson.dumps(left) == orjson.dumps(right)
+        left == right and backtest_json_dumps(left) == backtest_json_dumps(right)
     )
 
 
@@ -298,12 +309,6 @@ def _shared_prefix[T](previous: tuple[T, ...], current: tuple[T, ...]) -> int:
         if not _same_record(left, right):
             return index
     return min(len(previous), len(current))
-
-
-def _encoded_rows(rows: Iterable[dict[str, object]]) -> list[orjson.Fragment]:
-    return [
-        orjson.Fragment(orjson.dumps(row, option=orjson.OPT_SORT_KEYS)) for row in rows
-    ]
 
 
 def _account_view_from_snapshot(snapshot: BacktestAccountStateSnapshot) -> AccountView:

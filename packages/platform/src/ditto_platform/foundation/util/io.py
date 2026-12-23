@@ -6,8 +6,9 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-import orjson
 import polars as pl
+
+from ditto_platform.foundation.util.json_codec import json_dumps_bytes
 
 ParquetCompression = Literal["lz4", "uncompressed", "snappy", "gzip", "brotli", "zstd"]
 
@@ -156,4 +157,4 @@ def canonical_json_bytes(value: object) -> bytes:
         Deterministic compact bytes with sorted keys.
 
     """
-    return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    return json_dumps_bytes(value, sort_keys=True)

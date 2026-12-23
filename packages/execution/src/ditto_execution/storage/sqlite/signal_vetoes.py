@@ -13,7 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal, cast
 
-import orjson
+from ditto_platform.foundation import json_dumps
 from ditto_platform.foundation.db.sqlite_handle import open_sqlite_path
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.db.workstation import utc_iso_now
@@ -129,7 +129,7 @@ class SQLiteSignalVetoStore:
             dict.fromkeys(t.strip() for t in veto.veto_tags if t.strip())
         )
         now = _now_iso()
-        tags_json = orjson.dumps(list(clean_tags)).decode("utf-8")
+        tags_json = json_dumps(list(clean_tags))
         ticker = veto.ts_code.strip() or f"UNKNOWN:{int(veto.instrument_id)}"
         price_text = format(Decimal(str(veto.reference_price)), "f")
         note_val = veto.note.strip() or None

@@ -1,13 +1,13 @@
 """Tests for TushareClient."""
 
 import contextvars
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import httpx
-import orjson
 import pytest
 import pytest_mock
 from ditto_data.config import DataSourceSettings
@@ -60,7 +60,7 @@ def test_page_retry_does_not_restart_completed_pages(respx_mock, fake_time, fail
     offsets = []
 
     def respond(request):
-        params = orjson.loads(request.content)["params"]
+        params = json.loads(request.content)["params"]
         offset = params["offset"]
         offsets.append(offset)
         if offset == 100 and offsets.count(100) == 1:
@@ -85,7 +85,7 @@ def test_disconnected_page_exhaustion_rejects_partial_result(respx_mock, fake_ti
     offsets = []
 
     def respond(request):
-        params = orjson.loads(request.content)["params"]
+        params = json.loads(request.content)["params"]
         offset = params["offset"]
         offsets.append(offset)
         if offset == 100:
@@ -144,7 +144,7 @@ def test_non_transient_quota_errors_fail_immediately(respx_mock, message):
 
 
 def _dated_response(request) -> httpx.Response:
-    ex_date = orjson.loads(request.content)["params"]["ex_date"]
+    ex_date = json.loads(request.content)["params"]["ex_date"]
     return httpx.Response(
         200, json={"code": 0, "data": {"fields": ["ex_date"], "items": [[ex_date]]}}
     )
@@ -466,10 +466,10 @@ class TestTushareClientQuery:
 
         assert result["cal_date"].to_list() == ["1", "2", "3"]
         assert route.call_count == 3
-        second_body = orjson.loads(respx_mock.calls[1].request.content)["params"]
+        second_body = json.loads(respx_mock.calls[1].request.content)["params"]
         assert second_body["offset"] == 2
         assert second_body["limit"] == 2
-        probe_body = orjson.loads(respx_mock.calls[2].request.content)["params"]
+        probe_body = json.loads(respx_mock.calls[2].request.content)["params"]
         assert probe_body["offset"] == 3
         assert probe_body["limit"] == 1
 
@@ -506,7 +506,7 @@ class TestTushareClientQuery:
         rows = [{"cal_date": str(i)} for i in range(2501)]
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             page = rows[params["offset"] : params["offset"] + 2000]  # cap=2000
             return httpx.Response(
                 200,
@@ -529,7 +529,7 @@ class TestTushareClientQuery:
         # 短页续探（#625）：末短页后 offset=2501 再取一行，空页证明取尽
         assert route.call_count == 3
         requested_limits = [
-            orjson.loads(call.request.content)["params"]["limit"]
+            json.loads(call.request.content)["params"]["limit"]
             for call in respx_mock.calls
         ]
         assert requested_limits == [2000, 2000, 1]
@@ -576,7 +576,7 @@ class TestTushareClientQuery:
         server_cap = 8500
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             start = min(params["offset"], total_rows)
             limit = min(params["limit"], server_cap)
             page = [[str(i)] for i in range(start, min(start + limit, total_rows))]
@@ -598,8 +598,8 @@ class TestTushareClientQuery:
         assert result.height == total_rows
         request_sequence = [
             (
-                orjson.loads(call.request.content)["params"]["limit"],
-                orjson.loads(call.request.content)["params"]["offset"],
+                json.loads(call.request.content)["params"]["limit"],
+                json.loads(call.request.content)["params"]["offset"],
             )
             for call in respx_mock.calls
         ]
@@ -645,7 +645,7 @@ class TestTushareClientQuery:
         assert result["cal_date"].to_list() == ["a", "b"]
         # 主几何（页宽 2）：首页满页 + 回显第二页触发跨页重复守卫；
         # 换档几何（页宽 500）：首页即短页，续探取回首页首行 → 取尽收敛
-        probe = orjson.loads(respx_mock.calls[-1].request.content)["params"]
+        probe = json.loads(respx_mock.calls[-1].request.content)["params"]
         assert probe["limit"] == 1
         assert route.call_count == 4
 
@@ -665,7 +665,7 @@ class TestTushareClientQuery:
         monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "trade_cal", 2)
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             if params["limit"] == 1:
                 # 探针恒回显第二行（已见、非首页首行）
                 return httpx.Response(
@@ -740,7 +740,7 @@ class TestTushareClientQuery:
         monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "trade_cal", 2)
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             if params["limit"] == 1:
                 return httpx.Response(500, text="probe always down")
             return httpx.Response(
@@ -770,7 +770,7 @@ class TestTushareClientQuery:
         server_cap = 499
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             start = min(params["offset"], total_rows)
             limit = min(params["limit"], server_cap)
             page = [[str(i)] for i in range(start, min(start + limit, total_rows))]
@@ -843,7 +843,7 @@ class TestTushareClientQuery:
         def side_effect(request: httpx.Request) -> httpx.Response:
             # 恒满页：无论 limit/offset 都返回 limit 行相同内容——真·offset
             # 损坏在主几何与换档几何（2-1000 下限 500）上都触发跨页重复。
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             rows = [["dup"] for _ in range(params["limit"])]
             return httpx.Response(
                 200,
@@ -877,7 +877,7 @@ class TestTushareClientQuery:
         total_rows = [str(i) for i in range(5)]  # 主几何 3+2 两页，边界行不稳
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 3:
                 # 主几何：第二页重复第一页首行（排序不稳定指纹）
@@ -905,7 +905,7 @@ class TestTushareClientQuery:
 
         assert result["cal_date"].to_list() == total_rows
         requested_limits = [
-            orjson.loads(call.request.content)["params"]["limit"]
+            json.loads(call.request.content)["params"]["limit"]
             for call in respx_mock.calls
         ]
         assert requested_limits == [3, 3, 500, 1]
@@ -963,7 +963,7 @@ class TestTushareClientQuery:
 
         # 每次查询末尾的短页续探（#625）取回已见行 → 取尽，limit=1
         requested_limits = [
-            orjson.loads(call.request.content)["params"]["limit"]
+            json.loads(call.request.content)["params"]["limit"]
             for call in respx_mock.calls
         ]
         assert requested_limits == [6000, 1, 6000, 1, 2000, 1, 2000, 1]
@@ -1176,7 +1176,7 @@ class TestPaginationDedupMerge:
         total = 48 if tail_only else 3145
 
         def respond(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 1:
                 values = (
@@ -1211,7 +1211,7 @@ class TestPaginationDedupMerge:
 
         assert sorted(result["nav_date"].to_list()) == list(range(total))
         requests = [
-            orjson.loads(call.request.content)["params"] for call in respx_mock.calls
+            json.loads(call.request.content)["params"] for call in respx_mock.calls
         ]
         assert {
             "limit": 1000,
@@ -1234,7 +1234,7 @@ class TestPaginationDedupMerge:
         total_rows = [str(i) for i in range(990)]  # 换档几何 500×2 页
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 3:
                 # 主几何：第二页重复第一页首行（严格几何 fail-closed 触发换档）
@@ -1267,7 +1267,7 @@ class TestPaginationDedupMerge:
         assert sorted(result["cal_date"].to_list()) == sorted(total_rows)
         assert result.height == 990
         requested_limits = [
-            orjson.loads(call.request.content)["params"]["limit"]
+            json.loads(call.request.content)["params"]["limit"]
             for call in respx_mock.calls
         ]
         assert requested_limits == [3, 3, 500, 500, 500]
@@ -1287,7 +1287,7 @@ class TestPaginationDedupMerge:
         echo_rows = [str(i) for i in range(500)]
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 3:
                 page = echo_rows[:3] if offset == 0 else [echo_rows[0], *echo_rows[3:5]]
@@ -1323,7 +1323,7 @@ class TestPaginationDedupMerge:
         total_rows = [str(i) for i in range(1000)]
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 3:
                 page = (
@@ -1372,7 +1372,7 @@ class TestPaginationDedupMerge:
         total_rows = [str(i) for i in range(600)]
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             if limit == 3:
                 page = (
@@ -1416,7 +1416,7 @@ class TestPaginationDedupMerge:
         seen_offsets: list[int] = []
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             seen_offsets.append(offset)
             assert offset <= 10, f"unexpected out-of-range offset={offset}"
@@ -1454,7 +1454,7 @@ class TestPaginationDedupMerge:
         seen_offsets: list[int] = []
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             seen_offsets.append(offset)
             assert offset <= 10
@@ -1489,7 +1489,7 @@ class TestPaginationDedupMerge:
         seen_offsets: list[int] = []
 
         def side_effect(request: httpx.Request) -> httpx.Response:
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             limit, offset = params["limit"], params["offset"]
             seen_offsets.append(offset)
             assert offset <= 10
@@ -1520,7 +1520,7 @@ class TestPaginationDedupMerge:
 
         def side_effect(request: httpx.Request) -> httpx.Response:
             calls["n"] += 1
-            params = orjson.loads(request.content)["params"]
+            params = json.loads(request.content)["params"]
             offset = params["offset"]
             if offset == 0:
                 return httpx.Response(

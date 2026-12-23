@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import orjson
-from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation import (
+    SQLiteClient,
+    format_utc_iso,
+    json_dumps,
+    json_loads,
+)
 
 from ditto_analysis.errors import ResearchJudgmentIntegrityError
 from ditto_analysis.research.judgments import ResearchJudgment
@@ -33,9 +37,9 @@ def _encode(judgment: ResearchJudgment) -> str:
     """Serialize the canonical record plus the first-recorded timestamp."""
     # created_at rides along for display but stays outside content addressing,
     # so one exact user record keeps one identity across retries.
-    return orjson.dumps(
+    return json_dumps(
         {**judgment.canonical_payload, "created_at": _timestamp(judgment.created_at)}
-    ).decode()
+    )
 
 
 def _timestamp(value: datetime) -> str:
@@ -44,7 +48,7 @@ def _timestamp(value: datetime) -> str:
 
 def _decode(payload: str, *, expected_judgment_id: str) -> ResearchJudgment:
     """Rebuild one judgment and refuse payloads that break content addressing."""
-    data = orjson.loads(payload)
+    data = json_loads(payload)
     try:
         judgment = ResearchJudgment(
             run_ids=tuple(str(item) for item in data["run_ids"]),

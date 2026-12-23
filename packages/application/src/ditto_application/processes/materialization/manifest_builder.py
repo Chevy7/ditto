@@ -7,7 +7,6 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from typing import cast
 
-import orjson
 from ditto_features.derived_types import DerivedSpec
 from ditto_features.expression.contracts import CompileIdentity
 from ditto_features.materialization.publication import (
@@ -19,6 +18,7 @@ from ditto_features.materialization.time_evidence import (
     DECISION_MEMBERSHIP_VERSION,
 )
 from ditto_features.services.spec_registration import factor_spec_hash
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_platform.foundation.json_types import JsonDict
 
 from ditto_application.config import now_iso
@@ -103,5 +103,5 @@ def _compile_flags_dict(flags: tuple[str, ...]) -> dict[str, str | int | float |
 
 
 def _manifest_hash(payload: JsonDict) -> str:
-    serialized = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    serialized = json_dumps_bytes(payload, sort_keys=True)
     return sha256(serialized).hexdigest()

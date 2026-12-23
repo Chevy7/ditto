@@ -2,8 +2,8 @@
 SQLite-backed StrategyArtifact Reader / Writer.
 
 Implements StrategyArtifactReaderProtocol and StrategyArtifactWriterProtocol
-using SQLitePool for direct SQL access.  Uses orjson for serializing metadata
-(dict) to a JSON TEXT column.
+using SQLitePool for direct SQL access.  Uses stdlib json codec for serializing
+metadata (dict) to a JSON TEXT column.
 """
 
 from __future__ import annotations
@@ -11,8 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-import orjson
-from ditto_platform.foundation import SQLitePool, logger
+from ditto_platform.foundation import SQLitePool, json_dumps, json_loads, logger
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.schema import BACKTEST_ARTIFACTS_DDL
@@ -85,7 +84,7 @@ def _row_to_record(row: sqlite3.Row) -> StrategyArtifactRecord:
         run_id=str(d["run_id"]),
         artifact_type=ArtifactKind(d["artifact_type"]),
         file_path=str(d["file_path"]) if d["file_path"] is not None else "",
-        metadata=dict(orjson.loads(d["metadata"])),
+        metadata=dict(json_loads(d["metadata"])),
         status=str(d["status"]),
         created_at=str(d["created_at"]),
     )
@@ -150,7 +149,7 @@ class SQLiteStrategyArtifactWriter:
                 record.run_id,
                 record.artifact_type.value,
                 record.file_path or None,
-                orjson.dumps(record.metadata, option=orjson.OPT_NON_STR_KEYS).decode(),
+                json_dumps(record.metadata, non_str_keys=True),
                 record.status,
                 record.created_at,
             ),
@@ -220,9 +219,7 @@ class SQLiteStrategyArtifactWriter:
                     receipt.run_id,
                     receipt.artifact_type.value,
                     receipt.file_path or None,
-                    orjson.dumps(
-                        receipt.metadata, option=orjson.OPT_NON_STR_KEYS
-                    ).decode(),
+                    json_dumps(receipt.metadata, non_str_keys=True),
                     receipt.status,
                     receipt.created_at,
                 ),
@@ -348,7 +345,7 @@ class SQLiteStrategyArtifactReader:
         """Read only the requested run keys, retaining legacy report IDs."""
         if not run_ids:
             return []
-        keys = orjson.dumps(run_ids).decode()
+        keys = json_dumps(run_ids)
         conn = self._pool.get_connection()
         rows = conn.execute(
             """SELECT * FROM backtest_artifact

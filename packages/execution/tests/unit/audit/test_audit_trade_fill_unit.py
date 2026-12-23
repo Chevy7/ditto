@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.audit.models import AuditRecordType, TradeFillPayload
@@ -156,7 +156,7 @@ class TestSaveTradeFillLog:
         audit_service.save_trade_fill_log("run-001", (rec,))
 
         rows = audit_service.query("run-001", record_type="trade_fill")
-        payload = orjson.loads(rows[0]["payload"])
+        payload = json.loads(rows[0]["payload"])
         assert payload["trade_date"] == "2026-03-20"
         assert payload["fill_id"] == "FILL-001"
         assert payload["order_id"] == "ORD-001"

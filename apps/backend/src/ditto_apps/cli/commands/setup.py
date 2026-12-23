@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,11 +11,11 @@ from pathlib import Path
 from typing import Annotated, Final, Literal
 
 import httpx
-import orjson
 import typer
 from ditto_application.processes.ingestion.system_actions import (
     REGISTERED_LAKE_DATASETS,
 )
+from ditto_platform.foundation import json_dumps
 
 from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.registry.infra.config import load_data_store_settings
@@ -171,7 +172,7 @@ def probe_tushare_points(
                     },
                 )
                 resp.raise_for_status()
-                body = orjson.loads(resp.content)
+                body = json.loads(resp.content)
                 if isinstance(body, dict) and body.get("code") == 0:
                     return tier_pts, None
                 msg = body.get("msg") if isinstance(body, dict) else "unknown response"
@@ -329,12 +330,7 @@ def setup(
                 for row in diag.matrix
             ],
         }
-        typer.echo(
-            orjson.dumps(
-                payload,
-                option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-            ).decode()
-        )
+        typer.echo(json_dumps(payload, indent=2, sort_keys=True))
         return
 
     typer.echo(f"Ditto Cold-Start Setup | data_root={diag.data_root}")

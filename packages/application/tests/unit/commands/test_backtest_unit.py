@@ -111,7 +111,7 @@ def test_submission_replays_durable_run_and_rejects_changed_payload(
     mock_catalog_service: Mock,
     mock_factor_bridge: Mock,
 ) -> None:
-    import orjson
+    import json
 
     records: dict[str, StrategyRunRecord] = {}
     service = Mock(spec=RunLifecycleService)
@@ -148,7 +148,7 @@ def test_submission_replays_durable_run_and_rejects_changed_payload(
     )
     assert handler.handle(command).run_id == first.run_id
     assert len(records) == 1
-    assert orjson.loads(records[first.run_id].config_json)["strategy_version"] == 7
+    assert json.loads(records[first.run_id].config_json)["strategy_version"] == 7
     changed = build_mutation_idempotency(
         operation_id="backtests_trigger_backtest",
         resource_id="backtests",
@@ -298,9 +298,9 @@ class TestBacktestRunHandler:
         assert result.status == "pending"
         assert result.strategy_version == 7
 
-        import orjson
+        import json
 
-        config_data = orjson.loads(call_kwargs.kwargs["config_json"])
+        config_data = json.loads(call_kwargs.kwargs["config_json"])
         assert config_data["strategy_version"] == 7
         assert config_data["candidate_parameters"] == []
         assert config_data["effective_parameters"] == [
@@ -321,10 +321,10 @@ class TestBacktestRunHandler:
 
         handler.handle(cmd)
 
-        import orjson
+        import json
 
         call_kwargs = mock_run_service.create_run.call_args.kwargs
-        config_data = orjson.loads(call_kwargs["config_json"])
+        config_data = json.loads(call_kwargs["config_json"])
         assert config_data["allow_experimental_data"] is True
 
     def test_strategy_not_found_raises(
@@ -405,11 +405,9 @@ class TestBacktestRunHandler:
         assert result.candidate_parameters == (
             CandidateParameter(path=legacy_parameter_path("top_k"), value=2),
         )
-        import orjson
+        import json
 
-        config = orjson.loads(
-            mock_run_service.create_run.call_args.kwargs["config_json"]
-        )
+        config = json.loads(mock_run_service.create_run.call_args.kwargs["config_json"])
         assert config["candidate_parameters"] == [
             {"path": legacy_parameter_path("top_k"), "value": 2}
         ]
@@ -799,9 +797,9 @@ class TestResumeRunHandler:
         assert call_kwargs["parent_run_id"] == "abc123"
         assert new_id
 
-        import orjson
+        import json
 
-        config = orjson.loads(call_kwargs["config_json"])
+        config = json.loads(call_kwargs["config_json"])
         assert config["start_date"] == "2025-02-03"
         assert config["end_date"] == "2025-03-31"
         assert config["initial_cash"] == 1_000_000.0
@@ -925,7 +923,7 @@ def test_historical_retry_keeps_original_request_and_replays_one_child(
     mock_catalog_service: Mock,
     mock_factor_bridge: Mock,
 ) -> None:
-    import orjson
+    import json
 
     records: dict[str, StrategyRunRecord] = {}
     service = Mock(spec=RunLifecycleService)
@@ -975,7 +973,7 @@ def test_historical_retry_keeps_original_request_and_replays_one_child(
     assert retry.handle(command) == first
     assert len(records) == 2
     assert records[record.run_id] == record
-    saved = orjson.loads(records[first].config_json)
+    saved = json.loads(records[first].config_json)
     assert saved["historical_reconstruction"] is True
     assert (
         saved["start_date"],

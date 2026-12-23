@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-import orjson
+from ditto_platform.foundation import json_dumps
 from ditto_platform.foundation.db.sqlite_handle import open_sqlite_path
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
@@ -135,7 +135,7 @@ class SQLiteStrategyTrialCounterStore:
             combined = (prev_samples + clean_sharpes)[-_MAX_TRIAL_SHARPE_SAMPLES:]
             candidates = ([prev_best] if prev_best is not None else []) + clean_sharpes
             new_best = max(candidates) if candidates else None
-            samples_json = orjson.dumps(combined).decode("utf-8")
+            samples_json = json_dumps(combined)
 
             conn.execute(
                 """

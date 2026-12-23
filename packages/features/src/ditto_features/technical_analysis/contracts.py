@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from enum import StrEnum
+from dataclasses import dataclass, fields, is_dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from enum import Enum, StrEnum
 from typing import Literal
 
-import orjson
 from ditto_kernel.identity import InstrumentId
 
 __all__ = [
@@ -92,11 +92,29 @@ def _positive_int(value: int, *, field: str) -> int:
     return value
 
 
+def _default_json(obj: object) -> object:
+    if isinstance(obj, datetime):
+        if obj.tzinfo is not None and obj.utcoffset() == timedelta(0):
+            return obj.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return obj.isoformat()
+    if isinstance(obj, (date, time)):
+        return obj.isoformat()
+    if isinstance(obj, Enum):
+        return obj.value
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return {field.name: getattr(obj, field.name) for field in fields(obj)}
+    msg = f"Object of type {type(obj).__name__} is not JSON serializable"
+    raise TypeError(msg)
+
+
 def _canonical_bytes(payload: object) -> bytes:
-    return orjson.dumps(
+    return json.dumps(
         payload,
-        option=orjson.OPT_SORT_KEYS | orjson.OPT_UTC_Z,
-    )
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+        default=_default_json,
+    ).encode("utf-8")
 
 
 def _sha256(payload: object) -> str:

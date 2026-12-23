@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import calendar
 import hashlib
+import json
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -17,7 +18,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Final
 
-import orjson
 from ditto_application.commands.paper_account import (
     CreatePaperAccountCommand,
     CreatePaperAccountHandler,
@@ -396,7 +396,12 @@ def build_evidence() -> dict[str, object]:
         "result": "PASS" if all(checks.values()) else "FAIL",
     }
     evidence_hash = hashlib.sha256(
-        orjson.dumps(deterministic, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            deterministic,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
     ).hexdigest()
     return {
         **deterministic,
@@ -410,10 +415,14 @@ def main() -> int:
     parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
     evidence = build_evidence()
-    option = orjson.OPT_SORT_KEYS
-    if not args.compact:
-        option |= orjson.OPT_INDENT_2
-    sys.stdout.write(orjson.dumps(evidence, option=option).decode() + "\n")
+    rendered = json.dumps(
+        evidence,
+        ensure_ascii=False,
+        sort_keys=True,
+        indent=None if args.compact else 2,
+        separators=(",", ":") if args.compact else (",", ": "),
+    )
+    sys.stdout.write(rendered + "\n")
     return 0 if evidence["result"] == "PASS" else 1
 
 

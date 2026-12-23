@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
-
-import orjson
 
 from ditto_application.exceptions import AppCommandError
 
@@ -106,7 +105,9 @@ def _validate_json(value: object, *, path: str = "$") -> JsonValue:
 
 
 def _canonical_bytes(value: object) -> bytes:
-    return orjson.dumps(_validate_json(value), option=orjson.OPT_SORT_KEYS)
+    return json.dumps(
+        _validate_json(value), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
 
 
 def canonical_request_hash(payload: object) -> str:
@@ -239,15 +240,17 @@ def mutation_receipt_reason(
 ) -> str:
     """Encode a receipt beside, rather than inside, the human-authored reason."""
     detail = mutation_receipt_detail(identity, response=response)
-    return orjson.dumps(
+    return json.dumps(
         {
             "schema_version": 1,
             "kind": _REASON_KIND,
             "human_reason": human_reason,
             _RECEIPT_KEY: detail[_RECEIPT_KEY],
         },
-        option=orjson.OPT_SORT_KEYS,
-    ).decode()
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
 
 
 def mutation_fence_detail(
@@ -379,8 +382,8 @@ def find_mutation_receipt_in_reasons(
     details: list[Mapping[str, object]] = []
     for reason in reasons:
         try:
-            value = cast("object", orjson.loads(reason))
-        except orjson.JSONDecodeError:
+            value = cast("object", json.loads(reason))
+        except json.JSONDecodeError:
             continue
         if not isinstance(value, Mapping) or _RECEIPT_KEY not in value:
             continue

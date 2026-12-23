@@ -21,8 +21,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 
-import orjson
 from ditto_data.services.lake_market import LakeMarketReader
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -861,5 +861,5 @@ def _result_id(
                 ],
             }
         ]
-    digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    digest = sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
     return f"{_RESULT_PREFIX}{digest}"

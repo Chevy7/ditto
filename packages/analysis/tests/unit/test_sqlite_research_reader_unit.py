@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
-import orjson
 import pytest
 from ditto_analysis.research.domain import (
     ResearchDatasetSnapshotRecord,
@@ -47,7 +47,9 @@ def _dataset_spec_row(**overrides: object) -> dict[str, object]:
     defaults: dict[str, object] = {
         "dataset_id": "research.alpha_beta",
         "spine_id": "spine.cn_stock.default",
-        "derived_ids": orjson.dumps(["factor.alpha", "factor.beta"]).decode(),
+        "derived_ids": json.dumps(
+            ["factor.alpha", "factor.beta"], ensure_ascii=False, separators=(",", ":")
+        ),
         "join_policy": "left_preserving_pit",
         "known_at_policy": "sample_time",
         "late_arrival_policy": "require_rebuild",
@@ -89,11 +91,17 @@ def _dataset_snapshot_row(**overrides: object) -> dict[str, object]:
         "known_at_policy": "sample_time",
         "effective_cutoff": None,
         "spine_spec_version": 1,
-        "resolved_versions": orjson.dumps({"factor.alpha": 2}).decode(),
-        "resolved_inputs": orjson.dumps(
-            [{"derived_id": "factor.alpha", "version": 2}]
-        ).decode(),
-        "source_snapshot_ids": orjson.dumps(["snap_001"]).decode(),
+        "resolved_versions": json.dumps(
+            {"factor.alpha": 2}, ensure_ascii=False, separators=(",", ":")
+        ),
+        "resolved_inputs": json.dumps(
+            [{"derived_id": "factor.alpha", "version": 2}],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
+        "source_snapshot_ids": json.dumps(
+            ["snap_001"], ensure_ascii=False, separators=(",", ":")
+        ),
         "builder_version": "v1",
         "created_at": "2026-03-14T12:00:00+08:00",
     }

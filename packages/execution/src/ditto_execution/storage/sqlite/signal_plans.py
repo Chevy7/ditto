@@ -10,8 +10,12 @@ from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import uuid4
 
-import orjson
-from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation import (
+    SQLiteClient,
+    format_utc_iso,
+    json_dumps,
+    json_loads,
+)
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
@@ -175,7 +179,7 @@ def _serialize_confirmed_pending(
         "executed_at": pending.executed_at,
         "confirmed_at": pending.confirmed_at.isoformat(),
     }
-    return orjson.dumps(payload).decode("utf-8")
+    return json_dumps(payload)
 
 
 def _deserialize_confirmed_pending(
@@ -183,7 +187,7 @@ def _deserialize_confirmed_pending(
 ) -> ConfirmedPendingLegRecord | None:
     if raw is None:
         return None
-    data = cast(dict[str, Any], orjson.loads(raw))
+    data = cast(dict[str, Any], json_loads(raw))
     return ConfirmedPendingLegRecord(
         shares=int(data["shares"]),
         price=Decimal(str(data["price"])),
@@ -242,8 +246,8 @@ def _row_to_plan(
 
 
 def _row_to_batch(row: tuple[Any, ...]) -> OrderDraftBatchRecord:
-    raw_items = cast(list[dict[str, object]], orjson.loads(str(row[3])))
-    raw_summary = cast(dict[str, object], orjson.loads(str(row[4])))
+    raw_items = cast(list[dict[str, object]], json_loads(str(row[3])))
+    raw_summary = cast(dict[str, object], json_loads(str(row[4])))
     return OrderDraftBatchRecord(
         batch_id=str(row[0]),
         account_id=str(row[1]),
@@ -545,8 +549,8 @@ class SqliteSignalExecutionPlanStore:
                     batch.batch_id,
                     batch.account_id,
                     batch.signal_date,
-                    orjson.dumps(list(batch.items)).decode("utf-8"),
-                    orjson.dumps(batch.cash_summary).decode("utf-8"),
+                    json_dumps(list(batch.items)),
+                    json_dumps(batch.cash_summary),
                     format_utc_iso(batch.created_at),
                     format_utc_iso(batch.updated_at),
                 ),

@@ -10,8 +10,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
-import orjson
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import json_dumps, logger
 
 from ditto_apps.config.runtime import configured_state_root
 
@@ -154,5 +153,5 @@ def _close_record(record: Record) -> str:
     )
     # Loguru 把返回串当格式串解析，"<词>" 会被当成颜色标记：不认识的丢掉整条事件，
     # 认识的（如 <b>）被静默剥掉。JSON 里 "<" 只出现在字符串内，转义后读回不变。
-    record_text = orjson.dumps(data).decode().replace("<", "\\u003c")
+    record_text = json_dumps(data).replace("<", "\\u003c")
     return record_text.replace("{", "{{").replace("}", "}}") + "\n"

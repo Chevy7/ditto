@@ -15,7 +15,6 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Final, Literal, cast
 
-import orjson
 from ditto_platform.foundation.db.sqlite_handle import (
     DEFAULT_STATE_SQLITE_BUDGET_BYTES,
     SQLiteDbHandle,
@@ -766,7 +765,7 @@ class LakeCatalogStore:
         checkpoint_path = self._checkpoint_path
         if not checkpoint_path.exists():
             return set()
-        raw_obj: object = orjson.loads(checkpoint_path.read_bytes())
+        raw_obj: object = json.loads(checkpoint_path.read_bytes())
         if not isinstance(raw_obj, dict):
             return set()
         raw_dict = cast(dict[str, object], raw_obj)
@@ -779,7 +778,11 @@ class LakeCatalogStore:
         """Atomically persist completed bootstrap partition tokens in ``catalog/``."""
         checkpoint_path = self._checkpoint_path
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = orjson.dumps({"completed": sorted(set(completed))})
+        payload = json.dumps(
+            {"completed": sorted(set(completed))},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
         fd, tmp_name = tempfile.mkstemp(
             dir=checkpoint_path.parent,
             prefix=f".{_BOOTSTRAP_CHECKPOINT_FILENAME}.",

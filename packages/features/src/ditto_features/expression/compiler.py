@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import asdict, is_dataclass
 from hashlib import sha256
 
 import cachebox
-import orjson
 import polars as pl
 
 from ditto_features.derived_types import DerivedSpec
@@ -278,12 +278,14 @@ class ExpressionCompiler:
 
 
 def _hash_payload(payload: object) -> str:
-    """Hash a deterministic ORJSON payload."""
-    encoded = orjson.dumps(
+    """Hash a deterministic canonical JSON payload."""
+    encoded = json.dumps(
         payload,
-        option=orjson.OPT_SORT_KEYS,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
         default=_serialize_hash_value,
-    )
+    ).encode("utf-8")
     return sha256(encoded).hexdigest()
 
 
@@ -291,7 +293,8 @@ def _serialize_hash_value(value: object) -> object:
     """Serialize dataclasses while hashing compile metadata."""
     if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
-    return value
+    msg = f"Object of type {type(value).__name__} is not JSON serializable"
+    raise TypeError(msg)
 
 
 def _measure_expression(expression: ExpressionNode) -> tuple[int, int]:

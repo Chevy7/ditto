@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 
-import orjson
 from ditto_execution.paper.session import (
     PaperSession,
     PaperSessionConflictError,
@@ -15,6 +14,7 @@ from ditto_execution.paper.session import (
     PaperSessionStatus,
     PaperSessionStorePort,
 )
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 
 from ditto_application.contracts.paper import (
@@ -289,8 +289,8 @@ class PaperSessionCommandHandler:
 
 
 def _hash(action: str, payload: object) -> str:
-    encoded = orjson.dumps(
+    encoded = json_dumps_bytes(
         {"action": action, "payload": payload},
-        option=orjson.OPT_SERIALIZE_DATACLASS | orjson.OPT_SORT_KEYS,
+        sort_keys=True,
     )
     return f"paper-command:sha256:{sha256(encoded).hexdigest()}"

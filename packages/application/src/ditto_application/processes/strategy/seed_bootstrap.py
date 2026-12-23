@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Protocol
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.contracts import StrategyCatalogReader
 
@@ -65,7 +65,7 @@ class SeedPublishPort(Protocol):
 
 
 def _canonical_json(value: object) -> bytes:
-    return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    return json_dumps_bytes(value, sort_keys=True)
 
 
 def _differences(

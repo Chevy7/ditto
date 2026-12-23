@@ -1,7 +1,6 @@
 """SQLite-backed writer for unified derived runtime metadata."""
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, json_dumps
 
 from ditto_features.errors import FeatureStorageError
 from ditto_features.models.derived import (
@@ -94,7 +93,7 @@ class SQLiteDerivedCatalogWriter:
                 record.role,
                 record.materialization_profile,
                 record.spec_hash,
-                orjson.dumps(record.spec_json).decode(),
+                json_dumps(record.spec_json),
                 record.created_at,
             ),
         )
@@ -167,7 +166,7 @@ class SQLiteDerivedCatalogWriter:
                 record.source_snapshot_id,
                 record.status,
                 record.rows_written,
-                orjson.dumps(record.partitions_written).decode(),
+                json_dumps(record.partitions_written),
                 record.error_message,
                 record.created_at,
                 record.started_at,

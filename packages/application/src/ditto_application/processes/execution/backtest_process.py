@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Literal
 
-import orjson
 import polars as pl
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.brokerage import BacktestBrokerage
@@ -46,6 +45,7 @@ from ditto_kernel.events import SimpleEventBus
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.time_semantics import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
+from ditto_platform.foundation import json_dumps
 from ditto_portfolio.accounting.account import AccountView
 from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
@@ -437,7 +437,7 @@ class BacktestService:
         if run_svc is not None:
             existing = run_svc.get_run(run_id)
             if existing is None:
-                config_json = orjson.dumps(
+                config_json = json_dumps(
                     {
                         "start_date": self._config.requested_start_date
                         or self._config.start_date,
@@ -523,8 +523,8 @@ class BacktestService:
                         "pit_policy": PIT_POLICY_FAIL_CLOSED,
                         "pit_time_column": DEFAULT_PIT_TIME_COLUMN,
                         "unsafe_time_policy": "",
-                    },
-                ).decode()
+                    }
+                )
                 run_svc.create_run(
                     run_id=run_id,
                     strategy_id=self._config.strategy_id,

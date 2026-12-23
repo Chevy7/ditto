@@ -3,10 +3,10 @@
 mock 容器注入报告服务，验证 --json 输出、失败退出码与参数透传。
 """
 
+import json
 from typing import Any
 from unittest.mock import MagicMock
 
-import orjson
 import pytest
 import typer
 from ditto_apps.cli.commands import ops as ops_module
@@ -100,7 +100,7 @@ class TestAuditPriceCoverageCommand:
         )
 
         assert result.exit_code == 0
-        payload = orjson.loads(result.output)
+        payload = json.loads(result.output)
         assert payload["asset_class"] == "stock"
         assert payload["session"]["expected_sessions"] == 10000000
         assert payload["gap_counts"] == {"suspended": 100000}
@@ -130,7 +130,7 @@ class TestAuditPriceCoverageCommand:
         )
 
         assert result.exit_code == 1
-        body = orjson.loads(result.output)
+        body = json.loads(result.output)
         assert body["passed"] is False
 
     def test_service_error_exits_nonzero_and_closes_container(
@@ -281,4 +281,4 @@ class TestAuditCapitalCoverageCommand:
         )
 
         assert result.exit_code == 1
-        assert orjson.loads(result.output)["passed"] is False
+        assert json.loads(result.output)["passed"] is False

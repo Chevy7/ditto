@@ -1,5 +1,6 @@
 """Integration tests for research dataset build flow."""
 
+import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
@@ -9,7 +10,6 @@ from pathlib import Path
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
-import orjson
 import polars as pl
 import pytest
 from apps.backend.tests.fixtures.research_factor_publication import publish_factor_run
@@ -525,7 +525,7 @@ class TestResearchDatasetBuildFlowIntegration:
         snapshot_path = tmp_path / result["results"][0]["data_path"]
         report_path = snapshot_path.parent / "build_report.json"
         assert report_path.exists() is True
-        report = orjson.loads(report_path.read_bytes())
+        report = json.loads(report_path.read_bytes())
         assert report["row_count"] == 2
         assert report["null_counts"] == {"factor.alpha": 1}
         assert report["resolved_versions"] == {"factor.alpha": 2}
@@ -565,7 +565,7 @@ class TestResearchDatasetBuildFlowIntegration:
             dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
         )
         snapshot_path = tmp_path / result["results"][0]["data_path"]
-        report = orjson.loads((snapshot_path.parent / "build_report.json").read_bytes())
+        report = json.loads((snapshot_path.parent / "build_report.json").read_bytes())
         container = _make_test_container()
         try:
             snapshot = container.get(ResearchDatasetQuery).get_snapshot(
@@ -1052,9 +1052,11 @@ def test_research_report_tampering_is_rejected(export_snapshot, research_state):
 
     path = research_state / export_snapshot.data_path
     report_path = path.with_name("build_report.json")
-    report = orjson.loads(report_path.read_bytes())
+    report = json.loads(report_path.read_bytes())
     report["resolved_inputs"][0]["data_limitations"] = ["tampered"]
-    report_path.write_bytes(orjson.dumps(report))
+    report_path.write_bytes(
+        json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     with closing(_make_test_container()) as container:
         with pytest.raises(ExperimentIntegrityError, match="report"):
             container.get(ResearchDatasetQuery).load_build_report(export_snapshot)

@@ -8,6 +8,7 @@ query surfaces.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import asdict, replace
 from datetime import date, timedelta
@@ -15,7 +16,6 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.builders import (
@@ -595,7 +595,7 @@ def _json_float(value: object) -> float:
 
 
 def _config_from_record(record: StrategyRunRecord) -> BacktestCatalogRequestConfig:
-    raw = orjson.loads(record.config_json)
+    raw = json.loads(record.config_json)
     assert isinstance(raw, dict)
     data = cast(dict[str, object], raw)
     return BacktestCatalogRequestConfig(

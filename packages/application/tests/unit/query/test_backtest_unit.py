@@ -1030,17 +1030,19 @@ def _run_with_config(
     end_date: str | None = None,
 ) -> StrategyRunRecord:
     """构造携带 benchmark 配置 config_json 的运行记录."""
-    import orjson
+    import json
 
     return replace(
         _make_run_record(),
-        config_json=orjson.dumps(
+        config_json=json.dumps(
             {
                 "benchmark_id": benchmark_id,
                 "start_date": start_date,
                 "end_date": end_date,
-            }
-        ).decode(),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
     )
 
 

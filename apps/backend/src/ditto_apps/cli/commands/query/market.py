@@ -6,9 +6,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
-import orjson
 import typer
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_platform.foundation import json_dumps
 from rich.console import Console
 from rich.table import Table
 
@@ -159,7 +159,7 @@ def query_preflight(
             Path(root), start_date, end_date, trading_from=trading_from
         )
     if json_output:
-        typer.echo(orjson.dumps(report, option=orjson.OPT_INDENT_2).decode())
+        typer.echo(json_dumps(report, indent=2))
         return
     axes = {
         key: value

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-import orjson
 import polars as pl
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.artifact_evidence import (
@@ -100,7 +100,7 @@ def _read_report_fills(
             if isinstance(report_src, bytes)
             else Path(report_src).read_bytes()
         )
-        payload_obj: object = orjson.loads(raw_bytes)
+        payload_obj: object = json.loads(raw_bytes)
     except (OSError, ValueError):
         return None
     if not isinstance(payload_obj, dict):

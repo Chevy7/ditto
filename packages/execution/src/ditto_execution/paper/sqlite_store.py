@@ -8,11 +8,10 @@ from datetime import datetime
 from types import TracebackType
 from typing import cast
 
-import orjson
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import MarketSnapshot
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import SQLiteClient, SQLitePool, json_dumps, json_loads
 
 from ditto_execution._schema import PAPER_SESSION_DDL
 from ditto_execution.orders.event import OrderEvent
@@ -458,14 +457,11 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
 
 
 def _dump(value: object) -> str:
-    return orjson.dumps(
-        value,
-        option=orjson.OPT_SERIALIZE_DATACLASS | orjson.OPT_SORT_KEYS,
-    ).decode()
+    return json_dumps(value, sort_keys=True)
 
 
 def _load(value: str) -> dict[str, object]:
-    decoded = orjson.loads(value)
+    decoded = json_loads(value)
     if not isinstance(decoded, dict):
         raise PaperSessionConflictError("paper payload must be an object")
     return cast(dict[str, object], decoded)

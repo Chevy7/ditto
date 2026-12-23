@@ -17,9 +17,14 @@ from types import TracebackType
 from typing import cast
 from uuid import uuid4
 
-import orjson
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import SQLiteClient, SQLitePool, format_utc_iso
+from ditto_platform.foundation import (
+    SQLiteClient,
+    SQLitePool,
+    format_utc_iso,
+    json_dumps,
+    json_loads,
+)
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -443,11 +448,11 @@ def _serialize_event(event: AccountEvent) -> str:
         payload["signal_id"] = event.signal_id
     if event.executed_at is not None:
         payload["executed_at"] = event.executed_at
-    return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
+    return json_dumps(payload, sort_keys=True)
 
 
 def _deserialize_event(payload_json: str, account: AccountDefinition) -> AccountEvent:
-    payload = cast("Mapping[str, object]", orjson.loads(payload_json))
+    payload = cast("Mapping[str, object]", json_loads(payload_json))
     replacement_raw = _optional_text(payload, "replacement_event_type")
     instrument_raw = payload.get("instrument_id")
     instrument_id = (

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import cast
-
-import orjson
 
 from ditto_execution.audit.models import ExecutionTimelineEntry
 
@@ -186,7 +185,7 @@ def _order_event_row_to_entry(
     client_id = str(row["client_id"])
     event_json = cast(str, row["event_json"])
     event_seq = int(cast(int | str, row["event_seq"]))
-    payload = cast(dict[str, object], orjson.loads(event_json))
+    payload = cast(dict[str, object], json.loads(event_json))
     payload = {
         **payload,
         "event_seq": event_seq,
@@ -229,7 +228,7 @@ def _broker_event_row_to_entry(*, row: dict[str, object]) -> ExecutionTimelineEn
     broker_event_seq = int(cast(int | str, row.pop("broker_event_seq")))
     event_time = str(row["event_time"])
     raw_payload = cast(str, row.pop("payload"))
-    adapter_payload = cast(dict[str, object], orjson.loads(raw_payload))
+    adapter_payload = cast(dict[str, object], json.loads(raw_payload))
     payload = {
         **row,
         "payload": adapter_payload,

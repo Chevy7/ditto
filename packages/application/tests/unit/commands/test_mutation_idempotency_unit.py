@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import cast
 
-import orjson
 import pytest
 from ditto_application.commands.mutation_idempotency import (
     IDEMPOTENCY_KEY_MAX_LENGTH,
@@ -195,11 +195,13 @@ def test_reason_reader_rejects_bool_schema_version() -> None:
         response={"revision": 8},
         human_reason="reviewed",
     )
-    wrapper = orjson.loads(reason)
+    wrapper = json.loads(reason)
     wrapper["schema_version"] = True
 
     with pytest.raises(AppCommandError) as invalid:
-        find_mutation_receipt_in_reasons((orjson.dumps(wrapper).decode(),), identity)
+        find_mutation_receipt_in_reasons(
+            (json.dumps(wrapper, ensure_ascii=False, separators=(",", ":")),), identity
+        )
 
     assert invalid.value.details["code"] == "IDEMPOTENCY_RECEIPT_INVALID"
 

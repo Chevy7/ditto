@@ -271,7 +271,7 @@ def test_http_reopen_fails_closed_on_a_poisoned_evidence_row(
     tmp_path: Path,
 ) -> None:
     """伪造证据身份的存量行在重开/列表读取时明确报 422（票 local-010）。"""
-    import orjson
+    import json
 
     app, pool, saved_judgment_id = _app(tmp_path / "reviews.sqlite")
     try:
@@ -286,7 +286,7 @@ def test_http_reopen_fails_closed_on_a_poisoned_evidence_row(
             client.execute(
                 "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
                 (
-                    orjson.dumps(
+                    json.dumps(
                         {
                             "schema_version": 1,
                             "account_kind": "paper",
@@ -299,8 +299,10 @@ def test_http_reopen_fails_closed_on_a_poisoned_evidence_row(
                             "improvement": "窗口改进",
                             "session_id": "cmp-live-paper-main-session",
                             "created_at": "2026-11-12T16:05:00Z",
-                        }
-                    ).decode(),
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
                     review_id,
                 ),
             )

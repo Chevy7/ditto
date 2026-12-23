@@ -16,7 +16,7 @@ from typing import Protocol, TypeVar, cast
 
 # Third-party imports
 import granian
-import orjson
+import pydantic_core
 
 # Local imports - using editable packages
 from dishka.integrations.fastapi import setup_dishka
@@ -94,19 +94,12 @@ class AsyncContainerProtocol(Protocol):
         ...
 
 
-class ORJSONResponse(JSONResponse):
-    """
-    使用 orjson 的 FastAPI 响应类.
-
-    性能提升：
-    - 序列化：4.5-11.5x 更快
-    - 反序列化：2-5x 更快
-    - 内存占用：更小
-    """
+class PydanticJSONResponse(JSONResponse):
+    """基于 Pydantic v2 Rust ``pydantic_core.to_json`` 的 FastAPI 默认响应类."""
 
     def render(self, content: object) -> bytes:
-        """使用 orjson 序列化内容."""
-        return orjson.dumps(content)
+        """将响应载荷直接编码为紧凑 UTF-8 JSON 字节."""
+        return pydantic_core.to_json(content, inf_nan_mode="null")
 
 
 def _resolve_scheduler_auto_catchup(*, is_testing: bool) -> bool:
@@ -285,7 +278,7 @@ app = FastAPI(
     lifespan=lifespan,
     generate_unique_id_function=_generate_stable_operation_id,
     responses=standard_error_responses(),
-    default_response_class=ORJSONResponse,  # 使用 orjson 提升性能
+    default_response_class=PydanticJSONResponse,
     # Ditto's HTTPObservabilityMiddleware owns HTTP correlation headers and
     # single-terminal wide-event logging; disable FastAPI native telemetry.
     telemetry={

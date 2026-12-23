@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_apps.operations.workstation_performance import (
     PerformanceBudgetError,
@@ -29,7 +29,7 @@ def test_default_workstation_cases_emit_p95_for_every_required_path(
     destination = tmp_path / "performance.json"
     write_performance_report(destination, report)
 
-    persisted = orjson.loads(destination.read_bytes())
+    persisted = json.loads(destination.read_bytes())
     assert report.status == "passed"
     assert {item.name for item in report.cases} == {
         "read_models",
@@ -94,4 +94,4 @@ def test_exceeded_budget_retains_complete_report(tmp_path: Path) -> None:
     write_performance_report(tmp_path / "failed.json", report)
     assert report.status == "failed"
     assert report.cases[0].p95_ms == 4.0
-    assert orjson.loads((tmp_path / "failed.json").read_bytes())["status"] == "failed"
+    assert json.loads((tmp_path / "failed.json").read_bytes())["status"] == "failed"

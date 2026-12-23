@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import orjson
 from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -205,8 +205,8 @@ def _extract_run_identity(config_json: str) -> _RunIdentity:
     if not config_json:
         return _RunIdentity(None, None, None, None, None)
     try:
-        decoded: object = orjson.loads(config_json)
-    except orjson.JSONDecodeError:
+        decoded: object = json.loads(config_json)
+    except json.JSONDecodeError:
         return _RunIdentity(None, None, None, None, None)
     if not isinstance(decoded, dict):
         return _RunIdentity(None, None, None, None, None)
@@ -294,8 +294,8 @@ def _legacy_frequency_issue(record: StrategyRunRecord) -> str | None:
     if record.strategy_id != strategy:
         return None
     try:
-        request = orjson.loads(record.config_json)
-    except orjson.JSONDecodeError:
+        request = json.loads(record.config_json)
+    except json.JSONDecodeError:
         return None
     if not isinstance(request, dict):
         return None
@@ -617,8 +617,8 @@ class BacktestQueryFacade:
         if record is None:
             return None
         try:
-            decoded: object = orjson.loads(record.config_json or "{}")
-        except orjson.JSONDecodeError as exc:
+            decoded: object = json.loads(record.config_json or "{}")
+        except json.JSONDecodeError as exc:
             raise AppQueryError("invalid saved backtest request") from exc
         if not isinstance(decoded, dict):
             raise AppQueryError("invalid saved backtest request")
@@ -870,7 +870,7 @@ class BacktestQueryFacade:
             return None
         try:
             payload = self._artifact_reader.read_json(source)
-        except (OSError, orjson.JSONDecodeError):
+        except (OSError, json.JSONDecodeError):
             return None
         return payload if isinstance(payload, dict) else None
 
@@ -1338,8 +1338,8 @@ def _saved_run_config(run: StrategyRunRecord) -> dict[str, Any]:
     if not run.config_json:
         return {}
     try:
-        loaded: object = orjson.loads(run.config_json)
-    except orjson.JSONDecodeError:
+        loaded: object = json.loads(run.config_json)
+    except json.JSONDecodeError:
         return {}
     return cast("dict[str, Any]", loaded) if isinstance(loaded, dict) else {}
 

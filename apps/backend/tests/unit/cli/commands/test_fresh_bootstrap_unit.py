@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_apps.cli.commands import fresh_bootstrap
 from ditto_apps.cli.commands.init import app as init_app
@@ -76,7 +76,7 @@ def test_fresh_bootstrap_cli_defaults_to_json_dry_run(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == 0, result.output
-    payload = orjson.loads(result.stdout)
+    payload = json.loads(result.stdout)
     assert payload["mode"] == "dry_run"
     assert payload["data_root"] == str(data_root.resolve())
     assert payload["plan_hash"]

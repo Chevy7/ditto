@@ -1,10 +1,10 @@
 """EodCoordinator 的逐策略就绪与 outcome 契约。"""
 
+import json
 from collections.abc import Mapping
 from dataclasses import replace
 from unittest.mock import MagicMock
 
-import orjson
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
@@ -104,7 +104,7 @@ def test_missing_required_dataset_fails_closed_without_running() -> None:
     assert create_kwargs["strategy_id"] == "stock"
     assert create_kwargs["strategy_version"] == "2"
     assert create_kwargs["mode"] == "recommendation"
-    assert orjson.loads(create_kwargs["config_json"]) == {
+    assert json.loads(create_kwargs["config_json"]) == {
         "batch_key": "eod-2026-07-16-stock-2",
         "outcome": "blocked",
         "required_dataset_states": [
@@ -272,7 +272,7 @@ def test_repeated_blocked_run_refreshes_evidence_without_retrying_owner() -> Non
     run_service.refresh_blocked_evidence.assert_called_once()
     call = run_service.refresh_blocked_evidence.call_args
     assert call.args == ("eod-2026-07-16-stock-2",)
-    assert orjson.loads(call.kwargs["config_json"])["required_dataset_states"] == [
+    assert json.loads(call.kwargs["config_json"])["required_dataset_states"] == [
         {
             "dataset": "stock_daily",
             "reason": "STALE_DATASET:B",
@@ -429,7 +429,7 @@ def test_failed_terminal_run_can_retry_same_deterministic_batch() -> None:
     assert run_service.mark_running.call_count == 2
     run_service.retry_failed.assert_called_once()
     retry_kwargs = run_service.retry_failed.call_args.kwargs
-    assert orjson.loads(retry_kwargs["config_json"])["outcome"] == "running"
+    assert json.loads(retry_kwargs["config_json"])["outcome"] == "running"
     run_strategy.assert_called_once()
 
 
@@ -503,7 +503,7 @@ def test_publish_failure_replaces_running_fact_with_failed_run() -> None:
     assert outcome.reason == "SIGNAL_PACKAGE_PUBLISH_FAILED"
     run_service.create_run.assert_called_once()
     create_kwargs = run_service.create_run.call_args.kwargs
-    assert orjson.loads(create_kwargs["config_json"])["outcome"] == "running"
+    assert json.loads(create_kwargs["config_json"])["outcome"] == "running"
     run_service.mark_running.assert_called_once_with("eod-2026-07-16-etf-1")
     run_service.mark_completed.assert_not_called()
     run_service.mark_failed.assert_called_once_with(

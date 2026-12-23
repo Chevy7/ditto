@@ -16,7 +16,6 @@ from dataclasses import dataclass, fields
 from math import isfinite
 from typing import Any, cast
 
-import orjson
 import polars as pl
 from ditto_backtest.data_feed import DataFeed
 from ditto_backtest.steps import StepContext
@@ -39,6 +38,7 @@ from ditto_features.factors.factor_registry import (
     BUILTIN_FACTOR_VERSIONS,
 )
 from ditto_features.factors.spec import FactorSpec
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from ditto_strategy.alpha.selection_evidence import (
     SelectionExposureApplicability,
@@ -351,9 +351,7 @@ def compiled_expressions_execution_hash(
             "expressions": expressions,
             "weights_hex": [float(weight).hex() for weight in compiled.weights],
         }
-    return hashlib.sha256(
-        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
-    ).hexdigest()
+    return hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
 
 
 def compiled_expressions_actual_max_lookback(

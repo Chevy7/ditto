@@ -1953,9 +1953,9 @@ class TestRunServiceLifecycle:
         service.run()
 
         call_kwargs = mock_run_svc.create_run.call_args[1]
-        import orjson
+        import json
 
-        config_data = orjson.loads(call_kwargs["config_json"])
+        config_data = json.loads(call_kwargs["config_json"])
         assert config_data["start_date"] == "2026-01-15"
         assert config_data["end_date"] == "2026-06-30"
         assert config_data["initial_cash"] == 2_000_000.0
@@ -1997,10 +1997,10 @@ class TestRunServiceLifecycle:
 
         service.run()
 
-        import orjson
+        import json
 
         call_kwargs = mock_run_svc.create_run.call_args[1]
-        config_data = orjson.loads(call_kwargs["config_json"])
+        config_data = json.loads(call_kwargs["config_json"])
         assert config_data["allow_experimental_data"] is True
 
     @patch.object(EngineLoop, "run", return_value=_make_engine_result())
@@ -2034,10 +2034,10 @@ class TestRunServiceLifecycle:
 
         service.run()
 
-        import orjson
+        import json
 
         config_json = mock_run_svc.create_run.call_args.kwargs["config_json"]
-        config_data = orjson.loads(config_json)
+        config_data = json.loads(config_json)
         assert config_data["random_seed"] == 1729
         assert config_data["knowledge_lag_days"] == 3
         assert config_data["execution_delay"] == 5

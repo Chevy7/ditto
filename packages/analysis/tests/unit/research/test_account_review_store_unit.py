@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import orjson
 import pytest
 from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.research.reviews import AccountPeriodReview
@@ -156,9 +156,11 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     store._sqlite_client.execute(
         "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
         (
-            orjson.dumps(
-                {**other.canonical_payload, "created_at": "2026-11-10T15:05:00Z"}
-            ).decode(),
+            json.dumps(
+                {**other.canonical_payload, "created_at": "2026-11-10T15:05:00Z"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             review.review_id,
         ),
     )
@@ -181,13 +183,15 @@ def test_reopen_fails_closed_on_a_poisoned_evidence_identity(
     store._sqlite_client.execute(
         "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
         (
-            orjson.dumps(
+            json.dumps(
                 {
                     **poisoned.canonical_payload,
                     "evidence_ids": ["my-note:observations"],
                     "created_at": "2026-11-10T15:05:00Z",
-                }
-            ).decode(),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             review.review_id,
         ),
     )
@@ -220,7 +224,9 @@ def test_legacy_free_text_evidence_row_fails_closed_on_decode(
         "session_id": "cmp-live-paper-main-session",
     }
     digest = hashlib.sha256(
-        orjson.dumps(legacy_payload, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            legacy_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
     ).hexdigest()
     legacy_id = f"account-review:sha256:{digest}"
     store._sqlite_client.execute(
@@ -229,9 +235,11 @@ def test_legacy_free_text_evidence_row_fails_closed_on_decode(
         (
             legacy_id,
             "2026-11-13T16:05:00",
-            orjson.dumps(
-                {**legacy_payload, "created_at": "2026-11-13T16:05:00Z"}
-            ).decode(),
+            json.dumps(
+                {**legacy_payload, "created_at": "2026-11-13T16:05:00Z"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         ),
     )
     store._sqlite_client.commit()

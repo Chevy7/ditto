@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import orjson
 import polars as pl
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.manifest import RunManifest, serialize_manifest
@@ -26,7 +25,12 @@ from ditto_backtest.statistics import (
     RiskScanRecord,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import atomic_bytes_write, atomic_write
+from ditto_platform.foundation import (
+    atomic_bytes_write,
+    atomic_write,
+    json_dumps_bytes,
+    json_loads,
+)
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 
 __all__ = [
@@ -114,13 +118,13 @@ def write_backtest_artifacts(
         write_options.fee_statement is not None
         or write_options.extra_report_fields is not None
     ):
-        metadata = orjson.loads(json_bytes)
+        metadata = json_loads(json_bytes)
         if write_options.fee_statement is not None:
             metadata["fee_statement"] = dict(write_options.fee_statement)
         if write_options.extra_report_fields is not None:
             for key, value in write_options.extra_report_fields.items():
                 metadata[key] = value
-        json_bytes = orjson.dumps(metadata, option=orjson.OPT_INDENT_2)
+        json_bytes = json_dumps_bytes(metadata, indent=2)
     atomic_bytes_write(json_bytes, output_dir / "backtest_report.json")
     for name, df in parquet_tables.items():
         atomic_write(df, output_dir / f"{name}.parquet")
@@ -167,7 +171,7 @@ def _write_audit_json(
     else:
         payload = [dataclasses.asdict(r) for r in records]
     atomic_bytes_write(
-        orjson.dumps(payload, option=orjson.OPT_INDENT_2),
+        json_dumps_bytes(payload, indent=2),
         path,
     )
 

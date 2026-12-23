@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
-import orjson
 import pytest
 from ditto_execution.storage.sqlite.account_journal import (
     AccountJournalIntegrityError,
@@ -67,7 +67,7 @@ def test_legacy_event_without_ts_code_keeps_payload_and_hash_byte_stable(
         raw_json = conn.execute(
             "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-legacy'"
         ).fetchone()[0]
-    payload = orjson.loads(raw_json)
+    payload = json.loads(raw_json)
     assert "ts_code" not in payload
 
 
@@ -107,13 +107,13 @@ def test_new_event_with_ts_code_persists_normalizes_and_detects_tampering(
         raw_json = conn.execute(
             "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-with-code'"
         ).fetchone()[0]
-        tampered = orjson.loads(raw_json)
+        tampered = json.loads(raw_json)
         tampered["ts_code"] = "600519.SH"
         with conn:
             conn.execute(
                 "UPDATE ledger_event SET payload_json = ? "
                 "WHERE event_id = 'ev-with-code'",
-                (orjson.dumps(tampered).decode(),),
+                (json.dumps(tampered, ensure_ascii=False, separators=(",", ":")),),
             )
 
     with (

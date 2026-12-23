@@ -19,7 +19,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 ## 关键不变量
 
 - 根 `Taskfile.yml` + `uv` + `pnpm` + `tooling/agent_harness/impact_scope.py`（原生 `tach` 依赖图与 Web dependency-cruiser）是唯一构建、验证与受影响范围控制面；验证范围的 fail-closed 选择权在 `tooling/agent_harness` 策略层。Web 使用 Node 24 + pnpm 10，根保留唯一 `pnpm-lock.yaml`。不以 pip/poetry/conda 或 npm/yarn/bun 修改环境。
-- 数据帧与表计算用 Polars；外部高性能序列化优先 orjson，现有 schema、SQLite、测试和规范化场景允许标准库 json。
+- 数据帧与表计算用 Polars；JSON 序列化统一单轨：HTTP 响应边界用 Pydantic v2 内置 `pydantic_core.to_json`，其余内部持久化、规范摘要、日志与外部解码统一用 `ditto_platform.foundation` 规范原语或 Python 标准库 `json`（`orjson` 已于 `local-225` 清退）。
 - `application` 编排能力包，`apps/backend` 是唯一 Python composition root；kernel 零第三方依赖、零 I/O。
 - 跨栈方向为 FastAPI → 本地 OpenAPI snapshot → generated types/runtime metadata → typed transport → feature adapter → UI。生成物通过生成器更新，组件使用 view model。
 - 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。

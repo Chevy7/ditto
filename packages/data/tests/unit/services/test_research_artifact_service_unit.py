@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-import orjson
 import polars as pl
 import pytest
 from ditto_analysis.errors import ExperimentConflictError, ResearchDatasetError
@@ -56,7 +56,9 @@ class TestWriteParquet:
 class TestReadJson:
     def test_reads_json_file(self, tmp_path: Path) -> None:
         data = {"key": "value", "num": 42}
-        (tmp_path / "meta.json").write_bytes(orjson.dumps(data))
+        (tmp_path / "meta.json").write_bytes(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         service = ResearchArtifactService(artifact_root=tmp_path)
         result = service.read_json("meta.json")
@@ -69,7 +71,11 @@ class TestReadJson:
             service.read_json("nonexistent.json")
 
     def test_raises_for_non_object_json(self, tmp_path: Path) -> None:
-        (tmp_path / "list.json").write_bytes(orjson.dumps([1, 2, 3]))
+        (tmp_path / "list.json").write_bytes(
+            json.dumps([1, 2, 3], ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         service = ResearchArtifactService(artifact_root=tmp_path)
         with pytest.raises(ResearchDatasetError, match="expected JSON object"):
@@ -85,14 +91,14 @@ class TestWriteJson:
 
         path = tmp_path / "deep" / "dir" / "meta.json"
         assert path.exists()
-        loaded = orjson.loads(path.read_bytes())
+        loaded = json.loads(path.read_bytes())
         assert loaded == data
 
     def test_writes_sorted_keys(self, tmp_path: Path) -> None:
         service = ResearchArtifactService(artifact_root=tmp_path)
         service.write_json("meta.json", {"z": 1, "a": 2})
 
-        loaded = orjson.loads((tmp_path / "meta.json").read_bytes())
+        loaded = json.loads((tmp_path / "meta.json").read_bytes())
         keys = list(loaded.keys())
         assert keys == ["a", "z"]
 

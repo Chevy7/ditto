@@ -8,7 +8,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-import orjson
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.reference.store import ReferenceStore
@@ -16,6 +15,7 @@ from ditto_platform.foundation import (
     ConfigInitCoordinator,
     DataRootInitProvider,
     InitScope,
+    json_dumps_bytes,
 )
 
 from ditto_apps.errors import AppsError
@@ -92,9 +92,7 @@ def _manifest_hash(root: Path, schemas: tuple[FreshRuntimeSchema, ...]) -> str:
             for item in schemas
         ],
     }
-    return hashlib.sha256(
-        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
-    ).hexdigest()
+    return hashlib.sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
 
 
 def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:

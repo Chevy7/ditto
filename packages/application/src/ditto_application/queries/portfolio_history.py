@@ -23,10 +23,10 @@ from decimal import Decimal
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
-import orjson
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -370,7 +370,7 @@ def _result_id(
             for flow in flows
         ],
     }
-    digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    digest = sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
     return f"{flavor.result_prefix}{digest}"
 
 

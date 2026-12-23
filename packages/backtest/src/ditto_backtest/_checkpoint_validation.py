@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
-
-import orjson
 
 from ditto_backtest.audit.state import ExecutionAuditStateSnapshot
 
@@ -52,9 +51,11 @@ def require_canonical_json(name: str, payload_json: str) -> None:
     if type(payload_json) is not str or not payload_json:
         raise ValueError(f"checkpoint {name} must be a non-empty string")
     try:
-        decoded = orjson.loads(payload_json)
-        canonical = orjson.dumps(decoded, option=orjson.OPT_SORT_KEYS).decode()
-    except orjson.JSONDecodeError:
+        decoded = json.loads(payload_json)
+        canonical = json.dumps(
+            decoded, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
+    except json.JSONDecodeError:
         raise ValueError(f"checkpoint {name} must contain valid JSON") from None
     if canonical != payload_json:
         raise ValueError(f"checkpoint {name} JSON is not canonical")

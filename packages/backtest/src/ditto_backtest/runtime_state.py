@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import cast
 
-import orjson
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.trade_builder import TradeBuilderStateSnapshot
 from ditto_kernel.identity import InstrumentId
@@ -657,7 +657,9 @@ class BacktestRuntimeStateSnapshot:
 
     def to_json(self) -> str:
         """Serialize the runtime state with deterministic key ordering."""
-        return orjson.dumps(self.to_payload(), option=orjson.OPT_SORT_KEYS).decode()
+        return json.dumps(
+            self.to_payload(), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
 
     @property
     def state_hash(self) -> str:
@@ -773,7 +775,7 @@ class BacktestRuntimeStateSnapshot:
     @classmethod
     def from_json(cls, payload_json: str) -> BacktestRuntimeStateSnapshot:
         """Deserialize deterministic runtime-state JSON."""
-        return cls.from_payload(cast(object, orjson.loads(payload_json)))
+        return cls.from_payload(cast(object, json.loads(payload_json)))
 
 
 def _snapshot_pending_orders(

@@ -250,6 +250,12 @@ def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
                 f"{rel}: opentelemetry is retired (local-223); "
                 "use ditto_platform.foundation.logger instead"
             )
+        if mod == "orjson":
+            errs.append(
+                f"{rel}: orjson is retired (local-225); "
+                "use pydantic_core.to_json (HTTP responses) or "
+                "ditto_platform.foundation.json_dumps/json_loads / stdlib json instead"
+            )
         if mod == "logging" and rel not in _STDLIB_LOGGING_ALLOWED:
             errs.append(
                 f"{rel}: stdlib logging is forbidden in business modules "

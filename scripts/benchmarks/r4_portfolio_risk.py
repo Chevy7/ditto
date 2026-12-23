@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import statistics
 import time
 from dataclasses import asdict, dataclass
 
 import numpy as np
-import orjson
 from ditto_application.processes.risk.projection_types import (
     DailyDecisionProjection,
     FactorRiskSection,
@@ -274,10 +274,12 @@ def main() -> int:
         run_v3_query_benchmark(iterations=args.risk_iterations),
     )
     print(
-        orjson.dumps(
+        json.dumps(
             [asdict(item) for item in measurements],
-            option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-        ).decode()
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
     )
     return 0 if all(item.passed for item in measurements) else 1
 

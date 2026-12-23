@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-import orjson
 import polars as pl
 import pytest
 from ditto_strategy.services.backtest_artifact_reader import (
@@ -30,7 +30,9 @@ class TestBacktestArtifactReaderReadJson:
         """JSON 文件存在时正确读取并解析."""
         data = {"run_id": "run-001", "nav": 1_000_000.0}
         json_path = tmp_path / "report.json"
-        json_path.write_bytes(orjson.dumps(data))
+        json_path.write_bytes(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         reader = _make_reader()
         result = reader.read_json(str(json_path))
@@ -54,7 +56,7 @@ class TestBacktestArtifactReaderReadJson:
         empty_path.write_text("")
 
         reader = _make_reader()
-        with pytest.raises(orjson.JSONDecodeError):
+        with pytest.raises(json.JSONDecodeError):
             reader.read_json(str(empty_path))
 
     def test_read_json_complex_structure(self, tmp_path: Path) -> None:
@@ -68,7 +70,9 @@ class TestBacktestArtifactReaderReadJson:
             "period": {"start": "2024-01-01", "end": "2024-03-31"},
         }
         json_path = tmp_path / "complex.json"
-        json_path.write_bytes(orjson.dumps(data))
+        json_path.write_bytes(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         reader = _make_reader()
         result = reader.read_json(str(json_path))

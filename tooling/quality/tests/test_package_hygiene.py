@@ -55,6 +55,9 @@ def test_catches_opentelemetry_stdlib_logging_and_bare_loguru(tmp_path: Path) ->
     bad_otel.parent.mkdir(parents=True)
     bad_otel.write_text("import opentelemetry\n", encoding="utf-8")
 
+    bad_orjson = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_orjson.py"
+    bad_orjson.write_text("import orjson\n", encoding="utf-8")
+
     bad_logging = (
         tmp_path / "packages" / "execution" / "src" / "ditto_execution" / "bad_log.py"
     )
@@ -138,6 +141,7 @@ def test_catches_opentelemetry_stdlib_logging_and_bare_loguru(tmp_path: Path) ->
     errors = check_dependency_isolation(tmp_path)
     assert any("bad_otel.py" in e and "opentelemetry" in e for e in errors)
     assert any("sub_otel.py" in e and "opentelemetry" in e for e in errors)
+    assert any("bad_orjson.py" in e and "orjson" in e for e in errors)
     assert any("bad_log.py" in e and "stdlib logging" in e for e in errors)
     assert any("sub_logging.py" in e and "stdlib logging" in e for e in errors)
     for bad_name in (

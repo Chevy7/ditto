@@ -12,9 +12,15 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any
 
-import orjson
 import polars as pl
-from ditto_platform.foundation import DataCache, SQLiteClient, logger, utc_iso_now
+from ditto_platform.foundation import (
+    DataCache,
+    SQLiteClient,
+    json_dumps,
+    json_loads,
+    logger,
+    utc_iso_now,
+)
 
 from ditto_data.helpers.pit.membership import membership_disclosure
 
@@ -124,7 +130,7 @@ class UniverseReader:
         for row in rows:
             archive = row.pop("same_day_history")
             if archive is not None:
-                history.extend(orjson.loads(archive))
+                history.extend(json_loads(archive))
             for key in (
                 "known_at",
                 "known_at_source",
@@ -541,7 +547,7 @@ class UniverseWriter:
             )""",
             (
                 universe_id,
-                orjson.dumps([int(row["instrument_id"]) for row in records]).decode(),
+                json_dumps([int(row["instrument_id"]) for row in records]),
             ),
         ):
             histories.setdefault(row["instrument_id"], []).append(row)
@@ -572,7 +578,7 @@ class UniverseWriter:
                    known_at = ?, known_at_source = ?,
                    effective_to_known_at = ?, effective_to_known_at_source = ?
             WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
-            (orjson.dumps(prior).decode(), *entry, *(exit_ or (None, None)), *key),
+            (json_dumps(prior), *entry, *(exit_ or (None, None)), *key),
         )
         self._client.execute(
             """DELETE FROM universe_constituent_prior_metadata

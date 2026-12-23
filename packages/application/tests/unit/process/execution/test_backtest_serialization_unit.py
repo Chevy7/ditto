@@ -9,10 +9,10 @@ BacktestReportSerializer 单元测试 — JSON 输出格式兼容 replay 反序�
 
 from __future__ import annotations
 
+import json
 from types import MappingProxyType
 from typing import ClassVar
 
-import orjson
 import polars as pl
 import pytest
 from ditto_backtest.errors import BacktestError
@@ -149,7 +149,7 @@ class TestPeriodFormat:
 
         report = _make_report(period=("2026-01-01", "2026-06-30"))
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         period = data["period"]
         assert isinstance(period, dict), (
@@ -166,7 +166,7 @@ class TestPeriodFormat:
 
         report = _make_report(period=("2025-06-15", "2025-12-31"))
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["period"]["start"] == report.period[0]
         assert data["period"]["end"] == report.period[1]
@@ -188,7 +188,7 @@ class TestRebalanceFreq:
 
         report = _make_report()
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert "rebalance_freq" in data, "JSON 应包含 rebalance_freq 字段"
 
@@ -200,7 +200,7 @@ class TestRebalanceFreq:
 
         report = _make_report()
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["rebalance_freq"] == "daily"
 
@@ -231,7 +231,7 @@ class TestPitPolicyReporting:
         )
 
         json_bytes, _ = serialize_report(_make_report(), manifest=manifest)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["pit_policy"] == {
             "time_column": DEFAULT_PIT_TIME_COLUMN,
@@ -252,7 +252,7 @@ class TestPitPolicyReporting:
         json_bytes, _ = serialize_report(
             _make_report(), manifest=manifest, strategy_promotion={"sample_pool": pool}
         )
-        frozen = orjson.loads(json_bytes)
+        frozen = json.loads(json_bytes)
         assert frozen["strategy_promotion"]["sample_pool"] == pool
         assert frozen["usage_context"]["sample_pool"] == "recorded_input_union"
         assert "样本池: csi_etf_broad" in frozen["usage_context"]["limitations"]
@@ -290,7 +290,7 @@ class TestEngineVersionReporting:
             _make_report(), manifest=self._make_manifest("0.2.0")
         )
 
-        assert orjson.loads(json_bytes)["engine_version"] == "0.2.0"
+        assert json.loads(json_bytes)["engine_version"] == "0.2.0"
 
     def test_unversioned_and_manifest_free_reports_read_null(self) -> None:
         """旧清单不带版本时记为空；没有清单的报告不写该键，响应读成空。"""
@@ -298,10 +298,10 @@ class TestEngineVersionReporting:
             serialize_report,
         )
 
-        with_old_manifest = orjson.loads(
+        with_old_manifest = json.loads(
             serialize_report(_make_report(), manifest=self._make_manifest(""))[0]
         )
-        without_manifest = orjson.loads(serialize_report(_make_report())[0])
+        without_manifest = json.loads(serialize_report(_make_report())[0])
 
         assert with_old_manifest["engine_version"] is None
         assert "engine_version" not in without_manifest
@@ -320,7 +320,7 @@ class TestFinalAccountStateReporting:
         json_bytes, _ = serialize_report(
             _make_report(final_account_state=account_view),
         )
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         account_state = data["final_account_state"]
         assert account_state["nav"] == 1_050_000.0
@@ -363,7 +363,7 @@ class TestResumeProvenanceReporting:
                 "runtime_state_hash": "sha256:runtime",
             },
         )
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["resume_provenance"] == {
             "from_run_id": "run-original",
@@ -395,7 +395,7 @@ class TestNavSeries:
 
         report = _make_report()
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert "nav_series" in data, "JSON 应包含 nav_series 字段"
 
@@ -412,7 +412,7 @@ class TestNavSeries:
         )
         report = _make_report(nav_series=nav_data)
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         expected = [v for _, v in nav_data]
         assert data["nav_series"] == expected
@@ -425,7 +425,7 @@ class TestNavSeries:
 
         report = _make_report(nav_series=())
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["nav_series"] is None
 
@@ -446,7 +446,7 @@ class TestRoundTripCompatibility:
 
         report = _make_report(period=("2026-01-15", "2026-04-10"))
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         # 模拟 replay._build_config 中的读取方式
         period = data.get("period", {})
@@ -464,7 +464,7 @@ class TestRoundTripCompatibility:
 
         report = _make_report()
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         # 模拟 replay._extract_rebalance_freq 的读取方式
         freq = data.get("rebalance_freq")
@@ -484,7 +484,7 @@ class TestRoundTripCompatibility:
         )
         report = _make_report(nav_series=nav_data)
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         # 模拟 replay._extract_nav 的读取方式
         nav_data_from_json = data.get("nav_series")

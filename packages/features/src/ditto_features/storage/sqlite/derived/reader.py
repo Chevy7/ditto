@@ -2,8 +2,7 @@
 
 from typing import Any
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, json_loads
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_features.models.derived import (
@@ -331,7 +330,7 @@ def _to_spec_record(row: dict[str, Any]) -> DerivedSpecRecord:
         role=row["role"],
         materialization_profile=row["materialization_profile"],
         spec_hash=row["spec_hash"],
-        spec_json=orjson.loads(row["spec_json"]),
+        spec_json=json_loads(row["spec_json"]),
         created_at=row["created_at"],
     )
 
@@ -363,7 +362,7 @@ def _to_run_record(row: dict[str, Any]) -> DerivedRunRecord:
         source_snapshot_id=row["source_snapshot_id"],
         status=row["status"],
         rows_written=row["rows_written"],
-        partitions_written=tuple(orjson.loads(row["partitions_written"])),
+        partitions_written=tuple(json_loads(row["partitions_written"])),
         error_message=row["error_message"],
         created_at=row["created_at"],
         started_at=row["started_at"],

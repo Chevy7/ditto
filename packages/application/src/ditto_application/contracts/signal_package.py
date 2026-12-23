@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from hashlib import sha256
 from typing import cast
-
-import orjson
 
 __all__ = [
     "canonical_signal_package_metadata",
@@ -17,7 +16,9 @@ __all__ = [
 
 def compute_signal_package_checksum(payload: Mapping[str, object]) -> str:
     """对不含 ID/生成时间的确定性业务 payload 计算 checksum。"""
-    data = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    data = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     return f"sha256:{sha256(data).hexdigest()}"
 
 
@@ -189,14 +190,22 @@ def _validated_persisted_intents(  # noqa: PLR0911 - malformed evidence fails cl
             return []
         intent_ids.add(intent_id)
         payload = {key: value for key, value in item.items() if key != "intent_id"}
-        persisted_payloads.append(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS))
+        persisted_payloads.append(
+            json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
+        )
         normalized_persisted.append(item)
 
     business_payloads: list[bytes] = []
     for raw_item in business_items:
         if not isinstance(raw_item, dict):
             return []
-        business_payloads.append(orjson.dumps(raw_item, option=orjson.OPT_SORT_KEYS))
+        business_payloads.append(
+            json.dumps(
+                raw_item, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
+        )
     if sorted(persisted_payloads) != sorted(business_payloads):
         return []
     return normalized_persisted

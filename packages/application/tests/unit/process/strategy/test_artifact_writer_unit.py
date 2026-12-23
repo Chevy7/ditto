@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.processes.execution.strategy_input import (
@@ -95,7 +95,9 @@ class TestEnrichRecordWithSymbol:
 # write_backtest_artifacts
 # ---------------------------------------------------------------------------
 
-_FAKE_JSON_BYTES = orjson.dumps({"run_id": "test"})
+_FAKE_JSON_BYTES = json.dumps(
+    {"run_id": "test"}, ensure_ascii=False, separators=(",", ":")
+).encode("utf-8")
 
 
 def _mock_serialize_report(
@@ -311,7 +313,7 @@ class TestWriteBacktestArtifacts:
 
         manifest_path = out_dir / "manifest.json"
         assert result["manifest"] == manifest_path
-        parsed = orjson.loads(manifest_path.read_bytes())
+        parsed = json.loads(manifest_path.read_bytes())
         assert parsed["strategy_version"] == "2026.03"
         assert parsed["pit_policy"] == "knowledge_date_fail_closed"
         assert parsed["parameter_overrides"] == []
@@ -333,7 +335,7 @@ class TestWriteBacktestArtifacts:
             manifest=self._make_manifest(),
         )
 
-        parsed = orjson.loads((out_dir / "backtest_report.json").read_bytes())
+        parsed = json.loads((out_dir / "backtest_report.json").read_bytes())
         assert parsed["pit_policy"] == {
             "time_column": "knowledge_date",
             "policy": "knowledge_date_fail_closed",
@@ -376,7 +378,7 @@ class TestWriteBacktestArtifacts:
 
         risk_log_path = out_dir / "risk_log.json"
         assert risk_log_path.exists()
-        records = orjson.loads(risk_log_path.read_bytes())
+        records = json.loads(risk_log_path.read_bytes())
         assert len(records) == 1
         assert records[0]["instrument_id"] == 2_000_001
         assert records[0]["instrument_symbol"] == "510300.SH"
@@ -410,5 +412,5 @@ class TestWriteBacktestArtifacts:
         write_backtest_artifacts(mock_report, output_dir=out_dir)
 
         risk_log_path = out_dir / "risk_log.json"
-        records = orjson.loads(risk_log_path.read_bytes())
+        records = json.loads(risk_log_path.read_bytes())
         assert "instrument_symbol" not in records[0]

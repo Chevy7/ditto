@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 
-import orjson
 import polars as pl
 from dishka import Container
 from ditto_application.processes.materialization.manifest_builder import (
@@ -95,7 +95,7 @@ def publish_factor_run(
     run_root.mkdir(parents=True, exist_ok=True)
     (run_root / "2026.parquet").write_bytes(payload)
     (run_root / "artifact_metadata.json").write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "run_id": run_id,
                 "derived_id": derived_id,
@@ -109,8 +109,10 @@ def publish_factor_run(
                     "manifest_hash": manifest.manifest_hash,
                     "compatibility_manifest": manifest.payload,
                 },
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     catalog = container.get(DerivedCatalogService)
     now = datetime.now(UTC).isoformat()

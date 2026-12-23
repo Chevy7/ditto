@@ -7,7 +7,6 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any, Protocol, cast
 
-import orjson
 from ditto_backtest.context_inputs import (
     ContextInputKind,
     ReplayContextInputRef,
@@ -17,6 +16,7 @@ from ditto_features.technical_analysis.contracts import (
     TechnicalAnalysisSnapshot,
     canonical_snapshot_hash,
 )
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_application.exceptions import AppProcessError
 
@@ -81,9 +81,10 @@ def _timestamp(value: datetime) -> str:
 
 
 def _market_hash(value: ReplayableMarketContext) -> str:
-    encoded = orjson.dumps(
+    encoded = json_dumps_bytes(
         asdict(cast("Any", value)),
-        option=orjson.OPT_SORT_KEYS | orjson.OPT_UTC_Z,
+        sort_keys=True,
+        utc_z=True,
     )
     return hashlib.sha256(encoded).hexdigest()
 

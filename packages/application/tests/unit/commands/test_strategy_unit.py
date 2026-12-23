@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
-import orjson
 import pytest
 from ditto_application.commands.strategy import (
     CreateStrategyCommand,
@@ -44,8 +44,12 @@ def _catalog(tmp_path: Path) -> StrategyCatalogService:
 
 
 def _valid_spec_json() -> dict[str, object]:
-    raw = orjson.loads(
-        orjson.dumps(asdict(SEED_STRATEGY_SPECS["seed_etf_trend_swing"]))
+    raw = json.loads(
+        json.dumps(
+            asdict(SEED_STRATEGY_SPECS["seed_etf_trend_swing"]),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     return cast("dict[str, object]", raw)
 

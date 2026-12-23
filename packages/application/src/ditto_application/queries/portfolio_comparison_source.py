@@ -9,10 +9,10 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Protocol, cast
 
-import orjson
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_projection import PortfolioSnapshot
 from ditto_portfolio.portfolio_comparison import (
     PortfolioAttribution,
@@ -201,7 +201,7 @@ def valuation_snapshot_id(
             for item in prices
         ],
     }
-    digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    digest = sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
     return f"portfolio-valuation:sha256:{digest}"
 
 

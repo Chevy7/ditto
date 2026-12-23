@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime
 from types import MappingProxyType
 
-import orjson
 import pytest
 from ditto_backtest import result as result_module
 from ditto_backtest.audit.state import ExecutionAuditStateSnapshot
@@ -641,10 +641,9 @@ class TestBacktestCheckpoint:
         """V2 decode must fail closed before an audit subtree can be hashed."""
         audit_payload = _complete_audit_state_payload()
         _nested_mapping(audit_payload, path)["unexpected"] = location
-        audit_state_json = orjson.dumps(
-            audit_payload,
-            option=orjson.OPT_SORT_KEYS,
-        ).decode()
+        audit_state_json = json.dumps(
+            audit_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
         direct_snapshot = result_module.BacktestRuntimeStateSnapshot.from_state(
             result_module.BacktestRuntimeStateCapture(
                 trade_builder_state=TradeBuilderStateSnapshot(

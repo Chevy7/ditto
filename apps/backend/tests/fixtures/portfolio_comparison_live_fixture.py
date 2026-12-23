@@ -7,13 +7,13 @@ It never reaches a provider and never writes to a user's configured Ditto data r
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
-import orjson
 import polars as pl
 from apps.backend.tests.fixtures.published_valuation_fixture import (
     open_fixture_lake_market,
@@ -402,7 +402,10 @@ def main() -> None:
     args = parser.parse_args()
     root = _fresh_temporary_root(args.data_root)
     sys.stdout.write(
-        orjson.dumps(seed(root), option=orjson.OPT_SORT_KEYS).decode() + "\n"
+        json.dumps(
+            seed(root), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
+        + "\n"
     )
 
 

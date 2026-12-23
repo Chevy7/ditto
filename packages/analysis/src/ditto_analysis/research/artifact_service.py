@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tempfile
 from collections.abc import Callable, Mapping
@@ -12,7 +13,6 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Literal, NamedTuple, cast
 
-import orjson
 import polars as pl
 
 from ditto_analysis.errors import (
@@ -222,9 +222,12 @@ class ResearchArtifactService:
         extras = dict(extra_json_files or {})
         content = {**metadata, "data_sha256": hashlib.sha256(payload).hexdigest()}
         identity = hashlib.sha256(
-            orjson.dumps(
-                {"metadata": content, "files": extras}, option=orjson.OPT_SORT_KEYS
-            )
+            json.dumps(
+                {"metadata": content, "files": extras},
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
         ).hexdigest()
         snapshot_id = f"{prefix}-{identity}"
         directory = f"{namespace}/snapshots/{snapshot_id}"
@@ -234,7 +237,9 @@ class ResearchArtifactService:
         for name, data in extras.items():
             self.publish_immutable_artifact(
                 f"{directory}/{name}",
-                orjson.dumps(data, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2),
+                json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True).encode(
+                    "utf-8"
+                ),
             )
         manifest_path = f"{directory}/metadata.json"
         try:
@@ -242,15 +247,19 @@ class ResearchArtifactService:
         except FileNotFoundError:
             candidate = {**fixed, "created_at": created_at}
             manifest_hash = hashlib.sha256(
-                orjson.dumps(candidate, option=orjson.OPT_SORT_KEYS)
+                json.dumps(
+                    candidate, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+                ).encode("utf-8")
             ).hexdigest()
             try:
                 self.publish_immutable_artifact(
                     manifest_path,
-                    orjson.dumps(
+                    json.dumps(
                         {**candidate, "manifest_hash": manifest_hash},
-                        option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2,
-                    ),
+                        ensure_ascii=False,
+                        indent=2,
+                        sort_keys=True,
+                    ).encode("utf-8"),
                 )
             except ExperimentConflictError:
                 pass
@@ -258,7 +267,9 @@ class ResearchArtifactService:
         actual = dict(stored)
         actual_hash = actual.pop("manifest_hash", None)
         expected_hash = hashlib.sha256(
-            orjson.dumps(actual, option=orjson.OPT_SORT_KEYS)
+            json.dumps(
+                actual, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
         ).hexdigest()
         stored_created_at = actual.pop("created_at", None)
         if (
@@ -338,7 +349,9 @@ class ResearchArtifactService:
         )
         manifest_hash = metadata.pop("manifest_hash", None)
         actual_hash = hashlib.sha256(
-            orjson.dumps(metadata, option=orjson.OPT_SORT_KEYS)
+            json.dumps(
+                metadata, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
         ).hexdigest()
         identity_content = {
             key: value
@@ -351,18 +364,24 @@ class ResearchArtifactService:
         if (
             manifest_hash != snapshot.manifest_hash
             or actual_hash != snapshot.manifest_hash
-            or orjson.dumps(metadata, option=orjson.OPT_SORT_KEYS)
-            != orjson.dumps(expected, option=orjson.OPT_SORT_KEYS)
+            or json.dumps(
+                metadata, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
+            != json.dumps(
+                expected, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8")
         ):
             raise ExperimentIntegrityError("research export snapshot manifest mismatch")
         report = self.read_json(
             f"{snapshot.data_path.rsplit('/', 1)[0]}/build_report.json"
         )
         identity = hashlib.sha256(
-            orjson.dumps(
+            json.dumps(
                 {"metadata": identity_content, "files": {"build_report.json": report}},
-                option=orjson.OPT_SORT_KEYS,
-            )
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
         ).hexdigest()
         if snapshot.snapshot_id != f"rds-{identity}":
             raise ExperimentIntegrityError("research snapshot report identity mismatch")
@@ -424,9 +443,9 @@ class ResearchArtifactService:
         if fmt == "sqlite":
             receipt["table_name"] = table_name
         manifest_path = f"{relative_path}.manifest.json"
-        receipt_bytes = orjson.dumps(
-            receipt, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2
-        )
+        receipt_bytes = json.dumps(
+            receipt, ensure_ascii=False, indent=2, sort_keys=True
+        ).encode("utf-8")
         for existing_path, incoming in (
             (relative_path, payload),
             (manifest_path, receipt_bytes),
@@ -452,7 +471,7 @@ class ResearchArtifactService:
         path = self._path(relative_path)
         if not path.exists():
             raise FileNotFoundError(f"research JSON not found: {relative_path}")
-        payload = orjson.loads(path.read_bytes())
+        payload = json.loads(path.read_bytes())
         if not isinstance(payload, dict):
             raise ResearchDatasetError(
                 f"expected JSON object at {relative_path}",
@@ -468,8 +487,7 @@ class ResearchArtifactService:
         data: Mapping[str, object],
     ) -> None:
         """Write a JSON file with sorted keys, creating parent directories."""
-        payload = orjson.dumps(
-            data,
-            option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
+        payload = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True).encode(
+            "utf-8"
         )
         self._atomic_write(relative_path, lambda path: path.write_bytes(payload))
