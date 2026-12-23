@@ -104,6 +104,10 @@ def build_classification_snapshot_fn(
                 },
             )
 
-        return pl.DataFrame(rows, schema_overrides=_SCHEMA_OVERRIDES)
+        return pl.DataFrame(
+            rows,
+            schema_overrides=_SCHEMA_OVERRIDES,
+            infer_schema_length=None,
+        )
 
     return _snapshot

@@ -1218,7 +1218,12 @@ class ScreenerService:
                             "name": r.name,
                         }
                         for r in inst_rows
-                    ]
+                    ],
+                    schema={
+                        "instrument_id": pl.Int64,
+                        "ts_code": pl.String,
+                        "name": pl.String,
+                    },
                 )
                 drop_cols = [
                     c for c in ("ts_code", "name") if c in scored_panel.columns

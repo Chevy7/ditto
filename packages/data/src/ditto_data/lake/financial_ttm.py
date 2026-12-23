@@ -36,7 +36,11 @@ import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
-from ditto_data.lake.schemas import empty_lake_frame, validate_and_align_frame
+from ditto_data.lake.schemas import (
+    empty_lake_frame,
+    get_lake_schema,
+    validate_and_align_frame,
+)
 
 __all__ = [
     "FINA_INDICATOR_CORE_COLUMNS",
@@ -1163,7 +1167,10 @@ def build_financial_ttm(
             row_rec["available_date"],
         )
         deduped_by_pk[pk_key] = row_rec
-    raw_out = pl.DataFrame(list(deduped_by_pk.values()))
+    raw_out = pl.DataFrame(
+        list(deduped_by_pk.values()),
+        schema=get_lake_schema("fin_metric_vintages"),
+    )
     aligned = validate_and_align_frame("fin_metric_vintages", raw_out)
     return FinancialTTMBuildResult(
         frame=aligned,

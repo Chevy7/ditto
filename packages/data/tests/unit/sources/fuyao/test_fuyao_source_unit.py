@@ -1140,3 +1140,24 @@ class TestDownloadMarketDumpAtomic:
         # A 恢复后以自己的完整快照收尾（last-writer-wins）
         assert dest.read_bytes() == b"A" * 128
         assert self._partials(dest) == []
+
+
+@pytest.mark.unit
+class TestFuyaoSnapshotSchemaInference:
+    """快照接口使用 infer_schema_length=None，前 100 行全 NULL 后续浮点不崩溃."""
+
+    def test_fetch_a_share_and_fund_snapshot_past_100_leading_nulls(self) -> None:
+        client = MagicMock()
+        items = [{"thscode": f"{i:06d}.SZ", "latest": None} for i in range(110)] + [
+            {"thscode": "600519.SH", "latest": 1523.45}
+        ]
+        client.get.return_value = {"item": items}
+        source = FuyaoSource(client=client)
+
+        a_df = source.fetch_a_share_snapshot(["600519.SH"])
+        assert a_df.height == 111
+        assert a_df["latest"][-1] == pytest.approx(1523.45)
+
+        f_df = source.fetch_fund_snapshot("510300.SH")
+        assert f_df.height == 111
+        assert f_df["latest"][-1] == pytest.approx(1523.45)

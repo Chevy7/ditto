@@ -1044,7 +1044,10 @@ def estimate_cne6_lite_model(
         }
         for r in daily_factor_rows
     ]
-    factor_returns_df = pl.DataFrame(normalized_rows).sort("trade_date")
+    factor_returns_df = pl.DataFrame(
+        normalized_rows,
+        schema={"trade_date": pl.Date, **dict.fromkeys(factor_names, pl.Float64)},
+    ).sort("trade_date")
     residuals_df = pl.DataFrame(
         residual_rows,
         schema={

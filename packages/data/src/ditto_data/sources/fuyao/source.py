@@ -802,14 +802,14 @@ class FuyaoSource:
         data = self._client.get(
             "/api/a-share/prices/snapshot", params={"thscodes": ",".join(thscodes)}
         )
-        return pl.DataFrame(data.get("item") or [])
+        return pl.DataFrame(data.get("item") or [], infer_schema_length=None)
 
     def fetch_fund_snapshot(self, thscode: str) -> pl.DataFrame:
         """ETF L1 快照（单只，展示层）."""
         data = self._client.get(
             "/api/fund/market/snapshot", params={"thscode": thscode}
         )
-        return pl.DataFrame(data.get("item") or [])
+        return pl.DataFrame(data.get("item") or [], infer_schema_length=None)
 
     # ── 全市场 dump（不可变快照落盘）─────────────────────────────
 

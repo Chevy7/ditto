@@ -107,7 +107,7 @@ def get_instrument(
             typer.secho(f"未找到标的 ID: {instrument_id}", fg=typer.colors.RED)
             raise typer.Exit(1)
 
-        df = pl.DataFrame([result])
+        df = pl.DataFrame([result], infer_schema_length=None)
         inst = to_instrument_list(df)[0]
 
         if json_output:

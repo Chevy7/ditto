@@ -218,7 +218,7 @@ class LakeMarketReader:
         rows = self._reference_store.list_calendar_range(start, end, exchange=exchange)
         if not rows:
             return pl.DataFrame(schema={"trade_date": pl.Date, "is_open": pl.Int64})
-        return pl.DataFrame(rows).with_columns(
+        return pl.DataFrame(rows, infer_schema_length=None).with_columns(
             pl.col("trade_date").str.to_date("%Y-%m-%d"),
             pl.col("is_open").cast(pl.Int64),
         )

@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 from pathlib import Path
+
+import polars as pl
+from ditto_apps.models.metadata import (
+    _NON_HTTP_REFERENCE_ASSET_CLASSES,
+    _REF_TO_HTTP_ASSET_CLASS,
+    to_instrument_list,
+)
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 
 REMOVED_GOVERNANCE_MODULES = (
     "ditto_data.catalog.certification",
@@ -329,3 +338,118 @@ def test_data_governance_subpackages_reexport_only_local_contracts() -> None:
             }
 
     assert offenders == {}
+
+
+def _iter_all_production_python_files() -> tuple[Path, ...]:
+    roots = [
+        path
+        for base in (Path("packages"), Path("apps"))
+        for path in sorted(base.glob("*/src"))
+        if path.is_dir()
+    ]
+    return _python_files(tuple(roots))
+
+
+def test_polars_dataframe_constructors_avoid_truncated_schema_inference() -> None:
+    """
+    Prevent Polars 100-row inference crashes (ComputeError/TypeError on row 101+).
+
+    Every non-empty ``pl.DataFrame(...)`` / ``pl.from_dicts(...)`` /
+    ``pl.from_records(...)`` call taking a row sequence or untyped variable
+    (non-literal dict) must specify ``schema=...``, ``infer_schema_length=None``,
+    or ``strict=False``.
+    """
+    offenders: list[str] = []
+    for file_path in _iter_all_production_python_files():
+        source = file_path.read_text(encoding="utf-8")
+        if (
+            "DataFrame(" not in source
+            and "from_dicts(" not in source
+            and "from_records(" not in source
+        ):
+            continue
+        tree = ast.parse(source, filename=str(file_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            attr_name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else None
+            )
+            if attr_name not in {"DataFrame", "from_dicts", "from_records"}:
+                continue
+            kw_by_name = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            has_data = bool(node.args) or "data" in kw_by_name
+            if not has_data:
+                continue
+            first_arg = node.args[0] if node.args else kw_by_name["data"]
+            if isinstance(first_arg, (ast.Dict, ast.DictComp)):
+                continue
+            has_schema = "schema" in kw_by_name
+            infer_val = kw_by_name.get("infer_schema_length")
+            infer_is_none = (
+                isinstance(infer_val, ast.Constant) and infer_val.value is None
+            )
+            strict_val = kw_by_name.get("strict")
+            strict_is_false = (
+                isinstance(strict_val, ast.Constant) and strict_val.value is False
+            )
+            if not (has_schema or infer_is_none or strict_is_false):
+                offenders.append(f"{file_path}:{node.lineno}")
+
+    assert offenders == []
+
+
+def test_reference_v3_asset_classes_exhaustively_mapped_in_http_metadata() -> None:
+    """Every reference_v3 asset_class must be explicitly mapped or excluded."""
+    sql = Path(
+        "packages/data/src/ditto_data/reference/reference_v3_schema.sql"
+    ).read_text(encoding="utf-8")
+    match = re.search(
+        r"asset_class\s+IN\s*\(([^)]+)\)",
+        sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    assert match is not None
+    sql_asset_classes = set(re.findall(r"'([a-z_]+)'", match.group(1)))
+    assert sql_asset_classes
+
+    mapped = set(_REF_TO_HTTP_ASSET_CLASS)
+    excluded = set(_NON_HTTP_REFERENCE_ASSET_CLASSES)
+    assert mapped.isdisjoint(excluded)
+    assert sql_asset_classes <= (mapped | excluded)
+
+    frame = pl.DataFrame(
+        [
+            {
+                "instrument_id": idx + 1,
+                "ticker": f"T{idx:05d}",
+                "name": f"Asset {ac}",
+                "asset_class": ac,
+                "exchange": "SSE",
+                "list_date": None,
+                "is_active": 1,
+            }
+            for idx, ac in enumerate(sorted(sql_asset_classes))
+        ],
+        infer_schema_length=None,
+    )
+    converted = to_instrument_list(frame)
+    expected_count = len(sql_asset_classes - excluded)
+    assert len(converted) == expected_count
+
+
+def test_auxiliary_degradable_grid_datasets_are_not_c0_or_c1() -> None:
+    """Optional auxiliary grid datasets must not hard-fail C0/C1 hole audits."""
+    offenders = [
+        f"{key}({spec.criticality_tier})"
+        for key, spec in LAKE_DATASET_SPECS.items()
+        if spec.topology == "grid"
+        and spec.auxiliary_permission_degradable
+        and spec.criticality_tier in {"C0", "C1"}
+    ]
+    assert offenders == []
