@@ -115,11 +115,13 @@ export function WatchlistPage({
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const clockPhase = useQueryClockStore((state) => state.phase);
+	const clockLiveDate = useQueryClockStore((state) => state.liveDate);
 	const clockLivePhase = useQueryClockStore((state) => state.livePhase);
 	const clockKey = selectQueryClockKey({
 		mode: clockMode,
 		asOfDate: clockAsOfDate,
 		phase: clockPhase,
+		liveDate: clockLiveDate,
 		livePhase: clockLivePhase,
 	});
 

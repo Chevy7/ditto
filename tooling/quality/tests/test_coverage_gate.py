@@ -99,6 +99,13 @@ def test_floors_merge_base_diff_and_fail_closed_cli(tmp_path: Path) -> None:
         "backend-patch",
         "web-patch",
     ]
+    # Even on passing patch checks (>=90%), uncovered patch lines are surfaced as hints
+    be_patch = next(c for c in rep.checks if c.name == "backend-patch")
+    assert be_patch.uncovered == ()
+    assert be_patch.hints == (f"{_RISK}:91",)
+    web_patch = next(c for c in rep.checks if c.name == "web-patch")
+    assert web_patch.uncovered == ()
+    assert web_patch.hints == ("apps/web/src/app.ts:10",)
 
     bad_be = _write_backend(tmp_path / "be_bad.json", cov=89, cb=79)
     bad = cg.evaluate_gate(

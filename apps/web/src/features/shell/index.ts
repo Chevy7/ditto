@@ -1,11 +1,15 @@
 export {
+	type ClockStepAvailability,
+	type LiveRefreshError,
 	type QueryClockKey,
 	type QueryClockMode,
 	type QueryClockParams,
 	type QueryClockPhase,
 	type QueryClockState,
+	selectClockStepAvailability,
 	selectQueryClockKey,
-	shiftWeekday,
+	snapToOpenTradingDate,
+	stepOpenTradingDate,
 	toQueryClockParams,
 	useQueryClockStore,
 } from "@/entities/query-clock";

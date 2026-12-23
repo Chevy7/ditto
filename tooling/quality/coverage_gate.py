@@ -26,7 +26,7 @@ _IGN_SFX_S = "/conftest.py,.type-test.ts,.d.ts,.test.ts,.test.tsx,.spec.ts,.spec
 _IGN_SFX = tuple(_IGN_SFX_S.split(","))
 _DIFF_S = "-c core.quotepath=false diff --unified=0 --no-renames"
 _DIFF_FLAGS = _DIFF_S.split()
-_MAX_UNCOV, _MIN_PKG_PARTS, _PCT_MAX = 50, 4, 100.0
+_MAX_UNCOV, _MIN_PKG_PARTS, _PCT_MAX, _BRANCH_PAIR_LEN = 50, 4, 100.0, 2
 
 
 class CoverageGateError(RuntimeError):
@@ -48,6 +48,7 @@ class GateCheck(NamedTuple):
     passed: bool
     summary: str
     uncovered: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()
 
 
 class GateReport(NamedTuple):
@@ -174,14 +175,25 @@ def _req_ints(m: Mapping[str, object], key: str, ctx: str) -> list[int]:
 
 
 def _ratio(
-    name: str, cov: int, tot: int, floor: float, uncov: Sequence[str] = ()
+    name: str,
+    cov: int,
+    tot: int,
+    floor: float,
+    uncov: Sequence[str] = (),
+    hints: Sequence[str] = (),
 ) -> GateCheck:
     _need(tot > 0, f"{name} matched 0 statements; refusing to pass")
     ratio = cov / tot
     ok = ratio >= floor
     op = ">=" if ok else "<"
     msg = f"{name}: {ratio:.2%} ({cov}/{tot}) {op} {floor:.2%}"
-    return GateCheck(name, ok, msg, () if ok else tuple(uncov[:_MAX_UNCOV]))
+    return GateCheck(
+        name,
+        ok,
+        msg,
+        () if ok else tuple(uncov[:_MAX_UNCOV]),
+        tuple(hints[:_MAX_UNCOV]),
+    )
 
 
 def _patch(
@@ -190,8 +202,9 @@ def _patch(
     diff: Mapping[str, set[int]],
     is_target: Callable[[str], bool],
     floor: float,
+    branch_hints: Mapping[str, Sequence[str]] | None = None,
 ) -> GateCheck:
-    ex_tot, cov_tot, uncov, unm = 0, 0, [], []
+    ex_tot, cov_tot, uncov, unm, hints = 0, 0, [], [], []
     for path in sorted(diff):
         if not is_target(path):
             continue
@@ -203,13 +216,17 @@ def _patch(
         ccov = cex & state[1]
         ex_tot += len(cex)
         cov_tot += len(ccov)
-        uncov.extend(f"{path}:{ln}" for ln in sorted(cex - ccov))
+        missing_here = [f"{path}:{ln}" for ln in sorted(cex - ccov)]
+        uncov.extend(missing_here)
+        hints.extend(missing_here)
+        if branch_hints and (bh := branch_hints.get(path)):
+            hints.extend(bh)
     if unm:
         miss = tuple(f"{p} (missing from coverage report)" for p in unm[:_MAX_UNCOV])
         return GateCheck(name, False, f"{name}: FAIL ({len(unm)} missing)", miss)
     if ex_tot == 0:
         return GateCheck(name, True, f"{name}: n/a (0 executable lines)")
-    return _ratio(name, cov_tot, ex_tot, floor, uncov)
+    return _ratio(name, cov_tot, ex_tot, floor, uncov, hints)
 
 
 def _is_backend_src(p: str) -> bool:
@@ -228,6 +245,30 @@ def _is_web_src(p: str) -> bool:
         and p.startswith("apps/web/src/")
         and p.endswith(_WEB_EXTS)
     )
+
+
+def _collect_backend_branch_hints(
+    bfiles: Mapping[str, dict[str, object]],
+    diff: Mapping[str, set[int]],
+) -> dict[str, list[str]]:
+    branch_hints: dict[str, list[str]] = {}
+    for p, lines in diff.items():
+        if p not in bfiles:
+            continue
+        raw_mb = bfiles[p].get("missing_branches")
+        if not isinstance(raw_mb, list):
+            continue
+        for pair in raw_mb:
+            if (
+                isinstance(pair, list)
+                and len(pair) == _BRANCH_PAIR_LEN
+                and isinstance(pair[0], int)
+                and pair[0] in lines
+            ):
+                branch_hints.setdefault(p, []).append(
+                    f"{p}:{pair[0]} (uncovered branch -> {pair[1]})"
+                )
+    return branch_hints
 
 
 def _eval_backend(
@@ -289,7 +330,14 @@ def _eval_backend(
             if p in bfiles
         }
         checks.append(
-            _patch("backend-patch", bstates, diff, _is_backend_src, floors.patch)
+            _patch(
+                "backend-patch",
+                bstates,
+                diff,
+                _is_backend_src,
+                floors.patch,
+                branch_hints=_collect_backend_branch_hints(bfiles, diff),
+            )
         )
     return checks
 
@@ -382,6 +430,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if c.uncovered:
             body = "\n".join(f"    {u}" for u in c.uncovered)
             print(f"[coverage-gate]   uncovered ({c.name}):\n{body}")
+        elif c.hints:
+            body = "\n".join(f"    {h}" for h in c.hints)
+            print(f"[coverage-gate]   patch uncovered hint ({c.name}):\n{body}")
     return 0 if rep.passed else 1
 
 

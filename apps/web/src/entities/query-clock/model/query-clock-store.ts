@@ -15,13 +15,32 @@ export interface QueryClockKey {
 	readonly phase: QueryClockPhase;
 }
 
+export interface LiveRefreshError {
+	readonly targetDate: string;
+	readonly targetPhase: QueryClockPhase;
+	readonly failedCount: number;
+	readonly message: string;
+}
+
+export interface ClockStepAvailability {
+	readonly canStepPrev: boolean;
+	readonly prevDisabledReason: string | null;
+	readonly canStepNext: boolean;
+	readonly nextDisabledReason: string | null;
+}
+
 export interface QueryClockState {
 	readonly mode: QueryClockMode;
 	readonly asOfDate: string | null;
 	readonly phase: QueryClockPhase;
 	readonly liveDate: string | null;
 	readonly livePhase: QueryClockPhase;
+	readonly tradingCalendarDates: readonly string[];
+	readonly tradingCalendarReady: boolean;
+	readonly liveRefreshError: LiveRefreshError | null;
+	readonly setTradingCalendar: (dates: readonly string[]) => void;
 	readonly setLiveBoundary: (date: string, phase: QueryClockPhase) => void;
+	readonly setLiveRefreshError: (error: LiveRefreshError | null) => void;
 	readonly enterHistorical: (date: string, phase?: QueryClockPhase) => void;
 	readonly setPhase: (phase: QueryClockPhase) => void;
 	readonly stepTradingDay: (delta: -1 | 1) => void;
@@ -39,13 +58,71 @@ function compareClock(dateA: string, phaseA: QueryClockPhase, dateB: string, pha
 	return PHASE_ORDER[phaseA] - PHASE_ORDER[phaseB];
 }
 
-/** Shift an ISO YYYY-MM-DD date by `delta` weekdays (skips Saturday/Sunday). */
-export function shiftWeekday(isoDate: string, delta: -1 | 1): string {
-	const cursor = new Date(`${isoDate}T00:00:00Z`);
-	do {
-		cursor.setUTCDate(cursor.getUTCDate() + delta);
-	} while (cursor.getUTCDay() === 0 || cursor.getUTCDay() === 6);
-	return cursor.toISOString().slice(0, 10);
+/** Lower-bound binary search: first index `i` where `sorted[i] >= target`. */
+function lowerBound(sorted: readonly string[], target: string): number {
+	let lo = 0;
+	let hi = sorted.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		const midVal = sorted[mid];
+		if (midVal !== undefined && midVal < target) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+/** Upper-bound binary search: first index `i` where `sorted[i] > target`. */
+function upperBound(sorted: readonly string[], target: string): number {
+	let lo = 0;
+	let hi = sorted.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		const midVal = sorted[mid];
+		if (midVal !== undefined && midVal <= target) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+/**
+ * Step `anchor` to the strictly adjacent real open trading date using binary search.
+ * Returns `null` when the calendar is empty or `anchor` is already at/beyond the edge.
+ */
+export function stepOpenTradingDate(openDates: readonly string[], anchor: string, delta: -1 | 1): string | null {
+	if (openDates.length === 0 || !isValidIsoCalendarDate(anchor)) return null;
+	if (delta === -1) {
+		const idx = lowerBound(openDates, anchor) - 1;
+		return idx >= 0 ? (openDates[idx] ?? null) : null;
+	}
+	const idx = upperBound(openDates, anchor);
+	return idx < openDates.length ? (openDates[idx] ?? null) : null;
+}
+
+/**
+ * Snap `targetDate` fail-closed onto the nearest open trading date <= `targetDate`.
+ * If `targetDate` precedes the earliest known open date, returns the earliest open date.
+ */
+export function snapToOpenTradingDate(openDates: readonly string[], targetDate: string): string | null {
+	if (openDates.length === 0 || !isValidIsoCalendarDate(targetDate)) return null;
+	const idx = upperBound(openDates, targetDate) - 1;
+	if (idx < 0) return openDates[0] ?? null;
+	return openDates[idx] ?? null;
+}
+
+function normalizeTradingCalendar(dates: readonly string[]): readonly string[] {
+	const valid = new Set<string>();
+	for (const item of dates) {
+		if (isValidIsoCalendarDate(item)) {
+			valid.add(item);
+		}
+	}
+	return Array.from(valid).sort();
 }
 
 function clampToLiveBoundary(
@@ -67,10 +144,21 @@ const INITIAL_DATA = {
 	phase: "POST_CLOSE" as QueryClockPhase,
 	liveDate: null as string | null,
 	livePhase: "POST_CLOSE" as QueryClockPhase,
+	tradingCalendarDates: [] as readonly string[],
+	tradingCalendarReady: false,
+	liveRefreshError: null as LiveRefreshError | null,
 };
 
 export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 	...INITIAL_DATA,
+
+	setTradingCalendar: (dates) => {
+		const sorted = normalizeTradingCalendar(dates);
+		set({
+			tradingCalendarDates: sorted,
+			tradingCalendarReady: sorted.length > 0,
+		});
+	},
 
 	setLiveBoundary: (date, phase) => {
 		if (!isValidIsoCalendarDate(date)) return;
@@ -82,7 +170,8 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 					phase,
 				};
 			}
-			// Keep historical view fail-closed within the updated live boundary.
+			// Historical mode strictly stays locked on user's selected observation point
+			// unless the live upper bound itself moved strictly earlier (fail-closed).
 			const currentAsOf = state.asOfDate ?? date;
 			const clamped = clampToLiveBoundary(currentAsOf, state.phase, date, phase);
 			return {
@@ -94,11 +183,18 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 		});
 	},
 
+	setLiveRefreshError: (error) => {
+		set({ liveRefreshError: error });
+	},
+
 	enterHistorical: (date, phase) => {
 		if (!isValidIsoCalendarDate(date)) return;
 		const state = get();
-		const requestedPhase = phase ?? state.phase;
-		const clamped = clampToLiveBoundary(date, requestedPhase, state.liveDate, state.livePhase);
+		const requestedPhase = phase ?? (state.mode === "live" ? state.livePhase : state.phase);
+		const snapped = state.tradingCalendarReady
+			? (snapToOpenTradingDate(state.tradingCalendarDates, date) ?? date)
+			: date;
+		const clamped = clampToLiveBoundary(snapped, requestedPhase, state.liveDate, state.livePhase);
 		set({
 			mode: "historical",
 			asOfDate: clamped.date,
@@ -129,21 +225,27 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 
 	stepTradingDay: (delta) => {
 		const state = get();
+		if (!state.tradingCalendarReady) return;
+
 		if (state.mode === "live") {
 			if (delta === 1) return;
 			const anchor = state.liveDate;
 			if (!anchor) return;
-			const prevDay = shiftWeekday(anchor, -1);
+			const prevDay = stepOpenTradingDate(state.tradingCalendarDates, anchor, -1);
+			if (!prevDay) return;
 			set({
 				mode: "historical",
 				asOfDate: prevDay,
-				phase: "POST_CLOSE",
+				phase: state.livePhase,
 			});
 			return;
 		}
+
 		const anchor = state.asOfDate ?? state.liveDate;
 		if (!anchor) return;
-		const nextDay = shiftWeekday(anchor, delta);
+		const nextDay = stepOpenTradingDate(state.tradingCalendarDates, anchor, delta);
+		if (!nextDay) return;
+
 		if (delta === 1 && state.liveDate && compareClock(nextDay, state.phase, state.liveDate, state.livePhase) >= 0) {
 			set({
 				mode: "live",
@@ -152,9 +254,11 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 			});
 			return;
 		}
+		const clamped = clampToLiveBoundary(nextDay, state.phase, state.liveDate, state.livePhase);
 		set({
 			mode: "historical",
-			asOfDate: nextDay,
+			asOfDate: clamped.date,
+			phase: clamped.phase,
 		});
 	},
 
@@ -171,9 +275,66 @@ export const useQueryClockStore = create<QueryClockState>()((set, get) => ({
 	},
 }));
 
-/** Stable TanStack Query key fragment representing the active QueryClock. */
+/** Compute whether prev/next trading-day stepping is enabled, with explicit Chinese reason. */
+export function selectClockStepAvailability(
+	state: Pick<
+		QueryClockState,
+		"mode" | "asOfDate" | "phase" | "liveDate" | "livePhase" | "tradingCalendarDates" | "tradingCalendarReady"
+	>,
+): ClockStepAvailability {
+	if (!state.tradingCalendarReady) {
+		return {
+			canStepPrev: false,
+			prevDisabledReason: "开市日历尚未就绪，暂无法按交易日步进",
+			canStepNext: false,
+			nextDisabledReason: "开市日历尚未就绪，暂无法按交易日步进",
+		};
+	}
+
+	const anchor = state.mode === "historical" ? (state.asOfDate ?? state.liveDate) : state.liveDate;
+	if (!anchor) {
+		return {
+			canStepPrev: false,
+			prevDisabledReason: "实时交易边界尚未同步",
+			canStepNext: false,
+			nextDisabledReason: "实时交易边界尚未同步",
+		};
+	}
+
+	const prevDay = stepOpenTradingDate(state.tradingCalendarDates, anchor, -1);
+	const canStepPrev = prevDay !== null;
+	const prevDisabledReason = canStepPrev ? null : "已到达开市日历最早边界";
+
+	if (state.mode === "live") {
+		return {
+			canStepPrev,
+			prevDisabledReason,
+			canStepNext: false,
+			nextDisabledReason: "已处于最新实时交易边界",
+		};
+	}
+
+	const nextDay = stepOpenTradingDate(state.tradingCalendarDates, anchor, 1);
+	const canStepNext = nextDay !== null;
+	const nextDisabledReason = canStepNext ? null : "已到达开市日历最晚边界";
+
+	return {
+		canStepPrev,
+		prevDisabledReason,
+		canStepNext,
+		nextDisabledReason,
+	};
+}
+
+/**
+ * Stable TanStack Query key fragment representing the active QueryClock.
+ * Live mode anchors to effective `(liveDate, livePhase)` so cross-day rollovers
+ * trigger fresh queries; historical mode strictly locks to `(asOfDate, phase)`.
+ */
 export function selectQueryClockKey(
-	state: Pick<QueryClockState, "mode" | "asOfDate" | "phase" | "livePhase">,
+	state: Pick<QueryClockState, "mode" | "asOfDate" | "phase" | "livePhase"> & {
+		readonly liveDate?: string | null;
+	},
 ): QueryClockKey {
 	if (state.mode === "historical" && state.asOfDate) {
 		return {
@@ -184,7 +345,7 @@ export function selectQueryClockKey(
 	}
 	return {
 		mode: "live",
-		asOfDate: null,
+		asOfDate: state.liveDate ?? null,
 		phase: state.livePhase,
 	};
 }

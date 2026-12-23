@@ -1,8 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
-import { fetchAlertPreferences, fetchSystemBootstrapStatus, fetchSystemDataHealth } from "../api/system";
+import {
+	fetchAlertPreferences,
+	fetchSystemBootstrapStatus,
+	fetchSystemDataHealth,
+	fetchSystemTradingCalendar,
+} from "../api/system";
 
 export const systemDataHealthKeys = {
 	all: ["system", "data-health"] as const,
+	tradingCalendar: ["system", "trading-calendar"] as const,
 	alertPreferences: ["system", "alerts", "preferences"] as const,
 	bootstrapStatus: ["system", "bootstrap-status"] as const,
 };
@@ -16,6 +22,12 @@ export const systemQueries = {
 			// The shell's alert capsule and live clock boundary sit on this query with no
 			// navigation to refresh them: poll so a wave failing or a day rolling over is seen.
 			refetchInterval: 60_000,
+		}),
+	tradingCalendar: (exchange = "SSE") =>
+		queryOptions({
+			queryKey: [...systemDataHealthKeys.tradingCalendar, exchange] as const,
+			queryFn: () => fetchSystemTradingCalendar(exchange),
+			staleTime: 6 * 60 * 60 * 1000,
 		}),
 	alertPreferences: () =>
 		queryOptions({

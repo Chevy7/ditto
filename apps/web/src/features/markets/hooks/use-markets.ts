@@ -10,8 +10,12 @@ function useActiveClockKey(): QueryClockKey {
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
-	return useMemo(() => selectQueryClockKey({ mode, asOfDate, phase, livePhase }), [mode, asOfDate, phase, livePhase]);
+	return useMemo(
+		() => selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase }),
+		[mode, asOfDate, phase, liveDate, livePhase],
+	);
 }
 
 function useDocumentVisible(): boolean {

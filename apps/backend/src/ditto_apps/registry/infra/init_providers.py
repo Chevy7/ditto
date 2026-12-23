@@ -56,7 +56,7 @@ class WorkstationDbInitProvider:
             db_path = self._resolve_db_path(data_root)
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            pool = SQLitePool(str(db_path))
+            pool = SQLitePool(str(db_path), synchronous="FULL")
             try:
                 initialize_workstation_storage(pool)
             finally:
@@ -126,7 +126,7 @@ class R4RiskSchemaInitProvider:
         database = self._resolve_db_path(data_root)
         try:
             database.parent.mkdir(parents=True, exist_ok=True)
-            pool = SQLitePool(str(database))
+            pool = SQLitePool(str(database), synchronous="FULL")
             try:
                 initialize_r4_risk_schema(pool.get_connection())
             finally:

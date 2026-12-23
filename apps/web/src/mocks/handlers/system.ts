@@ -121,6 +121,39 @@ export const systemHandlers: RequestHandler[] = [
 		}),
 	),
 
+	http.get("/api/v1/system/trading-calendar", ({ request }) => {
+		const exchange = new URL(request.url).searchParams.get("exchange") ?? "SSE";
+		const openDates = [
+			"2026-03-06",
+			"2026-03-09",
+			"2026-03-10",
+			"2026-05-19",
+			"2026-05-20",
+			"2026-06-03",
+			"2026-06-04",
+			"2026-06-05",
+			"2026-09-29",
+			"2026-09-30",
+			"2026-10-08",
+			"2026-10-09",
+			"2026-10-12",
+			"2026-10-13",
+			"2026-10-14",
+			"2026-10-15",
+			"2026-10-16",
+			"2026-10-19",
+		];
+		return HttpResponse.json({
+			data: {
+				exchange,
+				open_dates: openDates,
+				earliest_date: openDates[0] ?? null,
+				latest_date: openDates[openDates.length - 1] ?? null,
+				session_count: openDates.length,
+			},
+		});
+	}),
+
 	http.get("/api/v1/system/data-health", () =>
 		HttpResponse.json({
 			data: {

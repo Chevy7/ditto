@@ -223,7 +223,9 @@ class SQLiteAlertPreferencesStore:
         if self._db_path is None:
             msg = "SQLiteAlertPreferencesStore missing pool and db_path"
             raise AppProcessError(msg)
-        with open_sqlite_path(self._db_path, readonly=readonly) as conn:
+        with open_sqlite_path(
+            self._db_path, readonly=readonly, synchronous="FULL"
+        ) as conn:
             yield conn
 
     @contextmanager
@@ -253,9 +255,9 @@ class SQLiteAlertPreferencesStore:
         if self._db_path is None:
             msg = "SQLiteAlertPreferencesStore missing pool and db_path"
             raise AppProcessError(msg)
-        with open_sqlite_path(self._db_path) as conn:
+        with open_sqlite_path(self._db_path, synchronous="FULL") as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA synchronous = FULL")
             conn.executescript(ALERT_PREFERENCES_DDL)
             conn.commit()
 

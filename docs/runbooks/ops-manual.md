@@ -1,6 +1,6 @@
 # Ditto 项目运维手册
 
-**最后更新：2026-12-22**
+**最后更新：2026-12-24**
 
 > 本文档覆盖单进程本地优先架构与五域存储布局（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) / [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）：`uv` + `pnpm 10` + `Node 24` 工具链、Granian `--workers 1` 单进程服务（`ditto serve`）、嵌入式 APScheduler 3.11 调度器、五域三纯净 SQLite `PRAGMA user_version` 顺序迁移器，以及分级核心热备与 `/system` 原生可观测性闭环。
 
@@ -39,6 +39,8 @@ task check                     # 全栈快速质量门禁
 | `task check-contract` | 跨栈 OpenAPI + Web TypeScript 契约零漂移检查 |
 | `task arch-check` | 原生 `tach` 模块边界 + 包卫生 + 架构异味检查 |
 | `task pit` | Point-in-Time 防前视哨兵测试集 |
+| `task deploy-macos -- --mode precheck --release-dir <dir>` | Mac mini 常驻部署只读预检、可验证切版（`cutover --yes`）与防盲退回滚（`rollback --yes`） |
+| `uv run --no-sync ditto ops reset-trial-counters --yes` | 封板/发版前显式归零开发期 DSR 试验计数与去重表（自动留存归零前 `core` 热备快照与审计日志） |
 | `task verify-push -- --full` | 发布前/游离发布检出完整验收阶梯（须核对输出实际执行 `$ task check`、`$ task test-system`、`$ task pit`，不可只看退出码 0；空 diff 不带 `-- --full` 时会提示 `no checks were run`） |
 | `task clean` | 清理本地测试与构建缓存 |
 
@@ -99,9 +101,11 @@ curl --fail http://127.0.0.1:8100/
 
 完整配置项见 [后端配置文档](../../apps/backend/docs/configuration.md)。
 
-### 3.3 三套纯净 SQLite 顺序迁移
+### 3.3 三套纯净 SQLite 顺序迁移与写入耐久策略
 
-全部 3 套 SQLite 库（`workstation.sqlite`、`reference.sqlite`、`lake_catalog.sqlite`）均由零依赖 `PRAGMA user_version` 顺序迁移器（`ditto_platform.foundation.db.sqlite_migrator`）在事务内管理：启动时自动推进未应用迁移并执行 `PRAGMA quick_check`；迁移失败原子回滚并阻止启动；遇更高版本数据库 fail-closed 拒绝降级启动。
+全部 3 套 SQLite 库（`workstation.sqlite` `v8`、`reference.sqlite` `v3`、`lake_catalog.sqlite` `v2`）均由零依赖 `PRAGMA user_version` 顺序迁移器（`ditto_platform.foundation.db.sqlite_migrator`）在事务内管理：启动时自动推进未应用迁移并执行 `PRAGMA quick_check`；迁移失败原子回滚并阻止启动；遇更高版本数据库 fail-closed 拒绝降级启动。
+
+写入耐久按 RPO 属性分级强制执行：RPO=0 核心库 `workstation.sqlite` 与 `reference.sqlite` 的每条可写连接均显式设置 `PRAGMA synchronous = FULL`（回读值为 `2`），防止主机掉电或内核异常导致已确认交易/主档/试验计数回滚；可重建的 `lake_catalog.sqlite` 保持 `PRAGMA synchronous = NORMAL`（回读值为 `1`）以兼顾批量波次吞吐。短命工作线程退出时，连接池通过弱引用终结器确定性关闭并回收对应 SQLite 句柄。
 
 ### 3.4 健康探针、日志与失败告警
 
@@ -110,7 +114,8 @@ curl --fail http://127.0.0.1:8100/
 | `GET /healthz` | 进程存活与运行特性（`scheduler`、`backup`） |
 | `GET /readyz` | 真实就绪探针：配置/状态/缓存目录 + 3 套 SQLite 连通性（`workstation_db`、`reference_db`、`lake_catalog_db`）+ APScheduler 存活心跳（任一失败返回 HTTP `503`） |
 | `GET /api/v1/system/status` | 系统状态、发布提交身份、`scheduler` / `backup` 摘要与版本号 |
-| `GET /api/v1/system/data-health` | 工作台 `/system` 完整健康视图（调度心跳、四波次水位、三库状态、热备回执、34 表五维 SLO、AIMD/熔断/冷启动锁 `ingestion_telemetry`、单策略信号门 `strategy_gate_decisions`、DQ 异常与漂移） |
+| `GET /api/v1/system/data-health` | 工作台 `/system` 完整健康视图（调度心跳、四波次水位、三库状态、热备回执、39 表五维 SLO、AIMD/熔断/冷启动锁 `ingestion_telemetry`、单策略信号门 `strategy_gate_decisions`、DQ 异常与漂移） |
+| `GET /api/v1/system/trading-calendar` | 返回 `reference.sqlite` 中指定交易所（默认 `SSE`）有序开市交易日列表，驱动前端 `QueryClock` 真实交易日历步进 |
 
 日志由 Loguru 以 JSONL 输出至 `DITTO_LOG_DIR`（默认 `<state_root>/logs/ditto.jsonl`）。Q11 分级告警目录共 14 条规则（含波次失败 `wave_failure`、严重 DQ 异常 `dq_severe_anomaly`、热备失败 `backup_failure`、上游熔断 `ops_upstream_circuit_open`、日历空洞 `ops_calendar_hole_detected`、历史防篡改熔断 `ops_historical_tamper_blocked` 及单策略局部挂起 `decision_strategy_partial_hold`），自动通过 macOS 通知/邮件渠道去重分发（全部 `C3` 表静默不推送）。
 

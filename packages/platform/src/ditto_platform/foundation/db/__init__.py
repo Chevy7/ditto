@@ -8,6 +8,7 @@ from ditto_platform.foundation.db.sqlite_handle import (
     DEFAULT_STATE_SQLITE_BUDGET_BYTES,
     SQLiteDbHandle,
     SQLiteSizeBudgetStatus,
+    SQLiteSynchronousMode,
     open_sqlite_path,
     sqlite_sidecar_bytes,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "SQLiteMigrationResult",
     "SQLitePool",
     "SQLiteSizeBudgetStatus",
+    "SQLiteSynchronousMode",
     "WorkstationDatabase",
     "format_utc_iso",
     "open_sqlite_path",

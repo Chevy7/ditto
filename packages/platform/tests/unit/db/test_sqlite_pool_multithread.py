@@ -3,6 +3,7 @@
 import queue
 import threading
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from ditto_platform.foundation.db import SQLitePool
@@ -118,7 +119,48 @@ class TestSQLitePoolCloseAll:
         pool.get_connection()
         pool.close_all()
         pool.close_all()  # Second call should not raise
-        assert pool._connection_count == 0
+
+    def test_synchronous_policy_readback_and_short_lived_thread_release(
+        self, tmp_path: Path
+    ) -> None:
+        """FULL/NORMAL PRAGMA holds across threads; 24 short threads release cleanly."""
+        import gc
+
+        full_pool = SQLitePool(str(tmp_path / "ws_full.sqlite"), synchronous="FULL")
+        normal_pool = SQLitePool(
+            str(tmp_path / "cat_normal.sqlite"), synchronous="NORMAL"
+        )
+        try:
+            full_modes: list[int] = []
+            normal_modes: list[int] = []
+
+            def _probe_full() -> None:
+                full_modes.append(full_pool.synchronous_mode())
+
+            def _probe_normal() -> None:
+                normal_modes.append(normal_pool.synchronous_mode())
+
+            for _ in range(24):
+                t1 = threading.Thread(target=_probe_full)
+                t2 = threading.Thread(target=_probe_normal)
+                t1.start()
+                t2.start()
+                t1.join(timeout=5.0)
+                t2.join(timeout=5.0)
+
+            gc.collect()
+            assert len(full_modes) == 24
+            assert set(full_modes) == {2}
+            assert len(normal_modes) == 24
+            assert set(normal_modes) == {1}
+            assert full_pool.active_connection_count == 0
+            assert normal_pool.active_connection_count == 0
+
+            with pytest.raises(ValueError, match="Invalid SQLite synchronous mode"):
+                SQLitePool(str(tmp_path / "bad.sqlite"), synchronous=cast(Any, "OFF"))
+        finally:
+            full_pool.close_all()
+            normal_pool.close_all()
 
     def test_close_all_handles_closed_connections_gracefully(
         self, tmp_path: Path

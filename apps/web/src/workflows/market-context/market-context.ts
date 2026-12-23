@@ -37,8 +37,9 @@ export function useCurrentMarketContext(asOf?: string) {
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
-	const clock = selectQueryClockKey({ mode, asOfDate, phase, livePhase });
+	const clock = selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase });
 	const clockParams = toQueryClockParams(clock);
 	const historicalClock = clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : undefined;
 	const effectiveAsOf =

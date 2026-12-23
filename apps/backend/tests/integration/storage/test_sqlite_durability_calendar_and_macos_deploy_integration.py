@@ -1,0 +1,579 @@
+"""Integration tests for SQLite FULL sync policy, trading calendar API, & macOS deploy.
+
+Covers:
+1. Per-DB PRAGMA synchronous policy read-back: workstation & reference == FULL (2),
+   lake_catalog == NORMAL (1) across worker threads.
+2. GET /api/v1/system/trading-calendar returns ordered open dates from reference.sqlite.
+3. Mac mini verifiable deploy precheck, missing C1 watermark block, cutover receipt,
+   v8 -> v7 anti-blind-rollback hard block, compatible rollback, and core backup DR
+   restore of manual ledger + reference + strategy_trial_dedup.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import sqlite3
+import threading
+from collections.abc import Sequence
+from contextlib import closing
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+from ditto_application.config.backup_spec import ditto_backup_layout
+from ditto_application.processes.maintenance.macos_deploy import (
+    RELEASE_MANIFEST_FILENAME,
+    MacOSDeployError,
+    MacOSDeployRuntime,
+    MacOSDeployTarget,
+    execute_macos_cutover,
+    execute_macos_rollback,
+    read_release_manifest,
+    run_macos_deploy_precheck,
+)
+from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_apps.cli.commands.ops import app as ops_app
+from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.workstation_storage import initialize_workstation_storage
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.reference import InstrumentMasterRow
+from ditto_platform.foundation import (
+    SQLiteClient,
+    SQLitePool,
+    WorkstationDatabase,
+    open_sqlite_path,
+)
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    create_account_event,
+)
+from ditto_strategy.storage.sqlite.trial_counter import (
+    SQLiteStrategyTrialCounterStore,
+)
+from ditto_strategy.trial_counter import TrialDedupEntry
+from typer.testing import CliRunner
+
+pytestmark = [pytest.mark.integration]
+
+_RUNNER = CliRunner()
+
+
+class _FakeDiskUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+def _seed_release_dir(
+    release_dir: Path,
+    *,
+    version: str = "0.1.0",
+    web_version: str | None = None,
+) -> Path:
+    release_dir.mkdir(parents=True, exist_ok=True)
+    (release_dir / "package.json").write_text(
+        json.dumps({"name": "ditto", "version": version}), encoding="utf-8"
+    )
+    (release_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "ditto"\nversion = "{version}"\n', encoding="utf-8"
+    )
+    web_pkg = release_dir / "apps" / "web" / "package.json"
+    web_pkg.parent.mkdir(parents=True, exist_ok=True)
+    web_pkg.write_text(
+        json.dumps({"name": "@ditto/web", "version": web_version or version}),
+        encoding="utf-8",
+    )
+    openapi = release_dir / "contracts" / "openapi" / "v1.json"
+    openapi.parent.mkdir(parents=True, exist_ok=True)
+    openapi.write_text(
+        '{"openapi":"3.1.0","info":{"version":"1.0.0"}}', encoding="utf-8"
+    )
+    web_dist = release_dir / "apps" / "web" / "dist"
+    web_dist.mkdir(parents=True, exist_ok=True)
+    (web_dist / "index.html").write_text(
+        "<html><body>Ditto</body></html>", encoding="utf-8"
+    )
+
+    # Copy real plist template from repository root
+    repo_root = Path(__file__).resolve().parents[5]
+    src_tpl = repo_root / "deploy" / "macos" / "org.ditto.workstation.plist.template"
+    dst_tpl = release_dir / "deploy" / "macos" / "org.ditto.workstation.plist.template"
+    dst_tpl.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_tpl, dst_tpl)
+    return release_dir
+
+
+def _seed_state_with_all_watermarks(
+    state_root: Path,
+    *,
+    omit_datasets: frozenset[str] = frozenset(),
+) -> None:
+    (state_root / "workstation").mkdir(parents=True, exist_ok=True)
+    ws_pool = SQLitePool(
+        str(state_root / "workstation" / "workstation.sqlite"), synchronous="FULL"
+    )
+    try:
+        initialize_workstation_storage(ws_pool)
+    finally:
+        ws_pool.close_all()
+
+    ref_store = ReferenceStore(state_root)
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 9, 30), True),
+            (date(2026, 10, 1), False),
+            (date(2026, 10, 8), True),
+            (date(2026, 10, 9), True),
+        ],
+    )
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=600519,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                list_date=date(2001, 8, 27),
+                is_active=True,
+            )
+        ]
+    )
+
+    cat_store = LakeCatalogStore(state_root)
+    for ds_key, spec in LAKE_DATASET_SPECS.items():
+        if ds_key in omit_datasets:
+            continue
+        cat_store.commit_lake_write(
+            LakeCommitRecord(
+                dataset_key=ds_key,
+                partition_key="2026",
+                wave=spec.wave,
+                latest_business_date=date(2026, 10, 9),
+                row_count=100,
+                checksum_sha256="a" * 64,
+                source="tushare",
+            )
+        )
+
+
+def test_per_database_sqlite_synchronous_policy_verified_across_threads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify workstation/reference use FULL (2) and lake_catalog uses NORMAL (1)."""
+    for env_var in (
+        "SQLITE_PATH",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_TRADING_SQLITE_PATH",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
+
+    container = make_app_container()
+    try:
+        ws_db = container.get(WorkstationDatabase)
+        ref_store = container.get(ReferenceStore)
+        cat_store = container.get(LakeCatalogStore)
+
+        ws_modes: list[int] = []
+        ref_modes: list[int] = []
+        cat_modes: list[int] = []
+
+        def _worker() -> None:
+            ws_modes.append(ws_db.pool.synchronous_mode())
+            with ref_store._connect(readonly=False) as rconn:
+                ref_modes.append(int(rconn.execute("PRAGMA synchronous").fetchone()[0]))
+            with cat_store._connect(readonly=False) as cconn:
+                cat_modes.append(int(cconn.execute("PRAGMA synchronous").fetchone()[0]))
+
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10.0)
+
+        assert set(ws_modes) == {2}
+        assert set(ref_modes) == {2}
+        assert set(cat_modes) == {1}
+
+        # Direct open_sqlite_path honors explicit synchronous="FULL"
+        with open_sqlite_path(
+            tmp_path / "workstation" / "workstation.sqlite", synchronous="FULL"
+        ) as direct_conn:
+            assert int(direct_conn.execute("PRAGMA synchronous").fetchone()[0]) == 2
+    finally:
+        container.close()
+
+
+def test_system_trading_calendar_endpoint_returns_ordered_open_dates(
+    tmp_path: Path,
+) -> None:
+    """GET /api/v1/system/trading-calendar returns ordered SSE open dates."""
+    from dishka import Provider, Scope, make_async_container, provide
+    from dishka.integrations.fastapi import setup_dishka
+    from ditto_apps.api.routes.system_ops import router as system_ops_router
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    _seed_state_with_all_watermarks(tmp_path)
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    health_svc = SystemDataHealthQueryService(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+    )
+
+    class _Provider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def health(self) -> SystemDataHealthQueryService:
+            return health_svc
+
+    app = FastAPI()
+    app.include_router(system_ops_router, prefix="/api/v1")
+    setup_dishka(make_async_container(_Provider()), app)
+
+    with TestClient(app) as client:
+        resp = client.get("/api/v1/system/trading-calendar?exchange=SSE")
+        assert resp.status_code == 200, resp.text
+        data = resp.json()["data"]
+        assert data["exchange"] == "SSE"
+        assert data["open_dates"] == ["2026-09-30", "2026-10-08", "2026-10-09"]
+        assert data["earliest_date"] == "2026-09-30"
+        assert data["latest_date"] == "2026-10-09"
+        assert data["session_count"] == 3
+
+
+def test_macos_deploy_precheck_and_cutover_receipt(
+    tmp_path: Path,
+) -> None:
+    """Precheck blocks bad manifests/missing C1; cutover writes manifest and plist."""
+    state_root = tmp_path / "state"
+    config_root = tmp_path / "config"
+    cache_root = tmp_path / "cache"
+    plist_path = tmp_path / "LaunchAgents" / "org.ditto.workstation.plist"
+
+    # 1. Manifest version mismatch fails closed
+    bad_rel = _seed_release_dir(
+        tmp_path / "bad_rel", version="0.1.0", web_version="0.2.0"
+    )
+    _seed_state_with_all_watermarks(state_root)
+    bad_pre = run_macos_deploy_precheck(
+        release_dir=bad_rel,
+        state_root=state_root,
+        doctor_runner=lambda _sr: (True, ()),
+    )
+    assert bad_pre.ok is False
+    assert any("version mismatch" in err for err in bad_pre.errors)
+
+    # 2. Missing C1 dataset watermark (`eq_valuation_daily`) blocks cutover!
+    missing_c1_state = tmp_path / "missing_c1_state"
+    _seed_state_with_all_watermarks(
+        missing_c1_state, omit_datasets=frozenset({"eq_valuation_daily"})
+    )
+    good_rel = _seed_release_dir(tmp_path / "rel_v8", version="0.1.0")
+    with pytest.raises(MacOSDeployError) as exc_c1:
+        run_macos_deploy_precheck(
+            release_dir=good_rel,
+            state_root=missing_c1_state,
+            doctor_runner=lambda _sr: (True, ()),
+            strict=True,
+        )
+    assert exc_c1.value.details["code"] == "MACOS_CORE_WATERMARK_MISSING"
+    assert "eq_valuation_daily" in str(exc_c1.value)
+
+    # 3. Full verifiable cutover succeeds with injected launchctl/plutil & HTTP probes
+    ran_cmds: list[tuple[str, ...]] = []
+
+    def _fake_cmd(argv: Sequence[str]) -> tuple[int, str, str]:
+        ran_cmds.append(tuple(argv))
+        return 0, "ok", ""
+
+    def _fake_http(url: str) -> tuple[int, dict[str, object]]:
+        if url.endswith("/readyz"):
+            return 200, {"status": "ready"}
+        return 200, {
+            "git_sha": "abc1234567890",
+            "scheduler": {"alive": True},
+        }
+
+    bk_svc = WorkstationBackupService(
+        ditto_backup_layout(state_root),
+        disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    target = MacOSDeployTarget(
+        release_dir=good_rel,
+        state_root=state_root,
+        config_root=config_root,
+        cache_root=cache_root,
+        plist_path=plist_path,
+        port=8199,
+    )
+    runtime = MacOSDeployRuntime(
+        run_cmd=_fake_cmd,
+        http_get_json=_fake_http,
+        backup_service=bk_svc,
+        doctor_runner=lambda _sr: (True, ()),
+        retry_delay_seconds=0.0,
+    )
+    receipt = execute_macos_cutover(
+        target,
+        git_sha="abc1234567890",
+        environment_lock_hash="env-sha256-lock",
+        runtime=runtime,
+    )
+    assert receipt.mode == "cutover"
+    assert receipt.readyz_ok is True
+    assert receipt.scheduler_alive is True
+    assert receipt.status_git_sha == "abc1234567890"
+    assert receipt.pre_cutover_backup_path is not None
+    assert Path(receipt.pre_cutover_backup_path).is_file()
+    assert plist_path.is_file()
+    assert (plist_path.stat().st_mode & 0o777) == 0o600
+    assert "<string>8199</string>" in plist_path.read_text(encoding="utf-8")
+    assert any(cmd[0] == "plutil" for cmd in ran_cmds)
+    assert any(cmd[0] == "launchctl" for cmd in ran_cmds)
+
+    manifest = read_release_manifest(good_rel)
+    assert manifest.max_supported_sqlite_versions == {
+        "workstation": 8,
+        "reference": 3,
+        "lake_catalog": 2,
+    }
+
+
+def test_macos_rollback_blocks_schema_downgrade_and_allows_compatible_release(
+    tmp_path: Path,
+) -> None:
+    """Rollback hard-blocks v8 -> v7 downgrade and allows schema-compatible rollback."""
+    state_root = tmp_path / "state"
+    config_root = tmp_path / "config"
+    cache_root = tmp_path / "cache"
+    plist_path = tmp_path / "LaunchAgents" / "org.ditto.workstation.plist"
+    _seed_state_with_all_watermarks(state_root)
+
+    def _fake_cmd(_argv: Sequence[str]) -> tuple[int, str, str]:
+        return 0, "ok", ""
+
+    old_v7_rel = _seed_release_dir(tmp_path / "rel_v7", version="0.1.0")
+    old_manifest = {
+        "product_version": "0.1.0",
+        "git_sha": "old0000007",
+        "api_contract_sha256": hashlib.sha256(b"old").hexdigest(),
+        "environment_lock_hash": "old-lock",
+        "max_supported_sqlite_versions": {
+            "workstation": 7,
+            "reference": 3,
+            "lake_catalog": 2,
+        },
+        "pre_cutover_backup_path": "/backups/pre-cutover-core.tar.gz",
+        "created_at": "2026-12-23T00:00:00Z",
+    }
+    (old_v7_rel / RELEASE_MANIFEST_FILENAME).write_text(
+        json.dumps(old_manifest), encoding="utf-8"
+    )
+
+    v7_target = MacOSDeployTarget(
+        release_dir=old_v7_rel,
+        state_root=state_root,
+        config_root=config_root,
+        cache_root=cache_root,
+        plist_path=plist_path,
+        port=8199,
+    )
+    with pytest.raises(MacOSDeployError) as exc_rb:
+        execute_macos_rollback(
+            v7_target,
+            runtime=MacOSDeployRuntime(
+                run_cmd=_fake_cmd,
+                http_get_json=lambda _url: (200, {"status": "ready"}),
+                retry_delay_seconds=0.0,
+            ),
+        )
+    assert exc_rb.value.details["code"] == "MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE"
+    assert "restore-workstation" in str(exc_rb.value)
+
+    # CLI confirmation gate & hard block exit code 1
+    cli_no_yes = _RUNNER.invoke(
+        ops_app,
+        [
+            "deploy-macos",
+            "--mode",
+            "rollback",
+            "--release-dir",
+            str(old_v7_rel),
+            "--state-root",
+            str(state_root),
+        ],
+    )
+    assert cli_no_yes.exit_code == 2
+    cli_blocked = _RUNNER.invoke(
+        ops_app,
+        [
+            "deploy-macos",
+            "--mode",
+            "rollback",
+            "--release-dir",
+            str(old_v7_rel),
+            "--state-root",
+            str(state_root),
+            "--plist-path",
+            str(plist_path),
+            "--yes",
+        ],
+    )
+    assert cli_blocked.exit_code == 1
+    assert (
+        json.loads(cli_blocked.stdout)["reason"] == "MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE"
+    )
+
+    # Rollback to a schema-compatible release (workstation <= 8) succeeds cleanly
+    compat_prev = _seed_release_dir(tmp_path / "rel_v8_prev", version="0.1.0")
+    (compat_prev / RELEASE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                **old_manifest,
+                "git_sha": "compat8888",
+                "max_supported_sqlite_versions": {
+                    "workstation": 8,
+                    "reference": 3,
+                    "lake_catalog": 2,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    compat_target = MacOSDeployTarget(
+        release_dir=compat_prev,
+        state_root=state_root,
+        config_root=config_root,
+        cache_root=cache_root,
+        plist_path=plist_path,
+        port=8199,
+    )
+    rb_receipt = execute_macos_rollback(
+        compat_target,
+        runtime=MacOSDeployRuntime(
+            run_cmd=_fake_cmd,
+            http_get_json=lambda url: (
+                (200, {"status": "ready"})
+                if url.endswith("/readyz")
+                else (200, {"git_sha": "compat8888", "scheduler": {"alive": True}})
+            ),
+            retry_delay_seconds=0.0,
+        ),
+    )
+    assert rb_receipt.mode == "rollback"
+    assert rb_receipt.status_git_sha == "compat8888"
+
+
+def test_core_backup_and_restore_conserves_manual_ledger_reference_and_trial_dedup(
+    tmp_path: Path,
+) -> None:
+    """Standalone core backup restore recovers 100% of RPO=0 state."""
+    src_root = tmp_path / "orig_state"
+    _seed_state_with_all_watermarks(src_root)
+
+    ws_path = src_root / "workstation" / "workstation.sqlite"
+    ws_pool = SQLitePool(str(ws_path), synchronous="FULL")
+    try:
+        journal = SqliteAccountEventJournal(SQLiteClient(ws_pool), ensure_schema=False)
+        acct = AccountDefinition(
+            account_id="manual-dr-1",
+            kind=AccountKind.MANUAL,
+            name="DR Manual Ledger",
+            opened_at=datetime(2026, 10, 8, 9, 0, tzinfo=UTC),
+            currency="CNY",
+        )
+        journal.create_account(acct)
+        journal.append(
+            create_account_event(
+                account=acct,
+                draft=AccountEventDraft(
+                    event_id="ev-dr-deposit",
+                    event_type=AccountEventType.DEPOSIT,
+                    trade_date="2026-10-08",
+                    settlement_date="2026-10-08",
+                    recorded_at=datetime(2026, 10, 8, 9, 1, tzinfo=UTC),
+                    idempotency_key="dr-dep-1",
+                    actor="tester",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    gross_amount=Decimal("500000.00"),
+                    note="initial cash",
+                ),
+            )
+        )
+        trial_store = SQLiteStrategyTrialCounterStore(ws_pool)
+        trial_store.record_strategy_trials_idempotent(
+            "dr_wf_family",
+            (TrialDedupEntry("walk_forward_design:sha256:dr1", "fp-dr1", 1.42),),
+            trial_scope="walk_forward_design",
+        )
+    finally:
+        ws_pool.close_all()
+
+    bk_svc = WorkstationBackupService(
+        ditto_backup_layout(src_root),
+        disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = bk_svc.backup(profile="core", force=True)
+    assert receipt.archive_path is not None
+
+    # Copy backup archive + sidecar out of src_root, then remove src_root entirely
+    ext_dir = tmp_path / "external_backup"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ext_archive = ext_dir / receipt.archive_path.name
+    shutil.copy2(receipt.archive_path, ext_archive)
+    sidecar = Path(f"{receipt.archive_path}.sha256")
+    if sidecar.is_file():
+        shutil.copy2(sidecar, Path(f"{ext_archive}.sha256"))
+
+    shutil.rmtree(src_root)
+    assert not src_root.exists()
+
+    dr_root = tmp_path / "restored_state"
+    dr_root.mkdir(parents=True, exist_ok=True)
+    res = WorkstationBackupService(ditto_backup_layout(dr_root)).restore(ext_archive)
+    assert res.restored_dbs == ("workstation", "reference")
+
+    with closing(
+        sqlite3.connect(dr_root / "workstation" / "workstation.sqlite")
+    ) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM ledger_event WHERE event_id = 'ev-dr-deposit'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM strategy_trial_dedup "
+                "WHERE strategy_family = 'dr_wf_family'"
+            ).fetchone()[0]
+            == 1
+        )
+    restored_ref = ReferenceStore(dr_root, read_only=True)
+    assert restored_ref.get_instrument(600519) is not None
+    assert restored_ref.is_trading_day(date(2026, 10, 8)) is True

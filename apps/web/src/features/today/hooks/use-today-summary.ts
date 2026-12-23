@@ -14,10 +14,11 @@ export function useTodaySummary(defaultHomeAccount: string, availableAccounts: r
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
 	const clock = useMemo(
-		() => selectQueryClockKey({ mode, asOfDate, phase, livePhase }),
-		[mode, asOfDate, phase, livePhase],
+		() => selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase }),
+		[mode, asOfDate, phase, liveDate, livePhase],
 	);
 	const clockParams = toQueryClockParams(clock);
 	const watchlistIds = useMemo(() => readLocalWatchlist(), []);

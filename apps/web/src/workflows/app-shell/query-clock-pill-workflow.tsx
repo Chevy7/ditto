@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { type QueryClockPhase, useQueryClockStore } from "@/features/shell";
+import { type QueryClockPhase, selectClockStepAvailability, useQueryClockStore } from "@/features/shell";
 import { useSystemDataHealth } from "@/features/system";
 
 function formatUpdatedAtShanghai(tsMs: number): string | null {
@@ -50,13 +50,26 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 	const phase = useQueryClockStore((state) => state.phase);
 	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
+	const tradingCalendarDates = useQueryClockStore((state) => state.tradingCalendarDates);
+	const tradingCalendarReady = useQueryClockStore((state) => state.tradingCalendarReady);
+	const liveRefreshError = useQueryClockStore((state) => state.liveRefreshError);
 	const enterHistorical = useQueryClockStore((state) => state.enterHistorical);
 	const setPhase = useQueryClockStore((state) => state.setPhase);
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 	const returnToLive = useQueryClockStore((state) => state.returnToLive);
 
+	const stepAvailability = selectClockStepAvailability({
+		mode,
+		asOfDate,
+		phase,
+		liveDate,
+		livePhase,
+		tradingCalendarDates,
+		tradingCalendarReady,
+	});
 	const isHistorical = mode === "historical" && asOfDate !== null;
 	const isHealthError = healthQuery.isError;
+	const hasRefreshError = !isHistorical && (isHealthError || liveRefreshError !== null);
 	const lastGoodDate = liveDate ?? healthQuery.data?.current_clock.as_of_date ?? "";
 	const activeDate = isHistorical ? asOfDate : lastGoodDate;
 	const activePhase = isHistorical ? phase : livePhase;
@@ -71,16 +84,24 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 	const overallStatus = healthQuery.data?.overall_status;
 	const waves = healthQuery.data?.waves ?? [];
 	const lastCheckedLabel = formatUpdatedAtShanghai(healthQuery.dataUpdatedAt);
-	const pillTitle = lastCheckedLabel ? `上次核对时间：${lastCheckedLabel}` : "正在核对数据湖健康状态";
+	const pillTitle = liveRefreshError
+		? liveRefreshError.message
+		: lastCheckedLabel
+			? `上次核对时间：${lastCheckedLabel}`
+			: "正在核对数据湖健康状态";
 	const pillLabel = isHistorical
 		? `历史 ${asOfDate} · ${phase === "PRE_OPEN" ? "盘前" : "盘后"}`
-		: isHealthError
+		: liveRefreshError
 			? activeDate
-				? `${activeDate} · 同步异常`
-				: "时钟连接异常"
-			: activeDate
-				? `${activeDate} · ${activePhase === "PRE_OPEN" ? "盘前" : "盘后"}`
-				: "时钟同步中";
+				? `${activeDate} · 更新失败`
+				: "时钟更新失败"
+			: isHealthError
+				? activeDate
+					? `${activeDate} · 同步异常`
+					: "时钟连接异常"
+				: activeDate
+					? `${activeDate} · ${activePhase === "PRE_OPEN" ? "盘前" : "盘后"}`
+					: "时钟同步中";
 
 	return (
 		<BasePopover.Root open={open} onOpenChange={(nextOpen) => onOpenChange(nextOpen)}>
@@ -96,7 +117,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 						className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 font-data text-xs transition-colors ${
 							isHistorical
 								? "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) text-(--color-foreground)"
-								: isHealthError
+								: hasRefreshError
 									? "border-(--risk-critical-fg)/60 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
 									: "border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)"
 						}`}
@@ -105,7 +126,7 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 			>
 				<span
 					aria-hidden="true"
-					className={`inline-block size-2 rounded-full ${statusDotClass(overallStatus, isHistorical, isHealthError)}`}
+					className={`inline-block size-2 rounded-full ${statusDotClass(overallStatus, isHistorical, hasRefreshError)}`}
 				/>
 				<span className="whitespace-nowrap">{pillLabel}</span>
 			</BasePopover.Trigger>
@@ -194,8 +215,10 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 										type="button"
 										aria-label="退后一个交易日"
 										data-testid="query-clock-step-prev"
+										disabled={!stepAvailability.canStepPrev}
+										title={stepAvailability.prevDisabledReason ?? "退后一个开市交易日"}
 										onClick={() => stepTradingDay(-1)}
-										className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+										className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) disabled:cursor-not-allowed disabled:opacity-45"
 									>
 										[ -1日
 									</button>
@@ -203,13 +226,51 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 										type="button"
 										aria-label="前进一个交易日"
 										data-testid="query-clock-step-next"
+										disabled={!stepAvailability.canStepNext}
+										title={stepAvailability.nextDisabledReason ?? "前进一个开市交易日"}
 										onClick={() => stepTradingDay(1)}
-										className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+										className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) disabled:cursor-not-allowed disabled:opacity-45"
 									>
 										+1日 ]
 									</button>
 								</div>
 							</div>
+
+							{!tradingCalendarReady && (
+								<p
+									data-testid="query-clock-calendar-unready-reason"
+									className="text-xs text-(--color-foreground-tertiary)"
+								>
+									{stepAvailability.prevDisabledReason}
+								</p>
+							)}
+							{tradingCalendarReady && !stepAvailability.canStepPrev && stepAvailability.prevDisabledReason && (
+								<p
+									data-testid="query-clock-calendar-boundary-reason"
+									className="text-xs text-(--color-foreground-tertiary)"
+								>
+									{stepAvailability.prevDisabledReason}
+								</p>
+							)}
+							{liveRefreshError && !isHistorical && (
+								<div
+									role="alert"
+									data-testid="query-clock-refresh-error"
+									className="space-y-1.5 rounded border border-(--risk-critical-fg)/50 bg-(--risk-critical-bg) p-2 text-xs text-(--risk-critical-fg)"
+								>
+									<p>{liveRefreshError.message}</p>
+									<button
+										type="button"
+										data-testid="query-clock-refresh-retry"
+										onClick={() => {
+											void healthQuery.refetch();
+										}}
+										className="rounded border border-(--risk-critical-fg)/50 bg-(--color-surface-1) px-2 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-surface-2)"
+									>
+										重试刷新
+									</button>
+								</div>
+							)}
 
 							{isHistorical && (
 								<button
@@ -289,10 +350,24 @@ export function QueryClockTimeTravelBanner() {
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
+	const livePhase = useQueryClockStore((state) => state.livePhase);
+	const tradingCalendarDates = useQueryClockStore((state) => state.tradingCalendarDates);
+	const tradingCalendarReady = useQueryClockStore((state) => state.tradingCalendarReady);
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 	const returnToLive = useQueryClockStore((state) => state.returnToLive);
 
 	if (mode !== "historical" || !asOfDate) return null;
+
+	const stepAvailability = selectClockStepAvailability({
+		mode,
+		asOfDate,
+		phase,
+		liveDate,
+		livePhase,
+		tradingCalendarDates,
+		tradingCalendarReady,
+	});
 
 	return (
 		<div
@@ -310,15 +385,19 @@ export function QueryClockTimeTravelBanner() {
 			<div className="flex items-center gap-1.5">
 				<button
 					type="button"
+					disabled={!stepAvailability.canStepPrev}
+					title={stepAvailability.prevDisabledReason ?? "退后一个开市交易日"}
 					onClick={() => stepTradingDay(-1)}
-					className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-data text-xs text-(--color-foreground) hover:bg-(--color-surface-2)"
+					className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-data text-xs text-(--color-foreground) hover:bg-(--color-surface-2) disabled:cursor-not-allowed disabled:opacity-45"
 				>
 					[ 上一日
 				</button>
 				<button
 					type="button"
+					disabled={!stepAvailability.canStepNext}
+					title={stepAvailability.nextDisabledReason ?? "前进一个开市交易日"}
 					onClick={() => stepTradingDay(1)}
-					className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-data text-xs text-(--color-foreground) hover:bg-(--color-surface-2)"
+					className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-data text-xs text-(--color-foreground) hover:bg-(--color-surface-2) disabled:cursor-not-allowed disabled:opacity-45"
 				>
 					下一日 ]
 				</button>

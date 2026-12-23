@@ -404,3 +404,10 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.quality.coverage_gate {{.CLI_ARGS}}
+  deploy-macos:
+    desc: Verifiable macOS LaunchAgent precheck, cutover, and anti-blind-rollback
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
+    cmds:
+    - uv run --no-sync ditto ops deploy-macos {{.CLI_ARGS}}

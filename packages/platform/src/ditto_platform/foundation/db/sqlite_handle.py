@@ -7,7 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from ditto_platform.foundation.db.sqlite_migrator import read_sqlite_user_version
 
@@ -15,10 +15,13 @@ __all__ = [
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
     "SQLiteDbHandle",
     "SQLiteSizeBudgetStatus",
+    "SQLiteSynchronousMode",
     "open_sqlite_path",
     "sqlite_sidecar_bytes",
 ]
 
+type SQLiteSynchronousMode = Literal["NORMAL", "FULL"]
+_VALID_SYNCHRONOUS_MODES: Final[frozenset[str]] = frozenset({"NORMAL", "FULL"})
 DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
 
 
@@ -33,9 +36,15 @@ class SQLiteSizeBudgetStatus:
 
 @contextmanager
 def open_sqlite_path(
-    db_path: Path, *, readonly: bool = False
+    db_path: Path,
+    *,
+    readonly: bool = False,
+    synchronous: SQLiteSynchronousMode = "NORMAL",
 ) -> Generator[sqlite3.Connection]:
-    """Open one SQLite database path with standard busy_timeout & FK pragmas."""
+    """Open one SQLite database path with standard busy_timeout, FK & sync pragmas."""
+    if synchronous not in _VALID_SYNCHRONOUS_MODES:
+        msg = f"Invalid SQLite synchronous mode: {synchronous!r}"
+        raise ValueError(msg)
     if readonly:
         uri = f"{db_path.expanduser().resolve(strict=False).as_uri()}?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=30.0)
@@ -44,8 +53,11 @@ def open_sqlite_path(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA busy_timeout = 15000")
-        if not readonly:
+        if readonly:
+            conn.execute("PRAGMA query_only = ON")
+        else:
             conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(f"PRAGMA synchronous = {synchronous}")
         yield conn
     finally:
         conn.close()
