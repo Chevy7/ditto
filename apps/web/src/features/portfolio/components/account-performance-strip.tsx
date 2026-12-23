@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AccountPerformanceSummaryViewModel } from "../api/account-trust";
+import type { AccountPerformanceSummaryViewModel } from "../model/account-trust-view-model";
 
 function formatSignedRate(rate: number | null): string {
 	if (rate === null || !Number.isFinite(rate)) return "—";
@@ -63,12 +63,12 @@ export function AccountPerformanceStrip({
 					<span
 						data-testid="account-perf-conservation-badge"
 						className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-							c.reconciles
+							c.isReconciled
 								? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
 								: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
 						}`}
 					>
-						{c.reconciles ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
+						{c.isReconciled ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
 					</span>
 					<button
 						type="button"

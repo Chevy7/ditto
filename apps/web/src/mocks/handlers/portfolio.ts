@@ -590,7 +590,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					ending_equity: "108420.00",
 					expected_ending_equity: "108420.00",
 					residual: "0.00",
-					reconciles: true,
+					is_reconciled: true,
 				},
 			},
 		});

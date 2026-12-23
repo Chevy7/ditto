@@ -34555,7 +34555,7 @@
         "type": "object"
       },
       "PendingCorporateActionResponse": {
-        "description": "One unbooked Manual ex-date dividend/split or sell-date FIFO dividend tax card.",
+        "description": "One unbooked Manual dividend, split, or FIFO dividend tax confirmation.",
         "properties": {
           "account_id": {
             "title": "Account Id",
@@ -41628,6 +41628,10 @@
             "title": "Expected Ending Equity",
             "type": "string"
           },
+          "is_reconciled": {
+            "title": "Is Reconciled",
+            "type": "boolean"
+          },
           "net_external_inflow": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Net External Inflow",
@@ -41651,10 +41655,6 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Realized Price Pnl",
             "type": "string"
-          },
-          "reconciles": {
-            "title": "Reconciles",
-            "type": "boolean"
           },
           "residual": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -41685,7 +41685,7 @@
           "ending_equity",
           "expected_ending_equity",
           "residual",
-          "reconciles"
+          "is_reconciled"
         ],
         "title": "SevenTermEquityConservationResponse",
         "type": "object"
@@ -67047,6 +67047,15 @@
               "format": "date",
               "title": "End Date",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/QueryPhase",
+              "default": "POST_CLOSE"
             }
           },
           {

@@ -352,6 +352,7 @@ export function UnifiedAccountsPage({
 
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const manualAccountsQuery = useQuery(manualAccountsQueryOptions());
@@ -415,17 +416,12 @@ export function UnifiedAccountsPage({
 	);
 
 	const activePerformanceAccountId =
-		currentTab === "manual"
-			? isConsolidatedManualAccountId(activeManualId)
-				? ""
-				: activeManualId
-			: currentTab === "paper"
-				? activePaperId
-				: "";
+		currentTab === "manual" ? activeManualId : currentTab === "paper" ? activePaperId : "";
 	const performanceSummaryQuery = useQuery(
 		accountPerformanceSummaryQueryOptions(
 			activePerformanceAccountId,
 			effectiveAsOf,
+			clockPhase,
 			Boolean(activePerformanceAccountId),
 		),
 	);
@@ -433,7 +429,7 @@ export function UnifiedAccountsPage({
 		pendingCorporateActionsQueryOptions(
 			currentTab === "manual" ? activeManualId : "",
 			effectiveAsOf,
-			"POST_CLOSE",
+			clockPhase,
 			currentTab === "manual" && Boolean(activeManualId),
 		),
 	);

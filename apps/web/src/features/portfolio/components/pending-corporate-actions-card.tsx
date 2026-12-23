@@ -2,9 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
-import type { PendingCorporateActionViewModel } from "../api/account-trust";
-import { recordManualAccountEvent } from "../api/manual-accounts";
+import { CONSOLIDATED_MANUAL_ACCOUNT_ID, recordManualAccountEvent } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
+import type { PendingCorporateActionViewModel } from "../model/account-trust-view-model";
 
 const KIND_LABEL: Readonly<Record<PendingCorporateActionViewModel["actionKind"], string>> = {
 	cash_dividend: "100% 税前派息",
@@ -64,7 +64,10 @@ export function PendingCorporateActionsCard({
 				queryClient.invalidateQueries({ queryKey: ["pending-corporate-actions"] }),
 				queryClient.invalidateQueries({ queryKey: ["account-performance-summary"] }),
 				queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(item.accountId, asOfDate) }),
-				queryClient.invalidateQueries({ queryKey: ["today-summary"] }),
+				queryClient.invalidateQueries({
+					queryKey: tradingKeys.manualLedger(CONSOLIDATED_MANUAL_ACCOUNT_ID, asOfDate),
+				}),
+				queryClient.invalidateQueries({ queryKey: ["today", "summary"] }),
 			]);
 			onBooked?.();
 		},
@@ -108,7 +111,7 @@ export function PendingCorporateActionsCard({
 					>
 						<div className="min-w-0 space-y-0.5">
 							<div className="flex flex-wrap items-center gap-1.5 font-data">
-								<span className="rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) px-1.5 py-0.5 text-[11px] font-medium text-(--text-primary)">
+								<span className="rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) px-1.5 py-0.5 text-xs font-medium text-(--text-primary)">
 									{KIND_LABEL[item.actionKind]}
 								</span>
 								<span className="font-semibold text-(--text-primary)">
@@ -117,7 +120,7 @@ export function PendingCorporateActionsCard({
 								<span className="font-tabular text-(--text-tertiary)">{item.eventDate}</span>
 								<span className="text-(--text-tertiary)">· {item.accountName}</span>
 								{item.holdingPeriodBucket && (
-									<span className="rounded-(--radius-2) bg-(--surface-panel-base) px-1.5 py-0.5 font-tabular text-[11px] text-(--risk-medium-fg)">
+									<span className="rounded-(--radius-2) bg-(--surface-panel-base) px-1.5 py-0.5 font-tabular text-xs text-(--risk-medium-fg)">
 										{BUCKET_LABEL[item.holdingPeriodBucket]}
 									</span>
 								)}

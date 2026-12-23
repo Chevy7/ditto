@@ -42,7 +42,7 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppNotFoundError, AppQueryError
 from ditto_application.queries._lake_helpers import (
     count_limit_list_on_date,
     extract_fred_series,
@@ -462,7 +462,7 @@ class TodaySummaryQueryService:
                     account_id=account_id,
                     as_of_date=as_of_ca,
                 )
-            except Exception:
+            except (AppNotFoundError, FileNotFoundError):
                 pending_corporate_actions = ()
         return TodaySummaryView(
             clock=resolved_clock,

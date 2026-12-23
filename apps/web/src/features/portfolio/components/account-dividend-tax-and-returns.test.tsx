@@ -4,11 +4,12 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
+import { fetchAccountPerformanceSummary, fetchPendingCorporateActions } from "../api/account-trust";
 import {
-	fetchAccountPerformanceSummary,
-	fetchPendingCorporateActions,
+	mapAccountPerformanceDtoToViewModel,
+	mapPendingCorporateActionListDtoToViewModels,
 	type PendingCorporateActionViewModel,
-} from "../api/account-trust";
+} from "../model/account-trust-view-model";
 import { AccountPerformanceStrip } from "./account-performance-strip";
 import { PendingCorporateActionsCard } from "./pending-corporate-actions-card";
 import { ReviewHeader } from "./review-header";
@@ -21,14 +22,49 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-function createWrapper() {
+function createTestClient() {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+	return {
+		qc,
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+		),
+	};
 }
 
-describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending CA)", () => {
-	it("fetches and maps account performance summary and pending corporate actions cleanly", async () => {
+describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
+	it("fetches raw DTOs with phase parameter and maps to camelCase ViewModels cleanly", async () => {
+		const seenPhases: string[] = [];
 		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-1/performance-summary", ({ request }) => {
+				const url = new URL(request.url);
+				seenPhases.push(url.searchParams.get("phase") ?? "");
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-1",
+						account_kind: "manual",
+						start_date: "2026-05-01",
+						end_date: "2026-05-14",
+						twr_rate: 0.0842,
+						mwr_xirr_rate: 0.1925,
+						conservation: {
+							opening_as_of: "2026-04-30",
+							ending_as_of: "2026-05-14",
+							opening_equity: "100000.00",
+							net_external_inflow: "0.00",
+							realized_price_pnl: "4200.00",
+							unrealized_pnl_delta: "3620.00",
+							pretax_cash_dividends: "1000.00",
+							dividend_and_withholding_taxes: "200.00",
+							trading_fees_and_charges: "200.00",
+							ending_equity: "108420.00",
+							expected_ending_equity: "108420.00",
+							residual: "0.00",
+							is_reconciled: true,
+						},
+					},
+				});
+			}),
 			http.get("/api/v1/portfolio/accounts/manual-1/pending-corporate-actions", () =>
 				HttpResponse.json({
 					data: {
@@ -59,20 +95,24 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 			),
 		);
 
-		const perf = await fetchAccountPerformanceSummary({
+		const perfDto = await fetchAccountPerformanceSummary({
 			accountId: "manual-1",
 			startDate: "2026-05-01",
 			endDate: "2026-05-15",
+			phase: "PRE_OPEN",
 		});
+		expect(seenPhases).toEqual(["PRE_OPEN"]);
+		const perf = mapAccountPerformanceDtoToViewModel(perfDto);
 		expect(perf.twrRate).toBeCloseTo(0.0842);
 		expect(perf.mwrXirrRate).toBeCloseTo(0.1925);
-		expect(perf.conservation.reconciles).toBe(true);
+		expect(perf.conservation.isReconciled).toBe(true);
 		expect(perf.conservation.residual).toBe(0);
 
-		const pending = await fetchPendingCorporateActions({
+		const pendingDto = await fetchPendingCorporateActions({
 			accountId: "manual-1",
 			asOfDate: "2026-05-15",
 		});
+		const pending = mapPendingCorporateActionListDtoToViewModels(pendingDto);
 		expect(pending).toHaveLength(1);
 		expect(pending[0]?.taxRate).toBeCloseTo(0.2);
 		expect(pending[0]?.holdingPeriodBucket).toBe("le_1m");
@@ -101,7 +141,7 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 						endingEquity: 107500,
 						expectedEndingEquity: 107500,
 						residual: 0,
-						reconciles: true,
+						isReconciled: true,
 					},
 				}}
 			/>,
@@ -118,7 +158,7 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 		expect(detail).toHaveTextContent("期末 ¥107,500.00");
 	});
 
-	it("books pending corporate actions idempotently and surfaces booking error", async () => {
+	it("books pending corporate actions idempotently, invalidates Today + ALL_MANUAL caches, and surfaces errors", async () => {
 		const postedHeaders: string[] = [];
 		let failNext = false;
 		server.use(
@@ -140,6 +180,8 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 			}),
 		);
 
+		const { qc, wrapper } = createTestClient();
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
 		const onBooked = vi.fn();
 		const items: readonly PendingCorporateActionViewModel[] = [
 			{
@@ -183,7 +225,7 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 		];
 
 		render(<PendingCorporateActionsCard items={items} asOfDate="2026-05-15" onBooked={onBooked} />, {
-			wrapper: createWrapper(),
+			wrapper,
 		});
 
 		expect(screen.getByTestId("pending-ca-row-cash_dividend")).toHaveTextContent("¥1,000.00");
@@ -192,6 +234,10 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 		fireEvent.click(screen.getByTestId("pending-ca-book-act-div"));
 		await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
 		expect(postedHeaders).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]);
+		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["today", "summary"] });
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["trading", "manual-account", "ALL_MANUAL", "2026-05-15"],
+		});
 
 		failNext = true;
 		fireEvent.click(screen.getByTestId("pending-ca-book-act-split"));
@@ -222,7 +268,7 @@ describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending
 							ending_equity: "108420.00",
 							expected_ending_equity: "108420.00",
 							residual: "0.00",
-							reconciles: true,
+							is_reconciled: true,
 						},
 						cash_identity: {
 							opening_equity: 100000,

@@ -347,39 +347,54 @@ class StatutoryDividendEvent:
     transfer_share_ratio: Decimal = _ZERO
 
 
+def _effective_event_type(ev: AccountEvent) -> AccountEventType:
+    return ev.replacement_event_type or ev.event_type
+
+
 def _apply_ex_date_dividends_for_day(
     lots: tuple[PositionLot, ...],
     *,
     day_divs: Sequence[StatutoryDividendEvent],
     d_iso: str,
-    booked_div_or_split: set[tuple[int, str]],
+    booked_dividends: set[tuple[int, str]],
+    booked_splits: set[tuple[int, str]],
     classes: Mapping[int, AssetTaxClass],
     apply_unbooked_dividends: bool,
 ) -> tuple[PositionLot, ...]:
     updated = lots
     for div in day_divs:
-        is_booked = (div.instrument_id, d_iso) in booked_div_or_split
-        if not apply_unbooked_dividends and not is_booked:
-            continue
-        if classes.get(div.instrument_id, div.asset_class) != "stock":
-            continue
-        taxable_per_old = (
-            div.cash_div_per_share_pretax + div.bonus_share_ratio * _PAR_VALUE_CNY
-        )
-        if taxable_per_old <= _ZERO:
-            continue
-        updated = tuple(
-            replace(
-                lot,
-                cum_taxable_div_per_share=(
-                    lot.cum_taxable_div_per_share + taxable_per_old
-                ),
+        div_booked = (div.instrument_id, d_iso) in booked_dividends
+        split_booked = (div.instrument_id, d_iso) in booked_splits
+        is_stock = classes.get(div.instrument_id, div.asset_class) == "stock"
+
+        # Accrue cash dividend taxable base when cash dividend is booked/unbooked.
+        taxable_per_old = _ZERO
+        if is_stock:
+            if (apply_unbooked_dividends or div_booked) and (
+                div.cash_div_per_share_pretax > _ZERO
+            ):
+                taxable_per_old += div.cash_div_per_share_pretax
+            if (apply_unbooked_dividends or split_booked) and (
+                div.bonus_share_ratio > _ZERO
+            ):
+                taxable_per_old += div.bonus_share_ratio * _PAR_VALUE_CNY
+
+        if taxable_per_old > _ZERO:
+            updated = tuple(
+                replace(
+                    lot,
+                    cum_taxable_div_per_share=(
+                        lot.cum_taxable_div_per_share + taxable_per_old
+                    ),
+                )
+                if lot.instrument_id == div.instrument_id
+                else lot
+                for lot in updated
             )
-            if lot.instrument_id == div.instrument_id
-            else lot
-            for lot in updated
-        )
-        if apply_unbooked_dividends and not is_booked:
+
+        # Apply unbooked share distributions (including pure tax-exempt capital-reserve
+        # transfers) so cum_taxable_div_per_share dilutes accurately.
+        if apply_unbooked_dividends and not split_booked:
             total_ratio = div.bonus_share_ratio + div.transfer_share_ratio
             if total_ratio > _ZERO:
                 held = sum(
@@ -400,6 +415,20 @@ def _apply_ex_date_dividends_for_day(
                         credited_shares=credited,
                     )
     return updated
+
+
+def _event_day_priority(ev: AccountEvent) -> int:
+    """Apply ex-date open SPLIT/MERGE before same-day BUY/SELL."""
+    et = _effective_event_type(ev)
+    if et in {AccountEventType.SPLIT, AccountEventType.MERGE}:
+        return 0
+    if et in {
+        AccountEventType.OPENING_POSITION,
+        AccountEventType.TRANSFER_IN,
+        AccountEventType.BUY,
+    }:
+        return 1
+    return 2
 
 
 def replay_account_lots_with_dividends(
@@ -427,11 +456,17 @@ def replay_account_lots_with_dividends(
         if div.ex_date <= as_of:
             divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
 
-    booked_div_or_split: set[tuple[int, str]] = {
+    booked_dividends: set[tuple[int, str]] = {
         (int(ev.instrument_id), ev.trade_date)
         for ev in effective
         if ev.instrument_id is not None
-        and ev.event_type in {AccountEventType.DIVIDEND, AccountEventType.SPLIT}
+        and _effective_event_type(ev) is AccountEventType.DIVIDEND
+    }
+    booked_splits: set[tuple[int, str]] = {
+        (int(ev.instrument_id), ev.trade_date)
+        for ev in effective
+        if ev.instrument_id is not None
+        and _effective_event_type(ev) is AccountEventType.SPLIT
     }
 
     events_by_date: dict[str, list[AccountEvent]] = {}
@@ -448,19 +483,25 @@ def replay_account_lots_with_dividends(
             lots,
             day_divs=divs_by_date.get(d_iso, ()),
             d_iso=d_iso,
-            booked_div_or_split=booked_div_or_split,
+            booked_dividends=booked_dividends,
+            booked_splits=booked_splits,
             classes=classes,
             apply_unbooked_dividends=apply_unbooked_dividends,
         )
-        for ev in events_by_date.get(d_iso, ()):
+        day_events = sorted(
+            events_by_date.get(d_iso, ()),
+            key=_event_day_priority,
+        )
+        for ev in day_events:
             if ev.instrument_id is None:
                 continue
             iid = int(ev.instrument_id)
+            eff_type = _effective_event_type(ev)
             lots = apply_ledger_event_to_lots(
                 lots,
                 LotLedgerEventInput(
                     event_id=ev.event_id,
-                    event_type=ev.event_type.value,
+                    event_type=eff_type.value,
                     instrument_id=iid,
                     ticker=ev.ts_code or tickers.get(iid, str(iid)),
                     trade_date=date.fromisoformat(ev.trade_date),

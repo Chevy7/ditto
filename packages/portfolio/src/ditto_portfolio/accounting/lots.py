@@ -393,10 +393,11 @@ def apply_ledger_event_to_lots(
         except ValueError:
             return tuple(lots)
     if kind in {"SPLIT", "MERGE"} and event.quantity != _ZERO:
+        signed_delta = -event.quantity if kind == "MERGE" else event.quantity
         return _apply_split_or_merge_to_lots(
             lots,
             instrument_id=event.instrument_id,
-            delta_shares=event.quantity,
+            delta_shares=signed_delta,
         )
     return tuple(lots)
 

@@ -19,7 +19,10 @@ from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     LakeCatalogStore,
 )
-from ditto_data.lake.dividends import load_implemented_statutory_dividends
+from ditto_data.lake.dividends import (
+    ImplementedDividendRecord,
+    load_implemented_statutory_dividends,
+)
 from ditto_data.lake.lineage import (
     build_dataset_lineage_summary,
     expand_dataset_hard_dependencies,
@@ -1829,6 +1832,14 @@ class Wave2EodSignalAutomation:
             bars=bars,
             inst_meta=inst_meta,
         )
+        # Crash-recovery reconciliation: ensure every filled SELL in this
+        # session has its Stage-2 FIFO dividend tax booked before completion.
+        self._reconcile_session_sell_dividend_taxes(
+            account=account,
+            session_id=session_id,
+            trade_date=trade_date,
+            inst_meta=inst_meta,
+        )
         self._mark_session_completed(session)
         return PaperAutoFollowRunReceipt(
             account_id=account_id,
@@ -1964,6 +1975,101 @@ class Wave2EodSignalAutomation:
         self._account_journal.append(create_account_event(account=account, draft=draft))
         return 1
 
+    def _book_ex_date_record_for_paper(
+        self,
+        *,
+        account: AccountDefinition,
+        rec: ImplementedDividendRecord,
+        inst_meta: Mapping[int, InstrumentMasterRow],
+    ) -> int:
+        rec_iid = rec.instrument_id
+        ex_date = rec.ex_date
+        cash_div = rec.cash_div_per_share_pretax
+        bonus_ratio = rec.bonus_share_ratio
+        transfer_ratio = rec.transfer_share_ratio
+        raw_events = tuple(self._account_journal.list_events(account.account_id))
+        prior_day = ex_date - timedelta(days=1)
+        prior_events = tuple(
+            ev for ev in raw_events if ev.trade_date <= prior_day.isoformat()
+        )
+        if not prior_events:
+            return 0
+        prior_lots = replay_account_lots_with_dividends(
+            prior_events,
+            as_of=prior_day,
+            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
+        )
+        meta = inst_meta.get(rec_iid)
+        raw_cls = (meta.asset_class if meta is not None else rec.asset_class).lower()
+        asset_cls: AssetTaxClass = (
+            "etf" if raw_cls == "etf" else "cb" if raw_cls == "cb" else "stock"
+        )
+        dist = apply_ex_date_distribution_to_lots(
+            prior_lots,
+            ExDateDistributionInput(
+                instrument_id=rec_iid,
+                asset_class=asset_cls,
+                ex_date=ex_date,
+                cash_div_per_share_pretax=Decimal(str(cash_div)),
+                bonus_share_ratio=Decimal(str(bonus_ratio)),
+                transfer_share_ratio=Decimal(str(transfer_ratio)),
+            ),
+        )
+        if dist.eligible_shares <= Decimal("0"):
+            return 0
+        now = self._clock_fn()
+        d_iso = ex_date.isoformat()
+        ticker = meta.ts_code if meta is not None else str(rec_iid)
+        booked = 0
+        if dist.pretax_cash_dividend_cny > Decimal("0.00"):
+            div_idem = f"paper-ca:div:{account.account_id}:{rec_iid}:{d_iso}"
+            div_note = (
+                f"Ex-date 100% pretax dividend ({int(dist.eligible_shares)} "
+                f"sh x {cash_div})"
+            )
+            booked += self._append_paper_ca_if_absent(
+                account=account,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.DIVIDEND,
+                    event_id=f"ca-div:{sha256(div_idem.encode()).hexdigest()[:16]}",
+                    trade_date=d_iso,
+                    settlement_date=d_iso,
+                    recorded_at=now,
+                    idempotency_key=div_idem,
+                    actor="paper_auto_follow",
+                    source=AccountEventSource.PAPER_ENGINE,
+                    instrument_id=InstrumentId(rec_iid),
+                    ts_code=ticker,
+                    gross_amount=dist.pretax_cash_dividend_cny,
+                    note=div_note,
+                ),
+            )
+        if dist.total_new_shares_credited > 0:
+            split_idem = f"paper-ca:split:{account.account_id}:{rec_iid}:{d_iso}"
+            split_note = (
+                f"Ex-date shares +{dist.total_new_shares_credited} "
+                f"(bonus={dist.bonus_shares_credited}, "
+                f"transfer={dist.transfer_shares_credited})"
+            )
+            booked += self._append_paper_ca_if_absent(
+                account=account,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.SPLIT,
+                    event_id=f"ca-spl:{sha256(split_idem.encode()).hexdigest()[:16]}",
+                    trade_date=d_iso,
+                    settlement_date=d_iso,
+                    recorded_at=now,
+                    idempotency_key=split_idem,
+                    actor="paper_auto_follow",
+                    source=AccountEventSource.PAPER_ENGINE,
+                    instrument_id=InstrumentId(rec_iid),
+                    ts_code=ticker,
+                    quantity=Decimal(dist.total_new_shares_credited),
+                    note=split_note,
+                ),
+            )
+        return booked
+
     def sync_paper_corporate_actions(
         self,
         *,
@@ -1973,124 +2079,95 @@ class Wave2EodSignalAutomation:
         """
         Book PIT-visible ex-date dividends and bonus/transfer shares for Paper.
 
-        Follows Stage 1 of statutory dividend tax rules:
-        - Cash dividends are credited at 100% pre-tax (zero withholding on ex-date).
-        - Bonus + capital-reserve transfer shares are booked as an idempotent
-          ``SPLIT`` event settled on ``trade_date``.
+        Catches up any missed ex-dates chronologically up to ``trade_date`` so
+        workstation sleep never causes unadjusted-close drawdown cliffs.
         """
         account = self._account_journal.get_account(account_id)
         if account is None or account.kind is not AccountKind.PAPER:
             return 0
         raw_events = tuple(self._account_journal.list_events(account_id))
-        prior_day = (trade_date - timedelta(days=1)).isoformat()
-        prior_events = tuple(ev for ev in raw_events if ev.trade_date <= prior_day)
-        if not prior_events:
+        visible = tuple(
+            ev for ev in raw_events if ev.trade_date <= trade_date.isoformat()
+        )
+        touched_iids = sorted(
+            {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
+        )
+        if not touched_iids:
             return 0
-        snap = self._rebuilder.rebuild(
-            account=account,
-            events=prior_events,
-            as_of=prior_day,
+        min_ev_date = date.fromisoformat(min(ev.trade_date for ev in visible))
+        div_records = load_implemented_statutory_dividends(
+            self._lake_query,
+            clock=QueryClock.post_close(trade_date),
+            reference_store=self._reference_store,
+            instrument_ids=touched_iids,
         )
-        held_iids = sorted(
-            int(p.instrument_id) for p in snap.positions if p.quantity > Decimal("0")
-        )
-        div_records = (
-            load_implemented_statutory_dividends(
-                self._lake_query,
-                clock=QueryClock.post_close(trade_date),
-                reference_store=self._reference_store,
-                instrument_ids=held_iids,
-                ex_date_eq=trade_date,
-            )
-            if held_iids
-            else ()
-        )
-        if not div_records:
+        due_records = [
+            rec for rec in div_records if min_ev_date < rec.ex_date <= trade_date
+        ]
+        if not due_records:
             return 0
 
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
-        prior_lots = replay_account_lots_with_dividends(
-            prior_events,
-            as_of=trade_date - timedelta(days=1),
-            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
-        )
-        now = self._clock_fn()
-        d_iso = trade_date.isoformat()
         booked_count = 0
-        for rec in div_records:
-            meta = inst_meta.get(rec.instrument_id)
-            raw_cls = (
-                meta.asset_class if meta is not None else rec.asset_class
-            ).lower()
-            asset_cls: AssetTaxClass = (
-                "etf" if raw_cls == "etf" else "cb" if raw_cls == "cb" else "stock"
+        for rec in due_records:
+            booked_count += self._book_ex_date_record_for_paper(
+                account=account,
+                rec=rec,
+                inst_meta=inst_meta,
             )
-            dist = apply_ex_date_distribution_to_lots(
-                prior_lots,
-                ExDateDistributionInput(
-                    instrument_id=rec.instrument_id,
-                    asset_class=asset_cls,
-                    ex_date=rec.ex_date,
-                    cash_div_per_share_pretax=Decimal(
-                        str(rec.cash_div_per_share_pretax)
-                    ),
-                    bonus_share_ratio=Decimal(str(rec.bonus_share_ratio)),
-                    transfer_share_ratio=Decimal(str(rec.transfer_share_ratio)),
-                ),
-            )
-            if dist.eligible_shares <= Decimal("0"):
-                continue
-            ticker = meta.ts_code if meta is not None else str(rec.instrument_id)
-            if dist.pretax_cash_dividend_cny > Decimal("0.00"):
-                div_idem = f"paper-ca:div:{account_id}:{rec.instrument_id}:{d_iso}"
-                div_note = (
-                    f"Ex-date 100% pretax dividend ({int(dist.eligible_shares)} "
-                    f"sh x {rec.cash_div_per_share_pretax})"
-                )
-                booked_count += self._append_paper_ca_if_absent(
-                    account=account,
-                    draft=AccountEventDraft(
-                        event_type=AccountEventType.DIVIDEND,
-                        event_id=f"ca-div:{sha256(div_idem.encode()).hexdigest()[:16]}",
-                        trade_date=d_iso,
-                        settlement_date=d_iso,
-                        recorded_at=now,
-                        idempotency_key=div_idem,
-                        actor="paper_auto_follow",
-                        source=AccountEventSource.PAPER_ENGINE,
-                        instrument_id=InstrumentId(rec.instrument_id),
-                        ts_code=ticker,
-                        gross_amount=dist.pretax_cash_dividend_cny,
-                        note=div_note,
-                    ),
-                )
-            if dist.total_new_shares_credited > 0:
-                split_idem = f"paper-ca:split:{account_id}:{rec.instrument_id}:{d_iso}"
-                split_note = (
-                    f"Ex-date shares +{dist.total_new_shares_credited} "
-                    f"(bonus={dist.bonus_shares_credited}, "
-                    f"transfer={dist.transfer_shares_credited})"
-                )
-                booked_count += self._append_paper_ca_if_absent(
-                    account=account,
-                    draft=AccountEventDraft(
-                        event_type=AccountEventType.SPLIT,
-                        event_id=f"ca-spl:{sha256(split_idem.encode()).hexdigest()[:16]}",
-                        trade_date=d_iso,
-                        settlement_date=d_iso,
-                        recorded_at=now,
-                        idempotency_key=split_idem,
-                        actor="paper_auto_follow",
-                        source=AccountEventSource.PAPER_ENGINE,
-                        instrument_id=InstrumentId(rec.instrument_id),
-                        ts_code=ticker,
-                        quantity=Decimal(dist.total_new_shares_credited),
-                        note=split_note,
-                    ),
-                )
         return booked_count
+
+    def _reconcile_session_sell_dividend_taxes(
+        self,
+        *,
+        account: AccountDefinition,
+        session_id: str,
+        trade_date: date,
+        inst_meta: Mapping[int, InstrumentMasterRow],
+    ) -> None:
+        """Idempotently recover missing Stage-2 FIFO tax for filled session SELLs."""
+        d_iso = trade_date.isoformat()
+        for rec in self._paper_store.list_executions(session_id):
+            fill = rec.result.fill
+            if fill is None or str(fill.direction).lower() != "sell":
+                continue
+            iid = int(fill.instrument_id)
+            tax_idem = f"paper-ca:divtax:{session_id}:{iid}:{d_iso}"
+            if (
+                self._account_journal.find_by_idempotency_key(
+                    account.account_id, tax_idem
+                )
+                is not None
+            ):
+                continue
+            # Exclude this session's SELL event(s) on trade_date so FIFO replay
+            # sees the exact pre-sell lots.
+            all_evs = tuple(self._account_journal.list_events(account.account_id))
+            pre_sell_evs = tuple(
+                ev
+                for ev in all_evs
+                if not (
+                    (rec.ledger_event_id and ev.event_id == rec.ledger_event_id)
+                    or (
+                        ev.trade_date == d_iso
+                        and ev.instrument_id is not None
+                        and int(ev.instrument_id) == iid
+                        and ev.event_type is AccountEventType.SELL
+                    )
+                )
+            )
+            if fill.quantity > 0:
+                self._book_paper_sell_dividend_tax(
+                    account=account,
+                    session_id=session_id,
+                    instrument_id=iid,
+                    sold_quantity=fill.quantity,
+                    trade_date=trade_date,
+                    pre_sell_events=pre_sell_evs,
+                    inst_meta=inst_meta,
+                )
 
     def _book_paper_sell_dividend_tax(
         self,
@@ -2151,6 +2228,34 @@ class Wave2EodSignalAutomation:
             return Decimal("0.00")
         if tax_res.total_tax_cny <= Decimal("0.00"):
             return Decimal("0.00")
+        # Guard cash non-negativity so extreme post-dividend price drops never
+        # push Paper cash negative and corrupt subsequent ledger replays.
+        current_events = tuple(self._account_journal.list_events(account.account_id))
+        current_snap = self._rebuilder.rebuild(
+            account=account,
+            events=current_events,
+            as_of=d_iso,
+        )
+        payable_tax = min(tax_res.total_tax_cny, current_snap.cash.available)
+        if payable_tax <= Decimal("0.00"):
+            logger.warning(
+                "Skipped Paper FIFO dividend tax due to zero available cash",
+                event="paper_dividend_tax_cash_shortfall",
+                account_id=account.account_id,
+                instrument_id=instrument_id,
+                computed_tax=str(tax_res.total_tax_cny),
+                available_cash=str(current_snap.cash.available),
+            )
+            return Decimal("0.00")
+        if payable_tax < tax_res.total_tax_cny:
+            logger.warning(
+                "Capped Paper FIFO dividend tax to available cash",
+                event="paper_dividend_tax_capped_to_cash",
+                account_id=account.account_id,
+                instrument_id=instrument_id,
+                computed_tax=str(tax_res.total_tax_cny),
+                booked_tax=str(payable_tax),
+            )
         ticker = meta.ts_code if meta is not None else str(instrument_id)
         ev = create_account_event(
             account=account,
@@ -2165,7 +2270,7 @@ class Wave2EodSignalAutomation:
                 source=AccountEventSource.PAPER_ENGINE,
                 instrument_id=InstrumentId(instrument_id),
                 ts_code=ticker,
-                gross_amount=tax_res.total_tax_cny,
+                gross_amount=payable_tax,
                 note=(
                     f"FIFO dividend withholding tax on {sold_quantity} sh sell "
                     f"(base={tax_res.total_taxable_dividend_base_cny})"
@@ -2173,7 +2278,7 @@ class Wave2EodSignalAutomation:
             ),
         )
         self._account_journal.append(ev)
-        return tax_res.total_tax_cny
+        return payable_tax
 
     def _execute_planned_orders(
         self,

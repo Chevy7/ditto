@@ -622,6 +622,243 @@ def test_seven_term_equity_conservation_hypothesis_zero_residual(
         opening_prices={InstrumentId(101): buy_px},
         ending_prices={InstrumentId(101): end_px},
     )
-    assert res.reconciles is True
+    assert res.is_reconciled is True
     assert res.residual == Decimal("0.00")
     assert res.ending_equity == res.expected_ending_equity
+
+
+@pytest.mark.unit
+def test_merge_event_reduces_shares_and_conserves_cost_and_tax_pool() -> None:
+    """MERGE subtracts quantity and preserves total cost and taxable div pool."""
+    acct = _acct()
+    buy_ev = _ev(
+        acct,
+        idx=1,
+        et=AccountEventType.BUY,
+        d=date(2026, 5, 1),
+        iid=101,
+        qty=Decimal("1000"),
+        price=Decimal("10.00"),
+        gross=Decimal("10000.00"),
+    )
+    merge_ev = _ev(
+        acct,
+        idx=2,
+        et=AccountEventType.MERGE,
+        d=date(2026, 5, 10),
+        iid=101,
+        qty=Decimal("500"),
+    )
+    div = StatutoryDividendEvent(
+        instrument_id=101,
+        asset_class="stock",
+        ex_date=date(2026, 5, 5),
+        cash_div_per_share_pretax=Decimal("1.00"),
+        bonus_share_ratio=Decimal("0"),
+        transfer_share_ratio=Decimal("0"),
+    )
+    lots = replay_account_lots_with_dividends(
+        (buy_ev, merge_ev),
+        as_of=date(2026, 5, 15),
+        dividend_events=(div,),
+        asset_class_by_iid={101: "stock"},
+        apply_unbooked_dividends=True,
+    )
+    assert len(lots) == 1
+    assert lots[0].shares == Decimal("500")
+    assert lots[0].total_cost_cny == Decimal("10000.00")
+    res = compute_fifo_sell_dividend_tax(
+        lots,
+        instrument_id=101,
+        asset_class="stock",
+        shares_to_sell=Decimal("500"),
+        sell_date=date(2026, 5, 15),
+    )
+    # 1000 sh * 1.00/sh = 1000.00; merged 2:1 -> 500 sh * 2.00/sh = 1000.00
+    assert res.total_taxable_dividend_base_cny == Decimal("1000.00")
+    assert res.total_tax_cny == Decimal("200.00")
+
+
+@pytest.mark.unit
+def test_unbooked_pure_transfer_dilutes_div_and_same_day_split_precedes_sell() -> None:
+    """Unbooked transfer dilutes per-share div; same-day SPLIT runs before SELL."""
+    acct = _acct()
+    buy_ev = _ev(
+        acct,
+        idx=1,
+        et=AccountEventType.BUY,
+        d=date(2026, 5, 1),
+        iid=101,
+        qty=Decimal("1000"),
+        price=Decimal("20.00"),
+        gross=Decimal("20000.00"),
+    )
+    # Day 5 cash div 1.00/sh; Day 10 pure 10-for-10 transfer (exempt, unbooked)
+    div1 = StatutoryDividendEvent(
+        instrument_id=101,
+        asset_class="stock",
+        ex_date=date(2026, 5, 5),
+        cash_div_per_share_pretax=Decimal("1.00"),
+        bonus_share_ratio=Decimal("0"),
+        transfer_share_ratio=Decimal("0"),
+    )
+    div2 = StatutoryDividendEvent(
+        instrument_id=101,
+        asset_class="stock",
+        ex_date=date(2026, 5, 10),
+        cash_div_per_share_pretax=Decimal("0"),
+        bonus_share_ratio=Decimal("0"),
+        transfer_share_ratio=Decimal("1.0"),
+    )
+    lots_unbooked = replay_account_lots_with_dividends(
+        (buy_ev,),
+        as_of=date(2026, 5, 10),
+        dividend_events=(div1, div2),
+        asset_class_by_iid={101: "stock"},
+        apply_unbooked_dividends=True,
+    )
+    res_unbooked = compute_fifo_sell_dividend_tax(
+        lots_unbooked,
+        instrument_id=101,
+        asset_class="stock",
+        shares_to_sell=Decimal("1000"),
+        sell_date=date(2026, 5, 10),
+    )
+    # 1:1 transfer -> 2000 sh @ 0.50/sh; selling 1000 -> 500.00 base * 20% = 100.00
+    assert res_unbooked.total_taxable_dividend_base_cny == Decimal("500.00")
+    assert res_unbooked.total_tax_cny == Decimal("100.00")
+
+    # Even if SPLIT is appended AFTER SELL on 2026-05-10, SPLIT runs first
+    sell_ev = _ev(
+        acct,
+        idx=2,
+        et=AccountEventType.SELL,
+        d=date(2026, 5, 10),
+        iid=101,
+        qty=Decimal("1000"),
+        price=Decimal("10.00"),
+        gross=Decimal("10000.00"),
+    )
+    split_ev = _ev(
+        acct,
+        idx=3,
+        et=AccountEventType.SPLIT,
+        d=date(2026, 5, 10),
+        iid=101,
+        qty=Decimal("1000"),
+    )
+    lots_after = replay_account_lots_with_dividends(
+        (buy_ev, sell_ev, split_ev),
+        as_of=date(2026, 5, 10),
+        dividend_events=(div1, div2),
+        asset_class_by_iid={101: "stock"},
+        apply_unbooked_dividends=True,
+    )
+    assert len(lots_after) == 1
+    assert lots_after[0].shares == Decimal("1000")
+    assert lots_after[0].cum_taxable_div_per_share == Decimal("0.50")
+
+
+@pytest.mark.unit
+def test_seven_term_conservation_correction_reversal_and_out_of_order_append() -> None:
+    """7-term conservation hits 0.00 under CORRECTION and backdated appends."""
+    acct = _acct()
+    open_ev = _ev(
+        acct,
+        idx=1,
+        et=AccountEventType.OPENING_CASH,
+        d=date(2026, 5, 1),
+        gross=Decimal("100000.00"),
+    )
+    buy_wrong = _ev(
+        acct,
+        idx=2,
+        et=AccountEventType.BUY,
+        d=date(2026, 5, 2),
+        iid=101,
+        qty=Decimal("1000"),
+        price=Decimal("20.00"),
+        gross=Decimal("20000.00"),
+        fees=Decimal("10.00"),
+    )
+    # Post-opening CORRECTION fixing the 2026-05-02 buy quantity to 800 shares
+    corr_ev = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_type=AccountEventType.CORRECTION,
+            event_id="ev-corr",
+            trade_date="2026-05-02",
+            settlement_date="2026-05-02",
+            recorded_at=_NOW + timedelta(seconds=3),
+            idempotency_key="k-corr",
+            actor="user",
+            source=AccountEventSource.MANUAL_ENTRY,
+            corrects_event_id="ev-2",
+            replacement_event_type=AccountEventType.BUY,
+            instrument_id=InstrumentId(101),
+            quantity=Decimal("800"),
+            price=Decimal("20.00"),
+            gross_amount=Decimal("16000.00"),
+            fees=Decimal("8.00"),
+        ),
+    )
+    # Out-of-order append: 2026-05-08 SELL appended BEFORE 2026-05-06 DIVIDEND
+    sell_ev = _ev(
+        acct,
+        idx=4,
+        et=AccountEventType.SELL,
+        d=date(2026, 5, 8),
+        iid=101,
+        qty=Decimal("400"),
+        price=Decimal("25.00"),
+        gross=Decimal("10000.00"),
+        fees=Decimal("5.00"),
+        tax=Decimal("5.00"),
+    )
+    div_backdated = _ev(
+        acct,
+        idx=5,
+        et=AccountEventType.DIVIDEND,
+        d=date(2026, 5, 6),
+        iid=101,
+        gross=Decimal("800.00"),
+    )
+    res = compute_seven_term_equity_conservation(
+        account=acct,
+        events=(open_ev, buy_wrong, corr_ev, sell_ev, div_backdated),
+        opening_as_of="2026-05-03",
+        ending_as_of="2026-05-10",
+        opening_prices={InstrumentId(101): Decimal("21.00")},
+        ending_prices={InstrumentId(101): Decimal("26.00")},
+    )
+    assert res.is_reconciled is True
+    assert res.residual == Decimal("0.00")
+    assert res.pretax_cash_dividends == Decimal("800.00")
+    assert res.realized_price_pnl == Decimal("2000.00")
+
+    # FIFO lot replay sees corrected BUY (800 sh) rather than raw CORRECTION type
+    pre_sell_lots = replay_account_lots_with_dividends(
+        (open_ev, buy_wrong, corr_ev, div_backdated),
+        as_of=date(2026, 5, 7),
+        dividend_events=(
+            StatutoryDividendEvent(
+                instrument_id=101,
+                asset_class="stock",
+                ex_date=date(2026, 5, 6),
+                cash_div_per_share_pretax=Decimal("1.00"),
+                bonus_share_ratio=Decimal("0"),
+                transfer_share_ratio=Decimal("0"),
+            ),
+        ),
+        asset_class_by_iid={101: "stock"},
+        apply_unbooked_dividends=False,
+    )
+    tax_res = compute_fifo_sell_dividend_tax(
+        pre_sell_lots,
+        instrument_id=101,
+        asset_class="stock",
+        shares_to_sell=Decimal("400"),
+        sell_date=date(2026, 5, 8),
+    )
+    assert tax_res.total_taxable_dividend_base_cny == Decimal("400.00")
+    assert tax_res.total_tax_cny == Decimal("80.00")

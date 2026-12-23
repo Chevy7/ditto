@@ -481,6 +481,9 @@ describe("Today v2 (HomePage)", () => {
 			),
 			http.post("*/api/v1/portfolio/accounts/:accountId/events", ({ request }) => {
 				postedKeys.push(request.headers.get("Idempotency-Key") ?? "");
+				if (postedKeys.length > 1) {
+					return HttpResponse.json({ detail: "ledger locked" }, { status: 422 });
+				}
 				return HttpResponse.json(
 					{
 						data: {
@@ -498,7 +501,11 @@ describe("Today v2 (HomePage)", () => {
 
 		const strip = await screen.findByTestId("today-pending-ca-strip");
 		expect(strip).toHaveTextContent("600519.SH 贵州茅台");
-		fireEvent.click(screen.getByTestId("today-pending-ca-book-manual-ca:div:manual-1:101:2026-05-08"));
+		const bookBtn = screen.getByTestId("today-pending-ca-book-manual-ca:div:manual-1:101:2026-05-08");
+		fireEvent.click(bookBtn);
 		await waitFor(() => expect(postedKeys).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]));
+
+		fireEvent.click(bookBtn);
+		expect(await screen.findByTestId("today-pending-ca-error")).toBeInTheDocument();
 	});
 });

@@ -570,15 +570,17 @@ async def get_account_performance_summary(
     query: Annotated[AccountTrustQueryService, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
     end_date: Annotated[date, Query()],
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
     start_date: Annotated[date | None, Query()] = None,
 ) -> APIResponse[AccountPerformanceSummaryResponse]:
     """Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation."""
+    effective_end = clock_daily_end_bound(end_date, phase)
     try:
         summary = await asyncio.to_thread(
             query.get_performance_summary,
             account_id=account_id,
             start_date=start_date,
-            end_date=end_date,
+            end_date=effective_end,
         )
     except AppNotFoundError as exc:
         raise NotFoundError(str(exc)) from exc

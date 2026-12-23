@@ -658,30 +658,24 @@ class SevenTermEquityConservation:
     ending_equity: Decimal
     expected_ending_equity: Decimal
     residual: Decimal
-    reconciles: bool
+    is_reconciled: bool
 
 
-class _ConservationAccumulator:
-    """Tracks pure ex-fee cost pools and 7-term period sums per account/instrument."""
+class _CumulativeConservationState:
+    """Cumulative ex-fee cost pools and 7-term buckets for one as-of replay."""
 
-    def __init__(self, opening_as_of: str) -> None:
-        self.opening_as_of = opening_as_of
+    def __init__(self) -> None:
         self.qty_by_key: dict[tuple[str, InstrumentId], Decimal] = {}
         self.pure_cost_by_key: dict[tuple[str, InstrumentId], Decimal] = {}
-        self.opening_captured = False
-        self.opening_pure_cost_total = _ZERO
         self.net_external_inflow = _ZERO
         self.realized_price_pnl = _ZERO
         self.pretax_cash_dividends = _ZERO
         self.dividend_and_withholding_taxes = _ZERO
         self.trading_fees_and_charges = _ZERO
 
-    def capture_opening(self) -> None:
-        if not self.opening_captured:
-            self.opening_pure_cost_total = _money(
-                sum(self.pure_cost_by_key.values(), _ZERO)
-            )
-            self.opening_captured = True
+    @property
+    def total_pure_cost(self) -> Decimal:
+        return _money(sum(self.pure_cost_by_key.values(), _ZERO))
 
     def _consume_pure_cost(
         self,
@@ -701,21 +695,6 @@ class _ConservationAccumulator:
         self.pure_cost_by_key[key] = _money(cur_cost - consumed)
         return consumed
 
-    def _apply_cash_only(self, ev: AccountEvent) -> None:
-        et = ev.event_type
-        if et in {
-            AccountEventType.OPENING_CASH,
-            AccountEventType.DEPOSIT,
-            AccountEventType.WITHDRAWAL,
-        }:
-            self.net_external_inflow += ev.net_cash
-        elif et in {AccountEventType.DIVIDEND, AccountEventType.INTEREST}:
-            self.pretax_cash_dividends += ev.net_cash
-        elif et is AccountEventType.TAX:
-            self.dividend_and_withholding_taxes += -ev.net_cash
-        elif et is AccountEventType.FEE:
-            self.trading_fees_and_charges += -ev.net_cash
-
     def _add_position_cost(
         self,
         key: tuple[str, InstrumentId],
@@ -727,61 +706,74 @@ class _ConservationAccumulator:
             self.pure_cost_by_key.get(key, _ZERO) + gross_amount
         )
 
-    def _apply_position(self, ev: AccountEvent, *, in_period: bool) -> None:
-        if ev.instrument_id is None:
-            return
-        key = (ev.account_id, ev.instrument_id)
-        et = ev.event_type
-        if et in {AccountEventType.BUY, AccountEventType.SELL}:
-            self._apply_trade(ev, key=key, in_period=in_period)
-        elif et in {AccountEventType.OPENING_POSITION, AccountEventType.TRANSFER_IN}:
-            self._add_position_cost(key, ev.quantity, ev.gross_amount)
-            if in_period:
-                self.net_external_inflow += ev.gross_amount
-        elif et is AccountEventType.TRANSFER_OUT:
-            out_cost = self._consume_pure_cost(key, ev.quantity)
-            if in_period:
-                self.net_external_inflow -= out_cost
-        elif et in {AccountEventType.SPLIT, AccountEventType.MERGE}:
-            direction = Decimal("-1") if et is AccountEventType.MERGE else _ONE
-            self.qty_by_key[key] = (
-                self.qty_by_key.get(key, _ZERO) + direction * ev.quantity
-            )
-
     def _apply_trade(
         self,
         ev: AccountEvent,
         *,
+        eff_type: AccountEventType,
         key: tuple[str, InstrumentId],
-        in_period: bool,
     ) -> None:
-        if ev.event_type is AccountEventType.BUY:
+        if eff_type is AccountEventType.BUY:
             self._add_position_cost(key, ev.quantity, ev.gross_amount)
-            if in_period:
-                self.trading_fees_and_charges += (-ev.net_cash) - ev.gross_amount
+            self.trading_fees_and_charges += (-ev.net_cash) - ev.gross_amount
             return
         sold_cost = self._consume_pure_cost(key, ev.quantity)
-        if in_period:
-            self.realized_price_pnl += ev.gross_amount - sold_cost
-            self.trading_fees_and_charges += ev.gross_amount - ev.net_cash
+        self.realized_price_pnl += ev.gross_amount - sold_cost
+        self.trading_fees_and_charges += ev.gross_amount - ev.net_cash
+
+    def _apply_position(
+        self,
+        ev: AccountEvent,
+        *,
+        eff_type: AccountEventType,
+    ) -> None:
+        if ev.instrument_id is None:
+            return
+        key = (ev.account_id, ev.instrument_id)
+        if eff_type in {AccountEventType.BUY, AccountEventType.SELL}:
+            self._apply_trade(ev, eff_type=eff_type, key=key)
+        elif eff_type in {
+            AccountEventType.OPENING_POSITION,
+            AccountEventType.TRANSFER_IN,
+        }:
+            self._add_position_cost(key, ev.quantity, ev.gross_amount)
+            self.net_external_inflow += ev.gross_amount
+        elif eff_type is AccountEventType.TRANSFER_OUT:
+            self.net_external_inflow -= self._consume_pure_cost(key, ev.quantity)
+        elif eff_type in {AccountEventType.SPLIT, AccountEventType.MERGE}:
+            direction = Decimal("-1") if eff_type is AccountEventType.MERGE else _ONE
+            self.qty_by_key[key] = (
+                self.qty_by_key.get(key, _ZERO) + direction * ev.quantity
+            )
 
     def apply(self, ev: AccountEvent) -> None:
-        in_period = ev.trade_date > self.opening_as_of
-        if in_period:
-            self.capture_opening()
-        if ev.event_type in {
+        eff_type = ev.replacement_event_type or ev.event_type
+        if eff_type in {
             AccountEventType.OPENING_CASH,
             AccountEventType.DEPOSIT,
             AccountEventType.WITHDRAWAL,
-            AccountEventType.DIVIDEND,
-            AccountEventType.INTEREST,
-            AccountEventType.TAX,
-            AccountEventType.FEE,
         }:
-            if in_period:
-                self._apply_cash_only(ev)
+            self.net_external_inflow += ev.net_cash
+        elif eff_type in {AccountEventType.DIVIDEND, AccountEventType.INTEREST}:
+            self.pretax_cash_dividends += ev.net_cash
+        elif eff_type is AccountEventType.TAX:
+            self.dividend_and_withholding_taxes += -ev.net_cash
+        elif eff_type is AccountEventType.FEE:
+            self.trading_fees_and_charges += -ev.net_cash
         else:
-            self._apply_position(ev, in_period=in_period)
+            self._apply_position(ev, eff_type=eff_type)
+
+
+def _replay_cumulative_conservation(
+    events: Sequence[AccountEvent],
+    *,
+    as_of: str,
+) -> _CumulativeConservationState:
+    visible = tuple(ev for ev in events if ev.trade_date <= as_of)
+    state = _CumulativeConservationState()
+    for ev in resolve_effective_events(visible):
+        state.apply(ev)
+    return state
 
 
 def compute_seven_term_equity_conservation(
@@ -797,10 +789,10 @@ def compute_seven_term_equity_conservation(
     """
     Compute the exact 7-term ``Decimal`` equity conservation identity.
 
-    Uses pure ex-fee acquisition cost tracking so realized price PnL and
-    unrealized PnL delta never double-count trading commissions or stamp duty,
-    and guarantees ``residual == Decimal("0.00")`` across arbitrary deposits,
-    withdrawals, trades, dividends, withholding taxes, fees, and splits/merges.
+    Differencing independent cumulative replays at ``opening_as_of`` and
+    ``ending_as_of`` guarantees ``residual == Decimal("0.00")`` even across
+    post-opening reversals/corrections of pre-opening events, out-of-order
+    backdated appends, splits/merges, and multi-account consolidated ledgers.
     """
     if ending_as_of < opening_as_of:
         raise PortfolioError(
@@ -820,27 +812,34 @@ def compute_seven_term_equity_conservation(
         valuation_prices=ending_prices,
     )
 
-    visible_through_end = tuple(ev for ev in events if ev.trade_date <= ending_as_of)
-    acc = _ConservationAccumulator(opening_as_of)
-    for ev in resolve_effective_events(visible_through_end):
-        acc.apply(ev)
-    acc.capture_opening()
+    open_state = _replay_cumulative_conservation(events, as_of=opening_as_of)
+    end_state = _replay_cumulative_conservation(events, as_of=ending_as_of)
 
-    ending_pure_cost_total = _money(sum(acc.pure_cost_by_key.values(), _ZERO))
     opening_mv = _money(sum((p.market_value for p in open_snap.positions), _ZERO))
     ending_mv = _money(sum((p.market_value for p in end_snap.positions), _ZERO))
     unrealized_pnl_delta = _money(
-        (ending_mv - ending_pure_cost_total)
-        - (opening_mv - acc.opening_pure_cost_total)
+        (ending_mv - end_state.total_pure_cost)
+        - (opening_mv - open_state.total_pure_cost)
     )
 
     opening_equity = _money(open_snap.total_value)
     ending_equity = _money(end_snap.total_value)
-    net_external_inflow = _money(acc.net_external_inflow)
-    realized_price_pnl = _money(acc.realized_price_pnl)
-    pretax_cash_dividends = _money(acc.pretax_cash_dividends)
-    dividend_and_withholding_taxes = _money(acc.dividend_and_withholding_taxes)
-    trading_fees_and_charges = _money(acc.trading_fees_and_charges)
+    net_external_inflow = _money(
+        end_state.net_external_inflow - open_state.net_external_inflow
+    )
+    realized_price_pnl = _money(
+        end_state.realized_price_pnl - open_state.realized_price_pnl
+    )
+    pretax_cash_dividends = _money(
+        end_state.pretax_cash_dividends - open_state.pretax_cash_dividends
+    )
+    dividend_and_withholding_taxes = _money(
+        end_state.dividend_and_withholding_taxes
+        - open_state.dividend_and_withholding_taxes
+    )
+    trading_fees_and_charges = _money(
+        end_state.trading_fees_and_charges - open_state.trading_fees_and_charges
+    )
 
     expected_ending = _money(
         opening_equity
@@ -866,5 +865,5 @@ def compute_seven_term_equity_conservation(
         ending_equity=ending_equity,
         expected_ending_equity=expected_ending,
         residual=residual,
-        reconciles=(residual == Decimal("0.00")),
+        is_reconciled=(residual == Decimal("0.00")),
     )

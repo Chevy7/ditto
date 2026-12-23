@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ae38ed672d5cd9cf50d99263eeda69912f25a5e5c2dab57035f9c35dc1270e14
+ * Schema SHA-256: 85570e50d7f3be39eeeeb13439e8453e59de082922b1999c216b2cdebca2adde
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -2508,7 +2508,7 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["account_id"],
-      "query": ["end_date", "start_date"],
+      "query": ["end_date", "phase", "start_date"],
     },
   },
   "get /api/v1/portfolio/comparison": {

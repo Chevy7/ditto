@@ -794,7 +794,7 @@ class SevenTermEquityConservationResponse(BaseModel):
     ending_equity: Decimal
     expected_ending_equity: Decimal
     residual: Decimal
-    reconciles: bool
+    is_reconciled: bool
 
 
 class AccountPerformanceSummaryResponse(BaseModel):

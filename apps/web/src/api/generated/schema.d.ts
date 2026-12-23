@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ae38ed672d5cd9cf50d99263eeda69912f25a5e5c2dab57035f9c35dc1270e14
+ * Schema SHA-256: 85570e50d7f3be39eeeeb13439e8453e59de082922b1999c216b2cdebca2adde
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -16911,7 +16911,7 @@ export interface components {
         };
         /**
          * PendingCorporateActionResponse
-         * @description One unbooked Manual ex-date dividend/split or sell-date FIFO dividend tax card.
+         * @description One unbooked Manual dividend, split, or FIFO dividend tax confirmation.
          */
         PendingCorporateActionResponse: {
             /** Account Id */
@@ -19666,6 +19666,8 @@ export interface components {
             ending_equity: string;
             /** Expected Ending Equity */
             expected_ending_equity: string;
+            /** Is Reconciled */
+            is_reconciled: boolean;
             /** Net External Inflow */
             net_external_inflow: string;
             /** Opening As Of */
@@ -19676,8 +19678,6 @@ export interface components {
             pretax_cash_dividends: string;
             /** Realized Price Pnl */
             realized_price_pnl: string;
-            /** Reconciles */
-            reconciles: boolean;
             /** Residual */
             residual: string;
             /** Trading Fees And Charges */
@@ -31852,6 +31852,7 @@ export interface operations {
         parameters: {
             query: {
                 end_date: string;
+                phase?: components["schemas"]["QueryPhase"];
                 start_date?: string | null;
             };
             header?: {

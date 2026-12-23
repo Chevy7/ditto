@@ -53,7 +53,7 @@ class _FakeTrustService:
                 ending_equity=Decimal("108420.00"),
                 expected_ending_equity=Decimal("108420.00"),
                 residual=Decimal("0.00"),
-                reconciles=True,
+                is_reconciled=True,
             ),
         )
 
@@ -116,7 +116,15 @@ def test_account_performance_summary_and_pending_ca_routes() -> None:
         assert data["twr_rate"] == pytest.approx(0.0842)
         assert data["mwr_xirr_rate"] == pytest.approx(0.215)
         assert data["conservation"]["residual"] == "0.00"
-        assert data["conservation"]["reconciles"] is True
+        assert data["conservation"]["is_reconciled"] is True
+
+        r_pre = client.get(
+            "/api/v1/portfolio/accounts/ALL_MANUAL/performance-summary",
+            params={"end_date": "2026-05-15", "phase": "PRE_OPEN"},
+        )
+        assert r_pre.status_code == 200
+        assert r_pre.json()["data"]["end_date"] == "2026-05-14"
+        assert r_pre.json()["data"]["account_id"] == "ALL_MANUAL"
 
         r_404 = client.get(
             "/api/v1/portfolio/accounts/missing/performance-summary",

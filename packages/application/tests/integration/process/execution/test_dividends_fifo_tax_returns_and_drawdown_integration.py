@@ -620,9 +620,449 @@ def test_paper_auto_follow_books_dividend_and_sell_fifo_tax_and_manual_pending_c
         start_date=date(2026, 5, 4),
         end_date=date(2026, 5, 15),
     )
-    assert perf.conservation.reconciles is True
+    assert perf.conservation.is_reconciled is True
     assert perf.conservation.residual == Decimal("0.00")
     assert perf.conservation.pretax_cash_dividends == Decimal("1000.00")
     assert perf.conservation.dividend_and_withholding_taxes == Decimal("200.00")
     assert perf.twr_rate is not None
     assert perf.mwr_xirr_rate is not None
+
+
+@pytest.mark.pit
+@pytest.mark.integration
+def test_pit_superseded_cancelled_dividends_and_unsplit_stock_div_ruling(
+    tmp_path: Path,
+) -> None:
+    """PIT dividend loader filters superseded_date first & maps unsplit stock_div."""
+    from ditto_data.lake.dividends import load_implemented_statutory_dividends
+    from ditto_kernel.query_clock import QueryClock
+
+    _ref_store, _cat_store, writer, lake_query = _setup_lake(tmp_path)
+
+    # Write a dividend v1 superseded on 2026-05-09 by a cancelled v2
+    _write_corp_dividends(
+        writer,
+        [
+            {
+                "event_key": "101:2026-05-08:v1",
+                "instrument_id": 101,
+                "ann_date": date(2026, 5, 4),
+                "available_date": date(2026, 5, 4),
+                "ex_date": date(2026, 5, 8),
+                "record_date": date(2026, 5, 7),
+                "pay_date": date(2026, 5, 8),
+                "stage": "实施",
+                "cash_div_per_share_pretax": 1.0,
+                "bonus_share_ratio": 0.0,
+                "transfer_share_ratio": 0.0,
+                "stock_div_per_share": 0.5,  # Unsplit fallback -> tax-exempt transfer
+                "is_cancelled": False,
+                "superseded_date": date(2026, 5, 9),
+            },
+            {
+                "event_key": "101:2026-05-08:v2",
+                "instrument_id": 101,
+                "ann_date": date(2026, 5, 9),
+                "available_date": date(2026, 5, 9),
+                "ex_date": date(2026, 5, 8),
+                "record_date": date(2026, 5, 7),
+                "pay_date": date(2026, 5, 8),
+                "stage": "取消",
+                "cash_div_per_share_pretax": 0.0,
+                "bonus_share_ratio": 0.0,
+                "transfer_share_ratio": 0.0,
+                "stock_div_per_share": 0.0,
+                "is_cancelled": True,
+                "superseded_date": date(9999, 12, 31),
+            },
+        ],
+    )
+
+    # On 2026-05-08 (before supersession): v1 is active; unsplit -> transfer
+    divs_before = load_implemented_statutory_dividends(
+        lake_query,
+        instrument_ids=[101],
+        clock=QueryClock.post_close(date(2026, 5, 8)),
+    )
+    assert len(divs_before) == 1
+    assert divs_before[0].cash_div_per_share_pretax == pytest.approx(1.0)
+    assert divs_before[0].bonus_share_ratio == pytest.approx(0.0)
+    assert divs_before[0].transfer_share_ratio == pytest.approx(0.5)
+
+    # On 2026-05-10 (after v1 was superseded by cancelled v2): v1 MUST NOT leak back!
+    divs_after = load_implemented_statutory_dividends(
+        lake_query,
+        instrument_ids=[101],
+        clock=QueryClock.post_close(date(2026, 5, 10)),
+    )
+    assert divs_after == ()
+
+
+@pytest.mark.integration
+def test_paper_sleep_catchup_missed_ex_dates_and_cash_cap(
+    tmp_path: Path,
+) -> None:
+    """Paper sync catches up missed ex-dates after sleep idempotently."""
+    ref_store, cat_store, writer, lake_query = _setup_lake(tmp_path)
+    _write_eq_bars(
+        writer,
+        [
+            {
+                "instrument_id": 101,
+                "trade_date": date(2026, 5, 4),
+                "open": 20.0,
+                "high": 20.0,
+                "low": 20.0,
+                "close": 20.0,
+                "pre_close": 20.0,
+            },
+            {
+                "instrument_id": 101,
+                "trade_date": date(2026, 5, 8),
+                "open": 19.0,
+                "high": 19.0,
+                "low": 19.0,
+                "close": 19.0,
+                "pre_close": 20.0,
+            },
+            {
+                "instrument_id": 101,
+                "trade_date": date(2026, 5, 11),
+                "open": 19.0,
+                "high": 19.0,
+                "low": 19.0,
+                "close": 19.0,
+                "pre_close": 19.0,
+            },
+        ],
+    )
+    _write_corp_dividends(
+        writer,
+        [
+            {
+                "instrument_id": 101,
+                "ann_date": date(2026, 4, 25),
+                "available_date": date(2026, 4, 25),
+                "ex_date": date(2026, 5, 8),
+                "record_date": date(2026, 5, 7),
+                "pay_date": date(2026, 5, 8),
+                "cash_div_per_share_pretax": 1.0,
+                "bonus_share_ratio": 0.0,
+                "transfer_share_ratio": 0.0,
+            }
+        ],
+    )
+
+    ws_pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    ws_client = SQLiteClient(ws_pool)
+    journal = SqliteAccountEventJournal(ws_client)
+    paper_store = SqlitePaperSessionStore(ws_client)
+    sig_store = SQLiteEodSignalStore(ws_pool)
+    sig_store.init_schema()
+    strat_store = SQLiteStrategySpecStore(ws_pool)
+    strat_store.init_schema()
+
+    paper_acct = AccountDefinition(
+        account_id="paper-sleep",
+        kind=AccountKind.PAPER,
+        name="Paper Sleep",
+        opened_at=datetime(2026, 5, 1, 0, 0, tzinfo=UTC),
+    )
+    journal.create_account(paper_acct)
+    journal.append(
+        create_account_event(
+            account=paper_acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.OPENING_CASH,
+                event_id="ps-open",
+                trade_date="2026-05-04",
+                settlement_date="2026-05-04",
+                recorded_at=_NOW,
+                idempotency_key="ps-open",
+                actor="paper_engine",
+                source=AccountEventSource.PAPER_ENGINE,
+                gross_amount=Decimal("20000.00"),
+            ),
+        )
+    )
+    journal.append(
+        create_account_event(
+            account=paper_acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.BUY,
+                event_id="ps-buy",
+                trade_date="2026-05-04",
+                settlement_date="2026-05-04",
+                recorded_at=_NOW + timedelta(seconds=1),
+                idempotency_key="ps-buy",
+                actor="paper_engine",
+                source=AccountEventSource.PAPER_ENGINE,
+                instrument_id=InstrumentId(101),
+                ts_code="600519.SH",
+                quantity=Decimal("1000"),
+                price=Decimal("20.00"),
+                gross_amount=Decimal("20000.00"),
+            ),
+        )
+    )
+
+    auto = Wave2EodSignalAutomation(
+        stores=Wave2AutomationStores(
+            strategy_store=strat_store,
+            signal_store=sig_store,
+            reference_store=ref_store,
+            paper_store=paper_store,
+            account_journal=journal,
+            catalog_store=cat_store,
+        ),
+        panel_builder=MagicMock(spec=FactorPanelBuilder),
+        lake_query=lake_query,
+        operate_paper=OperatePaperSession(
+            store=paper_store,
+            account_journal=journal,
+        ),
+        clock_fn=lambda: _NOW,
+    )
+
+    # Workstation slept across 2026-05-08 and woke up on 2026-05-11 -> catch up!
+    booked = auto.sync_paper_corporate_actions(
+        account_id="paper-sleep",
+        trade_date=date(2026, 5, 11),
+    )
+    assert booked == 1
+    divs = [
+        e
+        for e in journal.list_events("paper-sleep")
+        if e.event_type is AccountEventType.DIVIDEND
+    ]
+    assert len(divs) == 1
+    assert divs[0].trade_date == "2026-05-08"
+    assert divs[0].gross_amount == Decimal("1000.00")
+
+    # Idempotent re-run books 0 duplicates
+    assert (
+        auto.sync_paper_corporate_actions(
+            account_id="paper-sleep",
+            trade_date=date(2026, 5, 11),
+        )
+        == 0
+    )
+
+
+@pytest.mark.integration
+def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """Same-day sells emit distinct tax items; ALL_MANUAL & strict TWR fail-closed."""
+    ref_store, _cat_store, writer, lake_query = _setup_lake(tmp_path)
+    _write_eq_bars(
+        writer,
+        [
+            {
+                "instrument_id": 101,
+                "trade_date": d,
+                "open": px,
+                "high": px,
+                "low": px,
+                "close": px,
+                "pre_close": px,
+            }
+            for d, px in [
+                (date(2026, 5, 4), 20.0),
+                (date(2026, 5, 5), 21.0),
+                (date(2026, 5, 6), 22.0),
+                (date(2026, 5, 7), 22.0),
+                (date(2026, 5, 8), 21.0),
+                (date(2026, 5, 11), 22.0),
+            ]
+        ],
+    )
+    _write_corp_dividends(
+        writer,
+        [
+            {
+                "instrument_id": 101,
+                "ann_date": date(2026, 5, 4),
+                "available_date": date(2026, 5, 4),
+                "ex_date": date(2026, 5, 8),
+                "record_date": date(2026, 5, 7),
+                "pay_date": date(2026, 5, 8),
+                "cash_div_per_share_pretax": 1.0,
+                "bonus_share_ratio": 0.0,
+                "transfer_share_ratio": 0.0,
+            }
+        ],
+    )
+
+    ws_pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    ws_client = SQLiteClient(ws_pool)
+    journal = SqliteAccountEventJournal(ws_client)
+    m1 = AccountDefinition(
+        account_id="manual-1",
+        name="主实盘",
+        kind=AccountKind.MANUAL,
+        opened_at=_NOW,
+    )
+    m2 = AccountDefinition(
+        account_id="manual-2",
+        name="副实盘",
+        kind=AccountKind.MANUAL,
+        opened_at=_NOW,
+    )
+    journal.create_account(m1)
+    journal.create_account(m2)
+    journal.append(
+        create_account_event(
+            account=m1,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.OPENING_CASH,
+                event_id="m1-open",
+                trade_date="2026-05-04",
+                settlement_date="2026-05-04",
+                recorded_at=_NOW,
+                idempotency_key="m1-open",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("100000.00"),
+            ),
+        )
+    )
+    journal.append(
+        create_account_event(
+            account=m1,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.BUY,
+                event_id="m1-buy",
+                trade_date="2026-05-04",
+                settlement_date="2026-05-04",
+                recorded_at=_NOW + timedelta(seconds=1),
+                idempotency_key="m1-buy",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(101),
+                quantity=Decimal("1000"),
+                price=Decimal("20.00"),
+                gross_amount=Decimal("20000.00"),
+            ),
+        )
+    )
+    # Book two separate sells on the SAME day (2026-05-11)
+    for sell_idx in (1, 2):
+        journal.append(
+            create_account_event(
+                account=m1,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.SELL,
+                    event_id=f"m1-sell-{sell_idx}",
+                    trade_date="2026-05-11",
+                    settlement_date="2026-05-11",
+                    recorded_at=_NOW + timedelta(seconds=10 + sell_idx),
+                    idempotency_key=f"m1-sell-{sell_idx}",
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(101),
+                    quantity=Decimal("400"),
+                    price=Decimal("22.00"),
+                    gross_amount=Decimal("8800.00"),
+                ),
+            )
+        )
+    # Book tax for ONLY sell-1 -> sell-2 MUST remain pending!
+    journal.append(
+        create_account_event(
+            account=m1,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.TAX,
+                event_id="m1-tax-1",
+                trade_date="2026-05-11",
+                settlement_date="2026-05-11",
+                recorded_at=_NOW + timedelta(seconds=20),
+                idempotency_key="manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-1",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(101),
+                gross_amount=Decimal("80.00"),
+            ),
+        )
+    )
+
+    # m2 has OPENING_CASH on 2026-05-04 + DEPOSIT with flow_position=None on 2026-05-06
+    journal.append(
+        create_account_event(
+            account=m2,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.OPENING_CASH,
+                event_id="m2-open",
+                trade_date="2026-05-04",
+                settlement_date="2026-05-04",
+                recorded_at=_NOW,
+                idempotency_key="m2-open",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("50000.00"),
+            ),
+        )
+    )
+    journal.append(
+        create_account_event(
+            account=m2,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.DEPOSIT,
+                event_id="m2-dep-unknown",
+                trade_date="2026-05-06",
+                settlement_date="2026-05-06",
+                recorded_at=_NOW + timedelta(seconds=1),
+                idempotency_key="m2-dep-unknown",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("10000.00"),
+                flow_position=None,
+            ),
+        )
+    )
+
+    trust_svc = AccountTrustQueryService(
+        journal=journal,
+        lake_query=lake_query,
+        reference_store=ref_store,
+    )
+    pending = trust_svc.list_pending_corporate_actions(
+        account_id="manual-1",
+        as_of_date=date(2026, 5, 11),
+    )
+    tax_items = [p for p in pending if p.action_kind == "dividend_tax_withholding"]
+    assert len(tax_items) == 1
+    assert (
+        tax_items[0].idempotency_key
+        == "manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-2"
+    )
+    assert tax_items[0].suggested_gross_amount == Decimal("80.00")
+
+    # Day-1 OPENING_CASH captures Day-1 buy/mark-to-market cleanly on m1
+    perf_m1 = trust_svc.get_performance_summary(
+        account_id="manual-1",
+        start_date=date(2026, 5, 4),
+        end_date=date(2026, 5, 11),
+    )
+    assert perf_m1.conservation.is_reconciled is True
+    assert perf_m1.twr_rate is not None
+    assert perf_m1.twr_rate > 0.0
+
+    # flow_position=None on m2 DEPOSIT MUST fail closed (twr_rate is None)
+    perf_m2 = trust_svc.get_performance_summary(
+        account_id="manual-2",
+        start_date=date(2026, 5, 4),
+        end_date=date(2026, 5, 11),
+    )
+    assert perf_m2.twr_rate is None
+    assert perf_m2.conservation.is_reconciled is True
+
+    # ALL_MANUAL consolidated performance summary reconciles to 0.00
+    perf_all = trust_svc.get_performance_summary(
+        account_id="ALL_MANUAL",
+        start_date=date(2026, 5, 4),
+        end_date=date(2026, 5, 11),
+    )
+    assert perf_all.account_id == "ALL_MANUAL"
+    assert perf_all.conservation.is_reconciled is True
+    assert perf_all.conservation.residual == Decimal("0.00")

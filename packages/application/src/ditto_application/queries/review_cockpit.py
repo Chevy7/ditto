@@ -44,7 +44,6 @@ from ditto_portfolio.account_returns import (
     ValuationObservation,
     compute_return_series,
     compute_seven_term_equity_conservation,
-    compute_xirr_rate,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
 from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
@@ -86,6 +85,7 @@ from ditto_application.queries._review_cockpit_attribution import (
     resolve_benchmark_index_code,
     resolve_veto_policy,
 )
+from ditto_application.queries.dividend_actions import compute_period_xirr_rate
 from ditto_application.queries.portfolio_risk import (
     ExposureBarItem,
     PortfolioRiskOverviewQueryService,
@@ -421,15 +421,13 @@ class ReviewCockpitQueryService:
             period_events=period_events,
         )
         r_count = sum(1 for t in trades if t.realized_r is not None)
-        twr_rate = self._account_period_return(
+        twr_rate = self._strict_period_twr(
             account_id=account_id,
             start_date=start_date,
             end_date=end_date,
-            start_prices=start_prices,
-            end_prices=end_prices,
         )
-        mwr_xirr_rate = self._compute_period_xirr(
-            effective_visible=effective_visible,
+        mwr_xirr_rate = compute_period_xirr_rate(
+            effective_events=effective_visible,
             start_date=start_date,
             end_date=end_date,
             opening_equity=opening_snap.total_value,
@@ -464,43 +462,89 @@ class ReviewCockpitQueryService:
             equity_conservation=equity_conservation,
         )
 
-    @staticmethod
-    def _compute_period_xirr(
+    def _strict_period_twr(
+        self,
         *,
-        effective_visible: Sequence[AccountEvent],
+        account_id: str,
         start_date: date,
         end_date: date,
-        opening_equity: Decimal,
-        ending_equity: Decimal,
     ) -> float | None:
+        """Compute strict linked TWR (ALL_MANUAL safe, fail-closed on gaps)."""
+        account, all_events, rebuilder = self._resolve_account_stream(account_id)
+        visible = _events_up_to(all_events, end_date)
+        if not visible:
+            return None
+        eff = self._resolve_effective_for_stream(
+            account_id=account_id, visible_events=visible
+        )
         prior_day = start_date - timedelta(days=1)
         s_iso = start_date.isoformat()
         e_iso = end_date.isoformat()
-        flows: list[tuple[date, Decimal]] = []
-        if opening_equity > Decimal("0"):
-            flows.append((prior_day, -opening_equity))
-        for ev in effective_visible:
-            if not (s_iso <= ev.trade_date <= e_iso):
-                continue
-            ev_d = date.fromisoformat(ev.trade_date)
-            et = ev.replacement_event_type or ev.event_type
-            if et in {
-                AccountEventType.OPENING_CASH,
-                AccountEventType.DEPOSIT,
-                AccountEventType.WITHDRAWAL,
-            }:
-                flows.append((ev_d, -ev.net_cash))
-            elif et in {
-                AccountEventType.OPENING_POSITION,
-                AccountEventType.TRANSFER_IN,
-            }:
-                flows.append((ev_d, -ev.gross_amount))
-            elif et is AccountEventType.TRANSFER_OUT:
-                flows.append((ev_d, ev.gross_amount))
-        if ending_equity > Decimal("0"):
-            flows.append((end_date, ending_equity))
-        xirr_dec = compute_xirr_rate(flows)
-        return float(xirr_dec) if xirr_dec is not None else None
+        cal_days = self._reference_store.list_trading_days(start_date, end_date)
+        ev_days = {
+            date.fromisoformat(ev.trade_date)
+            for ev in eff
+            if s_iso <= ev.trade_date <= e_iso
+        }
+        obs_days = sorted({prior_day, *cal_days, *ev_days, end_date})
+        acct_iids = sorted(
+            {int(ev.instrument_id) for ev in eff if ev.instrument_id is not None}
+        )
+        raw_closes = (
+            load_raw_close_series(
+                self._lake_query,
+                instrument_ids=acct_iids,
+                start_date=shift_date_clamped(prior_day, -15),
+                end_date=end_date,
+            )
+            if acct_iids
+            else {}
+        )
+        prior_snap = rebuilder.rebuild(
+            account=account,
+            events=visible,
+            as_of=prior_day.isoformat(),
+            valuation_prices=_prices_on_day(raw_closes, acct_iids, prior_day),
+        )
+        day1_open = sum(
+            (
+                ev.net_cash
+                for ev in eff
+                if ev.trade_date == s_iso
+                and (ev.replacement_event_type or ev.event_type)
+                is AccountEventType.OPENING_CASH
+            ),
+            Decimal("0"),
+        )
+        seed_day1 = prior_snap.total_value == Decimal("0") and day1_open > Decimal("0")
+        flows = _collect_strict_twr_flows(
+            eff=eff, s_iso=s_iso, e_iso=e_iso, seed_day1=seed_day1
+        )
+        if flows is None:
+            return None
+        valuations = tuple(
+            ValuationObservation(
+                on_date=d.isoformat(),
+                total_value=(
+                    day1_open
+                    if d == prior_day and seed_day1
+                    else rebuilder.rebuild(
+                        account=account,
+                        events=visible,
+                        as_of=d.isoformat(),
+                        valuation_prices=_prices_on_day(raw_closes, acct_iids, d),
+                    ).total_value
+                ),
+            )
+            for d in obs_days
+        )
+        series = compute_return_series(
+            observations=valuations,
+            flows=flows,
+        )
+        if len(series.segments) == 1 and series.segments[0].linked_return is not None:
+            return float(series.segments[0].linked_return)
+        return None
 
     def list_trades(
         self,
@@ -1757,3 +1801,57 @@ def _events_up_to(
 ) -> tuple[AccountEvent, ...]:
     cutoff = end_date.isoformat()
     return tuple(e for e in events if e.trade_date <= cutoff)
+
+
+def _prices_on_day(
+    raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]],
+    iids: list[int],
+    on_day: date,
+) -> dict[InstrumentId, Decimal]:
+    return {
+        InstrumentId(iid): px
+        for iid in iids
+        if (px := latest_series_value_on_or_before(raw_closes.get(iid, ()), on_day))
+        is not None
+    }
+
+
+def _collect_strict_twr_flows(
+    *,
+    eff: Iterable[AccountEvent],
+    s_iso: str,
+    e_iso: str,
+    seed_day1: bool,
+) -> tuple[ExternalFlow, ...] | None:
+    flows: list[ExternalFlow] = []
+    for ev in eff:
+        if not (s_iso <= ev.trade_date <= e_iso):
+            continue
+        et = ev.replacement_event_type or ev.event_type
+        if et is AccountEventType.OPENING_CASH:
+            if seed_day1 and ev.trade_date == s_iso:
+                continue
+            flows.append(
+                ExternalFlow(
+                    on_date=ev.trade_date,
+                    amount=ev.net_cash,
+                    kind=ExternalFlowKind.CASH,
+                    position=FlowPosition.START_OF_DAY,
+                )
+            )
+        elif et in {AccountEventType.DEPOSIT, AccountEventType.WITHDRAWAL}:
+            flows.append(
+                ExternalFlow(
+                    on_date=ev.trade_date,
+                    amount=ev.net_cash,
+                    kind=ExternalFlowKind.CASH,
+                    position=ev.flow_position,
+                )
+            )
+        elif et in {
+            AccountEventType.OPENING_POSITION,
+            AccountEventType.TRANSFER_IN,
+            AccountEventType.TRANSFER_OUT,
+        }:
+            return None
+    return tuple(flows)

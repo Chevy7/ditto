@@ -75,13 +75,23 @@ export function HomePage({
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [bookingActionId, setBookingActionId] = useState<string | null>(null);
+	const [bookingErrorText, setBookingErrorText] = useState<string | null>(null);
 	const bookPendingActionMutation = useMutation({
 		mutationFn: async (item: TodayPendingCorporateActionViewModel) => {
 			setBookingActionId(item.actionId);
+			setBookingErrorText(null);
 			await bookTodayPendingCorporateAction(item);
 		},
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: todaySummaryKeys.all });
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: todaySummaryKeys.all }),
+				queryClient.invalidateQueries({ queryKey: ["pending-corporate-actions"] }),
+				queryClient.invalidateQueries({ queryKey: ["account-performance-summary"] }),
+				queryClient.invalidateQueries({ queryKey: ["trading"] }),
+			]);
+		},
+		onError: (err) => {
+			setBookingErrorText(describeApiError(err));
 		},
 		onSettled: () => {
 			setBookingActionId(null);
@@ -341,6 +351,11 @@ export function HomePage({
 									前往实盘账本查看全部
 								</Link>
 							</div>
+							{bookingErrorText && (
+								<p role="alert" data-testid="today-pending-ca-error" className="mt-1 text-(--risk-critical-fg)">
+									入账失败：{bookingErrorText}
+								</p>
+							)}
 							<div className="mt-1.5 space-y-1">
 								{vm.pendingCorporateActions.slice(0, 3).map((item) => (
 									<div

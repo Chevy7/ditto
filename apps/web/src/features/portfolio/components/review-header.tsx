@@ -21,6 +21,7 @@ import {
 	buildTradesCsv,
 	fmtReviewMoney,
 	fmtReviewSignedMoney,
+	mapReviewPerformanceMetrics,
 	REVIEW_TAB_OPTIONS,
 	type ReviewPeriodPreset,
 	type ReviewTabId,
@@ -102,6 +103,7 @@ export function ReviewHeader({
 	onOpenBlindReplay,
 }: ReviewHeaderProps) {
 	const conclusion = buildReviewConclusionHeadline(cockpit);
+	const performanceMetrics = mapReviewPerformanceMetrics(cockpit);
 	const cash = cockpit?.cash_identity;
 
 	const pushReviewTrail = (selectionKey: string, focusSelector: string) => {
@@ -394,36 +396,36 @@ export function ReviewHeader({
 									</Link>
 								</div>
 								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap font-tabular text-(--text-tertiary)">
-									{cockpit.twr_rate !== null && cockpit.twr_rate !== undefined && (
+									{performanceMetrics.twrRate !== null && (
 										<span data-testid="review-twr-rate" className="text-(--text-secondary)">
 											TWR{" "}
 											<strong className="text-(--text-primary)">
-												{cockpit.twr_rate >= 0 ? "+" : ""}
-												{(cockpit.twr_rate * 100).toFixed(2)}%
+												{performanceMetrics.twrRate >= 0 ? "+" : ""}
+												{(performanceMetrics.twrRate * 100).toFixed(2)}%
 											</strong>
 										</span>
 									)}
-									{cockpit.mwr_xirr_rate !== null && cockpit.mwr_xirr_rate !== undefined && (
+									{performanceMetrics.mwrXirrRate !== null && (
 										<span data-testid="review-xirr-rate" className="text-(--text-secondary)">
 											XIRR{" "}
 											<strong className="text-(--text-primary)">
-												{cockpit.mwr_xirr_rate >= 0 ? "+" : ""}
-												{(cockpit.mwr_xirr_rate * 100).toFixed(2)}%
+												{performanceMetrics.mwrXirrRate >= 0 ? "+" : ""}
+												{(performanceMetrics.mwrXirrRate * 100).toFixed(2)}%
 											</strong>
 										</span>
 									)}
-									{cockpit.equity_conservation && (
+									{performanceMetrics.conservation && (
 										<span
 											data-testid="review-seven-term-conservation"
 											className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-												cockpit.equity_conservation.reconciles
+												performanceMetrics.conservation.isReconciled
 													? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
 													: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
 											}`}
 										>
-											{cockpit.equity_conservation.reconciles
+											{performanceMetrics.conservation.isReconciled
 												? "7项守恒 0.00"
-												: `7项残差 ${cockpit.equity_conservation.residual}`}
+												: `7项残差 ${performanceMetrics.conservation.residual.toFixed(2)}`}
 										</span>
 									)}
 									<span data-testid="review-cash-equation">

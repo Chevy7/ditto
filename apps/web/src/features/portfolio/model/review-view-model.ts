@@ -3,6 +3,31 @@ import type {
 	TagExpectancyRowResponse,
 	TradeReplayMetricsResponse,
 } from "../api/review-cockpit";
+import {
+	mapSevenTermConservationDtoToViewModel,
+	type SevenTermConservationViewModel,
+} from "./account-trust-view-model";
+
+export interface ReviewPerformanceMetricsViewModel {
+	readonly twrRate: number | null;
+	readonly mwrXirrRate: number | null;
+	readonly conservation: SevenTermConservationViewModel | null;
+}
+
+export function mapReviewPerformanceMetrics(
+	cockpit: ReviewCockpitResponse | undefined,
+): ReviewPerformanceMetricsViewModel {
+	if (!cockpit) {
+		return { twrRate: null, mwrXirrRate: null, conservation: null };
+	}
+	return {
+		twrRate: cockpit.twr_rate ?? null,
+		mwrXirrRate: cockpit.mwr_xirr_rate ?? null,
+		conservation: cockpit.equity_conservation
+			? mapSevenTermConservationDtoToViewModel(cockpit.equity_conservation)
+			: null,
+	};
+}
 
 export type ReviewTabId = "attribution" | "tca" | "tags" | "blind";
 export type ReviewPeriodPreset = "week" | "month" | "quarter" | "custom";

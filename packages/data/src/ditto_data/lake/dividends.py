@@ -1239,10 +1239,20 @@ def _load_active_events_safe(
             clock=clock,
             instrument_ids=instrument_ids,
         )
-    except Exception:
+    except FileNotFoundError:
         return pl.DataFrame()
-    if not frame.is_empty() and "is_cancelled" in frame.columns:
-        return frame.filter(~pl.col("is_cancelled").fill_null(False))
+    if frame.is_empty():
+        return frame
+    # PIT invariant: restrict to currently active (non-superseded) versions at
+    # clock BEFORE dropping cancelled rows so a T1 row cancelled/revised at T2
+    # never resurrects.
+    if "superseded_date" in frame.columns:
+        frame = frame.filter(
+            pl.col("superseded_date").is_null()
+            | (pl.col("superseded_date") > clock.as_of_date)
+        )
+    if "is_cancelled" in frame.columns:
+        frame = frame.filter(~pl.col("is_cancelled").fill_null(False))
     return frame
 
 
@@ -1254,8 +1264,9 @@ def _extract_stock_dividend_records(
     instrument_ids: list[int] | None,
     ex_date_eq: date | None,
 ) -> list[ImplementedDividendRecord]:
-    if corp_raw.is_empty():
-        return []
+    # Always invoke resolve_implemented_dividends even when corp_raw is empty so
+    # announcement-backed inject_missing rulings (e.g. omitted upstream dividends)
+    # are never short-circuited.
     resolved = resolve_implemented_dividends(
         corp_raw,
         clock=clock,
@@ -1273,9 +1284,11 @@ def _extract_stock_dividend_records(
         cash = max(0.0, _as_float(row.get("cash_div_per_share_pretax")))
         bonus = max(0.0, _as_float(row.get("bonus_share_ratio")))
         transfer = max(0.0, _as_float(row.get("transfer_share_ratio")))
+        # Never coerce unsplit stock_div_per_share into taxable bonus shares:
+        # only explicit bonus_share_ratio carries 1.00 CNY par-value tax base.
         stk_div = max(0.0, _as_float(row.get("stock_div_per_share")))
         if bonus == 0.0 and transfer == 0.0 and stk_div > 0.0:
-            bonus = stk_div
+            transfer = stk_div
         if cash > 0.0 or bonus > 0.0 or transfer > 0.0:
             records.append(
                 ImplementedDividendRecord(
