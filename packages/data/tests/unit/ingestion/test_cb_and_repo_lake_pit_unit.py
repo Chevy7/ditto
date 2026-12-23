@@ -638,3 +638,118 @@ def test_bootstrap_sync_aliases_populates_cb_profiles_and_repo_instruments(
     assert prof.underlying_instrument_id == 101
     repo_codes = {r.ts_code for r in ref_store.list_instruments(asset_class="repo")}
     assert {"204001.SH", "131810.SZ"}.issubset(repo_codes)
+
+
+def test_cb_and_repo_fetchers_use_explicit_schema_past_infer_length(
+    tmp_path: Path,
+) -> None:
+    """Leading >100 nulls in nullable columns must not fail Polars schema inference."""
+    ref_store = ReferenceStore(tmp_path)
+    dates = [date(2018, 1, 2) + timedelta(days=i) for i in range(130)]
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in dates])
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1001,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+            )
+        ]
+    )
+    date_strs = [d.strftime("%Y%m%d") for d in dates]
+
+    # First 110 rows have None in nullable float/date columns; rows 110+ carry values.
+    cb_basic = pl.DataFrame(
+        {
+            "ts_code": ["110053.SH"],
+            "bond_short_name": ["苏银转债"],
+            "stk_code": ["600519.SH"],
+            "par": [100.0],
+            "issue_size": [1_000_000.0],
+            "maturity_date": ["20300101"],
+            "list_date": ["20180102"],
+            "delist_date": [None],
+            "conv_start_date": ["20180702"],
+            "conv_end_date": ["20300101"],
+            "first_conv_price": [10.0],
+            "force_redeem_price": [13.0],
+            "put_convert_price": [7.0],
+        }
+    )
+    repo_raw = pl.DataFrame(
+        {
+            "ts_code": ["204001.SH"] * len(dates),
+            "trade_date": date_strs,
+            "open": [2.0] * len(dates),
+            "high": [2.2] * len(dates),
+            "low": [1.8] * len(dates),
+            "close": [2.1] * len(dates),
+            "pre_close": [2.0] * len(dates),
+            "weight": [2.05] * len(dates),
+            "weight_r": [None] * len(dates),
+            "amount": [None] * 110 + [68.3738] * 20,
+            "num": [None] * 110 + [120.0] * 20,
+        }
+    )
+    cb_raw = pl.DataFrame(
+        {
+            "ts_code": ["110053.SH"] * len(dates),
+            "trade_date": date_strs,
+            "open": [105.0] * len(dates),
+            "high": [106.0] * len(dates),
+            "low": [104.0] * len(dates),
+            "close": [105.5] * len(dates),
+            "pre_close": [105.0] * len(dates),
+            "vol": [None] * 110 + [50.0] * 20,
+            "amount": [None] * 110 + [52.5] * 20,
+            "bond_value": [None] * 110 + [95.0] * 20,
+            "bond_over_rate": [None] * 110 + [11.0] * 20,
+            "cb_value": [None] * 110 + [100.0] * 20,
+            "cb_over_rate": [None] * 110 + [5.5] * 20,
+        }
+    )
+    call_raw = pl.DataFrame(
+        {
+            "ts_code": ["110053.SH"],
+            "ann_date": [date_strs[109]],
+            "call_type": ["不强赎"],
+            "is_call": ["不强赎"],
+            "call_date": [dates[-1].strftime("%Y%m%d")],
+        }
+    )
+
+    client = _FakeTushareClient(
+        {
+            "cb_basic": cb_basic,
+            "repo_daily": repo_raw,
+            "cb_daily": cb_raw,
+            "cb_call": call_raw,
+            "cb_price_chg": pl.DataFrame(),
+        }
+    )
+    sync_cb_basic_and_profiles(
+        client=cast(TushareClient, client),
+        reference_store=ref_store,
+    )
+    repo_df = fetch_rate_exchange_repo_daily_dates(
+        client=cast(TushareClient, client),
+        reference_store=ref_store,
+        trade_dates=dates,
+    )
+    assert repo_df.height == 130
+    assert repo_df.schema["amount"] == pl.Float64
+    assert repo_df["amount"][-1] == pytest.approx(683738.0)
+
+    cb_df = fetch_cb_bar_daily_dates(
+        client=cast(TushareClient, client),
+        reference_store=ref_store,
+        trade_dates=dates,
+    )
+    assert cb_df.height == 130
+    assert cb_df.schema["active_call_waiver_until"] == pl.Date
+    assert cb_df["active_call_waiver_until"][-1] == dates[-1]
