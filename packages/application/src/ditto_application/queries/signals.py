@@ -7,12 +7,21 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake.lineage import (
+    DataLineageSummary,
+    build_dataset_lineage_summary,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
     load_close_prices_on,
     load_industry_map,
 )
 from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
+from ditto_features.panel.strategy_dependencies import (
+    extract_strategies_ast_datasets,
+    extract_strategy_ast_datasets,
+)
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -23,7 +32,9 @@ from ditto_portfolio.position_sizing import (
     PreTrade1RResult,
     calculate_pre_trade_1r,
 )
+from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.store import (
+    EodSignalPackage,
     EodSignalStorePort,
     StrategySpecStorePort,
 )
@@ -33,6 +44,7 @@ from ditto_application.exceptions import AppQueryError
 __all__ = [
     "SignalsQueryFacade",
     "Size1RQueryRequest",
+    "StrategyDataLineageView",
     "TodaySignalRow",
     "TodaySignalsView",
 ]
@@ -67,6 +79,15 @@ class TodaySignalRow:
 
 
 @dataclass(frozen=True, slots=True)
+class StrategyDataLineageView:
+    """Per-strategy AST-scoped data credibility summary for `/portfolio/signals`."""
+
+    strategy_id: str
+    strategy_name: str
+    summary: DataLineageSummary
+
+
+@dataclass(frozen=True, slots=True)
 class TodaySignalsView:
     """Active strategy targets vs Paper/Manual holdings on ``signal_date``."""
 
@@ -74,6 +95,8 @@ class TodaySignalsView:
     active_strategy_count: int
     signals: tuple[TodaySignalRow, ...]
     veto_count: int
+    data_lineage_summary: DataLineageSummary | None = None
+    strategy_lineage_summaries: tuple[StrategyDataLineageView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +129,7 @@ class SignalsQueryFacade:
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
         veto_store: SignalVetoStorePort | None = None,
+        catalog_store: LakeCatalogStore | None = None,
     ) -> None:
         self._strategy_store = strategy_store
         self._signal_store = signal_store
@@ -113,6 +137,7 @@ class SignalsQueryFacade:
         self._veto_store: SignalVetoStorePort | None = veto_store
         self._journal = account_journal
         self._lake_query = lake_query
+        self._catalog_store = catalog_store
         self._rebuilder = AccountLedgerRebuilder()
 
     def get_today_signals(
@@ -178,12 +203,80 @@ class SignalsQueryFacade:
                     )
                 )
 
+        lineage_summary, per_strategy_lineages = self._build_lineage_summaries(
+            signal_date=signal_date,
+            active_specs=active_specs,
+            packages=packages,
+            strategy_id=strategy_id,
+        )
         return TodaySignalsView(
             signal_date=signal_date,
             active_strategy_count=len(active_specs),
             signals=tuple(rows),
             veto_count=len(vetoes),
+            data_lineage_summary=lineage_summary,
+            strategy_lineage_summaries=per_strategy_lineages,
         )
+
+    def _build_lineage_summaries(
+        self,
+        *,
+        signal_date: date,
+        active_specs: tuple[StrategySpec, ...],
+        packages: tuple[EodSignalPackage, ...],
+        strategy_id: str | None,
+    ) -> tuple[DataLineageSummary | None, tuple[StrategyDataLineageView, ...]]:
+        if self._catalog_store is None:
+            return None, ()
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
+        pkg_by_sid = {pkg.strategy_id: pkg for pkg in packages}
+        selected_specs: list[StrategySpec] = [
+            spec
+            for spec in active_specs
+            if strategy_id is None or spec.strategy_id == strategy_id
+        ]
+        if not selected_specs and strategy_id is not None:
+            fallback_spec = self._strategy_store.get(strategy_id)
+            if fallback_spec is not None:
+                selected_specs = [fallback_spec]
+        if not selected_specs:
+            return None, ()
+
+        per_strategy: list[StrategyDataLineageView] = []
+        agg_degraded: set[str] = set()
+        agg_provenance: dict[str, str] = {}
+        for spec in selected_specs:
+            req = tuple(sorted(extract_strategy_ast_datasets(spec)))
+            pkg = pkg_by_sid.get(spec.strategy_id)
+            extra_deg = pkg.degraded_datasets if pkg is not None else ()
+            extra_prov = dict(pkg.data_provenance) if pkg is not None else {}
+            agg_degraded.update(extra_deg)
+            agg_provenance.update(extra_prov)
+            per_strategy.append(
+                StrategyDataLineageView(
+                    strategy_id=spec.strategy_id,
+                    strategy_name=spec.name,
+                    summary=build_dataset_lineage_summary(
+                        req,
+                        watermarks,
+                        as_of_date=signal_date,
+                        extra_degraded_datasets=extra_deg,
+                        extra_provenance=extra_prov,
+                    ),
+                )
+            )
+
+        agg_req = tuple(sorted(extract_strategies_ast_datasets(selected_specs)))
+        aggregate = build_dataset_lineage_summary(
+            agg_req,
+            watermarks,
+            as_of_date=signal_date,
+            extra_degraded_datasets=tuple(sorted(agg_degraded)),
+            extra_provenance=agg_provenance,
+        )
+        return aggregate, tuple(per_strategy)
 
     def size_pre_trade_1r(self, request: Size1RQueryRequest) -> PreTrade1RResult:
         """Compute pre-trade 1R sizing enriched with holdings & SW L1 industry."""

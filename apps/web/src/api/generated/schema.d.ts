@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a2117574842c92b8ca5a6cb4bf27673676d4e3ac2c7044e5bcf0351d3ba0ba10
+ * Schema SHA-256: c3254813c3cc12c79e124d8ac652a4127b0d960b908f09677b1e442a25b0da2c
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2727,6 +2727,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["portfolio_signals_batch_simulate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portfolio/signals/generation-diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Generation Diff
+         * @description Read-only generation recompute diff for an Active strategy EOD snapshot.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["portfolio_signals_get_generation_diff"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5537,6 +5559,18 @@ export interface components {
         APIResponse_StrategyFullBacktestResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["StrategyFullBacktestResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[StrategyGenerationDiffResponse] */
+        APIResponse_StrategyGenerationDiffResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["StrategyGenerationDiffResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -10178,6 +10212,35 @@ export interface components {
             status: "ready" | "partial" | "empty";
         };
         /**
+         * DataLineageSummaryResponse
+         * @description AST-scoped data credibility and provenance summary for decision surfaces.
+         */
+        DataLineageSummaryResponse: {
+            /** Aligned Business Date */
+            aligned_business_date?: string | null;
+            /**
+             * Authority Tiers
+             * @default []
+             */
+            authority_tiers: components["schemas"]["SourceAuthorityTier"][];
+            /**
+             * Degraded Datasets
+             * @default []
+             */
+            degraded_datasets: string[];
+            /**
+             * Emergency Provenance Datasets
+             * @default []
+             */
+            emergency_provenance_datasets: string[];
+            /** Macro Carry Forward Days */
+            macro_carry_forward_days?: number | null;
+            /** Max Lake Generation Id */
+            max_lake_generation_id: number;
+            /** Referenced Dataset Count */
+            referenced_dataset_count: number;
+        };
+        /**
          * DataRevisionLogResponse
          * @description Historical lake revision entry overlapping the reconciliation window.
          */
@@ -12384,6 +12447,34 @@ export interface components {
              * @default 1000000
              */
             total_capital_cny: number;
+        };
+        /**
+         * GenerationDiffItemResponse
+         * @description One instrument delta between persisted EOD signal snapshot and recompute.
+         */
+        GenerationDiffItemResponse: {
+            /** Industry */
+            industry: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Original Direction */
+            original_direction?: ("buy" | "sell" | "hold") | null;
+            /** Original Rank */
+            original_rank?: number | null;
+            /** Original Weight */
+            original_weight: number;
+            /** Recomputed Direction */
+            recomputed_direction?: ("buy" | "sell" | "hold") | null;
+            /** Recomputed Rank */
+            recomputed_rank?: number | null;
+            /** Recomputed Weight */
+            recomputed_weight: number;
+            /** Ticker */
+            ticker: string;
+            /** Weight Delta */
+            weight_delta: number;
         };
         /**
          * HealthFeatures
@@ -19691,6 +19782,8 @@ export interface components {
             /** Ticker */
             ticker: string;
         };
+        /** @enum {string} */
+        SourceAuthorityTier: "statutory_exchange" | "official_macro" | "vendor_modeled";
         /**
          * SpecFieldDiffResponse
          * @description One field-level change between parent and current StrategySpecV3.
@@ -19849,6 +19942,17 @@ export interface components {
             weight: number;
         };
         /**
+         * StrategyDataLineageSummaryResponse
+         * @description Per-strategy AST-scoped data credibility summary.
+         */
+        StrategyDataLineageSummaryResponse: {
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Name */
+            strategy_name: string;
+            summary: components["schemas"]["DataLineageSummaryResponse"];
+        };
+        /**
          * StrategyFullBacktestResponse
          * @description Full realistic backtest bundle for a 5-block StrategySpecV3.
          */
@@ -19903,6 +20007,65 @@ export interface components {
             strategy_id: string;
             /** Strategy Name */
             strategy_name: string;
+        };
+        /**
+         * StrategyGenerationDiffResponse
+         * @description Read-only generation recompute diff for an Active strategy EOD package.
+         */
+        StrategyGenerationDiffResponse: {
+            /** Added Items */
+            added_items: components["schemas"]["GenerationDiffItemResponse"][];
+            /** Changed Candidate Datasets */
+            changed_candidate_datasets: string[];
+            /**
+             * Clock As Of Date
+             * Format: date
+             */
+            clock_as_of_date: string;
+            /**
+             * Clock Phase
+             * @enum {string}
+             */
+            clock_phase: "PRE_OPEN" | "POST_CLOSE";
+            /** Current Max Lake Generation Id */
+            current_max_lake_generation_id: number;
+            data_lineage_summary: components["schemas"]["DataLineageSummaryResponse"];
+            /** Has Material Diff */
+            has_material_diff: boolean;
+            /**
+             * Intended Trade Date
+             * Format: date
+             */
+            intended_trade_date: string;
+            /** Max Abs Weight Delta */
+            max_abs_weight_delta: number;
+            /** Original Item Count */
+            original_item_count: number;
+            /** Original Max Lake Generation Id */
+            original_max_lake_generation_id: number;
+            /** Original Package Id */
+            original_package_id: string;
+            /** Recompute Semantics Note */
+            recompute_semantics_note: string;
+            /** Recomputed Item Count */
+            recomputed_item_count: number;
+            /** Referenced Datasets */
+            referenced_datasets: string[];
+            /** Removed Items */
+            removed_items: components["schemas"]["GenerationDiffItemResponse"][];
+            /** Reweighted Items */
+            reweighted_items: components["schemas"]["GenerationDiffItemResponse"][];
+            /**
+             * Signal Date
+             * Format: date
+             */
+            signal_date: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Name */
+            strategy_name: string;
+            /** Strategy Version */
+            strategy_version: number;
         };
         /**
          * StrategyPaperBindingReceiptResponse
@@ -20832,6 +20995,7 @@ export interface components {
         TodaySignalsResponse: {
             /** Active Strategy Count */
             active_strategy_count: number;
+            data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
             /**
              * Signal Date
              * Format: date
@@ -20839,6 +21003,11 @@ export interface components {
             signal_date: string;
             /** Signals */
             signals: components["schemas"]["TodaySignalRowResponse"][];
+            /**
+             * Strategy Lineage Summaries
+             * @default []
+             */
+            strategy_lineage_summaries: components["schemas"]["StrategyDataLineageSummaryResponse"][];
             /** Veto Count */
             veto_count: number;
         };
@@ -20879,6 +21048,7 @@ export interface components {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Data Available */
             data_available: boolean;
+            data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
             macro_pulse: components["schemas"]["MacroSentimentPulseResponse"];
             market_breadth: components["schemas"]["MarketBreadthResponse"];
             /** Watchlist Alerts */
@@ -36857,6 +37027,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_BatchSimulateResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_signals_get_generation_diff: {
+        parameters: {
+            query: {
+                strategy_id: string;
+                /** @description 可选指定原信号生成交易日 (YYYY-MM-DD), 默认取最近一期 */
+                signal_date?: string | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_StrategyGenerationDiffResponse_"];
                 };
             };
             /** @description Bad request */

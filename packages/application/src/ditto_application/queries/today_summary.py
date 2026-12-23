@@ -12,7 +12,14 @@ import orjson
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.holder_trade import filter_active_reduction_risk
+from ditto_data.lake.lineage import (
+    DataLineageSummary,
+    build_dataset_lineage_summary,
+)
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_features.panel.strategy_dependencies import (
+    extract_strategies_ast_datasets,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
@@ -27,6 +34,10 @@ from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
+)
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    StrategySpecStorePort,
 )
 
 from ditto_application.exceptions import AppQueryError
@@ -51,6 +62,7 @@ __all__ = [
     "MarketBreadthView",
     "TodayAccountPnlView",
     "TodayHoldingContributionView",
+    "TodayStrategyDeps",
     "TodayStrategySignalView",
     "TodaySummaryQueryService",
     "TodaySummaryView",
@@ -234,6 +246,7 @@ class TodaySummaryView:
     macro_pulse: MacroSentimentPulseView
     watchlist_alerts: tuple[WatchlistAlertView, ...]
     active_strategy_signals: tuple[TodayStrategySignalView, ...] = ()
+    data_lineage_summary: DataLineageSummary | None = None
 
 
 def _empty_breadth() -> MarketBreadthView:
@@ -335,6 +348,17 @@ def _to_decimal_price(value: float) -> Decimal:
     return Decimal(str(value))
 
 
+@dataclass(frozen=True, slots=True)
+class TodayStrategyDeps:
+    """Optional strategy and signal store bundle for Today v2 summary."""
+
+    strategy_run_store: _StrategyRunListPort | None = None
+    strategy_artifacts: StrategyArtifactService | None = None
+    strategy_catalog: StrategyCatalogReader | None = None
+    strategy_store: StrategySpecStorePort | None = None
+    signal_store: EodSignalStorePort | None = None
+
+
 class TodaySummaryQueryService:
     """PIT-enforced Today v2 summary query service over Tier 1 lake + Tier 2 state."""
 
@@ -345,17 +369,18 @@ class TodaySummaryQueryService:
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         account_journal: AccountEventJournalPort | None = None,
-        strategy_run_store: _StrategyRunListPort | None = None,
-        strategy_artifacts: StrategyArtifactService | None = None,
-        strategy_catalog: StrategyCatalogReader | None = None,
+        strategy_deps: TodayStrategyDeps | None = None,
     ) -> None:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
         self._journal = account_journal
-        self._strategy_runs = strategy_run_store
-        self._strategy_artifacts = strategy_artifacts
-        self._strategy_catalog = strategy_catalog
+        deps = strategy_deps if strategy_deps is not None else TodayStrategyDeps()
+        self._strategy_runs = deps.strategy_run_store
+        self._strategy_artifacts = deps.strategy_artifacts
+        self._strategy_catalog = deps.strategy_catalog
+        self._strategy_store = deps.strategy_store
+        self._signal_store = deps.signal_store
         self._exchange = lake_query.exchange
 
     def get_summary(
@@ -394,6 +419,7 @@ class TodaySummaryQueryService:
             watchlist_ids=watchlist_ids,
         )
         active_strategy_signals = self._build_active_strategy_signals(resolved_clock)
+        data_lineage_summary = self._build_data_lineage_summary(resolved_clock)
 
         has_macro = any(
             v is not None
@@ -420,6 +446,46 @@ class TodaySummaryQueryService:
             macro_pulse=macro_pulse,
             watchlist_alerts=watchlist_alerts,
             active_strategy_signals=active_strategy_signals,
+            data_lineage_summary=data_lineage_summary,
+        )
+
+    def _build_data_lineage_summary(
+        self,
+        clock: QueryClock,
+    ) -> DataLineageSummary:
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
+        active_specs = (
+            self._strategy_store.list_active()
+            if self._strategy_store is not None
+            else ()
+        )
+        if active_specs:
+            req_datasets = tuple(sorted(extract_strategies_ast_datasets(active_specs)))
+            extra_degraded: set[str] = set()
+            extra_provenance: dict[str, str] = {}
+            if self._signal_store is not None:
+                for spec in active_specs:
+                    pkg = self._signal_store.latest_for_strategy(
+                        spec.strategy_id,
+                        on_or_before=clock.as_of_date,
+                    )
+                    if pkg is None:
+                        continue
+                    extra_degraded.update(pkg.degraded_datasets)
+                    extra_provenance.update(dict(pkg.data_provenance))
+            return build_dataset_lineage_summary(
+                req_datasets,
+                watermarks,
+                as_of_date=clock.as_of_date,
+                extra_degraded_datasets=tuple(sorted(extra_degraded)),
+                extra_provenance=extra_provenance,
+            )
+        return build_dataset_lineage_summary(
+            _DEFAULT_CLOCK_DATASETS,
+            watermarks,
+            as_of_date=clock.as_of_date,
         )
 
     def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:

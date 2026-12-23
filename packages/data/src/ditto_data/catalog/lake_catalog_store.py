@@ -686,6 +686,25 @@ class LakeCatalogStore:
             committed_at=str(row["committed_at"]),
         )
 
+    def has_generation_committed_after(
+        self,
+        dataset_key: str,
+        *,
+        committed_after: str,
+    ) -> bool:
+        """Return whether ``dataset_key`` has any generation committed after ISO ts."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT 1
+                FROM lake_generation
+                WHERE dataset_key = ? AND committed_at > ?
+                LIMIT 1
+                """,
+                (dataset_key, committed_after),
+            ).fetchone()
+        return row is not None
+
     def partition_generations(self, dataset_key: str) -> dict[str, int]:
         """Return ``{partition_key: max_lake_generation_id}`` for cache refresh."""
         with self._connect(readonly=True) as conn:

@@ -506,6 +506,30 @@ export const portfolioHandlers: RequestHandler[] = [
 				signal_date: "2026-10-15",
 				active_strategy_count: 1,
 				veto_count: 0,
+				data_lineage_summary: {
+					aligned_business_date: "2026-10-15",
+					max_lake_generation_id: 42,
+					referenced_dataset_count: 2,
+					authority_tiers: ["statutory_exchange"],
+					emergency_provenance_datasets: [],
+					degraded_datasets: [],
+					macro_carry_forward_days: null,
+				},
+				strategy_lineage_summaries: [
+					{
+						strategy_id: "strat-v3-1",
+						strategy_name: "核心质量趋势 v3",
+						summary: {
+							aligned_business_date: "2026-10-15",
+							max_lake_generation_id: 42,
+							referenced_dataset_count: 2,
+							authority_tiers: ["statutory_exchange"],
+							emergency_provenance_datasets: [],
+							degraded_datasets: [],
+							macro_carry_forward_days: null,
+						},
+					},
+				],
 				signals: [
 					{
 						signal_id: "sig-20261015-600519",
@@ -533,6 +557,46 @@ export const portfolioHandlers: RequestHandler[] = [
 					},
 				],
 			} satisfies TodaySignalsResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/signals/generation-diff", ({ request }) => {
+		const url = new URL(request.url);
+		const strategyId = url.searchParams.get("strategy_id") ?? "strat-v3-1";
+		const signalDate = url.searchParams.get("signal_date") ?? "2026-10-15";
+		return HttpResponse.json({
+			data: {
+				strategy_id: strategyId,
+				strategy_name: "核心质量趋势 v3",
+				strategy_version: 1,
+				original_package_id: "pkg-20261015-strat-v3-1",
+				signal_date: signalDate,
+				intended_trade_date: "2026-10-16",
+				clock_as_of_date: signalDate,
+				clock_phase: "POST_CLOSE",
+				recompute_semantics_note:
+					"同决策时钟最新代际修正重算对照（原快照仅保留信号记录与代际编号，非旧分区原字节重放）",
+				original_max_lake_generation_id: 41,
+				current_max_lake_generation_id: 42,
+				referenced_datasets: ["eq_bar_daily", "eq_valuation_daily"],
+				changed_candidate_datasets: [],
+				added_items: [],
+				removed_items: [],
+				reweighted_items: [],
+				has_material_diff: false,
+				max_abs_weight_delta: 0,
+				original_item_count: 1,
+				recomputed_item_count: 1,
+				data_lineage_summary: {
+					aligned_business_date: signalDate,
+					max_lake_generation_id: 42,
+					referenced_dataset_count: 2,
+					authority_tiers: ["statutory_exchange"],
+					emergency_provenance_datasets: [],
+					degraded_datasets: [],
+					macro_carry_forward_days: null,
+				},
+			},
 		});
 	}),
 

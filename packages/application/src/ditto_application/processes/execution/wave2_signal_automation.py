@@ -15,6 +15,12 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake.lineage import (
+    build_dataset_lineage_summary,
+    expand_dataset_hard_dependencies,
+    snapshot_dataset_generations,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market import adjusted_closes
 from ditto_data.services.lake_market_lookup import (
@@ -45,6 +51,9 @@ from ditto_features.panel.panel_builder import (
 from ditto_features.panel.pipeline import (
     PreprocessConfig,
     apply_factor_preprocessing,
+)
+from ditto_features.panel.strategy_dependencies import (
+    extract_strategy_ast_datasets,
 )
 from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
@@ -118,6 +127,7 @@ from ditto_strategy.specs.screener import (
     apply_market_cap_bounds,
 )
 from ditto_strategy.specs.store import (
+    EodDataLineageSummary,
     EodSignalItem,
     EodSignalPackage,
     EodSignalStorePort,
@@ -189,6 +199,7 @@ class Wave2AutomationStores:
     paper_store: PaperSessionStorePort
     account_journal: AccountEventJournalPort
     portfolio_store: StrategyPortfolioStorePort | None = None
+    catalog_store: LakeCatalogStore | None = None
     member_returns_loader: (
         Callable[[tuple[str, ...], date, int], dict[str, list[float]]] | None
     ) = None
@@ -358,6 +369,7 @@ class Wave2EodSignalAutomation:
         self._paper_store = stores.paper_store
         self._account_journal = stores.account_journal
         self._portfolio_store = stores.portfolio_store
+        self._catalog_store = stores.catalog_store
         self._member_returns_loader = stores.member_returns_loader
         self._panel_builder = panel_builder
         self._lake_query = lake_query
@@ -556,10 +568,47 @@ class Wave2EodSignalAutomation:
             regime_note=merged_note,
         )
 
-    @staticmethod
-    def _apply_signal_metadata(
+    def _attach_lineage(
+        self,
         pkg: EodSignalPackage,
         *,
+        spec: StrategySpec,
+    ) -> EodSignalPackage:
+        """Attach AST-scoped dataset_generations and data_lineage_summary."""
+        if self._catalog_store is None:
+            return pkg
+        req_datasets = tuple(sorted(extract_strategy_ast_datasets(spec)))
+        gen_scope = expand_dataset_hard_dependencies(req_datasets)
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
+        generations = snapshot_dataset_generations(gen_scope, watermarks)
+        lineage = build_dataset_lineage_summary(
+            req_datasets,
+            watermarks,
+            as_of_date=pkg.signal_date,
+            extra_degraded_datasets=pkg.degraded_datasets,
+            extra_provenance=pkg.data_provenance,
+        )
+        return replace(
+            pkg,
+            dataset_generations=generations,
+            data_lineage_summary=EodDataLineageSummary(
+                aligned_business_date=lineage.aligned_business_date,
+                max_lake_generation_id=lineage.max_lake_generation_id,
+                referenced_dataset_count=lineage.referenced_dataset_count,
+                authority_tiers=lineage.authority_tiers,
+                emergency_provenance_datasets=lineage.emergency_provenance_datasets,
+                degraded_datasets=lineage.degraded_datasets,
+                macro_carry_forward_days=lineage.macro_carry_forward_days,
+            ),
+        )
+
+    def _apply_signal_metadata(
+        self,
+        pkg: EodSignalPackage,
+        *,
+        spec: StrategySpec | None = None,
         normalized_degraded: tuple[str, ...],
         normalized_provenance: tuple[tuple[str, str], ...],
     ) -> EodSignalPackage:
@@ -572,6 +621,8 @@ class Wave2EodSignalAutomation:
             updated = replace(updated, degraded_datasets=merged_degraded)
         if normalized_provenance and updated.data_provenance != normalized_provenance:
             updated = replace(updated, data_provenance=normalized_provenance)
+        if spec is not None and updated is not pkg:
+            updated = self._attach_lineage(updated, spec=spec)
         return updated
 
     def on_eod_signal_ready(
@@ -614,6 +665,7 @@ class Wave2EodSignalAutomation:
             pkg = self.generate_signal_package(spec, signal_date=target_date)
             updated_pkg = self._apply_signal_metadata(
                 pkg,
+                spec=spec,
                 normalized_degraded=normalized_degraded,
                 normalized_provenance=normalized_provenance,
             )
@@ -642,6 +694,7 @@ class Wave2EodSignalAutomation:
                 )
                 pkg = self._apply_signal_metadata(
                     self._apply_kill_switch_to_package(pkg, precheck),
+                    spec=spec,
                     normalized_degraded=normalized_degraded,
                     normalized_provenance=normalized_provenance,
                 )
@@ -826,13 +879,37 @@ class Wave2EodSignalAutomation:
                 member_pkgs[sid] = cur_p
         return member_pkgs, prior_pkgs
 
+    def preview_signal_package(
+        self,
+        spec: StrategySpec,
+        *,
+        signal_date: date,
+    ) -> EodSignalPackage:
+        """
+        Evaluate one StrategySpec at ``POST_CLOSE(signal_date)`` in memory.
+
+        Never persists the resulting package or mutates downstream stores.
+        """
+        pkg = self._evaluate_signal_package_core(spec, signal_date=signal_date)
+        return self._attach_lineage(pkg, spec=spec)
+
     def generate_signal_package(
         self,
         spec: StrategySpec,
         *,
         signal_date: date,
     ) -> EodSignalPackage:
-        """Evaluate one Active StrategySpec at POST_CLOSE(signal_date)."""
+        """Evaluate one Active StrategySpec at POST_CLOSE(signal_date) and persist."""
+        pkg = self.preview_signal_package(spec, signal_date=signal_date)
+        return self._signal_store.save_package(pkg)
+
+    def _evaluate_signal_package_core(
+        self,
+        spec: StrategySpec,
+        *,
+        signal_date: date,
+    ) -> EodSignalPackage:
+        """Pure in-memory Wave 2 evaluation at POST_CLOSE(signal_date)."""
         now = self._clock_fn()
         intended_trade_date = self._next_session_date(signal_date)
         prior_pkg = self._signal_store.latest_for_strategy(
@@ -856,7 +933,7 @@ class Wave2EodSignalAutomation:
 
         # Block 3 · Macro defensive cash & April small-cap empty rule
         if spec.regime.macro_regime_filter == "defensive_cash":
-            pkg = self._defensive_or_empty_package(
+            return self._defensive_or_empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -864,12 +941,11 @@ class Wave2EodSignalAutomation:
                 prior_holdings=prior_holdings,
                 regime_note="macro_defensive_cash_active",
             )
-            return self._signal_store.save_package(pkg)
         if (
             spec.regime.april_small_cap_empty
             and intended_trade_date.month == _APRIL_MONTH
         ):
-            pkg = self._defensive_or_empty_package(
+            return self._defensive_or_empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -877,7 +953,6 @@ class Wave2EodSignalAutomation:
                 prior_holdings=prior_holdings,
                 regime_note="april_small_cap_empty_rule_active",
             )
-            return self._signal_store.save_package(pkg)
 
         compiled = self._compiler.get_or_compile(
             DerivedSpec(
@@ -912,7 +987,7 @@ class Wave2EodSignalAutomation:
             )
         )
         if panel.is_empty():
-            pkg = _empty_package(
+            return _empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -920,7 +995,6 @@ class Wave2EodSignalAutomation:
                 regime_active=True,
                 regime_note="empty_panel",
             )
-            return self._signal_store.save_package(pkg)
 
         masked, _ = apply_tradable_mask(panel, mask_cfg)
         bench_vals: tuple[float, ...] | None = None
@@ -947,7 +1021,7 @@ class Wave2EodSignalAutomation:
             macro_snapshot=macro_snapshot,
         )
         if regime_off_note is not None:
-            pkg = self._defensive_or_empty_package(
+            return self._defensive_or_empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -955,7 +1029,6 @@ class Wave2EodSignalAutomation:
                 prior_holdings=prior_holdings,
                 regime_note=regime_off_note,
             )
-            return self._signal_store.save_package(pkg)
 
         evaluated = compiled.evaluate(masked, output="__alpha_score__")
         preprocessed = apply_factor_preprocessing(
@@ -965,7 +1038,7 @@ class Wave2EodSignalAutomation:
         )
         day_df = preprocessed.filter(pl.col("trade_date") == signal_date)
         if day_df.is_empty():
-            pkg = _empty_package(
+            return _empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -973,7 +1046,6 @@ class Wave2EodSignalAutomation:
                 regime_active=True,
                 regime_note="no_bars_on_signal_date",
             )
-            return self._signal_store.save_package(pkg)
 
         stopped_ids = self._evaluate_bound_paper_trailing_stops(
             spec=spec,
@@ -989,7 +1061,7 @@ class Wave2EodSignalAutomation:
             prior_weights=prior_weights,
             stopped_ids=stopped_ids,
         )
-        pkg = EodSignalPackage(
+        return EodSignalPackage(
             package_id=_package_id(spec.strategy_id, spec.version, signal_date),
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
@@ -1005,7 +1077,6 @@ class Wave2EodSignalAutomation:
             ),
             degraded_datasets=tuple(sorted(set(panel_degraded))),
         )
-        return self._signal_store.save_package(pkg)
 
     def _evaluate_bound_paper_trailing_stops(
         self,

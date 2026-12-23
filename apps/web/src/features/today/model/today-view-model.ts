@@ -1,3 +1,4 @@
+import { adaptDataLineageSummary, type DataLineageSummaryViewModel } from "@/components/data";
 import type {
 	TodayAccountPnlViewModel,
 	TodayHoldingContributionViewModel,
@@ -38,6 +39,7 @@ export interface TodayDashboardViewModel {
 	readonly accountPnl: TodayAccountPnlViewModel | null;
 	readonly watchlistAlerts: readonly WatchlistAlertResponse[];
 	readonly activeStrategySignals: readonly TodayStrategySignalItem[];
+	readonly dataLineageSummary: DataLineageSummaryViewModel | null;
 	readonly triggerCount: number;
 	readonly priorityDecision: TodayPriorityDecision | null;
 }
@@ -121,6 +123,7 @@ export function mapTodaySummaryToViewModel(raw: TodaySummaryResponse): TodayDash
 		accountPnl,
 		watchlistAlerts,
 		activeStrategySignals,
+		dataLineageSummary: adaptDataLineageSummary(raw.data_lineage_summary),
 		triggerCount,
 		priorityDecision,
 	};

@@ -1,8 +1,9 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
 	AuctionPrecheckBadge,
+	adaptDataLineageSummary,
 	DittoTable,
 	type DittoTableColumn,
 	OrderBookDepthLadder,
@@ -27,6 +28,7 @@ import { SignalsEmptyState } from "./signals-empty-state";
 import { SignalsHeader } from "./signals-header";
 import { SignalsManualFillPanel } from "./signals-manual-fill-panel";
 import { SignalsVetoPanel } from "./signals-veto-panel";
+import { StrategyGenerationDiffDrawer } from "./strategy-generation-diff-drawer";
 
 export interface SignalsQuickChartSlotProps {
 	readonly children: ReactNode;
@@ -103,6 +105,47 @@ export function SignalsPage({
 	const vetoCount = signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0;
 	const bookedCount = baseSignals.filter((s) => (getPlanForSignal(s)?.progress.booked_shares ?? 0) > 0).length;
 	const pendingReviewCount = Math.max(0, baseSignals.length - bookedCount - vetoCount);
+
+	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+	const [diffStrategyId, setDiffStrategyId] = useState("");
+
+	const nonPortfolioStrategyOptions = useMemo(() => {
+		const opts = wb.strategyFilterOptions.filter((o) => !o.isPortfolio).map((o) => ({ id: o.id, name: o.name }));
+		if (opts.length > 0) return opts;
+		return (signalsQuery.data?.strategy_lineage_summaries ?? []).map((item) => ({
+			id: item.strategy_id,
+			name: item.strategy_name,
+		}));
+	}, [signalsQuery.data?.strategy_lineage_summaries, wb.strategyFilterOptions]);
+
+	const activeLineageEntry = useMemo(() => {
+		if (wb.strategyFilter && !wb.nettedPortfolioOnly) {
+			const matched = (signalsQuery.data?.strategy_lineage_summaries ?? []).find(
+				(item) => item.strategy_id === wb.strategyFilter,
+			);
+			if (matched) {
+				return {
+					summary: adaptDataLineageSummary(matched.summary),
+					label: matched.strategy_name,
+				};
+			}
+		}
+		return {
+			summary: adaptDataLineageSummary(signalsQuery.data?.data_lineage_summary),
+			label: undefined,
+		};
+	}, [
+		signalsQuery.data?.data_lineage_summary,
+		signalsQuery.data?.strategy_lineage_summaries,
+		wb.nettedPortfolioOnly,
+		wb.strategyFilter,
+	]);
+
+	const effectiveDiffStrategyId =
+		diffStrategyId ||
+		(wb.strategyFilter && !wb.strategyFilter.startsWith("portfolio:") ? wb.strategyFilter : "") ||
+		nonPortfolioStrategyOptions[0]?.id ||
+		"";
 
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
@@ -722,6 +765,15 @@ export function SignalsPage({
 				vetoCount={vetoCount}
 				preOpenPending={wb.preOpenMutation.isPending}
 				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
+				dataLineageSummary={activeLineageEntry.summary}
+				lineageScopeLabel={activeLineageEntry.label}
+				canOpenGenerationDiff={nonPortfolioStrategyOptions.length > 0}
+				onOpenGenerationDiff={() => {
+					if (effectiveDiffStrategyId) {
+						setDiffStrategyId(effectiveDiffStrategyId);
+					}
+					setDiffDrawerOpen(true);
+				}}
 				basketFormat={wb.basketFormat}
 				onBasketFormatChange={wb.setBasketFormat}
 				exportableBasketCount={wb.exportableBasketRows.length}
@@ -739,6 +791,15 @@ export function SignalsPage({
 					rightHint="1R 核对与分笔守恒 · 已成交后 Tab 直达登记"
 				/>
 			</div>
+
+			<StrategyGenerationDiffDrawer
+				open={diffDrawerOpen}
+				onOpenChange={setDiffDrawerOpen}
+				strategyId={effectiveDiffStrategyId}
+				onStrategyIdChange={setDiffStrategyId}
+				strategyOptions={nonPortfolioStrategyOptions}
+				signalDate={signalDate}
+			/>
 		</div>
 	);
 

@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { fetchManualAccountLedger, fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
-import { fetchSignalVetoes, fetchTodaySignals, signalsKeys } from "../api/signals";
+import { fetchSignalVetoes, fetchStrategyGenerationDiff, fetchTodaySignals, signalsKeys } from "../api/signals";
 
 export const signalsQueries = {
 	manualAccounts: () =>
@@ -63,5 +63,20 @@ export const signalsQueries = {
 			] as const,
 			queryFn: () => fetchSignalVetoes({ startDate: params.signalDate, endDate: params.signalDate }),
 			enabled: Boolean(params.signalDate),
+		}),
+	generationDiff: (params: {
+		readonly strategyId: string;
+		readonly signalDate?: string | undefined;
+		readonly enabled: boolean;
+	}) =>
+		queryOptions({
+			queryKey: signalsKeys.generationDiff({
+				strategyId: params.strategyId,
+				signalDate: params.signalDate,
+			}),
+			queryFn: ({ signal }) =>
+				fetchStrategyGenerationDiff({ strategyId: params.strategyId, signalDate: params.signalDate }, signal),
+			enabled: params.enabled && Boolean(params.strategyId),
+			retry: false,
 		}),
 };

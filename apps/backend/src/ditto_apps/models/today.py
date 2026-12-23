@@ -9,6 +9,7 @@ from typing import Self, cast
 from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = [
@@ -238,3 +239,4 @@ class TodaySummaryResponse(BaseModel):
     macro_pulse: MacroSentimentPulseResponse
     watchlist_alerts: list[WatchlistAlertResponse] = Field(default_factory=list)
     active_strategy_signals: list[TodayStrategySignalItem] = Field(default_factory=list)
+    data_lineage_summary: DataLineageSummaryResponse | None = None
