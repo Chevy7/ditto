@@ -70,6 +70,20 @@ class TestValidateTushareResponse:
 
         assert "参数错误" in str(exc_info.value)
 
+    def test_proxy_code_403_raises_non_retryable_permission_denied(self):
+        """代理网关在 HTTP 200 中返回 code=403 须判为不可重试权限拒绝."""
+        response_json: dict[str, object] = {
+            "code": 403,
+            "msg": "请联系管理员添加此权限",
+        }
+
+        with pytest.raises(SourceFetchError) as exc_info:
+            validate_tushare_response(response_json)
+
+        assert exc_info.value.details["code"] == 403
+        assert exc_info.value.details["failure_code"] == "SOURCE_PERMISSION_DENIED"
+        assert exc_info.value.details["retryable"] is False
+
     def test_missing_data_raises_fetch_error(self):
         """缺少 data 字段抛出 SourceFetchError."""
         # Arrange

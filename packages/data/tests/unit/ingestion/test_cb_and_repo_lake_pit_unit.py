@@ -24,6 +24,8 @@ from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
+from ditto_data.sources.tushare.utils.http_utils import validate_tushare_response
 from ditto_kernel.reference import InstrumentMasterRow
 
 
@@ -187,11 +189,13 @@ def test_cb_basic_profile_sync_cb_bar_daily_and_causal_call_pit(
         client=cast(TushareClient, client),
         reference_store=ref_store,
         trade_dates=days[:10],
+        price_chg_df=cb_price_chg_df,
     )
     # Verify explicit hidden valuation fields were requested from Tushare cb_daily
     cb_daily_calls = [c for c in client.calls if c[0] == "cb_daily"]
     assert cb_daily_calls
     assert cb_daily_calls[0][1] == CB_DAILY_TUSHARE_FIELDS
+    assert not any(c[0] == "cb_price_chg" for c in client.calls)
 
     assert frame.height == 10
     day3 = frame.filter(pl.col("trade_date") == days[3]).row(0, named=True)
@@ -753,3 +757,70 @@ def test_cb_and_repo_fetchers_use_explicit_schema_past_infer_length(
     assert cb_df.height == 130
     assert cb_df.schema["active_call_waiver_until"] == pl.Date
     assert cb_df["active_call_waiver_until"][-1] == dates[-1]
+
+
+def test_cb_bar_daily_skips_price_chg_http_and_degrades_proxy_403_cb_call(
+    tmp_path: Path,
+) -> None:
+    """Skip cb_price_chg HTTP, keep convert_price None, degrade 403 cb_call."""
+    with pytest.raises(Exception) as exc_info:
+        validate_tushare_response({"code": 403, "msg": "请联系管理员添加此权限"})
+    proxy_403_exc = exc_info.value
+    assert is_permission_denied_error(proxy_403_exc) is True
+
+    ref_store = ReferenceStore(tmp_path / "reference.sqlite")
+    days = _seed_calendar_and_stock(ref_store)
+    td = days[2]
+    client = _FakeTushareClient(
+        {
+            "cb_basic": pl.DataFrame(
+                {
+                    "ts_code": ["110059.SH"],
+                    "bond_short_name": ["浦发转债"],
+                    "stk_code": ["600519.SH"],
+                    "list_date": ["20191115"],
+                    "delist_date": [None],
+                    "first_conv_price": [15.05],
+                    "issue_size": [500.0],
+                    "maturity_date": ["20251028"],
+                    "conv_start_date": ["20200504"],
+                    "conv_end_date": ["20251027"],
+                    "call_clause": [None],
+                    "put_clause": [None],
+                    "reset_clause": [None],
+                }
+            ),
+            "cb_daily": pl.DataFrame(
+                {
+                    "ts_code": ["110059.SH"],
+                    "trade_date": [td.strftime("%Y%m%d")],
+                    "pre_close": [110.0],
+                    "open": [110.5],
+                    "high": [111.0],
+                    "low": [110.0],
+                    "close": [110.8],
+                    "vol": [1000.0],
+                    "amount": [110.8],
+                    "bond_value": [105.0],
+                    "bond_over_rate": [5.5],
+                    "cb_value": [95.0],
+                    "cb_over_rate": [16.6],
+                }
+            ),
+            "cb_call": proxy_403_exc,
+            "cb_price_chg": RuntimeError("cb_price_chg must not be queried"),
+        }
+    )
+    sync_cb_basic_and_profiles(
+        client=cast(TushareClient, client),
+        reference_store=ref_store,
+    )
+    cb_df = fetch_cb_bar_daily_dates(
+        client=cast(TushareClient, client),
+        reference_store=ref_store,
+        trade_dates=(td,),
+    )
+    assert not any(c[0] == "cb_price_chg" for c in client.calls)
+    assert cb_df.height == 1
+    assert cb_df["current_convert_price"][0] is None
+    assert cb_df["call_status"][0] == "none"

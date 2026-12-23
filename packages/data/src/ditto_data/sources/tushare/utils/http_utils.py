@@ -100,7 +100,7 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
         else "SOURCE_PARAMETER_ERROR"
         if message.startswith(_INVALID_PARAMETERS)
         else "SOURCE_PERMISSION_DENIED"
-        if code == TUSHARE_GATEWAY_REJECTED
+        if code in (TUSHARE_GATEWAY_REJECTED, HTTPStatus.FORBIDDEN)
         else "FETCH_ERROR"
     )
     raise SourceFetchError(
