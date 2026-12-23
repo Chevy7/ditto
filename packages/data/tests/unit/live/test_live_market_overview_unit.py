@@ -796,3 +796,128 @@ async def test_eltdx_ex_client_fail_fast_circuit_breaker_and_partial_error() -> 
             await partial_client.afetch_quotes(["16:GC00W", "16:SI00W"])
     finally:
         partial_client.close()
+
+
+@pytest.mark.asyncio
+async def test_eltdx_ex_client_edge_cases_and_clean_teardown() -> None:
+    """Cover empty, malformed alias, non-finite price, missing attr & close."""
+    assert parse_eltdx_ex_alias("16:GC00W") == (16, "GC00W")
+    with pytest.raises(ValueError, match="Empty code"):
+        parse_eltdx_ex_alias("16:   ")
+
+    @dataclass
+    class _WeirdQuote:
+        price: object
+        pre_close: object
+        high: object
+        low: object
+        zongliang: object
+
+    class _EdgeExClient:
+        def get_instrument_quote(self, market: int, code: str) -> object | None:
+            del market
+            if code == "ZERO":
+                return _WeirdQuote(0.0, None, None, None, "bad")
+            if code == "BAD":
+                return _WeirdQuote("nan", True, "bad", None, True)
+            if code == "OK":
+                return _WeirdQuote(100.5, 99.0, 101.0, 98.5, 42)
+            return None
+
+        def close(self) -> None:
+            raise RuntimeError("close error ignored")
+
+    client = EldtxExQuoteClient(
+        enabled=True,
+        client_factory=_EdgeExClient,
+        clock=lambda: _ACTIVE_NOW,
+    )
+    assert client.enabled is True
+    assert await client.afetch_quotes([]) == {}
+    got = await client.afetch_quotes(
+        ["bad_alias", "16:ZERO", "16:BAD", "16:OK", "16:NONE"]
+    )
+    assert list(got) == ["16:OK"]
+    assert got["16:OK"].volume == 42
+    client.close()
+    client.close()  # idempotent
+    with pytest.raises(SourceFetchError, match="closed"):
+        await client.afetch_quotes(["16:OK"])
+
+    bad_attr_client = EldtxExQuoteClient(
+        enabled=True,
+        client_factory=object,
+        clock=lambda: _ACTIVE_NOW,
+    )
+    try:
+        with pytest.raises(SourceFetchError, match="missing get_instrument_quote"):
+            await bad_attr_client.afetch_quotes(["16:GC00W"])
+    finally:
+        bad_attr_client.close()
+
+
+@pytest.mark.asyncio
+async def test_aggregator_binance_eltdx_yahoo_failures_and_ref_error() -> None:
+    """Binance/eltdx/Yahoo failures & ref errors degrade honestly without crashing."""
+
+    class _BoomRef:
+        def resolve_instrument_id(
+            self, code: str, *, as_of_date: object = None, source: str = "tushare"
+        ) -> int | None:
+            del code, as_of_date, source
+            raise RuntimeError("ref offline")
+
+    class _CloseErrCnbc(_StubCnbc):
+        def close(self) -> None:
+            raise RuntimeError("close boom")
+
+    service = LiveMarketOverviewService(
+        reference_store=cast(ReferenceReaderPort, _BoomRef()),
+        binance_client=_StubBinance(fail=True),
+        cnbc_client=_CloseErrCnbc(fail=True),
+        yahoo_client=_StubYahoo(fail=True),
+        eltdx_client=_StubEldtx(fail=True),
+        config=LiveMarketOverviewConfig(owns_clients=True),
+        clock=lambda: _ACTIVE_NOW,
+    )
+    snap = await service.get_overview()
+    assert set(snap.degraded_sources) == {
+        "binance_vision",
+        "cnbc_batch",
+        "eltdx",
+        "yahoo_chart",
+    }
+    by_t = {i.ticker: i for g in snap.groups for i in g.items}
+    assert by_t["BTCUSDT"].freshness_state == "stale"
+    assert by_t["BTCUSDT"].instrument_id is None
+    service.close()
+
+
+def test_yahoo_quote_snapshot_parses_exchange_data_delayed_by() -> None:
+    """Yahoo quote parser extracts integer exchangeDataDelayedBy and ignores junk."""
+    from ditto_data.sources.yahoo.client import _parse_quote_snapshot
+
+    snap_ok = _parse_quote_snapshot(
+        "ES=F",
+        {
+            "meta": {
+                "regularMarketPrice": 6000.0,
+                "previousClose": 5950.0,
+                "exchangeDataDelayedBy": 10,
+            }
+        },
+    )
+    assert snap_ok is not None
+    assert snap_ok.exchange_data_delayed_by == 10
+
+    snap_bad = _parse_quote_snapshot(
+        "ES=F",
+        {
+            "meta": {
+                "regularMarketPrice": 6000.0,
+                "exchangeDataDelayedBy": "not-an-int",
+            }
+        },
+    )
+    assert snap_bad is not None
+    assert snap_bad.exchange_data_delayed_by is None

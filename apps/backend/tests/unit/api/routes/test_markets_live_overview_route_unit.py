@@ -279,3 +279,31 @@ async def test_live_overview_route_degrades_gracefully_on_cnbc_outage() -> None:
     assert by_ticker["GC"]["source_badge"] == "eltdx"
     assert by_ticker["GC"]["paired_spread_bps_or_points"] is None
     assert by_ticker["US2Y"]["freshness_state"] == "stale"
+
+
+def test_intraday_provider_wires_live_market_overview_lifecycle() -> None:
+    """IntradayCompositionProvider constructs and closes LiveMarketOverviewService."""
+    from typing import cast
+
+    from ditto_apps.registry.infra.intraday import IntradayCompositionProvider
+    from ditto_data.config.data_source import DataSourceSettings
+    from ditto_kernel.reference import ReferenceReaderPort
+
+    provider = IntradayCompositionProvider()
+
+    class _DummyRef:
+        def resolve_instrument_id(
+            self, code: str, *, as_of_date: object = None, source: str = "tushare"
+        ) -> int | None:
+            del code, as_of_date, source
+            return None
+
+    gen = provider.live_market_overview_service(
+        reference_store=cast(ReferenceReaderPort, _DummyRef()),
+        data_source_settings=DataSourceSettings(eltdx_enabled=False),
+    )
+    svc = next(gen)
+    query_svc = provider.live_market_overview_query_service(svc)
+    assert isinstance(query_svc, LiveMarketOverviewQueryService)
+    with pytest.raises(StopIteration):
+        next(gen)
