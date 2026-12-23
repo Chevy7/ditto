@@ -846,9 +846,10 @@ def test_lot_size_diagnostics_service_promotion_and_real_account_nav(
 
     basket_res = svc.diagnose_basket(
         as_of_date=date(2026, 6, 8),
-        account_id="manual-small",
+        account_id="ALL_MANUAL",
         max_single_weight=0.25,
         items=(LotBasketItemInput(instrument_id=301, target_weight=0.20),),
     )
+    assert basket_res.account_nav_cny == pytest.approx(100_000.0)
     assert basket_res.excluded_over_cap_count == 1
     assert isinstance(EphemeralLiveStore, type)
