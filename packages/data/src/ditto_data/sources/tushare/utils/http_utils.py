@@ -175,6 +175,6 @@ def response_to_dataframe(response_data: dict[str, object]) -> pl.DataFrame:
     if not items:
         return pl.DataFrame(schema=fields)
 
-    # 转置数据：从行式转为列式
+    # 转置为列式字典；strict=False 兼容 JSON 同列混排 int/float
     data = {col: [row[i] for row in items] for i, col in enumerate(fields)}
-    return pl.DataFrame(data)
+    return pl.DataFrame(data, strict=False)

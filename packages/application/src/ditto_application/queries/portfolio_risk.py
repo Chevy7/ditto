@@ -1074,7 +1074,7 @@ class PortfolioRiskOverviewQueryService:
         try:
             est = estimator.estimate(
                 ReturnMatrixRequest(
-                    frame=pl.DataFrame(long_rows),
+                    frame=pl.DataFrame(long_rows, infer_schema_length=None),
                     instrument_ids=tuple(InstrumentId(i) for i in instrument_ids),
                     evidence=evidence,
                     lookback_sessions=window_days,

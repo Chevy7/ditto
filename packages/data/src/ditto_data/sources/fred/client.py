@@ -548,7 +548,7 @@ class FredClient:
             )
 
         try:
-            df = pl.DataFrame(observations)
+            df = pl.DataFrame(observations, infer_schema_length=None)
             return df.with_columns(
                 pl.col("date").str.to_date(strict=False),
                 pl.col("value").cast(pl.Float64, strict=False),

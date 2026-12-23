@@ -277,6 +277,7 @@ def _serialize_report_tables(report: BacktestReport) -> dict[str, pl.DataFrame]:
     if report.nav_series:
         parquet_tables["nav"] = pl.DataFrame(
             [{"trade_date": d, "nav": v} for d, v in report.nav_series],
+            infer_schema_length=None,
         )
 
     if report.benchmark_series:
@@ -288,16 +289,19 @@ def _serialize_report_tables(report: BacktestReport) -> dict[str, pl.DataFrame]:
     if report.portfolio_stats:
         parquet_tables["portfolio_stats"] = pl.DataFrame(
             [dataclasses.asdict(r) for r in report.portfolio_stats],
+            infer_schema_length=None,
         )
 
     if report.trade_log:
         parquet_tables["trade_log"] = pl.DataFrame(
             [dataclasses.asdict(r) for r in report.trade_log],
+            infer_schema_length=None,
         )
 
     if report.fill_log:
         parquet_tables["fill_log"] = pl.DataFrame(
             [dataclasses.asdict(r) for r in report.fill_log],
+            infer_schema_length=None,
         )
     return parquet_tables
 

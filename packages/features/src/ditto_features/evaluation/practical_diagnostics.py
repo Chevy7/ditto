@@ -2010,7 +2010,11 @@ def _apply_rolling_ridge_weights(
         }
         for td, w_vec in weights_by_date.items()
     ]
-    joined = ordered.join(pl.DataFrame(weight_rows), on="trade_date", how="left")
+    joined = ordered.join(
+        pl.DataFrame(weight_rows, infer_schema_length=None),
+        on="trade_date",
+        how="left",
+    )
     has_fold = pl.col("__rw_0").is_not_null()
     valid_any = pl.any_horizontal([pl.col(name).is_not_null() for name in subset])
     weighted_expr = sum(

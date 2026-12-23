@@ -338,7 +338,7 @@ class MacroService:
                     "source": "fred_alfred" if meta.need_pit else "fred",
                 }
             )
-        df = pl.DataFrame(rows)
+        df = pl.DataFrame(rows, infer_schema_length=None)
         if category is not None:
             df = df.filter(pl.col("category") == category)
         return df.sort("code")

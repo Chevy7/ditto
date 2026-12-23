@@ -51,7 +51,7 @@ def build_input_bundle(
         column_data: dict[str, list[object]] = {"instrument_id": list(instrument_ids)}
         for col_name, col_values in extra_instrument_columns.items():
             column_data[col_name] = col_values
-        instruments = pl.DataFrame(column_data)
+        instruments = pl.DataFrame(column_data, strict=False)
     else:
         instruments = pl.DataFrame(
             {"instrument_id": instrument_ids}, schema={"instrument_id": pl.Int64}

@@ -995,7 +995,7 @@ class ReconcileSourcesHandler:
                     }
                 )
 
-        return pl.DataFrame(rows)
+        return pl.DataFrame(rows, infer_schema_length=None)
 
     def _send_alerts(self, result: DQResult, trade_date: str, dataset: str) -> None:
         """发送告警."""
