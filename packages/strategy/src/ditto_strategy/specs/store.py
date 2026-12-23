@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, Protocol, cast
 
-import orjson
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import SQLiteClient, SQLitePool, json_dumps, json_loads
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.specs._schema import (
@@ -46,6 +45,7 @@ from ditto_strategy.specs.models import (
     StrategySpecValidationError,
     TrailingStopModeV3,
     UniverseMaskBlock,
+    matches_spec_hash,
 )
 from ditto_strategy.specs.screener import (
     ScreenerCandidate,
@@ -154,7 +154,7 @@ def _serialize_spec(spec: StrategySpec) -> str:
         "execution": spec.execution.to_canonical_dict(),
         "spec_hash": spec.spec_hash,
     }
-    return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
+    return json_dumps(payload, sort_keys=True)
 
 
 def _deserialize_universe(data: dict[str, object]) -> UniverseMaskBlock:
@@ -246,7 +246,7 @@ def _deserialize_alpha(data: dict[str, object]) -> AlphaRankingBlock:
 
 
 def _deserialize_spec(payload_json: str) -> StrategySpec:
-    data = cast(dict[str, object], orjson.loads(payload_json))
+    data = cast(dict[str, object], json_loads(payload_json))
     reg = cast(dict[str, object], data.get("regime", {}))
     alloc = cast(dict[str, object], data.get("allocation", {}))
     exe = cast(dict[str, object], data.get("execution", {}))
@@ -372,7 +372,7 @@ def _deserialize_spec(payload_json: str) -> StrategySpec:
         updated_at=datetime.fromisoformat(str(data["updated_at"])),
     )
     stored_hash = str(data.get("spec_hash", ""))
-    if stored_hash and stored_hash != spec.spec_hash:
+    if stored_hash and not matches_spec_hash(spec, stored_hash):
         raise StrategySpecValidationError(
             f"persisted StrategySpec hash mismatch for {spec.strategy_id}"
         )
@@ -854,7 +854,9 @@ class SQLiteStrategySpecStore:
         return self.get(strategy_id, version=version)
 
     def get_by_spec_hash(self, strategy_id: str, spec_hash: str) -> StrategySpec | None:
-        """Fetch the StrategySpec version matching an exact ``spec_hash``."""
+        """Fetch the StrategySpec version matching canonical or legacy ``spec_hash``."""
+        if not spec_hash:
+            return None
         row = self._client.fetchone(
             """
             SELECT payload_json FROM strategy_spec
@@ -863,7 +865,12 @@ class SQLiteStrategySpecStore:
             """,
             (strategy_id, spec_hash),
         )
-        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+        if row is not None:
+            return _deserialize_spec(str(row["payload_json"]))
+        for candidate in self.list_versions(strategy_id):
+            if matches_spec_hash(candidate, spec_hash):
+                return candidate
+        return None
 
     def list_versions(self, strategy_id: str) -> tuple[StrategySpec, ...]:
         """List all versions of one strategy ordered newest first."""
@@ -977,7 +984,7 @@ class SQLiteScreenerStore:
                 spec.spec_hash,
                 1 if enabled else 0,
                 updated_at.isoformat(),
-                orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode(),
+                json_dumps(payload, sort_keys=True),
             ),
         )
         self._filters_client.commit()
@@ -1090,7 +1097,7 @@ class SQLiteScreenerStore:
                 snapshot.trade_date.isoformat(),
                 snapshot.as_of_phase,
                 snapshot.created_at.isoformat(),
-                orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode(),
+                json_dumps(payload, sort_keys=True),
             ),
         )
         self._client.commit()
@@ -1192,7 +1199,7 @@ class SQLiteScreenerStore:
 
 
 def _deserialize_screener(payload_json: str) -> ScreenerSpec:
-    data = cast(dict[str, object], orjson.loads(payload_json))
+    data = cast(dict[str, object], json_loads(payload_json))
     raw_rules = cast(list[dict[str, object]], data.get("filter_rules", []))
     rules = tuple(
         ScreenerFilterRule(
@@ -1214,7 +1221,7 @@ def _deserialize_screener(payload_json: str) -> ScreenerSpec:
 
 
 def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
-    data = cast(dict[str, object], orjson.loads(payload_json))
+    data = cast(dict[str, object], json_loads(payload_json))
     raw_cands = cast(list[dict[str, object]], data.get("candidates", []))
     candidates = tuple(
         ScreenerCandidate(
@@ -1400,7 +1407,7 @@ class SQLiteEodSignalStore:
                 package.intended_trade_date.isoformat(),
                 package.spec_hash,
                 package.created_at.isoformat(),
-                orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode(),
+                json_dumps(payload, sort_keys=True),
             ),
         )
         self._client.commit()
@@ -1485,7 +1492,7 @@ class SQLiteEodSignalStore:
 
 
 def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackage:
-    data = cast(dict[str, object], orjson.loads(payload_json))
+    data = cast(dict[str, object], json_loads(payload_json))
     raw_items = cast(list[dict[str, object]], data.get("items", []))
     items = tuple(
         EodSignalItem(

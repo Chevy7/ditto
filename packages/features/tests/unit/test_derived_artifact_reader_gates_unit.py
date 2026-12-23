@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
 
-import orjson
 import polars as pl
 import pytest
 from ditto_features.errors import DerivedIntegrityError, DerivedVersionError
@@ -290,7 +290,9 @@ def _write_signed_run_metadata(
         "data_version_id": data_version_id,
     }
     manifest_hash = sha256(
-        orjson.dumps(unsigned_manifest, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            unsigned_manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
     ).hexdigest()
     manifest = {**unsigned_manifest, "manifest_hash": manifest_hash}
     payload = {
@@ -312,7 +314,9 @@ def _write_signed_run_metadata(
         run_id=run.run_id,
     )
     meta_path.parent.mkdir(parents=True, exist_ok=True)
-    meta_path.write_bytes(orjson.dumps(payload))
+    meta_path.write_bytes(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     return run
 
 

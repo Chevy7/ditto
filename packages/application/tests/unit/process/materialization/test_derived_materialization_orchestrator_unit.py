@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -9,7 +10,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import ditto_application.processes.materialization.orchestrator as orchestrator_module
-import orjson
 import polars as pl
 import pytest
 from ditto_application.config.settings import ResearchExecutionSettings
@@ -227,7 +227,7 @@ def _read_publication_payload(
     metadata_path = (
         data_root / partition.partition_path
     ).parent / "artifact_metadata.json"
-    payload = orjson.loads(metadata_path.read_bytes())
+    payload = json.loads(metadata_path.read_bytes())
     return payload["publication"]
 
 
@@ -428,7 +428,7 @@ class TestDerivedMaterializationOrchestrator:
         assert artifact_path.exists()
         metadata_path = artifact_path.parent / "artifact_metadata.json"
         assert metadata_path.exists()
-        payload = orjson.loads(metadata_path.read_bytes())
+        payload = json.loads(metadata_path.read_bytes())
         assert payload["compile_identity"]["cache_key"]
 
     def test_derive_materialization_is_ephemeral_only(
@@ -935,7 +935,7 @@ class TestDerivedMaterializationOrchestrator:
         metadata_path = (
             tmp_path / partition.partition_path
         ).parent / "artifact_metadata.json"
-        payload = orjson.loads(metadata_path.read_bytes())
+        payload = json.loads(metadata_path.read_bytes())
         assert payload["input_snapshots"] == list(source_snapshot_ids)
         assert payload["publication"]["compatibility_manifest"][
             "source_snapshot_ids"
@@ -2194,9 +2194,11 @@ def test_upstream_reads_owned_verified_bytes_and_checks_manifest(
     with pytest.raises(DerivedIntegrityError, match="checksum drift"):
         reader.read_run_frame(request.derived_id, 1, result.run_id)
     metadata = path.parent / "artifact_metadata.json"
-    payload = orjson.loads(metadata.read_bytes())
+    payload = json.loads(metadata.read_bytes())
     payload["publication"]["compatibility_manifest"]["data_version_id"] = "f" * 64
-    metadata.write_bytes(orjson.dumps(payload))
+    metadata.write_bytes(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     with pytest.raises(ValueError, match="manifest integrity"):
         reader.read_run_manifest(request.derived_id, 1, result.run_id)
 
@@ -2426,10 +2428,12 @@ def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
             0
         ].partition_path
     )
-    payload = orjson.loads((first_path.parent / "artifact_metadata.json").read_bytes())
+    payload = json.loads((first_path.parent / "artifact_metadata.json").read_bytes())
     if repair_run_label:
         payload["run_id"] = second.run_id
-    (second_path.parent / "artifact_metadata.json").write_bytes(orjson.dumps(payload))
+    (second_path.parent / "artifact_metadata.json").write_bytes(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(request.derived_id, 1)
 
@@ -2540,7 +2544,7 @@ def test_aggregate_source_proves_its_lake_identity(sqlite_client, tmp_path, tamp
         tmp_path / catalog.list_partitions(spec.id, 1, result.run_id)[0].partition_path
     )
     metadata_path = path.with_name("artifact_metadata.json")
-    payload = orjson.loads(metadata_path.read_bytes())
+    payload = json.loads(metadata_path.read_bytes())
     manifest = payload["publication"]["compatibility_manifest"]
     manifest["data_version_id"] = original
     if tamper == "source_collection":
@@ -2551,14 +2555,18 @@ def test_aggregate_source_proves_its_lake_identity(sqlite_client, tmp_path, tamp
         manifest["source_snapshot_ids"] = sources
         payload["input_snapshots"] = sources
     digest = sha256(
-        orjson.dumps(
+        json.dumps(
             {key: value for key, value in manifest.items() if key != "manifest_hash"},
-            option=orjson.OPT_SORT_KEYS,
-        )
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
     ).hexdigest()
     manifest["manifest_hash"] = digest
     payload["publication"]["manifest_hash"] = digest
-    metadata_path.write_bytes(orjson.dumps(payload))
+    metadata_path.write_bytes(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(spec.id, 1)
 

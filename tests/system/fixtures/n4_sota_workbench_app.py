@@ -12,6 +12,7 @@ StrategyPortfolio netting, and a completed Backtest run for Robustness 3-Pack.
 from __future__ import annotations
 
 import importlib
+import json
 import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -20,7 +21,6 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-import orjson
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.infra.workstation_storage import (
@@ -672,7 +672,11 @@ def _seed_strategies_and_backtest(
                 "fills": [],
             },
         }
-        (run_dir / "backtest_report.json").write_bytes(orjson.dumps(report))
+        (run_dir / "backtest_report.json").write_bytes(
+            json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
         run_writer.save(
             StrategyRunRecord(
                 run_id=run_id,
@@ -682,9 +686,11 @@ def _seed_strategies_and_backtest(
                 status="completed",
                 started_at="2025-02-11T09:00:00+00:00",
                 completed_at="2025-02-11T09:03:00+00:00",
-                config_json=orjson.dumps(
-                    {"strategy_id": "strat-n4-mom", "rebalance_freq": "weekly"}
-                ).decode(),
+                config_json=json.dumps(
+                    {"strategy_id": "strat-n4-mom", "rebalance_freq": "weekly"},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
             )
         )
         art_writer.save(

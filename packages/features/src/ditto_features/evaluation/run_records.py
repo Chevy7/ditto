@@ -17,8 +17,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from typing import cast
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
@@ -517,7 +517,7 @@ class FactorEvaluationRunRecord:
     @property
     def content_hash(self) -> str:
         """Return the SHA-256 of the canonical request-identity preimage."""
-        encoded = orjson.dumps(self.identity_payload, option=orjson.OPT_SORT_KEYS)
+        encoded = json_dumps_bytes(self.identity_payload, sort_keys=True)
         return hashlib.sha256(encoded).hexdigest()
 
     @property
@@ -756,5 +756,5 @@ def _timestamp(value: datetime) -> str:
 
 def record_payload_hash(record: FactorEvaluationRunRecord) -> str:
     """Hash the complete stored payload (series included) for tamper detection."""
-    encoded = orjson.dumps(record.payload, option=orjson.OPT_SORT_KEYS)
+    encoded = json_dumps_bytes(record.payload, sort_keys=True)
     return hashlib.sha256(encoded).hexdigest()

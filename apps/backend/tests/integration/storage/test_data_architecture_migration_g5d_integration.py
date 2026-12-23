@@ -29,7 +29,6 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.processes.maintenance import (
@@ -978,7 +977,7 @@ def _seed_full_legacy_sandbox(
     # Mixed legacy bootstrap checkpoint (retired pre-G1 + 27-table tokens)
     ckpt_path = state_root / "catalog" / "bootstrap_v2_checkpoint.json"
     ckpt_path.write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "completed": [
                     "equity_daily:2025",
@@ -987,8 +986,10 @@ def _seed_full_legacy_sandbox(
                     "idx_bars_daily:2025",
                     "macro_cn_indicators_pit:all",
                 ]
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
 
     # Retired and canonical per-dataset locks under runtime/locks/
@@ -1319,7 +1320,7 @@ def test_g5d_full_offline_migration_idempotency_and_invariants(
     _assert_sqlite_triad_and_plans(state_root, expected_ev_hash)
 
     # Verify checkpoint canonicalization & stale lock removal
-    ckpt_data = orjson.loads(
+    ckpt_data = json.loads(
         (state_root / "catalog" / "bootstrap_v2_checkpoint.json").read_bytes()
     )
     assert list(ckpt_data.keys()) == ["completed"]
@@ -1402,7 +1403,7 @@ def test_g5d_fault_injection_rolls_back_byte_for_byte(
     after_tree = _snapshot_tree(state_root, ignore_prefixes=ignore_transient)
     assert after_tree == before_tree, f"Rollback mismatch after fault at {fault_stage}"
 
-    journal = orjson.loads(
+    journal = json.loads(
         (state_root / "runtime" / "migrate_data_architecture_journal.json").read_bytes()
     )
     assert journal["status"] == "rolled_back"
@@ -1472,7 +1473,11 @@ def test_g5d_preflight_blocks_active_locks_low_space_and_incomplete_journal(
 
     # 3. Incomplete in_progress journal -> DataArchitectureMigrationError
     journal_path = state_root / "runtime" / "migrate_data_architecture_journal.json"
-    journal_path.write_bytes(orjson.dumps({"status": "in_progress"}))
+    journal_path.write_bytes(
+        json.dumps(
+            {"status": "in_progress"}, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    )
     with pytest.raises(DataArchitectureMigrationError, match="Incomplete prior"):
         dry_run_data_architecture_migration(state_root, min_free_bytes=1)
 

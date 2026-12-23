@@ -20,8 +20,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, BinaryIO, cast
 
 import httpx
-import orjson
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import json_loads, logger
 
 from ditto_data.sources.base import SourceConfigurationError, SourceFetchError
 from ditto_data.sources.throttle import MinIntervalThrottle
@@ -137,7 +136,7 @@ class FuyaoClient:
                     message=f"fuyao {path} network error: {e}",
                 ) from e
             try:
-                envelope: object = orjson.loads(response.content)
+                envelope: object = json_loads(response.content)
             except ValueError as e:
                 raise SourceFetchError(
                     source="fuyao",

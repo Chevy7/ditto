@@ -8,8 +8,8 @@ from datetime import date, datetime
 from hashlib import sha256
 from typing import Literal
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
@@ -75,7 +75,7 @@ class ScreenerSpec:
             "alpha": self.alpha.to_canonical_dict(),
             "filter_rules": [r.to_canonical_dict() for r in self.filter_rules],
         }
-        encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+        encoded = json_dumps_bytes(payload, sort_keys=True)
         return f"screener-v2:sha256:{sha256(encoded).hexdigest()}"
 
 

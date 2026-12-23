@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from typing import cast
 
-import orjson
 import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution._research_replay_codec import (
@@ -57,7 +57,12 @@ def _metadata() -> dict[str, object]:
         manifest_artifact=_manifest_artifact(),
         replay_evidence=_replay_evidence(),
     )
-    return cast("dict[str, object]", orjson.loads(orjson.dumps(value)))
+    return cast(
+        "dict[str, object]",
+        json.loads(
+            json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ),
+    )
 
 
 def _record(metadata: dict[str, object]) -> StrategyArtifactRecord:
@@ -86,7 +91,7 @@ def _manifest_raw() -> dict[str, object]:
         research_snapshot_manifest_hash=None,
         replay_evidence=_replay_evidence(),
     )
-    return cast("dict[str, object]", orjson.loads(serialize_manifest(manifest)))
+    return cast("dict[str, object]", json.loads(serialize_manifest(manifest)))
 
 
 def _reason(exc_info: pytest.ExceptionInfo[AppProcessError]) -> object:
@@ -118,7 +123,7 @@ def test_context_inputs_round_trip_through_persisted_manifest_json() -> None:
         context_input_refs=(context_ref,),
     )
 
-    raw = orjson.loads(serialize_manifest(manifest))
+    raw = json.loads(serialize_manifest(manifest))
     restored = deserialize_manifest(raw)
 
     assert restored.context_input_refs == (context_ref,)

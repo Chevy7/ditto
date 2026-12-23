@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -12,7 +13,6 @@ from typing import Any, Final, cast
 from zoneinfo import ZoneInfo
 
 import httpx
-import orjson
 import polars as pl
 
 from ditto_data.config.data_source import DataSourceSettings
@@ -450,7 +450,7 @@ class TencentIfzqFallbackSource:
                 cause=exc,
             ) from exc
         try:
-            payload: object = orjson.loads(response.content)
+            payload: object = json.loads(response.content)
         except ValueError as exc:
             self._record_failure("non-JSON payload")
             raise SourceFetchError(

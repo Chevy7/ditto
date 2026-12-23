@@ -21,8 +21,8 @@ from datetime import date
 from itertools import pairwise
 from typing import cast
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_features.errors import EvaluationError
 
@@ -97,7 +97,7 @@ def label_spec_payload() -> dict[str, object]:
 
 def label_spec_hash() -> str:
     """Return the SHA-256 identity of the v1 label definition."""
-    encoded = orjson.dumps(label_spec_payload(), option=orjson.OPT_SORT_KEYS)
+    encoded = json_dumps_bytes(label_spec_payload(), sort_keys=True)
     return hashlib.sha256(encoded).hexdigest()
 
 

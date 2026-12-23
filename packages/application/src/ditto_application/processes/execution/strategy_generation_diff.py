@@ -19,7 +19,7 @@ from ditto_data.lake.lineage import (
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
-from ditto_strategy.specs.models import StrategySpec
+from ditto_strategy.specs.models import StrategySpec, matches_spec_hash
 from ditto_strategy.specs.store import (
     EodSignalItem,
     EodSignalPackage,
@@ -235,7 +235,7 @@ class ActiveStrategyGenerationDiffService:
                 pkg.strategy_id, pkg.strategy_version
             )
             if by_ver is not None and (
-                not pkg.spec_hash or by_ver.spec_hash == pkg.spec_hash
+                not pkg.spec_hash or matches_spec_hash(by_ver, pkg.spec_hash)
             ):
                 spec = by_ver
         if spec is None:

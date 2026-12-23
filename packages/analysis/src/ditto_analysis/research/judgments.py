@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Protocol, cast
-
-import orjson
 
 __all__ = ["ResearchJudgment"]
 
@@ -172,7 +171,12 @@ class ResearchJudgment:
     @property
     def content_hash(self) -> str:
         """Return the full SHA-256 hash of the canonical record payload."""
-        encoded = orjson.dumps(self.canonical_payload, option=orjson.OPT_SORT_KEYS)
+        encoded = json.dumps(
+            self.canonical_payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
     @property

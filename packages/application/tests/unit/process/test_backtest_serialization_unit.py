@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-import orjson
 import pytest
 from ditto_backtest.audit.records import PreTradeDecisionRecord, RiskScanRecord
 from ditto_backtest.serialization import (
@@ -231,7 +231,7 @@ class TestSerializeReportMinimal:
         report = _make_report(with_trades=False, with_fills=False)
         json_bytes, _ = serialize_report(report)
 
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
         assert data["run_id"] == "test-run-001"
         assert data["initial_cash"] == 1_000_000.0
         assert data["final_nav"] == 1_005_000.0
@@ -240,7 +240,7 @@ class TestSerializeReportMinimal:
     def test_json_contains_aggregated_and_alpha_stats(self) -> None:
         report = _make_report(with_trades=False, with_fills=False)
         json_bytes, _ = serialize_report(report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         agg = data["aggregated_trade_stats"]
         assert agg["total_trades"] == 1
@@ -270,7 +270,7 @@ class TestSerializeReportMinimal:
         }
 
         json_bytes, _ = serialize_report(report, strategy_promotion=promotion)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["strategy_promotion"] == promotion
 
@@ -289,7 +289,7 @@ class TestSerializeReportMinimal:
         }
 
         json_bytes, _ = serialize_report(report, risk_report=risk_report)
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
 
         assert data["risk_report"] == risk_report
 
@@ -372,7 +372,7 @@ class TestSerializeReportEdgeCases:
         report = _make_report(instrument_id=999999)
         json_bytes, parquet_tables = serialize_report(report)
 
-        data = orjson.loads(json_bytes)
+        data = json.loads(json_bytes)
         assert data["run_id"] == "test-run-001"
 
         df = parquet_tables["trade_log"]
@@ -440,7 +440,7 @@ class TestShareConversionStatement:
             account_series=(("2022-07-05", view),),
         )
         json_bytes, _ = serialize_report(report)
-        return orjson.loads(json_bytes), report
+        return json.loads(json_bytes), report
 
     def test_conversion_events_and_entries_reach_the_report(self) -> None:
         data, _ = self._report_with_conversion()
@@ -516,7 +516,7 @@ class TestShareConversionStatement:
         )
 
         payload, _ = serialize_report(report)
-        statement = orjson.loads(payload)["dividend_statement"]
+        statement = json.loads(payload)["dividend_statement"]
         assert [event["registered_quantity"] for event in statement["events"]] == [
             100,
             0,

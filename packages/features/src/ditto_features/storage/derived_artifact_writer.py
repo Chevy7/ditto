@@ -8,11 +8,11 @@ from pathlib import Path
 from shutil import copyfile
 from typing import Any
 
-import orjson
 import polars as pl
 from ditto_platform.foundation import (
     atomic_bytes_write,
     atomic_write,
+    json_dumps_bytes,
     logger,
     writer_unique_tmp,
 )
@@ -351,7 +351,7 @@ class DerivedArtifactWriter:
             for p in params.partitions
         ]
         atomic_bytes_write(
-            orjson.dumps(
+            json_dumps_bytes(
                 {
                     "run_id": params.run_id,
                     "derived_id": params.spec.derived_id,
@@ -378,7 +378,8 @@ class DerivedArtifactWriter:
                         },
                     },
                 },
-                option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
+                sort_keys=True,
+                indent=2,
             ),
             metadata_path,
         )

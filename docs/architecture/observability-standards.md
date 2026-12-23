@@ -14,7 +14,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 
 | 维度 | Ditto 权威形态 | 解决的核心问题 | 明确不做的反模式 |
 | --- | --- | --- | --- |
-| **Log**<br>日志 | **宽事件结构化日志**<br>（Canonical Wide-Event JSONL，基于 `orjson` + Loguru） | 单次 HTTP 请求、波次摄取、回测、迁移与外部源异常的确定性留证与事后 `jq` / Polars / DuckDB 秒级排障 | ❌ 成对 `start` + `end` 双倍 `INFO` 刷屏；<br>❌ 混用未桥接的标准库 `logging`；<br>❌ 热循环逐行打日志 |
+| **Log**<br>日志 | **宽事件结构化日志**<br>（Canonical Wide-Event JSONL，基于标准库 `json` + Loguru） | 单次 HTTP 请求、波次摄取、回测、迁移与外部源异常的确定性留证与事后 `jq` / Polars / DuckDB 秒级排障 | ❌ 成对 `start` + `end` 双倍 `INFO` 刷屏；<br>❌ 混用未桥接的标准库 `logging`；<br>❌ 热循环逐行打日志 |
 | **Metric**<br>指标 | **SQLite 持久运行台账 + 内存有界状态快照 + 离线 P95 基准** | 跨重启留存波次水位/DQ/空洞/漂移，向 `/readyz`、`/api/v1/system/data-health`（`/system` 面板）与分级告警提供实时决策输入 | ❌ 无 Reader / 无消费端的 OpenTelemetry `MeterProvider` 内存计数器与热路径直方图采样 |
 | **Trace**<br>追踪 | **跨边界单层因果关联 ID**<br>（`request_id` / `run_id` / `provider_request_id`） | 串联 `Web UI ↔ FastAPI ↔ APScheduler/CLI ↔ Spawn 子进程 ↔ 上游数据源` 的跨边界日志与错误回执 | ❌ 在业务/存储函数上铺设无人消费的 `@traced` / `span()` 分布式 Span 树；<br>❌ 同一请求生成两个无关随机 UUID |
 
@@ -137,7 +137,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 ### 3.3 性能与延迟预算指标（离线确定性基准）
 
 - 核心读路径与计算内核的延迟分位数（Median / P95 / Max）统一由 [`workstation_performance.py`](../../apps/backend/src/ditto_apps/operations/workstation_performance.py) 与 `scripts/benchmarks/` 基于 `time.perf_counter_ns` 在受控预热与迭代下测量并校验硬预算。
-- **禁止**在生产态高频函数（如 `ORJSONResponse.render`、`SQLitePool.execute`、缓存 `get`）中逐次调用时钟采样写内存直方图。
+- **禁止**在生产态高频函数（如 `PydanticJSONResponse.render`、`SQLitePool.execute`、缓存 `get`）中逐次调用时钟采样写内存直方图。
 
 ---
 

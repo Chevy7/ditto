@@ -12,15 +12,20 @@ metadata 会溢出并吞掉主流程结果。本模块把大字段落成 state r
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
-import orjson
 import polars as pl
-from ditto_platform.foundation import atomic_bytes_write, atomic_write
+from ditto_platform.foundation import (
+    atomic_bytes_write,
+    atomic_write,
+    json_dumps_bytes,
+    json_loads,
+)
 from ditto_platform.foundation.util.io import sha256_file
 
 from ditto_strategy.errors import StrategyError
@@ -100,8 +105,8 @@ class ArtifactFileLayout:
 def restored_state_roots(manifest: Path) -> tuple[Path, ...]:
     """Recover legacy managed-path anchors recorded by the backup recipe."""
     try:
-        value = orjson.loads(manifest.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        value = json_loads(manifest.read_bytes())
+    except (OSError, json.JSONDecodeError):
         return ()
     if not isinstance(value, dict):
         return ()
@@ -230,7 +235,7 @@ def save_historical_inputs_files(
         ("roster", roster, _ROSTER_FILE),
     ):
         path = directory / filename
-        atomic_bytes_write(orjson.dumps(rows, option=orjson.OPT_SORT_KEYS), path)
+        atomic_bytes_write(json_dumps_bytes(rows, sort_keys=True), path)
         summary[name] = _file_identity(path, len(rows))
     summary["participation"] = save_participation_file(directory, participation)
     return summary
@@ -311,7 +316,7 @@ def load_historical_inputs_scope(
             raise StrategyError(
                 f"historical inputs evidence file checksum mismatch: {name}"
             )
-        rows: object = orjson.loads(data)
+        rows: object = json_loads(data)
         if not isinstance(rows, list) or not all(
             isinstance(row, dict) for row in cast(list[object], rows)
         ):

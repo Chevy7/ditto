@@ -36,7 +36,6 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-import orjson
 import polars as pl
 from ditto_application.processes.quality.coverage_audit import (
     PriceCoverageAuditRequest,
@@ -44,6 +43,7 @@ from ditto_application.processes.quality.coverage_audit import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.universe import resolve_lake_market_reader
@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as exc:
         sys.stderr.write(f"FAIL: {exc}\n")
         return 2
-    payload = orjson.dumps(report, option=orjson.OPT_INDENT_2)
+    payload = json_dumps_bytes(report, indent=2)
     if args.output is not None:
         args.output.write_bytes(payload)
     sys.stdout.write(payload.decode() + "\n")

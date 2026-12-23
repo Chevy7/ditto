@@ -80,7 +80,7 @@ def test_sqlite_refuses_nan_instead_of_silently_exporting_null(tmp_path: Path) -
 
 @pytest.mark.parametrize("empty", [False, True])
 def test_csv_schema_and_identity_conflict(tmp_path: Path, empty: bool) -> None:
-    import orjson
+    import json
 
     frame = pl.DataFrame({'a,"b': [10, 20], "text": ["a,b", "line\nbreak"]})
     if empty:
@@ -94,7 +94,7 @@ def test_csv_schema_and_identity_conflict(tmp_path: Path, empty: bool) -> None:
     assert header == ['a,"b', "text"]
     assert rows == ([] if empty else [["10", "a,b"], ["20", "line\nbreak"]])
     sidecar = (tmp_path / "out.csv.manifest.json").read_bytes()
-    assert orjson.loads(sidecar) == receipt
+    assert json.loads(sidecar) == receipt
     before = (tmp_path / "out.csv").read_bytes()
     with pytest.raises(ExperimentConflictError):
         artifacts.export_dataset(

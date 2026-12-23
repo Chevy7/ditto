@@ -61,7 +61,7 @@ depends_on = ["ditto_platform.exceptions", "ditto_platform.foundation.config.env
 
 [[modules]]
 path = "ditto_platform.foundation.observability"
-depends_on = ["ditto_platform.foundation.config.environment", "ditto_platform.foundation._loguru_facade"]
+depends_on = ["ditto_platform.foundation.config.environment", "ditto_platform.foundation._loguru_facade", "ditto_platform.foundation.util"]
 
 [[modules]]
 path = "ditto_platform.foundation.concurrency"

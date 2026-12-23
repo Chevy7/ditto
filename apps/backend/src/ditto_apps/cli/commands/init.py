@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-import orjson
 import typer
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     DataRootInitProvider,
     InitScope,
+    json_dumps,
 )
 
 from ditto_apps.cli.commands.fresh_bootstrap import (
@@ -85,12 +85,7 @@ def fresh_bootstrap(
 
     payload = fresh_bootstrap_plan_payload(plan)
     if json_output:
-        typer.echo(
-            orjson.dumps(
-                payload,
-                option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-            ).decode()
-        )
+        typer.echo(json_dumps(payload, sort_keys=True, indent=2))
         return
     typer.echo(
         " ".join(

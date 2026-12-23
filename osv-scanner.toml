@@ -1,41 +1,13 @@
 # OSV 扫描豁免（#538 恢复 CI 时建立）。豁免逐条给理由与到期复审日，
 # 到期后 osv-scanner 会重新报出，倒逼重评——不允许无期限静默。
-# （braces GHSA-vfj7-8cjw-p6xm 豁免已删——2026-10-28 扫描确认该公告不再
-# 匹配任何发现，保留会被 osv-scanner 按 unused ignores 拒绝。）
-# （deepmerge GHSA-gcqx-w48m-w2h4 豁免已删——该公告已被上游撤回，2026-12-09
-# 扫描按 unused ignores 拒绝。）
-# （filelock×13 + virtualenv×12 共 25 条豁免已随 #609 真修退役——
-# fastapi 0.136→0.139.2 解锁 prefect 3.9.1（其 3.7.x 线把 packaging 钉在
-# <26.3），packaging 26.3 → virtualenv 21.15.5 / filelock 4.2.8 落锁。
-# 2026-11-04。）
-# （2026-12-10 local-167：2026-12-09 扫描报出的 37 条 PyPI 通告真修 34 条——
-# filelock 4.2.8→4.3.0（30 条）、semver 3.0.4→3.1.3、opentelemetry-api
-# 1.45.1→1.45.2、tornado 6.6→6.6.1、soupsieve 2.9.2→2.10.0（只修
-# GHSA-4j63-6c4x-wfg4）。）
-# （2026-12-11 local-179 收口：soupsieve 2.10→4.1.4 真修余下 3 条通告
-# GHSA-6655-6qjp-jx7x、GHSA-7g44-g9rc-x53w、GHSA-mmhr-3c5m-f64f；对无上游
-# 修复版的 orjson 3 条新通告按维护者裁决登记 30 天到期复审豁免。）
-# （2026-12-14 local-182 Batch 1：卸载零调用死依赖 style-dictionary 后，
-# glob 13.0.6 / minimatch 10.2.6 彻底退出 bun.lock，移除对应的 5 条
-# dev-only 豁免 GHSA-3g3m-2fjr-6pw4、GHSA-g3hv-75wg-m249、
-# GHSA-c6wh-w8c3-cv3g、GHSA-qxr8-q827-836c、GHSA-c859-jr93-m5j4；同时归档
-# deploy/agent-sandbox/ 及其目录局部 osv-scanner.toml 的 4 条 Debian 豁免。）
-
-# orjson 3.11.8/3.11.9（2026-12 披露的键缓存碰撞与解析器漏洞，上游截至 3.13.0 仍未发布修复版
-# 且 3.12+/3.13.0 另增 PYSEC-2026-4404；2026-12-15 local-184 卸载 prefect 后复核保持 3.11.x）：
-# Ditto 为本地优先单用户 loopback 工作站，JSON 输入全部来自受信任本地环境与已鉴权工作区数据，
-# 无多租户/不可信外部 JWT 或公共 API 暴露面。登记 30 天到期复审，持续跟踪上游修复版。
-[[IgnoredVulns]]
-id = "PYSEC-2026-4403"
-reason = "orjson 截至 3.13.0 仍无上游修复版（3.12+/3.13.0 另增 PYSEC-2026-4404）；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
-ignoreUntil = 2027-01-10
-
-[[IgnoredVulns]]
-id = "PYSEC-2026-4405"
-reason = "orjson 截至 3.13.0 仍无上游修复版（3.12+/3.13.0 另增 PYSEC-2026-4404）；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
-ignoreUntil = 2027-01-10
-
-[[IgnoredVulns]]
-id = "PYSEC-2026-4406"
-reason = "orjson 截至 3.13.0 仍无上游修复版（3.12+/3.13.0 另增 PYSEC-2026-4404）；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
-ignoreUntil = 2027-01-10
+#
+# 当前活跃漏洞豁免：0 条。
+#
+# 历史已清零记录：
+# - 2026-10-28：移除 braces GHSA-vfj7-8cjw-p6xm（不再匹配发现）。
+# - 2026-11-04（#609）：升级 fastapi/packaging/virtualenv/filelock 真修 25 条豁免。
+# - 2026-12-09：移除 deepmerge GHSA-gcqx-w48m-w2h4（上游撤回）。
+# - 2026-12-10（local-167）& 2026-12-11（local-179）：真修 37 条 PyPI 通告。
+# - 2026-12-14（local-182）：卸载 style-dictionary 清退 5 条 dev-only 豁免。
+# - 2026-12-24（local-225 H1）：彻底卸载 orjson 并统一切换至 pydantic_core.to_json +
+#   标准库 json，清零余下全部 3 条 PYSEC-2026-4403/4405/4406 限时豁免。

@@ -30,8 +30,8 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Any, Protocol
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps
 
 from ditto_apps.registry.contexts.universe import create_universe_write_context
 
@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
             "constituents": added,
             "skipped_null_list_date": skipped,
         }
-        sys.stdout.write(orjson.dumps(summary).decode() + "\n")
+        sys.stdout.write(json_dumps(summary) + "\n")
     return 0
 
 

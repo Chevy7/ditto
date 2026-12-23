@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
 
-import orjson
 import pytest
 from ditto_execution.audit import ExecutionAuditService, ExecutionRepairAuditSink
 from ditto_execution.broker.contracts import (
@@ -2055,7 +2055,7 @@ def test_recorded_ack_link_survives_missing_fill_repair_execution_audit(
         record_type="repair_execution",
     )
     assert len(rows) == 1
-    payload = orjson.loads(rows[0]["payload"])
+    payload = json.loads(rows[0]["payload"])
     assert [result.status for result in results] == ["executed"]
     assert payload["action_type"] == "refresh_broker_order"
     assert payload["client_order_id"] == "callback-refresh-audit-001"
@@ -2145,7 +2145,7 @@ def test_recorded_extra_fill_import_execution_audit_preserves_client_order_link(
     assert [result.status for result in results] == ["executed"]
     assert local_fills.get_fill("broker-fill-001") is not None
     assert len(rows) == 1
-    payload = orjson.loads(rows[0]["payload"])
+    payload = json.loads(rows[0]["payload"])
     assert payload["action_type"] == "import_broker_fill"
     assert payload["fill_id"] == "broker-fill-001"
     assert payload["client_order_id"] == "callback-extra-import-audit-001"
@@ -2268,7 +2268,7 @@ def test_recorded_qty_mismatch_amend_execution_audit_preserves_fill_link(
     assert [result.status for result in results] == ["executed"]
     _assert_append_only_amendment(local_fills, amended_fill)
     assert len(rows) == 1
-    payload = orjson.loads(rows[0]["payload"])
+    payload = json.loads(rows[0]["payload"])
     assert payload["action_type"] == "amend_local_fill"
     assert payload["fill_id"] == "broker-fill-001"
     assert payload["client_order_id"] == "callback-qty-amend-audit-001"
@@ -2394,7 +2394,7 @@ def test_recorded_price_mismatch_amend_execution_audit_preserves_fill_link(
     assert [result.status for result in results] == ["executed"]
     _assert_append_only_amendment(local_fills, amended_fill)
     assert len(rows) == 1
-    payload = orjson.loads(rows[0]["payload"])
+    payload = json.loads(rows[0]["payload"])
     assert payload["action_type"] == "amend_local_fill"
     assert payload["fill_id"] == "broker-fill-001"
     assert payload["client_order_id"] == "callback-price-amend-audit-001"
@@ -2502,7 +2502,7 @@ def test_recorded_status_mismatch_review_execution_audit_preserves_order_link(
     assert local_orders.get_order_status("callback-status-review-audit-001") == "filled"
     assert [result.status for result in results] == ["executed"]
     assert len(rows) == 1
-    payload = orjson.loads(rows[0]["payload"])
+    payload = json.loads(rows[0]["payload"])
     assert payload["action_type"] == "review_order_status"
     assert payload["client_order_id"] == "callback-status-review-audit-001"
     assert payload["broker_order_id"] == "broker-callback-status-review-audit-001"
@@ -2665,7 +2665,7 @@ def test_callback_derived_mixed_repair_sequence_execution_audit_preserves_links(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert [
         (
             action.mismatch_type,
@@ -2819,7 +2819,7 @@ def test_callback_derived_all_mismatch_repair_sequence_execution_audit_preserves
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert [
         (
             action.mismatch_type,
@@ -2998,7 +2998,7 @@ def test_callback_derived_failed_amendment_sequence_keeps_unrelated_repairs_exec
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     failed_message = f"amended fill {price_fill_id} was not found"
     assert [result.action_id for result in results] == [
         f"{report_id}:{index:04d}" for index in range(len(plan.actions))
@@ -3111,7 +3111,7 @@ def test_callback_derived_failed_amendment_retry_replays_only_unfinished_repair(
         fixture.run_id,
         record_type="repair_execution",
     )
-    first_payloads = [orjson.loads(row["payload"]) for row in rows_after_first]
+    first_payloads = [json.loads(row["payload"]) for row in rows_after_first]
     first_local_order_updates = list(fixture.local_orders.updated)
 
     assert [result.status for result in first_results] == [
@@ -3198,7 +3198,7 @@ def test_callback_derived_failed_amendment_retry_replays_only_unfinished_repair(
         record_type="repair_execution",
     )
     new_rows = rows_after_second[len(rows_after_first) :]
-    second_payloads = [orjson.loads(row["payload"]) for row in new_rows]
+    second_payloads = [json.loads(row["payload"]) for row in new_rows]
 
     assert [result.status for result in second_results] == [
         "skipped",
@@ -3348,7 +3348,7 @@ def test_callback_derived_stale_same_fill_claim_can_be_replaced_across_reports(
     stale_record = workflow_store.get_action(f"{report_a_id}:0000")
     replacement_record = workflow_store.get_action(f"{report_b_id}:0000")
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert stale_claim is not None
     assert result.status == "executed"
     assert result.message == f"amended local fill {qty_fill_id}"
@@ -3484,7 +3484,7 @@ def test_callback_derived_active_same_fill_claim_blocks_later_report_actions(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert stale_claim is not None
     assert [
         (
@@ -3687,7 +3687,7 @@ def test_callback_derived_stale_claim_reclaim_closes_later_same_fill_report_acti
         workflow_store.get_action(f"{report_b_id}:{index:04d}") for index in range(2)
     ]
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert stale_claim is not None
     assert [
         (
@@ -3859,7 +3859,7 @@ def test_callback_derived_active_import_claim_blocks_later_same_fill_amendment(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     local_mutation_skip_message = (
         f"local fill {fill_id} blocked by earlier in-flight local mutation in report"
     )
@@ -4029,7 +4029,7 @@ def test_callback_derived_failed_import_blocks_later_same_fill_amendment(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     failed_mutation_skip_message = (
         f"local fill {fill_id} blocked by earlier failed local mutation in report"
     )
@@ -4216,7 +4216,7 @@ def test_callback_derived_failed_amendment_blocks_later_same_fill_import(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     failed_mutation_skip_message = (
         f"local fill {fill_id} blocked by earlier failed amendment in report"
     )
@@ -4411,7 +4411,7 @@ def test_callback_derived_successful_import_allows_later_same_fill_amendment(
     )
 
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     import_action = workflow_store.get_action(f"{report_id}:0000")
     amendment_action = workflow_store.get_action(f"{report_id}:0001")
     assert import_action is not None
@@ -4617,7 +4617,7 @@ def test_callback_derived_stale_import_claim_reclaim_allows_report_amendment(
         workflow_store.get_action(f"{report_b_id}:{index:04d}") for index in range(2)
     ]
     rows = audit_service.query(run_id, record_type="repair_execution")
-    payloads = [orjson.loads(row["payload"]) for row in rows]
+    payloads = [json.loads(row["payload"]) for row in rows]
     assert stale_import_claim is not None
     assert [
         (

@@ -7,13 +7,13 @@ benchmark 404, and exact-version preflight blocking assertions without Chromium.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import orjson
 import polars as pl
 import pytest
 from apps.backend.tests.fixtures.lake_v2_seed import default_etf_share_conversions
@@ -699,7 +699,7 @@ def _persist_nav_benchmark_run(
         strategy_version="1",
         mode="backtest",
         parent_run_id="",
-        config_json=orjson.dumps(
+        config_json=json.dumps(
             {
                 "start_date": start_iso,
                 "end_date": end_iso,
@@ -708,8 +708,10 @@ def _persist_nav_benchmark_run(
                 "initial_cash": initial_cash,
                 "benchmark_id": b_id,
                 "strategy_version": "1",
-            }
-        ).decode(),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
     )
     run_svc.mark_running(run_id)
     run_svc.mark_completed(run_id)

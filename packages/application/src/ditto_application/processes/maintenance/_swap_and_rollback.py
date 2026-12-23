@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import json
 import os
 import shutil
 import sqlite3
@@ -15,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes, json_loads
 
 from ditto_application.processes.maintenance._migration_contracts import (
     DEFAULT_MIN_FREE_BYTES,
@@ -104,7 +105,7 @@ def write_journal(journal_path: Path, payload: dict[str, Any]) -> None:
     """Atomically write and fsync the migration journal."""
     journal_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = journal_path.with_suffix(".json.tmp")
-    tmp_path.write_bytes(orjson.dumps(payload, option=orjson.OPT_INDENT_2))
+    tmp_path.write_bytes(json_dumps_bytes(payload, indent=2))
     fsync_file(tmp_path)
     tmp_path.replace(journal_path)
 
@@ -213,8 +214,8 @@ def check_incomplete_prior_migration(paths: DomainPaths) -> None:
     """Fail closed if an in-progress journal or leftover rollback dir exists."""
     if paths.journal_path.is_file():
         try:
-            journal = orjson.loads(paths.journal_path.read_bytes())
-        except orjson.JSONDecodeError as exc:
+            journal = json_loads(paths.journal_path.read_bytes())
+        except json.JSONDecodeError as exc:
             msg = f"Unreadable migration journal at {paths.journal_path}: {exc}"
             raise DataArchitectureMigrationError(msg) from exc
         if isinstance(journal, dict) and journal.get("status") == "in_progress":

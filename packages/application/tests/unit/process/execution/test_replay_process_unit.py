@@ -7,13 +7,13 @@ _build_config、_extract_nav、_load_report、_find_artifact_dir。
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppProcessError
@@ -290,7 +290,11 @@ def _configure_replay_execution(
         target = root / config.run_id
         assert target == replay_dir
         assert target.is_dir()
-        (target / "manifest.json").write_bytes(orjson.dumps(replay_manifest_raw))
+        (target / "manifest.json").write_bytes(
+            json.dumps(
+                replay_manifest_raw, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
         artifact_service.list_for_runs.return_value = [
             replay_record,
             original_record,
@@ -396,7 +400,9 @@ class TestLoadManifest:
             }
         ]
         manifest_path = tmp_path / "manifest.json"
-        manifest_path.write_bytes(orjson.dumps(raw))
+        manifest_path.write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         manifest = ReplayProcess._load_manifest(tmp_path)
 
@@ -416,7 +422,9 @@ class TestLoadManifest:
             unsafe_time_policy="explicit_unsafe_research",
             knowledge_lag_days=3,
         )
-        (tmp_path / "manifest.json").write_bytes(orjson.dumps(raw))
+        (tmp_path / "manifest.json").write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         manifest = ReplayProcess._load_manifest(tmp_path)
 
@@ -427,7 +435,9 @@ class TestLoadManifest:
 
     def test_load_manifest_decodes_complete_r3_evidence(self, tmp_path: Path) -> None:
         raw = _make_manifest_raw(replay_evidence=_make_replay_evidence_raw())
-        (tmp_path / "manifest.json").write_bytes(orjson.dumps(raw))
+        (tmp_path / "manifest.json").write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         manifest = ReplayProcess._load_manifest(tmp_path)
 
@@ -443,7 +453,9 @@ class TestLoadManifest:
         raw = _make_manifest_raw(
             replay_evidence=_make_replay_evidence_raw(schema_version=2)
         )
-        (tmp_path / "manifest.json").write_bytes(orjson.dumps(raw))
+        (tmp_path / "manifest.json").write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         with pytest.raises(AppProcessError, match="schema_version") as exc_info:
             ReplayProcess._load_manifest(tmp_path)
@@ -457,7 +469,9 @@ class TestLoadManifest:
         evidence = _make_replay_evidence_raw()
         evidence["unknown"] = "must-not-be-ignored"
         raw = _make_manifest_raw(replay_evidence=evidence)
-        (tmp_path / "manifest.json").write_bytes(orjson.dumps(raw))
+        (tmp_path / "manifest.json").write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         with pytest.raises(AppProcessError, match="fields") as exc_info:
             ReplayProcess._load_manifest(tmp_path)
@@ -477,7 +491,9 @@ class TestLoadManifest:
         artifacts.append(dict(first_artifact))
         evidence["required_artifacts"] = artifacts
         raw = _make_manifest_raw(replay_evidence=evidence)
-        (tmp_path / "manifest.json").write_bytes(orjson.dumps(raw))
+        (tmp_path / "manifest.json").write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         with pytest.raises(AppProcessError, match="unique") as exc_info:
             ReplayProcess._load_manifest(tmp_path)
@@ -513,7 +529,9 @@ class TestLoadManifest:
         raw = _make_manifest_raw()
         raw.pop(field_name)
         manifest_path = tmp_path / "manifest.json"
-        manifest_path.write_bytes(orjson.dumps(raw))
+        manifest_path.write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         with pytest.raises(AppProcessError, match=field_name) as exc_info:
             ReplayProcess._load_manifest(tmp_path)
@@ -539,7 +557,9 @@ class TestLoadManifest:
 
         raw = _make_manifest_raw(spec_hash=invalid_hash)
         manifest_path = tmp_path / "manifest.json"
-        manifest_path.write_bytes(orjson.dumps(raw))
+        manifest_path.write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         with pytest.raises(AppProcessError, match="spec_hash") as exc_info:
             ReplayProcess._load_manifest(tmp_path)
@@ -561,11 +581,17 @@ class TestLoadManifest:
             effective_parameters=[{"path": path, "value": -0.0}],
         )
         manifest_path = tmp_path / "manifest.json"
-        manifest_path.write_bytes(orjson.dumps(raw))
+        manifest_path.write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
 
         first = ReplayProcess._load_manifest(tmp_path)
-        canonical_raw = orjson.loads(serialize_manifest(first))
-        manifest_path.write_bytes(orjson.dumps(canonical_raw))
+        canonical_raw = json.loads(serialize_manifest(first))
+        manifest_path.write_bytes(
+            json.dumps(canonical_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
         second = ReplayProcess._load_manifest(tmp_path)
 
         first_value = first.effective_parameters[0].value
@@ -590,7 +616,11 @@ class TestLoadReport:
 
         report_dict = _make_report_dict()
         report_path = tmp_path / "backtest_report.json"
-        report_path.write_bytes(orjson.dumps(report_dict))
+        report_path.write_bytes(
+            json.dumps(report_dict, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         report = ReplayProcess._load_report(tmp_path)
 
@@ -718,12 +748,16 @@ class TestVerifiedReplayArtifactBoundary:
         tmp_path: Path,
     ) -> None:
         (tmp_path / "manifest.json").write_bytes(
-            orjson.dumps(
-                _make_manifest_raw(replay_evidence=_make_replay_evidence_raw())
-            )
+            json.dumps(
+                _make_manifest_raw(replay_evidence=_make_replay_evidence_raw()),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         (tmp_path / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict())
+            json.dumps(
+                _make_report_dict(), ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
         )
         record = self._record(path=str(tmp_path))
         record.metadata = {}
@@ -1105,8 +1139,16 @@ class TestReplaySuccess:
         orig_dir.mkdir(parents=True)
         manifest_raw = _make_manifest_raw(run_id="run-original")
         report_raw = _make_report_dict(nav_series=[1.0, 1.01, 1.02])
-        (orig_dir / "manifest.json").write_bytes(orjson.dumps(manifest_raw))
-        (orig_dir / "backtest_report.json").write_bytes(orjson.dumps(report_raw))
+        (orig_dir / "manifest.json").write_bytes(
+            json.dumps(manifest_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+        (orig_dir / "backtest_report.json").write_bytes(
+            json.dumps(report_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
         replay_manifest_raw = _make_manifest_raw(
@@ -1291,7 +1333,7 @@ class TestReplaySuccess:
             ("run-original",),
             ("run-replay",),
         ]
-        proof = orjson.loads((replay_dir / "replay_proof.json").read_bytes())
+        proof = json.loads((replay_dir / "replay_proof.json").read_bytes())
         assert proof["proof_version"] == 2
 
     def test_replay_persists_validation_proof_artifact(
@@ -1305,10 +1347,18 @@ class TestReplaySuccess:
         orig_dir = tmp_path / "artifacts" / "run-original"
         orig_dir.mkdir(parents=True)
         (orig_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (orig_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01, 1.02])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01, 1.02]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
@@ -1355,7 +1405,7 @@ class TestReplaySuccess:
 
         proof_path = replay_dir / "replay_proof.json"
         assert proof_path.exists()
-        payload = orjson.loads(proof_path.read_bytes())
+        payload = json.loads(proof_path.read_bytes())
         assert payload["original_run_id"] == "run-original"
         assert payload["replay_run_id"] == "run-replay"
         assert payload["is_reproducible"] is True
@@ -1454,9 +1504,17 @@ class TestReplaySuccess:
         orig_dir = tmp_path / "artifacts" / "run-original"
         orig_dir.mkdir(parents=True)
         (orig_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
-        (orig_dir / "backtest_report.json").write_bytes(orjson.dumps(report_raw))
+        (orig_dir / "backtest_report.json").write_bytes(
+            json.dumps(report_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
         replay_manifest_raw = _make_manifest_raw(
@@ -1500,7 +1558,7 @@ class TestReplaySuccess:
 
         process.replay("run-original")
 
-        payload = orjson.loads((replay_dir / "replay_proof.json").read_bytes())
+        payload = json.loads((replay_dir / "replay_proof.json").read_bytes())
         assert payload["original_resume_provenance"] == resume_provenance
 
         proof_record = mock_artifact_service.save_artifact.call_args.args[0]
@@ -1524,7 +1582,11 @@ class TestReplaySuccess:
         orig_dir = tmp_path / "artifacts" / "run-restored"
         orig_dir.mkdir(parents=True)
         (orig_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-restored")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-restored"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         report_raw = _make_report_dict(
             # Restored audit history expands report.period before the child's
@@ -1534,7 +1596,11 @@ class TestReplaySuccess:
             initial_cash=1_011_111.0,
             nav_series=[1.0, 1.01, 1.02],
         )
-        (orig_dir / "backtest_report.json").write_bytes(orjson.dumps(report_raw))
+        (orig_dir / "backtest_report.json").write_bytes(
+            json.dumps(report_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
         replay_manifest_raw = _make_manifest_raw(
@@ -1579,7 +1645,9 @@ class TestReplaySuccess:
             run_id="run-restored",
             strategy_id="strat-1",
             status="completed",
-            config_json=orjson.dumps(run_config).decode("utf-8"),
+            config_json=json.dumps(
+                run_config, ensure_ascii=False, separators=(",", ":")
+            ),
         )
 
         mock_facade = MagicMock()
@@ -1648,10 +1716,18 @@ class TestReplaySuccess:
         orig_dir = tmp_path / "artifacts" / "run-original"
         orig_dir.mkdir(parents=True)
         (orig_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (orig_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01, 1.02])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01, 1.02]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         _write_fill_log(orig_dir / "fill_log.parquet", (fill,))
 
@@ -1703,7 +1779,7 @@ class TestReplaySuccess:
         assert result.validation.fill_comparison.point_count == 1
         assert result.validation.is_reproducible is True
 
-        payload = orjson.loads((replay_dir / "replay_proof.json").read_bytes())
+        payload = json.loads((replay_dir / "replay_proof.json").read_bytes())
         assert payload["fill_match"] is True
         assert payload["fill_comparison"]["identical"] is True
         assert payload["fill_comparison"]["point_count"] == 1
@@ -1727,9 +1803,17 @@ class TestReplaySuccess:
         orig_dir = tmp_path / "artifacts" / "run-original"
         orig_dir.mkdir(parents=True)
         (orig_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
-        (orig_dir / "backtest_report.json").write_bytes(orjson.dumps(report_raw))
+        (orig_dir / "backtest_report.json").write_bytes(
+            json.dumps(report_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
         replay_manifest_raw = _make_manifest_raw(
@@ -1779,7 +1863,7 @@ class TestReplaySuccess:
         assert result.validation.account_state_comparison.identical is True
         assert result.validation.is_reproducible is True
 
-        payload = orjson.loads((replay_dir / "replay_proof.json").read_bytes())
+        payload = json.loads((replay_dir / "replay_proof.json").read_bytes())
         assert payload["account_state_match"] is True
         assert payload["account_state_comparison"]["identical"] is True
         assert payload["account_state_comparison"]["nav_diff"] == 0.0
@@ -1795,8 +1879,16 @@ class TestReplaySuccess:
         orig_dir.mkdir(parents=True)
         manifest_raw = _make_manifest_raw(strategy_version="v3-beta")
         report_raw = _make_report_dict()
-        (orig_dir / "manifest.json").write_bytes(orjson.dumps(manifest_raw))
-        (orig_dir / "backtest_report.json").write_bytes(orjson.dumps(report_raw))
+        (orig_dir / "manifest.json").write_bytes(
+            json.dumps(manifest_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+        (orig_dir / "backtest_report.json").write_bytes(
+            json.dumps(report_raw, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
 
         replay_dir = tmp_path / "artifacts" / "run-replay"
         replay_manifest_raw = _make_manifest_raw(run_id="run-replay")
@@ -1868,10 +1960,18 @@ class TestReplayErrors:
         artifact_dir = tmp_path / "artifacts" / "run-original"
         artifact_dir.mkdir(parents=True)
         (artifact_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (artifact_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         proof_path = artifact_dir / "replay_proof.json"
         original_proof = b'{"owner":"original"}'
@@ -1917,10 +2017,18 @@ class TestReplayErrors:
         artifact_dir = tmp_path / "artifacts" / "run-original"
         artifact_dir.mkdir(parents=True)
         (artifact_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (artifact_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         proof_path = artifact_dir / "replay_proof.json"
         original_proof = b'{"owner":"original"}'
@@ -1969,10 +2077,18 @@ class TestReplayErrors:
         artifact_dir = tmp_path / "artifacts" / "run-original"
         artifact_dir.mkdir(parents=True)
         (artifact_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (artifact_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         proof_path = artifact_dir / "replay_proof.json"
         original_proof = b'{"owner":"original"}'
@@ -2045,14 +2161,26 @@ class TestReplayErrors:
         original_dir.mkdir(parents=True)
         target_dir.mkdir()
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (original_dir / "immutable.bin").write_bytes(b"original")
         (target_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-replay")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-replay"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (target_dir / "immutable.bin").write_bytes(b"existing-target")
         before = {
@@ -2113,10 +2241,18 @@ class TestReplayErrors:
         original_dir.mkdir(parents=True)
         target_dir.mkdir()
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (original_dir / "immutable.bin").write_bytes(b"original")
         (target_dir / "orphan.bin").write_bytes(b"existing-target")
@@ -2167,10 +2303,18 @@ class TestReplayErrors:
         original_dir = tmp_path / "artifacts" / "run-original"
         original_dir.mkdir(parents=True)
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original")),
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0, 1.01])),
+            json.dumps(
+                _make_report_dict(nav_series=[1.0, 1.01]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
         before = {
             path.relative_to(original_dir): path.read_bytes()
@@ -2212,10 +2356,18 @@ class TestReplayErrors:
         original_dir = tmp_path / "artifacts" / "run-original"
         original_dir.mkdir(parents=True)
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original"))
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0]))
+            json.dumps(
+                _make_report_dict(nav_series=[1.0]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         original_record = MagicMock(
             run_id="run-original",
@@ -2246,13 +2398,25 @@ class TestReplayErrors:
         original_dir.mkdir(parents=True)
         other_dir.mkdir()
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original"))
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0]))
+            json.dumps(
+                _make_report_dict(nav_series=[1.0]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         (other_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-replay"))
+            json.dumps(
+                _make_manifest_raw(run_id="run-replay"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         existing_bytes = b"must-survive"
         (other_dir / "existing.bin").write_bytes(existing_bytes)
@@ -2306,10 +2470,18 @@ class TestReplayErrors:
         original_dir = tmp_path / "artifacts" / "run-original"
         original_dir.mkdir(parents=True)
         (original_dir / "manifest.json").write_bytes(
-            orjson.dumps(_make_manifest_raw(run_id="run-original"))
+            json.dumps(
+                _make_manifest_raw(run_id="run-original"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         (original_dir / "backtest_report.json").write_bytes(
-            orjson.dumps(_make_report_dict(nav_series=[1.0]))
+            json.dumps(
+                _make_report_dict(nav_series=[1.0]),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         )
         original_record = MagicMock(
             run_id="run-original",

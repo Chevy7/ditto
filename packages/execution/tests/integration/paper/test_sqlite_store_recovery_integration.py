@@ -7,11 +7,11 @@ CAS/revision/幂等重放与 fail-closed 恢复保障逐例保留。
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
 
-import orjson
 import pytest
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
@@ -160,7 +160,7 @@ def _execution_payload(client: SQLiteClient) -> dict[str, object]:
         ("execution-1",),
     ).fetchone()
     assert row is not None
-    return cast(dict[str, object], orjson.loads(cast(str, row["payload_json"])))
+    return cast(dict[str, object], json.loads(cast(str, row["payload_json"])))
 
 
 def _store_execution_payload(
@@ -169,7 +169,7 @@ def _store_execution_payload(
 ) -> None:
     client.conn.execute(
         "UPDATE paper_execution SET payload_json = ? WHERE execution_id = ?",
-        (orjson.dumps(payload).decode(), "execution-1"),
+        (json.dumps(payload, ensure_ascii=False, separators=(",", ":")), "execution-1"),
     )
     client.conn.commit()
 
@@ -303,7 +303,9 @@ def test_sqlite_recovery_rejects_malformed_payload_shapes(
     with pytest.raises(PaperSessionConflictError, match="must be text"):
         store.get_execution("session-1", record.idempotency_key)
 
-    malformed = orjson.loads(orjson.dumps(valid))
+    malformed = json.loads(
+        json.dumps(valid, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     assert isinstance(malformed, dict)
     assumption = malformed["assumption"]
     assert isinstance(assumption, dict)
@@ -322,7 +324,9 @@ def test_sqlite_recovery_rejects_tampered_lineage_and_order_payloads(
     store.append_execution(record)
     valid = _execution_payload(sqlite_client)
 
-    malformed = orjson.loads(orjson.dumps(valid))
+    malformed = json.loads(
+        json.dumps(valid, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     assert isinstance(malformed, dict)
     lineage = malformed["lineage"]
     assert isinstance(lineage, dict)
@@ -331,7 +335,9 @@ def test_sqlite_recovery_rejects_tampered_lineage_and_order_payloads(
     with pytest.raises(PaperSessionConflictError, match="lineage hash mismatch"):
         store.get_execution("session-1", record.idempotency_key)
 
-    malformed = orjson.loads(orjson.dumps(valid))
+    malformed = json.loads(
+        json.dumps(valid, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     result = malformed["result"]
     assert isinstance(result, dict)
     order = result["order"]
@@ -343,7 +349,9 @@ def test_sqlite_recovery_rejects_tampered_lineage_and_order_payloads(
     with pytest.raises(PaperSessionConflictError, match="must be a list"):
         store.get_execution("session-1", record.idempotency_key)
 
-    malformed = orjson.loads(orjson.dumps(valid))
+    malformed = json.loads(
+        json.dumps(valid, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     result = malformed["result"]
     assert isinstance(result, dict)
     order = result["order"]

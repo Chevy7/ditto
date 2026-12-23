@@ -15,8 +15,13 @@ import sqlite3
 from hashlib import sha256
 from typing import Any, cast
 
-import orjson
-from ditto_platform.foundation import SQLitePool, logger
+from ditto_platform.foundation import (
+    SQLitePool,
+    json_dumps,
+    json_dumps_bytes,
+    json_loads,
+    logger,
+)
 
 from ditto_execution._schema import EXECUTION_AUDIT_DDL
 from ditto_execution.audit.models import (
@@ -128,7 +133,7 @@ class ExecutionAuditService:
         rows = self._risk_rows(run_id, risk) + self._decision_rows(run_id, decisions)
         digest = sha256()
         for row in rows:
-            digest.update(orjson.dumps(row, option=orjson.OPT_APPEND_NEWLINE))
+            digest.update(json_dumps_bytes(row, append_newline=True))
         expected = digest.hexdigest()
         conn = self._pool.get_connection()
         with conn:
@@ -554,10 +559,10 @@ class ExecutionAuditService:
         *,
         run_id: str,
     ) -> str:
-        """将 frozen dataclass 序列化为 orjson 字符串。"""
+        """将 frozen dataclass 序列化为规范 JSON 字符串。"""
         try:
-            return orjson.dumps(dataclasses.asdict(record)).decode("utf-8")
-        except (TypeError, orjson.JSONEncodeError) as exc:
+            return json_dumps(dataclasses.asdict(record))
+        except (TypeError, ValueError) as exc:
             raise AuditError(
                 "failed to serialize audit payload",
                 run_id=run_id,
@@ -576,7 +581,7 @@ class ExecutionAuditService:
 
     @staticmethod
     def _row_to_timeline_entry(row: dict[str, Any]) -> ExecutionTimelineEntry:
-        payload = cast(dict[str, object], orjson.loads(row["payload"]))
+        payload = cast(dict[str, object], json_loads(row["payload"]))
         return ExecutionTimelineEntry(
             id=int(row["id"]),
             run_id=str(row["run_id"]),

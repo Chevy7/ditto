@@ -11,8 +11,8 @@ from hashlib import sha256
 from types import MappingProxyType
 from typing import Literal, Protocol, cast
 
-import orjson
 from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_application.exceptions import AppQueryError
 
@@ -52,7 +52,7 @@ def aggregate_source_snapshot_ids(snapshot_ids: Sequence[str]) -> str | None:
         return None
     if len(normalized) == 1:
         return normalized[0]
-    digest = sha256(orjson.dumps(normalized)).hexdigest()
+    digest = sha256(json_dumps_bytes(normalized)).hexdigest()
     return f"snapshot-set:sha256:{digest}"
 
 
@@ -203,12 +203,12 @@ class EvidencePayloadReadModel:
             )
         mutable = _mutable_value(normalized)
         digest = sha256(
-            orjson.dumps(
+            json_dumps_bytes(
                 {
                     "schema_version": schema_version,
                     "value": mutable,
                 },
-                option=orjson.OPT_SORT_KEYS,
+                sort_keys=True,
             )
         ).hexdigest()
         return cls(

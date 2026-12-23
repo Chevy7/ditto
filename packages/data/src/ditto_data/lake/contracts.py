@@ -11,12 +11,13 @@ Single source of truth for all 39 canonical Data Lake v2 tables (G5B-2 + G8B + S
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal, TypedDict, Unpack
 
-import orjson
 import polars as pl
+from ditto_platform.foundation import json_dumps
 
 __all__ = [
     "LAKE_FIELD_CONTRACTS",
@@ -2779,10 +2780,7 @@ def build_parquet_lineage_metadata(dataset_key: str) -> dict[str, str]:
     """Build deterministic Parquet footer metadata embedding all field contracts."""
     contracts = get_lake_field_contracts(dataset_key)
     fields_payload = {c.canonical_name: c.to_metadata_dict() for c in contracts}
-    encoded_fields = orjson.dumps(
-        fields_payload,
-        option=orjson.OPT_SORT_KEYS,
-    ).decode("utf-8")
+    encoded_fields = json_dumps(fields_payload, sort_keys=True)
     return {
         PARQUET_METADATA_SCHEMA_VERSION_KEY: PARQUET_SCHEMA_VERSION,
         PARQUET_METADATA_DATASET_KEY: dataset_key,
@@ -2800,8 +2798,8 @@ def parse_parquet_lineage_metadata(
     if not encoded:
         return {}
     try:
-        parsed = orjson.loads(encoded)
-    except orjson.JSONDecodeError:
+        parsed = json.loads(encoded)
+    except json.JSONDecodeError:
         return {}
     if not isinstance(parsed, dict):
         return {}

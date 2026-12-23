@@ -8,7 +8,7 @@ from hashlib import sha256
 from math import isfinite
 from typing import Literal, cast
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes, legacy_orjson_compat_bytes
 
 from ditto_strategy.errors import StrategySpecError
 
@@ -37,6 +37,7 @@ __all__ = [
     "TrailingStopModeV3",
     "UniverseMaskBlock",
     "compute_spec_hash",
+    "matches_spec_hash",
 ]
 
 type StrategyLifecycleState = Literal["draft", "active", "archived"]
@@ -592,6 +593,50 @@ class ExecutionAssumptionsBlock:
         }
 
 
+def _canonical_spec_payload(
+    *,
+    name: str,
+    description: str,
+    universe: UniverseMaskBlock,
+    alpha: AlphaRankingBlock,
+    regime: RegimeExitBlock,
+    allocation: AllocationRebalanceBlock,
+    execution: ExecutionAssumptionsBlock,
+) -> dict[str, object]:
+    return {
+        "schema_version": 3,
+        "name": name.strip(),
+        "description": description.strip(),
+        "universe": universe.to_canonical_dict(),
+        "alpha": alpha.to_canonical_dict(),
+        "regime": regime.to_canonical_dict(),
+        "allocation": allocation.to_canonical_dict(),
+        "execution": execution.to_canonical_dict(),
+    }
+
+
+def matches_spec_hash(spec: StrategySpec, stored_hash: str) -> bool:
+    """Return True if ``stored_hash`` matches canonical or legacy ryu spec_hash."""
+    if not stored_hash:
+        return False
+    if stored_hash == spec.spec_hash:
+        return True
+    payload = _canonical_spec_payload(
+        name=spec.name,
+        description=spec.description,
+        universe=spec.universe,
+        alpha=spec.alpha,
+        regime=spec.regime,
+        allocation=spec.allocation,
+        execution=spec.execution,
+    )
+    legacy_hash = (
+        "strategy-spec-v3:sha256:"
+        f"{sha256(legacy_orjson_compat_bytes(payload)).hexdigest()}"
+    )
+    return stored_hash == legacy_hash
+
+
 def compute_spec_hash(
     *,
     name: str,
@@ -603,17 +648,16 @@ def compute_spec_hash(
     execution: ExecutionAssumptionsBlock,
 ) -> str:
     """Compute canonical SHA-256 hash over the 5 blocks and business metadata."""
-    payload = {
-        "schema_version": 3,
-        "name": name.strip(),
-        "description": description.strip(),
-        "universe": universe.to_canonical_dict(),
-        "alpha": alpha.to_canonical_dict(),
-        "regime": regime.to_canonical_dict(),
-        "allocation": allocation.to_canonical_dict(),
-        "execution": execution.to_canonical_dict(),
-    }
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    payload = _canonical_spec_payload(
+        name=name,
+        description=description,
+        universe=universe,
+        alpha=alpha,
+        regime=regime,
+        allocation=allocation,
+        execution=execution,
+    )
+    encoded = json_dumps_bytes(payload, sort_keys=True)
     return f"strategy-spec-v3:sha256:{sha256(encoded).hexdigest()}"
 
 

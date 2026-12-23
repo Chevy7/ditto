@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
-import orjson
 import pytest
 from ditto_analysis.research.domain import (
     ResearchDatasetSnapshotRecord,
@@ -155,7 +155,9 @@ class TestExecuteDatasetSpec:
         params = args[1]
         assert "INSERT OR REPLACE INTO research_dataset_spec" in sql
         # derived_ids should be serialized as JSON
-        assert params[2] == orjson.dumps(("factor.alpha", "factor.beta")).decode()
+        assert params[2] == json.dumps(
+            ("factor.alpha", "factor.beta"), ensure_ascii=False, separators=(",", ":")
+        )
 
 
 class TestExecuteSpineSnapshot:
@@ -194,12 +196,17 @@ class TestExecuteDatasetSnapshot:
         assert "INSERT OR REPLACE INTO research_dataset_snapshot" in sql
         assert params[0] == "rds-001"
         # Verify JSON serialization of complex fields
-        assert params[12] == orjson.dumps({"factor.alpha": 2}).decode()
-        assert (
-            params[13]
-            == orjson.dumps(({"derived_id": "factor.alpha", "version": 2},)).decode()
+        assert params[12] == json.dumps(
+            {"factor.alpha": 2}, ensure_ascii=False, separators=(",", ":")
         )
-        assert params[14] == orjson.dumps(("snap_001",)).decode()
+        assert params[13] == json.dumps(
+            ({"derived_id": "factor.alpha", "version": 2},),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        assert params[14] == json.dumps(
+            ("snap_001",), ensure_ascii=False, separators=(",", ":")
+        )
 
 
 class TestWriteSpineSpec:

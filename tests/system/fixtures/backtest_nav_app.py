@@ -12,6 +12,7 @@ The chart page under test reads everything through the production API:
 from __future__ import annotations
 
 import importlib
+import json
 import os
 from copy import deepcopy
 from dataclasses import replace
@@ -19,7 +20,6 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
-import orjson
 import polars as pl
 from apps.backend.tests.fixtures.lake_v2_seed import (
     record_fixture_watermark,
@@ -435,7 +435,7 @@ def _persist_run(
     audit_service: ExecutionAuditService,
     artifact_service: StrategyArtifactService,
 ) -> None:
-    config_json = orjson.dumps(
+    config_json = json.dumps(
         {
             "start_date": START_DATE,
             "end_date": END_DATE,
@@ -445,7 +445,9 @@ def _persist_run(
             "benchmark_id": benchmark_id,
             "strategy_version": "1",
         },
-    ).decode()
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     run_service.create_run(
         run_id=run_id,
         strategy_id="sys-fx-etf-rotation",

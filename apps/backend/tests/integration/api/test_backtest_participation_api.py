@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date
@@ -10,7 +11,6 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
 
-import orjson
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
@@ -350,7 +350,7 @@ def test_reopened_report_discloses_verified_sessions(
     runs.create_run(
         "coverage",
         "strategy",
-        config_json=orjson.dumps(
+        config_json=json.dumps(
             {
                 "start_date": "2026-11-15",
                 "end_date": "2026-11-20",
@@ -359,8 +359,10 @@ def test_reopened_report_discloses_verified_sessions(
                 "data_version_id": "a" * 64,
                 "decision_dates": ["2026-11-16", "2026-11-19"],
                 "planned_trading_days": 5,
-            }
-        ).decode(),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
     )
     runs.mark_running("coverage")
     if status == "failed":
@@ -373,14 +375,16 @@ def test_reopened_report_discloses_verified_sessions(
     pl.DataFrame({"trade_date": days, "nav": [100.0] * len(days)}).write_parquet(nav)
     report = tmp_path / "backtest_report.json"
     report.write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "run_id": "coverage",
                 "period": {"start": days[0], "end": days[-1]},
                 "initial_cash": 100.0,
                 "strategy_decision_dates": ["2026-11-16"],
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     artifacts.save_artifact(
         StrategyArtifactRecord(
@@ -562,7 +566,7 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     directory.mkdir()
     report = directory / "backtest_report.json"
     report.write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "run_id": "saved",
                 **(
@@ -578,8 +582,10 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
                     else {}
                 ),
                 "nav_series": None if evidence == "empty" else [100, 105],
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     nav = directory / "nav.parquet"
     dates = ["2026-11-16", "2026-11-17"]

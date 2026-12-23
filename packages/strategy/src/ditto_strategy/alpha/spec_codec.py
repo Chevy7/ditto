@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-
-import orjson
+import json
 
 from ditto_strategy.alpha._canonical_values import canonical_json_value
 from ditto_strategy.alpha._parameter_paths import legacy_parameter_path
@@ -168,10 +167,12 @@ def canonical_spec_payload(spec: StrategySpec) -> dict[str, object]:
 def canonical_spec_bytes(spec: StrategySpec) -> bytes:
     """Return recursive key-sorted canonical JSON bytes."""
     try:
-        return orjson.dumps(
+        return json.dumps(
             canonical_spec_payload(spec),
-            option=orjson.OPT_SORT_KEYS,
-        )
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
     except (TypeError, ValueError, OverflowError) as exc:
         raise _codec_error(
             "spec has no canonical JSON identity",
@@ -303,7 +304,9 @@ def legacy_v2_spec_hash(spec: StrategySpec) -> str:
         "strategy_family_id": spec.strategy_id,
         "strategy_kind": strategy_kind.value,
     }
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    encoded = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 

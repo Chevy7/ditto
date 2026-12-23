@@ -15,13 +15,13 @@ from hashlib import sha256
 from re import fullmatch
 from typing import Protocol, overload, runtime_checkable
 
-import orjson
 import polars as pl
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot as _MarketSnapshot
 from ditto_kernel.trading import SizingReference
 
+from ditto_backtest._json_codec import backtest_json_dumps_bytes
 from ditto_backtest.manifest_types import InputRef
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 
@@ -1235,8 +1235,9 @@ class ProviderBackedDataFeed:
             iid = InstrumentId(int(key[0]))
             rows = group.sort("trade_date").select(sorted(group.columns))
             dates = rows["trade_date"].cast(pl.String).to_list()
-            payload = orjson.dumps(
-                [kind, cutoff, rows.to_dicts()], option=orjson.OPT_SORT_KEYS
+            payload = backtest_json_dumps_bytes(
+                [kind, cutoff, rows.to_dicts()],
+                sort_keys=True,
             )
             ref = InputRef(
                 instrument_id=iid,
@@ -1262,7 +1263,7 @@ class ProviderBackedDataFeed:
                     source_snapshot_id="canonical:" + version,
                     data_hash="sha256:"
                     + sha256(
-                        orjson.dumps(
+                        backtest_json_dumps_bytes(
                             [
                                 version,
                                 int(iid),
@@ -1285,7 +1286,9 @@ class ProviderBackedDataFeed:
             InputRef(
                 instrument_id=iid,
                 data_hash="sha256:"
-                + sha256(orjson.dumps([ref.data_hash for ref in refs])).hexdigest(),
+                + sha256(
+                    backtest_json_dumps_bytes([ref.data_hash for ref in refs])
+                ).hexdigest(),
                 date_range=(
                     min(ref.date_range[0] for ref in refs),
                     max(ref.date_range[1] for ref in refs),

@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from hashlib import sha256
 
-import orjson
 from ditto_execution.paper.session import (
     PaperReconciliation,
     PaperSessionStorePort,
 )
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 from ditto_application.exceptions import AppNotFoundError
@@ -112,7 +112,7 @@ def _checksum(
     event_hashes: tuple[str, ...],
     balanced: bool,
 ) -> str:
-    encoded = orjson.dumps(
+    encoded = json_dumps_bytes(
         {
             "session_id": session_id,
             "trade_date": trade_date,
@@ -120,6 +120,6 @@ def _checksum(
             "event_hashes": event_hashes,
             "balanced": balanced,
         },
-        option=orjson.OPT_SORT_KEYS,
+        sort_keys=True,
     )
     return f"paper-eod:sha256:{sha256(encoded).hexdigest()}"

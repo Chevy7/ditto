@@ -7,12 +7,12 @@ P5 证明型测试: manifest 序列化稳定性、rule_refs 排序、pre_trade �
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import orjson
 import polars as pl
 import pytest
 from ditto_backtest.brokerage import BacktestBrokerage
@@ -530,8 +530,8 @@ class TestReproducibilityLayer1:
         json1 = serialize_manifest(result1.manifest)
         json2 = serialize_manifest(result2.manifest)
 
-        parsed1 = orjson.loads(json1)
-        parsed2 = orjson.loads(json2)
+        parsed1 = json.loads(json1)
+        parsed2 = json.loads(json2)
 
         for key in parsed1:
             if key == "created_at":
@@ -1004,7 +1004,7 @@ class TestProofTests:
         )
 
         json_v1 = serialize_manifest(manifest_v1)
-        parsed_v1 = orjson.loads(json_v1)
+        parsed_v1 = json.loads(json_v1)
         ref_ids_v1 = [r["instrument_id"] for r in parsed_v1["rule_refs"]]
         assert ref_ids_v1 == [1, 2], "rule_refs should be sorted by instrument_id"
 
@@ -1024,7 +1024,7 @@ class TestProofTests:
         )
 
         json_v2 = serialize_manifest(manifest_v2)
-        parsed_v2 = orjson.loads(json_v2)
+        parsed_v2 = json.loads(json_v2)
         ref_ids_v2 = [r["instrument_id"] for r in parsed_v2["rule_refs"]]
         assert ref_ids_v2 == [1, 2, 3]
 
@@ -1078,5 +1078,5 @@ class TestProofTests:
         json2 = serialize_manifest(manifest)
         assert json1 == json2
 
-        parsed = orjson.loads(json1)
+        parsed = json.loads(json1)
         assert parsed["rule_refs"] == []

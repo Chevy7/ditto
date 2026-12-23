@@ -807,10 +807,10 @@ def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
     tmp_path: Path,
 ) -> None:
     """Regressions #13, #14, #19: tearsheet JSON, fill slippage, split-safe vol."""
+    import json
     from datetime import datetime
     from types import MappingProxyType
 
-    import orjson
     from ditto_application.processes.execution.fee_statement import build_fee_statement
     from ditto_backtest.audit import ExecutionAuditCollector
     from ditto_backtest.lake_provider import (
@@ -875,7 +875,7 @@ def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
         initial_cash=100_000.0,
     )
     raw_json, _ = serialize_report(report)
-    parsed = orjson.loads(raw_json)
+    parsed = json.loads(raw_json)
     assert "tearsheet_analytics" in parsed
     assert len(parsed["tearsheet_analytics"]["monthly_returns"]) == 1
     assert "1" in parsed["tearsheet_analytics"]["monthly_returns"][0]["months"]

@@ -7,13 +7,13 @@ from datetime import date, datetime
 from hashlib import sha256
 from typing import Literal
 
-import orjson
 import polars as pl
 from ditto_data.services.historical_universe import (
     project_historical_universe_from_lake,
 )
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import json_dumps, json_dumps_bytes, json_loads
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_application.exceptions import AppQueryError
@@ -86,7 +86,7 @@ class HistoricalUniverseSources:
             self.index_id,
             list(self.snapshot_ids),
         ]
-        return f"historical-universe-{sha256(orjson.dumps(inputs)).hexdigest()}"
+        return f"historical-universe-{sha256(json_dumps_bytes(inputs)).hexdigest()}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +101,7 @@ class HistoricalUniverseResult:
     def snapshot_id(self) -> str:
         """Bind actual roster, exclusions, clock, and qualification identities."""
         payload = {"evidence": self.evidence, "rows": self.frame.to_dicts()}
-        digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        digest = sha256(json_dumps_bytes(payload, sort_keys=True)).hexdigest()
         return f"universe:sha256:{digest}"
 
 
@@ -209,7 +209,7 @@ class PinnedHistoricalUniverse:
             for key, value in asdict(self.sources).items()
             if key != "registry_member_ids" or value is not None
         }
-        sources_evidence = orjson.loads(orjson.dumps(source_bindings))
+        sources_evidence = json_loads(json_dumps(source_bindings))
         snapshot_ids = (version_id,)
         evidence: dict[str, object] = {
             "data_version_id": version_id,

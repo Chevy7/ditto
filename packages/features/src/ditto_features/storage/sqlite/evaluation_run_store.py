@@ -7,8 +7,13 @@ from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from datetime import datetime
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import (
+    SQLiteClient,
+    json_dumps,
+    json_dumps_bytes,
+    json_loads,
+    legacy_orjson_compat_bytes,
+)
 
 from ditto_features.errors import EvaluationRunIntegrityError
 from ditto_features.evaluation.run_records import (
@@ -109,14 +114,20 @@ def _decode(
 ) -> FactorEvaluationRunRecord:
     """Rebuild one record and refuse payloads that break their identity."""
     try:
-        # 重哈希先解析存储字节：篡改成非法 JSON 时 orjson.JSONDecodeError
+        # 重哈希先解析存储字节：篡改成非法 JSON 时 json.JSONDecodeError
         # （ValueError 族）也必须收敛为完整性拒绝，而不是裸 500。
-        if record_payload_hash_of_json(payload_json) != payload_hash:
-            raise EvaluationRunIntegrityError(
-                "persisted factor evaluation run payload does not match its hash",
-                run_id=expected_run_id,
-            )
-        record = FactorEvaluationRunRecord.from_payload(orjson.loads(payload_json))
+        parsed = json_loads(payload_json)
+        actual_hash = hashlib.sha256(
+            json_dumps_bytes(parsed, sort_keys=True)
+        ).hexdigest()
+        if actual_hash != payload_hash:
+            legacy_hash = hashlib.sha256(legacy_orjson_compat_bytes(parsed)).hexdigest()
+            if legacy_hash != payload_hash:
+                raise EvaluationRunIntegrityError(
+                    "persisted factor evaluation run payload does not match its hash",
+                    run_id=expected_run_id,
+                )
+        record = FactorEvaluationRunRecord.from_payload(parsed)
     except ValueError as exc:
         raise EvaluationRunIntegrityError(
             "persisted factor evaluation run payload is not decodable",
@@ -133,7 +144,7 @@ def _decode(
 def record_payload_hash_of_json(payload_json: str) -> str:
     """Re-hash stored canonical bytes without re-serializing the record."""
     return hashlib.sha256(
-        orjson.dumps(orjson.loads(payload_json), option=orjson.OPT_SORT_KEYS)
+        json_dumps_bytes(json_loads(payload_json), sort_keys=True)
     ).hexdigest()
 
 
@@ -187,9 +198,7 @@ class SQLiteFactorEvaluationRunStore:
         never joins the identity. A tampered or foreign payload under a known
         identity fails closed instead of overwriting.
         """
-        payload_json = orjson.dumps(
-            record.payload, option=orjson.OPT_SORT_KEYS
-        ).decode()
+        payload_json = json_dumps(record.payload, sort_keys=True)
         payload_hash = record_payload_hash(record)
         if validate is not None:
             validate()

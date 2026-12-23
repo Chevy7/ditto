@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-import orjson
-from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation import (
+    SQLiteClient,
+    format_utc_iso,
+    json_dumps,
+    json_loads,
+)
 
 from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.research.reviews import AccountPeriodReview
@@ -33,9 +37,9 @@ def _encode(review: AccountPeriodReview) -> str:
     """Serialize the canonical record plus the first-recorded timestamp."""
     # created_at rides along for display but stays outside content addressing,
     # so one exact user record keeps one identity across retries.
-    return orjson.dumps(
+    return json_dumps(
         {**review.canonical_payload, "created_at": _timestamp(review.created_at)}
-    ).decode()
+    )
 
 
 def _timestamp(value: datetime) -> str:
@@ -44,7 +48,7 @@ def _timestamp(value: datetime) -> str:
 
 def _decode(payload: str, *, expected_review_id: str) -> AccountPeriodReview:
     """Rebuild one review and refuse payloads that break content addressing."""
-    data = orjson.loads(payload)
+    data = json_loads(payload)
     try:
         review = AccountPeriodReview(
             account_kind=str(data["account_kind"]),

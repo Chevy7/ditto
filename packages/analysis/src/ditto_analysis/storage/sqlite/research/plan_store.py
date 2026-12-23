@@ -6,9 +6,13 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, cast
 
-import orjson
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation import (
+    SQLiteClient,
+    format_utc_iso,
+    json_dumps,
+    json_loads,
+)
 
 from ditto_analysis.errors import NextDayPlanIntegrityError
 from ditto_analysis.research.plans import (
@@ -48,9 +52,9 @@ def _encode(plan: NextDayPlan) -> str:
     """Serialize the canonical record plus the first-recorded timestamp."""
     # created_at rides along for display but stays outside content addressing,
     # so one exact user record keeps one identity across retries.
-    return orjson.dumps(
+    return json_dumps(
         {**plan.canonical_payload, "created_at": _timestamp(plan.created_at)}
-    ).decode()
+    )
 
 
 def _timestamp(value: datetime) -> str:
@@ -59,7 +63,7 @@ def _timestamp(value: datetime) -> str:
 
 def _decode(payload: str, *, expected_plan_id: str) -> NextDayPlan:
     """Rebuild one plan and refuse payloads that break content addressing."""
-    data = orjson.loads(payload)
+    data = json_loads(payload)
     try:
         plan = NextDayPlan(
             observation_date=date.fromisoformat(str(data["observation_date"])),

@@ -897,7 +897,7 @@ def test_rebalanced_custom_universe_preserves_mid_window_exits_and_additions(
     tmp_path,
 ) -> None:
     """Custom universe intersects full membership history with listing bounds."""
-    import orjson
+    import json
 
     spec = _make_strategy_spec(
         strategy_id="custom-rebal-etf",
@@ -959,7 +959,7 @@ def test_rebalanced_custom_universe_preserves_mid_window_exits_and_additions(
     intervals_path = (
         tmp_path / "evidence" / hist_art.file_path / "membership_intervals.json"
     )
-    intervals = orjson.loads(intervals_path.read_bytes())
+    intervals = json.loads(intervals_path.read_bytes())
     assert intervals == [
         {
             "effective_from": "2026-01-01",

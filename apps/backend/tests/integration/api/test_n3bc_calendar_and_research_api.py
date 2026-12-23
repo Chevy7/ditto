@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import orjson
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
@@ -150,13 +150,15 @@ def _seed_backtest_run(
     pl.DataFrame(nav_rows).write_parquet(nav_path)
     report_path = run_dir / "backtest_report.json"
     report_path.write_bytes(
-        orjson.dumps(
+        json.dumps(
             {
                 "run_id": run_id,
                 "initial_cash": 100000.0,
                 "fee_statement": {"fills": fills},
-            }
-        )
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     run_writer.save(
         StrategyRunRecord(

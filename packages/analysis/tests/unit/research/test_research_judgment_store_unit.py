@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import orjson
 import pytest
 from ditto_analysis.errors import ResearchJudgmentIntegrityError
 from ditto_analysis.research.judgments import ResearchJudgment
@@ -147,7 +147,9 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     store._sqlite_client.execute(
         "UPDATE research_judgment SET payload_json = ? WHERE judgment_id = ?",
         (
-            orjson.dumps(other.canonical_payload).decode(),
+            json.dumps(
+                other.canonical_payload, ensure_ascii=False, separators=(",", ":")
+            ),
             judgment.judgment_id,
         ),
     )

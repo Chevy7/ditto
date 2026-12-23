@@ -12,7 +12,6 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import orjson
 from ditto_features.expression.analyzer import analyze_expression
 from ditto_features.expression.lexer import tokenize
 from ditto_features.expression.parser import ExpressionParser
@@ -23,6 +22,7 @@ from ditto_features.factors.factor_registry import (
     FACTOR_GROUPS,
 )
 from ditto_features.factors.spec import FactorSpec
+from ditto_platform.foundation import json_dumps_bytes
 
 __all__ = [
     "BuiltinFactorCatalog",
@@ -113,9 +113,8 @@ def _build_builtin_factor_catalog() -> BuiltinFactorCatalog:
         canonical_rows.append(payload)
 
     digest = hashlib.sha256(
-        orjson.dumps(
-            {"version": _CATALOG_VERSION, "factors": canonical_rows},
-            option=orjson.OPT_SORT_KEYS,
+        json_dumps_bytes(
+            {"version": _CATALOG_VERSION, "factors": canonical_rows}, sort_keys=True
         )
     ).hexdigest()
     return BuiltinFactorCatalog(

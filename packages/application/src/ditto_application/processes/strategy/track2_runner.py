@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import time
 import uuid
@@ -13,7 +14,6 @@ from typing import Literal, Protocol, cast
 
 import numpy as np
 import numpy.typing as npt
-import orjson
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
@@ -68,6 +68,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_kernel.strategy import ImpactModel
 from ditto_kernel.trading import FeeModel, InstrumentRules
+from ditto_platform.foundation import json_dumps
 from ditto_portfolio.accounting import Account, CashBook
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
@@ -296,8 +297,8 @@ def _has_prior_identical_run(
         if not rec.config_json:
             continue
         try:
-            decoded: object = orjson.loads(rec.config_json)
-        except orjson.JSONDecodeError:
+            decoded: object = json.loads(rec.config_json)
+        except json.JSONDecodeError:
             continue
         if not isinstance(decoded, dict):
             continue
@@ -1763,7 +1764,7 @@ def _preregister_track2_run(
     if run_svc is None:
         return
     spec = request.spec
-    config_json = orjson.dumps(
+    config_json = json_dumps(
         {
             "start_date": request.start_date.isoformat(),
             "end_date": cutoff_s,
@@ -1779,7 +1780,7 @@ def _preregister_track2_run(
             "execution_delay": 1,
             "knowledge_lag_days": 0,
         }
-    ).decode()
+    )
     run_svc.create_run(
         run_id=run_id,
         strategy_id=spec.strategy_id,

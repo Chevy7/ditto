@@ -5,8 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, cast
 
-import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, json_dumps, json_loads
 
 from ditto_data.catalog.contracts import (
     DataAssetRef,
@@ -20,14 +19,14 @@ __all__ = ["SQLiteDataCatalog"]
 
 def partition_keys_json(partition_keys: tuple[str, ...]) -> str:
     """Serialize partition keys to canonical JSON text."""
-    return orjson.dumps(list(partition_keys)).decode()
+    return json_dumps(list(partition_keys))
 
 
 def partition_keys_from_json(value: object) -> tuple[str, ...]:
     """Deserialize canonical partition keys from JSON text."""
     if value is None:
         return ()
-    parsed: object = orjson.loads(str(value))
+    parsed: object = json_loads(str(value))
     if not isinstance(parsed, list):
         raise ValueError("partition keys payload must be a JSON list")
     values = cast(list[object], parsed)
@@ -35,13 +34,13 @@ def partition_keys_from_json(value: object) -> tuple[str, ...]:
 
 
 def _schema_columns_json(columns: tuple[str, ...]) -> str:
-    return orjson.dumps(list(columns)).decode()
+    return json_dumps(list(columns))
 
 
 def _schema_columns_from_json(value: object) -> tuple[str, ...]:
     if value is None:
         return ()
-    parsed: object = orjson.loads(str(value))
+    parsed: object = json_loads(str(value))
     if not isinstance(parsed, list):
         raise ValueError("catalog schema columns must be a JSON string list")
     values = cast(list[object], parsed)

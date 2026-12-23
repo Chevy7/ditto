@@ -1,8 +1,8 @@
 """Strategy CLI 命令单元测试."""
 
+import json
 from unittest.mock import MagicMock, Mock
 
-import orjson
 import pytest
 import typer
 from ditto_application.processes.execution.backtest_process import (
@@ -107,7 +107,7 @@ class TestStrategyCommandIntegration:
         result = runner.invoke(app, ["strategy", "bootstrap-seeds"])
 
         assert result.exit_code == 0
-        assert orjson.loads(result.output) == {
+        assert json.loads(result.output) == {
             "summary": {
                 "created": 1,
                 "published": 2,
@@ -161,7 +161,7 @@ class TestStrategyCommandIntegration:
         result = runner.invoke(app, ["strategy", "bootstrap-seeds"])
 
         assert result.exit_code == 0
-        assert orjson.loads(result.output)["summary"] == {
+        assert json.loads(result.output)["summary"] == {
             "created": 0,
             "published": 0,
             "unchanged": 1,
@@ -188,7 +188,7 @@ class TestStrategyCommandIntegration:
         result = runner.invoke(app, ["strategy", "bootstrap-seeds"])
 
         assert result.exit_code == 1
-        payload = orjson.loads(result.output)
+        payload = json.loads(result.output)
         assert payload["summary"] == {
             "created": 0,
             "published": 0,

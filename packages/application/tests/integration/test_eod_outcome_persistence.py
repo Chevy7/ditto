@@ -1,11 +1,11 @@
 """EOD outcome 通过既有 strategy_run 控制面持久化的集成回归。"""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event, Lock
 from unittest.mock import MagicMock
 
-import orjson
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodCoordinator,
@@ -90,7 +90,7 @@ def test_blocked_outcome_is_queryable_with_required_dataset_evidence(
         assert record is not None
         assert record.status == "failed"
         assert record.error_message == "blocked:REQUIRED_DATA_NOT_READY"
-        assert orjson.loads(record.config_json) == {
+        assert json.loads(record.config_json) == {
             "batch_key": outcome.batch_key,
             "outcome": "blocked",
             "required_dataset_states": [
@@ -162,7 +162,7 @@ def test_repeated_blocked_observation_refreshes_durable_dataset_evidence(
         assert record is not None
         assert record.status == "failed"
         assert record.error_message == "blocked:REQUIRED_DATA_NOT_READY"
-        assert orjson.loads(record.config_json)["required_dataset_states"] == [
+        assert json.loads(record.config_json)["required_dataset_states"] == [
             {
                 "dataset": "stock_daily",
                 "reason": "STALE_DATASET:B",
@@ -254,7 +254,7 @@ def test_blocked_terminal_run_retries_after_required_data_recovers(
         assert record is not None
         assert record.status == "completed"
         assert record.error_message == ""
-        assert orjson.loads(record.config_json)["outcome"] == "running"
+        assert json.loads(record.config_json)["outcome"] == "running"
     finally:
         pool.close()
 

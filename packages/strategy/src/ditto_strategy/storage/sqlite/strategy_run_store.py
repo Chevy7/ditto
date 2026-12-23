@@ -11,8 +11,7 @@ import sqlite3
 from dataclasses import asdict
 from typing import Any
 
-import orjson
-from ditto_platform.foundation import SQLitePool, logger
+from ditto_platform.foundation import SQLitePool, json_dumps, json_loads, logger
 
 from ditto_strategy._internal import utc_now
 from ditto_strategy.runs.models import (
@@ -326,7 +325,7 @@ class SQLiteStrategyRunWriter:
         )
         if row is None:
             return None
-        return BacktestJobAttempt(**orjson.loads(row[0])["attempt"])
+        return BacktestJobAttempt(**json_loads(row[0])["attempt"])
 
     def claim_backtest_attempt(
         self,
@@ -342,7 +341,7 @@ class SQLiteStrategyRunWriter:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(_LATEST_BACKTEST_ATTEMPT_SQL, (run_id,)).fetchone()
-            current = orjson.loads(row[0]) if row is not None else None
+            current = json_loads(row[0]) if row is not None else None
             if (current["attempt"] if current is not None else None) != (
                 asdict(previous) if previous is not None else None
             ):
@@ -353,13 +352,13 @@ class SQLiteStrategyRunWriter:
             )
             if not cursor.rowcount:
                 return False
-            metadata = orjson.dumps(
+            metadata = json_dumps(
                 {
                     "kind": "backtest_job_attempt",
                     "sequence": 1 if current is None else current["sequence"] + 1,
                     "attempt": asdict(attempt),
                 }
-            ).decode()
+            )
             conn.execute(
                 """INSERT INTO backtest_artifact (
                        artifact_id, strategy_id, run_id, artifact_type,

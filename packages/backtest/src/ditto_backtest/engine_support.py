@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-import orjson
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.planner import ExecutionPlanner
 from ditto_kernel.synchronizer import Synchronizer
@@ -50,12 +51,24 @@ _LEGACY_DEPENDENCY_NAMES = (
 _LEGACY_DEPENDENCY_NAME_SET = frozenset(_LEGACY_DEPENDENCY_NAMES)
 
 
+def _stringify_keys(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(k): _stringify_keys(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_stringify_keys(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_stringify_keys(item) for item in value)
+    return value
+
+
 def canonical_json(value: object) -> str:
     """Encode checkpoint evidence deterministically, including integer IDs."""
-    return orjson.dumps(
-        value,
-        option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS,
-    ).decode()
+    return json.dumps(
+        _stringify_keys(value),
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
 
 
 def normalize_engine_loop_deps(

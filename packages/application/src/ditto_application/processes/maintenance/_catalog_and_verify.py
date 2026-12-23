@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -10,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-import orjson
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import (
     CATALOG_TABLE_NAMES,
@@ -21,6 +21,7 @@ from ditto_data.ingestion.doctor import DataLakeDoctor, DoctorReport
 from ditto_data.lake.layout import LAKE_DATASET_SPECS, get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import REFERENCE_TABLE_NAMES, ReferenceStore
+from ditto_platform.foundation import json_dumps_bytes, json_loads
 from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
 from ditto_application.processes.maintenance._migration_contracts import (
@@ -350,8 +351,8 @@ def has_non_canonical_checkpoint_tokens(checkpoint_path: Path) -> bool:
     if not checkpoint_path.is_file():
         return False
     try:
-        payload = orjson.loads(checkpoint_path.read_bytes())
-    except orjson.JSONDecodeError:
+        payload = json_loads(checkpoint_path.read_bytes())
+    except json.JSONDecodeError:
         return False
     if not isinstance(payload, dict):
         return False
@@ -435,8 +436,8 @@ def stage_bootstrap_checkpoint(
     if not source_checkpoint.is_file():
         return False
     try:
-        payload = orjson.loads(source_checkpoint.read_bytes())
-    except orjson.JSONDecodeError:
+        payload = json_loads(source_checkpoint.read_bytes())
+    except json.JSONDecodeError:
         return False
     if not isinstance(payload, dict):
         return False
@@ -451,7 +452,7 @@ def stage_bootstrap_checkpoint(
         )
     }
     staged_checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    staged_checkpoint.write_bytes(orjson.dumps(out_payload, option=orjson.OPT_INDENT_2))
+    staged_checkpoint.write_bytes(json_dumps_bytes(out_payload, indent=2))
     return (
         has_non_canonical_checkpoint_tokens(source_checkpoint) or payload != out_payload
     )

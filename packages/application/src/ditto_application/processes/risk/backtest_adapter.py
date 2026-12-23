@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from typing import cast
 
-import orjson
 from ditto_backtest.risk_runtime import (
     BacktestRiskContext,
     BacktestRiskDecision,
     DailyRiskOutcome,
 )
 from ditto_execution.orders.model import Order
+from ditto_platform.foundation import json_dumps
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk.continuous_gate import (
     ContinuousRiskGate,
@@ -103,10 +104,7 @@ class ContinuousRiskBacktestAdapter:
 
     def snapshot_state_json(self) -> str:
         """Serialize the integrity-protected risk snapshot canonically."""
-        return orjson.dumps(
-            asdict(self._gate.snapshot_state()),
-            option=orjson.OPT_SORT_KEYS,
-        ).decode()
+        return json_dumps(asdict(self._gate.snapshot_state()), sort_keys=True)
 
     def restore_state_json(
         self,
@@ -114,7 +112,7 @@ class ContinuousRiskBacktestAdapter:
         account_view: AccountView,
     ) -> None:
         """Decode typed state and validate it against the authoritative ledger."""
-        payload = cast(dict[str, object], orjson.loads(payload_json))
+        payload = cast(dict[str, object], json.loads(payload_json))
         snapshot = RiskStateSnapshot(
             schema_version=_int_field(payload, "schema_version"),
             account_id=_str_field(payload, "account_id"),

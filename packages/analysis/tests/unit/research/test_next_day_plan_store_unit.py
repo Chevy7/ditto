@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -9,7 +10,6 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
-import orjson
 import pytest
 from ditto_analysis.errors import NextDayPlanIntegrityError
 from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
@@ -152,7 +152,9 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     store._sqlite_client.execute(
         "UPDATE next_day_plan SET payload_json = ? WHERE plan_id = ?",
         (
-            orjson.dumps(other.canonical_payload).decode(),
+            json.dumps(
+                other.canonical_payload, ensure_ascii=False, separators=(",", ":")
+            ),
             plan.plan_id,
         ),
     )
@@ -252,13 +254,17 @@ def test_a_legacy_row_without_the_source_key_keeps_its_exact_identity(
     """兼容：票 743 旧行不含 source_judgment_id 键，解码后 canonical 字节不变。"""
     plan = _plan()
     legacy_payload = plan.canonical_payload
-    legacy_bytes = orjson.dumps(legacy_payload, option=orjson.OPT_SORT_KEYS)
+    legacy_bytes = json.dumps(
+        legacy_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     legacy_id = f"next-day-plan:sha256:{sha256(legacy_bytes).hexdigest()}"
     # 旧行确实等于当前无来源对象的身份（回归防护：preimage 未漂移）。
     assert plan.plan_id == legacy_id
-    encoded_row = orjson.dumps(
-        {**legacy_payload, "created_at": _CREATED.isoformat()}
-    ).decode()
+    encoded_row = json.dumps(
+        {**legacy_payload, "created_at": _CREATED.isoformat()},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     store._sqlite_client.execute(
         "INSERT INTO next_day_plan "
         "(plan_id, observation_date, created_at, payload_json) "
@@ -271,7 +277,12 @@ def test_a_legacy_row_without_the_source_key_keeps_its_exact_identity(
     assert restored is not None
     assert restored.source_judgment_id is None
     assert (
-        orjson.dumps(restored.canonical_payload, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            restored.canonical_payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
         == legacy_bytes
     )
     assert restored.plan_id == legacy_id
@@ -319,12 +330,16 @@ def test_a_legacy_row_without_the_review_source_key_keeps_its_exact_identity(
     plan = _plan(source_judgment_id="research-judgment:sha256:" + "7" * 64)
     legacy_payload = plan.canonical_payload
     assert "source_review_id" not in legacy_payload
-    legacy_bytes = orjson.dumps(legacy_payload, option=orjson.OPT_SORT_KEYS)
+    legacy_bytes = json.dumps(
+        legacy_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     legacy_id = f"next-day-plan:sha256:{sha256(legacy_bytes).hexdigest()}"
     assert plan.plan_id == legacy_id
-    encoded_row = orjson.dumps(
-        {**legacy_payload, "created_at": _CREATED.isoformat()}
-    ).decode()
+    encoded_row = json.dumps(
+        {**legacy_payload, "created_at": _CREATED.isoformat()},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     store._sqlite_client.execute(
         "INSERT INTO next_day_plan "
         "(plan_id, observation_date, created_at, payload_json) "
@@ -338,7 +353,12 @@ def test_a_legacy_row_without_the_review_source_key_keeps_its_exact_identity(
     assert restored.source_review_id is None
     assert restored.source_judgment_id == "research-judgment:sha256:" + "7" * 64
     assert (
-        orjson.dumps(restored.canonical_payload, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            restored.canonical_payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
         == legacy_bytes
     )
     assert restored.plan_id == legacy_id

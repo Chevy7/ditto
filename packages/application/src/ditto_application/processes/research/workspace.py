@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -10,7 +11,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Protocol, cast
 from uuid import uuid4
 
-import orjson
 from ditto_analysis.workspace import (
     BlindReplayCaliber,
     BlindReplaySessionRecord,
@@ -30,6 +30,7 @@ from ditto_features.panel.pipeline import (
     FactorLabService,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import json_dumps
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.contracts.research_workspace import (
@@ -276,12 +277,12 @@ class BlindReplaySessionDetailView:
 
 
 def _dumps_json(obj: object) -> str:
-    return orjson.dumps(obj, option=orjson.OPT_SORT_KEYS).decode("utf-8")
+    return json_dumps(obj, sort_keys=True)
 
 
 def _loads_str_tuple(raw: str) -> tuple[str, ...]:
     try:
-        loaded: object = orjson.loads(raw)
+        loaded: object = json.loads(raw)
     except ValueError:
         return ()
     if not isinstance(loaded, list):
@@ -291,7 +292,7 @@ def _loads_str_tuple(raw: str) -> tuple[str, ...]:
 
 def _loads_dict(raw: str) -> dict[str, object]:
     try:
-        loaded: object = orjson.loads(raw)
+        loaded: object = json.loads(raw)
     except ValueError:
         return {}
     if not isinstance(loaded, dict):
@@ -385,7 +386,7 @@ def _parse_bar_mapping(rec: Mapping[str, object]) -> AppBlindReplayBar:
 
 def _deserialize_bars(raw: str) -> tuple[AppBlindReplayBar, ...]:
     try:
-        loaded: object = orjson.loads(raw)
+        loaded: object = json.loads(raw)
     except ValueError:
         return ()
     if not isinstance(loaded, list):

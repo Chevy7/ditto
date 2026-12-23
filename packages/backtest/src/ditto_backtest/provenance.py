@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from hashlib import sha256
-
-import orjson
 
 __all__ = [
     "aggregate_source_snapshot_id",
@@ -35,5 +34,9 @@ def aggregate_source_snapshot_id(snapshot_ids: Iterable[str | None]) -> str | No
         return None
     if len(normalized) == 1:
         return normalized[0]
-    digest = sha256(orjson.dumps(normalized)).hexdigest()
+    digest = sha256(
+        json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    ).hexdigest()
     return f"snapshot-set:sha256:{digest}"

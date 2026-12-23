@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-import orjson
 import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
@@ -251,7 +251,11 @@ def _build_test_app(
         },
     }
     report_path = report_dir / "backtest_report.json"
-    report_path.write_bytes(orjson.dumps(report_payload))
+    report_path.write_bytes(
+        json.dumps(report_payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    )
     artifact_svc.save_artifact(
         StrategyArtifactRecord(
             artifact_id="run-pin-1:backtest_report",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from bisect import bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -14,7 +15,6 @@ from math import isfinite
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
-import orjson
 import polars as pl
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.market_status import effective_list_bound
@@ -539,7 +539,7 @@ def load_lake_etf_share_conversions(
     received_at = datetime.fromtimestamp(
         config_path.stat().st_mtime, tz=UTC
     ).isoformat()
-    payload: object = orjson.loads(raw_bytes)
+    payload: object = json.loads(raw_bytes)
     raw_entries: object = (
         cast(dict[str, object], payload).get("conversions", [])
         if isinstance(payload, dict)

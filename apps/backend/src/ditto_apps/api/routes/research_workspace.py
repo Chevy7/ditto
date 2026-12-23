@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Annotated, Never, cast
 
-import orjson
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.contracts.research_workspace import AppMonthlyReturnPoint
@@ -119,7 +119,7 @@ def _serialize_study_draft(
 
 def _decode_json_dict(raw: str) -> dict[str, object]:
     try:
-        loaded: object = orjson.loads(raw)
+        loaded: object = json.loads(raw)
     except ValueError:
         return {}
     return cast(dict[str, object], loaded) if isinstance(loaded, dict) else {}

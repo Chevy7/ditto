@@ -16,6 +16,7 @@ EngineOptions / assemble_engine_result 已拆至 engine_steps.py。
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from collections import deque
@@ -23,7 +24,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import cast, overload
 
-import orjson
 from ditto_execution.orders.model import Order
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.targets import TargetPortfolioLike
@@ -301,7 +301,7 @@ class EngineLoop:
                 "checkpoint requires the original restorable post-trade guard"
             )
         self._post_trade_guard.restore_checkpoint_state(
-            payload_mapping(orjson.loads(saved))
+            payload_mapping(json.loads(saved))
         )
 
     def _restore_delayed_signals(self) -> None:

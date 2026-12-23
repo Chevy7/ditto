@@ -21,9 +21,8 @@ from datetime import date, timedelta
 from typing import Final, Literal, Protocol, cast
 
 import httpx
-import orjson
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import json_loads, logger
 
 from ditto_data.errors.network import DataSourceError
 from ditto_data.sources.throttle import MinIntervalThrottle, retry_after_backoff_seconds
@@ -527,7 +526,7 @@ class CnBondYieldProvider:
                     },
                 )
                 page_rows, total_pages, has_data = self._parse_eastmoney_page(
-                    orjson.loads(response.content),
+                    json_loads(response.content),
                     start_date=start_date,
                     end_date=end_date,
                 )

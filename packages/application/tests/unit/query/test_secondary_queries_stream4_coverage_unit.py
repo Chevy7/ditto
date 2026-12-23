@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.contracts.published_history import (
@@ -142,7 +142,9 @@ def _write_indexed_report_dir(
     layout = ArtifactFileLayout(tmp_path / "artifacts")
     report_dir = layout.report_dir(run_id)
     report_dir.mkdir(parents=True, exist_ok=True)
-    report_bytes = orjson.dumps(report_payload)
+    report_bytes = json.dumps(
+        report_payload, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
     (report_dir / "backtest_report.json").write_bytes(report_bytes)
     files: dict[str, str] = {
         "backtest_report.json": hashlib.sha256(report_bytes).hexdigest()
@@ -352,12 +354,14 @@ class TestBacktestQueryFacadeEdges:
         valid_version = fx.lake_market.version_id("eq_bar_daily")
         run_model.get_run.return_value = _run_record(
             "r-snap",
-            config_json=orjson.dumps(
+            config_json=json.dumps(
                 {
                     "research_snapshot_id": "snap-001",
                     "data_version_id": valid_version,
-                }
-            ).decode(),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         )
         snap_req = facade.get_request("r-snap")
         assert snap_req is not None
@@ -367,7 +371,11 @@ class TestBacktestQueryFacadeEdges:
         # 4b. Non-lake data_version_id skips lake watermark verification (413->424)
         run_model.get_run.return_value = _run_record(
             "r-legacy-ver",
-            config_json=orjson.dumps({"data_version_id": "legacy-v1"}).decode(),
+            config_json=json.dumps(
+                {"data_version_id": "legacy-v1"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         )
         legacy_req = facade.get_request("r-legacy-ver")
         assert legacy_req is not None
@@ -391,7 +399,11 @@ class TestBacktestQueryFacadeEdges:
         )
         run_model.get_run.return_value = _run_record(
             "r-restr",
-            config_json=orjson.dumps({"historical_reconstruction": True}).decode(),
+            config_json=json.dumps(
+                {"historical_reconstruction": True},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         )
         artifact_service.get_artifact.side_effect = lambda aid: (
             inputs_artifact if aid == "r-restr:historical_inputs" else bad_part_artifact
@@ -516,7 +528,9 @@ class TestBacktestQueryFacadeEdges:
         )
         legacy_run = _run_record(
             "r-leg",
-            config_json=orjson.dumps({"benchmark_id": 100}).decode(),
+            config_json=json.dumps(
+                {"benchmark_id": 100}, ensure_ascii=False, separators=(",", ":")
+            ),
         )
         legacy_art = _artifact_record(run_id="r-leg", file_path=str(tmp_path))
         run_model.get_run.return_value = legacy_run
@@ -570,7 +584,11 @@ class TestBacktestQueryFacadeEdges:
         )
         run_model.get_run.return_value = _run_record(
             "r-res",
-            config_json=orjson.dumps({"resume_from_run_id": "parent-0"}).decode(),
+            config_json=json.dumps(
+                {"resume_from_run_id": "parent-0"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         )
         artifact_service.list_for_runs.return_value = [rec_r]
         artifact_reader.read_parquet.return_value = nav_ok

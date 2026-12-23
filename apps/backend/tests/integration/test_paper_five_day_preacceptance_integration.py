@@ -31,5 +31,5 @@ def test_paper_five_day_preacceptance_passes_without_duplicates() -> None:
     checks = cast("dict[str, bool]", evidence["checks"])
     assert all(checks.values())
     assert evidence["evidence_hash"] == (
-        "sha256:3dd6bcea9e27c8653b8295715b19e95f6dc59a18344b6998b8013bc8b8a71aa7"
+        "sha256:8bef93bd479895156fefabfe0c7605d9fb66c876940c76b306483198b16d3be3"
     )

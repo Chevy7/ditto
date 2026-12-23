@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_features.market_context.contracts import (
     MarketRegimeDriver,
@@ -51,9 +51,10 @@ def _clamp(value: float) -> float:
 
 
 def _input_hash(value: MarketRegimeInput) -> str:
-    payload = orjson.dumps(
+    payload = json_dumps_bytes(
         asdict(value),
-        option=orjson.OPT_SORT_KEYS | orjson.OPT_UTC_Z,
+        sort_keys=True,
+        utc_z=True,
     )
     return hashlib.sha256(payload).hexdigest()
 

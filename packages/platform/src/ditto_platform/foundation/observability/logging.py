@@ -16,10 +16,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import orjson
-
 from ditto_platform.foundation._loguru_facade import logger as _logger
 from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.util.json_codec import json_dumps
 
 from .config import ObservabilityConfig
 
@@ -47,7 +46,7 @@ _LOGGING_LOCK = threading.Lock()
 
 # 异常原文会进入可导出的留证。抹掉 URL 可能带出的敏感片段：
 # 查询串（FRED/企微/钉钉密钥）、代理用户信息、Telegram Bot 路径令牌与 Webhook 路径密钥。
-# 孤立的代理项会让 orjson 拒绝整条事件。
+# 孤立的代理项会让 UTF-8 JSON 编码拒绝整条事件。
 _QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
 _URL_USERINFO = re.compile(r"//[^/\s]*@")
 _TELEGRAM_BOT_PATH = re.compile(r"/bot[^/\s'\"<>]+")
@@ -215,9 +214,9 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _json_formatter(record: dict[str, Any]) -> str:
-    """JSON 格式化函数 — 将 loguru record 转为 JSONL."""
+    """JSON 格式化函数 — 将 loguru record 转为规范 RFC 8259 JSONL."""
     log_entry = _build_log_record(record)
-    return orjson.dumps(log_entry, default=str).decode("utf-8") + "\n"
+    return json_dumps(log_entry, default=str, append_newline=True)
 
 
 # Loguru 类型桩定义 FormatFunction = Callable[[Record], str]，

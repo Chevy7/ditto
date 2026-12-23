@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 
-import orjson
+from ditto_platform.foundation import json_dumps_bytes
 
 
 @dataclass(frozen=True)
@@ -35,5 +35,5 @@ def _aggregate_snapshot_id(snapshot_ids: tuple[str, ...]) -> str | None:
         return None
     if len(snapshot_ids) == 1:
         return snapshot_ids[0]
-    digest = sha256(orjson.dumps(snapshot_ids)).hexdigest()
+    digest = sha256(json_dumps_bytes(snapshot_ids)).hexdigest()
     return f"snapshot-set:sha256:{digest}"

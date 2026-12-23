@@ -13,8 +13,8 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 
-import orjson
 from ditto_kernel.strategy import ExecutionPolicy
+from ditto_platform.foundation import json_dumps_bytes
 
 from ditto_features.derived_types import (
     DerivedRole,
@@ -71,7 +71,7 @@ def build_factor_derived_spec(factor_id: str, *, version: int = 1) -> DerivedSpe
 
 def factor_spec_hash(spec: DerivedSpec) -> str:
     """Content-address the canonical spec payload（身份维度：定义/参数集）."""
-    encoded = orjson.dumps(asdict(spec), option=orjson.OPT_SORT_KEYS)
+    encoded = json_dumps_bytes(asdict(spec), sort_keys=True)
     return sha256(encoded).hexdigest()
 
 

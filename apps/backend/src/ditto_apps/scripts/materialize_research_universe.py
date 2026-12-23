@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-import orjson
+from ditto_platform.foundation import json_dumps, json_dumps_bytes
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ditto_apps.registry.contexts.universe import create_universe_write_context
@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     selection = ResearchSelection.model_validate_json(args.selection.read_bytes())
     frozen = selection.model_dump(mode="json")
-    frozen_json = orjson.dumps(frozen, option=orjson.OPT_SORT_KEYS)
+    frozen_json = json_dumps_bytes(frozen, sort_keys=True)
     source_ref = "instrument_registry:sha256:" + hashlib.sha256(frozen_json).hexdigest()
     members = "; ".join(
         f"{m.ticker} {m.name} [{m.list_date}, {m.delist_date or '开放'})"
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
                 if missing:
                     metadata.universe.add_constituents(selection.universe_id, missing)
     sys.stdout.write(
-        orjson.dumps(
+        json_dumps(
             {
                 "universe_id": selection.universe_id,
                 "source_ref": source_ref,
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                 "missing": len(missing),
                 "applied": args.apply,
             }
-        ).decode()
+        )
         + "\n"
     )
     return 0

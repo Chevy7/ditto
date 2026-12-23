@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -10,7 +11,6 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import httpx
-import orjson
 import polars as pl
 import pytest
 from ditto_application.exceptions import (
@@ -94,11 +94,21 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
     assert probe_tushare_points("   ") == (None, "missing Tushare token")
 
     def _transport_2000(req: httpx.Request) -> httpx.Response:
-        body = orjson.loads(req.content)
+        body = json.loads(req.content)
         if body["api_name"] == "daily_basic":
-            return httpx.Response(200, content=orjson.dumps({"code": 0}))
+            return httpx.Response(
+                200,
+                content=json.dumps(
+                    {"code": 0}, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8"),
+            )
         return httpx.Response(
-            200, content=orjson.dumps({"code": 40203, "msg": "low pts"})
+            200,
+            content=json.dumps(
+                {"code": 40203, "msg": "low pts"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"),
         )
 
     pts, err = probe_tushare_points(
@@ -118,7 +128,12 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
     assert "Tushare probe failed" in err_f
 
     def _transport_zero(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=orjson.dumps({"code": -1, "msg": "denied"}))
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {"code": -1, "msg": "denied"}, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8"),
+        )
 
     pts_z, err_z = probe_tushare_points(
         "tok-zero", transport=httpx.MockTransport(_transport_zero)
@@ -177,7 +192,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
             json_output=True,
         )
         out_json = capsys.readouterr().out
-        parsed = orjson.loads(out_json)
+        parsed = json.loads(out_json)
         assert parsed["total_datasets"] == 39
         assert parsed["detected_points"] == 2000
 

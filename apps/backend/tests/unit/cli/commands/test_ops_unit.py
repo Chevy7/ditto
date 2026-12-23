@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
-import orjson
 import pytest
 import typer
 from ditto_application.contracts.core import StrategySpecInfo
@@ -192,7 +192,7 @@ class TestOpsCommandHelp:
         args = ["ops", "dq", day, "--dataset", "stock_basic"]
         result = runner.invoke(app, [*args, "--json"])
         assert result.exit_code == 0
-        (row,) = orjson.loads(result.output)
+        (row,) = json.loads(result.output)
         assert row["passed"] is None
         assert row["status"] == "not_configured"
         result = runner.invoke(app, args)
@@ -252,7 +252,7 @@ class TestStatusCommand:
         result = runner.invoke(app, ["ops", "status", "--json"])
 
         assert result.exit_code == 0
-        payload = orjson.loads(result.output)
+        payload = json.loads(result.output)
         assert payload["datasets"][0]["dataset"] == "stock_daily"
         assert payload["datasets"][0]["dataset_maturity"] == "experimental"
         assert payload["datasets"][0]["dataset_maturity_warning"] == (
@@ -463,7 +463,7 @@ class TestFactorMaterializeCommand:
         )
 
         assert result.exit_code == 0
-        payload = orjson.loads(result.output)
+        payload = json.loads(result.output)
         registration = payload["registration"]
         assert registration["derived_id"] == "momentum_1m"
         assert registration["version"] == 1
@@ -588,7 +588,7 @@ def test_verify_publications_checks_active_consumers_and_exits_on_gaps(
         app, ["ops", "verify-publications", "--date", day.isoformat()]
     )
     assert result.exit_code == 1
-    payload = orjson.loads(result.stdout)
+    payload = json.loads(result.stdout)
     assert payload["status"] == "blocked"
     assert [item["strategy_id"] for item in payload["strategies"]] == ["finance", "etf"]
     assert payload["strategies"][0]["missing_datasets"] == ["balance_sheet"]

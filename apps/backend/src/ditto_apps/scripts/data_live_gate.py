@@ -28,13 +28,13 @@ attested 要求留存快照行数>0，非留存完成仅记 covered_empty）；�
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import orjson
 from ditto_data.catalog import default_dataset_metadata
 
 __all__ = ["collect_live_gate_matrix", "main"]
@@ -197,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
         sys.stderr.write(f"FAIL: {exc}\n")
         return 2
-    payload = orjson.dumps(matrix, option=orjson.OPT_INDENT_2)
+    payload = json.dumps(matrix, ensure_ascii=False, indent=2).encode("utf-8")
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(payload)

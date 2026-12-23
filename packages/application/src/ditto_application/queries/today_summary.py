@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Protocol, cast
 
-import orjson
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.holder_trade import filter_active_reduction_risk
@@ -1123,7 +1123,7 @@ class TodaySummaryQueryService:
                 )
         if raw_date is None and run.config_json:
             try:
-                cfg: object = orjson.loads(run.config_json)
+                cfg: object = json.loads(run.config_json)
             except ValueError:
                 cfg = None
             if isinstance(cfg, Mapping):

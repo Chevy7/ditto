@@ -13,7 +13,6 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import NoReturn, cast
 
-import orjson
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.selection_evidence import (
@@ -28,6 +27,7 @@ from ditto_strategy.alpha.selection_evidence import (
 )
 from ditto_strategy.errors import StrategySpecError
 
+from ditto_backtest._json_codec import backtest_json_dumps_bytes
 from ditto_backtest.errors import BacktestError
 from ditto_backtest.manifest import RunManifest
 from ditto_backtest.result import BacktestAccountStateSnapshot
@@ -184,7 +184,7 @@ def serialize_report(
             ],
             "capacity_curve": [dataclasses.asdict(c) for c in ts.capacity_curve],
         }
-    json_bytes = orjson.dumps(json_data, option=orjson.OPT_INDENT_2)
+    json_bytes = backtest_json_dumps_bytes(json_data, indent=2)
     parquet_tables = _serialize_report_tables(report)
     if selection_evidence is not None:
         _append_selection_evidence_tables(

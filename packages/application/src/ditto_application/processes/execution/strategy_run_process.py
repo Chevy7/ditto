@@ -15,13 +15,13 @@ from enum import StrEnum
 from math import isfinite
 from typing import Protocol
 
-import orjson
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.lake_provider import (
     assert_lake_version_usable,
 )
 from ditto_backtest.statistics import BacktestReport
 from ditto_data.services.lake_market import LakeMarketReader
+from ditto_platform.foundation import json_dumps
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
@@ -242,12 +242,12 @@ class StrategyRunService:
                     strategy_version=self._config.strategy_version,
                     mode=str(self._config.mode),
                     parent_run_id="",
-                    config_json=orjson.dumps(
+                    config_json=json_dumps(
                         {
                             "trade_date": trade_date,
                             "data_version_id": slice_.data_version_id,
                         }
-                    ).decode(),
+                    ),
                 )
             run_svc.mark_running(run_id)
 

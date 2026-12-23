@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
-import orjson
 import pytest
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.delisting_valuation import (
@@ -37,7 +37,7 @@ def test_retained_delisting_is_disclosed_with_a_separate_zero_residual() -> None
     collector.record_account_view(as_of, account)
     old_report = build_report(collector, run_id="retained")
     old_payload, _ = serialize_report(old_report)
-    assert "delisting_valuation" not in orjson.loads(old_payload)
+    assert "delisting_valuation" not in json.loads(old_payload)
 
     disclosure = DelistingValuation(
         as_of=as_of,
@@ -59,7 +59,7 @@ def test_retained_delisting_is_disclosed_with_a_separate_zero_residual() -> None
     )
     report = replace(old_report, delisting_valuation=disclosure)
     payload, tables = serialize_report(report)
-    saved = orjson.loads(payload)
+    saved = json.loads(payload)
     assert saved["final_nav"] == pytest.approx(cash + retained)
     assert "fill_log" not in tables
     valuation = saved["delisting_valuation"]

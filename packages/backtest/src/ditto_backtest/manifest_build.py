@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
-import orjson
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import (
     InstrumentDefinition,
@@ -190,10 +190,7 @@ def serialize_manifest(manifest: RunManifest) -> str:
         key=lambda r: int(r["instrument_id"]),
     )
 
-    return orjson.dumps(
-        raw,
-        option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-    ).decode("utf-8")
+    return json.dumps(raw, ensure_ascii=False, indent=2, sort_keys=True)
 
 
 def build_run_manifest(

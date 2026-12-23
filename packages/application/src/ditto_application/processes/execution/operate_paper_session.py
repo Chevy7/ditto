@@ -8,7 +8,6 @@ from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 
-import orjson
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_execution.paper.contracts import (
@@ -34,6 +33,7 @@ from ditto_kernel.trading import (
     MarketSnapshot,
     TradingRuleSet,
 )
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -518,10 +518,7 @@ def _request_hash(command: OperatePaperOrderCommand) -> str:
         "execution_at": command.execution_at.isoformat(),
         "settlement_date": command.settlement_date,
     }
-    encoded = orjson.dumps(
-        payload,
-        option=orjson.OPT_SERIALIZE_DATACLASS | orjson.OPT_SORT_KEYS,
-    )
+    encoded = json_dumps_bytes(payload, sort_keys=True)
     return f"paper-request:sha256:{sha256(encoded).hexdigest()}"
 
 

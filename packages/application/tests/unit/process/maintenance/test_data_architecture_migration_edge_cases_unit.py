@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import sqlite3
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-import orjson
 import polars as pl
 import pytest
 from ditto_application.processes.maintenance._catalog_and_verify import (
@@ -309,7 +309,11 @@ def test_workstation_and_checkpoint_staging_guards(tmp_path: Path) -> None:
     )
     legacy_key_ckpt = tmp_path / "legacy_key.json"
     legacy_key_ckpt.write_bytes(
-        orjson.dumps({"completed_partitions": ["eq_bar_daily:2025"]})
+        json.dumps(
+            {"completed_partitions": ["eq_bar_daily:2025"]},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
     )
     assert has_non_canonical_checkpoint_tokens(legacy_key_ckpt) is True
 

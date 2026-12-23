@@ -532,9 +532,9 @@ def test_conflicting_conversion_checkpoint_fails_closed():
 
 @pytest.mark.pit
 def test_daily_audit_retains_visible_declarations_once_and_restores_every_date():
+    import json
     from dataclasses import replace
 
-    import orjson
     from ditto_portfolio.accounting.dividends import DividendBook
 
     def declaration(iid):
@@ -565,7 +565,7 @@ def test_daily_audit_retains_visible_declarations_once_and_restores_every_date()
     assert encoded.count("snapshot:declaration-") == 3
     restored = ExecutionAuditStateSnapshot.from_canonical_json(encoded)
     assert restored == expected
-    payload = orjson.loads(encoded)
+    payload = json.loads(encoded)
     for invalid in (-1, True, 4):
         payload["daily_snapshots"][2]["event_insertions"] = [invalid]
         with pytest.raises(ValueError, match="event insertion"):
@@ -579,9 +579,9 @@ def test_daily_audit_retains_visible_declarations_once_and_restores_every_date()
 
 
 def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
+    import json
     from dataclasses import replace
 
-    import orjson
     from ditto_portfolio.accounting.dividends import (
         DividendBook,
         DividendEntry,
@@ -625,7 +625,7 @@ def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
     assert encoded.count("first-entry") == 1
     ExecutionAuditStateSnapshot.verify_canonical_json(encoded)
     assert ExecutionAuditStateSnapshot.from_canonical_json(encoded) == snapshot
-    data = orjson.loads(encoded)
+    data = json.loads(encoded)
     assert data["daily_snapshots"][2]["right_prefix"] == 1
     for bad in (True, 0, 2):
         data["daily_snapshots"][2]["right_prefix"] = bad
@@ -633,7 +633,9 @@ def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
             ExecutionAuditStateSnapshot.from_payload(data)
         with pytest.raises(ValueError, match="prefix"):
             ExecutionAuditStateSnapshot.verify_canonical_json(
-                orjson.dumps(data, option=orjson.OPT_SORT_KEYS).decode()
+                json.dumps(
+                    data, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+                )
             )
 
 
@@ -666,14 +668,17 @@ def test_daily_audit_prefix_preserves_exact_signed_zero_account_hashes():
         a.state_hash for _, a in source.daily_snapshots
     ]
 
-    import orjson
+    import json
+
     from ditto_backtest._checkpoint_validation import is_canonical_audit_state_json
 
-    incomplete = orjson.loads(source.to_json())
+    incomplete = json.loads(source.to_json())
     del incomplete["daily_snapshots"][0]["account"]["dividends"]["events"][0][
         "pay_date"
     ]
-    encoded = orjson.dumps(incomplete, option=orjson.OPT_SORT_KEYS).decode()
+    encoded = json.dumps(
+        incomplete, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
     assert not is_canonical_audit_state_json(encoded)
     with pytest.raises(ValueError, match="pay_date"):
         ExecutionAuditStateSnapshot.from_canonical_json(encoded)
@@ -681,16 +686,20 @@ def test_daily_audit_prefix_preserves_exact_signed_zero_account_hashes():
 
 @pytest.mark.parametrize("day", ["2020-06-03", "2020-06-02", "20200604"])
 def test_checkpoint_requires_canonical_increasing_account_dates(day):
-    import orjson
+    import json
 
     collector = ExecutionAuditCollector()
     view = Account(cash=CashBook(1000, 1000, 0)).get_view()
     collector.record_account_view("2020-06-03", view)
     collector.record_account_view("2020-06-04", view)
     raw = collector.snapshot_state().to_payload()
-    payload = orjson.loads(orjson.dumps(raw))
+    payload = json.loads(
+        json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
     payload["daily_snapshots"][1]["trade_date"] = day
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
+    encoded = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
     for check in (
         ExecutionAuditStateSnapshot.verify_canonical_json,
         ExecutionAuditStateSnapshot.from_canonical_json,

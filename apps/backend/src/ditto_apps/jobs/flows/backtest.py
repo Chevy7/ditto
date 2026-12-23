@@ -16,7 +16,6 @@ from functools import partial
 from hashlib import sha256
 from typing import Literal, cast
 
-import orjson
 from ditto_application.commands.backtest import (
     CostConfig,
     parse_candidate_parameters,
@@ -40,6 +39,8 @@ from ditto_kernel.strategy import ImpactModel, RunStatus
 from ditto_platform.foundation import (
     configure_worker_logging,
     get_environment,
+    json_dumps_bytes,
+    json_loads,
     logger,
 )
 from ditto_platform.foundation.concurrency.filelock import (
@@ -241,7 +242,7 @@ def _run_workbench_backtest_body(run_id: str) -> None:
             )
         ):
             return
-        raw: object = orjson.loads(record.config_json)
+        raw: object = json_loads(record.config_json)
         if not isinstance(raw, dict):
             return
         saved = cast(dict[str, object], raw)
@@ -315,7 +316,7 @@ def _execute_backtest(
     *,
     workbench: bool = False,
 ) -> dict[str, object]:
-    request_bytes = orjson.dumps(asdict(flow_request), option=orjson.OPT_SORT_KEYS)
+    request_bytes = json_dumps_bytes(asdict(flow_request), sort_keys=True)
     request_hash = sha256(request_bytes).hexdigest()
     cost_cfg = _deserialize_cost_config(flow_request.cost_config)
     fee_model = build_fee_model(cost_cfg) if cost_cfg is not None else None
@@ -441,7 +442,7 @@ def _matches_saved_request(
 ) -> bool:
     """Compare executable parameters across saved workbench and job requests."""
     try:
-        value: object = orjson.loads(config_json)
+        value: object = json_loads(config_json)
         if not isinstance(value, dict):
             return False
         saved = cast(dict[str, object], value)
@@ -470,7 +471,7 @@ def _claim_request_identity(params: Mapping[str, object]) -> bytes:
         key=lambda item: item.path,
     )
     fields["cost_config"] = _deserialize_cost_config(request.cost_config)
-    return orjson.dumps(fields, option=orjson.OPT_SORT_KEYS)
+    return json_dumps_bytes(fields, sort_keys=True)
 
 
 def _normalize_flow_request(

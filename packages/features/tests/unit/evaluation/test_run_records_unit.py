@@ -334,7 +334,7 @@ def test_store_invalid_json_payload_fails_closed_as_integrity_error(
 ) -> None:
     record = store.save(_record())
     client = store._sqlite_client
-    # 未闭合字符串字面量——真正的非法 JSON：重哈希处的 orjson.loads 直接
+    # 未闭合字符串字面量——真正的非法 JSON：重哈希处的 json_loads 直接
     # 抛 JSONDecodeError（ValueError 族），必须收敛为完整性拒绝而不是裸 500。
     client.execute(
         "UPDATE factor_evaluation_run SET payload_json = ? WHERE run_id = ?",
@@ -343,6 +343,35 @@ def test_store_invalid_json_payload_fails_closed_as_integrity_error(
     client.commit()
     with pytest.raises(EvaluationRunIntegrityError):
         store.get(record.run_id)
+
+
+def test_store_reads_legacy_orjson_small_float_payload_hash(
+    store: SQLiteFactorEvaluationRunStore,
+) -> None:
+    import hashlib
+
+    from ditto_features.evaluation.run_records import record_payload_hash
+    from ditto_platform.foundation import legacy_orjson_compat_bytes
+
+    payload = dict(_record().payload)
+    payload["legacy_small_floats"] = {"p_value": 1e-6, "fee": 0.00001}
+    record = store.save(FactorEvaluationRunRecord.from_payload(payload))
+    legacy_bytes = legacy_orjson_compat_bytes(payload)
+    assert b"0.00001" in legacy_bytes
+    assert b"1e-6" in legacy_bytes
+    legacy_hash = hashlib.sha256(legacy_bytes).hexdigest()
+    assert legacy_hash != record_payload_hash(record)
+
+    client = store._sqlite_client
+    client.execute(
+        "UPDATE factor_evaluation_run SET payload_json = ?, payload_hash = ? "
+        "WHERE run_id = ?",
+        (legacy_bytes.decode("utf-8"), legacy_hash, record.run_id),
+    )
+    client.commit()
+    loaded = store.get(record.run_id)
+    assert loaded is not None
+    assert loaded.run_id == record.run_id
 
 
 def test_from_payload_short_evaluation_period_fails_closed() -> None:

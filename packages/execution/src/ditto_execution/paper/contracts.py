@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
 from math import isfinite
 
-import orjson
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import MarketSnapshot
@@ -33,7 +33,9 @@ __all__ = [
 
 
 def _canonical_hash(prefix: str, payload: dict[str, object]) -> str:
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    encoded = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     return f"{prefix}:sha256:{sha256(encoded).hexdigest()}"
 
 

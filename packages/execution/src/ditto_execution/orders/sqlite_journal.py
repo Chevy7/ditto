@@ -6,8 +6,7 @@ import sqlite3
 from datetime import datetime
 from types import TracebackType
 
-import orjson
-from ditto_platform.foundation import SQLitePool
+from ditto_platform.foundation import SQLitePool, json_dumps, json_loads
 
 from ditto_execution.orders.event import OrderEvent
 from ditto_execution.orders.ids import ClientOrderId
@@ -33,7 +32,7 @@ CREATE INDEX IF NOT EXISTS ix_order_events_client_id
 
 
 def _serialize_event(event: OrderEvent) -> str:
-    return orjson.dumps(
+    return json_dumps(
         {
             "client_id": event.client_id.value,
             "trigger": event.trigger.value,
@@ -43,12 +42,12 @@ def _serialize_event(event: OrderEvent) -> str:
             "fee": event.fee,
             "message": event.message,
             "timestamp": event.timestamp.isoformat(),
-        },
-    ).decode()
+        }
+    )
 
 
 def _deserialize_event(json_str: str) -> OrderEvent:
-    d = orjson.loads(json_str)
+    d = json_loads(json_str)
     return OrderEvent(
         client_id=ClientOrderId(value=d["client_id"]),
         trigger=OrderTrigger(d["trigger"]),

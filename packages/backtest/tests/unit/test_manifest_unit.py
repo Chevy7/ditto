@@ -6,11 +6,11 @@ Phase 0.9 — RunManifest Enrichment (InputRef + data fingerprints).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from inspect import Parameter, signature
 from typing import TypedDict, cast
 
-import orjson
 import pytest
 from ditto_backtest.config import EngineConfig
 from ditto_backtest.manifest import (
@@ -534,7 +534,7 @@ class TestSerializeManifest:
         manifest = _make_manifest()
         result = serialize_manifest(manifest)
         assert isinstance(result, str)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert parsed["run_id"] == "run-001"
 
     def test_byte_level_stability(self) -> None:
@@ -561,7 +561,7 @@ class TestSerializeManifest:
         """JSON keys are sorted (OPT_SORT_KEYS)."""
         manifest = _make_manifest()
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         keys = list(parsed.keys())
         assert keys == sorted(keys)
 
@@ -589,7 +589,7 @@ class TestSerializeManifest:
             ),
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         refs = parsed["rule_refs"]
         # ETF-001 before ETF-002
         assert refs[0]["instrument_id"] == 1
@@ -637,7 +637,7 @@ class TestSerializeManifest:
         )
 
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
 
         assert parsed["run_id"] == "run-001"
         assert parsed["mode"] == "backtest"
@@ -896,7 +896,7 @@ class TestSerializeManifestEnrichment:
             input_ref_details=(ref,),
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert "input_ref_details" in parsed
         assert len(parsed["input_ref_details"]) == 1
         assert parsed["input_ref_details"][0]["instrument_id"] == 1
@@ -921,7 +921,7 @@ class TestSerializeManifestEnrichment:
             **_baseline_manifest_identity(),
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert parsed["universe_hash"] == "uni_abc"
         assert parsed["spec_hash"] == "d" * 64
 
@@ -938,7 +938,7 @@ class TestSerializeManifestEnrichment:
             dependency_versions=("numpy==2.0",),
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert parsed["dependency_versions"] == ["numpy==2.0"]
 
     def test_random_seed_in_serialized_output(self) -> None:
@@ -954,7 +954,7 @@ class TestSerializeManifestEnrichment:
             random_seed=42,
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert parsed["random_seed"] == 42
 
     def test_random_seed_none_in_serialized_output(self) -> None:
@@ -969,7 +969,7 @@ class TestSerializeManifestEnrichment:
             **_baseline_manifest_identity(),
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         assert parsed["random_seed"] is None
 
     def test_pit_policy_in_serialized_output(self) -> None:
@@ -985,7 +985,7 @@ class TestSerializeManifestEnrichment:
             knowledge_lag_days=3,
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
 
         assert parsed["pit_time_column"] == DEFAULT_PIT_TIME_COLUMN
         assert parsed["pit_policy"] == PIT_POLICY_FAIL_CLOSED
@@ -1019,7 +1019,7 @@ class TestSerializeManifestEnrichment:
             input_ref_details=refs,
         )
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         details = parsed["input_ref_details"]
         assert details[0]["instrument_id"] == 1
         assert details[1]["instrument_id"] == 3
@@ -1054,7 +1054,7 @@ class TestSerializeManifestEnrichment:
         """旧字段（input_refs）仍然正确序列化."""
         manifest = _make_manifest()
         result = serialize_manifest(manifest)
-        parsed = orjson.loads(result)
+        parsed = json.loads(result)
         # 旧字段仍存在
         assert parsed["input_refs"] == [1, 2]
         # 可选 enrichment 字段使用默认值，canonical identity 必须保留
@@ -1212,7 +1212,7 @@ class TestReplayContextInputs:
             rule_refs=(),
             random_seed=7,
         )
-        parsed = orjson.loads(serialize_manifest(manifest))
+        parsed = json.loads(serialize_manifest(manifest))
 
         assert manifest.context_input_refs == (market, technical)
         assert parsed["context_input_refs"][0]["context_kind"] == "market_context"

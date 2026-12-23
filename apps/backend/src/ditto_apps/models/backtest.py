@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from math import isfinite, nan
 from typing import Any, Literal, cast
 
-import orjson
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_kernel.strategy import ImpactModel
 from pydantic import (
@@ -200,7 +200,7 @@ class AuditRecordResponse(BaseModel):
 def _parse_payload(raw: object) -> dict[str, Any]:
     """解析审计 payload 字段."""
     if isinstance(raw, str):
-        return orjson.loads(raw)
+        return json.loads(raw)
     if isinstance(raw, dict):
         return cast(dict[str, Any], raw)
     return {}
