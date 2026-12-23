@@ -1,4 +1,5 @@
-import { adaptDataLineageSummary, type DataLineageSummaryViewModel } from "@/components/data";
+import type { DataLineageSummaryViewModel } from "@/components/data";
+import { mapDataLineageDtoToViewModel } from "@/entities/query-clock";
 import type {
 	TodayAccountPnlViewModel,
 	TodayHoldingContributionViewModel,
@@ -123,7 +124,7 @@ export function mapTodaySummaryToViewModel(raw: TodaySummaryResponse): TodayDash
 		accountPnl,
 		watchlistAlerts,
 		activeStrategySignals,
-		dataLineageSummary: adaptDataLineageSummary(raw.data_lineage_summary),
+		dataLineageSummary: mapDataLineageDtoToViewModel(raw.data_lineage_summary),
 		triggerCount,
 		priorityDecision,
 	};

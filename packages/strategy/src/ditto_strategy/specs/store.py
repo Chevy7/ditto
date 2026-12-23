@@ -106,7 +106,9 @@ class EodDataLineageSummary:
     referenced_dataset_count: int
     authority_tiers: tuple[SourceAuthorityTier, ...] = ()
     emergency_provenance_datasets: tuple[str, ...] = ()
+    emergency_provenance_sources: tuple[str, ...] = ()
     degraded_datasets: tuple[str, ...] = ()
+    has_core_degradation: bool = False
     macro_carry_forward_days: int | None = None
 
 
@@ -1341,8 +1343,14 @@ class SQLiteEodSignalStore:
                     "emergency_provenance_datasets": list(
                         package.data_lineage_summary.emergency_provenance_datasets
                     ),
+                    "emergency_provenance_sources": list(
+                        package.data_lineage_summary.emergency_provenance_sources
+                    ),
                     "degraded_datasets": list(
                         package.data_lineage_summary.degraded_datasets
+                    ),
+                    "has_core_degradation": (
+                        package.data_lineage_summary.has_core_degradation
                     ),
                     "macro_carry_forward_days": (
                         package.data_lineage_summary.macro_carry_forward_days
@@ -1560,8 +1568,13 @@ def _deserialize_eod_lineage_summary(raw: object) -> EodDataLineageSummary | Non
             str(ds)
             for ds in cast(list[object], raw_d.get("emergency_provenance_datasets", ()))
         ),
+        emergency_provenance_sources=tuple(
+            str(src)
+            for src in cast(list[object], raw_d.get("emergency_provenance_sources", ()))
+        ),
         degraded_datasets=tuple(
             str(ds) for ds in cast(list[object], raw_d.get("degraded_datasets", ()))
         ),
+        has_core_degradation=bool(raw_d.get("has_core_degradation", False)),
         macro_carry_forward_days=macro_lag,
     )

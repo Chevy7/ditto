@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Protocol, cast
 
@@ -15,10 +15,12 @@ from ditto_data.lake.holder_trade import filter_active_reduction_risk
 from ditto_data.lake.lineage import (
     DataLineageSummary,
     build_dataset_lineage_summary,
+    expand_dataset_hard_dependencies,
+    merge_data_lineage_summaries,
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.panel.strategy_dependencies import (
-    extract_strategies_ast_datasets,
+    extract_strategy_ast_datasets,
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
@@ -461,31 +463,75 @@ class TodaySummaryQueryService:
             if self._strategy_store is not None
             else ()
         )
+        # Strictly obey PIT phase cutoff: PRE_OPEN(D) cannot see POST_CLOSE(D) signals.
+        signal_cutoff = (
+            clock.as_of_date
+            if clock.phase == POST_CLOSE
+            else clock.as_of_date - timedelta(days=1)
+        )
         if active_specs:
-            req_datasets = tuple(sorted(extract_strategies_ast_datasets(active_specs)))
-            extra_degraded: set[str] = set()
-            extra_provenance: dict[str, str] = {}
-            if self._signal_store is not None:
-                for spec in active_specs:
-                    pkg = self._signal_store.latest_for_strategy(
+            per_strat_summaries: list[DataLineageSummary] = []
+            union_req: set[str] = set()
+            for spec in active_specs:
+                req = expand_dataset_hard_dependencies(
+                    tuple(sorted(extract_strategy_ast_datasets(spec)))
+                )
+                union_req.update(req)
+                pkg = (
+                    self._signal_store.latest_for_strategy(
                         spec.strategy_id,
-                        on_or_before=clock.as_of_date,
+                        on_or_before=signal_cutoff,
                     )
-                    if pkg is None:
-                        continue
-                    extra_degraded.update(pkg.degraded_datasets)
-                    extra_provenance.update(dict(pkg.data_provenance))
-            return build_dataset_lineage_summary(
-                req_datasets,
-                watermarks,
-                as_of_date=clock.as_of_date,
-                extra_degraded_datasets=tuple(sorted(extra_degraded)),
-                extra_provenance=extra_provenance,
+                    if self._signal_store is not None
+                    else None
+                )
+                if (
+                    pkg is not None
+                    and pkg.data_lineage_summary is not None
+                    and pkg.signal_date == signal_cutoff
+                ):
+                    snap = pkg.data_lineage_summary
+                    per_strat_summaries.append(
+                        DataLineageSummary(
+                            aligned_business_date=snap.aligned_business_date,
+                            max_lake_generation_id=snap.max_lake_generation_id,
+                            referenced_dataset_count=snap.referenced_dataset_count,
+                            authority_tiers=snap.authority_tiers,
+                            emergency_provenance_datasets=(
+                                snap.emergency_provenance_datasets
+                            ),
+                            emergency_provenance_sources=(
+                                snap.emergency_provenance_sources
+                            ),
+                            degraded_datasets=snap.degraded_datasets,
+                            has_core_degradation=snap.has_core_degradation,
+                            macro_carry_forward_days=snap.macro_carry_forward_days,
+                        )
+                    )
+                else:
+                    extra_deg = pkg.degraded_datasets if pkg is not None else ()
+                    extra_prov = pkg.data_provenance if pkg is not None else ()
+                    per_strat_summaries.append(
+                        build_dataset_lineage_summary(
+                            req,
+                            watermarks,
+                            as_of_date=clock.as_of_date,
+                            extra_degraded_datasets=extra_deg,
+                            extra_provenance=extra_prov,
+                            clamp_future_watermarks=True,
+                        )
+                    )
+            merged = merge_data_lineage_summaries(
+                per_strat_summaries,
+                referenced_dataset_count=len(union_req),
             )
+            if merged is not None:
+                return merged
         return build_dataset_lineage_summary(
             _DEFAULT_CLOCK_DATASETS,
             watermarks,
             as_of_date=clock.as_of_date,
+            clamp_future_watermarks=True,
         )
 
     def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:

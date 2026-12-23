@@ -3,39 +3,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 
 export type SourceAuthorityTier = "statutory_exchange" | "official_macro" | "vendor_modeled";
 
-export interface DataLineageSummaryWire {
-	readonly aligned_business_date?: string | null | undefined;
-	readonly max_lake_generation_id: number;
-	readonly referenced_dataset_count: number;
-	readonly authority_tiers?: readonly SourceAuthorityTier[] | undefined;
-	readonly emergency_provenance_datasets?: readonly string[] | undefined;
-	readonly degraded_datasets?: readonly string[] | undefined;
-	readonly macro_carry_forward_days?: number | null | undefined;
-}
-
 export interface DataLineageSummaryViewModel {
 	readonly alignedBusinessDate: string | null;
 	readonly maxLakeGenerationId: number;
 	readonly referencedDatasetCount: number;
 	readonly authorityTiers: readonly SourceAuthorityTier[];
 	readonly emergencyProvenanceDatasets: readonly string[];
+	readonly emergencyProvenanceSources: readonly string[];
 	readonly degradedDatasets: readonly string[];
+	readonly hasCoreDegradation: boolean;
 	readonly macroCarryForwardDays: number | null;
-}
-
-export function adaptDataLineageSummary(
-	raw: DataLineageSummaryWire | null | undefined,
-): DataLineageSummaryViewModel | null {
-	if (!raw) return null;
-	return {
-		alignedBusinessDate: raw.aligned_business_date ?? null,
-		maxLakeGenerationId: raw.max_lake_generation_id,
-		referencedDatasetCount: raw.referenced_dataset_count,
-		authorityTiers: raw.authority_tiers ?? [],
-		emergencyProvenanceDatasets: raw.emergency_provenance_datasets ?? [],
-		degradedDatasets: raw.degraded_datasets ?? [],
-		macroCarryForwardDays: raw.macro_carry_forward_days ?? null,
-	};
 }
 
 export type LineageCapsuleTone = "ok" | "warn" | "danger" | "info";
@@ -57,17 +34,28 @@ export function describeDataLineageCapsule(summary: DataLineageSummaryViewModel)
 	const readyCount = Math.max(0, count - summary.degradedDatasets.length);
 
 	if (summary.emergencyProvenanceDatasets.length > 0) {
+		const srcText =
+			summary.emergencyProvenanceSources.length > 0
+				? summary.emergencyProvenanceSources.join("/")
+				: `${summary.emergencyProvenanceDatasets.length}/${count}`;
 		return {
 			tone: "danger",
-			label: `应急行情源 (${summary.emergencyProvenanceDatasets.length}/${count})`,
-			detail: `引用表中含应急源兜底：${summary.emergencyProvenanceDatasets.join("、")}`,
+			label: `应急行情源 (${srcText})`,
+			detail: `引用表中含应急源兜底（${srcText}）：${summary.emergencyProvenanceDatasets.join("、")}`,
 		};
 	}
 	if (summary.degradedDatasets.length > 0) {
+		if (summary.hasCoreDegradation) {
+			return {
+				tone: "danger",
+				label: `核心数据缺口 (${readyCount}/${count})`,
+				detail: `核心依赖表缺失或待就绪：${summary.degradedDatasets.join("、")}`,
+			};
+		}
 		return {
 			tone: "warn",
 			label: `辅助表 L3 降级 (${readyCount}/${count})`,
-			detail: `降级依赖表：${summary.degradedDatasets.join("、")}`,
+			detail: `C2/C3 辅助依赖表降级：${summary.degradedDatasets.join("、")}`,
 		};
 	}
 	if (summary.authorityTiers.includes("vendor_modeled")) {
@@ -110,8 +98,8 @@ export interface DataLineageCapsuleProps {
 
 /**
  * AST-scoped Data Credibility & Provenance Capsule for `/` and `/portfolio/signals`.
- * Renders human-readable credibility status strictly for the active strategy's
- * referenced datasets instead of whole-lake counts.
+ * Pure ViewModel UI component: renders human-readable credibility status strictly
+ * for the active strategy's referenced datasets instead of whole-lake counts.
  */
 export function DataLineageCapsule({ summary, scopeLabel, testId = "data-lineage-capsule" }: DataLineageCapsuleProps) {
 	if (!summary || summary.referencedDatasetCount <= 0) return null;
@@ -163,12 +151,14 @@ export function DataLineageCapsule({ summary, scopeLabel, testId = "data-lineage
 				</dl>
 				{summary.emergencyProvenanceDatasets.length > 0 && (
 					<div className="border-t border-(--border-subtle) pt-1.5 text-(--risk-critical-fg)">
-						应急源兜底表：{summary.emergencyProvenanceDatasets.join(", ")}
+						应急源兜底（{summary.emergencyProvenanceSources.join(", ") || "emergency"}）：
+						{summary.emergencyProvenanceDatasets.join(", ")}
 					</div>
 				)}
 				{summary.degradedDatasets.length > 0 && (
 					<div className="border-t border-(--border-subtle) pt-1.5 text-(--status-warn-fg)">
-						降级依赖表：{summary.degradedDatasets.join(", ")}
+						{summary.hasCoreDegradation ? "缺口/降级依赖表：" : "L3 降级依赖表："}
+						{summary.degradedDatasets.join(", ")}
 					</div>
 				)}
 			</PopoverContent>

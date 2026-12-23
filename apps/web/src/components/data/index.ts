@@ -12,11 +12,9 @@ export {
 export { ContributionBar, type ContributionBarProps } from "./contribution-bar";
 export { CorrelationMatrixGrid, type CorrelationMatrixGridProps } from "./correlation-matrix-grid";
 export {
-	adaptDataLineageSummary,
 	DataLineageCapsule,
 	type DataLineageCapsuleProps,
 	type DataLineageSummaryViewModel,
-	type DataLineageSummaryWire,
 	describeDataLineageCapsule,
 	type LineageCapsulePresentation,
 	type LineageCapsuleTone,

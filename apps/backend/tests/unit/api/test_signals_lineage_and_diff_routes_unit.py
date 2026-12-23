@@ -127,7 +127,9 @@ def test_today_signals_route_exposes_ast_lineage_summary() -> None:
         "referenced_dataset_count": 2,
         "authority_tiers": ["statutory_exchange"],
         "emergency_provenance_datasets": [],
+        "emergency_provenance_sources": [],
         "degraded_datasets": [],
+        "has_core_degradation": False,
         "macro_carry_forward_days": None,
     }
     assert body["strategy_lineage_summaries"][0]["strategy_id"] == "s1"
@@ -164,7 +166,7 @@ def test_generation_diff_route_maps_domain_view_and_404() -> None:
         added_items=(
             GenerationDiffItem(
                 instrument_id=3,
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 name="Moutai",
                 industry="Consumer",
                 original_weight=0.0,

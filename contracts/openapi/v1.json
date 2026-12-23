@@ -17241,6 +17241,19 @@
             "title": "Emergency Provenance Datasets",
             "type": "array"
           },
+          "emergency_provenance_sources": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Emergency Provenance Sources",
+            "type": "array"
+          },
+          "has_core_degradation": {
+            "default": false,
+            "title": "Has Core Degradation",
+            "type": "boolean"
+          },
           "macro_carry_forward_days": {
             "anyOf": [
               {

@@ -78,7 +78,9 @@ class DataLineageSummaryResponse(BaseModel):
     referenced_dataset_count: int
     authority_tiers: tuple[SourceAuthorityTier, ...] = ()
     emergency_provenance_datasets: tuple[str, ...] = ()
+    emergency_provenance_sources: tuple[str, ...] = ()
     degraded_datasets: tuple[str, ...] = ()
+    has_core_degradation: bool = False
     macro_carry_forward_days: int | None = None
 
 
@@ -121,11 +123,6 @@ class GenerationDiffItemResponse(BaseModel):
     recomputed_direction: Literal["buy", "sell", "hold"] | None = None
     original_rank: int | None = None
     recomputed_rank: int | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class StrategyGenerationDiffResponse(BaseModel):

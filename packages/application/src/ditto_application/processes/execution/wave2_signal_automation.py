@@ -15,7 +15,10 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
+    LakeCatalogStore,
+)
 from ditto_data.lake.lineage import (
     build_dataset_lineage_summary,
     expand_dataset_hard_dependencies,
@@ -568,24 +571,36 @@ class Wave2EodSignalAutomation:
             regime_note=merged_note,
         )
 
+    def _snapshot_watermarks(self) -> dict[str, DatasetWatermarkRow] | None:
+        if self._catalog_store is None:
+            return None
+        return {wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()}
+
     def _attach_lineage(
         self,
         pkg: EodSignalPackage,
         *,
         spec: StrategySpec,
+        watermarks: Mapping[str, DatasetWatermarkRow] | None = None,
+        preserve_generations: bool = False,
     ) -> EodSignalPackage:
         """Attach AST-scoped dataset_generations and data_lineage_summary."""
-        if self._catalog_store is None:
+        resolved_wms = (
+            watermarks if watermarks is not None else self._snapshot_watermarks()
+        )
+        if resolved_wms is None:
             return pkg
-        req_datasets = tuple(sorted(extract_strategy_ast_datasets(spec)))
-        gen_scope = expand_dataset_hard_dependencies(req_datasets)
-        watermarks = {
-            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
-        }
-        generations = snapshot_dataset_generations(gen_scope, watermarks)
+        req_datasets = expand_dataset_hard_dependencies(
+            tuple(sorted(extract_strategy_ast_datasets(spec)))
+        )
+        generations = (
+            pkg.dataset_generations
+            if preserve_generations and pkg.dataset_generations
+            else snapshot_dataset_generations(req_datasets, resolved_wms)
+        )
         lineage = build_dataset_lineage_summary(
             req_datasets,
-            watermarks,
+            resolved_wms,
             as_of_date=pkg.signal_date,
             extra_degraded_datasets=pkg.degraded_datasets,
             extra_provenance=pkg.data_provenance,
@@ -599,7 +614,9 @@ class Wave2EodSignalAutomation:
                 referenced_dataset_count=lineage.referenced_dataset_count,
                 authority_tiers=lineage.authority_tiers,
                 emergency_provenance_datasets=lineage.emergency_provenance_datasets,
+                emergency_provenance_sources=lineage.emergency_provenance_sources,
                 degraded_datasets=lineage.degraded_datasets,
+                has_core_degradation=lineage.has_core_degradation,
                 macro_carry_forward_days=lineage.macro_carry_forward_days,
             ),
         )
@@ -611,6 +628,7 @@ class Wave2EodSignalAutomation:
         spec: StrategySpec | None = None,
         normalized_degraded: tuple[str, ...],
         normalized_provenance: tuple[tuple[str, str], ...],
+        watermarks: Mapping[str, DatasetWatermarkRow] | None = None,
     ) -> EodSignalPackage:
         """Merge runtime degraded datasets and non-primary provenance onto a package."""
         updated = pkg
@@ -622,7 +640,12 @@ class Wave2EodSignalAutomation:
         if normalized_provenance and updated.data_provenance != normalized_provenance:
             updated = replace(updated, data_provenance=normalized_provenance)
         if spec is not None and updated is not pkg:
-            updated = self._attach_lineage(updated, spec=spec)
+            updated = self._attach_lineage(
+                updated,
+                spec=spec,
+                watermarks=watermarks,
+                preserve_generations=True,
+            )
         return updated
 
     def on_eod_signal_ready(
@@ -662,15 +685,20 @@ class Wave2EodSignalAutomation:
         for spec in self._strategy_store.list_active():
             if allowed_ids is not None and spec.strategy_id not in allowed_ids:
                 continue
-            pkg = self.generate_signal_package(spec, signal_date=target_date)
-            updated_pkg = self._apply_signal_metadata(
+            pre_read_wms = self._snapshot_watermarks()
+            pkg = self.preview_signal_package(
+                spec,
+                signal_date=target_date,
+                watermarks_override=pre_read_wms,
+            )
+            pkg = self._apply_signal_metadata(
                 pkg,
                 spec=spec,
                 normalized_degraded=normalized_degraded,
                 normalized_provenance=normalized_provenance,
+                watermarks=pre_read_wms,
             )
-            if updated_pkg is not pkg:
-                pkg = self._signal_store.save_package(updated_pkg)
+            pkg = self._signal_store.save_package(pkg)
             current_dd = self._compute_strategy_drawdown(
                 spec.strategy_id,
                 as_of_date=target_date,
@@ -697,6 +725,7 @@ class Wave2EodSignalAutomation:
                     spec=spec,
                     normalized_degraded=normalized_degraded,
                     normalized_provenance=normalized_provenance,
+                    watermarks=pre_read_wms,
                 )
                 pkg = self._signal_store.save_package(pkg)
             packages.append(pkg)
@@ -884,14 +913,37 @@ class Wave2EodSignalAutomation:
         spec: StrategySpec,
         *,
         signal_date: date,
+        apply_precheck: bool = False,
+        watermarks_override: Mapping[str, DatasetWatermarkRow] | None = None,
     ) -> EodSignalPackage:
         """
         Evaluate one StrategySpec at ``POST_CLOSE(signal_date)`` in memory.
 
         Never persists the resulting package or mutates downstream stores.
+        Snapshots watermarks BEFORE panel evaluation to prevent post-read
+        generation races.
         """
+        pre_read_wms = (
+            watermarks_override
+            if watermarks_override is not None
+            else self._snapshot_watermarks()
+        )
         pkg = self._evaluate_signal_package_core(spec, signal_date=signal_date)
-        return self._attach_lineage(pkg, spec=spec)
+        pkg = self._attach_lineage(pkg, spec=spec, watermarks=pre_read_wms)
+        if apply_precheck:
+            current_dd = self._compute_strategy_drawdown(
+                spec.strategy_id,
+                as_of_date=signal_date,
+            )
+            precheck = self.evaluate_signal_precheck(
+                pkg,
+                current_drawdown=current_dd,
+                signal_date=signal_date,
+                max_industry_weight=spec.allocation.max_industry_weight,
+            )
+            if not precheck.passed and precheck.kill_switch_decision is not None:
+                pkg = self._apply_kill_switch_to_package(pkg, precheck)
+        return pkg
 
     def generate_signal_package(
         self,

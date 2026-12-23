@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppNotFoundError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -17,6 +19,7 @@ from ditto_application.processes.execution.strategy_generation_diff import (
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
+    default_wave2_kill_switch_policy,
 )
 from ditto_application.queries.signals import SignalsQueryFacade
 from ditto_application.queries.today_summary import (
@@ -46,6 +49,7 @@ from ditto_strategy.specs.models import (
     UniverseMaskBlock,
 )
 from ditto_strategy.specs.store import (
+    EodSignalPackage,
     SQLiteEodSignalStore,
     SQLiteStrategySpecStore,
 )
@@ -514,6 +518,11 @@ def test_generation_diff_ignores_unrelated_c3_and_pinpoints_restated_financials(
     fin_diff = diff_service.compute_diff("strat_fin_roe", signal_date=target_day)
     assert "fin_statement_vintages" in fin_diff.changed_candidate_datasets
     assert "fin_metric_vintages" in fin_diff.changed_candidate_datasets
+    assert set(fin_diff.changed_candidate_datasets) <= set(fin_diff.referenced_datasets)
+    assert (
+        fin_diff.current_max_lake_generation_id
+        == fin_diff.data_lineage_summary.max_lake_generation_id
+    )
     assert "eq_dragon_tiger_seat_daily" not in fin_diff.changed_candidate_datasets
     assert [i.instrument_id for i in fin_diff.added_items] == [3]
     assert [i.instrument_id for i in fin_diff.removed_items] == [1]
@@ -532,3 +541,179 @@ def test_generation_diff_ignores_unrelated_c3_and_pinpoints_restated_financials(
         signal_store.list_by_date(target_day, strategy_id="strat_pv_only")[0].package_id
         == pv_pkg.package_id
     )
+
+
+@pytest.mark.pit
+def test_pit_preopen_and_historical_lineage_do_not_leak_future_metadata(
+    tmp_path: Path,
+) -> None:
+    (
+        days,
+        writer,
+        _cat_store,
+        strategy_store,
+        signal_store,
+        wave2,
+        _diff_service,
+        signals_query,
+        today_query,
+    ) = _build_env(tmp_path)
+    day_d = days[-6]
+    day_d_plus = days[-1]
+    _write_eq_bars_and_vals(writer, days[: days.index(day_d) + 1])
+
+    spec = _make_spec(
+        strategy_id="strat_pit",
+        name="PIT Strategy",
+        expression="eq.close",
+        top_k=1,
+    )
+    strategy_store.save(spec)
+
+    # Emit POST_CLOSE(D) with eltdx_emergency provenance
+    wave2.on_eod_signal_ready(
+        day_d,
+        data_provenance={"eq_bar_daily": "eltdx_emergency"},
+    )
+
+    # PRE_OPEN(D) must NOT see POST_CLOSE(D)'s emergency provenance
+    pre_view = today_query.get_summary(clock=QueryClock.pre_open(day_d))
+    assert pre_view.data_lineage_summary is not None
+    assert pre_view.data_lineage_summary.emergency_provenance_datasets == ()
+
+    # POST_CLOSE(D) DOES see POST_CLOSE(D)'s emergency provenance
+    post_view = today_query.get_summary(clock=QueryClock.post_close(day_d))
+    assert post_view.data_lineage_summary is not None
+    assert post_view.data_lineage_summary.emergency_provenance_datasets == (
+        "eq_bar_daily",
+    )
+    assert post_view.data_lineage_summary.emergency_provenance_sources == (
+        "eltdx_emergency",
+    )
+
+    # Advance live watermarks to D+5 with clean tushare source -> historical D
+    # query MUST remain pinned to D (no aligned_business_date > D)
+    _write_eq_bars_and_vals(writer, days[: days.index(day_d_plus) + 1])
+    hist_sig_view = signals_query.get_today_signals(
+        signal_date=day_d, strategy_id="strat_pit"
+    )
+    assert hist_sig_view.data_lineage_summary is not None
+    assert hist_sig_view.data_lineage_summary.aligned_business_date == day_d
+    assert hist_sig_view.data_lineage_summary.emergency_provenance_datasets == (
+        "eq_bar_daily",
+    )
+
+    # Archiving strat_pit must not drop its historical signal_date lineage
+    archived = strategy_store.archive_strategy(
+        "strat_pit", now=datetime(2026, 3, 25, 12, 0, tzinfo=UTC)
+    )
+    assert archived is not None
+    hist_after_archive = signals_query.get_today_signals(signal_date=day_d)
+    assert any(
+        s.strategy_id == "strat_pit"
+        for s in hist_after_archive.strategy_lineage_summaries
+    )
+    assert signal_store.list_by_date(day_d, strategy_id="strat_pit")
+
+
+def test_generation_diff_respects_kill_switch_tz_fallback_and_fail_closed_spec(
+    tmp_path: Path,
+) -> None:
+    (
+        days,
+        writer,
+        cat_store,
+        strategy_store,
+        signal_store,
+        wave2,
+        diff_service,
+        _signals_query,
+        _today_query,
+    ) = _build_env(tmp_path)
+    target_day = days[-5]
+    _write_eq_bars_and_vals(writer, days[: days.index(target_day) + 1])
+
+    # Wire KillSwitch with industry cap breached (single stock = 100% > 0.25)
+    gated_wave2 = Wave2EodSignalAutomation(
+        stores=Wave2AutomationStores(
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+            reference_store=wave2._reference_store,
+            paper_store=wave2._paper_store,
+            account_journal=wave2._account_journal,
+            catalog_store=cat_store,
+        ),
+        panel_builder=wave2._panel_builder,
+        lake_query=wave2._lake_query,
+        operate_paper=wave2._operate_paper,
+        kill_switch_policy=default_wave2_kill_switch_policy(),
+        clock_fn=lambda: datetime(2026, 3, 20, 12, 30, tzinfo=UTC),
+    )
+    gated_diff = ActiveStrategyGenerationDiffService(
+        strategy_store=strategy_store,
+        signal_store=signal_store,
+        catalog_store=cat_store,
+        wave2_automation=gated_wave2,
+    )
+    spec = StrategySpec(
+        strategy_id="strat_gated",
+        version=1,
+        name="Industry Capped",
+        description="KillSwitch parity test",
+        universe=UniverseMaskBlock(
+            asset_class="stock",
+            exclude_st=False,
+            exclude_suspended=True,
+            min_listing_days=1,
+            exclude_one_word_limit=False,
+        ),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="f1", expression="eq.close", weight=1.0),),
+            composite_expression="eq.close",
+            top_k=1,
+        ),
+        regime=RegimeExitBlock(),
+        allocation=AllocationRebalanceBlock(
+            allocation_method="equal_weight",
+            rebalance_freq="daily",
+            enter_rank=1,
+            exit_rank=1,
+            max_single_weight=1.0,
+            max_industry_weight=0.25,
+        ),
+        state="active",
+        created_at=datetime(2026, 3, 20, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 3, 20, 12, 0, tzinfo=UTC),
+    )
+    strategy_store.save(spec)
+    receipt = gated_wave2.on_eod_signal_ready(target_day)
+    assert len(receipt.generated_packages) == 1
+
+    # Unchanged lake -> recompute applies same KillSwitch -> zero material diff!
+    diff = gated_diff.compute_diff("strat_gated", signal_date=target_day)
+    assert diff.has_material_diff is False
+    assert diff.added_items == ()
+
+    # Timezone-aware UTC comparison for legacy package without dataset_generations
+    shanghai_created = datetime(2020, 1, 1, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert cat_store.has_generation_committed_after(
+        "eq_bar_daily", committed_after=shanghai_created
+    )
+
+    # Fail-closed when exact spec_hash/version is missing
+    orphan_pkg = EodSignalPackage(
+        package_id="pkg-orphan",
+        strategy_id="strat_gated",
+        strategy_version=99,
+        strategy_name="Orphan",
+        signal_date=target_day - timedelta(days=1),
+        intended_trade_date=target_day,
+        spec_hash="deadbeef" * 8,
+        created_at=datetime(2026, 3, 19, 12, 0, tzinfo=UTC),
+        items=(),
+    )
+    signal_store.save_package(orphan_pkg)
+    with pytest.raises(AppNotFoundError):
+        diff_service.compute_diff(
+            "strat_gated", signal_date=target_day - timedelta(days=1)
+        )

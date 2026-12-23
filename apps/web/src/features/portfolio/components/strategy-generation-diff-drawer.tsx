@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { describeApiError } from "@/lib/api-error-text";
-import type { GenerationDiffItemViewModel } from "../api/signals";
+import {
+	type GenerationDiffItemViewModel,
+	mapStrategyGenerationDiffDtoToViewModel,
+} from "../model/generation-diff-view-model";
 import { signalsQueries } from "../queries/signals-queries";
 
 export interface StrategyDiffOption {
@@ -87,13 +90,14 @@ export function StrategyGenerationDiffDrawer({
 	strategyOptions,
 	signalDate,
 }: StrategyGenerationDiffDrawerProps) {
-	const diffQuery = useQuery(
-		signalsQueries.generationDiff({
+	const diffQuery = useQuery({
+		...signalsQueries.generationDiff({
 			strategyId,
 			signalDate,
 			enabled: open && Boolean(strategyId),
 		}),
-	);
+		select: mapStrategyGenerationDiffDtoToViewModel,
+	});
 
 	const data = diffQuery.data;
 

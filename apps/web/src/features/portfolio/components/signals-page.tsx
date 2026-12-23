@@ -3,7 +3,6 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useMemo, useRef, useState } from "react";
 import {
 	AuctionPrecheckBadge,
-	adaptDataLineageSummary,
 	DittoTable,
 	type DittoTableColumn,
 	OrderBookDepthLadder,
@@ -21,6 +20,10 @@ import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import type { TodaySignalRowResponse } from "../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
+import {
+	mapTodaySignalsLineageDtoToViewModel,
+	resolveEffectiveDiffStrategyId,
+} from "../model/generation-diff-view-model";
 import { fmtSignalPct, type SignalsViewMode } from "../model/signals-view-model";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
@@ -109,43 +112,42 @@ export function SignalsPage({
 	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
 	const [diffStrategyId, setDiffStrategyId] = useState("");
 
+	const lineageVm = useMemo(() => mapTodaySignalsLineageDtoToViewModel(signalsQuery.data), [signalsQuery.data]);
+
 	const nonPortfolioStrategyOptions = useMemo(() => {
 		const opts = wb.strategyFilterOptions.filter((o) => !o.isPortfolio).map((o) => ({ id: o.id, name: o.name }));
 		if (opts.length > 0) return opts;
-		return (signalsQuery.data?.strategy_lineage_summaries ?? []).map((item) => ({
-			id: item.strategy_id,
-			name: item.strategy_name,
+		return lineageVm.strategies.map((item) => ({
+			id: item.id,
+			name: item.name,
 		}));
-	}, [signalsQuery.data?.strategy_lineage_summaries, wb.strategyFilterOptions]);
+	}, [lineageVm.strategies, wb.strategyFilterOptions]);
 
 	const activeLineageEntry = useMemo(() => {
 		if (wb.strategyFilter && !wb.nettedPortfolioOnly) {
-			const matched = (signalsQuery.data?.strategy_lineage_summaries ?? []).find(
-				(item) => item.strategy_id === wb.strategyFilter,
-			);
+			const matched = lineageVm.strategies.find((item) => item.id === wb.strategyFilter);
 			if (matched) {
 				return {
-					summary: adaptDataLineageSummary(matched.summary),
-					label: matched.strategy_name,
+					summary: matched.summary,
+					label: matched.name,
 				};
 			}
 		}
 		return {
-			summary: adaptDataLineageSummary(signalsQuery.data?.data_lineage_summary),
+			summary: lineageVm.aggregateSummary,
 			label: undefined,
 		};
-	}, [
-		signalsQuery.data?.data_lineage_summary,
-		signalsQuery.data?.strategy_lineage_summaries,
-		wb.nettedPortfolioOnly,
-		wb.strategyFilter,
-	]);
+	}, [lineageVm.aggregateSummary, lineageVm.strategies, wb.nettedPortfolioOnly, wb.strategyFilter]);
 
-	const effectiveDiffStrategyId =
-		diffStrategyId ||
-		(wb.strategyFilter && !wb.strategyFilter.startsWith("portfolio:") ? wb.strategyFilter : "") ||
-		nonPortfolioStrategyOptions[0]?.id ||
-		"";
+	const effectiveDiffStrategyId = useMemo(
+		() =>
+			resolveEffectiveDiffStrategyId({
+				selectedStrategyId: diffStrategyId,
+				strategyFilter: wb.strategyFilter,
+				availableOptions: nonPortfolioStrategyOptions,
+			}),
+		[diffStrategyId, nonPortfolioStrategyOptions, wb.strategyFilter],
+	);
 
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
@@ -769,9 +771,12 @@ export function SignalsPage({
 				lineageScopeLabel={activeLineageEntry.label}
 				canOpenGenerationDiff={nonPortfolioStrategyOptions.length > 0}
 				onOpenGenerationDiff={() => {
-					if (effectiveDiffStrategyId) {
-						setDiffStrategyId(effectiveDiffStrategyId);
-					}
+					const initialId = resolveEffectiveDiffStrategyId({
+						selectedStrategyId: "",
+						strategyFilter: wb.strategyFilter,
+						availableOptions: nonPortfolioStrategyOptions,
+					});
+					setDiffStrategyId(initialId);
 					setDiffDrawerOpen(true);
 				}}
 				basketFormat={wb.basketFormat}

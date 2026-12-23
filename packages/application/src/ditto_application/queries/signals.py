@@ -7,10 +7,15 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
+    LakeCatalogStore,
+)
 from ditto_data.lake.lineage import (
     DataLineageSummary,
     build_dataset_lineage_summary,
+    expand_dataset_hard_dependencies,
+    merge_data_lineage_summaries,
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
@@ -19,7 +24,6 @@ from ditto_data.services.lake_market_lookup import (
 )
 from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
 from ditto_features.panel.strategy_dependencies import (
-    extract_strategies_ast_datasets,
     extract_strategy_ast_datasets,
 )
 from ditto_kernel.reference import ReferenceReaderPort
@@ -34,6 +38,7 @@ from ditto_portfolio.position_sizing import (
 )
 from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.store import (
+    EodDataLineageSummary,
     EodSignalPackage,
     EodSignalStorePort,
     StrategySpecStorePort,
@@ -218,6 +223,104 @@ class SignalsQueryFacade:
             strategy_lineage_summaries=per_strategy_lineages,
         )
 
+    @staticmethod
+    def _eod_lineage_to_summary(
+        snap: EodDataLineageSummary,
+    ) -> DataLineageSummary:
+        return DataLineageSummary(
+            aligned_business_date=snap.aligned_business_date,
+            max_lake_generation_id=snap.max_lake_generation_id,
+            referenced_dataset_count=snap.referenced_dataset_count,
+            authority_tiers=snap.authority_tiers,
+            emergency_provenance_datasets=snap.emergency_provenance_datasets,
+            emergency_provenance_sources=snap.emergency_provenance_sources,
+            degraded_datasets=snap.degraded_datasets,
+            has_core_degradation=snap.has_core_degradation,
+            macro_carry_forward_days=snap.macro_carry_forward_days,
+        )
+
+    def _resolve_spec_for_package(self, pkg: EodSignalPackage) -> StrategySpec | None:
+        return (
+            self._strategy_store.get_by_spec_hash(pkg.strategy_id, pkg.spec_hash)
+            or self._strategy_store.get_version(pkg.strategy_id, pkg.strategy_version)
+            or self._strategy_store.get(pkg.strategy_id)
+        )
+
+    def _collect_lineage_entries(
+        self,
+        *,
+        active_specs: tuple[StrategySpec, ...],
+        packages: tuple[EodSignalPackage, ...],
+        strategy_id: str | None,
+    ) -> list[tuple[str, str, StrategySpec | None, EodSignalPackage | None]]:
+        # list_by_date orders by strategy_version DESC; keep first (latest) per sid.
+        pkg_by_sid: dict[str, EodSignalPackage] = {}
+        for pkg in packages:
+            pkg_by_sid.setdefault(pkg.strategy_id, pkg)
+
+        entries: list[
+            tuple[str, str, StrategySpec | None, EodSignalPackage | None]
+        ] = []
+        seen_sids: set[str] = set()
+        for sid, pkg in pkg_by_sid.items():
+            if strategy_id is not None and sid != strategy_id:
+                continue
+            seen_sids.add(sid)
+            entries.append(
+                (sid, pkg.strategy_name, self._resolve_spec_for_package(pkg), pkg)
+            )
+        for spec in active_specs:
+            if (strategy_id is not None and spec.strategy_id != strategy_id) or (
+                spec.strategy_id in seen_sids
+            ):
+                continue
+            seen_sids.add(spec.strategy_id)
+            entries.append((spec.strategy_id, spec.name, spec, None))
+        if not entries and strategy_id is not None:
+            fallback_spec = self._strategy_store.get(strategy_id)
+            if fallback_spec is not None:
+                entries.append(
+                    (fallback_spec.strategy_id, fallback_spec.name, fallback_spec, None)
+                )
+        return entries
+
+    def _compute_entry_lineage(
+        self,
+        *,
+        signal_date: date,
+        req: tuple[str, ...],
+        pkg: EodSignalPackage | None,
+        watermarks: dict[str, DatasetWatermarkRow],
+    ) -> DataLineageSummary | None:
+        if pkg is not None and pkg.data_lineage_summary is not None:
+            snap = self._eod_lineage_to_summary(pkg.data_lineage_summary)
+            same_day_live = (
+                bool(req)
+                and all(
+                    (wm := watermarks.get(ds)) is not None
+                    and wm.latest_business_date is not None
+                    and wm.latest_business_date <= signal_date
+                    for ds in req
+                )
+                and any(
+                    (wm := watermarks.get(ds)) is not None
+                    and wm.lake_generation_id > snap.max_lake_generation_id
+                    for ds in req
+                )
+            )
+            if not same_day_live:
+                return snap
+        if not req:
+            return None
+        return build_dataset_lineage_summary(
+            req,
+            watermarks,
+            as_of_date=signal_date,
+            extra_degraded_datasets=pkg.degraded_datasets if pkg is not None else (),
+            extra_provenance=pkg.data_provenance if pkg is not None else (),
+            clamp_future_watermarks=True,
+        )
+
     def _build_lineage_summaries(
         self,
         *,
@@ -228,53 +331,48 @@ class SignalsQueryFacade:
     ) -> tuple[DataLineageSummary | None, tuple[StrategyDataLineageView, ...]]:
         if self._catalog_store is None:
             return None, ()
+        entries = self._collect_lineage_entries(
+            active_specs=active_specs,
+            packages=packages,
+            strategy_id=strategy_id,
+        )
+        if not entries:
+            return None, ()
+
         watermarks = {
             wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
         }
-        pkg_by_sid = {pkg.strategy_id: pkg for pkg in packages}
-        selected_specs: list[StrategySpec] = [
-            spec
-            for spec in active_specs
-            if strategy_id is None or spec.strategy_id == strategy_id
-        ]
-        if not selected_specs and strategy_id is not None:
-            fallback_spec = self._strategy_store.get(strategy_id)
-            if fallback_spec is not None:
-                selected_specs = [fallback_spec]
-        if not selected_specs:
-            return None, ()
-
         per_strategy: list[StrategyDataLineageView] = []
-        agg_degraded: set[str] = set()
-        agg_provenance: dict[str, str] = {}
-        for spec in selected_specs:
-            req = tuple(sorted(extract_strategy_ast_datasets(spec)))
-            pkg = pkg_by_sid.get(spec.strategy_id)
-            extra_deg = pkg.degraded_datasets if pkg is not None else ()
-            extra_prov = dict(pkg.data_provenance) if pkg is not None else {}
-            agg_degraded.update(extra_deg)
-            agg_provenance.update(extra_prov)
-            per_strategy.append(
-                StrategyDataLineageView(
-                    strategy_id=spec.strategy_id,
-                    strategy_name=spec.name,
-                    summary=build_dataset_lineage_summary(
-                        req,
-                        watermarks,
-                        as_of_date=signal_date,
-                        extra_degraded_datasets=extra_deg,
-                        extra_provenance=extra_prov,
-                    ),
+        all_req_datasets: set[str] = set()
+        for sid, sname, spec, pkg in entries:
+            req = (
+                expand_dataset_hard_dependencies(
+                    tuple(sorted(extract_strategy_ast_datasets(spec)))
                 )
+                if spec is not None
+                else ()
             )
+            all_req_datasets.update(req)
+            summary = self._compute_entry_lineage(
+                signal_date=signal_date,
+                req=req,
+                pkg=pkg,
+                watermarks=watermarks,
+            )
+            if summary is not None:
+                per_strategy.append(
+                    StrategyDataLineageView(
+                        strategy_id=sid,
+                        strategy_name=sname,
+                        summary=summary,
+                    )
+                )
 
-        agg_req = tuple(sorted(extract_strategies_ast_datasets(selected_specs)))
-        aggregate = build_dataset_lineage_summary(
-            agg_req,
-            watermarks,
-            as_of_date=signal_date,
-            extra_degraded_datasets=tuple(sorted(agg_degraded)),
-            extra_provenance=agg_provenance,
+        aggregate = merge_data_lineage_summaries(
+            [entry.summary for entry in per_strategy],
+            referenced_dataset_count=(
+                len(all_req_datasets) if all_req_datasets else None
+            ),
         )
         return aggregate, tuple(per_strategy)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Final, Literal
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -52,7 +52,7 @@ class GenerationDiffItem:
     """One instrument delta between persisted EOD signal snapshot and recompute."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     original_weight: float
@@ -62,6 +62,16 @@ class GenerationDiffItem:
     recomputed_direction: Literal["buy", "sell", "hold"] | None
     original_rank: int | None
     recomputed_rank: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _HoldingsDiffSummary:
+    added: tuple[GenerationDiffItem, ...]
+    removed: tuple[GenerationDiffItem, ...]
+    reweighted: tuple[GenerationDiffItem, ...]
+    max_abs_weight_delta: float
+    original_item_count: int
+    recomputed_item_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,13 +101,26 @@ class ActiveStrategyGenerationDiffView:
     data_lineage_summary: DataLineageSummary
 
 
+def _to_utc_datetime(raw: str | datetime) -> datetime | None:
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        try:
+            dt = datetime.fromisoformat(str(raw))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 class ActiveStrategyGenerationDiffService:
     """
     Re-evaluate an Active strategy at its persisted signal QueryClock.
 
     Runs strictly in memory against the latest lake generation without mutating
     signal packages or ledgers, and attributes candidate dataset changes inside
-    the strategy's AST dependency domain.
+    the strategy's AST dependency domain (including transitive hard dependencies).
     """
 
     def __init__(
@@ -122,17 +145,25 @@ class ActiveStrategyGenerationDiffService:
         """Compute read-only generation recompute diff for ``strategy_id``."""
         original_pkg = self._load_original_package(strategy_id, signal_date=signal_date)
         spec = self._resolve_spec(original_pkg)
-        req_datasets = tuple(sorted(extract_strategy_ast_datasets(spec)))
-
-        # Pure in-memory recompute at original QueryClock(signal_date, POST_CLOSE).
-        recomputed_pkg = self._wave2_automation.preview_signal_package(
-            spec,
-            signal_date=original_pkg.signal_date,
+        # Unified AST + transitive hard-dependency domain across all fields.
+        req_datasets = expand_dataset_hard_dependencies(
+            tuple(sorted(extract_strategy_ast_datasets(spec)))
         )
 
+        # Snapshot watermarks BEFORE recompute to avoid stamping post-read gens.
         watermarks = {
             wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
         }
+
+        # Pure in-memory recompute at original QueryClock(signal_date, POST_CLOSE),
+        # applying the exact same read-only KillSwitch / concentration precheck.
+        recomputed_pkg = self._wave2_automation.preview_signal_package(
+            spec,
+            signal_date=original_pkg.signal_date,
+            apply_precheck=True,
+            watermarks_override=watermarks,
+        )
+
         lineage = build_dataset_lineage_summary(
             req_datasets,
             watermarks,
@@ -144,15 +175,12 @@ class ActiveStrategyGenerationDiffService:
         changed_candidates, orig_max_gen, cur_max_gen = (
             self._detect_changed_datasets_in_ast_scope(
                 original_pkg=original_pkg,
-                req_datasets=expand_dataset_hard_dependencies(req_datasets),
+                req_datasets=req_datasets,
                 watermarks=watermarks,
             )
         )
 
-        added, removed, reweighted, max_delta, orig_cnt, recomp_cnt = _diff_holdings(
-            original_pkg.items,
-            recomputed_pkg.items,
-        )
+        diff = _diff_holdings(original_pkg.items, recomputed_pkg.items)
 
         return ActiveStrategyGenerationDiffView(
             strategy_id=original_pkg.strategy_id,
@@ -168,13 +196,13 @@ class ActiveStrategyGenerationDiffService:
             current_max_lake_generation_id=cur_max_gen,
             referenced_datasets=req_datasets,
             changed_candidate_datasets=changed_candidates,
-            added_items=added,
-            removed_items=removed,
-            reweighted_items=reweighted,
-            has_material_diff=bool(added or removed or reweighted),
-            max_abs_weight_delta=max_delta,
-            original_item_count=orig_cnt,
-            recomputed_item_count=recomp_cnt,
+            added_items=diff.added,
+            removed_items=diff.removed,
+            reweighted_items=diff.reweighted,
+            has_material_diff=bool(diff.added or diff.removed or diff.reweighted),
+            max_abs_weight_delta=diff.max_abs_weight_delta,
+            original_item_count=diff.original_item_count,
+            recomputed_item_count=diff.recomputed_item_count,
             data_lineage_summary=lineage,
         )
 
@@ -200,16 +228,21 @@ class ActiveStrategyGenerationDiffService:
         return pkg
 
     def _resolve_spec(self, pkg: EodSignalPackage) -> StrategySpec:
-        spec = (
-            self._strategy_store.get_by_spec_hash(pkg.strategy_id, pkg.spec_hash)
-            or self._strategy_store.get_version(pkg.strategy_id, pkg.strategy_version)
-            or self._strategy_store.get_active(pkg.strategy_id)
-            or self._strategy_store.get(pkg.strategy_id)
-        )
+        """Fail closed unless the exact spec_hash/version of ``pkg`` is found."""
+        spec = self._strategy_store.get_by_spec_hash(pkg.strategy_id, pkg.spec_hash)
+        if spec is None:
+            by_ver = self._strategy_store.get_version(
+                pkg.strategy_id, pkg.strategy_version
+            )
+            if by_ver is not None and (
+                not pkg.spec_hash or by_ver.spec_hash == pkg.spec_hash
+            ):
+                spec = by_ver
         if spec is None:
             raise AppNotFoundError(
-                f"strategy spec not found: {pkg.strategy_id}",
-                code="STRATEGY_NOT_FOUND",
+                f"exact strategy spec version not found for {pkg.strategy_id}"
+                f"@v{pkg.strategy_version}",
+                code="STRATEGY_VERSION_NOT_FOUND",
                 strategy_id=pkg.strategy_id,
             )
         return spec
@@ -226,7 +259,7 @@ class ActiveStrategyGenerationDiffService:
         if orig_max_gen == 0 and original_pkg.data_lineage_summary is not None:
             orig_max_gen = original_pkg.data_lineage_summary.max_lake_generation_id
 
-        created_iso = original_pkg.created_at.isoformat()
+        created_utc = _to_utc_datetime(original_pkg.created_at)
         changed: set[str] = set()
         cur_max_gen = 0
 
@@ -248,19 +281,29 @@ class ActiveStrategyGenerationDiffService:
             if orig_max_gen > 0 and cur_gen > orig_max_gen:
                 changed.add(ds)
                 continue
-            if self._catalog_store.has_generation_committed_after(
-                ds, committed_after=created_iso
+            if created_utc is not None and (
+                self._catalog_store.has_generation_committed_after(
+                    ds, committed_after=created_utc
+                )
             ):
                 changed.add(ds)
                 continue
 
-            for drift in self._catalog_store.list_drift_logs(dataset_key=ds, limit=20):
-                if drift.recorded_at > created_iso and (
-                    drift.business_date_min is None
-                    or drift.business_date_min <= original_pkg.signal_date
+            if created_utc is not None:
+                for drift in self._catalog_store.list_drift_logs(
+                    dataset_key=ds, limit=20
                 ):
-                    changed.add(ds)
-                    break
+                    drift_utc = _to_utc_datetime(drift.recorded_at)
+                    if (
+                        drift_utc is not None
+                        and drift_utc > created_utc
+                        and (
+                            drift.business_date_min is None
+                            or drift.business_date_min <= original_pkg.signal_date
+                        )
+                    ):
+                        changed.add(ds)
+                        break
 
         return tuple(sorted(changed)), orig_max_gen, cur_max_gen
 
@@ -268,14 +311,7 @@ class ActiveStrategyGenerationDiffService:
 def _diff_holdings(
     original_items: tuple[EodSignalItem, ...],
     recomputed_items: tuple[EodSignalItem, ...],
-) -> tuple[
-    tuple[GenerationDiffItem, ...],
-    tuple[GenerationDiffItem, ...],
-    tuple[GenerationDiffItem, ...],
-    float,
-    int,
-    int,
-]:
+) -> _HoldingsDiffSummary:
     orig_by_id = {
         item.instrument_id: item for item in original_items if item.target_weight > 0.0
     }
@@ -304,7 +340,7 @@ def _diff_holdings(
             continue
         diff_item = GenerationDiffItem(
             instrument_id=iid,
-            ts_code=ref.ts_code,
+            ticker=ref.ts_code,
             name=ref.name,
             industry=ref.industry,
             original_weight=round(orig_w, 6),
@@ -325,11 +361,11 @@ def _diff_holdings(
     added.sort(key=lambda item: (-item.recomputed_weight, item.instrument_id))
     removed.sort(key=lambda item: (-item.original_weight, item.instrument_id))
     reweighted.sort(key=lambda item: (-abs(item.weight_delta), item.instrument_id))
-    return (
-        tuple(added),
-        tuple(removed),
-        tuple(reweighted),
-        round(max_delta, 6),
-        len(orig_by_id),
-        len(recomp_by_id),
+    return _HoldingsDiffSummary(
+        added=tuple(added),
+        removed=tuple(removed),
+        reweighted=tuple(reweighted),
+        max_abs_weight_delta=round(max_delta, 6),
+        original_item_count=len(orig_by_id),
+        recomputed_item_count=len(recomp_by_id),
     )
