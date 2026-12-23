@@ -114,6 +114,7 @@ def test_default_new_block3_and_block4_fields_preserve_exact_legacy_spec_hash() 
     from ditto_strategy.specs.models import matches_spec_hash
 
     assert matches_spec_hash(implicit, _LEGACY_ORJSON_BASELINE_HASH)
+    assert not matches_spec_hash(implicit, "")
     assert not matches_spec_hash(implicit, "strategy-spec-v3:sha256:0000")
     assert set(explicit_defaults.regime.to_canonical_dict()) == {
         "april_small_cap_empty",
@@ -132,6 +133,121 @@ def test_default_new_block3_and_block4_fields_preserve_exact_legacy_spec_hash() 
         "rebalance_freq",
         "rebalance_interval_days",
     }
+
+
+def test_legacy_orjson_spec_hash_and_artifact_metadata_replay() -> None:
+    """String literals with 1e-05/1e-06 survive compat hashing and artifact replay."""
+    from hashlib import sha256
+
+    from ditto_platform.foundation import json_dumps, legacy_orjson_compat_bytes
+    from ditto_strategy.specs.models import _canonical_spec_payload, matches_spec_hash
+
+    spec_with_str_exp = StrategySpec(
+        strategy_id="legacy-str-exp-check",
+        version=1,
+        name="Legacy Exp String",
+        description="transfer fee 1e-05 tolerance",
+        universe=UniverseMaskBlock(asset_class="stock", min_listing_days=60),
+        alpha=AlphaRankingBlock(
+            factors=(
+                AlphaFactorTerm(
+                    name="f1",
+                    expression="eq.close / (ts_std(eq.close, 20) + 1e-06)",
+                ),
+            ),
+            top_k=10,
+        ),
+        execution=ExecutionAssumptionsBlock(),
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    raw_payload = _canonical_spec_payload(
+        name=spec_with_str_exp.name,
+        description=spec_with_str_exp.description,
+        universe=spec_with_str_exp.universe,
+        alpha=spec_with_str_exp.alpha,
+        regime=spec_with_str_exp.regime,
+        allocation=spec_with_str_exp.allocation,
+        execution=spec_with_str_exp.execution,
+    )
+    legacy_bytes = legacy_orjson_compat_bytes(raw_payload)
+    assert b"1e-06" in legacy_bytes
+    assert b"fee 1e-05" in legacy_bytes
+    assert b'"transfer_fee_rate":0.00001' in legacy_bytes
+    legacy_hash = f"strategy-spec-v3:sha256:{sha256(legacy_bytes).hexdigest()}"
+    assert matches_spec_hash(spec_with_str_exp, legacy_hash)
+
+    pool = SQLitePool(":memory:")
+    store = SQLiteStrategySpecStore(pool)
+    store.init_schema()
+    saved = store.save(spec_with_str_exp)
+    # Simulate a pre-H1 row storing legacy_hash in both column and payload_json
+    conn = pool.get_connection()
+    row = conn.execute(
+        "SELECT payload_json FROM strategy_spec WHERE strategy_id = ?",
+        (saved.strategy_id,),
+    ).fetchone()
+    assert row is not None
+    payload_obj = json_dumps(
+        {
+            **__import__("json").loads(str(row[0])),
+            "spec_hash": legacy_hash,
+        }
+    )
+    conn.execute(
+        "UPDATE strategy_spec SET spec_hash = ?, payload_json = ? "
+        "WHERE strategy_id = ?",
+        (legacy_hash, payload_obj, saved.strategy_id),
+    )
+    conn.commit()
+    assert store.get_by_spec_hash(saved.strategy_id, legacy_hash) is not None
+    assert store.get_by_spec_hash(saved.strategy_id, saved.spec_hash) is not None
+    pool.close_all()
+
+    # StrategyArtifactService._canonical_metadata matches SQLiteStrategyArtifactWriter
+    from datetime import date
+    from enum import Enum
+
+    from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+    from ditto_strategy.services.strategy_artifact_service import (
+        StrategyArtifactService,
+    )
+    from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+        SQLiteStrategyArtifactReader,
+        SQLiteStrategyArtifactWriter,
+    )
+
+    class _Tag(Enum):
+        ALPHA = "alpha"
+
+    art_pool = SQLitePool(":memory:")
+    art_writer = SQLiteStrategyArtifactWriter(art_pool)
+    art_writer.init_schema()
+    art_svc = StrategyArtifactService(
+        reader=SQLiteStrategyArtifactReader(art_pool),
+        writer=art_writer,
+    )
+    meta = cast(
+        "dict[str, object]",
+        {
+            "as_of": date(2026, 12, 24),
+            "score": float("nan"),
+            _Tag.ALPHA: 1,
+        },
+    )
+    art_record = StrategyArtifactRecord(
+        artifact_id="art-replay-1",
+        strategy_id="s1",
+        run_id="r1",
+        artifact_type=ArtifactKind.BACKTEST_REPORT,
+        file_path="report.json",
+        metadata=meta,
+        created_at=_NOW.isoformat(),
+    )
+    first = art_svc.save_artifact(art_record)
+    replay = art_svc.save_artifact(art_record)
+    assert replay.artifact_id == first.artifact_id
+    art_pool.close_all()
 
 
 def test_non_default_block3_and_block4_fields_affect_hash_diff_and_sqlite_roundtrip(

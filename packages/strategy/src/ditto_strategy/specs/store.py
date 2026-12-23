@@ -854,7 +854,9 @@ class SQLiteStrategySpecStore:
         return self.get(strategy_id, version=version)
 
     def get_by_spec_hash(self, strategy_id: str, spec_hash: str) -> StrategySpec | None:
-        """Fetch the StrategySpec version matching an exact ``spec_hash``."""
+        """Fetch the StrategySpec version matching canonical or legacy ``spec_hash``."""
+        if not spec_hash:
+            return None
         row = self._client.fetchone(
             """
             SELECT payload_json FROM strategy_spec
@@ -863,7 +865,12 @@ class SQLiteStrategySpecStore:
             """,
             (strategy_id, spec_hash),
         )
-        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+        if row is not None:
+            return _deserialize_spec(str(row["payload_json"]))
+        for candidate in self.list_versions(strategy_id):
+            if matches_spec_hash(candidate, spec_hash):
+                return candidate
+        return None
 
     def list_versions(self, strategy_id: str) -> tuple[StrategySpec, ...]:
         """List all versions of one strategy ordered newest first."""

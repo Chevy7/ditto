@@ -14,6 +14,7 @@ from ditto_platform.foundation.util.json_codec import (
     json_dumps,
     json_dumps_bytes,
     json_loads,
+    legacy_orjson_compat_bytes,
 )
 
 
@@ -135,3 +136,70 @@ def test_json_dumps_sanitizes_non_finite_floats_to_null() -> None:
     }
     encoded_rich = json_dumps(rich_keys, sort_keys=True, non_str_keys=True, utc_z=True)
     assert "2026-12-24T09:30:00Z" in encoded_rich
+
+
+def test_json_codec_strict_loads_circular_ref_nested_nan_and_legacy_float_compat() -> (
+    None
+):
+    for bad in ("NaN", "Infinity", "-Infinity", '{"x":NaN}'):
+        with pytest.raises(json.JSONDecodeError):
+            json_loads(bad)
+    with pytest.raises(json.JSONDecodeError):
+        json_loads(b"\x80\x81")
+
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    with pytest.raises(ValueError, match="Circular reference"):
+        json_dumps(cyclic)
+    with pytest.raises(ValueError, match="Circular reference"):
+        json_dumps(cyclic, non_str_keys=True)
+
+    class _NanEnum(Enum):
+        BAD = float("nan")
+
+    assert json_dumps({"a": _NanEnum.BAD}) == '{"a":null}'
+    assert json_dumps({"a": object()}, default=lambda _: float("inf")) == '{"a":null}'
+
+    compat = legacy_orjson_compat_bytes(
+        {
+            "expr": "eq.close / (ts_std(eq.close, 20) + 1e-06) and fee 1e-05",
+            "pos_5": 0.00001,
+            "neg_5": -0.0000125,
+            "pos_6": 1e-6,
+            "neg_7": -2.5e-7,
+        }
+    )
+    assert compat == (
+        b'{"expr":"eq.close / (ts_std(eq.close, 20) + 1e-06) and fee 1e-05",'
+        b'"neg_5":-0.0000125,"neg_7":-2.5e-7,"pos_5":0.00001,"pos_6":1e-6}'
+    )
+
+
+def test_logging_json_formatter_emits_rfc8259_json_for_nan_and_datetime() -> None:
+    from types import SimpleNamespace
+
+    from ditto_platform.foundation.observability.logging import _json_formatter
+
+    now = datetime(2026, 12, 24, 9, 30, tzinfo=UTC)
+    line = _json_formatter(
+        {
+            "record": {
+                "time": now,
+                "level": SimpleNamespace(name="INFO"),
+                "name": "test.logger",
+                "function": "f",
+                "line": 1,
+                "message": "wide",
+                "exception": None,
+            },
+            "extra": {
+                "nan_v": float("nan"),
+                "inf_v": float("inf"),
+                "at": now,
+            },
+        }
+    )
+    parsed = json_loads(line)
+    assert parsed["nan_v"] is None
+    assert parsed["inf_v"] is None
+    assert parsed["at"] == "2026-12-24T09:30:00+00:00"

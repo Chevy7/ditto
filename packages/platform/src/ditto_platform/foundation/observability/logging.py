@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import json
 import logging
 import os
 import re
@@ -19,6 +18,7 @@ from typing import Any
 
 from ditto_platform.foundation._loguru_facade import logger as _logger
 from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.util.json_codec import json_dumps
 
 from .config import ObservabilityConfig
 
@@ -214,17 +214,9 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _json_formatter(record: dict[str, Any]) -> str:
-    """JSON 格式化函数 — 将 loguru record 转为 JSONL."""
+    """JSON 格式化函数 — 将 loguru record 转为规范 RFC 8259 JSONL."""
     log_entry = _build_log_record(record)
-    return (
-        json.dumps(
-            log_entry,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=str,
-        )
-        + "\n"
-    )
+    return json_dumps(log_entry, default=str, append_newline=True)
 
 
 # Loguru 类型桩定义 FormatFunction = Callable[[Record], str]，

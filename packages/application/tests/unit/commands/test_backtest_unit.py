@@ -1004,6 +1004,19 @@ def test_resume_rejects_a_mismatched_workbench_code_identity() -> None:
     runs.create_run.assert_not_called()
 
 
+def test_parse_candidate_parameters_rejects_non_finite_json_constants() -> None:
+    from ditto_application.commands.backtest import parse_candidate_parameters
+
+    for raw in ("top_k=NaN", "top_k=Infinity", "top_k=-Infinity"):
+        with pytest.raises(
+            AppCommandError, match="not a finite JSON scalar"
+        ) as exc_info:
+            parse_candidate_parameters((raw,))
+        assert exc_info.value.details["field"] == "parameter_overrides"
+        assert exc_info.value.details["index"] == 0
+        json.dumps(exc_info.value.details, allow_nan=False)
+
+
 def test_retry_with_saved_checkpoint_requires_its_original_workbench_code() -> None:
     runs = Mock(spec=StrategyRunLifecycleStore)
     runs.get_run.return_value = _make_run_record(

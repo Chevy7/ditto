@@ -119,7 +119,7 @@ class ResearchDatasetSpecRecord:
 
     @classmethod
     def from_row(cls, row: dict[str, object]) -> ResearchDatasetSpecRecord:
-        """从数据库行字典构造记录，含 orjson 反序列化."""
+        """从数据库行字典构造记录，含 JSON 反序列化."""
         dataset_id = row.get("dataset_id")
         if not dataset_id or not isinstance(dataset_id, str):
             raise ResearchDatasetError(
@@ -204,7 +204,7 @@ class ResearchDatasetSnapshotRecord:
 
     @classmethod
     def from_row(cls, row: dict[str, object]) -> ResearchDatasetSnapshotRecord:
-        """从数据库行字典构造记录，含 orjson 反序列化."""
+        """从数据库行字典构造记录，含 JSON 反序列化."""
         snapshot_id = row.get("snapshot_id")
         if not snapshot_id or not isinstance(snapshot_id, str):
             raise ResearchDatasetError(

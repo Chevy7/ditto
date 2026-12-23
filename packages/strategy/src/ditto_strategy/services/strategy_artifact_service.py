@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import math
+import uuid
 from collections.abc import Mapping
+from datetime import date, datetime, time
+from enum import Enum
 from typing import Protocol, runtime_checkable
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -211,21 +216,49 @@ def _same_artifact_payload(
     )
 
 
-def _stringify_keys(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {str(k): _stringify_keys(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_stringify_keys(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_stringify_keys(item) for item in value)
+def _stringify_key(key: object) -> str:
+    if isinstance(key, str):
+        return key
+    if isinstance(key, (datetime, date, time)):
+        return key.isoformat()
+    if isinstance(key, Enum):
+        return str(key.value)
+    return str(key)
+
+
+def _normalize_scalar(value: object) -> object:
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, Enum):
+        return _normalize_metadata(value.value)
     return value
+
+
+def _normalize_metadata(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {_stringify_key(k): _normalize_metadata(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_metadata(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_normalize_metadata(item) for item in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            field.name: _normalize_metadata(getattr(value, field.name))
+            for field in dataclasses.fields(value)
+        }
+    return _normalize_scalar(value)
 
 
 def _canonical_metadata(metadata: dict[str, object]) -> bytes:
     """Compare metadata using the same JSON semantics as SQLite persistence."""
     return json.dumps(
-        _stringify_keys(metadata),
+        _normalize_metadata(metadata),
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
+        allow_nan=False,
     ).encode("utf-8")

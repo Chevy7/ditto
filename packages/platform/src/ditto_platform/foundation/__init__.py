@@ -86,6 +86,7 @@ from ditto_platform.foundation.util import (
     json_dumps,
     json_dumps_bytes,
     json_loads,
+    legacy_orjson_compat_bytes,
     normalize_date,
     writer_unique_tmp,
 )
@@ -151,6 +152,7 @@ __all__ = [
     "json_dumps_bytes",
     "json_loads",
     "latest_workstation_backup_receipt",
+    "legacy_orjson_compat_bytes",
     "logger",
     "normalize_date",
     "open_sqlite_path",

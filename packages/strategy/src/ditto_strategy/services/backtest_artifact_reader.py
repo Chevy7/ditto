@@ -47,11 +47,17 @@ class BacktestArtifactReader:
 
         """
         if isinstance(file_path, bytes):
-            return json.loads(file_path)
+            try:
+                return json.loads(file_path.decode("utf-8"))
+            except UnicodeDecodeError as exc:
+                raise json.JSONDecodeError("Invalid UTF-8", "", 0) from exc
         path = Path(file_path)
         if not path.exists():
             return None
-        return json.loads(path.read_bytes())
+        try:
+            return json.loads(path.read_bytes().decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise json.JSONDecodeError("Invalid UTF-8", "", 0) from exc
 
     def read_parquet(self, file_path: str | bytes) -> pl.DataFrame | None:
         """

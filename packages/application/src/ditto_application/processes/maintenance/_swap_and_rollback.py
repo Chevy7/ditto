@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from ditto_platform.foundation import json_dumps_bytes
+from ditto_platform.foundation import json_dumps_bytes, json_loads
 
 from ditto_application.processes.maintenance._migration_contracts import (
     DEFAULT_MIN_FREE_BYTES,
@@ -214,7 +214,7 @@ def check_incomplete_prior_migration(paths: DomainPaths) -> None:
     """Fail closed if an in-progress journal or leftover rollback dir exists."""
     if paths.journal_path.is_file():
         try:
-            journal = json.loads(paths.journal_path.read_bytes())
+            journal = json_loads(paths.journal_path.read_bytes())
         except json.JSONDecodeError as exc:
             msg = f"Unreadable migration journal at {paths.journal_path}: {exc}"
             raise DataArchitectureMigrationError(msg) from exc

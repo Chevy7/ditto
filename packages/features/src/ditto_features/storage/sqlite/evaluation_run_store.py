@@ -12,6 +12,7 @@ from ditto_platform.foundation import (
     json_dumps,
     json_dumps_bytes,
     json_loads,
+    legacy_orjson_compat_bytes,
 )
 
 from ditto_features.errors import EvaluationRunIntegrityError
@@ -113,14 +114,20 @@ def _decode(
 ) -> FactorEvaluationRunRecord:
     """Rebuild one record and refuse payloads that break their identity."""
     try:
-        # 重哈希先解析存储字节：篡改成非法 JSON 时 orjson.JSONDecodeError
+        # 重哈希先解析存储字节：篡改成非法 JSON 时 json.JSONDecodeError
         # （ValueError 族）也必须收敛为完整性拒绝，而不是裸 500。
-        if record_payload_hash_of_json(payload_json) != payload_hash:
-            raise EvaluationRunIntegrityError(
-                "persisted factor evaluation run payload does not match its hash",
-                run_id=expected_run_id,
-            )
-        record = FactorEvaluationRunRecord.from_payload(json_loads(payload_json))
+        parsed = json_loads(payload_json)
+        actual_hash = hashlib.sha256(
+            json_dumps_bytes(parsed, sort_keys=True)
+        ).hexdigest()
+        if actual_hash != payload_hash:
+            legacy_hash = hashlib.sha256(legacy_orjson_compat_bytes(parsed)).hexdigest()
+            if legacy_hash != payload_hash:
+                raise EvaluationRunIntegrityError(
+                    "persisted factor evaluation run payload does not match its hash",
+                    run_id=expected_run_id,
+                )
+        record = FactorEvaluationRunRecord.from_payload(parsed)
     except ValueError as exc:
         raise EvaluationRunIntegrityError(
             "persisted factor evaluation run payload is not decodable",

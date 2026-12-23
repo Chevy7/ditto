@@ -14,6 +14,7 @@ from ditto_platform.foundation.util.json_codec import (
     json_dumps,
     json_dumps_bytes,
     json_loads,
+    legacy_orjson_compat_bytes,
 )
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "json_dumps",
     "json_dumps_bytes",
     "json_loads",
+    "legacy_orjson_compat_bytes",
     "normalize_date",
     "sha256_file",
     "writer_unique_tmp",

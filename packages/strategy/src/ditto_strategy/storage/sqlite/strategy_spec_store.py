@@ -2,7 +2,7 @@
 SQLite-backed StrategySpec Reader / Writer with lightweight 3-state catalog state.
 
 Implements StrategySpecReaderProtocol and StrategySpecWriterProtocol using
-SQLitePool for direct SQL access. Uses orjson for serializing spec_json
+SQLitePool for direct SQL access. Uses stdlib JSON codec for serializing spec_json
 (dict) and tags (tuple[str, ...]) to JSON TEXT columns.
 
 strategy_spec is append-only (duplicate (strategy_id, version) raises

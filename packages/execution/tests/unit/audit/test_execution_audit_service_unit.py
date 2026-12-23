@@ -202,10 +202,10 @@ class TestSaveRiskLog:
         rows = audit_service.query("run-001", record_type="risk_scan")
         assert len(rows) == 2
 
-    def test_serializes_payload_with_orjson(
+    def test_serializes_payload_as_canonical_json(
         self, audit_service: ExecutionAuditService
     ) -> None:
-        """Payload should be orjson-serialized dict of the record fields."""
+        """Payload should be JSON-serialized dict of the record fields."""
         rec = _make_risk_payload()
         audit_service.save_risk_log("run-001", (rec,))
 
@@ -275,10 +275,10 @@ class TestSavePreTradeLog:
         assert rows[0]["instrument_id"] == 510300
         assert rows[0]["instrument_scope"] == "instrument"
 
-    def test_serializes_payload_with_orjson(
+    def test_serializes_payload_as_canonical_json(
         self, audit_service: ExecutionAuditService
     ) -> None:
-        """Payload should be orjson-serialized dict of the record fields."""
+        """Payload should be JSON-serialized dict of the record fields."""
         rec = _make_pre_trade_payload()
         audit_service.save_pre_trade_log("run-001", (rec,))
 

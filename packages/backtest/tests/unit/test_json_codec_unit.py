@@ -68,3 +68,19 @@ def test_backtest_json_dumps_handles_temporal_dataclass_and_non_finite() -> None
 
     with pytest.raises(TypeError, match="not JSON serializable"):
         backtest_json_dumps({"x": object()})
+
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    with pytest.raises(ValueError, match="Circular reference"):
+        backtest_json_dumps(cyclic)
+
+    class _BadEnum(Enum):
+        NAN = float("nan")
+
+    assert backtest_json_dumps({"e": _BadEnum.NAN}) == '{"e":null}'
+
+    from ditto_backtest._checkpoint_validation import require_canonical_json
+
+    for non_finite in ('{"a":NaN}', '{"a":Infinity}', '{"a":-Infinity}'):
+        with pytest.raises(ValueError, match="valid JSON"):
+            require_canonical_json("evidence", non_finite)

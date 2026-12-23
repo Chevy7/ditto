@@ -17,7 +17,7 @@ from datetime import date
 from typing import cast
 
 from ditto_kernel.strategy import RunStatus
-from ditto_platform.foundation import json_dumps
+from ditto_platform.foundation import json_dumps, json_loads
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
     EffectiveParameter,
@@ -595,7 +595,7 @@ def parse_candidate_parameters(
                 },
             )
         try:
-            decoded = json.loads(value_text)
+            decoded = json_loads(value_text)
         except json.JSONDecodeError:
             if value_text in {"NaN", "Infinity", "-Infinity"}:
                 raise AppCommandError(

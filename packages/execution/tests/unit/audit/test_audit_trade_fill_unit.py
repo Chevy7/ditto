@@ -148,10 +148,10 @@ class TestSaveTradeFillLog:
         rows = audit_service.query("run-001", record_type="trade_fill")
         assert len(rows) == 2
 
-    def test_serializes_payload_with_orjson(
+    def test_serializes_payload_as_canonical_json(
         self, audit_service: ExecutionAuditService
     ) -> None:
-        """Payload should be orjson-serialized dict of the record fields."""
+        """Payload should be JSON-serialized dict of the record fields."""
         rec = _make_trade_fill_payload()
         audit_service.save_trade_fill_log("run-001", (rec,))
 

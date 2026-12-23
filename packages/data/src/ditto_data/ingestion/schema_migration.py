@@ -32,7 +32,7 @@ from typing import Any, Final, Literal
 import polars as pl
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import MarketRegion, ReferenceAssetClass
-from ditto_platform.foundation import json_dumps_bytes
+from ditto_platform.foundation import json_dumps_bytes, json_loads
 from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -654,7 +654,7 @@ def _checkpoint_has_legacy_keys(checkpoint_path: Path) -> bool:
     if not checkpoint_path.is_file():
         return False
     try:
-        payload = json.loads(checkpoint_path.read_bytes())
+        payload = json_loads(checkpoint_path.read_bytes())
     except json.JSONDecodeError:
         return False
     completed = payload.get("completed_partitions")
@@ -701,7 +701,7 @@ def _check_incomplete_prior_migration(backup_root: Path, journal_path: Path) -> 
     """Fail closed if a prior crashed migration left an in-progress journal/backup."""
     if journal_path.is_file():
         try:
-            journal = json.loads(journal_path.read_bytes())
+            journal = json_loads(journal_path.read_bytes())
         except json.JSONDecodeError as exc:
             msg = f"Unreadable migration journal at {journal_path}: {exc}"
             raise LakeSchemaMigrationError(msg) from exc
@@ -1807,7 +1807,7 @@ def _rewrite_bootstrap_checkpoint(
 ) -> bool:
     if not checkpoint_path.is_file():
         return False
-    payload = json.loads(checkpoint_path.read_bytes())
+    payload = json_loads(checkpoint_path.read_bytes())
     completed = payload.get("completed_partitions")
     if not isinstance(completed, list):
         return False
