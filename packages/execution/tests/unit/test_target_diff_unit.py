@@ -928,3 +928,25 @@ class TestTargetDiffT0RemainderAndLotConsolidation:
         orders, blocked = compute_diff(ctx, _make_order)
         assert not any(b.reason == "below_min_rebalance_threshold" for b in blocked)
         assert len(orders) == 1
+
+    def test_min_rebalance_weight_delta_suppresses_tiny_drift(self) -> None:
+        """Small weight drift below min_rebalance_weight_delta is deferred."""
+        ctx = DiffContext(
+            target=_target({1: 0.505}),
+            account_view=_account_view(
+                {1: _position(1, quantity=5000, market_value=50_000.0)},
+                nav=100_000.0,
+            ),
+            pending_delta={},
+            all_instruments={_iid(1)},
+            instrument_rules={},
+            market_snapshots={_iid(1): _snap(1, close=10.0)},
+            default_lot_size=100,
+            locked_instruments=set(),
+            pre_check_fn=_no_pre_check,
+            min_rebalance_weight_delta=0.02,
+        )
+        orders, blocked = compute_diff(ctx, _make_order)
+        assert orders == []
+        assert len(blocked) == 1
+        assert blocked[0].reason == "below_min_rebalance_threshold"

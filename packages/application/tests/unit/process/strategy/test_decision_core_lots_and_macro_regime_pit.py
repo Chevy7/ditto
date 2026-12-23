@@ -929,3 +929,187 @@ def test_macro_regime_evaluator_aligned_only_fallback_and_future_sentinel(
             lake_reader=_RaisingAlignedProxy(qsvc_clean),
             reference_store=ref_clean,
         ).evaluate_date(trade_date=cutoff_day, clock=clock)
+
+
+@pytest.mark.unit
+def test_position_lot_validation_and_edge_cases() -> None:
+    """PositionLot invariants, FIFO errors, tiny-lot cost transfer & panel checks."""
+    from ditto_backtest.vectorized.engine import (
+        VectorizedBacktestConfig,
+        VectorizedBacktestEngine,
+    )
+    from ditto_backtest.vectorized.models import VectorizedMarketPanel
+    from ditto_features.panel.panel_builder import FactorPanelBuilder
+    from ditto_portfolio.accounting.lots import (
+        add_position_lot,
+        apply_bonus_shares_to_lots,
+        rescale_lots_for_conversion,
+    )
+
+    with pytest.raises(ValueError, match="lot_id"):
+        PositionLot(
+            lot_id=" ",
+            instrument_id=1,
+            ticker="000001.SZ",
+            acquired_date=date(2025, 1, 2),
+            shares=Decimal("100"),
+            total_cost_cny=Decimal("1000"),
+        )
+    with pytest.raises(ValueError, match="instrument_id"):
+        PositionLot(
+            lot_id="l1",
+            instrument_id=0,
+            ticker="000001.SZ",
+            acquired_date=date(2025, 1, 2),
+            shares=Decimal("100"),
+            total_cost_cny=Decimal("1000"),
+        )
+    with pytest.raises(ValueError, match="shares"):
+        PositionLot(
+            lot_id="l1",
+            instrument_id=1,
+            ticker="000001.SZ",
+            acquired_date=date(2025, 1, 2),
+            shares=Decimal("0"),
+            total_cost_cny=Decimal("1000"),
+        )
+    with pytest.raises(ValueError, match="total_cost_cny"):
+        PositionLot(
+            lot_id="l1",
+            instrument_id=1,
+            ticker="000001.SZ",
+            acquired_date=date(2025, 1, 2),
+            shares=Decimal("100"),
+            total_cost_cny=Decimal("-1"),
+        )
+    with pytest.raises(ValueError, match="cum_taxable_div_per_share"):
+        PositionLot(
+            lot_id="l1",
+            instrument_id=1,
+            ticker="000001.SZ",
+            acquired_date=date(2025, 1, 2),
+            shares=Decimal("100"),
+            total_cost_cny=Decimal("1000"),
+            cum_taxable_div_per_share=Decimal("-0.1"),
+        )
+
+    lot_a = PositionLot(
+        lot_id="la",
+        instrument_id=1,
+        ticker="000001.SZ",
+        acquired_date=date(2025, 1, 2),
+        shares=Decimal("1"),
+        total_cost_cny=Decimal("10"),
+    )
+    lot_b = PositionLot(
+        lot_id="lb",
+        instrument_id=1,
+        ticker="000001.SZ",
+        acquired_date=date(2025, 1, 3),
+        shares=Decimal("10"),
+        total_cost_cny=Decimal("100"),
+    )
+    lot_other = PositionLot(
+        lot_id="lc",
+        instrument_id=2,
+        ticker="000002.SZ",
+        acquired_date=date(2025, 1, 2),
+        shares=Decimal("50"),
+        total_cost_cny=Decimal("500"),
+    )
+    assert lot_a.unit_cost_cny == Decimal("10")
+    lots = add_position_lot(add_position_lot((lot_a,), lot_b), lot_other)
+
+    with pytest.raises(ValueError, match="shares_to_consume"):
+        consume_lots_fifo(lots, instrument_id=1, shares_to_consume=Decimal("0"))
+    with pytest.raises(ValueError, match="insufficient lot shares"):
+        consume_lots_fifo(lots, instrument_id=1, shares_to_consume=Decimal("99"))
+    partial = consume_lots_fifo(lots, instrument_id=1, shares_to_consume=Decimal("1"))
+    assert len(partial.remaining_lots) == 2
+
+    # Tiny lot rounding down to 0 transfers its cost to surviving lot
+    rescaled = rescale_lots_for_conversion(
+        lots,
+        instrument_id=1,
+        target_total_shares=2,
+        exact_shares_fn=lambda q: Decimal(q) * Decimal("0.2"),
+    )
+    inst1_lots = [lot for lot in rescaled if lot.instrument_id == 1]
+    assert sum((lot.shares for lot in inst1_lots), Decimal("0")) == Decimal("2")
+    assert sum((lot.total_cost_cny for lot in inst1_lots), Decimal("0")) == Decimal(
+        "110"
+    )
+    assert (
+        rescale_lots_for_conversion(
+            lots,
+            instrument_id=999,
+            target_total_shares=5,
+            exact_shares_fn=Decimal,
+        )
+        == lots
+    )
+    cleared = rescale_lots_for_conversion(
+        lots,
+        instrument_id=1,
+        target_total_shares=0,
+        exact_shares_fn=Decimal,
+    )
+    assert all(lot.instrument_id != 1 for lot in cleared)
+    assert apply_bonus_shares_to_lots(lots, instrument_id=1, credited_shares=0) == lots
+    assert (
+        apply_bonus_shares_to_lots(lots, instrument_id=999, credited_shares=10) == lots
+    )
+
+    # VectorizedMarketPanel is_macro_risk_off validation + risk_on_only cash hold
+    close = np.array([[10.0], [11.0], [12.0]], dtype=np.float64)
+    zeros = np.zeros_like(close, dtype=np.bool_)
+    ones = np.ones_like(close, dtype=np.float64)
+    with pytest.raises(ValueError, match="is_macro_risk_off"):
+        VectorizedMarketPanel(
+            dates=("2025-01-02", "2025-01-03", "2025-01-06"),
+            instrument_ids=(1,),
+            open=close,
+            close=close,
+            vwap=close,
+            is_suspended=zeros,
+            is_one_word_limit=zeros,
+            is_limit_up=zeros,
+            is_limit_down=zeros,
+            adv_20d=ones * 1e7,
+            volatility_20d=ones * 0.02,
+            is_macro_risk_off=np.array([True, False], dtype=np.bool_),
+        )
+    panel = VectorizedMarketPanel(
+        dates=("2025-01-02", "2025-01-03", "2025-01-06"),
+        instrument_ids=(1,),
+        open=close,
+        close=close,
+        vwap=close,
+        is_suspended=zeros,
+        is_one_word_limit=zeros,
+        is_limit_up=zeros,
+        is_limit_down=zeros,
+        adv_20d=ones * 1e7,
+        volatility_20d=ones * 0.02,
+        is_macro_risk_off=np.array([True, True, True], dtype=np.bool_),
+    )
+    res = VectorizedBacktestEngine().run(
+        panel,
+        signals=ones,
+        config=VectorizedBacktestConfig(
+            macro_regime_filter="risk_on_only",
+            rebalance_freq="daily",
+        ),
+    )
+    assert res.total_return == pytest.approx(0.0)
+
+    # FactorPanelBuilder.aligned_lake_reader property returns the configured reader
+    from unittest.mock import MagicMock
+
+    mock_reader = MagicMock()
+    builder = FactorPanelBuilder(
+        lake_query=mock_reader,
+        reference_store=MagicMock(),
+        catalog_store=MagicMock(),
+    )
+    assert builder.aligned_lake_reader is mock_reader
