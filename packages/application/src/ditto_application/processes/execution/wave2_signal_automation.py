@@ -19,6 +19,7 @@ from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     LakeCatalogStore,
 )
+from ditto_data.lake.dividends import load_implemented_statutory_dividends
 from ditto_data.lake.lineage import (
     build_dataset_lineage_summary,
     expand_dataset_hard_dependencies,
@@ -72,10 +73,14 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
+    AccountDefinition,
     AccountEvent,
+    AccountEventDraft,
     AccountEventJournalPort,
+    AccountEventSource,
     AccountEventType,
     AccountKind,
+    create_account_event,
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -84,6 +89,14 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.cash import CashBook
+from ditto_portfolio.accounting.dividend_tax import (
+    AssetTaxClass,
+    ExDateDistributionInput,
+    StatutoryDividendEvent,
+    apply_ex_date_distribution_to_lots,
+    compute_fifo_sell_dividend_tax,
+    replay_account_lots_with_dividends,
+)
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
     estimate_causal_covariance,
@@ -1679,6 +1692,11 @@ class Wave2EodSignalAutomation:
         if account is None:
             raise AppNotFoundError(f"paper account not found: {account_id}")
 
+        # Stage S5B: Book any PIT-visible ex-date dividends and bonus/transfer
+        # shares into the Paper ledger before checking rebalance eligibility so
+        # corporate actions are never missed on hold-only days.
+        self.sync_paper_corporate_actions(account_id=account_id, trade_date=trade_date)
+
         # Find latest signal package strictly before trade_date whose
         # intended_trade_date matches trade_date.
         pkg = self._signal_store.latest_for_strategy(
@@ -1930,6 +1948,233 @@ class Wave2EodSignalAutomation:
             [(o.instrument_id, o.quantity) for o in buy_orders],
         )
 
+    def _append_paper_ca_if_absent(
+        self,
+        *,
+        account: AccountDefinition,
+        draft: AccountEventDraft,
+    ) -> int:
+        if (
+            self._account_journal.find_by_idempotency_key(
+                account.account_id, draft.idempotency_key
+            )
+            is not None
+        ):
+            return 0
+        self._account_journal.append(create_account_event(account=account, draft=draft))
+        return 1
+
+    def sync_paper_corporate_actions(
+        self,
+        *,
+        account_id: str,
+        trade_date: date,
+    ) -> int:
+        """
+        Book PIT-visible ex-date dividends and bonus/transfer shares for Paper.
+
+        Follows Stage 1 of statutory dividend tax rules:
+        - Cash dividends are credited at 100% pre-tax (zero withholding on ex-date).
+        - Bonus + capital-reserve transfer shares are booked as an idempotent
+          ``SPLIT`` event settled on ``trade_date``.
+        """
+        account = self._account_journal.get_account(account_id)
+        if account is None or account.kind is not AccountKind.PAPER:
+            return 0
+        raw_events = tuple(self._account_journal.list_events(account_id))
+        prior_day = (trade_date - timedelta(days=1)).isoformat()
+        prior_events = tuple(ev for ev in raw_events if ev.trade_date <= prior_day)
+        if not prior_events:
+            return 0
+        snap = self._rebuilder.rebuild(
+            account=account,
+            events=prior_events,
+            as_of=prior_day,
+        )
+        held_iids = sorted(
+            int(p.instrument_id) for p in snap.positions if p.quantity > Decimal("0")
+        )
+        div_records = (
+            load_implemented_statutory_dividends(
+                self._lake_query,
+                clock=QueryClock.post_close(trade_date),
+                reference_store=self._reference_store,
+                instrument_ids=held_iids,
+                ex_date_eq=trade_date,
+            )
+            if held_iids
+            else ()
+        )
+        if not div_records:
+            return 0
+
+        inst_meta = {
+            row.instrument_id: row for row in self._reference_store.list_instruments()
+        }
+        prior_lots = replay_account_lots_with_dividends(
+            prior_events,
+            as_of=trade_date - timedelta(days=1),
+            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
+        )
+        now = self._clock_fn()
+        d_iso = trade_date.isoformat()
+        booked_count = 0
+        for rec in div_records:
+            meta = inst_meta.get(rec.instrument_id)
+            raw_cls = (
+                meta.asset_class if meta is not None else rec.asset_class
+            ).lower()
+            asset_cls: AssetTaxClass = (
+                "etf" if raw_cls == "etf" else "cb" if raw_cls == "cb" else "stock"
+            )
+            dist = apply_ex_date_distribution_to_lots(
+                prior_lots,
+                ExDateDistributionInput(
+                    instrument_id=rec.instrument_id,
+                    asset_class=asset_cls,
+                    ex_date=rec.ex_date,
+                    cash_div_per_share_pretax=Decimal(
+                        str(rec.cash_div_per_share_pretax)
+                    ),
+                    bonus_share_ratio=Decimal(str(rec.bonus_share_ratio)),
+                    transfer_share_ratio=Decimal(str(rec.transfer_share_ratio)),
+                ),
+            )
+            if dist.eligible_shares <= Decimal("0"):
+                continue
+            ticker = meta.ts_code if meta is not None else str(rec.instrument_id)
+            if dist.pretax_cash_dividend_cny > Decimal("0.00"):
+                div_idem = f"paper-ca:div:{account_id}:{rec.instrument_id}:{d_iso}"
+                div_note = (
+                    f"Ex-date 100% pretax dividend ({int(dist.eligible_shares)} "
+                    f"sh x {rec.cash_div_per_share_pretax})"
+                )
+                booked_count += self._append_paper_ca_if_absent(
+                    account=account,
+                    draft=AccountEventDraft(
+                        event_type=AccountEventType.DIVIDEND,
+                        event_id=f"ca-div:{sha256(div_idem.encode()).hexdigest()[:16]}",
+                        trade_date=d_iso,
+                        settlement_date=d_iso,
+                        recorded_at=now,
+                        idempotency_key=div_idem,
+                        actor="paper_auto_follow",
+                        source=AccountEventSource.PAPER_ENGINE,
+                        instrument_id=InstrumentId(rec.instrument_id),
+                        ts_code=ticker,
+                        gross_amount=dist.pretax_cash_dividend_cny,
+                        note=div_note,
+                    ),
+                )
+            if dist.total_new_shares_credited > 0:
+                split_idem = f"paper-ca:split:{account_id}:{rec.instrument_id}:{d_iso}"
+                split_note = (
+                    f"Ex-date shares +{dist.total_new_shares_credited} "
+                    f"(bonus={dist.bonus_shares_credited}, "
+                    f"transfer={dist.transfer_shares_credited})"
+                )
+                booked_count += self._append_paper_ca_if_absent(
+                    account=account,
+                    draft=AccountEventDraft(
+                        event_type=AccountEventType.SPLIT,
+                        event_id=f"ca-spl:{sha256(split_idem.encode()).hexdigest()[:16]}",
+                        trade_date=d_iso,
+                        settlement_date=d_iso,
+                        recorded_at=now,
+                        idempotency_key=split_idem,
+                        actor="paper_auto_follow",
+                        source=AccountEventSource.PAPER_ENGINE,
+                        instrument_id=InstrumentId(rec.instrument_id),
+                        ts_code=ticker,
+                        quantity=Decimal(dist.total_new_shares_credited),
+                        note=split_note,
+                    ),
+                )
+        return booked_count
+
+    def _book_paper_sell_dividend_tax(
+        self,
+        *,
+        account: AccountDefinition,
+        session_id: str,
+        instrument_id: int,
+        sold_quantity: int,
+        trade_date: date,
+        pre_sell_events: tuple[AccountEvent, ...],
+        inst_meta: Mapping[int, InstrumentMasterRow],
+    ) -> Decimal:
+        """Stage-2 FIFO dividend tax withholding on Paper stock SELL fills."""
+        meta = inst_meta.get(instrument_id)
+        raw_cls = (meta.asset_class if meta is not None else "stock").lower()
+        if raw_cls != "stock" or sold_quantity <= 0:
+            return Decimal("0.00")
+        d_iso = trade_date.isoformat()
+        tax_idem = f"paper-ca:divtax:{session_id}:{instrument_id}:{d_iso}"
+        if (
+            self._account_journal.find_by_idempotency_key(account.account_id, tax_idem)
+            is not None
+        ):
+            return Decimal("0.00")
+        div_records = load_implemented_statutory_dividends(
+            self._lake_query,
+            clock=QueryClock.post_close(trade_date),
+            reference_store=self._reference_store,
+            instrument_ids=[instrument_id],
+        )
+        stat_divs = tuple(
+            StatutoryDividendEvent(
+                instrument_id=r.instrument_id,
+                asset_class=r.asset_class,
+                ex_date=r.ex_date,
+                cash_div_per_share_pretax=Decimal(str(r.cash_div_per_share_pretax)),
+                bonus_share_ratio=Decimal(str(r.bonus_share_ratio)),
+                transfer_share_ratio=Decimal(str(r.transfer_share_ratio)),
+            )
+            for r in div_records
+        )
+        lots_before_sell = replay_account_lots_with_dividends(
+            pre_sell_events,
+            as_of=trade_date,
+            dividend_events=stat_divs,
+            asset_class_by_iid={instrument_id: "stock"},
+            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
+        )
+        try:
+            tax_res = compute_fifo_sell_dividend_tax(
+                lots_before_sell,
+                instrument_id=instrument_id,
+                asset_class="stock",
+                shares_to_sell=Decimal(sold_quantity),
+                sell_date=trade_date,
+            )
+        except ValueError:
+            return Decimal("0.00")
+        if tax_res.total_tax_cny <= Decimal("0.00"):
+            return Decimal("0.00")
+        ticker = meta.ts_code if meta is not None else str(instrument_id)
+        ev = create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.TAX,
+                event_id=f"ca-tax:{sha256(tax_idem.encode()).hexdigest()[:16]}",
+                trade_date=d_iso,
+                settlement_date=d_iso,
+                recorded_at=self._clock_fn(),
+                idempotency_key=tax_idem,
+                actor="paper_auto_follow",
+                source=AccountEventSource.PAPER_ENGINE,
+                instrument_id=InstrumentId(instrument_id),
+                ts_code=ticker,
+                gross_amount=tax_res.total_tax_cny,
+                note=(
+                    f"FIFO dividend withholding tax on {sold_quantity} sh sell "
+                    f"(base={tax_res.total_taxable_dividend_base_cny})"
+                ),
+            ),
+        )
+        self._account_journal.append(ev)
+        return tax_res.total_tax_cny
+
     def _execute_planned_orders(
         self,
         *,
@@ -1941,6 +2186,7 @@ class Wave2EodSignalAutomation:
         bars: dict[int, _ExecBar],
         inst_meta: dict[int, InstrumentMasterRow],
     ) -> tuple[int, int, int]:
+        account = self._account_journal.get_account(binding.account_id)
         settlement_date = self._next_session_date(trade_date).isoformat()
         ref_field = "vwap" if binding.price_mode == "next_vwap" else "open"
         decision_at = datetime(
@@ -2036,10 +2282,28 @@ class Wave2EodSignalAutomation:
                         slippage_bps=binding.slippage_bps,
                     ),
                 )
+                pre_sell_events = (
+                    tuple(self._account_journal.list_events(account.account_id))
+                    if side == "sell" and account is not None
+                    else ()
+                )
                 receipt = self._operate_paper.execute(cmd)
                 status = receipt.execution.reality_status
                 if status == "filled":
                     filled += 1
+                    if side == "sell" and account is not None:
+                        filled_qty = int(
+                            getattr(receipt.execution, "filled_quantity", qty) or qty
+                        )
+                        self._book_paper_sell_dividend_tax(
+                            account=account,
+                            session_id=session_id,
+                            instrument_id=iid,
+                            sold_quantity=filled_qty,
+                            trade_date=trade_date,
+                            pre_sell_events=pre_sell_events,
+                            inst_meta=inst_meta,
+                        )
                 elif status == "deferred":
                     deferred += 1
                 else:
@@ -2238,7 +2502,7 @@ def _load_daily_closes_by_date(
     if not instrument_ids:
         return prices_by_date
     clock = QueryClock.post_close(end_date)
-    for ds in ("eq_bar_daily", "etf_bar_daily"):
+    for ds in ("eq_bar_daily", "etf_bar_daily", "cb_bar_daily"):
         try:
             df = lake_query.query(
                 ds,
@@ -2263,28 +2527,11 @@ def _load_daily_closes_by_date(
             raise
         if df.is_empty() or "close" not in df.columns:
             continue
-        # The Paper ledger books no splits or dividends, so a raw close turns an
-        # ex-date into a loss of value; on the end-date price scale it does not.
-        # shortcut: positions held before an ex-date are scaled against cash,
-        # until the Paper ledger books corporate actions itself.
-        adjusted, note = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
-        if adjusted is None:
-            logger.warning(
-                "Skipping close lookup in drawdown scan",
-                event="wave2_drawdown_close_lookup_skipped",
-                dataset=ds,
-                note=note,
-            )
-            continue
-        if note:
-            # Those instruments keep their last mark on the skipped day.
-            logger.warning(
-                "Drawdown scan marks degraded",
-                event="wave2_drawdown_scan_marks_note",
-                dataset=ds,
-                note=note,
-            )
-        for row in adjusted.select("instrument_id", "trade_date", "close").iter_rows(
+        # local-206 B2 / local-216 D2: Paper ledger books ex-date corporate
+        # actions directly (DIVIDEND / SPLIT / TAX), so drawdown replay uses
+        # raw unadjusted closes with AccountLedgerRebuilder — eliminating the
+        # end-date QFQ scaling bias on cash-heavy accounts.
+        for row in df.select("instrument_id", "trade_date", "close").iter_rows(
             named=True
         ):
             td_raw = row["trade_date"]

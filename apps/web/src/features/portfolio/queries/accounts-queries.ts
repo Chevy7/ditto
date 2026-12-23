@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { fetchAccountPerformanceSummary, fetchPendingCorporateActions } from "../api/account-trust";
 import { fetchManualAccountLedger, fetchManualAccounts } from "../api/manual-accounts";
 import {
 	fetchActiveStrategyPortfoliosForPaper,
@@ -83,6 +84,29 @@ export function consolidatedManualRiskQueryOptions(asOf: string, accountId: stri
 				consolidatedManual: true,
 			}),
 		enabled,
+		retry: false,
+	});
+}
+
+export function accountPerformanceSummaryQueryOptions(accountId: string, endDate: string, enabled: boolean) {
+	return queryOptions({
+		queryKey: ["account-performance-summary", accountId || "unselected", endDate] as const,
+		queryFn: () => fetchAccountPerformanceSummary({ accountId, endDate }),
+		enabled: enabled && Boolean(accountId),
+		retry: false,
+	});
+}
+
+export function pendingCorporateActionsQueryOptions(
+	accountId: string,
+	asOfDate: string,
+	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
+	enabled = true,
+) {
+	return queryOptions({
+		queryKey: ["pending-corporate-actions", accountId || "unselected", asOfDate, phase] as const,
+		queryFn: () => fetchPendingCorporateActions({ accountId, asOfDate, phase }),
+		enabled: enabled && Boolean(accountId),
 		retry: false,
 	});
 }

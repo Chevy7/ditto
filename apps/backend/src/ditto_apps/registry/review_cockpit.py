@@ -94,6 +94,9 @@ from ditto_application.providers.lake import (
     LiveBacktestDriftRuntimeDeps,
     ReviewCockpitRuntimeDeps,
 )
+from ditto_application.queries.dividend_actions import (
+    AccountTrustQueryService,
+)
 from ditto_application.queries.live_backtest_drift import (
     DriftBacktestBackends,
     LiveBacktestDriftQueryService,
@@ -806,6 +809,18 @@ class ReviewCockpitCompositionProvider(Provider):
             cockpit_query=cockpit_query,
             drift_query=drift_query,
             intraday_tca_loader=intraday_tca_loader,
+        )
+
+    @provide
+    def account_trust_query_service(
+        self,
+        deps: ReviewCockpitRuntimeDeps,
+    ) -> AccountTrustQueryService:
+        """Provide Stage S5B Manual pending CA/tax & dual-return trust query service."""
+        return AccountTrustQueryService(
+            journal=deps.journal,
+            lake_query=deps.lake_query,
+            reference_store=deps.reference_store,
         )
 
     @provide

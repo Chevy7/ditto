@@ -3,11 +3,12 @@ import { mapDataLineageDtoToViewModel } from "@/entities/query-clock";
 import type {
 	TodayAccountPnlViewModel,
 	TodayHoldingContributionViewModel,
+	TodayPendingCorporateActionViewModel,
 	TodayStrategySignalItem,
 	TodaySummaryResponse,
 	WatchlistAlertResponse,
 } from "../api/today-summary";
-import { adaptTodayAccountPnl } from "../api/today-summary";
+import { adaptTodayAccountPnl, adaptTodayPendingCorporateActions } from "../api/today-summary";
 
 export type TodayHoldingSortMode = "risk" | "pnl";
 
@@ -41,6 +42,7 @@ export interface TodayDashboardViewModel {
 	readonly watchlistAlerts: readonly WatchlistAlertResponse[];
 	readonly activeStrategySignals: readonly TodayStrategySignalItem[];
 	readonly dataLineageSummary: DataLineageSummaryViewModel | null;
+	readonly pendingCorporateActions: readonly TodayPendingCorporateActionViewModel[];
 	readonly triggerCount: number;
 	readonly priorityDecision: TodayPriorityDecision | null;
 }
@@ -125,6 +127,7 @@ export function mapTodaySummaryToViewModel(raw: TodaySummaryResponse): TodayDash
 		watchlistAlerts,
 		activeStrategySignals,
 		dataLineageSummary: mapDataLineageDtoToViewModel(raw.data_lineage_summary),
+		pendingCorporateActions: adaptTodayPendingCorporateActions(raw.pending_corporate_actions),
 		triggerCount,
 		priorityDecision,
 	};

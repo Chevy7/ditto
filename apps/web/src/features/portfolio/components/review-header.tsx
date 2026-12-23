@@ -394,6 +394,38 @@ export function ReviewHeader({
 									</Link>
 								</div>
 								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap font-tabular text-(--text-tertiary)">
+									{cockpit.twr_rate !== null && cockpit.twr_rate !== undefined && (
+										<span data-testid="review-twr-rate" className="text-(--text-secondary)">
+											TWR{" "}
+											<strong className="text-(--text-primary)">
+												{cockpit.twr_rate >= 0 ? "+" : ""}
+												{(cockpit.twr_rate * 100).toFixed(2)}%
+											</strong>
+										</span>
+									)}
+									{cockpit.mwr_xirr_rate !== null && cockpit.mwr_xirr_rate !== undefined && (
+										<span data-testid="review-xirr-rate" className="text-(--text-secondary)">
+											XIRR{" "}
+											<strong className="text-(--text-primary)">
+												{cockpit.mwr_xirr_rate >= 0 ? "+" : ""}
+												{(cockpit.mwr_xirr_rate * 100).toFixed(2)}%
+											</strong>
+										</span>
+									)}
+									{cockpit.equity_conservation && (
+										<span
+											data-testid="review-seven-term-conservation"
+											className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
+												cockpit.equity_conservation.reconciles
+													? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+													: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+											}`}
+										>
+											{cockpit.equity_conservation.reconciles
+												? "7项守恒 0.00"
+												: `7项残差 ${cockpit.equity_conservation.residual}`}
+										</span>
+									)}
 									<span data-testid="review-cash-equation">
 										期初 {fmtReviewMoney(cash.opening_equity)} + 净入金 {fmtReviewSignedMoney(cash.net_external_inflow)}{" "}
 										+ 损益 {fmtReviewSignedMoney(cash.net_pnl_after_fees)} = 期末 {fmtReviewMoney(cash.ending_equity)}

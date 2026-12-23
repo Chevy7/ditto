@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ditto_apps.models.account_ledger import SevenTermEquityConservationResponse
 from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
@@ -299,6 +300,9 @@ class ReviewCockpitResponse(BaseModel):
     trade_count: int
     r_sample_count: int
     style_attribution: StyleAttributionResponse | None = None
+    twr_rate: float | None = None
+    mwr_xirr_rate: float | None = None
+    equity_conservation: SevenTermEquityConservationResponse | None = None
 
 
 class TradeReplayMetricsResponse(BaseModel):

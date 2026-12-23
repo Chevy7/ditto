@@ -11,6 +11,66 @@ export type TodayHoldingContributionResponse = components["schemas"]["TodayHoldi
 export type MacroSentimentPulseResponse = components["schemas"]["MacroSentimentPulseResponse"];
 export type WatchlistAlertResponse = components["schemas"]["WatchlistAlertResponse"];
 export type TodayStrategySignalItem = components["schemas"]["TodayStrategySignalItem"];
+export type TodayPendingCorporateActionResponse = components["schemas"]["PendingCorporateActionResponse"];
+
+export interface TodayPendingCorporateActionViewModel {
+	readonly actionId: string;
+	readonly accountId: string;
+	readonly accountName: string;
+	readonly actionKind: "cash_dividend" | "stock_distribution" | "dividend_tax_withholding";
+	readonly instrumentId: number;
+	readonly ticker: string;
+	readonly instrumentName: string;
+	readonly eventDate: string;
+	readonly suggestedEventType: "dividend" | "split" | "tax";
+	readonly suggestedQuantity: string;
+	readonly suggestedGrossAmount: string;
+	readonly idempotencyKey: string;
+	readonly explanation: string;
+}
+
+export function adaptTodayPendingCorporateActions(
+	raw: readonly TodayPendingCorporateActionResponse[] | null | undefined,
+): readonly TodayPendingCorporateActionViewModel[] {
+	return (raw ?? []).map((item) => ({
+		actionId: item.action_id,
+		accountId: item.account_id,
+		accountName: item.account_name,
+		actionKind: item.action_kind,
+		instrumentId: item.instrument_id,
+		ticker: item.ticker,
+		instrumentName: item.instrument_name,
+		eventDate: item.event_date,
+		suggestedEventType: item.suggested_event_type,
+		suggestedQuantity: String(item.suggested_quantity),
+		suggestedGrossAmount: String(item.suggested_gross_amount),
+		idempotencyKey: item.idempotency_key,
+		explanation: item.explanation,
+	}));
+}
+
+export async function bookTodayPendingCorporateAction(item: TodayPendingCorporateActionViewModel): Promise<void> {
+	await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
+		body: {
+			actor: "local-user",
+			attachment_refs: [],
+			event_type: item.suggestedEventType,
+			trade_date: item.eventDate,
+			settlement_date: item.eventDate,
+			instrument_id: item.instrumentId,
+			quantity: item.suggestedQuantity,
+			price: "0.0000",
+			gross_amount: item.suggestedGrossAmount,
+			fees: "0.00",
+			tax: "0.00",
+			note: item.explanation,
+		},
+		params: {
+			path: { account_id: item.accountId },
+			header: { "Idempotency-Key": item.idempotencyKey },
+		},
+	});
+}
 
 export interface HomeAccountOption {
 	readonly accountId: string;

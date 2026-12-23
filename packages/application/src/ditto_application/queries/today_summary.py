@@ -56,6 +56,10 @@ from ditto_application.queries._lake_helpers import (
     safe_float,
     shift_date_clamped,
 )
+from ditto_application.queries.dividend_actions import (
+    AccountTrustQueryService,
+    PendingCorporateActionItem,
+)
 
 __all__ = [
     "CORE_INDEX_DEFINITIONS",
@@ -249,6 +253,7 @@ class TodaySummaryView:
     watchlist_alerts: tuple[WatchlistAlertView, ...]
     active_strategy_signals: tuple[TodayStrategySignalView, ...] = ()
     data_lineage_summary: DataLineageSummary | None = None
+    pending_corporate_actions: tuple[PendingCorporateActionItem, ...] = ()
 
 
 def _empty_breadth() -> MarketBreadthView:
@@ -440,6 +445,25 @@ class TodaySummaryQueryService:
             or bool(watchlist_alerts)
             or bool(active_strategy_signals)
         )
+        pending_corporate_actions: tuple[PendingCorporateActionItem, ...] = ()
+        if self._journal is not None:
+            as_of_ca = (
+                resolved_clock.as_of_date
+                if resolved_clock.phase == POST_CLOSE
+                else resolved_clock.as_of_date - timedelta(days=1)
+            )
+            trust_svc = AccountTrustQueryService(
+                journal=self._journal,
+                lake_query=self._lake,
+                reference_store=self._reference_store,
+            )
+            try:
+                pending_corporate_actions = trust_svc.list_pending_corporate_actions(
+                    account_id=account_id,
+                    as_of_date=as_of_ca,
+                )
+            except Exception:
+                pending_corporate_actions = ()
         return TodaySummaryView(
             clock=resolved_clock,
             data_available=data_available,
@@ -449,6 +473,7 @@ class TodaySummaryQueryService:
             watchlist_alerts=watchlist_alerts,
             active_strategy_signals=active_strategy_signals,
             data_lineage_summary=data_lineage_summary,
+            pending_corporate_actions=pending_corporate_actions,
         )
 
     def _build_data_lineage_summary(

@@ -17,6 +17,7 @@ from ditto_application.queries.today_summary import (
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.models.account_ledger import PendingCorporateActionResponse
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
@@ -179,6 +180,10 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
             if view.data_lineage_summary is not None
             else None
         ),
+        pending_corporate_actions=[
+            PendingCorporateActionResponse.model_validate(item)
+            for item in getattr(view, "pending_corporate_actions", ())
+        ],
     )
 
 

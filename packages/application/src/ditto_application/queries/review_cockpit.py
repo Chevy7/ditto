@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -40,8 +40,11 @@ from ditto_portfolio.account_projection import (
 from ditto_portfolio.account_returns import (
     ExternalFlow,
     ExternalFlowKind,
+    SevenTermEquityConservation,
     ValuationObservation,
     compute_return_series,
+    compute_seven_term_equity_conservation,
+    compute_xirr_rate,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
 from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
@@ -214,6 +217,9 @@ class ReviewCockpitView:
     trade_count: int
     r_sample_count: int
     style_attribution: AppStyleAttributionReport | None = None
+    twr_rate: float | None = None
+    mwr_xirr_rate: float | None = None
+    equity_conservation: SevenTermEquityConservation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +421,29 @@ class ReviewCockpitQueryService:
             period_events=period_events,
         )
         r_count = sum(1 for t in trades if t.realized_r is not None)
+        twr_rate = self._account_period_return(
+            account_id=account_id,
+            start_date=start_date,
+            end_date=end_date,
+            start_prices=start_prices,
+            end_prices=end_prices,
+        )
+        mwr_xirr_rate = self._compute_period_xirr(
+            effective_visible=effective_visible,
+            start_date=start_date,
+            end_date=end_date,
+            opening_equity=opening_snap.total_value,
+            ending_equity=ending_snap.total_value,
+        )
+        equity_conservation = compute_seven_term_equity_conservation(
+            account=account,
+            events=visible_events,
+            opening_as_of=(start_date - timedelta(days=1)).isoformat(),
+            ending_as_of=end_date.isoformat(),
+            opening_prices=start_prices,
+            ending_prices=end_prices,
+            rebuilder=rebuilder,
+        )
         return ReviewCockpitView(
             account_id=account_id,
             account_kind=account.kind.value,
@@ -430,7 +459,48 @@ class ReviewCockpitQueryService:
             trade_count=len(trades),
             r_sample_count=r_count,
             style_attribution=style_attribution,
+            twr_rate=twr_rate,
+            mwr_xirr_rate=mwr_xirr_rate,
+            equity_conservation=equity_conservation,
         )
+
+    @staticmethod
+    def _compute_period_xirr(
+        *,
+        effective_visible: Sequence[AccountEvent],
+        start_date: date,
+        end_date: date,
+        opening_equity: Decimal,
+        ending_equity: Decimal,
+    ) -> float | None:
+        prior_day = start_date - timedelta(days=1)
+        s_iso = start_date.isoformat()
+        e_iso = end_date.isoformat()
+        flows: list[tuple[date, Decimal]] = []
+        if opening_equity > Decimal("0"):
+            flows.append((prior_day, -opening_equity))
+        for ev in effective_visible:
+            if not (s_iso <= ev.trade_date <= e_iso):
+                continue
+            ev_d = date.fromisoformat(ev.trade_date)
+            et = ev.replacement_event_type or ev.event_type
+            if et in {
+                AccountEventType.OPENING_CASH,
+                AccountEventType.DEPOSIT,
+                AccountEventType.WITHDRAWAL,
+            }:
+                flows.append((ev_d, -ev.net_cash))
+            elif et in {
+                AccountEventType.OPENING_POSITION,
+                AccountEventType.TRANSFER_IN,
+            }:
+                flows.append((ev_d, -ev.gross_amount))
+            elif et is AccountEventType.TRANSFER_OUT:
+                flows.append((ev_d, ev.gross_amount))
+        if ending_equity > Decimal("0"):
+            flows.append((end_date, ending_equity))
+        xirr_dec = compute_xirr_rate(flows)
+        return float(xirr_dec) if xirr_dec is not None else None
 
     def list_trades(
         self,

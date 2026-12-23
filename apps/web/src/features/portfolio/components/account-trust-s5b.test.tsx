@@ -1,0 +1,300 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { server } from "@/mocks/server";
+import {
+	fetchAccountPerformanceSummary,
+	fetchPendingCorporateActions,
+	type PendingCorporateActionViewModel,
+} from "../api/account-trust";
+import { AccountPerformanceStrip } from "./account-performance-strip";
+import { PendingCorporateActionsCard } from "./pending-corporate-actions-card";
+import { ReviewHeader } from "./review-header";
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({ children, to, ...rest }: { children?: ReactNode; to?: string } & Record<string, unknown>) => (
+		<a href={typeof to === "string" ? to : "#"} {...rest}>
+			{children}
+		</a>
+	),
+}));
+
+function createWrapper() {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+}
+
+describe("Stage S5B Account Trust UI (TWR + XIRR + 7-Term Conservation + Pending CA)", () => {
+	it("fetches and maps account performance summary and pending corporate actions cleanly", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-1/pending-corporate-actions", () =>
+				HttpResponse.json({
+					data: {
+						as_of_date: "2026-05-15",
+						items: [
+							{
+								action_id: "manual-ca:divtax:manual-1:101:2026-05-15:ev-1",
+								account_id: "manual-1",
+								account_name: "主实盘账本",
+								action_kind: "dividend_tax_withholding",
+								instrument_id: 101,
+								ticker: "600519.SH",
+								instrument_name: "贵州茅台",
+								asset_class: "stock",
+								event_date: "2026-05-15",
+								suggested_event_type: "tax",
+								suggested_quantity: "0",
+								suggested_gross_amount: "200.00",
+								tax_rate: "0.20",
+								holding_period_bucket: "le_1m",
+								taxable_base_cny: "1000.00",
+								idempotency_key: "manual-ca:divtax:manual-1:101:2026-05-15:ev-1",
+								explanation: "卖出触发财税〔2015〕101号 20% 红利税补扣",
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		const perf = await fetchAccountPerformanceSummary({
+			accountId: "manual-1",
+			startDate: "2026-05-01",
+			endDate: "2026-05-15",
+		});
+		expect(perf.twrRate).toBeCloseTo(0.0842);
+		expect(perf.mwrXirrRate).toBeCloseTo(0.1925);
+		expect(perf.conservation.reconciles).toBe(true);
+		expect(perf.conservation.residual).toBe(0);
+
+		const pending = await fetchPendingCorporateActions({
+			accountId: "manual-1",
+			asOfDate: "2026-05-15",
+		});
+		expect(pending).toHaveLength(1);
+		expect(pending[0]?.taxRate).toBeCloseTo(0.2);
+		expect(pending[0]?.holdingPeriodBucket).toBe("le_1m");
+	});
+
+	it("renders dual TWR/XIRR readouts and expands 7-term Decimal conservation breakdown", () => {
+		render(
+			<AccountPerformanceStrip
+				summary={{
+					accountId: "manual-1",
+					accountKind: "manual",
+					startDate: "2026-05-01",
+					endDate: "2026-05-15",
+					twrRate: -0.025,
+					mwrXirrRate: 0.0,
+					conservation: {
+						openingAsOf: "2026-04-30",
+						endingAsOf: "2026-05-15",
+						openingEquity: 100000,
+						netExternalInflow: 10000,
+						realizedPricePnl: -2000,
+						unrealizedPnlDelta: -1000,
+						pretaxCashDividends: 1000,
+						dividendAndWithholdingTaxes: 200,
+						tradingFeesAndCharges: 300,
+						endingEquity: 107500,
+						expectedEndingEquity: 107500,
+						residual: 0,
+						reconciles: true,
+					},
+				}}
+			/>,
+		);
+
+		expect(screen.getByTestId("account-perf-twr")).toHaveTextContent("−2.50%");
+		expect(screen.getByTestId("account-perf-xirr")).toHaveTextContent("0.00%");
+		expect(screen.getByTestId("account-perf-conservation-badge")).toHaveTextContent("7 项净值守恒 · 残差 0.00");
+
+		fireEvent.click(screen.getByTestId("account-perf-conservation-toggle"));
+		const detail = screen.getByTestId("account-perf-conservation-detail");
+		expect(detail).toHaveTextContent("税前分红 ¥1,000.00");
+		expect(detail).toHaveTextContent("红利税 ¥200.00");
+		expect(detail).toHaveTextContent("期末 ¥107,500.00");
+	});
+
+	it("books pending corporate actions idempotently and surfaces booking error", async () => {
+		const postedHeaders: string[] = [];
+		let failNext = false;
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:accountId/events", ({ request }) => {
+				postedHeaders.push(request.headers.get("Idempotency-Key") ?? "");
+				if (failNext) {
+					return HttpResponse.json({ detail: "insufficient cash" }, { status: 422 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: "manual-1" },
+							event: { event_id: "ev-ca-1" },
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		const onBooked = vi.fn();
+		const items: readonly PendingCorporateActionViewModel[] = [
+			{
+				actionId: "act-div",
+				accountId: "manual-1",
+				accountName: "主实盘账本",
+				actionKind: "cash_dividend",
+				instrumentId: 101,
+				ticker: "600519.SH",
+				instrumentName: "贵州茅台",
+				assetClass: "stock",
+				eventDate: "2026-05-08",
+				suggestedEventType: "dividend",
+				suggestedQuantity: "0",
+				suggestedGrossAmount: "1000.00",
+				taxRate: null,
+				holdingPeriodBucket: null,
+				taxableBaseCny: "1000.00",
+				idempotencyKey: "manual-ca:div:manual-1:101:2026-05-08",
+				explanation: "除权日 100% 税前派息",
+			},
+			{
+				actionId: "act-split",
+				accountId: "manual-1",
+				accountName: "主实盘账本",
+				actionKind: "stock_distribution",
+				instrumentId: 101,
+				ticker: "600519.SH",
+				instrumentName: "贵州茅台",
+				assetClass: "stock",
+				eventDate: "2026-05-08",
+				suggestedEventType: "split",
+				suggestedQuantity: "500",
+				suggestedGrossAmount: "0.00",
+				taxRate: null,
+				holdingPeriodBucket: null,
+				taxableBaseCny: "500.00",
+				idempotencyKey: "manual-ca:split:manual-1:101:2026-05-08",
+				explanation: "除权日送转 500 股",
+			},
+		];
+
+		render(<PendingCorporateActionsCard items={items} asOfDate="2026-05-15" onBooked={onBooked} />, {
+			wrapper: createWrapper(),
+		});
+
+		expect(screen.getByTestId("pending-ca-row-cash_dividend")).toHaveTextContent("¥1,000.00");
+		expect(screen.getByTestId("pending-ca-row-stock_distribution")).toHaveTextContent("+500 股");
+
+		fireEvent.click(screen.getByTestId("pending-ca-book-act-div"));
+		await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
+		expect(postedHeaders).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]);
+
+		failNext = true;
+		fireEvent.click(screen.getByTestId("pending-ca-book-act-split"));
+		expect(await screen.findByTestId("pending-ca-error")).toBeInTheDocument();
+	});
+
+	it("surfaces dual TWR/XIRR and 7-term conservation pill in ReviewHeader cash identity strip", () => {
+		render(
+			<ReviewHeader
+				cockpit={
+					{
+						account_id: "manual-1",
+						account_kind: "manual",
+						start_date: "2026-05-01",
+						end_date: "2026-05-15",
+						twr_rate: 0.0842,
+						mwr_xirr_rate: 0.215,
+						equity_conservation: {
+							opening_as_of: "2026-04-30",
+							ending_as_of: "2026-05-15",
+							opening_equity: "100000.00",
+							net_external_inflow: "0.00",
+							realized_price_pnl: "4200.00",
+							unrealized_pnl_delta: "3620.00",
+							pretax_cash_dividends: "1000.00",
+							dividend_and_withholding_taxes: "200.00",
+							trading_fees_and_charges: "200.00",
+							ending_equity: "108420.00",
+							expected_ending_equity: "108420.00",
+							residual: "0.00",
+							reconciles: true,
+						},
+						cash_identity: {
+							opening_equity: 100000,
+							net_external_inflow: 0,
+							net_pnl_after_fees: 8420,
+							ending_equity: 108420,
+							total_change: 8420,
+							discrepancy: 0,
+							reconciles: true,
+							is_zero_change: false,
+						},
+						comparability: {
+							is_comparable: true,
+							missing_comparators: [],
+							model_basis: "strategy",
+							veto_counterfactual_rule: "next_close",
+							veto_total_count: 0,
+							veto_evaluated_count: 0,
+							veto_coverage_ratio: null,
+						},
+						alpha_waterfall: null,
+						brinson: {
+							benchmark_name: "沪深300",
+							portfolio_return: 0.0842,
+							benchmark_return: 0.02,
+							excess_return: 0.0642,
+							allocation_effect: 0.01,
+							selection_effect: 0.05,
+							interaction_effect: 0.0042,
+							buckets: [],
+						},
+						top_contributors: [],
+						segment_returns: [],
+						plan_deviations: [],
+						trade_count: 2,
+						r_sample_count: 2,
+						style_attribution: null,
+					} as never
+				}
+				activeAccountKind="manual"
+				effectiveAccountId="manual-1"
+				allAccountOptions={[{ accountId: "manual-1", accountName: "主实盘账本", kind: "manual" }]}
+				onAccountChange={vi.fn()}
+				paperAccountOptions={[]}
+				comparePaperAccountId=""
+				onComparePaperChange={vi.fn()}
+				selectableStrategyOptions={[]}
+				compareStrategyId=""
+				onCompareStrategyChange={vi.fn()}
+				benchmarkIndexCode=""
+				onBenchmarkChange={vi.fn()}
+				periodPreset="month"
+				onApplyPreset={vi.fn()}
+				startDate="2026-05-01"
+				endDate="2026-05-15"
+				onStartDateChange={vi.fn()}
+				onEndDateChange={vi.fn()}
+				isHistoricalReadOnly={false}
+				clockAsOfDate={null}
+				activeTab="attribution"
+				onTabChange={vi.fn()}
+				selectedLegId={null}
+				expandedPlanId={null}
+				allTrades={[]}
+				tagRows={[]}
+				onOpenMarkdownModal={vi.fn()}
+				onOpenBlindReplay={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByTestId("review-twr-rate")).toHaveTextContent("+8.42%");
+		expect(screen.getByTestId("review-xirr-rate")).toHaveTextContent("+21.50%");
+		expect(screen.getByTestId("review-seven-term-conservation")).toHaveTextContent("7项守恒 0.00");
+	});
+});

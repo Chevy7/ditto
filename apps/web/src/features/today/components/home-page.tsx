@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,8 +18,13 @@ import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
-import { type HomeAccountOption, resolveHomeAccountSelection } from "../api/today-summary";
-import { useTodaySummary } from "../hooks";
+import {
+	bookTodayPendingCorporateAction,
+	type HomeAccountOption,
+	resolveHomeAccountSelection,
+	type TodayPendingCorporateActionViewModel,
+} from "../api/today-summary";
+import { todaySummaryKeys, useTodaySummary } from "../hooks";
 import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
 import { TodayAccountSection } from "./today-account-section";
 import { TodayContinueRail } from "./today-continue-rail";
@@ -68,6 +73,20 @@ export function HomePage({
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const livePulse = useTodayLivePulse({ clockMode, asOfDate: clockAsOfDate });
 	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	const [bookingActionId, setBookingActionId] = useState<string | null>(null);
+	const bookPendingActionMutation = useMutation({
+		mutationFn: async (item: TodayPendingCorporateActionViewModel) => {
+			setBookingActionId(item.actionId);
+			await bookTodayPendingCorporateAction(item);
+		},
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: todaySummaryKeys.all });
+		},
+		onSettled: () => {
+			setBookingActionId(null);
+		},
+	});
 
 	const [sortMode, setSortMode] = useState<TodayHoldingSortMode>(initialSortMode);
 	const [reconcileOpen, setReconcileOpen] = useState(false);
@@ -305,6 +324,50 @@ export function HomePage({
 								)
 							}
 						/>
+					)}
+
+					{/* 2b. Conditional Manual pending dividend / FIFO dividend tax cards */}
+					{vm.pendingCorporateActions.length > 0 && (
+						<section
+							aria-label="待确认分红与红利税"
+							data-testid="today-pending-ca-strip"
+							className="border-b border-(--border-subtle) bg-(--risk-medium-bg)/35 px-4 py-2 text-xs"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span className="font-semibold text-(--text-primary)">
+									待确认派息 / 红利税 ({vm.pendingCorporateActions.length})
+								</span>
+								<Link to="/portfolio/accounts" className="text-(--text-link) underline underline-offset-2">
+									前往实盘账本查看全部
+								</Link>
+							</div>
+							<div className="mt-1.5 space-y-1">
+								{vm.pendingCorporateActions.slice(0, 3).map((item) => (
+									<div
+										key={item.actionId}
+										data-testid={`today-pending-ca-item-${item.actionKind}`}
+										className="flex flex-wrap items-center justify-between gap-2"
+									>
+										<span className="truncate font-data text-(--text-secondary)">
+											<strong className="text-(--text-primary)">
+												{item.ticker} {item.instrumentName}
+											</strong>{" "}
+											· {item.eventDate} · {item.explanation}
+										</span>
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											data-testid={`today-pending-ca-book-${item.actionId}`}
+											disabled={bookingActionId !== null}
+											onClick={() => bookPendingActionMutation.mutate(item)}
+										>
+											{bookingActionId === item.actionId ? "入账中…" : "一键入账"}
+										</Button>
+									</div>
+								))}
+							</div>
+						</section>
 					)}
 
 					{/* Compact single-line market breadth + macro pulse strip */}

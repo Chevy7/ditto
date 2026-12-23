@@ -29,13 +29,27 @@ V1 rules (spec #249, first precise mode):
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
+from math import isfinite
 from typing import Literal
 
-from ditto_portfolio.account_ledger import FlowPosition
+from ditto_kernel.identity import InstrumentId
+from scipy.optimize import brentq
+
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEvent,
+    AccountEventType,
+    FlowPosition,
+)
+from ditto_portfolio.account_projection import (
+    AccountLedgerRebuilder,
+    resolve_effective_events,
+)
 from ditto_portfolio.errors import PortfolioError
 
 __all__ = [
@@ -48,14 +62,19 @@ __all__ = [
     "ReturnSegment",
     "ReturnSeries",
     "SegmentClosedReason",
+    "SevenTermEquityConservation",
     "ValuationObservation",
     "compute_return_series",
+    "compute_seven_term_equity_conservation",
+    "compute_xirr_rate",
 ]
 
 RETURN_METHOD_VERSION = "twr-linked-v1"
 
 _ONE = Decimal("1")
 _ZERO = Decimal("0")
+_MONEY_QUANTUM = Decimal("0.01")
+_RATE_QUANTUM = Decimal("0.000001")
 
 
 class ExternalFlowKind(StrEnum):
@@ -490,4 +509,362 @@ def compute_return_series(
         method=RETURN_METHOD_VERSION,
         points=tuple(runner.points),
         segments=_freeze_segments(runner.states),
+    )
+
+
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(_MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+_XIRR_SCAN_GRID: tuple[float, ...] = (
+    -0.9999,
+    -0.99,
+    -0.95,
+    -0.9,
+    -0.8,
+    -0.6,
+    -0.4,
+    -0.2,
+    -0.1,
+    -0.05,
+    0.0,
+    0.05,
+    0.1,
+    0.2,
+    0.5,
+    1.0,
+    2.0,
+    5.0,
+    10.0,
+    50.0,
+    200.0,
+    1000.0,
+)
+
+
+_MIN_XIRR_FLOWS = 2
+_XIRR_ZERO_TOL = 1e-12
+
+
+def _eval_xirr_npv(
+    dated_terms: Sequence[tuple[float, float]],
+    rate: float,
+) -> float:
+    base = 1.0 + rate
+    if base <= 0.0:
+        return float("nan")
+    total = 0.0
+    for years, amt in dated_terms:
+        try:
+            total += amt / (base**years)
+        except OverflowError:
+            return float("inf") if amt > 0.0 else float("-inf")
+    return total
+
+
+def _scan_xirr_brackets(
+    dated_terms: Sequence[tuple[float, float]],
+) -> tuple[Decimal | None, list[tuple[float, float]]]:
+    brackets: list[tuple[float, float]] = []
+    prev_r: float | None = None
+    prev_v: float | None = None
+    for r in _XIRR_SCAN_GRID:
+        v = _eval_xirr_npv(dated_terms, r)
+        if not isfinite(v):
+            prev_r, prev_v = None, None
+            continue
+        if abs(v) <= _XIRR_ZERO_TOL:
+            exact = Decimal(str(round(r, 6))).quantize(
+                _RATE_QUANTUM, rounding=ROUND_HALF_UP
+            )
+            return exact, brackets
+        if prev_r is not None and prev_v is not None and (prev_v * v < 0.0):
+            brackets.append((prev_r, r))
+        prev_r, prev_v = r, v
+    return None, brackets
+
+
+def compute_xirr_rate(
+    cash_flows: Sequence[tuple[date, Decimal]],
+) -> Decimal | None:
+    """
+    Compute annualized money-weighted return (XIRR) as an AIP-140 ``0..1`` decimal.
+
+    Sign convention (standard investor perspective):
+    - Negative amount: cash moving INTO the portfolio (opening equity, deposits).
+    - Positive amount: cash moving OUT OF the portfolio (withdrawals, ending equity).
+
+    Uses ``scipy.optimize.brentq`` over a dense sign-change scan grid so large
+    deposits/withdrawals and deep negative returns never diverge. Returns ``None``
+    when flows are single-sided, span zero days, or admit no finite root.
+    """
+    non_zero = [(d, float(amt)) for d, amt in cash_flows if amt != _ZERO]
+    has_both_signs = any(amt > 0.0 for _, amt in non_zero) and any(
+        amt < 0.0 for _, amt in non_zero
+    )
+    if len(non_zero) < _MIN_XIRR_FLOWS or not has_both_signs:
+        return None
+    d0 = min(d for d, _ in non_zero)
+    if (max(d for d, _ in non_zero) - d0).days <= 0:
+        return None
+
+    dated_terms = [((d - d0).days / 365.0, amt) for d, amt in non_zero]
+    exact, brackets = _scan_xirr_brackets(dated_terms)
+    if exact is not None:
+        return exact
+    brackets.sort(key=lambda pair: abs(0.5 * (pair[0] + pair[1])))
+    for lo, hi in brackets:
+        try:
+            root = float(
+                brentq(
+                    lambda r: _eval_xirr_npv(dated_terms, r),
+                    lo,
+                    hi,
+                    xtol=1e-10,
+                    rtol=1e-10,
+                    maxiter=200,
+                )
+            )
+        except ValueError:
+            continue
+        if isfinite(root):
+            return Decimal(f"{root:.6f}").quantize(
+                _RATE_QUANTUM, rounding=ROUND_HALF_UP
+            )
+    return None
+
+
+@dataclass(frozen=True, kw_only=True)
+class SevenTermEquityConservation:
+    """
+    Exact 7-term ``Decimal`` equity conservation identity over a date interval.
+
+    Invariant:
+        ``ending_equity == opening_equity + net_external_inflow + realized_price_pnl
+        + unrealized_pnl_delta + pretax_cash_dividends
+        - dividend_and_withholding_taxes - trading_fees_and_charges``
+        with ``residual == Decimal("0.00")``.
+    """
+
+    opening_as_of: str
+    ending_as_of: str
+    opening_equity: Decimal
+    net_external_inflow: Decimal
+    realized_price_pnl: Decimal
+    unrealized_pnl_delta: Decimal
+    pretax_cash_dividends: Decimal
+    dividend_and_withholding_taxes: Decimal
+    trading_fees_and_charges: Decimal
+    ending_equity: Decimal
+    expected_ending_equity: Decimal
+    residual: Decimal
+    reconciles: bool
+
+
+class _ConservationAccumulator:
+    """Tracks pure ex-fee cost pools and 7-term period sums per account/instrument."""
+
+    def __init__(self, opening_as_of: str) -> None:
+        self.opening_as_of = opening_as_of
+        self.qty_by_key: dict[tuple[str, InstrumentId], Decimal] = {}
+        self.pure_cost_by_key: dict[tuple[str, InstrumentId], Decimal] = {}
+        self.opening_captured = False
+        self.opening_pure_cost_total = _ZERO
+        self.net_external_inflow = _ZERO
+        self.realized_price_pnl = _ZERO
+        self.pretax_cash_dividends = _ZERO
+        self.dividend_and_withholding_taxes = _ZERO
+        self.trading_fees_and_charges = _ZERO
+
+    def capture_opening(self) -> None:
+        if not self.opening_captured:
+            self.opening_pure_cost_total = _money(
+                sum(self.pure_cost_by_key.values(), _ZERO)
+            )
+            self.opening_captured = True
+
+    def _consume_pure_cost(
+        self,
+        key: tuple[str, InstrumentId],
+        quantity: Decimal,
+    ) -> Decimal:
+        cur_qty = self.qty_by_key.get(key, _ZERO)
+        cur_cost = self.pure_cost_by_key.get(key, _ZERO)
+        if cur_qty <= _ZERO:
+            return _ZERO
+        if quantity >= cur_qty:
+            self.qty_by_key.pop(key, None)
+            self.pure_cost_by_key.pop(key, None)
+            return cur_cost
+        consumed = _money((cur_cost * quantity) / cur_qty)
+        self.qty_by_key[key] = cur_qty - quantity
+        self.pure_cost_by_key[key] = _money(cur_cost - consumed)
+        return consumed
+
+    def _apply_cash_only(self, ev: AccountEvent) -> None:
+        et = ev.event_type
+        if et in {
+            AccountEventType.OPENING_CASH,
+            AccountEventType.DEPOSIT,
+            AccountEventType.WITHDRAWAL,
+        }:
+            self.net_external_inflow += ev.net_cash
+        elif et in {AccountEventType.DIVIDEND, AccountEventType.INTEREST}:
+            self.pretax_cash_dividends += ev.net_cash
+        elif et is AccountEventType.TAX:
+            self.dividend_and_withholding_taxes += -ev.net_cash
+        elif et is AccountEventType.FEE:
+            self.trading_fees_and_charges += -ev.net_cash
+
+    def _add_position_cost(
+        self,
+        key: tuple[str, InstrumentId],
+        quantity: Decimal,
+        gross_amount: Decimal,
+    ) -> None:
+        self.qty_by_key[key] = self.qty_by_key.get(key, _ZERO) + quantity
+        self.pure_cost_by_key[key] = _money(
+            self.pure_cost_by_key.get(key, _ZERO) + gross_amount
+        )
+
+    def _apply_position(self, ev: AccountEvent, *, in_period: bool) -> None:
+        if ev.instrument_id is None:
+            return
+        key = (ev.account_id, ev.instrument_id)
+        et = ev.event_type
+        if et in {AccountEventType.BUY, AccountEventType.SELL}:
+            self._apply_trade(ev, key=key, in_period=in_period)
+        elif et in {AccountEventType.OPENING_POSITION, AccountEventType.TRANSFER_IN}:
+            self._add_position_cost(key, ev.quantity, ev.gross_amount)
+            if in_period:
+                self.net_external_inflow += ev.gross_amount
+        elif et is AccountEventType.TRANSFER_OUT:
+            out_cost = self._consume_pure_cost(key, ev.quantity)
+            if in_period:
+                self.net_external_inflow -= out_cost
+        elif et in {AccountEventType.SPLIT, AccountEventType.MERGE}:
+            direction = Decimal("-1") if et is AccountEventType.MERGE else _ONE
+            self.qty_by_key[key] = (
+                self.qty_by_key.get(key, _ZERO) + direction * ev.quantity
+            )
+
+    def _apply_trade(
+        self,
+        ev: AccountEvent,
+        *,
+        key: tuple[str, InstrumentId],
+        in_period: bool,
+    ) -> None:
+        if ev.event_type is AccountEventType.BUY:
+            self._add_position_cost(key, ev.quantity, ev.gross_amount)
+            if in_period:
+                self.trading_fees_and_charges += (-ev.net_cash) - ev.gross_amount
+            return
+        sold_cost = self._consume_pure_cost(key, ev.quantity)
+        if in_period:
+            self.realized_price_pnl += ev.gross_amount - sold_cost
+            self.trading_fees_and_charges += ev.gross_amount - ev.net_cash
+
+    def apply(self, ev: AccountEvent) -> None:
+        in_period = ev.trade_date > self.opening_as_of
+        if in_period:
+            self.capture_opening()
+        if ev.event_type in {
+            AccountEventType.OPENING_CASH,
+            AccountEventType.DEPOSIT,
+            AccountEventType.WITHDRAWAL,
+            AccountEventType.DIVIDEND,
+            AccountEventType.INTEREST,
+            AccountEventType.TAX,
+            AccountEventType.FEE,
+        }:
+            if in_period:
+                self._apply_cash_only(ev)
+        else:
+            self._apply_position(ev, in_period=in_period)
+
+
+def compute_seven_term_equity_conservation(
+    *,
+    account: AccountDefinition,
+    events: Sequence[AccountEvent],
+    opening_as_of: str,
+    ending_as_of: str,
+    opening_prices: Mapping[InstrumentId, Decimal] | None = None,
+    ending_prices: Mapping[InstrumentId, Decimal] | None = None,
+    rebuilder: AccountLedgerRebuilder | None = None,
+) -> SevenTermEquityConservation:
+    """
+    Compute the exact 7-term ``Decimal`` equity conservation identity.
+
+    Uses pure ex-fee acquisition cost tracking so realized price PnL and
+    unrealized PnL delta never double-count trading commissions or stamp duty,
+    and guarantees ``residual == Decimal("0.00")`` across arbitrary deposits,
+    withdrawals, trades, dividends, withholding taxes, fees, and splits/merges.
+    """
+    if ending_as_of < opening_as_of:
+        raise PortfolioError(
+            f"ending_as_of ({ending_as_of}) must be >= opening_as_of ({opening_as_of})"
+        )
+    engine = rebuilder or AccountLedgerRebuilder()
+    open_snap = engine.rebuild(
+        account=account,
+        events=events,
+        as_of=opening_as_of,
+        valuation_prices=opening_prices,
+    )
+    end_snap = engine.rebuild(
+        account=account,
+        events=events,
+        as_of=ending_as_of,
+        valuation_prices=ending_prices,
+    )
+
+    visible_through_end = tuple(ev for ev in events if ev.trade_date <= ending_as_of)
+    acc = _ConservationAccumulator(opening_as_of)
+    for ev in resolve_effective_events(visible_through_end):
+        acc.apply(ev)
+    acc.capture_opening()
+
+    ending_pure_cost_total = _money(sum(acc.pure_cost_by_key.values(), _ZERO))
+    opening_mv = _money(sum((p.market_value for p in open_snap.positions), _ZERO))
+    ending_mv = _money(sum((p.market_value for p in end_snap.positions), _ZERO))
+    unrealized_pnl_delta = _money(
+        (ending_mv - ending_pure_cost_total)
+        - (opening_mv - acc.opening_pure_cost_total)
+    )
+
+    opening_equity = _money(open_snap.total_value)
+    ending_equity = _money(end_snap.total_value)
+    net_external_inflow = _money(acc.net_external_inflow)
+    realized_price_pnl = _money(acc.realized_price_pnl)
+    pretax_cash_dividends = _money(acc.pretax_cash_dividends)
+    dividend_and_withholding_taxes = _money(acc.dividend_and_withholding_taxes)
+    trading_fees_and_charges = _money(acc.trading_fees_and_charges)
+
+    expected_ending = _money(
+        opening_equity
+        + net_external_inflow
+        + realized_price_pnl
+        + unrealized_pnl_delta
+        + pretax_cash_dividends
+        - dividend_and_withholding_taxes
+        - trading_fees_and_charges
+    )
+    residual = _money(ending_equity - expected_ending)
+
+    return SevenTermEquityConservation(
+        opening_as_of=opening_as_of,
+        ending_as_of=ending_as_of,
+        opening_equity=opening_equity,
+        net_external_inflow=net_external_inflow,
+        realized_price_pnl=realized_price_pnl,
+        unrealized_pnl_delta=unrealized_pnl_delta,
+        pretax_cash_dividends=pretax_cash_dividends,
+        dividend_and_withholding_taxes=dividend_and_withholding_taxes,
+        trading_fees_and_charges=trading_fees_and_charges,
+        ending_equity=ending_equity,
+        expected_ending_equity=expected_ending,
+        residual=residual,
+        reconciles=(residual == Decimal("0.00")),
     )
