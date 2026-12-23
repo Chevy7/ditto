@@ -3,27 +3,17 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
-import {
-	LIVE_MARKET_GROUP_LABELS,
-	type LiveMarketGroupResponse,
-	type LiveMarketQuoteItemResponse,
-	type LiveQuoteFreshnessState,
-} from "../api/markets";
+import type { LiveQuoteFreshnessState } from "../api/markets";
 import { useLiveMarketOverview } from "../hooks/use-markets";
+import type { LiveMarketGroupViewModel, LiveMarketQuoteViewModel } from "../model/live-overview";
 
-const DEGRADED_SOURCE_LABELS: Readonly<Record<string, string>> = {
-	binance_vision: "Binance",
-	cnbc_batch: "CNBC",
-	eltdx: "TDX 扩展行情",
-	yahoo_chart: "Yahoo Finance",
-};
+const FOUR_DECIMAL_FX_TICKERS = new Set(["USDCNH", "USDCNY", "EURUSD", "GBPUSD", "AUDUSD"]);
+const BACKUP_SOURCE_BADGES = new Set(["eltdx", "Yahoo"]);
 
-const FOUR_DECIMAL_FX_TICKERS = new Set(["USDCNH", "USDCNY", "EURUSD", "GBPUSD", "AUDUSD", "USDCAD"]);
-
-function formatLivePrice(item: LiveMarketQuoteItemResponse): string {
-	const price = item.last_price;
-	if (price === null || price === undefined || !Number.isFinite(price)) return "—";
-	if (item.is_yield_rate) {
+function formatLivePrice(item: LiveMarketQuoteViewModel): string {
+	const price = item.lastPrice;
+	if (price === null || !Number.isFinite(price)) return "—";
+	if (item.isYieldRate) {
 		return `${(price * 100).toFixed(3)}%`;
 	}
 	if (FOUR_DECIMAL_FX_TICKERS.has(item.ticker)) {
@@ -36,13 +26,13 @@ function formatLivePrice(item: LiveMarketQuoteItemResponse): string {
 	});
 }
 
-function formatPairedSpread(item: LiveMarketQuoteItemResponse): string | null {
-	const spread = item.paired_spread_bps_or_points;
-	if (spread === null || spread === undefined || !Number.isFinite(spread)) return null;
-	const label = item.paired_spread_label ?? "价差";
+function formatPairedSpread(item: LiveMarketQuoteViewModel): string | null {
+	const spread = item.pairedSpreadValue;
+	if (spread === null || !Number.isFinite(spread)) return null;
+	const label = item.pairedSpreadLabel ?? "价差";
 	const sign = spread > 0 ? "+" : spread < 0 ? "−" : "";
 	const absVal = Math.abs(spread);
-	if (item.paired_spread_unit === "bps") {
+	if (item.pairedSpreadUnit === "bps") {
 		const decimals = Number.isInteger(absVal) ? 0 : 1;
 		return `${label} ${sign}${absVal.toFixed(decimals)}bp`;
 	}
@@ -61,16 +51,20 @@ function formatUtcClockShort(iso: string | null | undefined): string {
 	});
 }
 
-function freshnessMeta(state: LiveQuoteFreshnessState): {
+function freshnessMeta(
+	state: LiveQuoteFreshnessState,
+	sourceBadge?: string,
+): {
 	readonly label: string;
 	readonly title: string;
 	readonly dotClass: string | null;
 	readonly textClass: string;
 } {
+	const sourceSuffix = sourceBadge ? ` · 来源 ${sourceBadge}` : "";
 	if (state === "live") {
 		return {
 			label: "LIVE",
-			title: "实时报价",
+			title: `实时报价${sourceSuffix}`,
 			dotClass: "bg-(--color-system-healthy)",
 			textClass: "text-(--color-system-healthy)",
 		};
@@ -78,7 +72,7 @@ function freshnessMeta(state: LiveQuoteFreshnessState): {
 	if (state === "delayed_10m") {
 		return {
 			label: "10M",
-			title: "CME 免费 10 分钟延迟口径",
+			title: `免费 10 分钟延迟口径${sourceSuffix}`,
 			dotClass: null,
 			textClass: "text-(--text-secondary)",
 		};
@@ -86,21 +80,27 @@ function freshnessMeta(state: LiveQuoteFreshnessState): {
 	if (state === "stale") {
 		return {
 			label: "STALE",
-			title: "上游陈旧或不可达，已回退最近有效内存快照",
+			title: `上游陈旧或不可达，已回退最近有效内存快照${sourceSuffix}`,
 			dotClass: "bg-(--color-risk-warning)",
 			textClass: "text-(--color-risk-warning)",
 		};
 	}
 	return {
 		label: "休市",
-		title: "当前非交易时段",
+		title: `当前非交易时段${sourceSuffix}`,
 		dotClass: null,
 		textClass: "text-(--text-tertiary)",
 	};
 }
 
-function FreshnessBadge({ state }: { readonly state: LiveQuoteFreshnessState }) {
-	const meta = freshnessMeta(state);
+function FreshnessBadge({
+	state,
+	sourceBadge,
+}: {
+	readonly state: LiveQuoteFreshnessState;
+	readonly sourceBadge?: string;
+}) {
+	const meta = freshnessMeta(state, sourceBadge);
 	return (
 		<span
 			data-testid={`live-freshness-${state}`}
@@ -113,37 +113,35 @@ function FreshnessBadge({ state }: { readonly state: LiveQuoteFreshnessState }) 
 	);
 }
 
-function groupSummaryState(items: readonly LiveMarketQuoteItemResponse[]): LiveQuoteFreshnessState {
-	if (items.some((item) => item.freshness_state === "stale")) return "stale";
-	if (items.some((item) => item.freshness_state === "live")) return "live";
-	if (items.some((item) => item.freshness_state === "delayed_10m")) return "delayed_10m";
+function groupSummaryState(items: readonly LiveMarketQuoteViewModel[]): LiveQuoteFreshnessState {
+	if (items.some((item) => item.freshnessState === "stale")) return "stale";
+	if (items.some((item) => item.freshnessState === "live")) return "live";
+	if (items.some((item) => item.freshnessState === "delayed_10m")) return "delayed_10m";
 	return "market_closed";
 }
 
-function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupResponse }) {
-	const items = group.items ?? [];
-	const headerState = groupSummaryState(items);
-	const title = group.title || LIVE_MARKET_GROUP_LABELS[group.group_key];
+function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel }) {
+	const headerState = groupSummaryState(group.items);
 
 	return (
 		<section
-			data-testid={`live-market-group-${group.group_key}`}
-			aria-label={title}
+			data-testid={`live-market-group-${group.groupKey}`}
+			aria-label={group.title}
 			className="flex min-w-0 flex-col border-b border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2.5 md:border-r"
 		>
 			<div className="mb-1.5 flex items-center justify-between gap-2 border-b border-(--border-subtle) pb-1">
 				<div className="flex min-w-0 items-baseline gap-1.5">
-					<h3 className="truncate text-xs font-semibold text-(--text-primary)">{title}</h3>
-					<span className="shrink-0 font-tabular text-xs text-(--text-tertiary)">{items.length}</span>
+					<h3 className="truncate text-xs font-semibold text-(--text-primary)">{group.title}</h3>
+					<span className="shrink-0 font-tabular text-xs text-(--text-tertiary)">{group.items.length}</span>
 				</div>
 				<FreshnessBadge state={headerState} />
 			</div>
 
 			<div className="flex flex-col divide-y divide-(--border-subtle)">
-				{items.map((item) => {
+				{group.items.map((item) => {
 					const spreadText = formatPairedSpread(item);
-					const hasHistoryLink =
-						item.instrument_id !== null && item.instrument_id !== undefined && item.instrument_id > 0;
+					const hasHistoryLink = item.instrumentId !== null && item.instrumentId > 0;
+					const showSourceBadge = BACKUP_SOURCE_BADGES.has(item.sourceBadge);
 					return (
 						<div
 							key={item.ticker}
@@ -155,7 +153,7 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupResponse }) 
 									{hasHistoryLink ? (
 										<Link
 											to="/instruments/$id"
-											params={{ id: String(item.instrument_id) }}
+											params={{ id: String(item.instrumentId) }}
 											search={{ tab: "chart" }}
 											className="truncate font-medium text-(--text-primary) hover:text-(--text-link)"
 										>
@@ -165,6 +163,15 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupResponse }) 
 										<span className="truncate font-medium text-(--text-primary)">{item.name}</span>
 									)}
 									<span className="shrink-0 font-data text-xs text-(--text-tertiary)">{item.ticker}</span>
+									{showSourceBadge ? (
+										<span
+											data-testid={`live-source-${item.ticker}`}
+											className="shrink-0 font-data text-xs text-(--text-tertiary)"
+											title={`当前报价由 ${item.sourceBadge} 提供`}
+										>
+											{item.sourceBadge}
+										</span>
+									) : null}
 								</div>
 								{spreadText ? (
 									<span
@@ -179,10 +186,10 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupResponse }) 
 							<div className="text-right font-tabular font-medium text-(--text-primary)">{formatLivePrice(item)}</div>
 
 							<div className="flex min-w-[78px] items-center justify-end gap-1.5">
-								<span className={`font-tabular ${pctDirectionClass(item.change_rate)}`}>
-									{formatSignedPct(item.change_rate)}
+								<span className={`font-tabular ${pctDirectionClass(item.changeRate)}`}>
+									{formatSignedPct(item.changeRate)}
 								</span>
-								<FreshnessBadge state={item.freshness_state} />
+								<FreshnessBadge state={item.freshnessState} sourceBadge={item.sourceBadge} />
 							</div>
 						</div>
 					);
@@ -211,7 +218,7 @@ export function MarketsLiveGlobalBoard() {
 
 	const data = liveQuery.data;
 	const groups = data?.groups ?? [];
-	const degradedLabels = (data?.degraded_sources ?? []).map((src) => DEGRADED_SOURCE_LABELS[src] ?? src);
+	const degradedLabels = data?.degradedSources ?? [];
 
 	return (
 		<section
@@ -232,7 +239,7 @@ export function MarketsLiveGlobalBoard() {
 							部分源降级：{degradedLabels.join(" / ")}
 						</span>
 					) : null}
-					<span className="font-tabular text-(--text-tertiary)">刷新 {formatUtcClockShort(data?.fetched_at)}</span>
+					<span className="font-tabular text-(--text-tertiary)">刷新 {formatUtcClockShort(data?.fetchedAt)}</span>
 					<Button
 						type="button"
 						size="xs"
@@ -262,7 +269,7 @@ export function MarketsLiveGlobalBoard() {
 			) : (
 				<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
 					{groups.map((group) => (
-						<LiveGroupPanel key={group.group_key} group={group} />
+						<LiveGroupPanel key={group.groupKey} group={group} />
 					))}
 				</div>
 			)}

@@ -573,6 +573,5 @@ class LiveMarketOverviewResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     fetched_at: str
-    cache_hit: bool
     degraded_sources: list[str] = Field(default_factory=list)
     groups: list[LiveMarketGroupResponse] = Field(default_factory=list)

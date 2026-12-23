@@ -492,7 +492,7 @@ depends_on = ["ditto_data.sources.throttle", "ditto_platform", "ditto_data.error
 
 [[modules]]
 path = "ditto_data.live"
-depends_on = ["ditto_data.sources.base", "ditto_data.sources.binance", "ditto_data.sources.circuit_breaker", "ditto_data.sources.cnbc", "ditto_data.sources.yahoo", "ditto_kernel", "ditto_platform", "ditto_platform.foundation.observability"]
+depends_on = ["ditto_data.sources.base", "ditto_data.sources.binance", "ditto_data.sources.circuit_breaker", "ditto_data.sources.cnbc", "ditto_data.sources.yahoo", "ditto_kernel", "ditto_platform"]
 
 [[modules]]
 path = "ditto_data.intraday_cache.protocols"

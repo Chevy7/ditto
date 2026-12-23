@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
 
-from ditto_platform.foundation import failure_detail
-from ditto_platform.foundation.observability import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.circuit_breaker import CircuitBreaker, CircuitOpenError
@@ -25,7 +24,7 @@ __all__ = [
 
 _SOURCE_NAME: Final[str] = "eltdx_ex"
 _DEFAULT_TCP_TIMEOUT_SECONDS: Final[float] = 3.0
-_DEFAULT_BATCH_BUDGET_SECONDS: Final[float] = 2.5
+_DEFAULT_BATCH_BUDGET_SECONDS: Final[float] = 1.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +39,25 @@ class EldtxExQuote:
     day_high: float | None
     day_low: float | None
     fetched_at: datetime
+    volume: int = 0
+
+
+class _OnceSettlement:
+    """Thread-safe once-only settlement gate shared between timeout & worker."""
+
+    __slots__ = ("_done", "_lock")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._done = False
+
+    def claim(self) -> bool:
+        """Return True exactly once across racing timeout & worker threads."""
+        with self._lock:
+            if self._done:
+                return False
+            self._done = True
+            return True
 
 
 def parse_eltdx_ex_alias(alias_code: str) -> tuple[int, str]:
@@ -64,6 +82,16 @@ def _finite_pos(value: object) -> float | None:
         return None
     # Round float32 protocol noise (e.g. 3612.800048828125 -> 3612.8)
     return round(parsed, 6) if math.isfinite(parsed) and parsed > 0.0 else None
+
+
+def _nonneg_int(value: object) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        parsed = int(str(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, parsed)
 
 
 def _parse_ex_quote(
@@ -92,6 +120,7 @@ def _parse_ex_quote(
         day_high=_finite_pos(getattr(raw, "high", None)),
         day_low=_finite_pos(getattr(raw, "low", None)),
         fetched_at=fetched_at,
+        volume=_nonneg_int(getattr(raw, "zongliang", 0)),
     )
 
 
@@ -102,7 +131,7 @@ def _default_ex_client_factory(timeout: float) -> object:
     client = ExTdxClient(
         timeout=timeout,
         probe_on_connect=True,
-        probe_timeout=min(0.7, timeout),
+        probe_timeout=min(0.5, timeout),
     )
     client.connect()
     return client
@@ -127,9 +156,9 @@ class EldtxExQuoteClient:
     """
     Lazy, circuit-broken Tier 2 live quote fetcher over ``eltdx.ExTdxClient``.
 
-    Zero TCP activity happens during construction. Slow or unreachable extended
-    market hosts are bounded by a hard per-batch timeout budget so the main
-    CNBC/Binance dashboard response is never delayed.
+    Zero TCP activity happens during construction. Circuit-breaker & busy checks
+    execute BEFORE thread-pool dispatch so an open circuit or wedged socket fails
+    fast (<1ms) without queueing zombie work or blocking the main dashboard.
     """
 
     def __init__(
@@ -156,7 +185,8 @@ class EldtxExQuoteClient:
             cooldown_seconds=60.0,
         )
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._io_lock = threading.Lock()
         self._client: object | None = None
         self._closed = False
         self._executor = ThreadPoolExecutor(
@@ -170,26 +200,47 @@ class EldtxExQuoteClient:
         return self._enabled
 
     def close(self) -> None:
-        """Idempotently close the lazy TCP client and worker pool."""
-        with self._lock:
+        """Non-blocking idempotent shutdown of the lazy TCP client & pool."""
+        with self._state_lock:
             if self._closed:
                 return
             self._closed = True
             client = self._client
             self._client = None
-        _safe_close(client)
+        if self._io_lock.acquire(blocking=False):
+            try:
+                _safe_close(client)
+            finally:
+                self._io_lock.release()
+        else:
+            # Socket is mid-flight; close best-effort without blocking teardown.
+            _safe_close(client)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _get_or_connect_locked(self) -> object:
-        if self._closed:
-            raise SourceFetchError("EldtxExQuoteClient is closed", source=_SOURCE_NAME)
-        if self._client is None:
-            self._client = self._factory()
-        return self._client
+        with self._state_lock:
+            if self._closed:
+                raise SourceFetchError(
+                    "EldtxExQuoteClient is closed", source=_SOURCE_NAME
+                )
+            existing = self._client
+        if existing is not None:
+            return existing
+        created = self._factory()
+        with self._state_lock:
+            if self._closed:
+                _safe_close(created)
+                raise SourceFetchError(
+                    "EldtxExQuoteClient closed during connect",
+                    source=_SOURCE_NAME,
+                )
+            self._client = created
+        return created
 
     def _reset_client_locked(self) -> None:
-        client = self._client
-        self._client = None
+        with self._state_lock:
+            client = self._client
+            self._client = None
         _safe_close(client)
 
     def _fetch_batch_locked(
@@ -220,46 +271,68 @@ class EldtxExQuoteClient:
                 results[alias] = parsed
         return results, any_error
 
-    def _fetch_sync(self, alias_codes: Sequence[str]) -> dict[str, EldtxExQuote]:
-        if not self._enabled or not alias_codes:
-            return {}
-        is_probe = self._breaker.before_request()
-        settled = False
+    def _fetch_worker(
+        self,
+        alias_codes: Sequence[str],
+        *,
+        is_probe: bool,
+        settlement: _OnceSettlement,
+    ) -> dict[str, EldtxExQuote]:
         try:
-            with self._lock:
-                results, any_error = self._fetch_batch_locked(alias_codes)
-            if not results and any_error is not None:
-                self._breaker.record_transient_failure(
-                    is_probe=is_probe,
-                    reason=failure_detail(any_error),
-                )
-                settled = True
+            results, any_error = self._fetch_batch_locked(alias_codes)
+            if any_error is not None:
+                if settlement.claim():
+                    self._breaker.record_transient_failure(
+                        is_probe=is_probe,
+                        reason=failure_detail(any_error),
+                    )
                 raise SourceFetchError(
                     message="eltdx extended-market quote fetch failed",
                     source=_SOURCE_NAME,
-                    details={"original_error": failure_detail(any_error)},
+                    details={
+                        "partial_count": len(results),
+                        "original_error": failure_detail(any_error),
+                    },
                 ) from any_error
-            self._breaker.record_success(is_probe=is_probe)
-            settled = True
+            if settlement.claim():
+                self._breaker.record_success(is_probe=is_probe)
             return results
-        except (CircuitOpenError, SourceFetchError):
+        except SourceFetchError:
+            if settlement.claim():
+                self._breaker.record_non_transient_outcome(is_probe=is_probe)
             raise
         except Exception as exc:
-            self._breaker.record_transient_failure(
-                is_probe=is_probe,
-                reason=failure_detail(exc),
-            )
-            settled = True
-            with self._lock:
-                self._reset_client_locked()
+            self._reset_client_locked()
+            if settlement.claim():
+                self._breaker.record_transient_failure(
+                    is_probe=is_probe,
+                    reason=failure_detail(exc),
+                )
             raise SourceFetchError(
                 message="eltdx extended-market connection failed",
                 source=_SOURCE_NAME,
                 details={"original_error": failure_detail(exc)},
             ) from exc
         finally:
-            if is_probe and not settled:
-                self._breaker.record_non_transient_outcome(is_probe=True)
+            self._io_lock.release()
+
+    def _acquire_dispatch_slot(self) -> bool:
+        with self._state_lock:
+            if self._closed:
+                raise SourceFetchError(
+                    "EldtxExQuoteClient is closed", source=_SOURCE_NAME
+                )
+        is_probe = self._breaker.before_request()
+        if not self._io_lock.acquire(blocking=False):
+            self._breaker.record_transient_failure(
+                is_probe=is_probe,
+                reason="eltdx_socket_busy",
+            )
+            raise SourceFetchError(
+                message="eltdx extended-market socket busy with stalled call",
+                source=_SOURCE_NAME,
+            )
+        return is_probe
 
     async def afetch_quotes(
         self,
@@ -267,22 +340,35 @@ class EldtxExQuoteClient:
         *,
         timeout_seconds: float = _DEFAULT_BATCH_BUDGET_SECONDS,
     ) -> dict[str, EldtxExQuote]:
-        """Fetch extended-market quotes asynchronously within ``timeout_seconds``."""
+        """Fetch extended-market quotes within ``timeout_seconds`` (fail-fast)."""
         if not self._enabled or not alias_codes:
             return {}
+        is_probe = self._acquire_dispatch_slot()
+        settlement = _OnceSettlement()
         loop = asyncio.get_running_loop()
-        future = loop.run_in_executor(
-            self._executor,
-            self._fetch_sync,
-            list(alias_codes),
-        )
         try:
-            return await asyncio.wait_for(future, timeout=max(0.1, timeout_seconds))
-        except TimeoutError as exc:
-            self._breaker.record_transient_failure(
-                is_probe=False,
-                reason=f"timeout>{timeout_seconds:.1f}s",
+            future = loop.run_in_executor(
+                self._executor,
+                lambda: self._fetch_worker(
+                    list(alias_codes),
+                    is_probe=is_probe,
+                    settlement=settlement,
+                ),
             )
+        except Exception:
+            self._io_lock.release()
+            if settlement.claim():
+                self._breaker.record_non_transient_outcome(is_probe=is_probe)
+            raise
+
+        try:
+            return await asyncio.wait_for(future, timeout=max(0.05, timeout_seconds))
+        except TimeoutError as exc:
+            if settlement.claim():
+                self._breaker.record_transient_failure(
+                    is_probe=is_probe,
+                    reason=f"timeout>{timeout_seconds:.1f}s",
+                )
             raise SourceFetchError(
                 message=(
                     f"eltdx extended-market timed out after {timeout_seconds:.1f}s"
@@ -290,3 +376,9 @@ class EldtxExQuoteClient:
                 source=_SOURCE_NAME,
                 details={"timeout_seconds": timeout_seconds},
             ) from exc
+        except asyncio.CancelledError:
+            if settlement.claim():
+                self._breaker.record_non_transient_outcome(is_probe=is_probe)
+            raise
+        except CircuitOpenError:  # pragma: no cover - checked before dispatch
+            raise

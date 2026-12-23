@@ -26952,10 +26952,6 @@
       "LiveMarketOverviewResponse": {
         "description": "Response payload for ``GET /api/v1/markets/live-overview``.",
         "properties": {
-          "cache_hit": {
-            "title": "Cache Hit",
-            "type": "boolean"
-          },
           "degraded_sources": {
             "items": {
               "type": "string"
@@ -26976,8 +26972,7 @@
           }
         },
         "required": [
-          "fetched_at",
-          "cache_hit"
+          "fetched_at"
         ],
         "title": "LiveMarketOverviewResponse",
         "type": "object"

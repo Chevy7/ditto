@@ -82,9 +82,10 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 		expect(screen.getByTestId("live-spread-GC")).toHaveTextContent("期现 +13.80");
 		expect(screen.getByTestId("live-spread-USDCNH")).toHaveTextContent("CNH-CNY +75bp");
 
-		// Click-through link to /instruments/$id
+		// Click-through link to /instruments/$id and backup source_badge attribution
 		const btcLink = screen.getByRole("link", { name: "比特币 BTC" });
 		expect(btcLink).toHaveAttribute("href", "/instruments/9001?tab=chart");
+		expect(screen.getByTestId("live-source-GC")).toHaveTextContent("eltdx");
 
 		// Badges render clean labels without raw backend enums
 		expect(screen.getAllByTestId("live-freshness-live").length).toBeGreaterThan(0);
@@ -100,7 +101,6 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 				HttpResponse.json({
 					data: {
 						fetched_at: "2026-12-23T03:35:00Z",
-						cache_hit: false,
 						degraded_sources: ["cnbc_batch"],
 						groups: [
 							{
@@ -147,7 +147,7 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 			http.get("/api/v1/markets/live-overview", () => {
 				requestCount += 1;
 				return HttpResponse.json({
-					data: { fetched_at: "2026-12-23T03:35:00Z", cache_hit: false, degraded_sources: [], groups: [] },
+					data: { fetched_at: "2026-12-23T03:35:00Z", degraded_sources: [], groups: [] },
 				});
 			}),
 		);
@@ -169,7 +169,7 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 			http.get("/api/v1/markets/live-overview", () => {
 				requestCount += 1;
 				return HttpResponse.json({
-					data: { fetched_at: "2026-12-23T03:35:00Z", cache_hit: false, degraded_sources: [], groups: [] },
+					data: { fetched_at: "2026-12-23T03:35:00Z", degraded_sources: [], groups: [] },
 				});
 			}),
 		);

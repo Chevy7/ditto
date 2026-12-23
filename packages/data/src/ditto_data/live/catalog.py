@@ -11,12 +11,12 @@ __all__ = [
     "ELTDX_ENHANCE_SYMBOLS",
     "LIVE_INSTRUMENT_SPECS",
     "LIVE_MARKET_GROUPS",
-    "LIVE_SPECS_BY_TICKER",
     "PAIRED_SPREAD_RULES",
     "LiveInstrumentSpec",
     "LiveMarketGroupKey",
     "LiveQuoteFreshnessState",
     "PairedSpreadRule",
+    "PairedSpreadUnit",
     "TradingSessionKind",
 ]
 
@@ -64,9 +64,10 @@ class LiveInstrumentSpec:
     binance_symbol: str | None = None
     cnbc_symbol: str | None = None
     eltdx_symbol: str | None = None
-    eltdx_upgrades_delayed: bool = False
+    is_eltdx_enhance: bool = False
+    can_eltdx_upgrade_delayed: bool = False
     yahoo_symbol: str | None = None
-    yahoo_yield_percent: bool = False
+    is_yahoo_yield_percent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +144,7 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         is_yield_rate=True,
         cnbc_symbol="US10Y",
         yahoo_symbol="^TNX",
-        yahoo_yield_percent=True,
+        is_yahoo_yield_percent=True,
     ),
     LiveInstrumentSpec(
         group_key="us_treasury_yield",
@@ -155,7 +156,7 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         is_yield_rate=True,
         cnbc_symbol="US30Y",
         yahoo_symbol="^TYX",
-        yahoo_yield_percent=True,
+        is_yahoo_yield_percent=True,
     ),
     # Group 3: Precious Metals — Spot + Futures + SGE (5)
     LiveInstrumentSpec(
@@ -176,7 +177,8 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         session_kind="cme_23x5",
         cnbc_symbol="@GC.1",
         eltdx_symbol="16:GC00W",
-        eltdx_upgrades_delayed=True,
+        is_eltdx_enhance=True,
+        can_eltdx_upgrade_delayed=True,
         yahoo_symbol="GC=F",
     ),
     LiveInstrumentSpec(
@@ -197,7 +199,8 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         session_kind="cme_23x5",
         cnbc_symbol="@SI.1",
         eltdx_symbol="16:SI00W",
-        eltdx_upgrades_delayed=True,
+        is_eltdx_enhance=True,
+        can_eltdx_upgrade_delayed=True,
         yahoo_symbol="SI=F",
     ),
     LiveInstrumentSpec(
@@ -208,6 +211,7 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         currency="CNY",
         session_kind="cn_sge_fx",
         eltdx_symbol="46:Au99.99",
+        is_eltdx_enhance=True,
     ),
     # Group 4: DXY & Core FX (7)
     LiveInstrumentSpec(
@@ -229,6 +233,7 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         session_kind="cme_23x5",
         cnbc_symbol="CNH=",
         eltdx_symbol="10:USDCNH",
+        is_eltdx_enhance=True,
     ),
     LiveInstrumentSpec(
         group_key="fx_and_dxy",
@@ -239,6 +244,7 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         session_kind="cn_sge_fx",
         cnbc_symbol="CNY=",
         eltdx_symbol="10:USDCNY",
+        is_eltdx_enhance=True,
         yahoo_symbol="CNY=X",
     ),
     LiveInstrumentSpec(
@@ -434,7 +440,8 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         session_kind="cme_23x5",
         cnbc_symbol="@DJ.1",
         eltdx_symbol="18:YM00W",
-        eltdx_upgrades_delayed=True,
+        is_eltdx_enhance=True,
+        can_eltdx_upgrade_delayed=True,
         yahoo_symbol="YM=F",
     ),
     LiveInstrumentSpec(
@@ -445,12 +452,9 @@ LIVE_INSTRUMENT_SPECS: Final[tuple[LiveInstrumentSpec, ...]] = (
         currency="USD",
         session_kind="cn_sge_fx",
         eltdx_symbol="12:CNY0",
+        is_eltdx_enhance=True,
     ),
 )
-
-LIVE_SPECS_BY_TICKER: Final[dict[str, LiveInstrumentSpec]] = {
-    spec.ticker: spec for spec in LIVE_INSTRUMENT_SPECS
-}
 
 BINANCE_DASHBOARD_SYMBOLS: Final[tuple[str, ...]] = tuple(
     spec.binance_symbol
@@ -465,14 +469,10 @@ CNBC_DASHBOARD_SYMBOLS: Final[tuple[str, ...]] = tuple(
 # Zero-delay enhancement & primary extended-market symbols queried concurrently
 # within a 1.5s budget so GC/SI/YM upgrade 10m-delayed CNBC quotes and Au99.99/A50
 # populate directly without blocking the main response.
-ELTDX_ENHANCE_SYMBOLS: Final[tuple[str, ...]] = (
-    "16:GC00W",
-    "16:SI00W",
-    "18:YM00W",
-    "12:CNY0",
-    "46:Au99.99",
-    "10:USDCNH",
-    "10:USDCNY",
+ELTDX_ENHANCE_SYMBOLS: Final[tuple[str, ...]] = tuple(
+    spec.eltdx_symbol
+    for spec in LIVE_INSTRUMENT_SPECS
+    if spec.is_eltdx_enhance and spec.eltdx_symbol is not None
 )
 
 PAIRED_SPREAD_RULES: Final[dict[str, PairedSpreadRule]] = {

@@ -10,8 +10,8 @@ from ditto_data.live import (
     LiveMarketGroupKey,
     LiveMarketOverviewSnapshot,
     LiveQuoteFreshnessState,
+    PairedSpreadUnit,
 )
-from ditto_data.live.catalog import PairedSpreadUnit
 
 __all__ = [
     "LiveMarketGroupView",
@@ -68,7 +68,6 @@ class LiveMarketOverviewView:
     """Application-layer response view for ``GET /api/v1/markets/live-overview``."""
 
     fetched_at: datetime
-    cache_hit: bool
     degraded_sources: tuple[str, ...]
     groups: tuple[LiveMarketGroupView, ...]
 
@@ -84,7 +83,6 @@ class LiveMarketOverviewQueryService:
         snap = await self._live_service.get_overview()
         return LiveMarketOverviewView(
             fetched_at=snap.fetched_at,
-            cache_hit=snap.cache_hit,
             degraded_sources=snap.degraded_sources,
             groups=tuple(
                 LiveMarketGroupView(

@@ -6,7 +6,6 @@ export const marketsHandlers: RequestHandler[] = [
 		HttpResponse.json({
 			data: {
 				fetched_at: "2026-12-23T03:30:00Z",
-				cache_hit: false,
 				degraded_sources: [],
 				groups: [
 					{

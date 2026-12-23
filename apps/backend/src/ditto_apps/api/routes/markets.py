@@ -68,7 +68,6 @@ def _to_live_overview_response(
 ) -> LiveMarketOverviewResponse:
     return LiveMarketOverviewResponse(
         fetched_at=_iso_utc(view.fetched_at),
-        cache_hit=view.cache_hit,
         degraded_sources=list(view.degraded_sources),
         groups=[
             LiveMarketGroupResponse(

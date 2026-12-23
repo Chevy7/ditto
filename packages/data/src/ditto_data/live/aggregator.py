@@ -12,8 +12,7 @@ from weakref import WeakKeyDictionary
 
 from cachebox import TTLCache
 from ditto_kernel.reference import ReferenceReaderPort
-from ditto_platform.foundation import failure_detail
-from ditto_platform.foundation.observability import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.live.catalog import (
     BINANCE_DASHBOARD_SYMBOLS,
@@ -47,9 +46,11 @@ __all__ = [
 
 _CACHE_KEY: Final[str] = "live_market_overview"
 _DEFAULT_CACHE_TTL_SECONDS: Final[float] = 8.0
-_DEFAULT_ELTDX_BUDGET_SECONDS: Final[float] = 2.5
+_DEFAULT_ELTDX_BUDGET_SECONDS: Final[float] = 1.5
 _DEFAULT_YAHOO_FALLBACK_BUDGET_SECONDS: Final[float] = 3.0
 _MAX_YAHOO_CONCURRENCY: Final[int] = 4
+# Guard against frozen/mismatched eltdx futures overriding moving CNBC quotes.
+_MAX_ELTDX_UPGRADE_DIVERGENCE_RATIO: Final[float] = 0.05
 
 
 class BinanceLivePort(Protocol):
@@ -139,7 +140,7 @@ class LiveMarketOverviewSnapshot:
     """Complete Tier 2 in-memory snapshot returned by ``LiveMarketOverviewService``."""
 
     fetched_at: datetime
-    cache_hit: bool
+    is_cache_hit: bool
     degraded_sources: tuple[str, ...]
     groups: tuple[LiveMarketGroupRecord, ...]
 
@@ -155,14 +156,17 @@ class _CandidateQuote:
     is_realtime: bool
     market_state: str | None
     source_badge: str
+    volume: int = 0
 
 
-def _is_finite(value: float | None) -> bool:
-    return value is not None and math.isfinite(value)
+def _is_valid_price(value: float | None, *, allow_non_positive: bool) -> bool:
+    if value is None or not math.isfinite(value):
+        return False
+    return True if allow_non_positive else value > 0.0
 
 
 def _from_binance(item: BinanceTicker24hr) -> _CandidateQuote | None:
-    if not _is_finite(item.last_price) or item.last_price <= 0.0:
+    if not _is_valid_price(item.last_price, allow_non_positive=False):
         return None
     return _CandidateQuote(
         last_price=item.last_price,
@@ -177,8 +181,14 @@ def _from_binance(item: BinanceTicker24hr) -> _CandidateQuote | None:
     )
 
 
-def _from_cnbc(item: CnbcQuoteItem) -> _CandidateQuote | None:
-    if item.last is None or not math.isfinite(item.last):
+def _from_cnbc(
+    item: CnbcQuoteItem,
+    *,
+    allow_non_positive: bool,
+) -> _CandidateQuote | None:
+    if item.last is None or not _is_valid_price(
+        item.last, allow_non_positive=allow_non_positive
+    ):
         return None
     return _CandidateQuote(
         last_price=item.last,
@@ -193,9 +203,21 @@ def _from_cnbc(item: CnbcQuoteItem) -> _CandidateQuote | None:
     )
 
 
-def _from_eltdx(item: EldtxExQuote) -> _CandidateQuote | None:
-    if not _is_finite(item.last_price) or item.last_price <= 0.0:
+def _from_eltdx(
+    item: EldtxExQuote,
+    *,
+    spec: LiveInstrumentSpec,
+) -> _CandidateQuote | None:
+    if not _is_valid_price(item.last_price, allow_non_positive=False):
         return None
+    # Exchange-traded eltdx symbols with zero session volume & unchanged price indicate
+    # a holiday/closed session rather than live active ticks.
+    is_closed_holiday = (
+        spec.asset_class in {"futures", "commodity", "index"}
+        and item.volume == 0
+        and item.pre_close is not None
+        and math.isclose(item.last_price, item.pre_close, rel_tol=1e-9, abs_tol=1e-9)
+    )
     return _CandidateQuote(
         last_price=item.last_price,
         change_amount=item.change_amount,
@@ -204,21 +226,29 @@ def _from_eltdx(item: EldtxExQuote) -> _CandidateQuote | None:
         day_low=item.day_low,
         quote_time=item.fetched_at,
         is_realtime=True,
-        market_state=None,
+        market_state="CLOSED" if is_closed_holiday else None,
         source_badge="eltdx",
+        volume=item.volume,
     )
+
+
+def _yahoo_is_realtime(item: YahooQuoteSnapshot, spec: LiveInstrumentSpec) -> bool:
+    if item.exchange_data_delayed_by is not None:
+        return item.exchange_data_delayed_by <= 0
+    return spec.session_kind == "crypto_24x7" or spec.asset_class == "fx"
 
 
 def _from_yahoo(
     item: YahooQuoteSnapshot,
     *,
-    scale_yield_percent: bool,
+    spec: LiveInstrumentSpec,
 ) -> _CandidateQuote | None:
-    if not _is_finite(item.last_price):
+    divisor = 100.0 if spec.is_yahoo_yield_percent else 1.0
+    scaled_last = item.last_price / divisor
+    if not _is_valid_price(scaled_last, allow_non_positive=spec.is_yield_rate):
         return None
-    divisor = 100.0 if scale_yield_percent else 1.0
     return _CandidateQuote(
-        last_price=item.last_price / divisor,
+        last_price=scaled_last,
         change_amount=(
             item.change_amount / divisor if item.change_amount is not None else None
         ),
@@ -226,7 +256,7 @@ def _from_yahoo(
         day_high=item.day_high / divisor if item.day_high is not None else None,
         day_low=item.day_low / divisor if item.day_low is not None else None,
         quote_time=item.quote_time,
-        is_realtime=True,
+        is_realtime=_yahoo_is_realtime(item, spec),
         market_state=item.market_state,
         source_badge="Yahoo",
     )
@@ -266,6 +296,8 @@ def _attach_paired_spreads(
         ref = records_by_ticker.get(rule.reference_ticker)
         if target is None or ref is None:
             continue
+        if target.freshness_state == "stale" or ref.freshness_state == "stale":
+            continue
         if target.last_price is None or ref.last_price is None:
             continue
         spread = round(
@@ -292,11 +324,34 @@ def _select_primary_candidate(
         return _from_binance(item) if item is not None else None
     if spec.cnbc_symbol is not None:
         item = cnbc_map.get(spec.cnbc_symbol)
-        return _from_cnbc(item) if item is not None else None
+        return (
+            _from_cnbc(item, allow_non_positive=spec.is_yield_rate)
+            if item is not None
+            else None
+        )
     if spec.eltdx_symbol is not None:
         item = eltdx_map.get(spec.eltdx_symbol)
-        return _from_eltdx(item) if item is not None else None
+        return _from_eltdx(item, spec=spec) if item is not None else None
     return None
+
+
+def _can_eltdx_upgrade_reference(
+    spec: LiveInstrumentSpec,
+    *,
+    eltdx_cand: _CandidateQuote,
+    primary_record: LiveMarketQuoteRecord,
+) -> bool:
+    """Reject frozen/mismatched eltdx futures before upgrading a valid CNBC quote."""
+    if eltdx_cand.market_state == "CLOSED":
+        return False
+    if spec.asset_class == "futures" and eltdx_cand.volume <= 0:
+        return False
+    ref_price = primary_record.last_price
+    if ref_price is not None and ref_price > 0.0:
+        rel_diff = abs(eltdx_cand.last_price - ref_price) / ref_price
+        if rel_diff > _MAX_ELTDX_UPGRADE_DIVERGENCE_RATIO:
+            return False
+    return True
 
 
 class LiveMarketOverviewService:
@@ -323,26 +378,31 @@ class LiveMarketOverviewService:
     ) -> None:
         cfg = config or LiveMarketOverviewConfig()
         self._reference_store = reference_store
-        self._binance: BinanceLivePort = binance_client or BinanceVisionClient(
-            timeout=3.0,
-            max_attempts=1,
+        self._owned_clients: list[object] = []
+
+        self._binance = self._init_client(
+            binance_client,
+            lambda: BinanceVisionClient(timeout=3.0, max_attempts=1),
+            owns_injected=cfg.owns_clients,
         )
-        self._cnbc: CnbcLivePort = cnbc_client or CnbcBatchQuoteClient(
-            timeout=3.0,
-            min_request_interval=0.0,
+        self._cnbc = self._init_client(
+            cnbc_client,
+            lambda: CnbcBatchQuoteClient(timeout=3.0, min_request_interval=0.0),
+            owns_injected=cfg.owns_clients,
         )
-        self._yahoo: YahooLivePort = yahoo_client or YahooChartClient(
-            timeout=3.0,
-            min_request_interval=0.25,
-            max_attempts=1,
+        self._yahoo = self._init_client(
+            yahoo_client,
+            lambda: YahooChartClient(
+                timeout=3.0, min_request_interval=0.25, max_attempts=1
+            ),
+            owns_injected=cfg.owns_clients,
         )
-        self._eltdx: EldtxExLivePort = eltdx_client or EldtxExQuoteClient()
-        self._owns_clients = cfg.owns_clients or (
-            binance_client is None
-            and cnbc_client is None
-            and yahoo_client is None
-            and eltdx_client is None
+        self._eltdx = self._init_client(
+            eltdx_client,
+            EldtxExQuoteClient,
+            owns_injected=cfg.owns_clients,
         )
+
         self._cache: TTLCache[str, LiveMarketOverviewSnapshot] = TTLCache(
             maxsize=4,
             ttl=max(0.1, float(cfg.cache_ttl_seconds)),
@@ -356,11 +416,24 @@ class LiveMarketOverviewService:
             WeakKeyDictionary()
         )
 
+    def _init_client[T](
+        self,
+        provided: T | None,
+        factory: Callable[[], T],
+        *,
+        owns_injected: bool,
+    ) -> T:
+        if provided is None:
+            created = factory()
+            self._owned_clients.append(created)
+            return created
+        if owns_injected:
+            self._owned_clients.append(provided)
+        return provided
+
     def close(self) -> None:
-        """Close owned underlying clients cleanly on application shutdown."""
-        if not self._owns_clients:
-            return
-        for client in (self._binance, self._cnbc, self._yahoo, self._eltdx):
+        """Close internally created (or explicitly owned) clients on shutdown."""
+        for client in self._owned_clients:
             close_fn = getattr(client, "close", None)
             if callable(close_fn):
                 try:
@@ -371,6 +444,7 @@ class LiveMarketOverviewService:
                         event="live_market_client_close_error",
                         error=failure_detail(exc),
                     )
+        self._owned_clients.clear()
 
     def _get_loop_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
@@ -411,12 +485,12 @@ class LiveMarketOverviewService:
         """
         cached = self._cache.get(_CACHE_KEY)
         if cached is not None:
-            return replace(cached, cache_hit=True)
+            return replace(cached, is_cache_hit=True)
 
         async with self._get_loop_lock():
             cached_again = self._cache.get(_CACHE_KEY)
             if cached_again is not None:
-                return replace(cached_again, cache_hit=True)
+                return replace(cached_again, is_cache_hit=True)
 
             snapshot = await self._refresh_once()
             self._cache[_CACHE_KEY] = snapshot
@@ -515,15 +589,24 @@ class LiveMarketOverviewService:
         ]
         if not tasks:
             return {}, False
-        done, pending = await asyncio.wait(tasks, timeout=self._yahoo_budget)
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+
+        done: set[asyncio.Task[tuple[str, YahooQuoteSnapshot | None]]] = set()
+        pending: set[asyncio.Task[tuple[str, YahooQuoteSnapshot | None]]] = set(tasks)
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=self._yahoo_budget)
+        finally:
+            unfinished = [t for t in tasks if not t.done()]
+            for task in unfinished:
+                task.cancel()
+            if unfinished:
+                await asyncio.gather(*unfinished, return_exceptions=True)
 
         results: dict[str, YahooQuoteSnapshot] = {}
         any_failed = bool(pending)
         for task in done:
+            if task.cancelled():
+                any_failed = True
+                continue
             exc = task.exception()
             if exc is not None:
                 any_failed = True
@@ -544,17 +627,29 @@ class LiveMarketOverviewService:
         *,
         eltdx_map: dict[str, EldtxExQuote],
         now_utc: datetime,
+        reference_record: LiveMarketQuoteRecord | None = None,
     ) -> LiveMarketQuoteRecord | None:
         if spec.eltdx_symbol is None or spec.eltdx_symbol not in eltdx_map:
             return None
-        cand = _from_eltdx(eltdx_map[spec.eltdx_symbol])
+        cand = _from_eltdx(eltdx_map[spec.eltdx_symbol], spec=spec)
         if cand is None:
             return None
+        if reference_record is not None and not _can_eltdx_upgrade_reference(
+            spec, eltdx_cand=cand, primary_record=reference_record
+        ):
+            return None
+        if cand.market_state == "CLOSED":
+            return _build_record(
+                spec,
+                instrument_id=self._resolve_instrument_id(spec),
+                candidate=cand,
+                freshness="market_closed",
+            )
         freshness, needs_fb = classify_quote_freshness(
             session_kind=spec.session_kind,
             quote_time=cand.quote_time,
             is_realtime=True,
-            market_state=None,
+            market_state=cand.market_state,
             now_utc=now_utc,
         )
         if needs_fb:
@@ -587,13 +682,20 @@ class LiveMarketOverviewService:
         primary_record: LiveMarketQuoteRecord | None = None
         needs_fallback = primary_candidate is None
         if primary_candidate is not None:
-            freshness, needs_fallback = classify_quote_freshness(
-                session_kind=spec.session_kind,
-                quote_time=primary_candidate.quote_time,
-                is_realtime=primary_candidate.is_realtime,
-                market_state=primary_candidate.market_state,
-                now_utc=now_utc,
-            )
+            if (
+                primary_candidate.source_badge == "eltdx"
+                and primary_candidate.market_state == "CLOSED"
+            ):
+                freshness: LiveQuoteFreshnessState = "market_closed"
+                needs_fallback = False
+            else:
+                freshness, needs_fallback = classify_quote_freshness(
+                    session_kind=spec.session_kind,
+                    quote_time=primary_candidate.quote_time,
+                    is_realtime=primary_candidate.is_realtime,
+                    market_state=primary_candidate.market_state,
+                    now_utc=now_utc,
+                )
             primary_record = _build_record(
                 spec,
                 instrument_id=iid,
@@ -601,16 +703,18 @@ class LiveMarketOverviewService:
                 freshness=freshness,
             )
 
-        should_upgrade = needs_fallback or (
-            spec.eltdx_upgrades_delayed
+        is_delayed_upgrade = (
+            not needs_fallback
+            and spec.can_eltdx_upgrade_delayed
             and primary_record is not None
             and primary_record.freshness_state == "delayed_10m"
         )
-        if should_upgrade:
+        if needs_fallback or is_delayed_upgrade:
             upgraded = self._try_eltdx_candidate(
                 spec,
                 eltdx_map=eltdx_map,
                 now_utc=now_utc,
+                reference_record=primary_record if is_delayed_upgrade else None,
             )
             if upgraded is not None:
                 return upgraded, False
@@ -666,16 +770,12 @@ class LiveMarketOverviewService:
         remaining: list[LiveInstrumentSpec] = []
         for spec in unresolved:
             y_snap = yahoo_map.get(spec.ticker)
-            cand = (
-                _from_yahoo(y_snap, scale_yield_percent=spec.yahoo_yield_percent)
-                if y_snap is not None
-                else None
-            )
+            cand = _from_yahoo(y_snap, spec=spec) if y_snap is not None else None
             if cand is not None:
                 freshness, needs_fb = classify_quote_freshness(
                     session_kind=spec.session_kind,
                     quote_time=cand.quote_time,
-                    is_realtime=True,
+                    is_realtime=cand.is_realtime,
                     market_state=cand.market_state,
                     now_utc=now_utc,
                 )
@@ -782,7 +882,7 @@ class LiveMarketOverviewService:
 
         return LiveMarketOverviewSnapshot(
             fetched_at=now_utc,
-            cache_hit=False,
+            is_cache_hit=False,
             degraded_sources=tuple(dict.fromkeys(degraded)),
             groups=groups,
         )

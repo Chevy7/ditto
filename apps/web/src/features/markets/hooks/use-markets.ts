@@ -1,7 +1,10 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { type QueryClockKey, selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
-import { fetchEtfRotation, fetchIndustryHeatmap, fetchLiveMarketOverview, fetchMacroQuadrants } from "../api/markets";
+import { fetchEtfRotation, fetchIndustryHeatmap, fetchMacroQuadrants } from "../api/markets";
+import { liveMarketOverviewQueryOptions, liveOverviewKeys } from "../queries/live-overview";
+
+export { type LiveMarketOverviewQueryConfig, liveMarketOverviewQueryOptions } from "../queries/live-overview";
 
 function useActiveClockKey(): QueryClockKey {
 	const mode = useQueryClockStore((state) => state.mode);
@@ -33,29 +36,8 @@ export const marketsKeys = {
 	macro: (lookbackYears: number, clock: QueryClockKey) => [...marketsKeys.all, "macro", lookbackYears, clock] as const,
 	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
 	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
-	liveOverview: () => [...marketsKeys.all, "live-overview"] as const,
+	liveOverview: () => liveOverviewKeys.all,
 };
-
-export interface LiveMarketOverviewQueryConfig {
-	readonly enabled?: boolean;
-	readonly pollWhenVisible?: boolean;
-	readonly refetchIntervalMs?: number;
-}
-
-export function liveMarketOverviewQueryOptions(config: LiveMarketOverviewQueryConfig = {}) {
-	const enabled = config.enabled ?? true;
-	const pollWhenVisible = config.pollWhenVisible ?? true;
-	const intervalMs = config.refetchIntervalMs ?? 10_000;
-	return queryOptions({
-		queryKey: marketsKeys.liveOverview(),
-		queryFn: fetchLiveMarketOverview,
-		enabled,
-		staleTime: 7_500,
-		refetchOnWindowFocus: false,
-		refetchIntervalInBackground: false,
-		refetchInterval: enabled && pollWhenVisible ? intervalMs : false,
-	});
-}
 
 export function useLiveMarketOverview(enabled = true) {
 	const clockMode = useQueryClockStore((state) => state.mode);
