@@ -2291,7 +2291,10 @@ class Wave2EodSignalAutomation:
         bars: dict[int, _ExecBar],
         inst_meta: dict[int, InstrumentMasterRow],
     ) -> tuple[int, int, int]:
-        account = self._account_journal.get_account(binding.account_id)
+        journal = getattr(self, "_account_journal", None)
+        account = (
+            journal.get_account(binding.account_id) if journal is not None else None
+        )
         settlement_date = self._next_session_date(trade_date).isoformat()
         ref_field = "vwap" if binding.price_mode == "next_vwap" else "open"
         decision_at = datetime(
@@ -2388,8 +2391,8 @@ class Wave2EodSignalAutomation:
                     ),
                 )
                 pre_sell_events = (
-                    tuple(self._account_journal.list_events(account.account_id))
-                    if side == "sell" and account is not None
+                    tuple(journal.list_events(account.account_id))
+                    if side == "sell" and journal is not None and account is not None
                     else ()
                 )
                 receipt = self._operate_paper.execute(cmd)
