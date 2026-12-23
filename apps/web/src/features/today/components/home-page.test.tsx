@@ -619,5 +619,9 @@ describe("Today v2 (HomePage)", () => {
 		expect(strip).toHaveTextContent("ETF溢价 1");
 		expect(strip).toHaveTextContent("破1R止损 1");
 		expect(strip).toHaveTextContent("隔夜排雷 1");
+
+		// Switching QueryClock to historical mode must immediately clear live pre-open strip
+		useQueryClockStore.setState({ mode: "historical", asOfDate: "2025-06-01", phase: "POST_CLOSE" });
+		await waitFor(() => expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull());
 	});
 });

@@ -8,6 +8,7 @@ from typing import Protocol
 
 __all__ = [
     "DatasetWatermarkLike",
+    "IngestionRunLike",
     "Wave4WatermarkReaderPort",
 ]
 
@@ -36,9 +37,43 @@ class DatasetWatermarkLike(Protocol):
         ...
 
 
+class IngestionRunLike(Protocol):
+    """Minimal structural ingestion run shape needed for Wave 4 completion checks."""
+
+    @property
+    def wave(self) -> str:
+        """Wave identifier (e.g. ``wave4``)."""
+        ...
+
+    @property
+    def dataset_key(self) -> str:
+        """Canonical lake dataset identifier."""
+        ...
+
+    @property
+    def target_date(self) -> date | None:
+        """Target business date for this wave run."""
+        ...
+
+    @property
+    def status(self) -> str:
+        """Run status (running/success/empty_suspect/degraded/failed/skipped)."""
+        ...
+
+
 class Wave4WatermarkReaderPort(Protocol):
-    """Read-only port over dataset watermarks (keeps intraday decoupled)."""
+    """Read-only port over watermarks and wave runs (keeps intraday decoupled)."""
 
     def list_watermarks(self) -> Sequence[DatasetWatermarkLike]:
         """Return all persisted dataset watermarks."""
+        ...
+
+    def list_ingestion_runs(
+        self,
+        *,
+        wave: str | None = None,
+        dataset_key: str | None = None,
+        limit: int = 50,
+    ) -> Sequence[IngestionRunLike]:
+        """Return recent ingestion runs ordered newest-first."""
         ...

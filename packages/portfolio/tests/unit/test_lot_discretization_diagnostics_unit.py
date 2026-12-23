@@ -54,7 +54,7 @@ def test_lot_diagnostics_four_board_rules_and_small_account_warning() -> None:
     assert res.truncated_to_zero_count == 25
     assert res.l1_truncation_error_rate > L1_TRUNCATION_WARN_THRESHOLD
     assert res.idle_cash_drag_rate == pytest.approx(1.0)
-    assert res.needs_adjustment is True
+    assert res.is_adjustment_recommended is True
     assert res.recommended_max_positions is not None
     assert "588000.SH" in res.recommended_etf_tickers
     assert res.advice_summary is not None
@@ -128,6 +128,6 @@ def test_lot_diagnostics_exact_stepping_for_main_star_bse_etf_and_cb() -> None:
     assert by_id[4].min_buy_qty == 10
     assert by_id[4].buy_step_qty == 10
     assert res.excluded_over_cap_count == 0
-    assert res.needs_adjustment is False
+    assert res.is_adjustment_recommended is False
     assert res.l1_truncation_error_rate < L1_TRUNCATION_WARN_THRESHOLD
     assert res.advice_summary is None

@@ -43,11 +43,15 @@ __all__ = [
 type Wave4Status = Literal["ready", "pending", "unavailable"]
 _MIN_POINTS_FOR_DELTA: Final = 2
 
-WAVE4_CORE_DATASETS: Final[tuple[str, ...]] = (
+WAVE4_EVENT_DATASETS: Final[tuple[str, ...]] = (
     "fin_earnings_events",
     "corp_insider_trade_events",
     "corp_share_unlock_events",
-    "etf_nav_daily",
+)
+WAVE4_MORNING_REQUIRED_DATASETS: Final[tuple[str, ...]] = ("etf_nav_daily",)
+WAVE4_CORE_DATASETS: Final[tuple[str, ...]] = (
+    *WAVE4_EVENT_DATASETS,
+    *WAVE4_MORNING_REQUIRED_DATASETS,
 )
 WAVE4_CROSS_MARKET_DATASETS: Final[tuple[str, ...]] = (
     "idx_global_bar_daily",
@@ -55,6 +59,12 @@ WAVE4_CROSS_MARKET_DATASETS: Final[tuple[str, ...]] = (
     "fx_bar_daily",
     "commodity_spot_bar_daily",
     "rate_us_yield_daily",
+)
+_COMPLETED_WAVE4_RUN_STATUSES: Final[frozenset[str]] = frozenset(
+    {"success", "skipped", "degraded"}
+)
+_HEALTHY_EVENT_WATERMARK_STATUSES: Final[frozenset[str]] = frozenset(
+    {"ready", "degraded", "optional_skip"}
 )
 
 _NEGATIVE_EARNINGS_TYPES: Final[frozenset[str]] = frozenset(
@@ -120,52 +130,78 @@ def _resolve_prev_trading_day(
     return days[-1] if days else as_of_date - timedelta(days=1)
 
 
+def _max_gen_id(
+    current: int | None,
+    wm: DatasetWatermarkLike | None,
+) -> int | None:
+    if wm is None or wm.lake_generation_id is None:
+        return current
+    return (
+        wm.lake_generation_id
+        if current is None
+        else max(current, wm.lake_generation_id)
+    )
+
+
 def _check_wave4_readiness(
     catalog_store: Wave4WatermarkReaderPort | None,
     *,
-    prev_trading_day: date,
+    as_of_date: date,
 ) -> tuple[Wave4Status, tuple[str, ...], tuple[str, ...], int | None]:
+    """
+    Evaluate morning Wave 4 completion and per-dataset overnight readiness.
+
+    - Morning ``wave4`` datasets (``etf_nav_daily`` plus any seeded cross-market
+      tables) require an explicit completed ``wave="wave4"`` ingestion run for
+      ``target_date >= as_of_date``. This prevents false-green ``"ready"`` before
+      08:45 Wave 4 runs (even if Wave 2/3 wrote D-1 rows) and avoids false
+      ``"pending"`` on US holidays when Wave 4 succeeded/skipped with older bars.
+    - Sparse event tables (``fin_earnings_events``, ``corp_insider_trade_events``,
+      ``corp_share_unlock_events``) check watermark health (and no in-progress or
+      failed morning Wave 4 retry), avoiding false ``"pending"`` on quiet days
+      with zero new disclosures.
+    """
     if catalog_store is None:
         return "unavailable", (), (), None
     wms = {wm.dataset_key: wm for wm in catalog_store.list_watermarks()}
+    latest_wave4_run_status: dict[str, str] = {}
+    for run in catalog_store.list_ingestion_runs(wave="wave4", limit=100):
+        if run.target_date is None or run.target_date < as_of_date:
+            continue
+        if run.dataset_key not in latest_wave4_run_status:
+            latest_wave4_run_status[run.dataset_key] = run.status
+
     ready: list[str] = []
     pending: list[str] = []
     max_gen: int | None = None
 
-    for ds in WAVE4_CORE_DATASETS:
+    morning_datasets: list[str] = list(WAVE4_MORNING_REQUIRED_DATASETS)
+    morning_datasets.extend(ds for ds in WAVE4_CROSS_MARKET_DATASETS if ds in wms)
+    for ds in morning_datasets:
         wm = wms.get(ds)
-        if (
-            wm is not None
-            and wm.status == "ready"
-            and wm.latest_business_date is not None
-            and wm.latest_business_date >= prev_trading_day
+        run_status = latest_wave4_run_status.get(ds)
+        if run_status in _COMPLETED_WAVE4_RUN_STATUSES and (
+            wm is None or wm.status in _HEALTHY_EVENT_WATERMARK_STATUSES
         ):
             ready.append(ds)
-            if wm.lake_generation_id is not None:
-                max_gen = (
-                    wm.lake_generation_id
-                    if max_gen is None
-                    else max(max_gen, wm.lake_generation_id)
-                )
+            max_gen = _max_gen_id(max_gen, wm)
         else:
             pending.append(ds)
 
-    for ds in WAVE4_CROSS_MARKET_DATASETS:
+    for ds in WAVE4_EVENT_DATASETS:
         wm = wms.get(ds)
-        if wm is None:
-            continue
+        retry_status = latest_wave4_run_status.get(ds)
+        retry_blocked = (
+            retry_status is not None
+            and retry_status not in _COMPLETED_WAVE4_RUN_STATUSES
+        )
         if (
-            wm.status == "ready"
-            and wm.latest_business_date is not None
-            and wm.latest_business_date >= prev_trading_day
+            not retry_blocked
+            and wm is not None
+            and wm.status in _HEALTHY_EVENT_WATERMARK_STATUSES
         ):
             ready.append(ds)
-            if wm.lake_generation_id is not None:
-                max_gen = (
-                    wm.lake_generation_id
-                    if max_gen is None
-                    else max(max_gen, wm.lake_generation_id)
-                )
+            max_gen = _max_gen_id(max_gen, wm)
         else:
             pending.append(ds)
 
@@ -202,63 +238,89 @@ def _query_active_events_safe(
     return df
 
 
-def _collect_overnight_minefields(
+def _collect_earnings_minefields(
     lake_query: LakeQueryService,
     *,
     clock: QueryClock,
     overnight_start: date,
     instrument_ids: Sequence[int],
-) -> dict[int, list[OvernightMinefieldItem]]:
-    out: dict[int, list[OvernightMinefieldItem]] = {}
-
-    # 1. fin_earnings_events (negative forecast / downgrade / loss)
+    out: dict[int, list[OvernightMinefieldItem]],
+) -> None:
     earn_df = _query_active_events_safe(
         lake_query,
         "fin_earnings_events",
         clock=clock,
         instrument_ids=instrument_ids,
     )
-    if not earn_df.is_empty() and "available_date" in earn_df.columns:
-        recent = earn_df.filter(pl.col("available_date") >= pl.lit(overnight_start))
-        for row in recent.iter_rows(named=True):
-            ftype = str(row.get("forecast_type") or "").strip()
-            yoy_min = row.get("net_profit_yoy_min")
-            is_neg_yoy = (
-                isinstance(yoy_min, (int, float))
-                and math.isfinite(yoy_min)
-                and yoy_min < 0.0
+    if earn_df.is_empty() or "available_date" not in earn_df.columns:
+        return
+    recent = earn_df.filter(pl.col("available_date") >= pl.lit(overnight_start))
+    for row in recent.iter_rows(named=True):
+        ftype = str(row.get("forecast_type") or "").strip()
+        audit_res = str(row.get("audit_result") or "").strip()
+        is_nonstandard_audit = bool(audit_res) and ("标准无保留" not in audit_res)
+        yoy_min = row.get("net_profit_yoy_min")
+        is_neg_yoy = (
+            isinstance(yoy_min, (int, float))
+            and math.isfinite(yoy_min)
+            and yoy_min < 0.0
+        )
+        if not (
+            ftype in _NEGATIVE_EARNINGS_TYPES or is_neg_yoy or is_nonstandard_audit
+        ):
+            continue
+        iid = int(row["instrument_id"])
+        avail = row["available_date"]
+        if is_nonstandard_audit:
+            label = f"非标审计意见({audit_res})"
+        elif ftype:
+            label = ftype
+        elif isinstance(yoy_min, (int, float)):
+            label = f"净利同比下限 {float(yoy_min) * 100:.1f}%"
+        else:
+            label = "业绩风险"
+        out.setdefault(iid, []).append(
+            OvernightMinefieldItem(
+                instrument_id=iid,
+                dataset_key="fin_earnings_events",
+                category="earnings_warning",
+                available_date=avail,
+                summary=(
+                    f"隔夜新披露业绩/审计风险: {label} ({avail.isoformat()} 可见)"
+                ),
             )
-            if ftype in _NEGATIVE_EARNINGS_TYPES or is_neg_yoy:
-                iid = int(row["instrument_id"])
-                avail = row["available_date"]
-                label = (
-                    ftype
-                    if ftype
-                    else (
-                        f"净利同比下限 {float(yoy_min) * 100:.1f}%"
-                        if isinstance(yoy_min, (int, float))
-                        else "业绩风险"
-                    )
-                )
-                out.setdefault(iid, []).append(
-                    OvernightMinefieldItem(
-                        instrument_id=iid,
-                        dataset_key="fin_earnings_events",
-                        category="earnings_warning",
-                        available_date=avail,
-                        summary=(
-                            f"隔夜新披露业绩风险: {label} ({avail.isoformat()} 可见)"
-                        ),
-                    )
-                )
+        )
+
+
+def _collect_overnight_minefields(
+    lake_query: LakeQueryService,
+    *,
+    clock: QueryClock,
+    overnight_start: date,
+    instrument_ids: Sequence[int],
+    ready_datasets: frozenset[str],
+) -> dict[int, list[OvernightMinefieldItem]]:
+    out: dict[int, list[OvernightMinefieldItem]] = {}
+
+    if "fin_earnings_events" in ready_datasets:
+        _collect_earnings_minefields(
+            lake_query,
+            clock=clock,
+            overnight_start=overnight_start,
+            instrument_ids=instrument_ids,
+            out=out,
+        )
 
     # 2. corp_insider_trade_events (new insider reduction disclosure)
-    ins_df = _query_active_events_safe(
-        lake_query,
-        "corp_insider_trade_events",
-        clock=clock,
-        instrument_ids=instrument_ids,
-    )
+    if "corp_insider_trade_events" in ready_datasets:
+        ins_df = _query_active_events_safe(
+            lake_query,
+            "corp_insider_trade_events",
+            clock=clock,
+            instrument_ids=instrument_ids,
+        )
+    else:
+        ins_df = pl.DataFrame()
     if not ins_df.is_empty() and "available_date" in ins_df.columns:
         recent = ins_df.filter(pl.col("available_date") >= pl.lit(overnight_start))
         for row in recent.iter_rows(named=True):
@@ -284,12 +346,15 @@ def _collect_overnight_minefields(
             )
 
     # 3. corp_share_unlock_events (newly disclosed unlock within 30 days)
-    unl_df = _query_active_events_safe(
-        lake_query,
-        "corp_share_unlock_events",
-        clock=clock,
-        instrument_ids=instrument_ids,
-    )
+    if "corp_share_unlock_events" in ready_datasets:
+        unl_df = _query_active_events_safe(
+            lake_query,
+            "corp_share_unlock_events",
+            clock=clock,
+            instrument_ids=instrument_ids,
+        )
+    else:
+        unl_df = pl.DataFrame()
     if not unl_df.is_empty() and "available_date" in unl_df.columns:
         horizon = clock.as_of_date + timedelta(days=30)
         recent = unl_df.filter(
@@ -487,9 +552,9 @@ def evaluate_wave4_overnight_diff(
 
     wave4_status, ready_ds, pending_ds, cur_gen_id = _check_wave4_readiness(
         catalog_store,
-        prev_trading_day=prev_day,
+        as_of_date=as_of_date,
     )
-    if wave4_status != "ready":
+    if wave4_status == "unavailable" or not ready_ds:
         return OvernightDiffSnapshot(
             wave4_status=wave4_status,
             wave4_ready_datasets=ready_ds,
@@ -502,6 +567,7 @@ def evaluate_wave4_overnight_diff(
             cross_market_alerts=(),
         )
 
+    ready_set = frozenset(ready_ds)
     clock = QueryClock.pre_open(as_of_date)
     overnight_start = (
         pkg_date + timedelta(days=1) if pkg_date is not None else as_of_date
@@ -511,11 +577,16 @@ def evaluate_wave4_overnight_diff(
         clock=clock,
         overnight_start=overnight_start,
         instrument_ids=request.instrument_ids,
+        ready_datasets=ready_set,
     )
-    etf_navs = _load_preopen_etf_unit_navs(
-        lake_query,
-        clock=clock,
-        etf_instrument_ids=request.etf_instrument_ids,
+    etf_navs = (
+        _load_preopen_etf_unit_navs(
+            lake_query,
+            clock=clock,
+            etf_instrument_ids=request.etf_instrument_ids,
+        )
+        if "etf_nav_daily" in ready_set
+        else {}
     )
     cross_alerts = _collect_cross_market_overnight_alerts(
         lake_query,
@@ -525,7 +596,7 @@ def evaluate_wave4_overnight_diff(
         ready_datasets=ready_ds,
     )
     return OvernightDiffSnapshot(
-        wave4_status="ready",
+        wave4_status=wave4_status,
         wave4_ready_datasets=ready_ds,
         wave4_pending_datasets=pending_ds,
         signal_package_date=pkg_date,

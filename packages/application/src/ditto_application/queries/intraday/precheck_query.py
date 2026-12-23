@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Final, Literal
 
@@ -31,6 +31,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday._overnight_diff import (
     OvernightCrossMarketAlert,
     OvernightDiffRequest,
+    OvernightDiffSnapshot,
     OvernightMinefieldItem,
     Wave4Status,
     Wave4WatermarkReaderPort,
@@ -40,6 +41,7 @@ from ditto_application.queries.intraday.market_queries import fetch_live_full_qu
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
     ClockMode,
+    LiveSessionGate,
     MarketSessionState,
     default_cst_now,
     evaluate_live_session_gate,
@@ -54,7 +56,6 @@ __all__ = [
     "PreOpenCheckItemView",
     "PreOpenCheckQueryService",
     "PreOpenCheckView",
-    "PreOpenPlanCheckService",
     "Wave4Status",
     "Wave4WatermarkReaderPort",
 ]
@@ -268,56 +269,24 @@ class PreOpenCheckQueryService:
             clock_mode=clock_mode,
             as_of_date=as_of_date,
         )
+        header = _PreOpenHeader(
+            as_of_date=as_of_date,
+            account_id=account_id,
+            fetched_at=now_cst,
+            gate=gate,
+        )
         if not gate.allow_live_network:
-            return PreOpenCheckView(
-                as_of_date=as_of_date,
-                account_id=account_id,
+            return _build_pre_open_view(
+                header=header,
                 freshness_semantics="intraday_live_ephemeral",
-                market_session=gate.market_session,
-                short_circuited=True,
-                short_circuit_reason=gate.short_circuit_reason,
-                fetched_at=now_cst,
-                degraded_reason=None,
-                executable_count=0,
-                chase_warning_count=0,
-                tight_liquidity_count=0,
-                blocked_count=0,
-                items=(),
-                wave4_status=overnight.wave4_status,
-                wave4_ready_datasets=overnight.wave4_ready_datasets,
-                wave4_pending_datasets=overnight.wave4_pending_datasets,
-                signal_package_date=overnight.signal_package_date,
-                signal_package_lake_generation_id=(
-                    overnight.signal_package_lake_generation_id
-                ),
-                current_lake_generation_id=overnight.current_lake_generation_id,
-                cross_market_overnight_alerts=overnight.cross_market_alerts,
+                overnight=overnight,
             )
 
         if not resolved_pairs:
-            return PreOpenCheckView(
-                as_of_date=as_of_date,
-                account_id=account_id,
+            return _build_pre_open_view(
+                header=header,
                 freshness_semantics="intraday_live_ephemeral",
-                market_session=gate.market_session,
-                short_circuited=False,
-                short_circuit_reason=None,
-                fetched_at=now_cst,
-                degraded_reason=None,
-                executable_count=0,
-                chase_warning_count=0,
-                tight_liquidity_count=0,
-                blocked_count=0,
-                items=(),
-                wave4_status=overnight.wave4_status,
-                wave4_ready_datasets=overnight.wave4_ready_datasets,
-                wave4_pending_datasets=overnight.wave4_pending_datasets,
-                signal_package_date=overnight.signal_package_date,
-                signal_package_lake_generation_id=(
-                    overnight.signal_package_lake_generation_id
-                ),
-                current_lake_generation_id=overnight.current_lake_generation_id,
-                cross_market_overnight_alerts=overnight.cross_market_alerts,
+                overnight=overnight,
             )
 
         symbols = list(
@@ -387,32 +356,10 @@ class PreOpenCheckQueryService:
                     if assessment.verdict == "executable" and req_item.side == "buy"
                     else assessment.verdict
                 )
-                assessment = PreOpenLiquidityAssessment(
+                assessment = replace(
+                    assessment,
                     verdict=elevated_verdict,
-                    gap_pct=assessment.gap_pct,
-                    gap_atr=assessment.gap_atr,
-                    auction_vol_ratio=assessment.auction_vol_ratio,
-                    auction_trend_0920_0925=assessment.auction_trend_0920_0925,
-                    auction_price_change_0920_0925_pct=(
-                        assessment.auction_price_change_0920_0925_pct
-                    ),
-                    auction_unmatched_bias=assessment.auction_unmatched_bias,
-                    spread_bps=assessment.spread_bps,
-                    obi_5=assessment.obi_5,
-                    bid_depth_5_cny=assessment.bid_depth_5_cny,
-                    ask_depth_5_cny=assessment.ask_depth_5_cny,
-                    same_side_depth_5_cny=assessment.same_side_depth_5_cny,
-                    order_to_depth_ratio=assessment.order_to_depth_ratio,
-                    is_suspended=assessment.is_suspended,
-                    is_st=assessment.is_st,
-                    is_limit_up_blocked=assessment.is_limit_up_blocked,
-                    is_limit_down_blocked=assessment.is_limit_down_blocked,
-                    is_one_word_limit=assessment.is_one_word_limit,
                     reasons=assessment.reasons + extra_reasons,
-                    near_up_limit_warning=assessment.near_up_limit_warning,
-                    etf_nav_premium_rate=assessment.etf_nav_premium_rate,
-                    etf_nav_premium_warning=assessment.etf_nav_premium_warning,
-                    gap_below_stop_loss_warning=assessment.gap_below_stop_loss_warning,
                 )
             results.append(
                 PreOpenCheckItemView(
@@ -436,12 +383,6 @@ class PreOpenCheckQueryService:
                 )
             )
 
-        exec_n = sum(1 for r in results if r.assessment.verdict == "executable")
-        chase_n = sum(1 for r in results if r.assessment.verdict == "chase_warning")
-        tight_n = sum(1 for r in results if r.assessment.verdict == "tight_liquidity")
-        blocked_n = sum(
-            1 for r in results if r.assessment.verdict == "halted_or_limit_blocked"
-        )
         freshness: ApiIntradayFreshness = (
             quote_freshness
             if full_quotes
@@ -451,30 +392,59 @@ class PreOpenCheckQueryService:
                 else "intraday_live_ephemeral"
             )
         )
-        return PreOpenCheckView(
-            as_of_date=as_of_date,
-            account_id=account_id,
+        return _build_pre_open_view(
+            header=header,
             freshness_semantics=freshness,
-            market_session=gate.market_session,
-            short_circuited=False,
-            short_circuit_reason=None,
-            fetched_at=now_cst,
+            overnight=overnight,
             degraded_reason="; ".join(degraded_notes) if degraded_notes else None,
-            executable_count=exec_n,
-            chase_warning_count=chase_n,
-            tight_liquidity_count=tight_n,
-            blocked_count=blocked_n,
             items=tuple(results),
-            wave4_status=overnight.wave4_status,
-            wave4_ready_datasets=overnight.wave4_ready_datasets,
-            wave4_pending_datasets=overnight.wave4_pending_datasets,
-            signal_package_date=overnight.signal_package_date,
-            signal_package_lake_generation_id=(
-                overnight.signal_package_lake_generation_id
-            ),
-            current_lake_generation_id=overnight.current_lake_generation_id,
-            cross_market_overnight_alerts=overnight.cross_market_alerts,
         )
 
 
-PreOpenPlanCheckService = PreOpenCheckQueryService
+@dataclass(frozen=True, slots=True)
+class _PreOpenHeader:
+    as_of_date: date
+    account_id: str | None
+    fetched_at: datetime
+    gate: LiveSessionGate
+
+
+def _build_pre_open_view(
+    *,
+    header: _PreOpenHeader,
+    freshness_semantics: ApiIntradayFreshness,
+    overnight: OvernightDiffSnapshot,
+    degraded_reason: str | None = None,
+    items: tuple[PreOpenCheckItemView, ...] = (),
+) -> PreOpenCheckView:
+    short_circuited = not header.gate.allow_live_network
+    return PreOpenCheckView(
+        as_of_date=header.as_of_date,
+        account_id=header.account_id,
+        freshness_semantics=freshness_semantics,
+        market_session=header.gate.market_session,
+        short_circuited=short_circuited,
+        short_circuit_reason=(
+            header.gate.short_circuit_reason if short_circuited else None
+        ),
+        fetched_at=header.fetched_at,
+        degraded_reason=degraded_reason,
+        executable_count=sum(1 for r in items if r.assessment.verdict == "executable"),
+        chase_warning_count=sum(
+            1 for r in items if r.assessment.verdict == "chase_warning"
+        ),
+        tight_liquidity_count=sum(
+            1 for r in items if r.assessment.verdict == "tight_liquidity"
+        ),
+        blocked_count=sum(
+            1 for r in items if r.assessment.verdict == "halted_or_limit_blocked"
+        ),
+        items=items,
+        wave4_status=overnight.wave4_status,
+        wave4_ready_datasets=overnight.wave4_ready_datasets,
+        wave4_pending_datasets=overnight.wave4_pending_datasets,
+        signal_package_date=overnight.signal_package_date,
+        signal_package_lake_generation_id=overnight.signal_package_lake_generation_id,
+        current_lake_generation_id=overnight.current_lake_generation_id,
+        cross_market_overnight_alerts=overnight.cross_market_alerts,
+    )

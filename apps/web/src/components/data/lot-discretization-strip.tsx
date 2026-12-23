@@ -1,21 +1,3 @@
-export interface LotDiscretizationDiagnosticsDto {
-	readonly account_nav_cny: number;
-	readonly max_single_weight: number;
-	readonly target_count: number;
-	readonly realized_count: number;
-	readonly excluded_over_cap_count: number;
-	readonly truncated_to_zero_count: number;
-	readonly l1_truncation_error_rate: number;
-	readonly idle_cash_drag_rate: number;
-	readonly is_adjustment_recommended: boolean;
-	readonly recommended_max_positions?: number | null | undefined;
-	readonly recommended_etf_tickers?: readonly string[] | undefined;
-	readonly advice_summary?: string | null | undefined;
-	readonly target_weight_sum?: number | undefined;
-	readonly realized_weight_sum?: number | undefined;
-	readonly items?: readonly unknown[] | undefined;
-}
-
 export interface LotDiscretizationViewModel {
 	readonly accountNavCny: number;
 	readonly maxSingleWeight: number;
@@ -29,23 +11,6 @@ export interface LotDiscretizationViewModel {
 	readonly recommendedMaxPositions: number | null;
 	readonly recommendedEtfTickers: readonly string[];
 	readonly adviceSummary: string | null;
-}
-
-export function mapLotDiagnosticsDtoToViewModel(dto: LotDiscretizationDiagnosticsDto): LotDiscretizationViewModel {
-	return {
-		accountNavCny: dto.account_nav_cny,
-		maxSingleWeight: dto.max_single_weight,
-		targetCount: dto.target_count,
-		realizedCount: dto.realized_count,
-		excludedOverCapCount: dto.excluded_over_cap_count,
-		truncatedToZeroCount: dto.truncated_to_zero_count,
-		l1TruncationErrorRate: dto.l1_truncation_error_rate,
-		idleCashDragRate: dto.idle_cash_drag_rate,
-		isAdjustmentRecommended: dto.is_adjustment_recommended,
-		recommendedMaxPositions: dto.recommended_max_positions ?? null,
-		recommendedEtfTickers: dto.recommended_etf_tickers ?? [],
-		adviceSummary: dto.advice_summary ?? null,
-	};
 }
 
 export interface LotDiscretizationStripProps {

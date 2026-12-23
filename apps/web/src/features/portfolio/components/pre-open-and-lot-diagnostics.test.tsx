@@ -3,9 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LotDiscretizationStrip, mapLotDiagnosticsDtoToViewModel } from "@/components/data";
+import { LotDiscretizationStrip } from "@/components/data";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
+import { adaptLotDiagnosticsToViewModel } from "../api/signals";
 import { isAuctionAnomaly } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
@@ -49,7 +50,7 @@ afterEach(() => {
 
 describe("LotDiscretizationStrip & mapper", () => {
 	it("maps DTO fields and renders healthy vs warning (> 15% L1) states", () => {
-		const warnVm = mapLotDiagnosticsDtoToViewModel({
+		const warnVm = adaptLotDiagnosticsToViewModel({
 			account_nav_cny: 100_000,
 			max_single_weight: 0.25,
 			target_count: 5,
@@ -100,8 +101,13 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 	it("shows fail-closed amber Wave 4 pending badge and lot discretization warning strip", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
 		const capturedPreOpenBodies: Array<{
+			readonly as_of_date?: string;
 			readonly strategy_id?: string | null;
 			readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
+		}> = [];
+		const capturedLotBodies: Array<{
+			readonly phase?: string;
+			readonly items?: ReadonlyArray<Record<string, unknown>>;
 		}> = [];
 
 		server.use(
@@ -115,8 +121,14 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/signals/lot-diagnostics", () =>
-				HttpResponse.json({
+			http.post("/api/v1/portfolio/signals/lot-diagnostics", async ({ request }) => {
+				capturedLotBodies.push(
+					(await request.json()) as {
+						readonly phase?: string;
+						readonly items?: ReadonlyArray<Record<string, unknown>>;
+					},
+				);
+				return HttpResponse.json({
 					data: {
 						account_nav_cny: 100_000,
 						max_single_weight: 0.25,
@@ -134,11 +146,12 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 						advice_summary: "1手贵州茅台需 ¥150,000 超出 25% 单票上限，建议改配宽基 ETF。",
 						items: [],
 					},
-				}),
-			),
+				});
+			}),
 			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
 				capturedPreOpenBodies.push(
 					(await request.json()) as {
+						readonly as_of_date?: string;
 						readonly strategy_id?: string | null;
 						readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
 					},
@@ -210,6 +223,11 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 		const lotStrip = await screen.findByTestId("signals-lot-diagnostics-strip");
 		expect(lotStrip).toHaveTextContent("20.0%");
 		expect(screen.getByTestId("signals-lot-diagnostics-strip-advice")).toHaveTextContent("宽基 ETF");
+		// Verify strict LotBasketItemRequest schema (no forbidden ticker/name/reference_price keys)
+		await waitFor(() => expect(capturedLotBodies.length).toBeGreaterThan(0));
+		const lotItemKeys = Object.keys(capturedLotBodies[0]?.items?.[0] ?? {}).sort();
+		expect(lotItemKeys).toEqual(["instrument_id", "price", "target_weight"]);
+		expect(capturedLotBodies[0]?.phase).toBe("POST_CLOSE");
 
 		const preOpenBtn = screen.getByTestId("signals-pre-open-check-btn");
 		fireEvent.click(preOpenBtn);
@@ -221,6 +239,7 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 		await waitFor(() => expect(capturedPreOpenBodies.length).toBeGreaterThan(0));
 		const captured = capturedPreOpenBodies[0];
 		expect(captured?.strategy_id).toBe("strat-v3-1");
+		expect(captured?.as_of_date).not.toBe("2026-10-15"); // Uses live CST today, not stale D-1 signalDate
 		const postedItems = captured?.items ?? [];
 		expect(Number(postedItems[0]?.stop_loss_price)).toBeGreaterThan(0);
 	});

@@ -312,11 +312,13 @@ async def post_portfolio_signals_pre_open_check(
                     is_limit_up_blocked=row.assessment.is_limit_up_blocked,
                     is_limit_down_blocked=row.assessment.is_limit_down_blocked,
                     is_one_word_limit=row.assessment.is_one_word_limit,
-                    has_near_up_limit_warning=row.assessment.near_up_limit_warning,
+                    has_near_up_limit_warning=row.assessment.has_near_up_limit_warning,
                     etf_nav_premium_rate=row.assessment.etf_nav_premium_rate,
-                    has_etf_nav_premium_warning=row.assessment.etf_nav_premium_warning,
+                    has_etf_nav_premium_warning=(
+                        row.assessment.has_etf_nav_premium_warning
+                    ),
                     has_gap_below_stop_loss_warning=(
-                        row.assessment.gap_below_stop_loss_warning
+                        row.assessment.has_gap_below_stop_loss_warning
                     ),
                     overnight_minefields=[
                         OvernightMinefieldItemResponse(

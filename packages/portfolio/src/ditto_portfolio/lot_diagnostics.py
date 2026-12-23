@@ -93,7 +93,7 @@ class LotDiscretizationDiagnosticResult:
     realized_weight_sum: float
     l1_truncation_error_rate: float
     idle_cash_drag_rate: float
-    needs_adjustment: bool
+    is_adjustment_recommended: bool
     recommended_max_positions: int | None
     recommended_etf_tickers: tuple[str, ...]
     advice_summary: str | None
@@ -114,7 +114,6 @@ def _resolve_micro(target: LotDiscretizationTarget) -> InstrumentMicrostructure:
 def _recommend_position_count(
     *,
     account_nav_cny: float,
-    max_single_weight: float,
     items: Sequence[LotDiscretizationItemDiagnostic],
 ) -> int | None:
     """Find largest position count K whose median min-lot fits cleanly under cap."""
@@ -130,13 +129,9 @@ def _recommend_position_count(
         return None
     # Require target slot notional >= 2.0 * median_lot to keep L1 rounding <= ~0.12
     affordable_k = int(account_nav_cny // (median_lot * 2.0))
-    min_k_by_cap = math.ceil(1.0 / max_single_weight) if max_single_weight > 0.0 else 1
     if affordable_k < 1:
         return 1
-    bounded_k = max(min(affordable_k, len(items) - 1), 1)
-    if bounded_k < min_k_by_cap and affordable_k >= 1:
-        return bounded_k
-    return bounded_k
+    return max(min(affordable_k, len(items) - 1), 1)
 
 
 def compute_lot_size_discretization_diagnostics(
@@ -227,15 +222,14 @@ def compute_lot_size_discretization_diagnostics(
 
     l1_error = min(1.0, 0.5 * l1_sum)
     idle_cash_drag = min(1.0, max(0.0, target_w_sum - realized_w_sum))
-    needs_adjustment = l1_error > L1_TRUNCATION_WARN_THRESHOLD
+    is_adjustment_recommended = l1_error > L1_TRUNCATION_WARN_THRESHOLD
 
     rec_k: int | None = None
     rec_etfs: tuple[str, ...] = ()
     advice: str | None = None
-    if needs_adjustment:
+    if is_adjustment_recommended:
         rec_k = _recommend_position_count(
             account_nav_cny=account_nav_cny,
-            max_single_weight=eff_cap,
             items=rows,
         )
         rec_etfs = (
@@ -267,7 +261,7 @@ def compute_lot_size_discretization_diagnostics(
         realized_weight_sum=realized_w_sum,
         l1_truncation_error_rate=l1_error,
         idle_cash_drag_rate=idle_cash_drag,
-        needs_adjustment=needs_adjustment,
+        is_adjustment_recommended=is_adjustment_recommended,
         recommended_max_positions=rec_k,
         recommended_etf_tickers=rec_etfs,
         advice_summary=advice,

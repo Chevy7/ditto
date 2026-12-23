@@ -27,6 +27,7 @@ from ditto_application.queries.lot_diagnostics import (
 )
 from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
+    IngestionRunInput,
     LakeCatalogStore,
 )
 from ditto_data.errors import SourceFetchError
@@ -451,10 +452,10 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
     }
     assert len(res_pending.items) == 3
     by_id_p = {it.instrument_id: it for it in res_pending.items}
-    assert by_id_p[101].assessment.near_up_limit_warning is True
-    assert by_id_p[301].assessment.gap_below_stop_loss_warning is True
+    assert by_id_p[101].assessment.has_near_up_limit_warning is True
+    assert by_id_p[301].assessment.has_gap_below_stop_loss_warning is True
 
-    # Phase 2: Write Wave 4 datasets (including a FUTURE 2026-06-10 row sentinel!)
+    # Phase 2: Write Wave 4 datasets (including non-standard audit & FUTURE sentinel!)
     _write_rows(
         writer,
         "fin_earnings_events",
@@ -472,6 +473,21 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
                 "update_flag": 0,
                 "forecast_type": "首亏",
                 "net_profit_yoy_min": -0.45,
+            },
+            # Non-standard audit opinion disclosed overnight (must trigger minefield!)
+            {
+                "event_key": "audit-101-qualified",
+                "instrument_id": 101,
+                "event_type": "audit",
+                "period_end_date": date(2025, 12, 31),
+                "ann_date": date(2026, 6, 8),
+                "available_date": date(2026, 6, 9),
+                "superseded_date": date(9999, 12, 31),
+                "is_cancelled": False,
+                "event_stage": "initial",
+                "update_flag": 0,
+                "is_audit": True,
+                "audit_result": "保留意见",
             },
             # Future sentinel: available_date=2026-06-10 must not leak at PRE_OPEN!
             {
@@ -578,6 +594,31 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
         ],
     )
 
+    # Phase 2a: BEFORE morning Wave 4 runs for target_date=2026-06-09, even with
+    # D-1 rows written by Wave 2/3, wave4_status MUST remain 'pending' (no false green).
+    res_before_wave4 = svc.run_pre_open_check(
+        as_of_date=date(2026, 6, 9),
+        strategy_id="strat-s5c",
+        items=items,
+    )
+    assert res_before_wave4.wave4_status == "pending"
+    assert "etf_nav_daily" in res_before_wave4.wave4_pending_datasets
+    assert "idx_global_bar_daily" in res_before_wave4.wave4_pending_datasets
+
+    # Phase 2b: Morning 08:45 Wave 4 completes for target_date=2026-06-09.
+    for ds in ("etf_nav_daily", "idx_global_bar_daily"):
+        cat_store.record_ingestion_run(
+            IngestionRunInput(
+                wave="wave4",
+                dataset_key=ds,
+                target_date=date(2026, 6, 9),
+                status="success",
+                source="tushare",
+                rows_fetched=1,
+                rows_written=1,
+            )
+        )
+
     res_ready = svc.run_pre_open_check(
         as_of_date=date(2026, 6, 9),
         strategy_id="strat-s5c",
@@ -593,17 +634,18 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
     )
 
     by_id_r = {it.instrument_id: it for it in res_ready.items}
-    # 101 sees all 3 overnight minefields from available_date=2026-06-09
+    # 101 sees overnight forecast, non-standard audit, insider reduction & unlock
     assert {m.category for m in by_id_r[101].overnight_minefields} == {
         "earnings_warning",
         "insider_reduction",
         "share_unlock",
     }
+    assert any("保留意见" in m.summary for m in by_id_r[101].overnight_minefields)
     # 301 future sentinel (available_date=2026-06-10) MUST NOT leak!
     assert by_id_r[301].overnight_minefields == ()
     # 201 ETF uses D-1 unit_nav=4.00 (NOT future 4.10) -> +2.5% premium warning!
     assert by_id_r[201].assessment.etf_nav_premium_rate == pytest.approx(0.025)
-    assert by_id_r[201].assessment.etf_nav_premium_warning is True
+    assert by_id_r[201].assessment.has_etf_nav_premium_warning is True
 
     # Phase 3: eltdx fails -> Tencent fallback seamlessly supplies quotes!
     svc_fallback = PreOpenCheckQueryService(
@@ -733,7 +775,74 @@ def test_lot_size_diagnostics_service_promotion_and_real_account_nav(
     assert view.diagnostics.account_nav_cny == pytest.approx(100_000.0)
     # 600519.SH (100*1800=180k > 25k) and 688981.SH (200*150=30k > 25k)
     assert view.diagnostics.excluded_over_cap_count == 2
-    assert view.diagnostics.needs_adjustment is True
+    assert view.diagnostics.is_adjustment_recommended is True
+
+    # Board-filtered Draft (allowed_boards=('STAR',)) samples ONLY STAR instruments
+    star_spec = StrategySpec(
+        strategy_id="strat-star-only",
+        version=1,
+        name="科创板策略",
+        universe=UniverseMaskBlock(allowed_boards=("STAR",)),
+        alpha=AlphaRankingBlock(
+            composite_expression="close / ref(close, 20) - 1",
+            top_k=2,
+        ),
+        allocation=AllocationRebalanceBlock(max_single_weight=0.25),
+        created_at=now,
+        updated_at=now,
+    )
+    strat_store.save(star_spec)
+    star_view = svc.diagnose_strategy_promotion(
+        strategy_id="strat-star-only",
+        as_of_date=date(2026, 6, 8),
+        account_id="manual-small",
+    )
+    assert [it.instrument_id for it in star_view.diagnostics.items] == [301]
+    assert star_view.diagnostics.excluded_over_cap_count == 1
+
+    # Convertible bond (10+10) raw close resolution via cb_bar_daily
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=401,
+                ts_code="113050.SH",
+                ticker="113050",
+                name="南银转债",
+                asset_class="cb",
+                exchange="SSE",
+                board="cb",
+                list_date=date(2021, 7, 1),
+            )
+        ]
+    )
+    _write_rows(
+        writer,
+        "cb_bar_daily",
+        [
+            {
+                "instrument_id": 401,
+                "trade_date": date(2026, 6, 8),
+                "open": 120.0,
+                "high": 121.0,
+                "low": 119.0,
+                "close": 120.0,
+                "pre_close": 119.5,
+                "volume": 100_000.0,
+                "amount": 12_000_000.0,
+            }
+        ],
+    )
+    cb_res = svc.diagnose_basket(
+        as_of_date=date(2026, 6, 8),
+        account_nav_cny=100_000.0,
+        max_single_weight=0.50,
+        items=(LotBasketItemInput(instrument_id=401, target_weight=0.50, price=None),),
+    )
+    assert cb_res.items[0].price == pytest.approx(120.0)
+    assert cb_res.items[0].realized_qty == 410
+    assert cb_res.items[0].min_buy_qty == 10
+    assert cb_res.items[0].buy_step_qty == 10
+    assert cb_res.excluded_over_cap_count == 0
 
     basket_res = svc.diagnose_basket(
         as_of_date=date(2026, 6, 8),

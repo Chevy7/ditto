@@ -308,6 +308,7 @@ class LotDiagnosticsRequest(BaseModel):
     model_config = _REQUEST_CONFIG
 
     as_of_date: date = Field(strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     account_nav_cny: float | None = Field(default=None, gt=0.0)
     max_single_weight: float = Field(default=0.25, gt=0.0, le=1.0)
@@ -356,14 +357,6 @@ class LotDiscretizationDiagnosticsResponse(BaseModel):
     recommended_etf_tickers: tuple[str, ...] = ()
     advice_summary: str | None = None
     items: tuple[LotDiscretizationItemResponse, ...] = ()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"needs_adjustment": "is_adjustment_recommended"},
-        )
 
 
 class StrategyPromotionPrecheckResponse(BaseModel):

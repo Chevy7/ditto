@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: f49129ea6a222e5f380f3aa51021a87c9907e0e141a6316407ba4b18f5d8444c
+ * Schema SHA-256: b8f51ff51d9f8c42a40f96814c7c3dd1238f8fa72db1882ecb61d50df48de499
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -14622,6 +14622,12 @@ export interface components {
              * @default 0.25
              */
             max_single_weight: number;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
         };
         /**
          * LotDiscretizationDiagnosticsResponse

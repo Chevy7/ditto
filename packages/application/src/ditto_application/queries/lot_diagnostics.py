@@ -7,12 +7,14 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
     latest_series_value_on_or_before,
     load_raw_close_series,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import (
@@ -154,10 +156,12 @@ class LotSizeDiagnosticsQueryService:
     ) -> dict[InstrumentId, Decimal]:
         if not instrument_ids:
             return {}
+        unique_ids = list(dict.fromkeys(instrument_ids))
+        start_d = as_of_date - timedelta(days=20)
         series = load_raw_close_series(
             self._lake_query,
-            instrument_ids=list(dict.fromkeys(instrument_ids)),
-            start_date=as_of_date - timedelta(days=20),
+            instrument_ids=unique_ids,
+            start_date=start_d,
             end_date=as_of_date,
         )
         out: dict[InstrumentId, Decimal] = {}
@@ -165,6 +169,39 @@ class LotSizeDiagnosticsQueryService:
             px = latest_series_value_on_or_before(pts, as_of_date)
             if px is not None and px > Decimal("0"):
                 out[InstrumentId(iid)] = px
+
+        # Also resolve convertible bond raw closes from cb_bar_daily
+        missing_cb_ids = [
+            iid
+            for iid in unique_ids
+            if InstrumentId(iid) not in out
+            and (
+                (meta := self._reference_store.get_instrument(iid)) is not None
+                and meta.asset_class == "cb"
+            )
+        ]
+        if missing_cb_ids:
+            try:
+                cb_df = self._lake_query.query(
+                    "cb_bar_daily",
+                    clock=QueryClock.post_close(as_of_date),
+                    start_date=start_d,
+                    end_date=as_of_date,
+                    instrument_ids=missing_cb_ids,
+                )
+            except FileNotFoundError:
+                cb_df = None
+            if cb_df is not None and not cb_df.is_empty():
+                latest_cb = (
+                    cb_df.filter(pl.col("close").is_not_null() & (pl.col("close") > 0))
+                    .sort("trade_date")
+                    .group_by("instrument_id")
+                    .agg(pl.col("close").last().alias("close"))
+                )
+                for row in latest_cb.iter_rows(named=True):
+                    out[InstrumentId(int(row["instrument_id"]))] = Decimal(
+                        str(row["close"])
+                    )
         return out
 
     def diagnose_basket(
@@ -267,11 +304,25 @@ class LotSizeDiagnosticsQueryService:
                 if getattr(spec.universe, "asset_class", "stock") == "cb"
                 else "stock"
             )
+            explicit_ids = getattr(spec.universe, "instrument_ids", None)
+            explicit_id_set = {int(i) for i in explicit_ids} if explicit_ids else None
+            raw_boards = getattr(spec.universe, "allowed_boards", None)
+            allowed_board_set = (
+                {str(b).strip().lower() for b in raw_boards if str(b).strip()}
+                if raw_boards
+                else None
+            )
             candidates = [
                 row
                 for row in self._reference_store.list_instruments()
                 if row.asset_class == universe_asset
+                and (row.list_date is None or row.list_date <= as_of_date)
                 and (row.delist_date is None or row.delist_date > as_of_date)
+                and (explicit_id_set is None or row.instrument_id in explicit_id_set)
+                and (
+                    allowed_board_set is None
+                    or (row.board or "").strip().lower() in allowed_board_set
+                )
             ]
             # Deterministic sample: pick up to top_n instruments with valid raw closes
             sample_ids = [row.instrument_id for row in candidates[: max(top_n * 3, 40)]]

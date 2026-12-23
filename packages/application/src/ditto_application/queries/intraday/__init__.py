@@ -37,7 +37,6 @@ from ditto_application.queries.intraday.precheck_query import (
     PreOpenCheckItemView,
     PreOpenCheckQueryService,
     PreOpenCheckView,
-    PreOpenPlanCheckService,
     Wave4Status,
     Wave4WatermarkReaderPort,
 )
@@ -96,7 +95,6 @@ __all__ = [
     "PreOpenCheckItemView",
     "PreOpenCheckQueryService",
     "PreOpenCheckView",
-    "PreOpenPlanCheckService",
     "WatchlistEntryTarget",
     "Wave4Status",
     "Wave4WatermarkReaderPort",

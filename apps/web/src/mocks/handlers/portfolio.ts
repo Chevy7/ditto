@@ -1785,7 +1785,20 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 	http.post("/api/v1/portfolio/signals/lot-diagnostics", async ({ request }) => {
-		const body = (await request.json()) as components["schemas"]["LotDiagnosticsRequest"];
+		const rawBody = (await request.json()) as Record<string, unknown>;
+		const rawItems = Array.isArray(rawBody["items"]) ? (rawBody["items"] as Array<Record<string, unknown>>) : [];
+		const allowedItemKeys = new Set(["instrument_id", "target_weight", "price"]);
+		for (const item of rawItems) {
+			for (const key of Object.keys(item)) {
+				if (!allowedItemKeys.has(key)) {
+					return HttpResponse.json(
+						{ detail: `Extra inputs are not permitted: ${key}`, error_code: "VALIDATION_ERROR" },
+						{ status: 422 },
+					);
+				}
+			}
+		}
+		const body = rawBody as unknown as components["schemas"]["LotDiagnosticsRequest"];
 		const nav = body.account_nav_cny ?? 500_000;
 		const items = body.items.map((it) => {
 			const px = it.price ?? 20;

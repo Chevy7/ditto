@@ -146,10 +146,10 @@ class PreOpenLiquidityAssessment:
     is_limit_down_blocked: bool
     is_one_word_limit: bool
     reasons: tuple[str, ...]
-    near_up_limit_warning: bool = False
+    has_near_up_limit_warning: bool = False
     etf_nav_premium_rate: float | None = None
-    etf_nav_premium_warning: bool = False
-    gap_below_stop_loss_warning: bool = False
+    has_etf_nav_premium_warning: bool = False
+    has_gap_below_stop_loss_warning: bool = False
 
 
 def _positive_finite(value: float | None) -> float | None:
@@ -344,7 +344,7 @@ def _detect_limit_state(
     return limit_up_blocked, limit_down_blocked, is_one_word
 
 
-def _evaluate_d3_micro_warnings(
+def _evaluate_pre_open_micro_warnings(
     *,
     req: PreOpenEvaluationInput,
     resolved_open: float | None,
@@ -353,7 +353,7 @@ def _evaluate_d3_micro_warnings(
 ) -> tuple[bool, float | None, bool, bool, tuple[str, ...]]:
     """Evaluate 09:20 near up-limit, ETF unit_nav premium, and 1R stop gap."""
     extra_reasons: list[str] = []
-    near_up_limit_warning = False
+    has_near_up_limit_warning = False
     if (
         req.side == "buy"
         and resolved_open is not None
@@ -363,7 +363,7 @@ def _evaluate_d3_micro_warnings(
         exact_up_limit = resolved_prev * (1.0 + resolved_limit)
         dist_to_up = (exact_up_limit - resolved_open) / exact_up_limit
         if dist_to_up <= _NEAR_UP_LIMIT_THRESHOLD:
-            near_up_limit_warning = True
+            has_near_up_limit_warning = True
             extra_reasons.append(
                 f"09:20 auction price is within {max(0.0, dist_to_up) * 100:.2f}%"
                 " of up_limit (<= 0.50% chase/unfillable risk)"
@@ -371,34 +371,33 @@ def _evaluate_d3_micro_warnings(
 
     etf_unit_nav = _positive_finite(req.etf_unit_nav)
     etf_nav_premium_rate: float | None = None
-    etf_nav_premium_warning = False
+    has_etf_nav_premium_warning = False
     if resolved_open is not None and etf_unit_nav is not None:
         etf_nav_premium_rate = (resolved_open - etf_unit_nav) / etf_unit_nav
         if abs(etf_nav_premium_rate) > _ETF_NAV_PREMIUM_WARN_THRESHOLD:
-            etf_nav_premium_warning = True
+            has_etf_nav_premium_warning = True
             extra_reasons.append(
                 "ETF auction premium/discount vs unit_nav is "
                 f"{etf_nav_premium_rate * 100:+.2f}% (|rate| > 1.50%)"
             )
 
     stop_loss_px = _positive_finite(req.stop_loss_price)
-    gap_below_stop_loss_warning = False
+    has_gap_below_stop_loss_warning = False
     if (
-        req.side == "sell"
-        and stop_loss_px is not None
+        stop_loss_px is not None
         and resolved_open is not None
         and resolved_open < stop_loss_px
     ):
-        gap_below_stop_loss_warning = True
+        has_gap_below_stop_loss_warning = True
         extra_reasons.append(
             f"Auction price {resolved_open:.2f} gapped below 1R stop {stop_loss_px:.2f}"
         )
 
     return (
-        near_up_limit_warning,
+        has_near_up_limit_warning,
         etf_nav_premium_rate,
-        etf_nav_premium_warning,
-        gap_below_stop_loss_warning,
+        has_etf_nav_premium_warning,
+        has_gap_below_stop_loss_warning,
         tuple(extra_reasons),
     )
 
@@ -482,12 +481,12 @@ def evaluate_pre_open_and_liquidity(
         )
 
     (
-        near_up_limit_warning,
+        has_near_up_limit_warning,
         etf_nav_premium_rate,
-        etf_nav_premium_warning,
-        gap_below_stop_loss_warning,
+        has_etf_nav_premium_warning,
+        has_gap_below_stop_loss_warning,
         micro_reasons,
-    ) = _evaluate_d3_micro_warnings(
+    ) = _evaluate_pre_open_micro_warnings(
         req=req,
         resolved_open=resolved_open,
         resolved_prev=resolved_prev,
@@ -496,12 +495,14 @@ def evaluate_pre_open_and_liquidity(
     reasons.extend(micro_reasons)
     reasons.extend(book.warning_reasons)
 
-    has_d3_warning = (
-        near_up_limit_warning or etf_nav_premium_warning or gap_below_stop_loss_warning
+    has_micro_warning = (
+        has_near_up_limit_warning
+        or has_etf_nav_premium_warning
+        or has_gap_below_stop_loss_warning
     )
     if req.is_suspended or limit_up_blocked or limit_down_blocked:
         verdict: PrecheckVerdict = "halted_or_limit_blocked"
-    elif is_chase or has_d3_warning:
+    elif is_chase or has_micro_warning:
         verdict = "chase_warning"
     elif resolved_open is None:
         # Without any live price a green light would be a blind guess.
@@ -532,8 +533,8 @@ def evaluate_pre_open_and_liquidity(
         is_limit_down_blocked=limit_down_blocked,
         is_one_word_limit=is_one_word,
         reasons=tuple(reasons),
-        near_up_limit_warning=near_up_limit_warning,
+        has_near_up_limit_warning=has_near_up_limit_warning,
         etf_nav_premium_rate=etf_nav_premium_rate,
-        etf_nav_premium_warning=etf_nav_premium_warning,
-        gap_below_stop_loss_warning=gap_below_stop_loss_warning,
+        has_etf_nav_premium_warning=has_etf_nav_premium_warning,
+        has_gap_below_stop_loss_warning=has_gap_below_stop_loss_warning,
     )

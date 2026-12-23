@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import type { LotDiscretizationViewModel } from "@/components/data";
 
 export type TodaySignalRowResponse = components["schemas"]["TodaySignalRowResponse"];
 export type TodaySignalsResponse = components["schemas"]["TodaySignalsResponse"];
@@ -97,6 +98,23 @@ export async function diagnoseSignalBasketLots(
 		body,
 		...(signal ? { signal } : {}),
 	});
+}
+
+export function adaptLotDiagnosticsToViewModel(dto: LotDiscretizationDiagnosticsResponse): LotDiscretizationViewModel {
+	return {
+		accountNavCny: dto.account_nav_cny,
+		maxSingleWeight: dto.max_single_weight,
+		targetCount: dto.target_count,
+		realizedCount: dto.realized_count,
+		excludedOverCapCount: dto.excluded_over_cap_count,
+		truncatedToZeroCount: dto.truncated_to_zero_count,
+		l1TruncationErrorRate: dto.l1_truncation_error_rate,
+		idleCashDragRate: dto.idle_cash_drag_rate,
+		isAdjustmentRecommended: dto.is_adjustment_recommended,
+		recommendedMaxPositions: dto.recommended_max_positions ?? null,
+		recommendedEtfTickers: dto.recommended_etf_tickers ?? [],
+		adviceSummary: dto.advice_summary ?? null,
+	};
 }
 
 export async function fetchStrategyGenerationDiff(

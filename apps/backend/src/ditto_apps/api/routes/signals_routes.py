@@ -133,10 +133,11 @@ async def diagnose_signal_basket_lots(
     service: Annotated[LotSizeDiagnosticsQueryService, FromComponent()],
 ) -> APIResponse[LotDiscretizationDiagnosticsResponse]:
     """Diagnose real-account NAV lot-size truncation error & idle cash drag."""
+    effective_date = clock_daily_end_bound(body.as_of_date, body.phase)
     try:
         result = await asyncio.to_thread(
             service.diagnose_basket,
-            as_of_date=body.as_of_date,
+            as_of_date=effective_date,
             account_id=body.account_id,
             account_nav_cny=body.account_nav_cny,
             max_single_weight=body.max_single_weight,

@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
-	mapLotDiagnosticsDtoToViewModel,
 	type PreTrade1RApplyPayload,
 	type PreTrade1RCalcInput,
 	type PreTrade1RServerResult,
@@ -32,6 +31,7 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { recordManualAccountEvent } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
+	adaptLotDiagnosticsToViewModel,
 	diagnoseSignalBasketLots,
 	type PreOpenCheckItemResponse,
 	type PreOpenCheckResponse,
@@ -71,6 +71,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 
@@ -97,6 +98,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [serverSizeResult, setServerSizeResult] = useState<PreTrade1RServerResult | null>(null);
 	const sizeRequestSeqRef = useRef(0);
+	const preOpenSeqRef = useRef(0);
 	const selectedSignalIdRef = useRef<string | null>(null);
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
@@ -138,6 +140,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		setServerSizeResult(null);
 		setSelectedSignalId(null);
 		setQuickChartOpen(false);
+		preOpenSeqRef.current += 1;
 		setPreOpenResult(null);
 		setCheckedMicrostructure(null);
 		if (clockMode === "historical" && clockAsOfDate) {
@@ -478,6 +481,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	const preOpenMutation = useMutation({
 		mutationFn: async () => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不执行盘前实时预检");
+			const reqSeq = ++preOpenSeqRef.current;
 			const riskPctNum = Number(riskPctStr) / 100;
 			const items = signals.slice(0, 50).map((row) => {
 				const plan = getPlanForRow(row);
@@ -511,8 +515,12 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					: strategyFilterOptions.length === 1 && !strategyFilterOptions[0]!.isPortfolio
 						? strategyFilterOptions[0]!.id
 						: undefined;
+			const todayCst = shanghaiTodayIso();
+			const intendedDate = signals[0]?.intended_trade_date;
+			const preOpenAsOfDate =
+				clockMode === "live" ? (intendedDate && intendedDate >= todayCst ? intendedDate : todayCst) : signalDate;
 			const res = await runSignalsPreOpenCheck({
-				as_of_date: signalDate,
+				as_of_date: preOpenAsOfDate,
 				clock_mode: clockMode,
 				items,
 				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
@@ -534,9 +542,10 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					// Microstructure depth is best-effort enrichment
 				}
 			}
-			return { res, microItem };
+			return { reqSeq, res, microItem };
 		},
-		onSuccess: ({ res, microItem }) => {
+		onSuccess: ({ reqSeq, res, microItem }) => {
+			if (reqSeq !== preOpenSeqRef.current) return;
 			setPreOpenResult(res);
 			if (microItem) setCheckedMicrostructure(microItem);
 			setFeedback({
@@ -960,10 +969,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 				.slice(0, 100)
 				.map((row) => ({
 					instrument_id: row.instrument_id,
-					ticker: row.ticker,
-					name: row.name,
 					target_weight: row.target_weight,
-					reference_price: row.reference_price,
+					price: row.reference_price,
 				})),
 		[baseSignals],
 	);
@@ -973,6 +980,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			...signalsKeys.all,
 			"lot-diagnostics",
 			signalDate,
+			clockPhase,
 			effectiveManualId || "nav",
 			effectiveCapitalNum,
 			lotBasketItems.map((it) => `${it.instrument_id}:${it.target_weight.toFixed(4)}`).join(","),
@@ -981,6 +989,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			diagnoseSignalBasketLots(
 				{
 					as_of_date: signalDate,
+					phase: clockPhase,
 					...(effectiveManualId ? { account_id: effectiveManualId } : {}),
 					account_nav_cny: effectiveCapitalNum,
 					max_single_weight: 0.25,
@@ -988,7 +997,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 				},
 				signal,
 			),
-		select: mapLotDiagnosticsDtoToViewModel,
+		select: adaptLotDiagnosticsToViewModel,
 		enabled: lotBasketItems.length > 0,
 		staleTime: 60_000,
 		retry: false,
@@ -1005,6 +1014,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
 			setSignalDate(clamped);
+			preOpenSeqRef.current += 1;
+			setPreOpenResult(null);
+			setCheckedMicrostructure(null);
 			setFillDraft(null);
 			setVetoDraft(null);
 			setServerSizeResult(null);
@@ -1012,6 +1024,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		effectiveManualId,
 		setManualAccountId: (id: string) => {
 			setManualAccountId(id);
+			preOpenSeqRef.current += 1;
+			setPreOpenResult(null);
+			setCheckedMicrostructure(null);
 			setFillDraft(null);
 			setVetoDraft(null);
 			setServerSizeResult(null);

@@ -25,6 +25,9 @@ from fastapi.testclient import TestClient
 
 
 class _FakeLotDiagnosticsService:
+    def __init__(self) -> None:
+        self.last_basket_as_of_date: date | None = None
+
     def diagnose_basket(
         self,
         *,
@@ -34,6 +37,7 @@ class _FakeLotDiagnosticsService:
         account_nav_cny: float | None = None,
         max_single_weight: float = 0.25,
     ):
+        self.last_basket_as_of_date = as_of_date
         return compute_lot_size_discretization_diagnostics(
             account_nav_cny=account_nav_cny or 100_000.0,
             max_single_weight=max_single_weight,
@@ -85,26 +89,29 @@ class _FakeLotDiagnosticsService:
         )
 
 
-def _make_app() -> FastAPI:
+def _make_app() -> tuple[FastAPI, _FakeLotDiagnosticsService]:
+    fake = _FakeLotDiagnosticsService()
+
     class _Prov(Provider):
         scope = Scope.APP
 
         @provide
         def provide_lot_diag(self) -> LotSizeDiagnosticsQueryService:
-            return cast(LotSizeDiagnosticsQueryService, _FakeLotDiagnosticsService())
+            return cast(LotSizeDiagnosticsQueryService, fake)
 
     app = FastAPI()
     configure_exception_handlers(app)
     app.include_router(signals_routes.router, prefix="/api/v1")
     app.include_router(strategy_v3_routes.router, prefix="/api/v1")
     setup_dishka(make_async_container(_Prov()), app)
-    return app
+    return app, fake
 
 
 @pytest.mark.unit
 def test_lot_diagnostics_and_strategy_promotion_precheck_routes() -> None:
     """Validate POST lot-diagnostics and GET promotion-precheck routes & phase clamp."""
-    with TestClient(_make_app()) as client:
+    app, fake = _make_app()
+    with TestClient(app) as client:
         r_promo = client.get(
             "/api/v1/strategies/strat-1/promotion-precheck",
             params={
@@ -129,6 +136,7 @@ def test_lot_diagnostics_and_strategy_promotion_precheck_routes() -> None:
             "/api/v1/portfolio/signals/lot-diagnostics",
             json={
                 "as_of_date": "2026-06-09",
+                "phase": "PRE_OPEN",
                 "account_nav_cny": 100000.0,
                 "max_single_weight": 0.25,
                 "items": [
@@ -141,7 +149,25 @@ def test_lot_diagnostics_and_strategy_promotion_precheck_routes() -> None:
             },
         )
         assert r_lot.status_code == 200
+        assert fake.last_basket_as_of_date == date(2026, 6, 8)
         ldata = r_lot.json()["data"]
         assert ldata["excluded_over_cap_count"] == 1
         assert ldata["l1_truncation_error_rate"] > 0.15
         assert ldata["is_adjustment_recommended"] is True
+
+        # Reject forbidden extra keys (matches frontend contract safety)
+        r_extra = client.post(
+            "/api/v1/portfolio/signals/lot-diagnostics",
+            json={
+                "as_of_date": "2026-06-09",
+                "items": [
+                    {
+                        "instrument_id": 301,
+                        "ticker": "688981.SH",
+                        "target_weight": 0.5,
+                        "reference_price": 150.0,
+                    }
+                ],
+            },
+        )
+        assert r_extra.status_code == 422

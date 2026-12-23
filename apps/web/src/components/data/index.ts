@@ -74,11 +74,9 @@ export {
 	type LiveMarketPulseViewModel,
 } from "./live-market-pulse-bar";
 export {
-	type LotDiscretizationDiagnosticsDto,
 	LotDiscretizationStrip,
 	type LotDiscretizationStripProps,
 	type LotDiscretizationViewModel,
-	mapLotDiagnosticsDtoToViewModel,
 } from "./lot-discretization-strip";
 export {
 	MacroMiniChart,

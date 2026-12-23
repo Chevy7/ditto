@@ -3,12 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import {
-	BACKTEST_EXECUTION_STAGES,
-	LotDiscretizationStrip,
-	mapLotDiagnosticsDtoToViewModel,
-	StageProgressBar,
-} from "@/components/data";
+import { BACKTEST_EXECUTION_STAGES, LotDiscretizationStrip, StageProgressBar } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
@@ -19,6 +14,7 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategy,
+	adaptStrategyPromotionPrecheck,
 	archiveStrategy,
 	cloneStrategy,
 	deleteDraftStrategy,
@@ -245,6 +241,7 @@ export function StrategyStudioPage({
 		queryKey: [
 			...strategyKeys.detail(strategyId),
 			"promotion-precheck",
+			draft?.spec_hash ?? "",
 			anchorDate,
 			clockPhase,
 			paperBindingMode === "bind_existing" ? targetPaperAccountId : "",
@@ -261,7 +258,7 @@ export function StrategyStudioPage({
 				},
 				signal,
 			),
-		select: (dto) => mapLotDiagnosticsDtoToViewModel(dto.diagnostics),
+		select: adaptStrategyPromotionPrecheck,
 		enabled: Boolean(isDraft),
 		staleTime: 60_000,
 		retry: false,
@@ -296,6 +293,7 @@ export function StrategyStudioPage({
 				text: `已保存草稿 v${updated.version}（spec_hash ${shortIdentity(updated.spec_hash)}）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.diff(strategyId) });
+			void queryClient.invalidateQueries({ queryKey: [...strategyKeys.detail(strategyId), "promotion-precheck"] });
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.list() });
 		},
 		onError: (err) => setFeedback({ kind: "error", text: `保存草稿失败：${describeApiError(err)}` }),

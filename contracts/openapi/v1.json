@@ -28483,6 +28483,15 @@
             "maximum": 1.0,
             "title": "Max Single Weight",
             "type": "number"
+          },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
           }
         },
         "required": [
