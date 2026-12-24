@@ -11,11 +11,11 @@ import {
 	type MarketCatalogInstrument,
 	MarketsPage as MarketsView,
 	type MarketsViewMode,
+	useCurrentMarketContext,
 	WatchlistPage as WatchlistView,
 } from "@/features/markets";
 import { useQueryClockStore } from "@/features/shell";
-import { closeReadinessKey, fetchCloseReadiness } from "@/features/today";
-import { useCurrentMarketContext } from "@/workflows/market-context";
+import { todayQueries } from "@/features/today";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { ETFCandidates } from "./etf-candidates";
 
@@ -48,8 +48,7 @@ function useMarketCatalogSummary(filter: InstrumentCatalogFilter = {}) {
  */
 function useMarketObservationDates() {
 	return useQuery({
-		queryKey: closeReadinessKey(""),
-		queryFn: () => fetchCloseReadiness(""),
+		...todayQueries.closeReadiness(""),
 		staleTime: 60_000,
 		select: ({ workstationBaseline }): MarketAssetLatestDates => {
 			const stock = workstationBaseline?.scope_through["csi_a_share"] ?? null;

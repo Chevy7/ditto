@@ -1,7 +1,7 @@
 import createOpenApiClient, { type Client, type ClientPathsWithMethod, type MaybeOptionalInit } from "openapi-fetch";
 import { readWebBuildMetadata } from "./build-metadata";
 import { ApiError, type ApiValidationIssue } from "./errors";
-import { operationRequestContracts, operationResponseContracts } from "./generated/operation-contracts";
+import { type OperationSuccessContract, operationSuccessContracts } from "./generated/operation-contracts";
 import type { paths } from "./generated/schema";
 import { readRuntimeConfig, resolveApiBaseUrl } from "./runtime-config";
 
@@ -119,99 +119,16 @@ type UntypedRequest = (
 	path: string,
 	init?: Readonly<Record<string, unknown>>,
 ) => Promise<ApiFetchResult>;
-type RuntimeResponseContract = Readonly<Record<string, readonly string[]>>;
-type RuntimeOperationContracts = Readonly<Record<string, RuntimeResponseContract>>;
-type RequestParameterLocation = "cookie" | "header" | "path" | "query";
-type RuntimeRequestContract = Readonly<{
-	parameters: Readonly<Partial<Record<RequestParameterLocation, readonly string[]>>>;
-}>;
-type RuntimeOperationRequestContracts = Readonly<Record<string, RuntimeRequestContract>>;
 
-const runtimeOperationContracts: RuntimeOperationContracts = Object.freeze(
-	Object.fromEntries(
-		Object.entries(operationResponseContracts).map(([operation, responses]) => [
-			operation,
-			Object.freeze(
-				Object.fromEntries(
-					Object.entries(responses).map(([status, mediaTypes]) => [status, Object.freeze([...mediaTypes])]),
-				),
-			),
-		]),
-	),
-);
+const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "timeoutMs"]);
+const REQUEST_PARAMETER_LOCATIONS = new Set(["cookie", "header", "path", "query"]);
+const TRANSPORT_CONTRACT_HEADER = "x-ditto-api-contract-version";
+const JSON_MEDIA_TYPES = Object.freeze(["application/json"] as const);
 
-const runtimeOperationRequestContracts: RuntimeOperationRequestContracts = Object.freeze(
-	Object.fromEntries(
-		Object.entries(operationRequestContracts).map(([operation, request]) => [
-			operation,
-			Object.freeze({
-				parameters: Object.freeze(
-					Object.fromEntries(
-						Object.entries(request.parameters).map(([location, names]) => [location, Object.freeze([...names])]),
-					),
-				),
-			}),
-		]),
-	),
-);
-
-function ownPlainDataProperties(value: unknown, boundary: string): ReadonlyMap<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw new TypeError(`${boundary} must be a plain object`);
-	}
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const prototype = Object.getPrototypeOf(value) as unknown;
-	if (prototype !== Object.prototype && prototype !== null) {
-		throw new TypeError(`${boundary} must be a plain object`);
-	}
-	const descriptors = Object.getOwnPropertyDescriptors(value);
-	const properties = new Map<string, unknown>();
-	for (const key of Reflect.ownKeys(descriptors)) {
-		if (typeof key !== "string") throw new TypeError(`${boundary} must not contain symbol properties`);
-		const descriptor = descriptors[key];
-		if (!descriptor?.enumerable) throw new TypeError(`${boundary}.${key} must be enumerable`);
-		if (!("value" in descriptor)) throw new TypeError(`${boundary}.${key} must not be an accessor property`);
-		properties.set(key, descriptor.value);
-	}
-	return properties;
-}
-
-function snapshotJsonValue(value: unknown, boundary: string, ancestors = new Set<object>()): unknown {
-	if (value === null || value === undefined || typeof value === "string" || typeof value === "boolean") return value;
-	if (typeof value === "number") {
-		if (!Number.isFinite(value)) throw new TypeError(`${boundary} must contain only finite JSON numbers`);
-		if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
-			throw new TypeError(`${boundary} contains an unsafe integer`);
-		}
-		return value;
-	}
-	if (typeof value !== "object") throw new TypeError(`${boundary} must contain only JSON-compatible values`);
-	if (ancestors.has(value)) throw new TypeError(`${boundary} must not contain cyclic values`);
-	ancestors.add(value);
-	try {
-		if (Array.isArray(value)) {
-			const descriptors = Object.getOwnPropertyDescriptors(value);
-			const keys = Reflect.ownKeys(descriptors);
-			for (const key of keys) {
-				if (typeof key !== "string" || (key !== "length" && !/^(?:0|[1-9]\d*)$/u.test(key))) {
-					throw new TypeError(`${boundary} must be a plain JSON array`);
-				}
-			}
-			return Array.from({ length: value.length }, (_unused, index) => {
-				const descriptor = descriptors[String(index)];
-				if (!descriptor?.enumerable || !("value" in descriptor)) {
-					throw new TypeError(`${boundary}[${index}] must be an enumerable data property`);
-				}
-				return snapshotJsonValue(descriptor.value, `${boundary}[${index}]`, ancestors);
-			});
-		}
-		const snapshot = Object.create(null) as Record<string, unknown>;
-		for (const [key, propertyValue] of ownPlainDataProperties(value, boundary)) {
-			snapshot[key] = snapshotJsonValue(propertyValue, `${boundary}.${key}`, ancestors);
-		}
-		return snapshot;
-	} finally {
-		ancestors.delete(value);
-	}
+	return prototype === Object.prototype || prototype === null;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -249,16 +166,7 @@ function rfc9457Issues(value: unknown): readonly ApiValidationIssue[] {
 		const code = optionalString(issue["code"]);
 		const detail = optionalString(issue["detail"]);
 		if (!pointer || !code || !detail) return [];
-		return [
-			{
-				pointer,
-				code,
-				detail,
-				location: pointerToLocation(pointer),
-				message: detail,
-				type: code,
-			},
-		];
+		return [{ pointer, code, detail, location: pointerToLocation(pointer), message: detail, type: code }];
 	});
 }
 
@@ -323,62 +231,38 @@ function contractMismatch(
 	});
 }
 
-function responseContract(result: ApiFetchResult, method: HttpMethod, path: string): readonly string[] {
-	const operation = `${method} ${path}`;
-	const responses = runtimeOperationContracts[operation];
-	if (!responses) {
-		throw contractMismatch(result, `operation ${operation} is absent from the runtime contract`, {
-			method,
-			path,
-			status: result.response.status,
-		});
-	}
-	const status = result.response.status;
-	const exact = responses[String(status)];
-	if (exact) return exact;
-	const wildcard = status >= 100 && status <= 599 ? responses[`${Math.floor(status / 100)}XX`] : undefined;
-	if (wildcard) return wildcard;
-	const isSuccess = status >= 200 && status <= 299;
-	if (!isSuccess && responses["default"]) return responses["default"];
-	throw contractMismatch(result, `status ${status} is not declared for ${operation}`, {
-		declaredStatuses: Object.keys(responses),
-		method,
-		path,
-		status,
-	});
-}
+const MEDIA_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 type ParsedMediaType = {
+	readonly essence: string;
 	readonly type: string;
 	readonly subtype: string;
 	readonly parameters: ReadonlyMap<string, string>;
 };
 
-const MEDIA_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
-
-function mediaTypeSections(value: string): readonly string[] | undefined {
+function splitMediaSections(value: string): readonly string[] | undefined {
 	const sections: string[] = [];
 	let start = 0;
 	let quoted = false;
 	let escaped = false;
-	for (let index = 0; index < value.length; index += 1) {
-		const character = value[index];
-		if (character === undefined || (character.charCodeAt(0) < 32 && character !== "\t")) return undefined;
+	for (let i = 0; i < value.length; i += 1) {
+		const ch = value[i];
+		if (ch === undefined || (ch.charCodeAt(0) < 32 && ch !== "\t")) return undefined;
 		if (escaped) {
 			escaped = false;
 			continue;
 		}
-		if (quoted && character === "\\") {
+		if (quoted && ch === "\\") {
 			escaped = true;
 			continue;
 		}
-		if (character === '"') {
+		if (ch === '"') {
 			quoted = !quoted;
 			continue;
 		}
-		if (character === ";" && !quoted) {
-			sections.push(value.slice(start, index).trim());
-			start = index + 1;
+		if (ch === ";" && !quoted) {
+			sections.push(value.slice(start, i).trim());
+			start = i + 1;
 		}
 	}
 	if (quoted || escaped) return undefined;
@@ -386,34 +270,35 @@ function mediaTypeSections(value: string): readonly string[] | undefined {
 	return sections;
 }
 
-function mediaParameterValue(value: string): string | undefined {
+function decodeMediaParamValue(value: string): string | undefined {
 	if (!value.startsWith('"')) return MEDIA_TOKEN.test(value) ? value : undefined;
 	if (value.length < 2 || !value.endsWith('"')) return undefined;
 	let decoded = "";
 	let escaped = false;
-	for (const character of value.slice(1, -1)) {
+	for (const ch of value.slice(1, -1)) {
 		if (escaped) {
-			decoded += character;
+			decoded += ch;
 			escaped = false;
-		} else if (character === "\\") {
+		} else if (ch === "\\") {
 			escaped = true;
-		} else if (character === '"' || character.charCodeAt(0) < 32) {
+		} else if (ch === '"' || ch.charCodeAt(0) < 32) {
 			return undefined;
 		} else {
-			decoded += character;
+			decoded += ch;
 		}
 	}
 	return escaped ? undefined : decoded;
 }
 
-function parseMediaType(value: string): ParsedMediaType | undefined {
-	const sections = mediaTypeSections(value.trim());
-	const essence = sections?.[0];
-	if (!sections || !essence || essence.split("/").length !== 2) return undefined;
-	const [rawType, rawSubtype] = essence.split("/", 2).map((part) => part.trim());
+function parseMediaType(headerValue: string | null): ParsedMediaType | undefined {
+	if (!headerValue) return undefined;
+	const parts = splitMediaSections(headerValue.trim());
+	const rawEssence = parts?.[0] ?? "";
+	const slash = rawEssence.indexOf("/");
+	if (!parts || slash <= 0 || rawEssence.indexOf("/", slash + 1) !== -1) return undefined;
+	const rawType = rawEssence.slice(0, slash).trim();
+	const rawSubtype = rawEssence.slice(slash + 1).trim();
 	if (
-		!rawType ||
-		!rawSubtype ||
 		(rawType !== "*" && !MEDIA_TOKEN.test(rawType)) ||
 		(rawSubtype !== "*" && !MEDIA_TOKEN.test(rawSubtype)) ||
 		(rawType === "*" && rawSubtype !== "*")
@@ -421,21 +306,34 @@ function parseMediaType(value: string): ParsedMediaType | undefined {
 		return undefined;
 	}
 	const parameters = new Map<string, string>();
-	for (const section of sections.slice(1)) {
-		const separator = section.indexOf("=");
-		if (separator <= 0) return undefined;
-		const name = section.slice(0, separator).trim().toLowerCase();
-		const value = mediaParameterValue(section.slice(separator + 1).trim());
-		if (!MEDIA_TOKEN.test(name) || value === undefined || parameters.has(name)) return undefined;
-		parameters.set(name, name === "charset" ? value.toLowerCase() : value);
+	for (const seg of parts.slice(1)) {
+		const eq = seg.indexOf("=");
+		if (eq <= 0) return undefined;
+		const name = seg.slice(0, eq).trim().toLowerCase();
+		const val = decodeMediaParamValue(seg.slice(eq + 1).trim());
+		if (!MEDIA_TOKEN.test(name) || val === undefined || parameters.has(name)) return undefined;
+		parameters.set(name, name === "charset" ? val.toLowerCase() : val);
 	}
-	return { type: rawType.toLowerCase(), subtype: rawSubtype.toLowerCase(), parameters };
+	const type = rawType.toLowerCase();
+	const subtype = rawSubtype.toLowerCase();
+	return { essence: `${type}/${subtype}`, type, subtype, parameters };
 }
 
-export function mediaTypeSatisfiesContract(actualValue: string, declaredValue: string): boolean {
-	const actual = parseMediaType(actualValue);
+function isJsonMedia(parsed: ParsedMediaType | undefined): boolean {
+	if (!parsed) return false;
+	return parsed.subtype === "json" || parsed.subtype.endsWith("+json");
+}
+
+function declaredSuccessMediaTypes(contract: OperationSuccessContract, status: number): readonly string[] | undefined {
+	if (typeof contract === "number") {
+		return status === contract ? JSON_MEDIA_TYPES : undefined;
+	}
+	return contract[String(status)] ?? contract["2XX"];
+}
+
+function matchesDeclaredMedia(actual: ParsedMediaType, declaredValue: string): boolean {
 	const declared = parseMediaType(declaredValue);
-	if (!actual || !declared) return false;
+	if (!declared) return false;
 	if (declared.type !== "*" && declared.type !== actual.type) return false;
 	if (declared.subtype !== "*" && declared.subtype !== actual.subtype) return false;
 	for (const [name, value] of declared.parameters) {
@@ -444,34 +342,68 @@ export function mediaTypeSatisfiesContract(actualValue: string, declaredValue: s
 	return true;
 }
 
-function validateResponseMediaType(
-	result: ApiFetchResult,
-	method: HttpMethod,
-	path: string,
-	declaredMediaTypes: readonly string[],
-): void {
-	const raw = result.response.headers.get("Content-Type");
-	const actual = raw?.trim();
-	const payload = result.response.ok ? result.data : result.error;
+function parseJsonBody(raw: unknown, result: ApiFetchResult, method: HttpMethod, path: string): unknown {
+	if (typeof raw !== "string") return raw;
+	try {
+		return JSON.parse(raw) as unknown;
+	} catch (error) {
+		throw contractMismatch(result, `response JSON is invalid for ${method} ${path}`, {
+			actualMediaType: result.response.headers.get("Content-Type")?.trim(),
+			method,
+			path,
+			status: result.response.status,
+			parseError: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMethod, path: string): unknown {
+	const operation = `${method} ${path}`;
+	const contract = operationSuccessContracts[operation];
+	if (contract === undefined) {
+		throw contractMismatch(result, `operation ${operation} is absent from the runtime contract`, {
+			method,
+			path,
+			status: result.response.status,
+		});
+	}
+	const actualHeader = result.response.headers.get("Content-Type")?.trim() ?? null;
+	const parsedMedia = parseMediaType(actualHeader);
+
+	if (!result.response.ok) {
+		const rawError = result.error;
+		const parsedError =
+			rawError !== undefined && rawError !== "" && isJsonMedia(parsedMedia)
+				? parseJsonBody(rawError, result, method, path)
+				: rawError;
+		throw apiError({ error: parsedError, response: result.response });
+	}
+
+	const declaredMediaTypes = declaredSuccessMediaTypes(contract, result.response.status);
+	if (!declaredMediaTypes) {
+		throw contractMismatch(result, `status ${result.response.status} is not declared for ${operation}`, {
+			method,
+			path,
+			status: result.response.status,
+		});
+	}
 	if (declaredMediaTypes.length === 0) {
-		if ((payload !== undefined && payload !== "") || actual) {
-			throw contractMismatch(result, `response body is not declared for ${method} ${path}`, {
-				actualMediaType: actual,
+		if ((result.data !== undefined && result.data !== "") || actualHeader) {
+			throw contractMismatch(result, `response body is not declared for ${operation}`, {
+				actualMediaType: actualHeader,
 				method,
 				path,
 				status: result.response.status,
 			});
 		}
-		return;
+		return undefined;
 	}
-	if (!actual || !declaredMediaTypes.some((declared) => mediaTypeSatisfiesContract(actual, declared))) {
+	if (!parsedMedia || !declaredMediaTypes.some((declared) => matchesDeclaredMedia(parsedMedia, declared))) {
 		throw contractMismatch(
 			result,
-			`response media type ${actual ?? "<missing>"} is not declared for ${method} ${path}; expected ${declaredMediaTypes.join(
-				", ",
-			)}`,
+			`response media type ${actualHeader ?? "<missing>"} is not declared for ${operation}; expected ${declaredMediaTypes.join(", ")}`,
 			{
-				actualMediaType: actual,
+				actualMediaType: actualHeader,
 				declaredMediaTypes,
 				method,
 				path,
@@ -479,126 +411,42 @@ function validateResponseMediaType(
 			},
 		);
 	}
-}
-
-function decodeResponsePayload(
-	result: ApiFetchResult,
-	method: HttpMethod,
-	path: string,
-	declaredMediaTypes: readonly string[],
-): ApiFetchResult {
-	validateResponseMediaType(result, method, path, declaredMediaTypes);
-	const rawPayload = result.response.ok ? result.data : result.error;
-	if (declaredMediaTypes.length === 0) {
-		return result.response.ok
-			? { data: undefined, response: result.response }
-			: { error: undefined, response: result.response };
-	}
-	if (rawPayload === undefined || rawPayload === "") {
-		throw contractMismatch(result, `response body is missing for ${method} ${path}`, {
+	if (result.data === undefined || result.data === "") {
+		throw contractMismatch(result, `response body is missing for ${operation}`, {
 			declaredMediaTypes,
 			method,
 			path,
 			status: result.response.status,
 		});
 	}
-	const actual = result.response.headers.get("Content-Type")?.trim();
-	const actualMediaType = actual ? parseMediaType(actual) : undefined;
-	let decoded: unknown = rawPayload;
-	if (actualMediaType?.subtype === "json" || actualMediaType?.subtype.endsWith("+json")) {
-		if (typeof rawPayload === "string") {
-			try {
-				decoded = JSON.parse(rawPayload) as unknown;
-			} catch (error) {
-				throw contractMismatch(result, `response JSON is invalid for ${method} ${path}`, {
-					actualMediaType: actual,
-					method,
-					path,
-					status: result.response.status,
-					parseError: error instanceof Error ? error.message : String(error),
-				});
-			}
-		}
-	} else if (typeof rawPayload !== "string") {
-		throw contractMismatch(result, `response body parser is unsupported for ${method} ${path}`, {
-			actualMediaType: actual,
-			method,
-			path,
-			status: result.response.status,
-		});
-	}
-	return result.response.ok
-		? { data: decoded, response: result.response }
-		: { error: decoded, response: result.response };
+	const decoded = isJsonMedia(parsedMedia) ? parseJsonBody(result.data, result, method, path) : result.data;
+	if (!unwrapEnvelope) return decoded;
+	const payload = record(decoded);
+	return payload && Object.hasOwn(payload, "data") ? payload["data"] : decoded;
 }
 
-function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMethod, path: string): unknown {
-	const declaredMediaTypes = responseContract(result, method, path);
-	const decoded = decodeResponsePayload(result, method, path, declaredMediaTypes);
-	if (!decoded.response.ok) {
-		throw apiError(decoded);
-	}
-	if (decoded.data === undefined && declaredMediaTypes.length > 0) {
-		throw contractMismatch(result, "API success response did not contain typed data", {
-			declaredMediaTypes,
-			method,
-			path,
-			status: result.response.status,
-		});
-	}
-	if (!unwrapEnvelope) return decoded.data;
-	const payload = record(decoded.data);
-	return payload && Object.hasOwn(payload, "data") ? payload["data"] : decoded.data;
-}
-
-const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "timeoutMs"]);
-const REQUEST_PARAMETER_LOCATIONS = new Set<RequestParameterLocation>(["cookie", "header", "path", "query"]);
-const TRANSPORT_CONTRACT_HEADER = "x-ditto-api-contract-version";
-
-function operationRequestContract(method: HttpMethod, path: string): RuntimeRequestContract {
-	const operation = `${method} ${path}`;
-	const contract = runtimeOperationRequestContracts[operation];
-	if (!contract) throw new TypeError(`operation ${operation} is absent from the runtime request contract`);
-	return contract;
-}
-
-function snapshotOperationParams(
-	value: unknown,
-	method: HttpMethod,
-	path: string,
-): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
-	const contract = operationRequestContract(method, path);
-	const locations = ownPlainDataProperties(value, "operation params");
-	const params: Record<string, Readonly<Record<string, unknown>>> = Object.create(null) as Record<
-		string,
-		Readonly<Record<string, unknown>>
-	>;
-	for (const [rawLocation, rawValues] of locations) {
-		if (!REQUEST_PARAMETER_LOCATIONS.has(rawLocation as RequestParameterLocation)) {
-			throw new TypeError(`undeclared operation parameter location: ${rawLocation}`);
+function validateOperationParams(value: unknown, method: HttpMethod, path: string): Readonly<Record<string, unknown>> {
+	if (!isPlainObject(value)) throw new TypeError("operation params must be a plain object");
+	const params: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+	for (const [location, rawValues] of Object.entries(value)) {
+		if (!REQUEST_PARAMETER_LOCATIONS.has(location)) {
+			throw new TypeError(`undeclared operation parameter location: ${location}`);
 		}
-		const location = rawLocation as RequestParameterLocation;
-		const declared = contract.parameters[location];
-		if (!declared) throw new TypeError(`undeclared ${location} parameters for ${method} ${path}`);
-		const allowed = new Set(declared.map((name) => (location === "header" ? name.toLowerCase() : name)));
-		const seen = new Set<string>();
-		const values = ownPlainDataProperties(rawValues, `operation params.${location}`);
-		const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-		for (const [name, parameterValue] of values) {
-			const comparableName = location === "header" ? name.toLowerCase() : name;
-			if (location === "header" && comparableName === TRANSPORT_CONTRACT_HEADER) {
-				throw new TypeError("API contract version is transport-owned, not a per-operation request option");
+		if (!isPlainObject(rawValues)) throw new TypeError(`operation params.${location} must be a plain object`);
+		if (location === "header") {
+			const seen = new Set<string>();
+			for (const name of Object.keys(rawValues)) {
+				const lower = name.toLowerCase();
+				if (lower === TRANSPORT_CONTRACT_HEADER) {
+					throw new TypeError("API contract version is transport-owned, not a per-operation request option");
+				}
+				if (seen.has(lower)) {
+					throw new TypeError(`duplicate header parameter for ${method} ${path}: ${name}`);
+				}
+				seen.add(lower);
 			}
-			if (!allowed.has(comparableName)) {
-				throw new TypeError(`undeclared ${location} parameter for ${method} ${path}: ${name}`);
-			}
-			if (seen.has(comparableName)) {
-				throw new TypeError(`duplicate ${location} parameter for ${method} ${path}: ${name}`);
-			}
-			seen.add(comparableName);
-			snapshot[name] = snapshotJsonValue(parameterValue, `operation params.${location}.${name}`);
 		}
-		params[location] = snapshot;
+		params[location] = rawValues;
 	}
 	return params;
 }
@@ -610,39 +458,44 @@ function sanitizedRequestInit(options: {
 	readonly baseFetcher: (request: Request) => Promise<Response>;
 }): Readonly<Record<string, unknown>> {
 	const { init, method, path, baseFetcher } = options;
+	const operation = `${method} ${path}`;
+	if (operationSuccessContracts[operation] === undefined) {
+		throw new TypeError(`operation ${operation} is absent from the runtime contract`);
+	}
 	const sanitized: Record<string, unknown> = {
 		headers: { Accept: "application/json" },
 		parseAs: "text",
 	};
-	if (init === undefined) {
-		operationRequestContract(method, path);
-		return sanitized;
-	}
-	const properties = ownPlainDataProperties(init, "operation request");
-	for (const key of properties.keys()) {
+	if (init === undefined) return sanitized;
+	if (!isPlainObject(init)) throw new TypeError("operation request must be a plain object");
+	for (const key of Reflect.ownKeys(init)) {
+		if (typeof key !== "string") throw new TypeError("operation request must not contain symbol properties");
+		const descriptor = Object.getOwnPropertyDescriptor(init, key);
+		if (!descriptor?.enumerable || !("value" in descriptor)) {
+			throw new TypeError(`operation request.${key} must be an enumerable data property`);
+		}
 		if (!SAFE_OPERATION_REQUEST_KEYS.has(key)) {
 			throw new TypeError(`unsupported per-operation request option: ${key}`);
 		}
 	}
-	if (properties.has("params")) {
-		sanitized["params"] = snapshotOperationParams(properties.get("params"), method, path);
-	} else {
-		operationRequestContract(method, path);
+	if ("params" in init && init["params"] !== undefined) {
+		sanitized["params"] = validateOperationParams(init["params"], method, path);
 	}
-	if (properties.has("signal")) {
-		const signal = properties.get("signal");
-		if (!(signal instanceof AbortSignal)) throw new TypeError("operation request signal must be an AbortSignal");
-		sanitized["signal"] = signal;
+	if ("signal" in init && init["signal"] !== undefined) {
+		if (!(init["signal"] instanceof AbortSignal)) {
+			throw new TypeError("operation request signal must be an AbortSignal");
+		}
+		sanitized["signal"] = init["signal"];
 	}
-	if (properties.has("timeoutMs")) {
-		const timeoutMs = properties.get("timeoutMs");
+	if ("timeoutMs" in init && init["timeoutMs"] !== undefined) {
+		const timeoutMs = init["timeoutMs"];
 		if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 			throw new TypeError("API timeout must be a positive finite number");
 		}
 		sanitized["fetch"] = withTimeout(baseFetcher, timeoutMs);
 	}
-	if (properties.has("body")) {
-		sanitized["body"] = snapshotJsonValue(properties.get("body"), "operation request body");
+	if ("body" in init && init["body"] !== undefined) {
+		sanitized["body"] = init["body"];
 	}
 	return sanitized;
 }

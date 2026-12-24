@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./errors";
-import { createApiClient, mediaTypeSatisfiesContract } from "./transport";
+import { createApiClient } from "./transport";
 
 describe("typed API transport", () => {
 	it("unwraps the generated API envelope and serializes generated parameters", async () => {
@@ -183,19 +183,6 @@ describe("typed API transport", () => {
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
-	it("rejects undeclared nested query parameters carried by a structurally assignable variable", async () => {
-		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(Response.json({ data: [] }));
-		const client = createApiClient({
-			apiBaseUrl: "http://127.0.0.1:8000",
-			apiContractVersion: "v1",
-			fetcher,
-		});
-		const query = { limit: 10, offset: 0, undeclared: "sentinel" };
-
-		await expect(client.get("/api/v1/backtests/runs", { params: { query } })).rejects.toThrow(/undeclared.*query/u);
-		expect(fetcher).not.toHaveBeenCalled();
-	});
-
 	it("rejects duplicate case-insensitive header parameters before serialization", async () => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(Response.json({ data: {} }));
 		const client = createApiClient({
@@ -231,16 +218,7 @@ describe("typed API transport", () => {
 		expect(requests.map((request) => request.redirect)).toEqual(["error"]);
 	});
 
-	it("accepts only media types that satisfy the declared essence and parameters", () => {
-		expect(mediaTypeSatisfiesContract("text/plain; charset=UTF-8; format=flowed", "text/plain;charset=utf-8")).toBe(
-			true,
-		);
-		expect(mediaTypeSatisfiesContract("text/plain", "text/plain;charset=utf-8")).toBe(false);
-		expect(mediaTypeSatisfiesContract("application/problem+json", "application/*")).toBe(true);
-		expect(mediaTypeSatisfiesContract("not a media type", "*/*")).toBe(false);
-	});
-
-	it("uses the declared default response only for an undeclared error status", async () => {
+	it("normalizes undeclared error statuses into ApiError cleanly", async () => {
 		const fetcher = vi
 			.fn<(request: Request) => Promise<Response>>()
 			.mockResolvedValue(Response.json({ error_code: "TEAPOT", detail: "not brewing" }, { status: 418 }));

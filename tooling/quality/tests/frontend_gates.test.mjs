@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { findRawColorPrimitives, hasSprintCodenameFilename, isCanonicalTokenFile, runFrontendGates } from "../frontend_gates.mjs";
+import {
+	findLeakedFeatureBarrelExports,
+	findRawColorPrimitives,
+	hasSprintCodenameFilename,
+	isCanonicalTokenFile,
+	runFrontendGates,
+} from "../frontend_gates.mjs";
 
 async function withFixtureWeb(files, fn) {
 	const root = await mkdtemp(path.join(tmpdir(), "frontend-gates-"));
@@ -85,5 +91,33 @@ describe("frontend regex gates", () => {
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-n4-sota.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/today/s2b-workbench.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
+		assert.deepEqual(
+			findLeakedFeatureBarrelExports(
+				'export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\nexport const BazResponse = 1;\nexport const { ObjResponse, a: AliasRequest } = x;\nexport const [ArrResponse] = y;\nexport * from "./api/baz";\nexport * as RawApi from "./api/raw";\n',
+			),
+			[
+				"FooResponse",
+				"BarRequest",
+				"BazResponse",
+				"ObjResponse",
+				"AliasRequest",
+				"ArrResponse",
+				"* from ./api/baz",
+				"* as RawApi from ./api/raw",
+			],
+		);
+		await withFixtureWeb(
+			{
+				"src/features/demo/index.ts":
+					'export { type DemoItemResponse, type CreateDemoRequest, DemoPage } from "./api/demo";\nexport const ExtraResponse = 1;\nexport * from "./api/raw";\n',
+			},
+			async (root) => {
+				const errs = await runFrontendGates(root);
+				assert.ok(errs.some((e) => e.includes("DemoItemResponse") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("CreateDemoRequest") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("ExtraResponse") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("* from ./api/raw") && e.includes("wire DTO")));
+			},
+		);
 	});
 });

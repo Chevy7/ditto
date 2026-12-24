@@ -1,9 +1,9 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
-import { fetchCurrentMarketContext } from "./market-context";
+import { fetchCurrentMarketContext } from "./use-current-market-context";
 
-describe("current MarketContext workflow", () => {
+describe("useCurrentMarketContext", () => {
 	it("propagates PIT cutoffs and lets the server resolve the observed snapshot set", async () => {
 		let requestedUrl = "";
 		server.use(

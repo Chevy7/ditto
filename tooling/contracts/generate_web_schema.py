@@ -28,12 +28,11 @@ _GEN_CLI = _ROOT / "node_modules/openapi-typescript/bin/cli.js"
 _TS6_LOADER = _ROOT / "tooling/contracts/openapi-typescript-compat-loader.mjs"
 _TS6_ENTRY = _ROOT / "node_modules/@typescript/typescript6/lib/typescript.js"
 EXPECTED_GENERATOR_VERSION = "7.13.0"
-OPERATION_CONTRACT_GENERATOR_VERSION = "5"
+OPERATION_CONTRACT_GENERATOR_VERSION = "6"
 _METHODS_S = "delete,get,head,options,patch,post,put,trace"
 _METHODS = frozenset(_METHODS_S.split(","))
 _STATUS_RE = re.compile(r"^(?:[1-5][0-9]{2}|[1-5]XX|default)$")
 _TOK_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-_LOCS = ("cookie", "header", "path", "query")
 
 
 class CodegenError(RuntimeError):
@@ -171,44 +170,17 @@ def _proj_resps(
     return out
 
 
-def _proj_params(
-    schema: Mapping[str, object], groups: tuple[object, ...], op: str
-) -> dict[str, tuple[str, ...]]:
-    decl: dict[tuple[str, str], str] = {}
-    for grp in groups:
-        if grp is None:
-            continue
-        if not isinstance(grp, list):
-            raise CodegenError(f"parameters must be list for {op}")
-        for rp in grp:
-            p = _resolve(schema, rp, f"{op} param")
-            nm, loc = p.get("name"), p.get("in")
-            if not (
-                isinstance(nm, str) and nm and isinstance(loc, str) and loc in _LOCS
-            ):
-                raise CodegenError(f"invalid parameter in {op}")
-            decl[(loc, nm.lower() if loc == "header" else nm)] = nm
-    return {
-        loc: tuple(ns)
-        for loc in _LOCS
-        if (ns := sorted(n for (kl, _), n in decl.items() if kl == loc))
-    }
-
-
 def _js(val: object) -> str:
     return json.dumps(val, ensure_ascii=False, separators=(", ", ": "))
 
 
 def _collect_ops(
     schema: Mapping[str, object],
-) -> tuple[
-    dict[str, dict[str, tuple[str, ...]]],
-    dict[str, dict[str, tuple[str, ...]]],
-]:
+) -> dict[str, dict[str, tuple[str, ...]]]:
     raw_paths = schema.get("paths")
     if not isinstance(raw_paths, Mapping):
         raise CodegenError("OpenAPI paths must be an object")
-    resps, reqs = {}, {}
+    resps: dict[str, dict[str, tuple[str, ...]]] = {}
     for pv, iv in cast("Mapping[object, object]", raw_paths).items():
         if isinstance(pv, str) and pv.startswith("x-"):
             continue
@@ -223,32 +195,35 @@ def _collect_ops(
             op, name = cast("Mapping[object, object]", ov), f"{mv} {pv}"
             r_raw = op.get("responses")
             resps[name] = _proj_resps(schema, r_raw, name)
-            reqs[name] = _proj_params(
-                schema, (item.get("parameters"), op.get("parameters")), name
-            )
-    return resps, reqs
+    return resps
+
+
+def _format_success_entry(responses: Mapping[str, tuple[str, ...]]) -> str:
+    success = {st: mts for st, mts in responses.items() if st.startswith("2")}
+    if len(success) == 1:
+        ((st, mts),) = success.items()
+        if st.isdigit() and mts == ("application/json",):
+            return str(int(st))
+    parts = [f"{json.dumps(st)}: {_js(list(success[st]))}" for st in sorted(success)]
+    return "{ " + ", ".join(parts) + " }"
 
 
 def _op_contracts_bytes(schema: Mapping[str, object], payload: bytes) -> bytes:
-    resps, reqs = _collect_ops(schema)
+    resps = _collect_ops(schema)
     sha = hashlib.sha256(payload).hexdigest()
     hdr = generated_operation_contracts_header(schema_sha256=sha).rstrip()
     j = json.dumps
-    lines = [hdr, "", "export const operationResponseContracts = {"]
+    lines = [
+        hdr,
+        "",
+        "export type OperationSuccessContract ="
+        " number | Readonly<Record<string, readonly string[]>>;",
+        "",
+        "export const operationSuccessContracts:"
+        " Readonly<Record<string, OperationSuccessContract>> = {",
+    ]
     for op in sorted(resps):
-        lines.append(f"  {j(op)}: {{")
-        lines.extend(
-            f"    {j(st)}: {_js(list(resps[op][st]))}," for st in sorted(resps[op])
-        )
-        lines.append("  },")
-    lines.extend(("} as const;", "", "export const operationRequestContracts = {"))
-    for op in sorted(reqs):
-        lines.append(f"  {j(op)}: {{")
-        if ps := reqs[op]:
-            lines.append("    parameters: {")
-            lines.extend(f"      {j(loc)}: {_js(list(ps[loc]))}," for loc in sorted(ps))
-            lines.append("    },")
-        lines.append("  },")
+        lines.append(f"  {j(op)}: {_format_success_entry(resps[op])},")
     lines.extend(("} as const;", ""))
     return "\n".join(lines).encode()
 

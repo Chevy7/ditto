@@ -104,15 +104,12 @@ def test_runtime_operation_contracts_refs_and_cycle_rejection(tmp_path: Path) ->
     ).decode()
     for frag in (
         "DO NOT EDIT: generated from contracts/openapi/v1.json",
-        '"get /api/v1/status"',
-        '"2XX": ["text/plain;charset=utf-8"]',
-        '"default": ["application/problem+json"]',
-        "export const operationRequestContracts",
-        '"header": ["X-Tenant"]',
-        '"path": ["item_id"]',
-        '"query": ["limit"]',
+        "export const operationSuccessContracts",
+        '"get /api/v1/status": 200,',
+        '"get /api/v1/items/{item_id}": { "2XX": ["text/plain;charset=utf-8"] },',
     ):
         assert frag in text
+    assert "operationRequestContracts" not in text
     assert "x-owner" not in text
     assert "x-note" not in text
 
