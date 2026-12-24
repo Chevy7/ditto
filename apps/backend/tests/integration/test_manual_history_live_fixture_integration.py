@@ -25,6 +25,9 @@ from ditto_application.queries.portfolio_history import (
     GetManualHistoryQuery,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -53,7 +56,9 @@ def _seed(root: Path) -> tuple[str, str]:
     client = SQLiteClient(SQLitePool(str(database)))
     trading_database = root / "trading" / "trading.sqlite"
     trading_database.parent.mkdir(parents=True, exist_ok=True)
-    trading_client = SQLiteClient(SQLitePool(str(trading_database)))
+    trading_pool = SQLitePool(str(trading_database))
+    initialize_workstation_storage(trading_pool)
+    trading_client = SQLiteClient(trading_pool)
     try:
         payload = pl.DataFrame(
             {

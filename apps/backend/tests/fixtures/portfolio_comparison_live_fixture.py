@@ -58,6 +58,9 @@ from ditto_application.queries.portfolio_scenario import (
     PortfolioScenarioRequest,
     PreviewPortfolioScenarioQuery,
 )
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -318,6 +321,7 @@ def seed(root: Path) -> dict[str, object]:
     database = root / "workstation" / "workstation.sqlite"
     database.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(database))
+    initialize_workstation_storage(pool)
     try:
         snapshot_id, data_version = _publish_prices(root)
         artifact_writer = SQLiteStrategyArtifactWriter(pool)

@@ -29,6 +29,9 @@ from ditto_application.queries.portfolio_history import (
     PaperHistoryRequest,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -64,7 +67,9 @@ def _seed(root: Path) -> str:
     client = SQLiteClient(SQLitePool(str(metadata)))
     trading = root / "trading" / "trading.sqlite"
     trading.parent.mkdir(parents=True, exist_ok=True)
-    trading_client = SQLiteClient(SQLitePool(str(trading)))
+    trading_pool = SQLitePool(str(trading))
+    initialize_workstation_storage(trading_pool)
+    trading_client = SQLiteClient(trading_pool)
     try:
         payload = pl.DataFrame(
             {

@@ -31,6 +31,9 @@ from ditto_application.queries.history_comparison import (
     HistoryComparisonRequest,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -159,6 +162,7 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
     workstation = root / "workstation" / "workstation.sqlite"
     workstation.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(workstation))
+    initialize_workstation_storage(pool)
     client = SQLiteClient(pool)
     try:
         closes = _closes(gap)
