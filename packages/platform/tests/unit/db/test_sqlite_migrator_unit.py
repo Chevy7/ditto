@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from ditto_platform.foundation.db import sqlite_migrator as migrator_mod
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     SQLiteMigrationError,
@@ -15,6 +16,7 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     run_sqlite_migrations,
     split_sql_statements,
     validate_sqlite_schema_version_for_open,
+    validate_sqlite_version_bounds,
     verify_sqlite_schema_version,
 )
 
@@ -620,3 +622,90 @@ def test_concurrent_first_open_single_step_baseline_applies_once(
     assert errors == []
     assert sorted(applied_all) == [(), (8,)]
     assert read_sqlite_user_version(db_path) == 8
+
+
+@pytest.mark.unit
+def test_concurrent_first_open_toctou_interleaving_and_version_bounds_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deterministic TOCTOU check: commit 0->8 after initial v0 read never fails."""
+    v8 = SQLiteMigration(
+        version=8,
+        name="baseline_v8",
+        sql="CREATE TABLE item (id INTEGER PRIMARY KEY) STRICT;",
+    )
+
+    # 1. run_sqlite_migrations: Opener B commits 0->8 right after Opener A's
+    #    initial unlocked PRAGMA user_version read returns 0.
+    db_mig = tmp_path / "toctou_mig.sqlite"
+    with sqlite3.connect(db_mig) as init_conn:
+        init_conn.execute("PRAGMA journal_mode = WAL")
+
+    orig_read = migrator_mod.read_sqlite_user_version
+    triggered_mig = False
+
+    def _interleave_mig(target: sqlite3.Connection | Path) -> int:
+        nonlocal triggered_mig
+        ver = orig_read(target)
+        if not triggered_mig and ver == 0:
+            triggered_mig = True
+            with sqlite3.connect(db_mig) as conn_b:
+                res_b = run_sqlite_migrations(conn_b, (v8,))
+                assert res_b.applied_versions == (8,)
+        return ver
+
+    monkeypatch.setattr(migrator_mod, "read_sqlite_user_version", _interleave_mig)
+    with sqlite3.connect(db_mig) as conn_a:
+        res_a = run_sqlite_migrations(conn_a, (v8,))
+    assert triggered_mig is True
+    assert res_a.current_version == 8
+    assert res_a.applied_versions == ()
+    monkeypatch.setattr(migrator_mod, "read_sqlite_user_version", orig_read)
+
+    # 2. validate_sqlite_schema_version_for_open(Path): Opener B commits 0->8 in WAL
+    #    mode AFTER Opener A reads user_version=0 inside its BEGIN DEFERRED snapshot,
+    #    and BEFORE Opener A queries sqlite_master — single snapshot sees empty v0.
+    db_val = tmp_path / "toctou_val.sqlite"
+    with sqlite3.connect(db_val) as init_conn:
+        init_conn.execute("PRAGMA journal_mode = WAL")
+
+    triggered_val = False
+
+    def _interleave_val(target: sqlite3.Connection | Path) -> int:
+        nonlocal triggered_val
+        ver = orig_read(target)
+        if not triggered_val and ver == 0:
+            triggered_val = True
+            with sqlite3.connect(db_val) as conn_b:
+                res_b = run_sqlite_migrations(conn_b, (v8,))
+                assert res_b.applied_versions == (8,)
+        return ver
+
+    monkeypatch.setattr(migrator_mod, "read_sqlite_user_version", _interleave_val)
+    assert validate_sqlite_schema_version_for_open(db_val, (v8,)) == 0
+    assert triggered_val is True
+    monkeypatch.setattr(migrator_mod, "read_sqlite_user_version", orig_read)
+
+    # 3. validate_sqlite_version_bounds: writer_no_migrate distinguishes live v8
+    #    needing v9 upgrade from retired historical v1..v7, and checks active tx path.
+    assert read_sqlite_user_version(db_val) == 8
+    with pytest.raises(SQLiteMigrationError, match="requires upgrade"):
+        validate_sqlite_version_bounds(
+            db_val,
+            baseline_version=8,
+            target_version=9,
+            mode="writer_no_migrate",
+        )
+    with sqlite3.connect(db_val) as active_conn:
+        active_conn.execute("BEGIN")
+        assert (
+            validate_sqlite_version_bounds(
+                active_conn,
+                baseline_version=8,
+                target_version=8,
+                mode="read_only",
+            )
+            == 8
+        )
+        active_conn.rollback()

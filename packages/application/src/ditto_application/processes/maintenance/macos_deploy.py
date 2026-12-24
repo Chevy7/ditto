@@ -48,6 +48,7 @@ from ditto_application.exceptions import AppCommandError
 
 __all__ = [
     "ACTIVE_RELEASE_STATE_FILENAME",
+    "BASELINE_WORKSTATION_VERSION",
     "CURRENT_SUPPORTED_SQLITE_VERSIONS",
     "MIN_SUPPORTED_SQLITE_VERSIONS",
     "RELEASE_MANIFEST_FILENAME",
@@ -69,12 +70,13 @@ __all__ = [
     "verify_three_manifests_and_contract",
 ]
 
+BASELINE_WORKSTATION_VERSION: Final[int] = 8
 TARGET_WORKSTATION_VERSION: Final[int] = 8
 TARGET_REFERENCE_VERSION: Final[int] = REFERENCE_SCHEMA_VERSION
 TARGET_CATALOG_VERSION: Final[int] = CATALOG_SCHEMA_VERSION
 
 MIN_SUPPORTED_SQLITE_VERSIONS: Final[dict[str, int]] = {
-    "workstation": TARGET_WORKSTATION_VERSION,
+    "workstation": BASELINE_WORKSTATION_VERSION,
     "reference": REFERENCE_BASELINE_VERSION,
     "lake_catalog": CATALOG_BASELINE_VERSION,
 }
@@ -161,6 +163,7 @@ class MacOSReleaseManifest:
     api_contract_sha256: str
     environment_lock_hash: str
     max_supported_sqlite_versions: dict[str, int]
+    min_supported_sqlite_versions: dict[str, int] = field(default_factory=dict)
     pre_cutover_backup_path: str | None = None
     created_at: str = ""
 
@@ -172,6 +175,7 @@ class MacOSReleaseManifest:
             "api_contract_sha256": self.api_contract_sha256,
             "environment_lock_hash": self.environment_lock_hash,
             "max_supported_sqlite_versions": dict(self.max_supported_sqlite_versions),
+            "min_supported_sqlite_versions": dict(self.min_supported_sqlite_versions),
             "pre_cutover_backup_path": self.pre_cutover_backup_path,
             "created_at": self.created_at,
         }
@@ -335,12 +339,19 @@ def read_release_manifest(release_dir: Path) -> MacOSReleaseManifest:
             f"Release manifest missing max_supported_sqlite_versions: {manifest_path}",
             code="MACOS_MANIFEST_INVALID",
         )
+    raw_min_versions = raw.get("min_supported_sqlite_versions")
+    min_versions = (
+        {str(k): int(v) for k, v in raw_min_versions.items()}
+        if isinstance(raw_min_versions, dict)
+        else {}
+    )
     return MacOSReleaseManifest(
         product_version=str(raw.get("product_version", "")),
         git_sha=str(raw.get("git_sha", "")),
         api_contract_sha256=str(raw.get("api_contract_sha256", "")),
         environment_lock_hash=str(raw.get("environment_lock_hash", "")),
         max_supported_sqlite_versions={str(k): int(v) for k, v in raw_versions.items()},
+        min_supported_sqlite_versions=min_versions,
         pre_cutover_backup_path=(
             str(raw["pre_cutover_backup_path"])
             if raw.get("pre_cutover_backup_path") is not None
@@ -409,12 +420,13 @@ def _validate_sqlite_schema_versions(
                 f"{db_name}.sqlite PRAGMA user_version={current_ver} exceeds target "
                 f"release max supported v{supported_max}"
             )
-        elif supported_min is not None and (
-            current_ver < 0 or (0 < current_ver < supported_min)
+        elif current_ver < 0 or (
+            supported_min is not None and current_ver < supported_min
         ):
+            min_label = f"v{supported_min}" if supported_min is not None else "v0"
             errors.append(
                 f"{db_name}.sqlite PRAGMA user_version={current_ver} is below target "
-                f"release minimum supported baseline v{supported_min}"
+                f"release minimum supported baseline {min_label}"
             )
     return errors
 
@@ -454,8 +466,16 @@ def run_macos_deploy_precheck(
     strict: bool = False,
 ) -> MacOSDeployPrecheckReport:
     """Run pre-cutover checks (manifests, SQLite versions, 39 datasets/C1, doctor)."""
-    max_versions = dict(supported_sqlite_versions or CURRENT_SUPPORTED_SQLITE_VERSIONS)
-    min_versions = dict(min_supported_sqlite_versions or MIN_SUPPORTED_SQLITE_VERSIONS)
+    max_versions = dict(
+        supported_sqlite_versions
+        if supported_sqlite_versions is not None
+        else CURRENT_SUPPORTED_SQLITE_VERSIONS
+    )
+    min_versions = dict(
+        min_supported_sqlite_versions
+        if min_supported_sqlite_versions is not None
+        else MIN_SUPPORTED_SQLITE_VERSIONS
+    )
     errors: list[str] = []
     product_version: str | None = None
     contract_sha: str | None = None
@@ -805,12 +825,18 @@ def execute_macos_cutover(
             code="MACOS_BACKUP_FAILED",
         )
 
+    resolved_min_versions = dict(
+        min_supported_sqlite_versions
+        if min_supported_sqlite_versions is not None
+        else MIN_SUPPORTED_SQLITE_VERSIONS
+    )
     manifest = MacOSReleaseManifest(
         product_version=precheck.product_version,
         git_sha=git_sha,
         api_contract_sha256=precheck.api_contract_sha256,
         environment_lock_hash=environment_lock_hash,
         max_supported_sqlite_versions=precheck.max_supported_sqlite_versions,
+        min_supported_sqlite_versions=resolved_min_versions,
         pre_cutover_backup_path=str(bk_receipt.archive_path),
         created_at=datetime.now(UTC).isoformat(),
     )
@@ -844,6 +870,7 @@ def execute_macos_rollback(
     incompatible: list[str] = []
     for db_name, current_ver in current_versions.items():
         prev_max = prev_manifest.max_supported_sqlite_versions.get(db_name)
+        prev_min = prev_manifest.min_supported_sqlite_versions.get(db_name)
         if prev_max is None:
             incompatible.append(
                 f"{db_name}.sqlite on disk is v{current_ver} but is absent from "
@@ -853,6 +880,12 @@ def execute_macos_rollback(
             incompatible.append(
                 f"{db_name}.sqlite on disk is v{current_ver} > "
                 f"previous release max v{prev_max}"
+            )
+        elif current_ver < 0 or (prev_min is not None and current_ver < prev_min):
+            min_label = f"v{prev_min}" if prev_min is not None else "v0"
+            incompatible.append(
+                f"{db_name}.sqlite on disk is v{current_ver} < "
+                f"previous release minimum baseline {min_label}"
             )
     if incompatible:
         archive_ref = (

@@ -42,6 +42,7 @@ from ditto_platform.foundation.db import (
     sqlite_sidecar_bytes,
     utc_iso_now,
     validate_sqlite_schema_version_for_open,
+    validate_sqlite_version_bounds,
     verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.json_types import (
@@ -172,6 +173,7 @@ __all__ = [
     "sqlite_sidecar_bytes",
     "utc_iso_now",
     "validate_sqlite_schema_version_for_open",
+    "validate_sqlite_version_bounds",
     "verify_sqlite_schema_version",
     "writer_unique_tmp",
 ]

@@ -21,6 +21,7 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     run_sqlite_migrations,
     split_sql_statements,
     validate_sqlite_schema_version_for_open,
+    validate_sqlite_version_bounds,
     verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
@@ -51,5 +52,6 @@ __all__ = [
     "sqlite_sidecar_bytes",
     "utc_iso_now",
     "validate_sqlite_schema_version_for_open",
+    "validate_sqlite_version_bounds",
     "verify_sqlite_schema_version",
 ]

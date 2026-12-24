@@ -145,8 +145,7 @@ class R4RiskSchemaInitProvider:
         """Create missing R4 tables on ``workstation/workstation.sqlite`` when valid."""
         database = self._resolve_db_path(data_root)
         try:
-            if database.is_file():
-                verify_sqlite_schema_version(database, workstation_sqlite_migrations())
+            verify_sqlite_schema_version(database, workstation_sqlite_migrations())
             database.parent.mkdir(parents=True, exist_ok=True)
             pool = SQLitePool(str(database), synchronous="FULL")
             try:

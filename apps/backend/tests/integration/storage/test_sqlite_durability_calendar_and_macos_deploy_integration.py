@@ -1160,3 +1160,68 @@ def test_macos_deploy_precheck_and_cutover_reject_historical_sqlite_versions(
         "reference": 3,
         "lake_catalog": 2,
     }
+    assert not any(
+        c.startswith("doctor_init:") for c in pre_real_doctor.doctor_failed_checks
+    )
+
+    # 5. Non-empty unversioned v0 workstation.sqlite fails precheck & cutover.
+    ws_v0_state = tmp_path / "ws_v0_state"
+    _seed_state_with_all_watermarks(ws_v0_state)
+    with closing(
+        sqlite3.connect(ws_v0_state / "workstation" / "workstation.sqlite")
+    ) as c:
+        c.execute("PRAGMA user_version = 0")
+        c.commit()
+    pre_v0 = run_macos_deploy_precheck(
+        release_dir=rel,
+        state_root=ws_v0_state,
+        doctor_runner=lambda _sr: (True, ()),
+        strict=False,
+    )
+    assert pre_v0.ok is False
+    assert any(
+        "below target release minimum supported baseline v8" in e for e in pre_v0.errors
+    )
+
+    # 6. Rollback hard-blocks when disk DB is below min_supported_sqlite_versions.
+    z2_rel = _seed_release_dir(tmp_path / "rel_z2_rollback", version="0.1.0")
+    (z2_rel / RELEASE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "product_version": "0.1.0",
+                "git_sha": "z2rollbacksha",
+                "api_contract_sha256": "deadbeef",
+                "environment_lock_hash": "lock",
+                "max_supported_sqlite_versions": {
+                    "workstation": 8,
+                    "reference": 3,
+                    "lake_catalog": 2,
+                },
+                "min_supported_sqlite_versions": {
+                    "workstation": 8,
+                    "reference": 3,
+                    "lake_catalog": 2,
+                },
+                "created_at": "2026-12-24T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MacOSDeployError) as rb_exc:
+        execute_macos_rollback(
+            MacOSDeployTarget(
+                release_dir=z2_rel,
+                state_root=ws_v7_state,
+                config_root=tmp_path / "cfg",
+                cache_root=tmp_path / "cache",
+                plist_path=plist_path,
+                port=8199,
+            ),
+            runtime=MacOSDeployRuntime(
+                run_cmd=lambda argv: ran_cmds.append(tuple(argv)) or (0, "", ""),
+                http_get_json=lambda _url: (200, {"status": "ready"}),
+                retry_delay_seconds=0.0,
+            ),
+        )
+    assert rb_exc.value.details["code"] == "MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE"
+    assert "minimum baseline v8" in str(rb_exc.value)

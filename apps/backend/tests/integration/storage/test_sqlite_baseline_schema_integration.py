@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.maintenance.macos_deploy import (
+    BASELINE_WORKSTATION_VERSION,
     CURRENT_SUPPORTED_SQLITE_VERSIONS,
     MIN_SUPPORTED_SQLITE_VERSIONS,
     TARGET_CATALOG_VERSION,
@@ -525,6 +526,7 @@ def test_retired_migration_modules_cli_removed_and_versions_aligned() -> None:
     assert (
         TARGET_WORKSTATION_VERSION
         == WORKSTATION_SCHEMA_VERSION
+        == BASELINE_WORKSTATION_VERSION
         == WORKSTATION_BASELINE_VERSION
         == 8
     )
@@ -760,3 +762,57 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
             conn.commit()
         with pytest.raises(expected_err):
             LakeCatalogStore(c_root, read_only=True)
+
+
+def test_r4_init_provider_and_writable_research_client_never_poison_disk(
+    tmp_path: Path,
+) -> None:
+    """Missing DB for R4 provider and legacy v0/v7 DBs for SDK never mutate disk."""
+    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+
+    # 1. R4RiskSchemaInitProvider never creates a poisoned 3-table v0 DB when absent.
+    missing_root = tmp_path / "missing_ws_for_r4"
+    r4_missing = R4RiskSchemaInitProvider().initialize(missing_root)
+    assert r4_missing.success is False
+    assert not (missing_root / "workstation" / "workstation.sqlite").exists()
+
+    # 2. Writable ResearchClient rejects non-empty legacy v0 workstation DB with
+    #    zero disk mutation and zero reference/catalog creation.
+    legacy_v0_root = tmp_path / "sdk_legacy_v0"
+    legacy_v0_db = legacy_v0_root / "workstation" / "workstation.sqlite"
+    legacy_v0_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(legacy_v0_db)) as conn:
+        conn.execute("CREATE TABLE legacy_universe (id INTEGER PRIMARY KEY)")
+        conn.commit()
+    legacy_v0_bytes = legacy_v0_db.read_bytes()
+    with pytest.raises(SQLiteMigrationError, match="non-empty unversioned"):
+        open_research_client(legacy_v0_root, read_only=False)
+    assert legacy_v0_db.read_bytes() == legacy_v0_bytes
+    assert not Path(f"{legacy_v0_db}-wal").exists()
+    assert not (legacy_v0_root / "reference" / "reference.sqlite").exists()
+    assert not (legacy_v0_root / "catalog" / "lake_catalog.sqlite").exists()
+
+    # 3. Writable ResearchClient rejects historical v7 workstation DB before touching
+    #    reference or lake_catalog stores.
+    iso_v7_root = tmp_path / "sdk_isolated_v7"
+    iso_v7_db = iso_v7_root / "workstation" / "workstation.sqlite"
+    iso_v7_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(iso_v7_db)) as conn:
+        conn.execute("PRAGMA user_version = 7")
+        conn.commit()
+    with pytest.raises(UnsupportedHistoricalSchemaVersionError):
+        open_research_client(iso_v7_root, read_only=False)
+    assert not (iso_v7_root / "reference" / "reference.sqlite").exists()
+    assert not (iso_v7_root / "catalog" / "lake_catalog.sqlite").exists()
+
+    # 4. Writable ResearchClient rejects historical lake_catalog v1 without creating
+    #    reference.sqlite first.
+    iso_cat_root = tmp_path / "sdk_isolated_cat_v1"
+    iso_cat_db = iso_cat_root / "catalog" / "lake_catalog.sqlite"
+    iso_cat_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(iso_cat_db)) as conn:
+        conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+    with pytest.raises(UnsupportedHistoricalSchemaVersionError):
+        open_research_client(iso_cat_root, read_only=False)
+    assert not (iso_cat_root / "reference" / "reference.sqlite").exists()
