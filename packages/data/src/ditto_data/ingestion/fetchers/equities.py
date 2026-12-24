@@ -57,7 +57,7 @@ from ditto_data.quality.adj_quarantine import (
     ADJ_STATUS_MISSING,
     ADJ_STATUS_OK,
 )
-from ditto_data.sources.fuyao.source import FuyaoSource
+from ditto_data.sources.protocols import FuyaoEmergencySourcePort
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -656,12 +656,12 @@ def fetch_equity_cyq_perf_dates(
 
 def fetch_equity_daily_fuyao(
     *,
-    fuyao_source: FuyaoSource,
+    fuyao_source: FuyaoEmergencySourcePort,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     target_date: date,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``eq_bar_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``eq_bar_daily`` via Fuyao source port."""
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board"
     )

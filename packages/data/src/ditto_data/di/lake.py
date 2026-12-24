@@ -20,6 +20,7 @@ from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import CalendarSessionQuery, MetadataService
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+from ditto_data.sources.protocols import CnBondYieldProviderPort
 
 __all__ = ["LakeDataProvider"]
 
@@ -91,8 +92,12 @@ class LakeDataProvider(Provider):
 
     @provide
     def cn_bond_yield_provider(self) -> CnBondYieldProvider:
-        """Provide China sovereign bond yield curve client."""
         return CnBondYieldProvider(provider_mode="auto")
+
+    cn_bond_yield_provider_port = alias(
+        source=CnBondYieldProvider,
+        provides=CnBondYieldProviderPort,
+    )
 
     @provide
     def calendar_session_query(

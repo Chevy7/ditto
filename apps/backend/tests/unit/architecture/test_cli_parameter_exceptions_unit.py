@@ -5,35 +5,11 @@ _TYPER_INJECTION_REASON = "CLI 命令回调\uff0c参数由 Typer 注入"
 _APPROVED_PLR0913_NOQA_LINES: tuple[tuple[str, str], ...] = (
     (
         "apps/backend/src/ditto_apps/cli/commands/data.py",
-        f"def bootstrap_cmd(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
-    ),
-    (
-        "apps/backend/src/ditto_apps/cli/commands/data.py",
         f"def heal_holes_cmd(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
-    ),
-    (
-        "apps/backend/src/ditto_apps/cli/commands/ops.py",
-        f"def backup_workstation(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
-    ),
-    (
-        "apps/backend/src/ditto_apps/cli/commands/query/fundamental.py",
-        (f"def list_corporate_actions(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}"),
-    ),
-    (
-        "apps/backend/src/ditto_apps/cli/commands/strategy.py",
-        f"def publish_signals(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
     ),
     (
         "packages/application/src/ditto_application/commands/quality_reconciliation.py",
         "def __init__(  # noqa: PLR0913 — 协作端口按数据集一次注入，收拢对账编排",  # noqa: RUF001 — 与被核对源码行逐字一致
-    ),
-    (
-        "packages/application/src/ditto_application/providers/command.py",
-        "def reconcile_sources_handler(  # noqa: PLR0913 — dishka 依赖注入聚合端口",
-    ),
-    (
-        "packages/application/src/ditto_application/queries/market.py",
-        "def find_bars(  # noqa: PLR0913 — 查询合同以显式关键字参数展开，调用方零组装",  # noqa: RUF001 — 与被核对源码行逐字一致
     ),
 )
 

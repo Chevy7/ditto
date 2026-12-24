@@ -500,16 +500,6 @@ def _merge_refetched_adj(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _RefetchHealContext:
-    prior_frame: pl.DataFrame | None
-    refetch_instrument: Callable[[str], pl.DataFrame]
-    dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None
-    adj_col: str
-    tolerance: float
-    reference_store: ReferenceCodeLookupProtocol | None = None
-
-
 def _run_batch_refetch(
     refetch_instrument: Callable[[str], pl.DataFrame],
     refetched_codes: list[str],
@@ -559,41 +549,46 @@ def _attempt_refetch_healing(
     frame: pl.DataFrame,
     initial: list[AdjJumpAnomaly],
     *,
-    ctx: _RefetchHealContext,
+    prior_frame: pl.DataFrame | None,
+    refetch_instrument: Callable[[str], pl.DataFrame],
+    dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None,
+    adj_col: str,
+    tolerance: float,
+    reference_store: ReferenceCodeLookupProtocol | None = None,
 ) -> tuple[pl.DataFrame, list[AdjJumpAnomaly], list[str], list[str]]:
     working = frame
-    prior_working = ctx.prior_frame
+    prior_working = prior_frame
     suspect_by_inst: dict[int, str] = {}
     for item in initial:
         suspect_by_inst.setdefault(item.instrument_id, item.ts_code)
 
     sorted_suspects = sorted(suspect_by_inst.items())
     refetched_codes = [ts_code for _, ts_code in sorted_suspects]
-    refetched_by_code = _run_batch_refetch(ctx.refetch_instrument, refetched_codes)
+    refetched_by_code = _run_batch_refetch(refetch_instrument, refetched_codes)
 
     for iid, ts_code in sorted_suspects:
         refetched = _fetch_single_refetch(
-            ctx.refetch_instrument, ts_code, refetched_by_code
+            refetch_instrument, ts_code, refetched_by_code
         )
         if refetched is None or refetched.is_empty():
             continue
-        working = _merge_refetched_adj(working, iid, refetched, adj_col=ctx.adj_col)
+        working = _merge_refetched_adj(working, iid, refetched, adj_col=adj_col)
         if (
             prior_working is not None
             and not prior_working.is_empty()
-            and ctx.adj_col in prior_working.columns
+            and adj_col in prior_working.columns
         ):
             prior_working = _merge_refetched_adj(
-                prior_working, iid, refetched, adj_col=ctx.adj_col
+                prior_working, iid, refetched, adj_col=adj_col
             )
 
     final_anomalies = detect_unexplained_adj_jumps(
         working,
         prior_frame=prior_working,
-        dividend_ex_dates=ctx.dividend_ex_dates,
-        adj_col=ctx.adj_col,
-        tolerance=ctx.tolerance,
-        reference_store=ctx.reference_store,
+        dividend_ex_dates=dividend_ex_dates,
+        adj_col=adj_col,
+        tolerance=tolerance,
+        reference_store=reference_store,
     )
     still_bad_ids = {item.instrument_id for item in final_anomalies}
     healed_codes = [
@@ -654,14 +649,12 @@ def quarantine_adj_factor_jumps(
             _attempt_refetch_healing(
                 working,
                 initial,
-                ctx=_RefetchHealContext(
-                    prior_frame=prior_frame,
-                    refetch_instrument=refetch_instrument,
-                    dividend_ex_dates=dividend_ex_dates,
-                    adj_col=adj_col,
-                    tolerance=tolerance,
-                    reference_store=reference_store,
-                ),
+                prior_frame=prior_frame,
+                refetch_instrument=refetch_instrument,
+                dividend_ex_dates=dividend_ex_dates,
+                adj_col=adj_col,
+                tolerance=tolerance,
+                reference_store=reference_store,
             )
         )
     else:

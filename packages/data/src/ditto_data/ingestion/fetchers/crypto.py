@@ -19,17 +19,14 @@ from ditto_data.ingestion.fetchers._common import (
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
-from ditto_data.sources.binance import (
-    DEFAULT_CRYPTO_SYMBOLS,
-    BinanceVisionClient,
-)
+from ditto_data.sources.protocols import BinanceKlinesClientPort
 
 __all__ = [
     "CORE_CRYPTO_SYMBOLS",
     "fetch_crypto_bar_daily_range",
 ]
 
-CORE_CRYPTO_SYMBOLS: Final[tuple[str, ...]] = DEFAULT_CRYPTO_SYMBOLS
+CORE_CRYPTO_SYMBOLS: Final[tuple[str, ...]] = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 _CRYPTO_WARMUP_DAYS: Final[int] = 5
 
 
@@ -72,7 +69,7 @@ def _resolve_crypto_instrument_ids(
 
 
 def _fetch_crypto_symbol_frames(
-    active_client: BinanceVisionClient,
+    active_client: BinanceKlinesClientPort,
     *,
     symbols: Sequence[str],
     id_map: dict[str, int],
@@ -124,7 +121,7 @@ def fetch_crypto_bar_daily_range(
     start_date: date,
     end_date: date,
     reference_store: ReferenceReaderPort | None = None,
-    client: BinanceVisionClient | None = None,
+    client: BinanceKlinesClientPort | None = None,
     symbols: Sequence[str] = CORE_CRYPTO_SYMBOLS,
 ) -> pl.DataFrame:
     """
@@ -141,20 +138,19 @@ def fetch_crypto_bar_daily_range(
     if not id_map:
         return empty_lake_frame("crypto_bar_daily")
 
-    fetch_start = start_date - timedelta(days=_CRYPTO_WARMUP_DAYS)
-    owns_client = client is None
-    active_client = client if client is not None else BinanceVisionClient()
-    try:
-        parts, errors = _fetch_crypto_symbol_frames(
-            active_client,
-            symbols=symbols,
-            id_map=id_map,
-            fetch_start=fetch_start,
-            end_date=end_date,
+    if client is None:
+        raise SourceConfigurationError(
+            "Binance klines client must be supplied via SourceRegistry or client"
         )
-    finally:
-        if owns_client:
-            active_client.close()
+
+    fetch_start = start_date - timedelta(days=_CRYPTO_WARMUP_DAYS)
+    parts, errors = _fetch_crypto_symbol_frames(
+        client,
+        symbols=symbols,
+        id_map=id_map,
+        fetch_start=fetch_start,
+        end_date=end_date,
+    )
 
     if not parts:
         if errors:

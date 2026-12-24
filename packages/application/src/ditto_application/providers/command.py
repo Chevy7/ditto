@@ -216,7 +216,7 @@ class AppCommandProvider(Provider):
         return _MarketServiceAdjFactorReconcileContext(market)
 
     @provide
-    def reconcile_sources_handler(  # noqa: PLR0913 — dishka 依赖注入聚合端口
+    def reconcile_sources_handler(
         self,
         dq_engine: QualityEngine,
         secondary_source: SecondaryBarsSourceProtocol,

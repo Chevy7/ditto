@@ -407,9 +407,11 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         def __exit__(self, *_exc: Any) -> None:
             pass
 
+    from ditto_data.ingestion.descriptors import etf_cb_index
+
     monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_runtime,
+        etf_cb_index,
         "fetch_etf_nav_daily_dates",
         lambda **kw: seen_dates.append(tuple(kw["trade_dates"])) or pl.DataFrame(),
     )

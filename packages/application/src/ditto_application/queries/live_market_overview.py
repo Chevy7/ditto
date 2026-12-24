@@ -23,7 +23,12 @@ __all__ = [
 
 
 class LiveMarketOverviewPort(Protocol):
-    """Narrow async port satisfied by ``ditto_data.live.LiveMarketOverviewService``."""
+    """
+    Read-only async port returning the 6-group Tier 2 live market snapshot.
+
+    Implementations must stay purely in-memory on demand without mutating Lake
+    Parquet files or SQLite state.
+    """
 
     async def get_overview(self) -> LiveMarketOverviewSnapshot:
         """Return the cached or refreshed 6-group Tier 2 live market snapshot."""

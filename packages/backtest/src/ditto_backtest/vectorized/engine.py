@@ -260,10 +260,12 @@ def apply_weight_constraints(
     min_weight: float = 0.0,
 ) -> tuple[FloatArray1D, int, int]:
     """
-    Normalize positive weights to ``investable``, drop below ``min_weight``, cap max.
+    Clamp and normalize positive target weights to ``[0, investable]``.
 
-    Delegates directly to shared ``ditto_strategy.decision_core.clamp_target_weights``
-    so Track 1, Track 2, and Wave 2 share one authoritative implementation.
+    All weight bounds (``investable``, ``max_single_weight``, ``min_weight``)
+    are dimensionless ratios in ``[0.0, 1.0]``. Returns ``(weights,
+    single_weight_cap_clips, min_weight_drops)`` with non-negative weights whose
+    sum never exceeds ``investable``.
     """
     clamped = clamp_target_weights(
         raw_weights,

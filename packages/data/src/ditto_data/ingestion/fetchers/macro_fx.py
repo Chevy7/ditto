@@ -28,10 +28,12 @@ from ditto_data.ingestion.fetchers._common import (
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
+from ditto_data.sources.protocols import (
+    TwelveDataClientPort,
+    YahooChartClientPort,
+)
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
-from ditto_data.sources.twelvedata import TwelveDataClient
-from ditto_data.sources.yahoo import YahooChartClient
 
 __all__ = [
     "CORE_COMMODITY_CODES",
@@ -52,8 +54,8 @@ __all__ = [
 class CrossMarketFetchOptions:
     """Optional external clients & provenance hook for FX/commodity fetchers."""
 
-    twelvedata_client: TwelveDataClient | None = None
-    yahoo_client: YahooChartClient | None = None
+    twelvedata_client: TwelveDataClientPort | None = None
+    yahoo_client: YahooChartClientPort | None = None
     include_sge: bool = False
     provenance_out: list[str] | None = None
 
@@ -339,7 +341,7 @@ def _fetch_single_fxcm_series(
 
 
 def _fetch_single_twelvedata_series(
-    td_client: TwelveDataClient,
+    td_client: TwelveDataClientPort,
     *,
     td_symbol: str,
     iid: int,
@@ -382,7 +384,7 @@ def _fetch_single_twelvedata_series(
 
 
 def _fetch_single_yahoo_series(
-    yahoo_client: YahooChartClient,
+    yahoo_client: YahooChartClientPort,
     *,
     yahoo_symbol: str,
     iid: int,

@@ -342,7 +342,7 @@ def wave_cmd(
 
 
 @app.command("bootstrap")
-def bootstrap_cmd(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
+def bootstrap_cmd(
     start_year: int = typer.Option(
         2010, "--start-year", help="First year to bootstrap"
     ),

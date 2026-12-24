@@ -9,7 +9,6 @@ substituted.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
@@ -119,19 +118,6 @@ def _select_requested_columns(
     return frame.select(exprs) if exprs else frame.select([])
 
 
-@dataclass(frozen=True, slots=True)
-class _ColdScanRequest:
-    """Bundled parameters for lazy cold/projected Parquet scans."""
-
-    partition_keys: tuple[str, ...]
-    clock: QueryClock
-    start_date: date | None
-    end_date: date | None
-    instrument_ids: Sequence[int] | None
-    include_quarantined: bool
-    columns: Sequence[str] | None
-
-
 def _compute_cold_scan_columns(
     spec: LakeDatasetSpec,
     schema: Mapping[str, object],
@@ -168,14 +154,17 @@ def _apply_cold_lazy_predicates(
     spec: LakeDatasetSpec,
     schema: Mapping[str, object],
     *,
-    req: _ColdScanRequest,
+    clock: QueryClock,
+    start_date: date | None,
+    end_date: date | None,
+    include_quarantined: bool,
     valid_ids: list[int] | None,
 ) -> pl.LazyFrame:
     if valid_ids is not None and "instrument_id" in schema:
         lf = lf.filter(pl.col("instrument_id").is_in(valid_ids))
     if (
         spec.quarantine_column is not None
-        and not req.include_quarantined
+        and not include_quarantined
         and spec.quarantine_column in schema
     ):
         lf = lf.filter(
@@ -183,10 +172,10 @@ def _apply_cold_lazy_predicates(
             | (pl.col(spec.quarantine_column) != "SUSPECT_JUMP")
         )
     if spec.date_column in schema:
-        if req.start_date is not None:
-            lf = lf.filter(pl.col(spec.date_column) >= req.start_date)
-        if req.end_date is not None:
-            lf = lf.filter(pl.col(spec.date_column) <= req.end_date)
+        if start_date is not None:
+            lf = lf.filter(pl.col(spec.date_column) >= start_date)
+        if end_date is not None:
+            lf = lf.filter(pl.col(spec.date_column) <= end_date)
         if spec.visibility_rule in _DIRECT_DATE_BOUND_VISIBILITY_RULES:
             bound_col = (
                 "available_date"
@@ -194,7 +183,7 @@ def _apply_cold_lazy_predicates(
                 and spec.visibility_rule != "post_close_trade_date"
                 else spec.date_column
             )
-            lf = lf.filter(pl.col(bound_col) <= req.clock.as_of_date)
+            lf = lf.filter(pl.col(bound_col) <= clock.as_of_date)
     return lf
 
 
@@ -302,43 +291,59 @@ class LakeQueryService:
     def _query_lazy_cold_path(
         self,
         spec: LakeDatasetSpec,
-        req: _ColdScanRequest,
+        *,
+        partition_keys: tuple[str, ...],
+        clock: QueryClock,
+        start_date: date | None,
+        end_date: date | None,
+        instrument_ids: Sequence[int] | None,
+        include_quarantined: bool,
+        columns: Sequence[str] | None,
     ) -> pl.DataFrame:
         """Execute cold/projected scan via Polars ``scan_parquet`` off-cache."""
         schema = get_lake_schema(spec.dataset_key)
-        if not req.partition_keys:
+        if not partition_keys:
             return _select_requested_columns(
-                empty_lake_frame(spec.dataset_key), spec.dataset_key, req.columns
+                empty_lake_frame(spec.dataset_key), spec.dataset_key, columns
             )
         valid_ids: list[int] | None = None
-        if req.instrument_ids is not None and "instrument_id" in schema:
-            valid_ids = _valid_instrument_ids(req.instrument_ids)
+        if instrument_ids is not None and "instrument_id" in schema:
+            valid_ids = _valid_instrument_ids(instrument_ids)
             if not valid_ids:
                 return _select_requested_columns(
-                    empty_lake_frame(spec.dataset_key), spec.dataset_key, req.columns
+                    empty_lake_frame(spec.dataset_key), spec.dataset_key, columns
                 )
 
         scan_cols = _compute_cold_scan_columns(
             spec,
             schema,
-            columns=req.columns,
+            columns=columns,
             has_instrument_filter=valid_ids is not None,
         )
         lf = self._cache.reader.scan_dataset(
             spec.dataset_key,
-            partition_keys=req.partition_keys,
+            partition_keys=partition_keys,
             columns=scan_cols,
         )
-        lf = _apply_cold_lazy_predicates(lf, spec, schema, req=req, valid_ids=valid_ids)
+        lf = _apply_cold_lazy_predicates(
+            lf,
+            spec,
+            schema,
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+            include_quarantined=include_quarantined,
+            valid_ids=valid_ids,
+        )
         frame = lf.collect()
         if frame.is_empty():
-            return _select_requested_columns(frame, spec.dataset_key, req.columns)
+            return _select_requested_columns(frame, spec.dataset_key, columns)
 
-        frame = self._apply_visibility_rule(spec, frame, req.clock)
+        frame = self._apply_visibility_rule(spec, frame, clock)
         frame = self._apply_date_window(
-            spec, frame, start_date=req.start_date, end_date=req.end_date
+            spec, frame, start_date=start_date, end_date=end_date
         )
-        projected = _select_requested_columns(frame, spec.dataset_key, req.columns)
+        projected = _select_requested_columns(frame, spec.dataset_key, columns)
         if (
             not projected.is_empty()
             and spec.sort_columns
@@ -396,15 +401,13 @@ class LakeQueryService:
         if touches_cold:
             return self._query_lazy_cold_path(
                 spec,
-                _ColdScanRequest(
-                    partition_keys=target_partitions,
-                    clock=validated_clock,
-                    start_date=start_date,
-                    end_date=end_date,
-                    instrument_ids=instrument_ids,
-                    include_quarantined=include_quarantined,
-                    columns=columns,
-                ),
+                partition_keys=target_partitions,
+                clock=validated_clock,
+                start_date=start_date,
+                end_date=end_date,
+                instrument_ids=instrument_ids,
+                include_quarantined=include_quarantined,
+                columns=columns,
             )
 
         frame = self._cache.get_dataset(dataset_key, years=years)

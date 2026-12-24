@@ -447,10 +447,10 @@ class DerivedCatalogService:
         keep_last_n: int = 3,
     ) -> GcReport:
         """
-        Execute GC for one derived id.
+        Prune superseded artifact versions for one derived factor id.
 
-        Delegates to
-        :class:`~ditto_features.services.derived.garbage_collector.DerivedGarbageCollector`.
+        Retains the newest ``keep_last_n`` materialized versions and returns
+        a ``GcReport`` detailing removed files and reclaimed bytes.
         """
         gc = DerivedGarbageCollector(
             catalog_reader=self._catalog_reader,
@@ -465,10 +465,10 @@ class DerivedCatalogService:
         keep_last_n: int = 3,
     ) -> list[GcReport]:
         """
-        Execute GC for every derived id known to the catalog.
+        Prune superseded artifact versions across every derived factor id.
 
-        Delegates to
-        :class:`~ditto_features.services.derived.garbage_collector.DerivedGarbageCollector`.
+        Retains the newest ``keep_last_n`` versions per derived id and returns
+        one ``GcReport`` per processed factor.
         """
         gc = DerivedGarbageCollector(
             catalog_reader=self._catalog_reader,

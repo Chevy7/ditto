@@ -44,10 +44,10 @@ class AggregatedTradeStatsView(Protocol):
 @runtime_checkable
 class BacktestReportView(Protocol):
     """
-    Minimal interface for a backtest report consumed by comparison logic.
+    Read-only backtest summary contract consumed by portfolio comparison logic.
 
-    ``ditto_backtest.statistics.BacktestReport`` satisfies this protocol
-    without any changes.
+    ``final_nav`` is denominated in account base currency (CNY) at the end of
+    the backtest window.
     """
 
     @property

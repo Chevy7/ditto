@@ -541,26 +541,25 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    class _EmptyYahooClient:
-        def __enter__(self) -> _EmptyYahooClient:
-            return self
+    from ditto_data.sources.protocols import YahooChartClientPort
+    from ditto_data.sources.registry import SourceRegistry
 
-        def __exit__(self, *_args: Any) -> None:
+    class _EmptyYahooClient:
+        def close(self) -> None:
             return None
 
         def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
             return pl.DataFrame()
 
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.YahooChartClient",
-        lambda **_kw: _EmptyYahooClient(),
-    )
+    yahoo_registry = SourceRegistry()
+    yahoo_registry.register("yahoo", YahooChartClientPort, _EmptyYahooClient())
 
     handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fred"),
+        source_registry=yahoo_registry,
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
@@ -655,26 +654,25 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    class _EmptyYahooClient:
-        def __enter__(self) -> _EmptyYahooClient:
-            return self
+    from ditto_data.sources.protocols import YahooChartClientPort
+    from ditto_data.sources.registry import SourceRegistry
 
-        def __exit__(self, *_args: Any) -> None:
+    class _EmptyYahooClient:
+        def close(self) -> None:
             return None
 
         def fetch_daily_bars(self, *_args: Any, **_kwargs: Any) -> pl.DataFrame:
             return pl.DataFrame()
 
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.YahooChartClient",
-        lambda **_kw: _EmptyYahooClient(),
-    )
+    yahoo_registry = SourceRegistry()
+    yahoo_registry.register("yahoo", YahooChartClientPort, _EmptyYahooClient())
 
     handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fred"),
+        source_registry=yahoo_registry,
         lake_reader=reader,
     )
     day = date(2026, 4, 20)
@@ -858,15 +856,21 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
                 }
             )
 
+    from ditto_data.sources.protocols import FuyaoEmergencySourcePort
+    from ditto_data.sources.registry import SourceRegistry
+
     monkeypatch.setattr(
         "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_ts_handler),
     )
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
-    )
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
+    fuyao_registry = SourceRegistry()
+    fuyao_registry.register(
+        "fuyao",
+        FuyaoEmergencySourcePort,
+        cast(
+            FuyaoEmergencySourcePort,
+            _StubFuyaoSource(client=_StubFuyaoClient()),
+        ),
     )
 
     handlers = build_lake_wave_handlers(
@@ -874,6 +878,7 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fuyao_api_key="fy"),
+        source_registry=fuyao_registry,
         fallback_guard=fb_guard,
     )
 
@@ -1694,11 +1699,17 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
                 }
             )
 
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
-    )
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
+    from ditto_data.sources.protocols import FuyaoEmergencySourcePort
+    from ditto_data.sources.registry import SourceRegistry
+
+    fuyao_registry = SourceRegistry()
+    fuyao_registry.register_factory(
+        "fuyao",
+        FuyaoEmergencySourcePort,
+        lambda: cast(
+            FuyaoEmergencySourcePort,
+            _StubFuyaoSource(client=_StubFuyaoClient()),
+        ),
     )
 
     handlers = build_lake_wave_handlers(
@@ -1706,6 +1717,7 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="", fuyao_api_key="fy-key"),
+        source_registry=fuyao_registry,
         fallback_guard=fb_guard,
     )
 

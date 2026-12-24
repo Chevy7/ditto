@@ -48,7 +48,10 @@ from ditto_data.services.lake_runtime import (
     register_upstream_circuit_open_listener,
     shared_tushare_wave_client,
 )
-from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+from ditto_data.sources.protocols import (
+    CnBondYieldProviderPort,
+    SourceRegistryPort,
+)
 from ditto_execution.contracts import (
     MarketWorkspaceStorePort,
     SignalExecutionPlanStorePort,
@@ -188,9 +191,10 @@ __all__ = [
 class WaveSchedulerSources:
     """Upstream source and emergency-fallback bundle for Data Lake v2 waves."""
 
-    cn_bond_provider: CnBondYieldProvider
+    cn_bond_provider: CnBondYieldProviderPort
     source_settings: DataSourceSettings
     fallback_guard: FuyaoEmergencyFallbackGuard
+    source_registry: SourceRegistryPort | None = None
     capital_change_fetcher: CapitalChangeFetcherPort | None = None
 
 
@@ -597,16 +601,17 @@ class AppLakeProvider(Provider):
     @provide
     def wave_scheduler_sources(
         self,
-        cn_bond_provider: CnBondYieldProvider,
+        cn_bond_provider: CnBondYieldProviderPort,
         source_settings: DataSourceSettings,
         fallback_guard: FuyaoEmergencyFallbackGuard,
+        source_registry: SourceRegistryPort,
         capital_change_fetcher: CapitalChangeFetcherPort | None = None,
     ) -> WaveSchedulerSources:
-        """Bundle upstream providers and emergency fallback guard for wave handlers."""
         return WaveSchedulerSources(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             fallback_guard=fallback_guard,
+            source_registry=source_registry,
             capital_change_fetcher=capital_change_fetcher,
         )
 
@@ -647,6 +652,7 @@ class AppLakeProvider(Provider):
             catalog_store=catalog_store,
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
+            source_registry=wave_sources.source_registry,
             lake_reader=lake_reader,
             fallback_guard=wave_sources.fallback_guard,
             eltdx_emergency_adapter=wave_sources.capital_change_fetcher,
@@ -707,6 +713,7 @@ class AppLakeProvider(Provider):
         raw_wave3_handlers = build_lake_wave3_handlers(
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
+            source_registry=wave_sources.source_registry,
             lake_reader=lake_reader,
             reference_store=reference_store,
             catalog_store=catalog_store,
@@ -715,17 +722,20 @@ class AppLakeProvider(Provider):
             reference_store=reference_store,
             catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
+            source_registry=wave_sources.source_registry,
             lake_reader=lake_reader,
         )
         raw_weekly_handlers = build_lake_weekly_handlers(
             reference_store=reference_store,
             catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
+            source_registry=wave_sources.source_registry,
         )
         raw_monthly_handlers = build_lake_monthly_handlers(
             reference_store=reference_store,
             catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
+            source_registry=wave_sources.source_registry,
             lake_reader=lake_reader,
         )
 
@@ -814,6 +824,7 @@ class AppLakeProvider(Provider):
                 catalog_store=catalog_store,
                 cn_bond_provider=wave_sources.cn_bond_provider,
                 source_settings=wave_sources.source_settings,
+                source_registry=wave_sources.source_registry,
                 year_range=(start_date.year, end_date.year),
                 dataset_keys=target_datasets,
                 lake_reader=lake_reader,

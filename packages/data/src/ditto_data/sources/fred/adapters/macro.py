@@ -9,9 +9,9 @@ from typing import Final
 
 import polars as pl
 
+from ditto_data.catalog.macro_indicators import get_fred_indicator
 from ditto_data.sources.fred.adapters.base import BaseFredAdapter
 from ditto_data.sources.fred.client import FredVintageLimitExceededError
-from ditto_data.sources.fred.indicators import get_fred_indicator
 from ditto_data.sources.schemas.macro_schemas import MACRO_INDICATOR_SOURCE_SCHEMA
 
 __all__ = ["ALFRED_FULL_HISTORY_REALTIME_START", "MacroFredAdapter"]

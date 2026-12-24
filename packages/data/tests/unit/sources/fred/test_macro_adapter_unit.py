@@ -423,7 +423,7 @@ class TestFredV2ExtensionsAndFullAlfredVintages:
     """Data Layer v2: 6 new FRED indicators + 9 ALFRED full-vintage series."""
 
     def test_v2_indicators_registered_and_nine_pit_series(self) -> None:
-        from ditto_data.sources.fred.indicators import FRED_INDICATORS
+        from ditto_data.catalog.macro_indicators import FRED_INDICATORS
 
         expected_new = {
             "US_FED_BALANCE_SHEET": ("WALCL", False),

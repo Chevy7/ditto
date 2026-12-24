@@ -3,12 +3,12 @@
 """Tests for FRED indicator definitions."""
 
 import pytest
-from ditto_data.sources.fred.indicators import FRED_INDICATORS
+from ditto_data.catalog.macro_indicators import FRED_INDICATORS
 
 
 def test_rate_indicators_exist() -> None:
     """测试美国利率指标定义存在."""
-    from ditto_data.sources.fred.indicators import get_fred_indicator
+    from ditto_data.catalog.macro_indicators import get_fred_indicator
 
     # 美国国债收益率
     assert get_fred_indicator("US_BOND_YIELD_1Y") is not None
@@ -27,7 +27,7 @@ def test_rate_indicators_exist() -> None:
 
 def test_commodity_indicators_exist() -> None:
     """测试大宗商品指标定义存在；死序列已清理（#432）."""
-    from ditto_data.sources.fred.indicators import get_fred_indicator
+    from ditto_data.catalog.macro_indicators import get_fred_indicator
 
     # 能源
     assert get_fred_indicator("COMMOD_WTI") is not None
@@ -42,7 +42,7 @@ def test_commodity_indicators_exist() -> None:
 
 def test_vix_indicators_exist() -> None:
     """测试 VIX 指标定义存在；VIX9D 已隔离（#432）."""
-    from ditto_data.sources.fred.indicators import get_fred_indicator
+    from ditto_data.catalog.macro_indicators import get_fred_indicator
 
     assert get_fred_indicator("VIX_30D") is not None
     # VIX9D 序列页访问失败 + 前轮 404，隔离出默认批次
@@ -51,7 +51,7 @@ def test_vix_indicators_exist() -> None:
 
 def test_level_series_codes_do_not_promise_yoy() -> None:
     """注册拉取 level/index 序列的代码不得承诺同比（#432）."""
-    from ditto_data.sources.fred.indicators import FRED_INDICATORS
+    from ditto_data.catalog.macro_indicators import FRED_INDICATORS
 
     for code in (
         "US_CPI_INDEX",
@@ -69,7 +69,7 @@ def test_level_series_codes_do_not_promise_yoy() -> None:
 
 def test_revisable_series_need_pit() -> None:
     """UNRATE/M2 会发布修订，need_pit 不得为 False（#432）."""
-    from ditto_data.sources.fred.indicators import get_fred_indicator
+    from ditto_data.catalog.macro_indicators import get_fred_indicator
 
     unrate = get_fred_indicator("US_UNRATE")
     assert unrate is not None
@@ -81,7 +81,7 @@ def test_revisable_series_need_pit() -> None:
 
 def test_dollar_index_indicators_exist() -> None:
     """测试美元指数指标定义存在."""
-    from ditto_data.sources.fred.indicators import get_fred_indicator
+    from ditto_data.catalog.macro_indicators import get_fred_indicator
 
     indicator = get_fred_indicator("US_DOLLAR_INDEX_BROAD")
     assert indicator is not None
@@ -93,8 +93,8 @@ def test_dollar_index_indicators_exist() -> None:
 
 def test_models_mirror_matches_registry() -> None:
     """镜像 ⊇ 注册表，且多余项恰为已退役 FRED 代码（供 application 层使用）."""
+    from ditto_data.catalog.macro_indicators import FRED_INDICATORS
     from ditto_data.models import FRED_INDICATOR_CODES
-    from ditto_data.sources.fred.indicators import FRED_INDICATORS
 
     retired = {
         "US_CPI_YOY",

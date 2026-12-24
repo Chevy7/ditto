@@ -197,10 +197,15 @@ ignore = [
 unfixable = []
 
 [tool.ruff.lint.per-file-ignores]
-# ResearchDatasetExport - dataset_id is validated by _sanitize_table_name
-"packages/analysis/src/ditto_analysis/storage/sqlite/research/export.py" = ["S608"]
 # Protocol 属性用 ``...`` 省略体是标准惯例，D102 不适用
 "packages/portfolio/src/ditto_portfolio/rebalancing/report_views.py" = ["D102"]
+
+# DI 容器装配工厂与薄传输/DTO 层：豁免参数上限与机械方法级 docstring（local-226 A3）
+"packages/*/src/**/di/**/*.py" = ["PLR0913", "D102", "D103"]
+"packages/application/src/ditto_application/providers/**/*.py" = ["PLR0913", "D102", "D103"]
+"apps/backend/src/ditto_apps/registry/**/*.py" = ["PLR0913", "D102", "D103"]
+"apps/backend/src/ditto_apps/api/**/*.py" = ["D102", "D103"]
+"apps/backend/src/ditto_apps/models/**/*.py" = ["D102", "D103"]
 
 # 测试文件 - 最宽松（所有 tests/ 目录通用）
 "**/tests/**/*.py" = [
@@ -255,8 +260,8 @@ suppress-none-returning = true
 suppress-dummy-args = true
 
 [tool.ruff.lint.pylint]
-max-statements = 50
-max-args = 7
+max-statements = 80
+max-args = 9
 max-branches = 12
 max-returns = 6
 

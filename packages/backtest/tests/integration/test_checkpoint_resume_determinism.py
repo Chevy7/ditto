@@ -253,7 +253,7 @@ def _loop(
     )
 
 
-def test_uninterrupted_equals_checkpoint_resume_with_all_runtime_state() -> None:  # noqa: PLR0915
+def test_uninterrupted_equals_checkpoint_resume_with_all_runtime_state() -> None:
     """Pending work, cooldown locks, and IDs survive one cooperative pause."""
     uninterrupted_audit = ExecutionAuditCollector()
     uninterrupted = _loop(

@@ -24,7 +24,9 @@ import httpx
 import polars as pl
 from ditto_platform.foundation import json_loads, logger
 
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import (
+    EmptyLakeBondCurveUnavailableError,
+)
 from ditto_data.sources.throttle import MinIntervalThrottle, retry_after_backoff_seconds
 
 __all__ = [
@@ -36,13 +38,6 @@ __all__ = [
     "FredCrossCheckResult",
     "cross_check_with_fred_monthly",
 ]
-
-
-class EmptyLakeBondCurveUnavailableError(DataSourceError):
-    """Raised when CN bond yield is unavailable and no prior_frame exists."""
-
-    def __init__(self, message: str, *, source: str = "cn_bond_yield") -> None:
-        super().__init__(message, source=source)
 
 
 type BondYieldProviderMode = Literal["auto", "eastmoney", "chinabond", "tushare_yc_cb"]

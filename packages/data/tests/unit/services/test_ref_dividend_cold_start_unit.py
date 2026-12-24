@@ -373,10 +373,12 @@ def test_cold_start_dispatch_fetches_full_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[dict[str, Any]] = []
+    from ditto_data.ingestion.descriptors import financials_events
+
     monkeypatch.setattr(lake_runtime, "_today", lambda: date(2026, 12, 18))
     monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_runtime,
+        financials_events,
         "fetch_ref_dividend_history",
         lambda **kwargs: (
             seen.append(kwargs) or empty_lake_frame("corp_dividend_events")
@@ -408,9 +410,11 @@ def test_daily_wave_passes_window_start_and_sets_replace_window(
     catalog_store = _catalog_store(tmp_path)
     _seed_success_run(catalog_store, run_id="run-prev", target_date=date(2026, 12, 11))
     seen: list[dict[str, Any]] = []
+    from ditto_data.ingestion.descriptors import financials_events
+
     monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_runtime,
+        financials_events,
         "fetch_ref_dividend_range",
         lambda **kwargs: (
             seen.append(kwargs) or empty_lake_frame("corp_dividend_events")

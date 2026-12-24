@@ -5,9 +5,9 @@ from __future__ import annotations
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
+from ditto_data.catalog.macro_indicators import get_fred_indicator
 from ditto_data.sources.base import SourceConfigurationError
 from ditto_data.sources.fred.adapters.base import BaseFredAdapter
-from ditto_data.sources.fred.indicators import get_fred_indicator
 from ditto_data.sources.schemas.commodity_schemas import COMMODITY_SOURCE_SCHEMA
 from ditto_data.utils.timezone_utils import get_fred_query_date
 

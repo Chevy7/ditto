@@ -49,7 +49,13 @@ class FactorCatalogPort(Protocol):
 
 
 class FactorLakePort(Protocol):
-    """Narrow ``AlignedLakeReader`` port injected into ``ditto_features.panel``."""
+    """
+    Read-only PIT lake query port constrained by an explicit ``QueryClock``.
+
+    Every method enforces fail-closed point-in-time visibility at
+    ``clock(as_of_date, phase)`` and preserves 1:1 row parity with the caller's
+    evaluation spine.
+    """
 
     def query_aligned(
         self,

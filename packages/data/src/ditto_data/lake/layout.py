@@ -101,6 +101,8 @@ class LakeDatasetSpec:
     hard_dependencies: tuple[str, ...] = ()
     soft_ordering_dependencies: tuple[str, ...] = ()
     companion_coverage_anchor: tuple[str, float] | None = None
+    require_non_empty_on_open_day: bool = False
+    wave4_reread_sessions: int = 0
 
     @property
     def criticality_tier_rank(self) -> int:
@@ -143,6 +145,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         quarantine_column="adj_status",
         criticality_tier="C0",
         authority_tier="statutory_exchange",
+        require_non_empty_on_open_day=True,
         soft_ordering_dependencies=(
             "corp_dividend_events",
             "ref_security_status_intervals",
@@ -163,6 +166,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         authority_tier="statutory_exchange",
         hard_dependencies=("eq_bar_daily",),
         companion_coverage_anchor=("eq_bar_daily", 0.99),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="eq_moneyflow_daily",
@@ -180,6 +184,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C2",
         authority_tier="vendor_modeled",
         hard_dependencies=("eq_bar_daily",),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="eq_chip_distribution_daily",
@@ -197,6 +202,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C2",
         authority_tier="vendor_modeled",
         hard_dependencies=("eq_bar_daily",),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="eq_limit_hit_daily",
@@ -213,6 +219,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C2",
         authority_tier="statutory_exchange",
         hard_dependencies=("eq_bar_daily",),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="eq_dragon_tiger_seat_daily",
@@ -234,6 +241,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         available_from=date(2005, 1, 4),
         criticality_tier="C3",
         authority_tier="statutory_exchange",
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="eq_margin_daily",
@@ -252,6 +260,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         alignment_mode="same_calendar_equi",
         criticality_tier="C2",
         authority_tier="statutory_exchange",
+        require_non_empty_on_open_day=True,
     ),
     # --- ETF (3 tables) ---
     LakeDatasetSpec(
@@ -269,6 +278,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C0",
         authority_tier="statutory_exchange",
         soft_ordering_dependencies=("etf_dividend_events",),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="etf_nav_daily",
@@ -288,6 +298,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C1",
         authority_tier="statutory_exchange",
         companion_coverage_anchor=("etf_bar_daily", 0.98),
+        wave4_reread_sessions=3,
     ),
     LakeDatasetSpec(
         dataset_key="etf_dividend_events",
@@ -323,6 +334,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=("instrument_id",),
         criticality_tier="C0",
         authority_tier="statutory_exchange",
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="idx_global_bar_daily",
@@ -360,6 +372,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C2",
         authority_tier="statutory_exchange",
         soft_ordering_dependencies=("idx_bar_daily",),
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="idx_constituent_weight_monthly",
@@ -397,6 +410,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         required_partition_columns=("taxonomy",),
         criticality_tier="C3",
         authority_tier="vendor_modeled",
+        require_non_empty_on_open_day=True,
     ),
     # --- Futures (3 tables) ---
     LakeDatasetSpec(
@@ -416,6 +430,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=("instrument_id",),
         criticality_tier="C2",
         authority_tier="statutory_exchange",
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="fut_global_bar_daily",
@@ -452,6 +467,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         criticality_tier="C2",
         authority_tier="statutory_exchange",
         hard_dependencies=("idx_bar_daily", "fut_cn_bar_daily"),
+        require_non_empty_on_open_day=True,
     ),
     # --- Crypto (1 table, strictly BTC/ETH/SOL) ---
     LakeDatasetSpec(
@@ -491,6 +507,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=("instrument_id",),
         criticality_tier="C1",
         authority_tier="official_macro",
+        require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(
         dataset_key="rate_us_yield_daily",

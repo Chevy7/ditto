@@ -18,10 +18,10 @@ __all__ = ["TargetPortfolioLike"]
 @runtime_checkable
 class TargetPortfolioLike(Protocol):
     """
-    Minimal interface for a target portfolio consumed by ExecutionPlanner.
+    Target portfolio contract consumed by ``ExecutionPlanner``.
 
-    ``ditto_strategy.alpha.models.TargetPortfolio`` satisfies this protocol
-    without any changes.
+    Mapping values represent dimensionless target portfolio weights in
+    ``[0.0, 1.0]`` keyed by canonical ``InstrumentId``.
     """
 
     @property

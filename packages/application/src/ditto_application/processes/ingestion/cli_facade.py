@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.di.sources import build_lake_source_registry
 from ditto_data.ingestion.bootstrap import (
     BootstrapReport,
     BootstrapSources,
@@ -43,6 +45,11 @@ from ditto_data.services.lake_runtime import (
 )
 from ditto_data.services.lake_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
+)
+from ditto_data.sources.protocols import (
+    CnBondYieldProviderPort,
+    SourceId,
+    SourceRegistryPort,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
@@ -186,7 +193,7 @@ def run_cli_core_backup(
     return backup_service.backup(profile="core", dbs=("reference",))
 
 
-def build_cli_services(
+def _assemble_cli_services(
     *,
     data_root: Path,
     state_root: Path,
@@ -199,13 +206,16 @@ def build_cli_services(
     WorkstationBackupService,
     DataLakeDoctor,
     DataLakeWaveScheduler,
+    SourceRegistryPort,
 ]:
-    """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
+    source_registry = build_lake_source_registry(source_settings=source_settings)
+    cn_bond_provider = source_registry.get(SourceId.CN_BOND, CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,
         lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+        cn_bond_provider=cn_bond_provider,
     )
     resolved_ws_override = workstation_sqlite_path or trading_sqlite_path
     backup_service = _build_cli_workstation_backup(
@@ -226,12 +236,14 @@ def build_cli_services(
         catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
         fallback_guard=bundle.fallback_guard,
     )
     raw_wave3_handlers = build_lake_wave3_handlers(
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
         reference_store=bundle.reference_store,
         catalog_store=bundle.catalog_store,
@@ -240,6 +252,7 @@ def build_cli_services(
         reference_store=bundle.reference_store,
         catalog_store=bundle.catalog_store,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
     )
     on_refresh_master = (
@@ -253,6 +266,18 @@ def build_cli_services(
         if source_settings is not None and source_settings.tushare_token
         else None
     )
+
+    @contextmanager
+    def _cli_wave_context() -> Generator[None]:
+        try:
+            if source_settings is not None and source_settings.tushare_token:
+                with shared_tushare_wave_client(source_settings):
+                    yield
+            else:
+                yield
+        finally:
+            source_registry.close()
+
     explicit_workstation = resolved_ws_override is not None
     scheduler = DataLakeWaveScheduler(
         reference_store=bundle.reference_store,
@@ -286,6 +311,7 @@ def build_cli_services(
                 },
             },
             on_refresh_master=on_refresh_master,
+            wave_context_factory=_cli_wave_context,
         )
     )
     return (
@@ -293,7 +319,34 @@ def build_cli_services(
         backup_service,
         doctor,
         scheduler,
+        source_registry,
     )
+
+
+def build_cli_services(
+    *,
+    data_root: Path,
+    state_root: Path,
+    credentials: LakeCliCredentials | None = None,
+    workstation_sqlite_path: Path | None = None,
+    trading_sqlite_path: Path | None = None,
+    enabled_dbs: Sequence[str] | None = None,
+) -> tuple[
+    Path,
+    WorkstationBackupService,
+    DataLakeDoctor,
+    DataLakeWaveScheduler,
+]:
+    """Assemble Data Layer v2 CLI services via Application layer."""
+    db_path, backup_service, doctor, scheduler, _ = _assemble_cli_services(
+        data_root=data_root,
+        state_root=state_root,
+        credentials=credentials,
+        workstation_sqlite_path=workstation_sqlite_path,
+        trading_sqlite_path=trading_sqlite_path,
+        enabled_dbs=enabled_dbs,
+    )
+    return db_path, backup_service, doctor, scheduler
 
 
 def run_cli_bootstrap(
@@ -316,10 +369,13 @@ def run_cli_bootstrap(
             "Live bootstrap requires TUSHARE_TOKEN (set env/keyring or pass --dry-run)"
         )
         raise AppProcessError(msg)
+    source_registry = build_lake_source_registry(source_settings=source_settings)
+    cn_bond_provider = source_registry.get(SourceId.CN_BOND, CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,
         lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+        cn_bond_provider=cn_bond_provider,
     )
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
@@ -339,6 +395,7 @@ def run_cli_bootstrap(
         catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         year_range=(start_year, end_year),
         lake_reader=bundle.partition_reader,
     )
@@ -362,6 +419,7 @@ def run_cli_bootstrap(
     )
     try:
         with (
+            source_registry,
             acquire_bootstrap_lock(
                 bundle.state_root,
                 kind="cli_bootstrap",
@@ -390,7 +448,7 @@ def run_cli_heal_holes(
 ) -> HoleHealReport:
     """Audit and idempotently heal calendar holes while holding .bootstrap.lock."""
     opts = options or HealHolesOptions()
-    _, _, doctor, scheduler = build_cli_services(
+    _, _, doctor, scheduler, source_registry = _assemble_cli_services(
         data_root=data_root,
         state_root=state_root,
         credentials=None if opts.is_dry_run else credentials,
@@ -398,42 +456,45 @@ def run_cli_heal_holes(
         enabled_dbs=enabled_dbs,
     )
     healer = DataLakeHoleHealer(doctor=doctor, scheduler=scheduler)
-    if opts.is_dry_run:
-        return healer.heal(
-            datasets=opts.datasets,
-            start_date=opts.start_date,
-            end_date=opts.end_date,
-            max_holes=opts.max_holes,
-            dry_run=True,
-        )
-    source_settings = _build_source_settings(credentials)
-    fetch_lanes = source_settings.fetch_lanes if source_settings is not None else 2
     try:
-        with acquire_bootstrap_lock(
-            state_root,
-            kind="heal_holes",
-            fetch_lanes=fetch_lanes,
-        ):
-            if source_settings is not None and source_settings.tushare_token:
-                with shared_tushare_wave_client(source_settings):
-                    return healer.heal(
-                        datasets=opts.datasets,
-                        start_date=opts.start_date,
-                        end_date=opts.end_date,
-                        max_holes=opts.max_holes,
-                        dry_run=False,
-                        allow_historical_rewrite=opts.allow_historical_rewrite,
-                    )
+        if opts.is_dry_run:
             return healer.heal(
                 datasets=opts.datasets,
                 start_date=opts.start_date,
                 end_date=opts.end_date,
                 max_holes=opts.max_holes,
-                dry_run=False,
-                allow_historical_rewrite=opts.allow_historical_rewrite,
+                dry_run=True,
             )
-    except BootstrapLockBusyError as exc:
-        raise AppProcessError(str(exc)) from exc
+        source_settings = _build_source_settings(credentials)
+        fetch_lanes = source_settings.fetch_lanes if source_settings is not None else 2
+        try:
+            with acquire_bootstrap_lock(
+                state_root,
+                kind="heal_holes",
+                fetch_lanes=fetch_lanes,
+            ):
+                if source_settings is not None and source_settings.tushare_token:
+                    with shared_tushare_wave_client(source_settings):
+                        return healer.heal(
+                            datasets=opts.datasets,
+                            start_date=opts.start_date,
+                            end_date=opts.end_date,
+                            max_holes=opts.max_holes,
+                            dry_run=False,
+                            allow_historical_rewrite=opts.allow_historical_rewrite,
+                        )
+                return healer.heal(
+                    datasets=opts.datasets,
+                    start_date=opts.start_date,
+                    end_date=opts.end_date,
+                    max_holes=opts.max_holes,
+                    dry_run=False,
+                    allow_historical_rewrite=opts.allow_historical_rewrite,
+                )
+        except BootstrapLockBusyError as exc:
+            raise AppProcessError(str(exc)) from exc
+    finally:
+        source_registry.close()
 
 
 def run_readonly_proxy_probe(

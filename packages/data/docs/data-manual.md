@@ -265,4 +265,4 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 3. **主键与可空性**：定义真实业务自然主键（复合主键中合法可空列须在 `schemas.validate_and_align_frame` 显式豁免并用 `nulls_equal=True` 做增量 anti-join），严禁用无序 `.unique()` 静默删合法业务明细。
 4. **PIT 槽位与三态防呆**：在 `LakeQueryService` 绑定满足“回测可见 = 实盘可得”的 `QueryClock` 规则，遵守“未知 ≠ 否”，附带 `@pytest.mark.pit` 未来哨兵测试（`task pit` 全绿）。
 5. **质量门、重要度与 AST 依赖映射**：在 `LakeDatasetSpec` 声明 `criticality_tier`（`C0–C3`）、`authority_tier`、`hard_dependencies` / `soft_ordering_dependencies` 与 `max_staleness`；配置 L1（主键/类型/伴随重合率/历史防篡改拒写）、L2（复权跳变等行级隔离）、L3（分交易所覆盖率、核心列最低非空率、请求列吞列告警）规则，并在 `schema_dictionary.py` / `strategy_dependencies.py` 登记规范 DSL 字段映射。
-6. **波次、冷启动与空洞自愈闭环**：注册进 `WAVE_DEFINITIONS`、`build_lake_wave_handlers` 与 `_DEFAULT_BOOTSTRAP_DATASETS`（设置准确的 `available_from`），通过 `ditto data doctor`（含 `calendar_hole_audit`）校验。
+6. **波次、冷启动与空洞自愈闭环**：注册进 `LAKE_DATASET_SPECS`（含 `available_from`、`wave`、`require_non_empty_on_open_day`）与 `DEFAULT_DESCRIPTOR_REGISTRY`（`DatasetIngestionDescriptor`），通过 `ditto data doctor`（含 `calendar_hole_audit`）校验。

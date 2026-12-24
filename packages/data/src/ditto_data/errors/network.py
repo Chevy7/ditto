@@ -169,6 +169,13 @@ class SourceFetchError(DataSourceError):
         self.__cause__ = cause
 
 
+class EmptyLakeBondCurveUnavailableError(DataSourceError):
+    """Raised when CN sovereign bond curve is unavailable and no prior frame exists."""
+
+    def __init__(self, message: str, *, source: str = "cn_bond_yield") -> None:
+        super().__init__(message, source=source)
+
+
 class PaginationCorruptionError(SourceFetchError):
     """
     翻页完整性损坏（跨页重复行）。

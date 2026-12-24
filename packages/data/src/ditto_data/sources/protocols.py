@@ -10,10 +10,49 @@ Consumers depend only on the Protocols they need, not the full DataSource.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Protocol
+from enum import StrEnum
+from typing import Protocol, TypeVar
 
 import polars as pl
+
+__all__ = [
+    "BinanceKlinesClientPort",
+    "CapitalFetcher",
+    "CnBondYieldProviderPort",
+    "CnBondYieldResultPort",
+    "CnbcBatchQuoteClientPort",
+    "EltdxEmergencyBarPort",
+    "FredMacroSyncPort",
+    "FundamentalFetcher",
+    "FuyaoEmergencySourcePort",
+    "MacroFetcher",
+    "MarketFetcher",
+    "MetadataFetcher",
+    "SourceId",
+    "SourceRegistryPort",
+    "TwelveDataClientPort",
+    "TwelveDataFetchResultPort",
+    "YahooChartClientPort",
+]
+
+_TSource = TypeVar("_TSource")
+
+
+class SourceId(StrEnum):
+    """Canonical external data source identifiers registered in ``SourceRegistry``."""
+
+    TUSHARE = "tushare"
+    FRED = "fred"
+    CN_BOND = "cn_bond"
+    ELTDX = "eltdx"
+    TENCENT = "tencent"
+    BINANCE = "binance"
+    CNBC = "cnbc"
+    TWELVEDATA = "twelvedata"
+    YAHOO = "yahoo"
+    FUYAO = "fuyao"
 
 
 class MetadataFetcher(Protocol):
@@ -412,4 +451,219 @@ class MacroFetcher(Protocol):
         end_date: str,
     ) -> pl.DataFrame:
         """获取金属日线数据."""
+        ...
+
+
+class BinanceKlinesClientPort(Protocol):
+    """Consumer-owned narrow port for UTC 1d cryptocurrency bar retrieval."""
+
+    def fetch_daily_klines(
+        self,
+        symbol: str,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> pl.DataFrame:
+        """Fetch UTC daily OHLCV bars for ``symbol`` over ``[start_date, end_date]``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class YahooChartClientPort(Protocol):
+    """Consumer-owned narrow port for Yahoo Finance v8 daily OHLCV retrieval."""
+
+    def fetch_daily_bars(
+        self,
+        symbol: str,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> pl.DataFrame:
+        """Fetch daily OHLCV bars for ``symbol`` over ``[start_date, end_date]``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class TwelveDataFetchResultPort(Protocol):
+    """Result envelope returned by ``TwelveDataClientPort.fetch_daily_bars``."""
+
+    @property
+    def frame(self) -> pl.DataFrame:
+        """Normalized daily OHLC frame (may be empty on skip or degradation)."""
+        ...
+
+    @property
+    def degraded_reason(self) -> str | None:
+        """Machine-readable degradation reason, or ``None`` when healthy."""
+        ...
+
+
+class TwelveDataClientPort(Protocol):
+    """Consumer-owned narrow port for Twelve Data FX & spot-metal daily bars."""
+
+    @property
+    def is_configured(self) -> bool:
+        """Return whether an API key is configured and usable."""
+        ...
+
+    def fetch_daily_bars(
+        self,
+        symbol: str,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> TwelveDataFetchResultPort:
+        """Fetch daily bars for ``symbol`` over ``[start_date, end_date]``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class CnbcBatchQuoteClientPort(Protocol):
+    """Consumer-owned narrow port for on-demand CNBC batch quote snapshots."""
+
+    def fetch_batch_quotes(self, symbols: Sequence[str]) -> Sequence[object]:
+        """Return latest quote snapshots for ``symbols``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class FuyaoEmergencySourcePort(Protocol):
+    """Consumer-owned narrow port for Fuyao emergency C0 bar fallback."""
+
+    def fetch_stock_daily(
+        self,
+        trade_date: str | None = None,
+        source_ticker: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pl.DataFrame:
+        """Fetch stock daily bars for ``trade_date`` or ticker range."""
+        ...
+
+    def fetch_stock_daily_bars(
+        self, tickers: list[str], trade_date: str
+    ) -> pl.DataFrame:
+        """Fetch unadjusted stock daily bars for ``tickers`` on ``trade_date``."""
+        ...
+
+    def fetch_index_daily_bars(
+        self, thscodes: list[str], trade_date: str
+    ) -> pl.DataFrame:
+        """Fetch index daily bars for ``thscodes`` on ``trade_date``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class CnBondYieldResultPort(Protocol):
+    """Result envelope returned by ``CnBondYieldProviderPort.fetch``."""
+
+    @property
+    def frame(self) -> pl.DataFrame:
+        """Decimal-yield DataFrame (e.g. ``0.015173`` for 1.5173%)."""
+        ...
+
+    @property
+    def provider_used(self) -> str:
+        """Upstream provider identifier recorded in watermark lineage."""
+        ...
+
+    @property
+    def degraded_reason(self) -> str | None:
+        """Optional degradation badge reason when carry-forward or fallback occurred."""
+        ...
+
+
+class CnBondYieldProviderPort(Protocol):
+    """Consumer-owned narrow port for China sovereign bond yield curves."""
+
+    def fetch(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        prior_frame: pl.DataFrame | None = None,
+        carry_forward_days_used: int = 0,
+    ) -> CnBondYieldResultPort:
+        """Fetch decimal CN sovereign yields over ``[start_date, end_date]``."""
+        ...
+
+
+class EltdxEmergencyBarPort(Protocol):
+    """Consumer-owned narrow port for local eltdx C0 emergency daily bar retrieval."""
+
+    def fetch_daily_bars(self, symbol: str, *, count: int = 10) -> Sequence[object]:
+        """Fetch trailing unadjusted daily bars for one security symbol."""
+        ...
+
+
+class FredMacroSyncPort(Protocol):
+    """Consumer-owned narrow port for FRED/ALFRED US macro vintage retrieval."""
+
+    def fetch_alfred_vintages(
+        self,
+        codes: list[str],
+        start_date: str,
+        end_date: str,
+    ) -> pl.DataFrame:
+        """Fetch full historical ALFRED vintages for ``codes``."""
+        ...
+
+    def sync_alfred_incremental(
+        self,
+        codes: list[str],
+        *,
+        target_date: date,
+        existing_frame: pl.DataFrame | None = None,
+        last_sync_date: date | None = None,
+    ) -> pl.DataFrame:
+        """Incrementally sync ALFRED macro vintages up to ``target_date``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
+        ...
+
+
+class SourceRegistryPort(Protocol):
+    """
+    Consumer-owned narrow registry resolving external source clients by capability.
+
+    Decouples data ingestion and services from concrete vendor client packages
+    while preserving lazy instantiation, per-run client sharing (rate limiters
+    and circuit breakers), and deterministic lifecycle teardown via ``close()``.
+    """
+
+    def get(self, name: str, protocol: type[_TSource]) -> _TSource:
+        """Resolve ``(name, protocol)`` or raise ``ValueError`` if unregistered."""
+        ...
+
+    def try_get(self, name: str, protocol: type[_TSource]) -> _TSource | None:
+        """Resolve ``(name, protocol)`` or return ``None`` if unregistered."""
+        ...
+
+    def has(self, name: str, protocol: type[object]) -> bool:
+        """Return whether a source or lazy factory exists for ``(name, protocol)``."""
+        ...
+
+    def get_all(self, protocol: type[_TSource]) -> list[_TSource]:
+        """Return every registered source satisfying ``protocol``."""
+        ...
+
+    def close(self) -> None:
+        """Close all instantiated clients owned by this registry."""
         ...

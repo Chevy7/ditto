@@ -18,7 +18,7 @@ from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.schemas import NULLABLE_PK_COLUMNS
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.lake_runtime import _DEFAULT_BOOTSTRAP_DATASETS
+from ditto_data.services.lake_runtime import CANONICAL_BOOTSTRAP_DATASETS
 from ditto_data.sources.tushare.adapters.smart_money import (
     SmartMoneyTushareAdapter,
 )
@@ -99,7 +99,7 @@ def test_smart_holder_trade_pk_and_bootstrap_membership() -> None:
         "close_date",
     )
     assert "begin_date" in NULLABLE_PK_COLUMNS["corp_insider_trade_events"]
-    assert "corp_insider_trade_events" in _DEFAULT_BOOTSTRAP_DATASETS
+    assert "corp_insider_trade_events" in CANONICAL_BOOTSTRAP_DATASETS
 
 
 def test_fetch_holder_trade_requests_dates_and_handles_omitted_cur_stage() -> None:

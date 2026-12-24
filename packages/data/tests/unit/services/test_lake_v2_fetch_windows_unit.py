@@ -220,10 +220,12 @@ class _NullClient:
 def test_wave4_margin_is_fetched_for_the_previous_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from ditto_data.ingestion.descriptors import equities
+
     seen: list[tuple[date, ...]] = []
     monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_runtime,
+        equities,
         "fetch_eq_margin_daily_dates",
         lambda **kwargs: (
             seen.append(kwargs["trade_dates"]) or empty_lake_frame("eq_margin_daily")

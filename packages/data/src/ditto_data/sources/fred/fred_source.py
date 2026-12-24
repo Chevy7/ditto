@@ -7,13 +7,13 @@ import datetime
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
-from ditto_data.sources.fred.adapters.commodity import CommodityFredAdapter
-from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
-from ditto_data.sources.fred.indicators import (
+from ditto_data.catalog.macro_indicators import (
     FRED_INDICATORS,
     FredIndicator,
     list_fred_indicators,
 )
+from ditto_data.sources.fred.adapters.commodity import CommodityFredAdapter
+from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 
 # 预计算所有 FRED 指标代码
 ALL_FRED_CODES: list[str] = list(FRED_INDICATORS.keys())

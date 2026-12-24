@@ -50,7 +50,7 @@ from ditto_data.quality.eltdx_market_sample_audit import (
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_runtime import (
-    _DEFAULT_BOOTSTRAP_DATASETS,
+    CANONICAL_BOOTSTRAP_DATASETS,
     _borrow_tushare_client,
     build_etf_adj_refetcher_for_settings,
     build_lake_monthly_handlers,
@@ -709,7 +709,10 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     assert "share_float" in NO_OFFSET_ENDPOINTS
     assert supports_offset_pagination("share_float") is False
     assert supports_offset_pagination("index_weight") is True
-    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 37  # + macro_us + rate_us = 39/39
+    from ditto_data.ingestion.descriptors import DEFAULT_DESCRIPTOR_REGISTRY
+
+    assert len(CANONICAL_BOOTSTRAP_DATASETS) == 39
+    assert len(DEFAULT_DESCRIPTOR_REGISTRY.bootstrap_dataset_keys()) == 37
 
     # 2. Real TushareClient skips outer bisection for offset-paginated index_weight
     #    (1 call per index over 365-day span instead of 10+ bisected calls).
@@ -1874,6 +1877,9 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
     assert etf_rf is not None
     assert etf_rf("510300.SH").is_empty()
 
+    from ditto_data.sources.protocols import YahooChartClientPort
+    from ditto_data.sources.registry import SourceRegistry
+
     class _NoopYahoo:
         def fetch_daily_bars(self, *_a: Any, **_kw: Any) -> pl.DataFrame:
             return pl.DataFrame()
@@ -1881,7 +1887,8 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
         def close(self) -> None:
             return None
 
-    monkeypatch.setattr("ditto_data.services.lake_runtime.YahooChartClient", _NoopYahoo)
+    registry = SourceRegistry()
+    registry.register("yahoo", YahooChartClientPort, _NoopYahoo())
 
     # Weekly & Wave 4 handler empty / non-empty paths.
     assert (
@@ -1889,6 +1896,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
             reference_store=ref_store,
             catalog_store=cat_store,
             source_settings=None,
+            source_registry=registry,
         )
         == {}
     )
@@ -1896,6 +1904,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
         reference_store=ref_store,
         catalog_store=cat_store,
         source_settings=settings,
+        source_registry=registry,
     )
     assert weekly_h["idx_global_bar_daily"](sat).optional_skip is True
 
@@ -1903,6 +1912,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
         reference_store=ref_store,
         catalog_store=cat_store,
         source_settings=settings,
+        source_registry=registry,
         lake_reader=reader,
     )
     assert wave4_h["idx_global_bar_daily"](mon).optional_skip is True

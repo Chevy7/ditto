@@ -120,27 +120,6 @@ _UPSTREAM_RUN_SCAN_LIMIT: Final[int] = 200
 _SUCCEEDED_OUTCOME_STATUSES: Final[frozenset[str]] = frozenset({"success", "degraded"})
 _UPSTREAM_BLOCK_PREFIX: Final[str] = "BLOCKED_BY_UPSTREAM:"
 
-# local-206 B20: daily-published datasets that must never record 0 rows as
-# ``success`` on an open trading day.
-_DAILY_NON_EMPTY_DATASETS: Final[frozenset[str]] = frozenset(
-    {
-        "eq_bar_daily",
-        "eq_valuation_daily",
-        "eq_moneyflow_daily",
-        "eq_chip_distribution_daily",
-        "etf_bar_daily",
-        "idx_bar_daily",
-        "idx_valuation_daily",
-        "rate_cn_yield_daily",
-        "fut_cn_bar_daily",
-        "fut_index_basis_daily",
-        "eq_limit_hit_daily",
-        "eq_dragon_tiger_seat_daily",
-        "idx_sector_moneyflow_daily",
-        "eq_margin_daily",
-    }
-)
-
 
 @dataclass(slots=True)
 class _WaveDagRunState:
@@ -400,18 +379,23 @@ class DataLakeWaveScheduler:
             return prev_day, True
         return target_date, is_pre_open_post_close_refresh
 
-    def _invoke_wave4_etf_reread(
+    def _invoke_wave4_multi_session_reread(
         self,
+        dataset_key: str,
         *,
+        sessions_count: int,
         handler: Callable[[date], WaveTaskPayload],
         target_date: date,
     ) -> WaveTaskPayload:
-        """Re-read the previous 3 trading days for ``etf_nav_daily`` in Wave 4."""
-        if ("wave4", "etf_nav_daily") in self._wave_dataset_handlers:
-            return self._wave_dataset_handlers[("wave4", "etf_nav_daily")](target_date)
+        """Re-read the previous ``sessions_count`` trading days during Wave 4."""
+        override = self._wave_dataset_handlers.get(("wave4", dataset_key))
+        if override is not None:
+            return override(target_date)
         try:
             prev_day = self._reference_store.prev_trading_day(target_date)
-            start_day = self._reference_store.offset_trading_days(prev_day, -2)
+            start_day = self._reference_store.offset_trading_days(
+                prev_day, 1 - sessions_count
+            )
             sessions = self._reference_store.list_trading_days(start_day, prev_day)
         except LookupError:
             try:
@@ -431,11 +415,12 @@ class DataLakeWaveScheduler:
                 degraded_reason=None,
                 optional_skip=True,
             )
+        pk_cols = list(LAKE_DATASET_SPECS[dataset_key].primary_key_columns)
         combined = (
             non_empty[0]
             if len(non_empty) == 1
             else pl.concat(non_empty, how="diagonal_relaxed").unique(
-                subset=["instrument_id", "trade_date"], keep="last"
+                subset=pk_cols, keep="last"
             )
         )
         return WaveTaskPayload(
@@ -471,7 +456,7 @@ class DataLakeWaveScheduler:
         if (
             not spec.high_cardinality_daily
             and not is_pre_open_refresh
-            and dataset_key in _DAILY_NON_EMPTY_DATASETS
+            and spec.require_non_empty_on_open_day
             and self._is_open_trading_day(target_date)
         ):
             raise EmptySuspectError(
@@ -493,9 +478,12 @@ class DataLakeWaveScheduler:
         preserve_watermark_on_failure: bool = False,
     ) -> WaveTaskPayload:
         spec = LAKE_DATASET_SPECS[dataset_key]
-        if effective_wave == "wave4" and dataset_key == "etf_nav_daily":
-            first = self._invoke_wave4_etf_reread(
-                handler=handler, target_date=target_date
+        if effective_wave == "wave4" and spec.wave4_reread_sessions > 0:
+            first = self._invoke_wave4_multi_session_reread(
+                dataset_key,
+                sessions_count=spec.wave4_reread_sessions,
+                handler=handler,
+                target_date=target_date,
             )
             if first.frame.is_empty():
                 return WaveTaskPayload(
