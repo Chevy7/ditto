@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -236,8 +237,13 @@ FORBIDDEN_PACKAGE_MANAGER_DIRECTORIES = frozenset({".pnpm-store", ".yarn"})
 _WALK_EXCLUDED = frozenset({".cache", ".git", ".pixi", ".venv", "node_modules"})
 
 
-def _clean_git_env() -> dict[str, str]:
+def clean_git_env() -> dict[str, str]:
+    """Return environment stripped of GIT_* overrides for isolated git subprocesses."""
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _clean_git_env() -> dict[str, str]:
+    return clean_git_env()
 
 
 def _git(cwd: Path | None, *args: str, check: bool = False):
@@ -1693,6 +1699,8 @@ def _special_cat(path: str) -> str | None:
 
 
 def path_categories(path: str) -> set[str]:
+    if path in _FRONTEND_GATE_PATHS:
+        return {"web"}
     if hit := _special_cat(path):
         return {hit}
     cats: set[str] = set()
@@ -1709,26 +1717,211 @@ def path_categories(path: str) -> set[str]:
     return cats or {"unknown"}
 
 
+def is_doc_or_skill_path(path: str) -> bool:
+    """Return True iff ``path`` is plain docs or validated skill/guide prose."""
+    return path_categories(path) in ({"docs"}, {"skills"})
+
+
 def is_prose_path(path: str) -> bool:
-    return path.endswith((".md", ".rst")) or path_categories(path) in (
-        {"docs"},
-        {"skills"},
+    return path.endswith((".md", ".rst")) or is_doc_or_skill_path(path)
+
+
+_FRONTEND_GATE_PATHS = frozenset(
+    {
+        "tooling/quality/frontend_gates.mjs",
+        "tooling/quality/tests/frontend_gates.test.mjs",
+    }
+)
+
+
+@dataclass(frozen=True)
+class VerificationObligations:
+    """Monotonic union of verification obligations owed by a set of changed paths."""
+
+    backend_affected: bool = False
+    backend_prod: bool = False
+    web_affected: bool = False
+    harness_validate: bool = False
+    tooling_tests: frozenset[str] = frozenset()
+    contract_gate: bool = False
+    pit_gate: bool = False
+    system_e2e: bool = False
+    full_check_escalation: bool = False
+    escalation_reasons: tuple[str, ...] = ()
+    trigger_paths: tuple[str, ...] = ()
+
+    def union(self, other: VerificationObligations) -> VerificationObligations:
+        """Return the monotonic least upper bound of two obligation sets."""
+        be = self.backend_affected or other.backend_affected
+        web = self.web_affected or other.web_affected
+        return VerificationObligations(
+            backend_affected=be,
+            backend_prod=self.backend_prod or other.backend_prod,
+            web_affected=web,
+            harness_validate=self.harness_validate or other.harness_validate,
+            tooling_tests=self.tooling_tests | other.tooling_tests,
+            contract_gate=self.contract_gate or other.contract_gate,
+            pit_gate=self.pit_gate or other.pit_gate,
+            system_e2e=self.system_e2e or other.system_e2e or (be and web),
+            full_check_escalation=(
+                self.full_check_escalation or other.full_check_escalation
+            ),
+            escalation_reasons=tuple(
+                sorted(set(self.escalation_reasons) | set(other.escalation_reasons))
+            ),
+            trigger_paths=tuple(
+                sorted(set(self.trigger_paths) | set(other.trigger_paths))
+            ),
+        )
+
+    def covers(self, other: VerificationObligations) -> bool:
+        """Return True iff self satisfies every obligation required by other."""
+        return (
+            (not other.backend_affected or self.backend_affected)
+            and (not other.backend_prod or self.backend_prod)
+            and (not other.web_affected or self.web_affected)
+            and (not other.harness_validate or self.harness_validate)
+            and other.tooling_tests <= self.tooling_tests
+            and (not other.contract_gate or self.contract_gate)
+            and (not other.pit_gate or self.pit_gate)
+            and (not other.system_e2e or self.system_e2e)
+            and (not other.full_check_escalation or self.full_check_escalation)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "backend_affected": self.backend_affected,
+            "backend_prod": self.backend_prod,
+            "web_affected": self.web_affected,
+            "harness_validate": self.harness_validate,
+            "tooling_tests": sorted(self.tooling_tests),
+            "contract_gate": self.contract_gate,
+            "pit_gate": self.pit_gate,
+            "system_e2e": self.system_e2e,
+            "full_check_escalation": self.full_check_escalation,
+            "escalation_reasons": list(self.escalation_reasons),
+            "trigger_paths": list(self.trigger_paths),
+        }
+
+
+def _non_plain_mode_reasons(
+    paths: Sequence[str], root: Path, *, prose_only: bool = False
+) -> tuple[tuple[str, ...], bool]:
+    """Return (reasons, git_error) for non-100644 modes or symlinks on ``paths``."""
+    targets = [p for p in paths if is_prose_path(p)] if prose_only else list(paths)
+    if not targets:
+        return (), False
+    reasons: set[str] = set()
+    for p in targets:
+        cand = root / p
+        if cand.is_symlink() or (cand.is_file() and cand.stat().st_mode & 0o111):
+            reasons.add(f"non-plain file mode or symlink on {p}")
+    if not prose_only and not (root / ".git").exists():
+        return tuple(sorted(reasons)), False
+    res = _git(root, "ls-files", "--stage", "-z", "--", *targets)
+    git_err = res.returncode != 0
+    if git_err:
+        reasons.add("unable to verify git index file modes")
+    else:
+        for rec in res.stdout.split(b"\0"):
+            if rec and not rec.startswith(b"100644 "):
+                path_part = rec.split(b"\t", 1)[-1].decode("utf-8", errors="replace")
+                reasons.add(f"non-100644 git mode on {path_part}")
+    return tuple(sorted(reasons)), git_err
+
+
+def _escalating_obligations(
+    path: str, cats: set[str]
+) -> VerificationObligations | None:
+    if path.startswith("tests/"):
+        return VerificationObligations(
+            system_e2e=True,
+            full_check_escalation=True,
+            escalation_reasons=(f"system/root test path: {path}",),
+            trigger_paths=(path,),
+        )
+    if "root" in cats:
+        return VerificationObligations(
+            full_check_escalation=True,
+            escalation_reasons=(f"root config or workflow path: {path}",),
+            trigger_paths=(path,),
+        )
+    if "harness" in cats:
+        return VerificationObligations(
+            harness_validate=True,
+            full_check_escalation=True,
+            escalation_reasons=(f"harness policy/code path: {path}",),
+            trigger_paths=(path,),
+        )
+    if "unknown" in cats:
+        return VerificationObligations(
+            full_check_escalation=True,
+            escalation_reasons=(f"unknown path: {path}",),
+            trigger_paths=(path,),
+        )
+    return None
+
+
+def _obligations_for_single_path(path: str) -> VerificationObligations:
+    if path in _FRONTEND_GATE_PATHS:
+        return VerificationObligations(
+            web_affected=True,
+            tooling_tests=frozenset({"frontend-gates"}),
+            trigger_paths=(path,),
+        )
+    cats = path_categories(path)
+    if cats == {"docs"}:
+        return VerificationObligations()
+    if cats == {"skills"}:
+        return VerificationObligations(harness_validate=True, trigger_paths=(path,))
+    if esc := _escalating_obligations(path, cats):
+        return esc
+    is_contract = "contract" in cats
+    is_hr = "high-risk" in cats
+    is_be_test = "backend-tests" in cats
+    is_be_prod = (
+        "backend" in cats
+        or is_hr
+        or (is_contract and path.startswith(("packages/", "apps/backend/")))
     )
+    is_web = "web" in cats or (is_contract and path.startswith("apps/web/"))
+    return VerificationObligations(
+        backend_affected=is_be_prod or is_be_test,
+        backend_prod=is_be_prod,
+        web_affected=is_web,
+        contract_gate=is_contract,
+        pit_gate=is_hr,
+        system_e2e=is_contract,
+        trigger_paths=(path,),
+    )
+
+
+def compute_obligations(
+    paths: Sequence[str], *, root: Path | None = None
+) -> VerificationObligations:
+    """Compute monotonic verification obligations as union across all paths."""
+    acc = VerificationObligations()
+    for p in paths:
+        acc = acc.union(_obligations_for_single_path(p))
+    if root is not None:
+        mode_reasons, _ = _non_plain_mode_reasons(paths, root, prose_only=False)
+        if mode_reasons:
+            acc = acc.union(
+                VerificationObligations(
+                    full_check_escalation=True,
+                    escalation_reasons=mode_reasons,
+                )
+            )
+    return acc
 
 
 def path_classes(paths: Sequence[str], *, root: Path | None = None) -> set[str]:
     classes = {c for p in paths for c in path_categories(p)}
-    prose = [p for p in paths if is_prose_path(p)]
-    if root is not None and prose:
-        if any(
-            (c := root / p).is_symlink() or (c.is_file() and c.stat().st_mode & 0o111)
-            for p in prose
-        ):
-            classes.add("root")
-        res = _git(root, "ls-files", "--stage", "-z", "--", *prose)
-        if res.returncode:
+    if root is not None:
+        reasons, git_err = _non_plain_mode_reasons(paths, root, prose_only=True)
+        if git_err:
             classes.add("unknown")
-        elif any(r and not r.startswith(b"100644 ") for r in res.stdout.split(b"\0")):
+        elif reasons:
             classes.add("root")
     return classes
 
@@ -1754,18 +1947,24 @@ def classify_diff(paths: Sequence[str], *, root: Path | None = None) -> str:
     nd = path_classes(paths, root=root) - {"docs"}
     if not nd:
         res = "docs"
+    elif nd == {"skills"}:
+        res = "skills"
     elif nd == {"harness"}:
         res = "harness"
     elif "unknown" in nd:
         res = "unknown"
-    elif "root" in nd or (bool(nd & {"harness", "skills"}) and len(nd) > 1):
+    elif "root" in nd or ("harness" in nd and len(nd) > 1):
         res = "root"
-    elif "web" in nd and nd != {"web"}:
-        res = "cross-stack"
-    elif backend := _classify_backend_diff(nd):
-        res = backend
     else:
-        res = next(iter(nd)) if len(nd) == 1 else "cross-stack"
+        # Plain 100644 skills/AGENTS.md/validated docs compose monotonically with code
+        # scopes (adding harness-validate) without forcing full-stack root escalation.
+        core = nd - {"skills"}
+        if "web" in core and core != {"web"}:
+            res = "cross-stack"
+        elif backend := _classify_backend_diff(core):
+            res = backend
+        else:
+            res = next(iter(core)) if len(core) == 1 else "cross-stack"
     return res
 
 
@@ -1823,7 +2022,14 @@ def is_forbidden_package_manager_path(path: str) -> bool:
 
 def policy_liveness_targets() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return (exact_files, prefixes) referenced by high-risk/root/contract policy."""
-    ex = tuple(sorted(_ROOT_GATE_PATHS | _HR_EXACT | CONTRACT_PROVIDER_PATHS))
+    ex = tuple(
+        sorted(
+            _ROOT_GATE_PATHS
+            | _HR_EXACT
+            | CONTRACT_PROVIDER_PATHS
+            | _FRONTEND_GATE_PATHS
+        )
+    )
     return ex, tuple(sorted((*_HR_PREFIXES, *_CONTRACT_PREFIXES)))
 
 

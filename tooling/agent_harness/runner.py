@@ -114,10 +114,16 @@ def sanitized_environment(root: Path | None = None) -> dict[str, str]:
     return env
 
 
-def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
-    if any(not p.startswith("apps/web/src/") for p in paths):
+def _web_plan(
+    root: Path,
+    paths: Sequence[str],
+    *,
+    obligations: pm.VerificationObligations | None = None,
+) -> AffectedPlan | None:
+    code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
+    if not code_paths or any(not p.startswith("apps/web/src/") for p in code_paths):
         return None
-    rel = [p.removeprefix("apps/web/") for p in paths]
+    rel = [p.removeprefix("apps/web/") for p in code_paths]
     if any(p.startswith("src/routes/") for p in rel):
         return None
     cmd = ["node", "scripts/related-unit-tests.mjs", "--related", *rel]
@@ -128,6 +134,8 @@ def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
         return None
     related = [ln for ln in proc.stdout.splitlines() if _WEB_TEST.search(ln)]
     steps = [AffectedStep(lbl, c.split(), "", d) for lbl, c, d in _WEB_CHECKS]
+    if obligations is not None and obligations.harness_validate:
+        steps.append(AffectedStep("harness-validate", ["task", "harness-validate"]))
     if related:
         vcmd = ["pnpm", "exec", "vitest", "run", *related]
         steps.append(AffectedStep("web-tests", vcmd, "web-test", "apps/web"))
@@ -158,18 +166,49 @@ def _cov_targets_for_backend_paths(paths: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted(targets))
 
 
+def _resolve_base_graph_for_deletions(
+    root: Path,
+    graph: impact_scope.ModuleGraph,
+    code_paths: Sequence[str],
+    base_ref: str | None,
+) -> impact_scope.ModuleGraph | None:
+    if not any(p.endswith(".py") and p not in graph.files for p in code_paths):
+        return None
+    ref = base_ref
+    if ref is None:
+        try:
+            mb = _git_out(root, "merge-base", default_base_ref(root), "HEAD")
+            ref = mb[0] if mb else "HEAD"
+        except RuntimeError:
+            ref = "HEAD"
+    elif ref != "HEAD":
+        mb_res = _git_run(root, "merge-base", ref, "HEAD")
+        if mb_res.returncode == 0 and mb_res.stdout.strip():
+            ref = mb_res.stdout.strip()
+    base_g = impact_scope.load_module_graph_for_ref(root, ref)
+    return None if base_g.incomplete else base_g
+
+
 def _backend_plan(
-    level: str, paths: Sequence[str], root: Path, graph: impact_scope.ModuleGraph | None
+    level: str,
+    paths: Sequence[str],
+    root: Path,
+    graph: impact_scope.ModuleGraph | None,
+    *,
+    obligations: pm.VerificationObligations | None = None,
+    base_ref: str | None = None,
 ) -> AffectedPlan | None:
     ok_p = ("packages/", "apps/backend/")
-    if any(not (p.startswith(ok_p) or p.endswith((".md", ".rst"))) for p in paths):
+    code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
+    if not code_paths or any(not p.startswith(ok_p) for p in code_paths):
         return None
     g = graph or impact_scope.load_module_graph(root)
-    sel = impact_scope.select_affected_tests(g, paths)
+    base_g = _resolve_base_graph_for_deletions(root, g, code_paths, base_ref)
+    sel = impact_scope.select_affected_tests(g, code_paths, base_graph=base_g)
     if sel.incomplete:
         return None
     t_only = level == "backend-tests" and all(
-        pm.is_test(p) and p.endswith(".py") for p in paths
+        pm.is_test(p) and p.endswith(".py") for p in code_paths
     )
     t_cmd = ["task", "type", "--", "--tests"] if t_only else ["task", "type-all"]
     steps = [
@@ -177,6 +216,11 @@ def _backend_plan(
         AffectedStep("lint", ["task", "lint"]),
         AffectedStep("types", t_cmd),
         *([] if t_only else [AffectedStep("arch", ["task", "arch-check"])]),
+        *(
+            [AffectedStep("harness-validate", ["task", "harness-validate"])]
+            if (obligations is not None and obligations.harness_validate)
+            else []
+        ),
     ]
     pit_e, tool_e = f"pit and not ({FAST_LANE_EXPR})", f"({FAST_LANE_EXPR}) or pit"
     contract_e = (
@@ -201,7 +245,7 @@ def _backend_plan(
     notes = [f"affected: {len(all_sel)} files ({np} pit, {nt} tooling)"]
     if sel.widened_trees:
         notes.append(f"widened: {', '.join(sel.widened_trees)}")
-    cov_targets = () if t_only else _cov_targets_for_backend_paths(paths)
+    cov_targets = () if t_only else _cov_targets_for_backend_paths(code_paths)
     return AffectedPlan(
         level,
         tuple(steps),
@@ -219,44 +263,60 @@ def affected_plan(
     *,
     root: Path,
     graph: impact_scope.ModuleGraph | None = None,
+    base_ref: str | None = None,
 ) -> AffectedPlan | None:
     if level not in _AFFECTED or not paths:
         return None
+    ob = pm.compute_obligations(paths, root=root)
+    if ob.full_check_escalation or ob.contract_gate or ob.system_e2e:
+        return None
     if level == "web":
-        return _web_plan(root, paths)
-    return _backend_plan(level, paths, root, graph)
+        return _web_plan(root, paths, obligations=ob)
+    return _backend_plan(level, paths, root, graph, obligations=ob, base_ref=base_ref)
+
+
+def _web_fallback_commands(
+    paths: Sequence[str], ob: pm.VerificationObligations
+) -> list[list[str]]:
+    cmds = [["task", "web-static-check"]]
+    if ob.harness_validate:
+        cmds.append(["task", "harness-validate"])
+    if "frontend-gates" in ob.tooling_tests or any(
+        p.startswith("apps/web/scripts/")
+        or p in {"apps/web/package.json", "apps/web/vitest.config.ts"}
+        or (p.startswith("apps/web/tsconfig") and p.endswith(".json"))
+        or p.startswith("apps/web/dependency-cruiser.config.")
+        for p in paths
+    ):
+        cmds.append(["task", "web-scripts-test"])
+    cmds.append(["task", "web-test"])
+    return cmds
 
 
 def verification_commands(
     level: str, paths: Sequence[str], *, root: Path | None = None
 ) -> list[list[str]]:
     ws = root if root is not None else pm.git_root(Path.cwd())
+    ob = (
+        pm.compute_obligations(paths, root=ws)
+        if paths
+        else pm.VerificationObligations()
+    )
     direct = {
         "none": [],
         "docs": [],
         "skills": [["task", "harness-validate"]],
         "full": [
             ["task", "check-static"],
-            ["task", "check-tests"],
-            ["task", "pit"],
+            ["task", "check-tests", "--", "--include-pit"],
             ["task", "test-system"],
         ],
     }
-    if level == "web":
-        cmds = [["task", "web-static-check"]]
-        if any(
-            p.startswith("apps/web/scripts/")
-            or p in {"apps/web/package.json", "apps/web/vitest.config.ts"}
-            or (p.startswith("apps/web/tsconfig") and p.endswith(".json"))
-            or p.startswith("apps/web/dependency-cruiser.config.")
-            for p in paths
-        ):
-            cmds.append(["task", "web-scripts-test"])
-        cmds.append(["task", "web-test"])
-        return cmds
     if level in direct:
         return direct[level]
-    if level == "backend-tests":
+    if level == "web" and not ob.full_check_escalation and not ob.system_e2e:
+        return _web_fallback_commands(paths, ob)
+    if level == "backend-tests" and not ob.full_check_escalation and not ob.system_e2e:
         ex = [
             p
             for p in paths
@@ -271,25 +331,28 @@ def verification_commands(
         rf = ["uv", "run", "--no-sync", "ruff"]
         cmds = [[*rf, "format", "--check", *ex], [*rf, "check", *ex]] if ex else []
         cmds.append(["task", "type", "--", "--tests"])
+        if ob.harness_validate:
+            cmds.append(["task", "harness-validate"])
         if tgts:
             cmds.append([*_PY_BASE[:5], "--import-mode=importlib", *sorted(tgts)])
         return cmds
-    if level in {"backend", "high-risk"}:
-        dirs, inc = impact_scope.plan_backend_scope(ws, paths)
+    if level in {"backend", "high-risk"} and not ob.full_check_escalation:
+        code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
+        dirs, inc = impact_scope.plan_backend_scope(ws, code_paths)
         base = (
             [["task", "check"]]
             if inc
             else [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
         )
-        return [*base, ["task", "pit"]] if level == "high-risk" else base
+        if not inc and ob.harness_validate:
+            base.append(["task", "harness-validate"])
+        return (
+            [*base, ["task", "pit"]] if (level == "high-risk" or ob.pit_gate) else base
+        )
     cmds = [["task", "check"]]
-    if level in {"contract", "contract-high-risk", "cross-stack"} or any(
-        p.startswith("tests/") for p in paths
-    ):
+    if ob.system_e2e or level in {"contract", "contract-high-risk", "cross-stack"}:
         cmds.append(["task", "test-system"])
-    if level in {"contract-high-risk", "high-risk"} or "high-risk" in pm.path_classes(
-        paths, root=ws
-    ):
+    if ob.pit_gate or level in {"contract-high-risk", "high-risk"}:
         cmds.append(["task", "pit"])
     return cmds
 
@@ -918,14 +981,14 @@ def run_affected_verification(
     event: str = "check-changed",
     base_ref: str | None = None,
 ) -> VerificationResult:
-    if (plan := affected_plan(level, paths, root=root)) is None:
-        return run_verification(root, level, paths, out_format=out_format, event=event)
-    fails, t0, env = [], time.monotonic(), sanitized_environment(root)
     eff_base = (
         base_ref
         if base_ref is not None
         else ("HEAD" if event == "check-changed" else None)
     )
+    if (plan := affected_plan(level, paths, root=root, base_ref=eff_base)) is None:
+        return run_verification(root, level, paths, out_format=out_format, event=event)
+    fails, t0, env = [], time.monotonic(), sanitized_environment(root)
     code = run_affected(
         root,
         plan,
@@ -1055,9 +1118,18 @@ def _collect_push_paths(
             hdr, path = parts[i : i + 2]
             if any(m.lstrip(":") not in {"100644", "000000"} for m in hdr.split()[:2]):
                 notes.append(f"non-plain file mode on {path}; full gate required")
-                return []
             paths.add(path)
     return sorted(paths)
+
+
+def _pre_push_escalated_commands(root: Path, paths: Sequence[str]) -> list[list[str]]:
+    ob = pm.compute_obligations(paths, root=root) if paths else None
+    cmds = [["task", "check"]]
+    if ob is not None and ob.system_e2e:
+        cmds.append(["task", "test-system"])
+    if ob is not None and ob.pit_gate:
+        cmds.append(["task", "pit"])
+    return cmds
 
 
 def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
@@ -1079,7 +1151,7 @@ def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
         return 0
     paths = _collect_push_paths(root, pairs, notes)
     cmds = (
-        [["task", "check"]]
+        _pre_push_escalated_commands(root, paths)
         if notes
         else verification_commands(pm.classify_diff(paths, root=root), paths, root=root)
     )
@@ -1138,19 +1210,53 @@ def verify_paths(
     scope = pm.classify_diff(paths, root=root) if paths else "full"
     run_level = "full" if full else scope
     if dry_run:
-        plan = None if full else affected_plan(scope, paths, root=root)
+        ob = (
+            pm.compute_obligations(paths, root=root)
+            if paths
+            else pm.VerificationObligations()
+        )
+        if full:
+            ob = ob.union(
+                pm.VerificationObligations(
+                    full_check_escalation=True,
+                    escalation_reasons=("explicit --full flag",),
+                )
+            )
+        plan = (
+            None if full else affected_plan(scope, paths, root=root, base_ref=base_ref)
+        )
         cmds = (
             [(s.label, s.command) for s in plan.steps]
             if plan
             else [("", c) for c in verification_commands(run_level, paths, root=root)]
         )
         mode = "affected" if plan else "full"
+        esc_reasons = list(ob.escalation_reasons)
+        if (
+            mode == "full"
+            and not esc_reasons
+            and scope not in {"none", "docs", "skills"}
+        ):
+            esc_reasons.append(f"scope '{scope}' requires non-affected fallback ladder")
         steps = [{"label": lb, "command": list(c)} for lb, c in cmds]
         head: dict[str, Any] = {"ok": True, "event": "verify-push", "dry_run": True}
-        payload = head | {"scope": scope, "mode": mode, "steps": steps, "failures": []}
+        payload = head | {
+            "scope": scope,
+            "mode": mode,
+            "steps": steps,
+            "obligations": ob.to_dict(),
+            "trigger_paths": list(ob.trigger_paths),
+            "escalation_reasons": esc_reasons,
+            "failures": [],
+        }
         lines = [f"  {f'{lb}: ' if lb else ''}{' '.join(c)}" for lb, c in cmds]
         hdr = f"pre-push dry-run ({scope}, {mode}): {len(lines)} step(s)"
-        _emit(out_format, payload, "\n".join([hdr, *lines]))
+        extra: list[str] = []
+        if ob.trigger_paths:
+            extra.append(f"  triggers: {', '.join(ob.trigger_paths[:10])}")
+        if esc_reasons:
+            extra.append(f"  escalation: {'; '.join(esc_reasons)}")
+        _emit(out_format, payload, "\n".join([hdr, *extra, *lines]))
         return 0
     if full:
         res = run_verification(

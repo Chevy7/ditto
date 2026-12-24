@@ -212,25 +212,42 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     rep = json.loads((tmp_path / "coverage.json").read_text("utf-8"))
     assert (rep["totals"]["missing_lines"], rep["totals"]["missing_branches"]) == (0, 0)
 
-    tf = "apps/backend/tests/contract/test_openapi_conformance.py"
+    # Verify pytest_inventory exact-hit and fail-closed-miss selection on dynamically
+    # generated parametrized nodeids under xdist (-n 2) in an isolated synthetic suite.
+    gen_file = tmp_path / "test_generated_contract_synth.py"
+    gen_file.write_text(
+        "def pytest_generate_tests(metafunc):\n"
+        "    if 'route' in metafunc.fixturenames:\n"
+        "        metafunc.parametrize('route', ['GET /healthz', 'GET /items'])\n"
+        "def test_generated_endpoint(route):\n"
+        "    assert route.startswith('GET /')\n",
+        "utf-8",
+    )
     sel = tmp_path / "sel.txt"
     sel.write_text(
-        f"{tf}::test_all_get_endpoints_conform_to_openapi[GET /healthz]\n", "utf-8"
+        "test_generated_contract_synth.py::test_generated_endpoint[GET /healthz]\n",
+        "utf-8",
     )
-    cenv = {**base_env, "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
     pt_s = (
         "-m pytest -o addopts= --import-mode=importlib -n 2 -q "
         "--no-cov -p tooling.quality.pytest_inventory"
     )
-    cmd = [sys.executable, *pt_s.split(), f"--selection-input={sel}", tf]
-    ok = subprocess.run(  # noqa: S603
-        cmd, cwd=_REPO, env=cenv, capture_output=True, text=True, check=False
+    cmd = [
+        sys.executable,
+        *pt_s.split(),
+        f"--selection-input={sel}",
+        "test_generated_contract_synth.py",
+    ]
+    ok = subprocess.run(  # noqa: S603 - isolated synthetic suite
+        cmd, cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "1 passed" in ok.stdout
-    sel.write_text(f"{tf}::missing_generated_case\n", "utf-8")
-    bad = subprocess.run(  # noqa: S603
-        cmd, cwd=_REPO, env=cenv, capture_output=True, text=True, check=False
+    sel.write_text(
+        "test_generated_contract_synth.py::missing_generated_case\n", "utf-8"
+    )
+    bad = subprocess.run(  # noqa: S603 - isolated synthetic suite
+        cmd, cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert bad.returncode != 0
 
