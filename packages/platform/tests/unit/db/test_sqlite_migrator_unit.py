@@ -10,6 +10,7 @@ import pytest
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     SQLiteMigrationError,
+    UnsupportedHistoricalSchemaVersionError,
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
@@ -363,3 +364,145 @@ def test_migration_disable_foreign_keys_rebuilds_table_and_checks_fk_before_comm
         assert read_sqlite_user_version(conn) == 1
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM parent").fetchone()[0] == 1
+
+
+@pytest.mark.unit
+def test_baseline_schema_applies_in_one_step_and_rejects_historical_versions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Single-step baseline (0 -> v8) succeeds, v8 is noop, v1..v7 fail closed."""
+    from ditto_platform.foundation.db import sqlite_migrator as sm_mod
+
+    baseline_v8 = SQLiteMigration(
+        version=8,
+        name="workstation_strict_baseline_v8",
+        sql=(
+            "CREATE TABLE IF NOT EXISTS item ("
+            "  item_id INTEGER PRIMARY KEY,"
+            "  label TEXT NOT NULL"
+            ") STRICT;"
+        ),
+    )
+
+    # 1. Fresh empty DB (user_version == 0) jumps directly to v8 in one step.
+    fresh_db = tmp_path / "fresh.sqlite"
+    with sqlite3.connect(fresh_db) as conn:
+        first = run_sqlite_migrations(conn, (baseline_v8,))
+        assert first.previous_version == 0
+        assert first.current_version == 8
+        assert first.applied_versions == (8,)
+        assert first.integrity_ok is True
+        assert read_sqlite_user_version(conn) == 8
+        conn.execute("INSERT INTO item (item_id, label) VALUES (1, 'live')")
+        conn.commit()
+
+        # 2. Re-opening at v8 is a zero-DDL NOOP_READY.
+        second = run_sqlite_migrations(conn, (baseline_v8,))
+        assert second.previous_version == 8
+        assert second.current_version == 8
+        assert second.applied_versions == ()
+        assert conn.execute("SELECT item_id, label FROM item").fetchall() == [
+            (1, "live")
+        ]
+
+    # 3. Any historical intermediate version (1..7) fails closed with typed error.
+    for old_version in (1, 5, 7):
+        old_db = tmp_path / f"historical_v{old_version}.sqlite"
+        with sqlite3.connect(old_db) as conn:
+            conn.execute("CREATE TABLE legacy_tbl (id INTEGER PRIMARY KEY)")
+            conn.execute(f"PRAGMA user_version = {old_version}")
+            conn.commit()
+
+            with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_info:
+                run_sqlite_migrations(conn, (baseline_v8,))
+            assert isinstance(exc_info.value, SQLiteMigrationError)
+            assert exc_info.value.current_version == old_version
+            assert exc_info.value.required_version == 8
+            # Database remains completely untouched.
+            assert read_sqlite_user_version(conn) == old_version
+            tables = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            assert tables == {"legacy_tbl"}
+
+    # 4. Future version (> target) still fails closed with SQLiteMigrationError.
+    future_db = tmp_path / "future_v9.sqlite"
+    with sqlite3.connect(future_db) as conn:
+        conn.execute("PRAGMA user_version = 9")
+        conn.commit()
+        with pytest.raises(SQLiteMigrationError, match="newer than"):
+            run_sqlite_migrations(conn, (baseline_v8,))
+
+    # 5. Concurrent TOCTOU re-check inside BEGIN IMMEDIATE also rejects intermediate.
+    race_db = tmp_path / "race_v5.sqlite"
+    with sqlite3.connect(race_db) as conn:
+        calls = {"count": 0}
+        orig_read = sm_mod.read_sqlite_user_version
+
+        def _jump_to_historical(target: sqlite3.Connection | Path) -> int:
+            calls["count"] += 1
+            return 5 if calls["count"] == 2 else orig_read(target)
+
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", _jump_to_historical)
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as race_exc:
+            run_sqlite_migrations(conn, (baseline_v8,))
+        assert race_exc.value.current_version == 5
+        assert race_exc.value.required_version == 8
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", orig_read)
+
+
+@pytest.mark.unit
+def test_baseline_supports_future_sequential_upgrades_and_rejects_gaps(
+    tmp_path: Path,
+) -> None:
+    """Flattened baseline v8 supports contiguous future v8 -> v9 upgrades cleanly."""
+    v8 = SQLiteMigration(
+        version=8,
+        name="baseline_v8",
+        sql=(
+            "CREATE TABLE IF NOT EXISTS item ("
+            "  item_id INTEGER PRIMARY KEY,"
+            "  label TEXT NOT NULL"
+            ") STRICT;"
+        ),
+    )
+    v9 = SQLiteMigration(
+        version=9,
+        name="add_note_v9",
+        sql="ALTER TABLE item ADD COLUMN note TEXT;",
+    )
+    v10_gap = SQLiteMigration(version=10, name="gap_v10", sql="SELECT 1;")
+
+    # Gap (v8, v10) fails closed.
+    gap_db = tmp_path / "gap.sqlite"
+    with sqlite3.connect(gap_db) as conn:
+        with pytest.raises(SQLiteMigrationError, match="contiguous"):
+            run_sqlite_migrations(conn, (v8, v10_gap))
+
+    # Fresh DB (0 -> 8 -> 9) applies both in order.
+    fresh_db = tmp_path / "fresh_v9.sqlite"
+    with sqlite3.connect(fresh_db) as conn:
+        res = run_sqlite_migrations(conn, (v8, v9))
+        assert res.applied_versions == (8, 9)
+        assert res.current_version == 9
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(item)").fetchall()}
+        assert cols == {"item_id", "label", "note"}
+
+    # Existing v8 DB upgrades sequentially to v9 without re-running v8.
+    existing_db = tmp_path / "existing_v8.sqlite"
+    with sqlite3.connect(existing_db) as conn:
+        run_sqlite_migrations(conn, (v8,))
+        conn.execute("INSERT INTO item (item_id, label) VALUES (42, 'kept')")
+        conn.commit()
+
+        up = run_sqlite_migrations(conn, (v8, v9))
+        assert up.previous_version == 8
+        assert up.current_version == 9
+        assert up.applied_versions == (9,)
+        assert conn.execute("SELECT item_id, label, note FROM item").fetchall() == [
+            (42, "kept", None)
+        ]

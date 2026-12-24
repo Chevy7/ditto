@@ -24,12 +24,10 @@ from packages.application.tests.lake_v2_test_support import (
 
 @pytest.fixture
 def sqlite_client():
-    schema = (
-        Path(__file__).resolve().parents[5]
-        / "apps/backend/src/ditto_apps/registry/infra/workstation_v5_schema.sql"
-    )
-    pool = SQLitePool(":memory:", schema_path=schema)
-    pool.init_schema()
+    from ditto_apps.registry.infra.workstation_storage import _LEGACY_PRE219_COMPAT_DDL
+
+    pool = SQLitePool(":memory:")
+    pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
     yield SQLiteClient(pool)
     pool.close()
 

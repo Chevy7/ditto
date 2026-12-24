@@ -60,12 +60,7 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
 )
 _LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
 _VERSIONED_STEM_RE: Final = re.compile(r"_v[23](?:_|$)")
-_LEGACY_VERSIONED_MODULES: Final = frozenset(
-    {
-        "apps/backend/src/ditto_apps/registry/storage_migration_v2.py",
-        "packages/execution/src/ditto_execution/di/_legacy_v1_v3_ddl.py",
-    }
-)
+_LEGACY_VERSIONED_MODULES: Final[frozenset[str]] = frozenset()
 _LEGACY_BUSINESS_ERROR_ROUTES: Final = frozenset(
     {
         "apps/backend/src/ditto_apps/api/routes/backtest_query_routes.py",

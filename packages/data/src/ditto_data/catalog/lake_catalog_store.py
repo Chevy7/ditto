@@ -28,6 +28,7 @@ from ditto_platform.foundation.db.sqlite_migrator import (
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
+    "CATALOG_SCHEMA_VERSION",
     "CATALOG_TABLE_NAMES",
     "AlertDispatchLogInput",
     "AlertDispatchLogRow",
@@ -46,6 +47,8 @@ __all__ = [
     "WatermarkStatus",
     "lake_catalog_migrations",
 ]
+
+CATALOG_SCHEMA_VERSION: Final[int] = 2
 
 CATALOG_TABLE_NAMES: Final[tuple[str, ...]] = (
     "lake_generation",
@@ -267,17 +270,12 @@ def _load_catalog_sql(filename: str) -> str:
 
 
 def lake_catalog_migrations() -> tuple[SQLiteMigration, ...]:
-    """Return ordered PRAGMA user_version migrations for ``lake_catalog.sqlite``."""
+    """Return single-step STRICT baseline migration for ``lake_catalog.sqlite`` (v2)."""
     return (
         SQLiteMigration(
-            version=1,
-            name="initial_lake_catalog_v1",
+            version=CATALOG_SCHEMA_VERSION,
+            name="lake_catalog_strict_baseline_v2",
             sql=_load_catalog_sql("catalog_schema.sql"),
-        ),
-        SQLiteMigration(
-            version=2,
-            name="singular_strict_lake_catalog_v2",
-            sql=_load_catalog_sql("catalog_v2_schema.sql"),
         ),
     )
 

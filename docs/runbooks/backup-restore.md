@@ -9,7 +9,7 @@ Ditto 运行时状态统一位于 `DITTO_STATE_ROOT` 下（原 `state/` 与 `met
 | 逻辑名 | 相对路径 | 数据性质 | `--profile core` 默认 | `--profile full` |
 |---|---|---|---|---|
 | `workstation` | `workstation/workstation.sqlite` | 个人资产、三账户账本、Paper 会话、策略/组合、EOD 信号、回测运行、自选、笔记、自定义因子、外部信号、否决、复盘与风控（**RPO=0 不可重拉**） | **开启（必选）** | 开启 |
-| `reference` | `reference/reference.sqlite` | 证券主表 `instrument_master`、别名映射 `instrument_alias` 与交易日历 `trading_calendar`（**RPO=0，保护账本 `instrument_id` 不漂移**） | **开启（必选）** | 开启 |
+| `reference` | `reference/reference.sqlite` | 证券主表 `instrument`、品类 Profile、别名映射 `instrument_alias` 与交易日历 `trading_calendar`（**RPO=0，保护账本 `instrument_id` 不漂移**） | **开启（必选）** | 开启 |
 | `lake_catalog` | `catalog/lake_catalog.sqlite` | 数据湖编目、分区代际、水位、入湖审计、DQ 异常与漂移日志（**可随数据湖重建**） | 关闭（可按需 opt-in） | 开启 |
 | 附件树 | `workstation/attachments/` | 手工账本交割单/截图等轻量附件 | 关闭 | 开启 |
 | 产物树 | `strategy-artifacts/` | 大体积回测产物（可选） | 关闭 | 需显式 `--include-artifacts` |
@@ -69,20 +69,6 @@ uv run --no-sync ditto ops backup-sqlite \
   --destination /ABSOLUTE/PATH/workstation-snapshot.sqlite
 ```
 
-### 3.4 从旧版三库（`trading.sqlite` / `ditto.sqlite` / `metadata.sqlite`）一次性迁移
-
-ADR 0024 之前初始化的工作站，在停服窗口运行一次 `migrate-storage-v2` 完成原地切换（自动跳过 `metadata.sqlite` 内 ~110 万行 v1 僵尸表，且保留原 `trading/`、`state/`、`metadata/` 目录作为只读回滚点直至验收后手动清理）：
-
-```bash
-# 1. 只读盘点：核对源库行数与目标路径，不写盘
-uv run --no-sync ditto ops migrate-storage-v2 \
-  --state-root "${DITTO_STATE_ROOT}" --dry-run
-
-# 2. 停止单进程服务后执行迁移与完整性复核
-uv run --no-sync ditto ops migrate-storage-v2 \
-  --state-root "${DITTO_STATE_ROOT}" --yes
-```
-
 ## 4. 安全恢复流程（Fail-Closed 写锁门禁）
 
 `restore-workstation` 在修改任何目标文件前依次执行：
@@ -125,4 +111,3 @@ curl --fail http://127.0.0.1:8100/readyz
 - **`WORKSTATION_BACKUP_LOW_DISK_SPACE`**：目标卷剩余空间不足 2 GiB 或小于 2 倍预估包体。先释放磁盘空间或改用 `--dest` 指向外置盘后重试。
 - **`WORKSTATION_RESTORE_ACTIVE_LOCK`**：仍有服务或 CLI 持有服务锁或目标 SQLite 写锁。彻底停止 Ditto 服务进程确认无写锁后重新执行 `restore-workstation`。
 - **`WORKSTATION_RESTORE_FAILED`（checksum / integrity mismatch）**：归档或 `.sha256` 已损坏，改选上一份有效归档恢复，保留损坏样本用于排查。
-- **`STORAGE_MIGRATION_ACTIVE_LOCK` / `STORAGE_MIGRATION_TARGET_EXISTS`**：服务未停或目标库已存在；停止服务或核对目标状态后重跑 `migrate-storage-v2`。

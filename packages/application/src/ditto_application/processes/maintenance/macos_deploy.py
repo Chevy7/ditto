@@ -18,11 +18,14 @@ from pathlib import Path
 from typing import Final, Literal
 from xml.sax.saxutils import escape as xml_escape
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    CATALOG_SCHEMA_VERSION,
+    LakeCatalogStore,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.reference.store import ReferenceStore
+from ditto_data.reference.store import REFERENCE_SCHEMA_VERSION, ReferenceStore
 from ditto_platform.foundation import (
     atomic_bytes_write,
     json_dumps_bytes,
@@ -36,16 +39,14 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.exceptions import AppCommandError
-from ditto_application.processes.maintenance._catalog_and_verify import (
-    TARGET_CATALOG_VERSION,
-    TARGET_REFERENCE_VERSION,
-    TARGET_WORKSTATION_VERSION,
-)
 
 __all__ = [
     "ACTIVE_RELEASE_STATE_FILENAME",
     "CURRENT_SUPPORTED_SQLITE_VERSIONS",
     "RELEASE_MANIFEST_FILENAME",
+    "TARGET_CATALOG_VERSION",
+    "TARGET_REFERENCE_VERSION",
+    "TARGET_WORKSTATION_VERSION",
     "MacOSCutoverReceipt",
     "MacOSDeployError",
     "MacOSDeployPrecheckReport",
@@ -60,6 +61,10 @@ __all__ = [
     "run_macos_deploy_precheck",
     "verify_three_manifests_and_contract",
 ]
+
+TARGET_WORKSTATION_VERSION: Final[int] = 8
+TARGET_REFERENCE_VERSION: Final[int] = REFERENCE_SCHEMA_VERSION
+TARGET_CATALOG_VERSION: Final[int] = CATALOG_SCHEMA_VERSION
 
 CURRENT_SUPPORTED_SQLITE_VERSIONS: Final[dict[str, int]] = {
     "workstation": TARGET_WORKSTATION_VERSION,

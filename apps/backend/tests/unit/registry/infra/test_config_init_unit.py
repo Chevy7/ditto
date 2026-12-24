@@ -77,50 +77,14 @@ def test_config_provider_prevents_readiness_with_production_documentation_token(
     }
 
 
-def test_workstation_db_init_provider_backfills_legacy_v0_columns_and_index(
+def test_workstation_db_init_provider_initializes_v8_baseline_and_blocks_historical(
     tmp_path: Path,
 ) -> None:
-    """WorkstationDbInitProvider must run v5 migrations and preserve legacy tables."""
+    """WorkstationDbInitProvider applies v8 baseline on fresh DB & rejects v1..v7."""
     from ditto_apps.registry.infra.init_providers import WorkstationDbInitProvider
 
-    data_root = tmp_path / "data"
+    data_root = tmp_path / "fresh"
     db_path = data_root / "workstation" / "workstation.sqlite"
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE strategy_run (
-                run_id            TEXT PRIMARY KEY,
-                strategy_id       TEXT NOT NULL,
-                strategy_version  TEXT NOT NULL DEFAULT '',
-                mode              TEXT NOT NULL DEFAULT 'backtest',
-                status            TEXT NOT NULL DEFAULT 'pending',
-                started_at        TEXT NOT NULL DEFAULT '',
-                completed_at      TEXT NOT NULL DEFAULT '',
-                error_message     TEXT NOT NULL DEFAULT ''
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE strategy_run_checkpoint (
-                run_id               TEXT PRIMARY KEY,
-                strategy_id          TEXT NOT NULL,
-                strategy_version     TEXT NOT NULL DEFAULT '',
-                mode                 TEXT NOT NULL DEFAULT 'backtest',
-                completed_trade_date TEXT NOT NULL,
-                resume_from          TEXT,
-                completed_days       INTEGER NOT NULL DEFAULT 0,
-                total_days           INTEGER NOT NULL DEFAULT 0,
-                nav                  REAL NOT NULL DEFAULT 0.0,
-                order_count          INTEGER NOT NULL DEFAULT 0,
-                fill_count           INTEGER NOT NULL DEFAULT 0,
-                updated_at           TEXT NOT NULL DEFAULT ''
-            )
-            """
-        )
-        conn.commit()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
 
     result = WorkstationDbInitProvider().initialize(data_root)
     assert result.success is True, result.message
@@ -157,6 +121,17 @@ def test_workstation_db_init_provider_backfills_legacy_v0_columns_and_index(
             )
         }
         assert "idx_backtest_run_parent_run_id" in indexes
+
+    # Retired historical version fails closed cleanly.
+    old_root = tmp_path / "historical_v5"
+    old_db = old_root / "workstation" / "workstation.sqlite"
+    old_db.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(old_db)) as conn:
+        conn.execute("PRAGMA user_version = 5")
+        conn.commit()
+    failed = WorkstationDbInitProvider().initialize(old_root)
+    assert failed.success is False
+    assert "v8" in failed.message
 
 
 def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(

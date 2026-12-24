@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
 from ditto_features.errors import MaterializationError
@@ -25,19 +24,11 @@ from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 @pytest.fixture
 def derived_sqlite_client() -> Generator[SQLiteClient]:
-    """Provide an in-memory SQLite client with the derived schema loaded."""
-    schema_path = (
-        Path(__file__).resolve().parents[4]
-        / "apps"
-        / "backend"
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "workstation_v5_schema.sql"
-    )
-    pool = SQLitePool(":memory:", schema_path=schema_path)
-    pool.init_schema()
+    """Provide an in-memory SQLite client with the derived compat schema loaded."""
+    from ditto_apps.registry.infra.workstation_storage import _LEGACY_PRE219_COMPAT_DDL
+
+    pool = SQLitePool(":memory:")
+    pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
     try:
         yield SQLiteClient(pool)
     finally:

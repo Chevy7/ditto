@@ -35,7 +35,7 @@ class TestSQLitePool:
             / "ditto_apps"
             / "registry"
             / "infra"
-            / "workstation_v5_schema.sql"
+            / "workstation_schema.sql"
         )
 
     def teardown_method(self) -> None:
@@ -78,7 +78,7 @@ class TestSQLitePool:
         assert conn.row_factory is not None
 
     def test_init_schema_creates_tables(self) -> None:
-        """Test init_schema creates workstation v5 control-plane tables."""
+        """Test init_schema creates workstation v8 STRICT singular baseline tables."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
@@ -88,43 +88,38 @@ class TestSQLitePool:
         ).fetchall()
 
         table_names = {row["name"] for row in tables}
+        assert len(table_names) == 52
         expected_core_tables = {
             # Repatriated user-authored tables
             "strategy_trial_counter",
-            "signal_vetoes",
-            "custom_factors",
-            "external_alpha_signals",
+            "strategy_trial_dedup",
+            "signal_veto",
+            "custom_factor",
+            "external_alpha_signal",
             # User-defined universes
             "universe",
             "universe_constituent",
             "universe_membership_observation",
             "universe_constituent_prior_metadata",
             "universe_rebalance",
-            # Strategy control-plane
+            # Strategy & backtest control-plane
             "strategy_spec",
-            "strategy_artifact",
-            "strategy_run",
-            "strategy_run_checkpoint",
-            # Derived runtime
-            "derived_spec",
-            "derived_version",
-            "derived_run",
-            "derived_partition",
-            "derived_checkpoint",
-            "derived_dependency",
-            "derived_state",
-            "compiled_expression_cache",
-            "compiled_expression_operator",
-            "derived_spec_operator",
+            "backtest_artifact",
+            "backtest_run",
+            "backtest_run_checkpoint",
             # Research control-plane
             "research_spine_spec",
             "research_dataset_spec",
             "research_spine_snapshot",
             "research_dataset_snapshot",
             # Risk persistence
-            "risk_events",
-            "risk_state_snapshots",
-            "daily_risk_reports",
+            "risk_event",
+            "risk_state_snapshot",
+            "daily_risk_report",
+            # Ledger & execution
+            "ledger_account",
+            "ledger_event",
+            "execution_audit",
         }
         assert expected_core_tables <= table_names
 
@@ -163,12 +158,11 @@ class TestSQLitePool:
         index_names = {row["name"] for row in rows}
 
         assert {
-            "idx_constituent_current",
-            "idx_constituent_pit",
-            "idx_rebalance_date",
-            "idx_spec_strategy_id",
-            "idx_strategy_run_status",
-            "idx_derived_run_lookup",
+            "idx_universe_constituent_current",
+            "idx_universe_constituent_pit",
+            "idx_strategy_spec_state",
+            "idx_backtest_run_status",
+            "idx_strategy_trial_dedup_family_scope",
             "idx_research_dataset_snapshot_lookup",
         } <= index_names
 
@@ -181,7 +175,7 @@ class TestSQLitePool:
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT LIKE 'sqlite_%'"
         ).fetchall()
-        assert len(rows) >= 26
+        assert len(rows) == 52
         assert self.pool.execute("SELECT * FROM universe").fetchall() == []
 
     def test_commit_method_works(self) -> None:
@@ -190,9 +184,16 @@ class TestSQLitePool:
         self.pool.init_schema()
 
         self.pool.execute(
-            "INSERT INTO universe (universe_id, name, description, universe_type) "
-            "VALUES (?, ?, ?, ?)",
-            ["u_core", "Core Watchlist", "Test universe", "custom"],
+            "INSERT INTO universe "
+            "(universe_id, name, description, universe_type, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [
+                "u_core",
+                "Core Watchlist",
+                "Test universe",
+                "custom",
+                "2026-01-01T00:00:00Z",
+            ],
         )
         self.pool.commit()
 
@@ -210,9 +211,16 @@ class TestSQLitePool:
 
         self.pool.execute("BEGIN")
         self.pool.execute(
-            "INSERT INTO universe (universe_id, name, description, universe_type) "
-            "VALUES (?, ?, ?, ?)",
-            ["u_rollback", "Transient Universe", None, "custom"],
+            "INSERT INTO universe "
+            "(universe_id, name, description, universe_type, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [
+                "u_rollback",
+                "Transient Universe",
+                None,
+                "custom",
+                "2026-01-01T00:00:00Z",
+            ],
         )
         self.pool.rollback()
 
@@ -240,17 +248,18 @@ class TestSQLitePool:
         self.pool.init_schema()
 
         self.pool.execute(
-            "INSERT INTO universe (universe_id, name, universe_type) VALUES (?, ?, ?)",
-            ["u_valid", "Valid Universe", "custom"],
+            "INSERT INTO universe (universe_id, name, universe_type, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ["u_valid", "Valid Universe", "custom", "2026-01-01T00:00:00Z"],
         )
         self.pool.commit()
 
         with pytest.raises(sqlite3.IntegrityError):
             self.pool.execute(
                 "INSERT INTO universe_constituent "
-                "(universe_id, instrument_id, effective_from) "
-                "VALUES (?, ?, ?)",
-                ["u_missing", 1_000_001, "2024-01-01"],
+                "(universe_id, instrument_id, effective_from, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                ["u_missing", 1_000_001, "2024-01-01", "2026-01-01T00:00:00Z"],
             )
 
     def test_foreign_key_constraint_allows_valid_constituent(self) -> None:
@@ -259,16 +268,25 @@ class TestSQLitePool:
         self.pool.init_schema()
 
         self.pool.execute(
-            "INSERT INTO universe (universe_id, name, universe_type) VALUES (?, ?, ?)",
-            ["u_valid", "Valid Universe", "custom"],
+            "INSERT INTO universe (universe_id, name, universe_type, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ["u_valid", "Valid Universe", "custom", "2026-01-01T00:00:00Z"],
         )
         self.pool.commit()
 
         self.pool.execute(
             "INSERT INTO universe_constituent "
             "(universe_id, instrument_id, effective_from, weight, source, "
-            "source_ticker) VALUES (?, ?, ?, ?, ?, ?)",
-            ["u_valid", 1_000_001, "2024-01-01", 1.0, "tushare", "000001.SZ"],
+            "source_ticker, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                "u_valid",
+                1_000_001,
+                "2024-01-01",
+                1.0,
+                "tushare",
+                "000001.SZ",
+                "2026-01-01T00:00:00Z",
+            ],
         )
         self.pool.commit()
 

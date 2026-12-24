@@ -15,6 +15,7 @@ __all__ = [
     "SQLiteMigration",
     "SQLiteMigrationError",
     "SQLiteMigrationResult",
+    "UnsupportedHistoricalSchemaVersionError",
     "read_sqlite_user_version",
     "run_sqlite_migrations",
     "split_sql_statements",
@@ -28,6 +29,32 @@ _NON_TX_PRAGMA = re.compile(
 
 class SQLiteMigrationError(PlatformError):
     """Raised when sequential SQLite schema migration fails or is unsafe."""
+
+
+class UnsupportedHistoricalSchemaVersionError(SQLiteMigrationError):
+    """Raised when a SQLite DB is at a retired pre-baseline ``PRAGMA user_version``."""
+
+    def __init__(
+        self,
+        *,
+        current_version: int,
+        required_version: int,
+    ) -> None:
+        self.current_version = current_version
+        self.required_version = required_version
+        msg = (
+            f"Unsupported historical SQLite PRAGMA user_version ({current_version}); "
+            f"required baseline version is v{required_version} "
+            "(only fresh v0 or active baseline/supported versions may open)"
+        )
+        super().__init__(
+            msg,
+            code="UNSUPPORTED_HISTORICAL_SCHEMA_VERSION",
+            details={
+                "current_version": current_version,
+                "required_version": required_version,
+            },
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,12 +212,13 @@ def _validate_migration_sequence(
     if not migrations:
         raise SQLiteMigrationError("SQLite migration list must not be empty")
     ordered = tuple(migrations)
-    expected = tuple(range(1, len(ordered) + 1))
+    baseline_version = ordered[0].version
+    expected = tuple(range(baseline_version, baseline_version + len(ordered)))
     actual = tuple(item.version for item in ordered)
     if actual != expected:
         msg = (
-            "SQLite migrations must be strictly contiguous starting at v1: "
-            f"expected {expected}, got {actual}"
+            f"SQLite migrations must be strictly contiguous starting at "
+            f"v{baseline_version}: expected {expected}, got {actual}"
         )
         raise SQLiteMigrationError(msg)
     return ordered
@@ -225,6 +253,7 @@ def _apply_one_migration(
     conn: sqlite3.Connection,
     migration: SQLiteMigration,
     *,
+    baseline_version: int,
     target_version: int,
 ) -> bool:
     """Apply one migration inside ``BEGIN IMMEDIATE``, re-checking ``user_version``."""
@@ -238,6 +267,12 @@ def _apply_one_migration(
                 f"supported schema version ({target_version}); refusing to start"
             )
             raise SQLiteMigrationError(msg)
+        if 0 < current_version < baseline_version:
+            conn.execute("ROLLBACK")
+            raise UnsupportedHistoricalSchemaVersionError(
+                current_version=current_version,
+                required_version=baseline_version,
+            )
         if current_version >= migration.version:
             conn.execute("COMMIT")
             return False
@@ -288,6 +323,7 @@ def run_sqlite_migrations(
 ) -> SQLiteMigrationResult:
     """Apply pending numbered SQLite migrations transactionally via ``user_version``."""
     ordered = _validate_migration_sequence(migrations)
+    baseline_version = ordered[0].version
     target_version = ordered[-1].version
     previous_version = read_sqlite_user_version(conn)
 
@@ -297,6 +333,12 @@ def run_sqlite_migrations(
             f"supported schema version ({target_version}); refusing to start"
         )
         raise SQLiteMigrationError(msg)
+
+    if 0 < previous_version < baseline_version:
+        raise UnsupportedHistoricalSchemaVersionError(
+            current_version=previous_version,
+            required_version=baseline_version,
+        )
 
     if previous_version == target_version:
         return SQLiteMigrationResult(
@@ -322,7 +364,12 @@ def run_sqlite_migrations(
                 if migration.disable_foreign_keys
                 else "PRAGMA foreign_keys = ON"
             )
-            if _apply_one_migration(conn, migration, target_version=target_version):
+            if _apply_one_migration(
+                conn,
+                migration,
+                baseline_version=baseline_version,
+                target_version=target_version,
+            ):
                 applied.append(migration.version)
     finally:
         conn.execute("PRAGMA foreign_keys = ON")

@@ -1,10 +1,10 @@
-"""Architecture gate: domain :memory: _schema.py DDL == workstation v7 migration DDL.
+"""Architecture gate: domain :memory: _schema.py DDL == workstation v8 baseline DDL.
 
-Per local-221 G5C:
+Per local-221 G5C & local-228 Z2:
 1. Every domain package's :memory: DDL fragment (execution, strategy specs,
    strategy runs/artifacts/trial_counter, analysis research, features custom
    factors, application alert preferences, backend R4 risk persistence) MUST
-   produce 100% isomorphic tables with ``initialize_workstation_storage`` (v7):
+   produce 100% isomorphic tables with ``initialize_workstation_storage`` (v8):
    - exact ``PRAGMA table_xinfo`` (columns, types, NOT NULL, defaults, PKs,
      generated column hidden kinds),
    - exact ``STRICT`` and ``WITHOUT ROWID`` storage options,
@@ -201,8 +201,10 @@ def _collect_domain_memory_tables() -> dict[str, tuple[str, dict[str, Any]]]:
     return snapshots
 
 
-def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> None:
-    """Every domain :memory: _schema.py table matches workstation v7 byte-for-byte."""
+def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_baseline() -> (
+    None
+):
+    """Every domain :memory: _schema.py table matches workstation v8 byte-for-byte."""
     auth_pool = SQLitePool(":memory:")
     try:
         initialize_workstation_storage(auth_pool)
