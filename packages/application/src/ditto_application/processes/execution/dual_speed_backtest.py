@@ -85,7 +85,11 @@ from ditto_application.contracts.validation import (
     WalkForwardSummaryView,
     WalkForwardVerificationStatus,
 )
-from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppErrorCategory,
+    AppValidationError,
+)
 from ditto_application.processes.execution._dual_speed_dedup import (
     CancelToken,
     CandidateFingerprintSpec,
@@ -1667,6 +1671,7 @@ class DualSpeedBacktestService:
         if self._trial_counter_store is None:
             raise AppCommandError(
                 "No SQLite trial counter store configured for baseline reset",
+                category=AppErrorCategory.BAD_REQUEST,
                 code="TRIAL_COUNTER_STORE_UNAVAILABLE",
             )
         target_archive = archive_dir

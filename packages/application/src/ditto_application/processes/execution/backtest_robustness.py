@@ -31,6 +31,7 @@ from ditto_strategy.specs.store import StrategySpecStorePort
 
 from ditto_application.exceptions import (
     AppCommandError,
+    AppErrorCategory,
     AppNotFoundError,
     AppValidationError,
 )
@@ -211,7 +212,10 @@ class BacktestRobustnessService:
     ) -> FastScreenRequest:
         if request.strategy_id is not None:
             if self._strategy_store is None:
-                raise AppCommandError("strategy store is not configured")
+                raise AppCommandError(
+                    "strategy store is not configured",
+                    category=AppErrorCategory.BAD_REQUEST,
+                )
             spec = self._strategy_store.get(request.strategy_id)
             if spec is None:
                 raise AppNotFoundError(f"strategy v3 not found: {request.strategy_id}")
@@ -328,7 +332,10 @@ class BacktestRobustnessService:
         elif request.run_id is not None and request.run_id.strip():
             run_id = request.run_id.strip()
             if self._nav_series_loader is None:
-                raise AppCommandError("backtest NAV loader is not configured")
+                raise AppCommandError(
+                    "backtest NAV loader is not configured",
+                    category=AppErrorCategory.BAD_REQUEST,
+                )
             nav_rows = self._nav_series_loader(run_id)
             if not nav_rows:
                 raise AppNotFoundError(

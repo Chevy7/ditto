@@ -17,7 +17,7 @@ from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.specs.models import ScreenerFilterRule
 from ditto_strategy.trial_counter import TrialScope
 
-from ditto_application.exceptions import AppCommandError
+from ditto_application.exceptions import AppCommandError, AppErrorCategory
 
 __all__ = [
     "CancelToken",
@@ -228,6 +228,7 @@ def check_cancel(cancel_token: CancelToken | None) -> None:
     if cancel_token is not None and cancel_token.is_set():
         raise AppCommandError(
             "Backtest computation cancelled by caller",
+            category=AppErrorCategory.BAD_REQUEST,
             code="COMPUTATION_CANCELLED",
         )
 
@@ -301,6 +302,7 @@ class SingleflightBoundedGate:
                 if self._waiting >= self._max_waiters:
                     raise AppCommandError(
                         "Interactive backtest queue is full; retry shortly",
+                        category=AppErrorCategory.BAD_REQUEST,
                         code="COMPUTATION_QUEUE_FULL",
                     )
                 self._waiting += 1
