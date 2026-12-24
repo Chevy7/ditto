@@ -21,7 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from tooling.agent_harness import impact_scope
+from tooling.agent_harness import impact_scope, shadow_receipt
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
 from tooling.quality import coverage_gate as cg
@@ -822,11 +822,16 @@ def run_affected(
     base_ref: str | None = None,
 ) -> int:
     t0, junits, rc_final = time.monotonic(), {}, 1
+    completed, escalated = False, False
     candidate_frozen_at = _utc_now_iso()
     head_sha, dirty = _candidate_identity(root)
     tel = _RunTelemetry(t0)
     log_to = sys.stderr if out_format == "json" else sys.stdout
     cov_dir, patch_cov = _make_patch_cov(plan, env)
+    step_specs = tuple((s.label, tuple(s.command), s.directory) for s in plan.steps)
+    shadow_obs = shadow_receipt.ShadowObserver.begin(
+        root, scope=plan.level, steps=step_specs, event=event, env=env
+    )
     for line in (f"affected ladder for scope '{plan.level}'", *plan.notes):
         print(f"verify: {line}", file=log_to, flush=True)
     try:
@@ -837,15 +842,18 @@ def run_affected(
             outcomes, junits, plan
         )
         if evidence_errors:
+            completed = True
             tel.record_failure("junit-evidence")
             _record_evidence_failure(evidence_errors, log_to, failures_out)
             return 1
         if failed and not escalate:
+            completed = not any(o[1] in {-2, -15, 130, 143} for o in failed)
             tel.record_failure(failed[0][0].label)
             if failures_out is not None:
                 failures_out.extend(summarize_failure(o[0], o[1], o[2]) for o in failed)
             return 1
         if escalate:
+            escalated = True
             rc_final = _run_escalation(
                 plan,
                 root,
@@ -856,6 +864,7 @@ def run_affected(
                 failures_out=failures_out,
                 telemetry=tel,
             )
+            completed = rc_final not in {-2, -15, 130, 143}
             return rc_final
         if patch_cov is not None and patch_cov.json_path is not None:
             _emit_patch_coverage_preview(
@@ -868,6 +877,7 @@ def run_affected(
             f"verify: affected finished in {dt:.0f}s: {summ}", file=log_to, flush=True
         )
         rc_final = 0
+        completed = True
         return 0
     finally:
         for p in junits.values():
@@ -886,6 +896,14 @@ def run_affected(
             **tel.first_failure,
         }
         _log_telemetry(root, rec, t0, plan)
+        shadow_obs.finish(
+            ok=rc_final == 0,
+            completed=completed,
+            escalated=escalated,
+            duration_ms=round((time.monotonic() - t0) * 1000),
+            head_sha=head_sha,
+            dirty=dirty,
+        )
 
 
 def execute_commands(
@@ -938,18 +956,29 @@ def run_verification(
     event: str = "verify",
     full: bool = False,
 ) -> VerificationResult:
-    t0, ok = time.monotonic(), False
+    t0, ok, completed, escalated = time.monotonic(), False, False, False
     candidate_frozen_at = _utc_now_iso()
     head_sha, dirty = _candidate_identity(root)
     tel = _RunTelemetry(t0)
     token = _ACTIVE_TELEMETRY.set(tel)
+    shadow_obs: shadow_receipt.ShadowObserver | None = None
     try:
         if not (cmds := verification_commands(level, paths, root=root)):
             ok = True
             return VerificationResult(True, f"{level}: no verification", (), level)
         env = sanitized_environment(root)
+        eff_scope = "full" if full else level
+        step_specs = tuple((_sanitize_command_label(c), tuple(c), "") for c in cmds)
+        shadow_obs = shadow_receipt.ShadowObserver.begin(
+            root, scope=eff_scope, steps=step_specs, event=event, env=env
+        )
         res = execute_commands(cmds, root, env, out_format=out_format)
         ok = res.ok
+        escalated = "task:check" in tel.stage_durations_ms and not any(
+            list(c[:2]) == ["task", "check"] for c in cmds
+        )
+        sig_exit = any(f.get("exit_code") in {-2, -15, 130, 143} for f in res.failures)
+        completed = not sig_exit
         return res._replace(scope=level)
     finally:
         _ACTIVE_TELEMETRY.reset(token)
@@ -970,6 +999,15 @@ def run_verification(
             },
             t0,
         )
+        if shadow_obs is not None:
+            shadow_obs.finish(
+                ok=ok,
+                completed=completed,
+                escalated=escalated,
+                duration_ms=round((time.monotonic() - t0) * 1000),
+                head_sha=head_sha,
+                dirty=dirty,
+            )
 
 
 def run_affected_verification(
