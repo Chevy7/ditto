@@ -33,7 +33,6 @@ from ditto_application.queries.backtest_divergence import (
     BacktestDivergenceQueryService,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
-from ditto_application.queries.research import AnalysisResearchMathAdapter
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
 from ditto_apps.registry.container import make_async_app_container
@@ -485,7 +484,6 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         )
     )
 
-    math_adapter = AnalysisResearchMathAdapter()
     cal_svc = MarketsCalendarService(
         lake_query=lake_query,
         reference_store=ref_store,
@@ -512,7 +510,6 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     )
     research_ws = ResearchWorkspaceService(
         research_store=research_store,
-        math_port=math_adapter,
         factor_lab=factor_lab,
         lake_query=lake_query,
         catalog_store=cat_store,
@@ -530,7 +527,6 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     )
     div_query = BacktestDivergenceQueryService(
         backtest_query=bt_query,
-        math_port=math_adapter,
     )
 
     app = create_openapi_app(include_debug=False)

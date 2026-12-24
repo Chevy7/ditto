@@ -11,7 +11,6 @@ from ditto_application.queries._financial_history import read_financial_history
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
@@ -594,18 +593,7 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
 
     # Persisted exchange ETF limit preferred over naive 10% rule (4.450 vs 4.400)
     assert etf_multi_by[(3, d1)]["up_limit"] == pytest.approx(4.450)
-    lake_market = LakeMarketReader(
-        lake_query=query, reference_store=ref_store, catalog_store=cat_store
-    )
-    paper_reader = PublishedPaperInputs(
-        lake_market=lake_market,
-        day=d1.isoformat(),
-        clock=QueryClock.post_close(d1),
-    )
-    etf_market = paper_reader.market(3)
-    assert etf_market is not None
-    assert etf_market.limit_up == pytest.approx(4.450)
-    assert etf_market.limit_down == pytest.approx(3.550)
+    assert etf_multi_by[(3, d1)]["down_limit"] == pytest.approx(3.550)
 
     # Industry switch via query_industry_history:
     # On d0, stock 1 is alone in 801010.SI -> net_rate = 0.10.

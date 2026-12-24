@@ -7,8 +7,8 @@ from typing import Any, cast
 
 from ditto_platform.foundation import SQLiteClient, json_dumps, json_loads
 
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
+    DataAssetRef,
     LineageEvent,
     LineageInputRef,
     LineageOutputRef,

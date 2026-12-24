@@ -5,13 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
+from ditto_analysis.research.reviews import AccountPeriodReview
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.contracts.account_review import (
-    AccountPeriodReviewFactory,
-    AccountPeriodReviewMaterial,
     AccountPeriodReviewRecorder,
-    AccountPeriodReviewView,
     ReviewClock,
 )
 from ditto_application.contracts.research_judgment import ResearchJudgmentReader
@@ -46,20 +45,16 @@ class RecordAccountPeriodReview:
     def __init__(
         self,
         *,
-        factory: AccountPeriodReviewFactory,
         recorder: AccountPeriodReviewRecorder,
         clock: ReviewClock,
         judgment_reader: ResearchJudgmentReader,
     ) -> None:
-        self._factory = factory
         self._recorder = recorder
         self._clock = clock
         self._judgment_reader = judgment_reader
 
-    def record(
-        self, request: RecordAccountPeriodReviewRequest
-    ) -> AccountPeriodReviewView:
-        """Persist one immutable review and return its exact view."""
+    def record(self, request: RecordAccountPeriodReviewRequest) -> AccountPeriodReview:
+        """Persist one immutable review and return its exact domain entity."""
         account_kind = _account_kind(request.account_kind)
         account_id = _text(request.account_id, field_name="account_id")
         if is_consolidated_manual_account_id(account_id):
@@ -85,19 +80,17 @@ class RecordAccountPeriodReview:
         deviation = _text(request.deviation, field_name="deviation")
         improvement = _text(request.improvement, field_name="improvement")
         try:
-            view = self._factory.create(
-                AccountPeriodReviewMaterial(
-                    account_kind=account_kind,
-                    account_id=account_id,
-                    start_date=start_date,
-                    end_date=end_date,
-                    judgment=judgment,
-                    deviation=deviation,
-                    improvement=improvement,
-                    created_at=self._clock(),
-                    evidence_ids=evidence_ids,
-                    session_id=session_id,
-                )
+            review = AccountPeriodReview(
+                account_kind=account_kind,
+                account_id=account_id,
+                start_date=start_date,
+                end_date=end_date,
+                judgment=judgment,
+                deviation=deviation,
+                improvement=improvement,
+                created_at=self._clock(),
+                evidence_ids=evidence_ids,
+                session_id=session_id,
             )
         except ValueError as exc:
             # 到达领域校验的只剩域内材质拒绝（当前=证据身份族格式）：
@@ -109,7 +102,16 @@ class RecordAccountPeriodReview:
                     "reason": "review_material_invalid",
                 },
             ) from exc
-        return self._recorder.save(view)
+        try:
+            return self._recorder.save(review)
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppCommandError(
+                str(exc),
+                details={
+                    "code": "ACCOUNT_REVIEW_INTEGRITY_INVALID",
+                    "reason": "account_review_integrity_invalid",
+                },
+            ) from exc
 
     def _session_reference(
         self, session_id: str | None, account_kind: str
@@ -155,14 +157,14 @@ def _account_kind(value: str) -> str:
     return value
 
 
-def _iso_date(value: str, *, field_name: str) -> str:
+def _iso_date(value: str, *, field_name: str) -> date:
     try:
         parsed = date.fromisoformat(value)
     except ValueError as exc:
         raise AppCommandError(f"{field_name} must be an ISO calendar date") from exc
     if parsed.isoformat() != value:
         raise AppCommandError(f"{field_name} must be a canonical ISO date")
-    return value
+    return parsed
 
 
 def _evidence_ids(values: tuple[str, ...]) -> tuple[str, ...]:

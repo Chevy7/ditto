@@ -8,6 +8,8 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_analysis.research.blind_replay import BlindReplayBar
+from ditto_analysis.research.concentration_ablation import MonthlyReturnPoint
 from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
@@ -15,10 +17,6 @@ from ditto_application.commands.account_ledger import (
     ManualAccountCommandHandler,
     ManualEventInput,
     RecordManualEventCommand,
-)
-from ditto_application.contracts.research_workspace import (
-    AppBlindReplayBar,
-    AppMonthlyReturnPoint,
 )
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
@@ -42,7 +40,6 @@ from ditto_application.processes.research.workspace import (
     StepBlindReplayCommand,
     UpdateStudyDraftCommand,
 )
-from ditto_application.queries.research import AnalysisResearchMathAdapter
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -629,7 +626,6 @@ def _make_research_service(
     factor_lab = FactorLabService(panel_builder=panel_builder)
     return ResearchWorkspaceService(
         research_store=research_store,
-        math_port=AnalysisResearchMathAdapter(),
         factor_lab=factor_lab,
         lake_query=lake_query,
         catalog_store=catalog_store,
@@ -754,9 +750,9 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
         ablation = svc.compute_concentration_ablation(
             ConcentrationAblationRequest(
                 monthly_points=(
-                    AppMonthlyReturnPoint("2026-01", 0.15, 0.04),
-                    AppMonthlyReturnPoint("2026-02", -0.02, 0.03),
-                    AppMonthlyReturnPoint("2026-03", 0.12, 0.05),
+                    MonthlyReturnPoint("2026-01", 0.15, 0.04),
+                    MonthlyReturnPoint("2026-02", -0.02, 0.03),
+                    MonthlyReturnPoint("2026-03", 0.12, 0.05),
                 ),
                 top_k=2,
             )
@@ -781,7 +777,7 @@ def test_blind_replay_anti_peeking_watermark_and_calibers(tmp_path: Path) -> Non
             catalog_store=ctx["catalog_store"],
         )
         bars = tuple(
-            AppBlindReplayBar(
+            BlindReplayBar(
                 bar_index=i,
                 timestamp=f"2026-12-15 09:{35 + i * 5:02d}:00",
                 open=100.0 + i,
@@ -1122,7 +1118,7 @@ def test_blind_replay_rejects_duplicate_session_and_enforces_monotonic_watermark
             catalog_store=ctx["catalog_store"],
         )
         bars = tuple(
-            AppBlindReplayBar(
+            BlindReplayBar(
                 bar_index=i,
                 timestamp=f"2026-12-15 09:{35 + i * 5:02d}:00",
                 open=100.0 + i,
@@ -1262,7 +1258,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
 
         # 2. With 5m intraday callback: prefers 5m bars & aligns entry_bar_index!
         intraday_bars = tuple(
-            AppBlindReplayBar(
+            BlindReplayBar(
                 bar_index=i,
                 timestamp=(
                     f"2026-12-14 09:{35 + i * 5:02d}:00+08:00"
@@ -1285,13 +1281,12 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
             start_date: date | None,
             end_date: date | None,
             as_of_date: date,
-        ) -> tuple[AppBlindReplayBar, ...]:
+        ) -> tuple[BlindReplayBar, ...]:
             _ = (instrument_id, ts_code, start_date, end_date, as_of_date)
             return intraday_bars
 
         svc_5m = ResearchWorkspaceService(
             research_store=ctx["research_store"],
-            math_port=AnalysisResearchMathAdapter(),
             factor_lab=FactorLabService(
                 panel_builder=FactorPanelBuilder(
                     lake_query=ctx["lake_query"],

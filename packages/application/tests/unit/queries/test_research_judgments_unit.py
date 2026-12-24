@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
-from ditto_application.contracts.research_judgment import ResearchJudgmentView
+from ditto_analysis.research.judgments import ResearchJudgment
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.research_judgments import (
     ResearchJudgmentQueryService,
@@ -15,35 +14,13 @@ from ditto_application.queries.research_judgments import (
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
 
-
-@dataclass(frozen=True)
-class _StubView:
-    judgment_id: str
-    run_ids: tuple[str, ...]
-    judgment: str
-    created_at: datetime
-    strategy_id: str | None = None
-    strategy_version: int | None = None
-    baseline_run_id: str | None = None
-    variant_run_id: str | None = None
-    selected_start_date: str | None = None
-    selected_end_date: str | None = None
-    pinned_date: str | None = None
-
-    @property
-    def schema_version(self) -> int:
-        return 1
-
-
 _VIEWS = (
-    _StubView(
-        judgment_id="research-judgment:sha256:" + "1" * 64,
+    ResearchJudgment(
         run_ids=("sys-fx-nav-001", "sys-fx-nav-002"),
         judgment="同口径可比; 001 回撤更浅",
         created_at=_CREATED,
     ),
-    _StubView(
-        judgment_id="research-judgment:sha256:" + "2" * 64,
+    ResearchJudgment(
         run_ids=("sys-fx-nav-003",),
         judgment="转入策略版本验证",
         created_at=datetime(2026, 11, 11, 15, 5, tzinfo=UTC),
@@ -54,22 +31,22 @@ _VIEWS = (
 
 
 class _Reader:
-    def get(self, judgment_id: str) -> ResearchJudgmentView | None:
+    def get(self, judgment_id: str) -> ResearchJudgment | None:
         for view in _VIEWS:
             if view.judgment_id == judgment_id:
                 return view
         return None
 
-    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgmentView, ...]:
+    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgment, ...]:
         return _VIEWS[:limit]
 
 
 def test_get_returns_one_exact_judgment() -> None:
     service = ResearchJudgmentQueryService(_Reader())
 
-    view = service.get("research-judgment:sha256:" + "2" * 64)
+    view = service.get(_VIEWS[1].judgment_id)
 
-    assert isinstance(view, _StubView)
+    assert isinstance(view, ResearchJudgment)
     assert view.strategy_id == "sys-fx-etf-rotation"
 
 
@@ -98,7 +75,7 @@ def test_list_recent_returns_reopen_summaries() -> None:
 
     assert summaries == (
         ResearchJudgmentSummary(
-            judgment_id="research-judgment:sha256:" + "1" * 64,
+            judgment_id=_VIEWS[0].judgment_id,
             run_ids=("sys-fx-nav-001", "sys-fx-nav-002"),
             created_at=_CREATED,
             judgment="同口径可比; 001 回撤更浅",
@@ -106,7 +83,7 @@ def test_list_recent_returns_reopen_summaries() -> None:
             strategy_version=None,
         ),
         ResearchJudgmentSummary(
-            judgment_id="research-judgment:sha256:" + "2" * 64,
+            judgment_id=_VIEWS[1].judgment_id,
             run_ids=("sys-fx-nav-003",),
             created_at=datetime(2026, 11, 11, 15, 5, tzinfo=UTC),
             judgment="转入策略版本验证",

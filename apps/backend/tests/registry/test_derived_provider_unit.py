@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 
 from dishka import Provider, Scope, make_container, provide
 from ditto_analysis.di import AnalysisStorageProvider
-from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -108,10 +107,6 @@ class _ProtocolAdapterProvider(Provider):
     def source_data_port(self) -> SourceDataPort:
         return MagicMock(spec=SourceDataPort)
 
-    @provide
-    def validation_tools_port(self) -> ValidationToolsPort:
-        return MagicMock(spec=ValidationToolsPort)
-
 
 def _make_full_container():
     """构建包含 Data + App 层 Provider 的完整容器。"""
@@ -186,8 +181,6 @@ class TestStorageProviderWiring:
             "derived_catalog_reader",
             "derived_catalog_writer",
             "derived_catalog_service",
-            "factor_evaluation_run_store",
-            "factor_evaluation_run_store_port",
             "custom_factor_store",
             "custom_factor_store_port",
             "external_alpha_signal_store",
@@ -210,8 +203,6 @@ class TestStorageProviderWiring:
         expected = {
             "research_catalog_reader",
             "research_catalog_writer",
-            "research_catalog_service",
-            "research_artifact_service",
             "research_workspace_store",
             "next_day_plan_store",
             "next_day_plan_store_port",

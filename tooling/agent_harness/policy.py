@@ -203,8 +203,8 @@ _HR_PREFIXES = (
 _HR_EXACT = frozenset(
     (
         *_csv(
-            "account_ledger,backtest,data_product_operations,ingestion,"
-            "manual_attachments,mutation_idempotency,paper_account,paper_session,"
+            "account_ledger,backtest,ingestion,"
+            "manual_attachments,paper_account,paper_session,"
             "quality_check,quality_reconciliation,signals,strategy,universe",
             f"{_D_APP}commands/",
             ".py",

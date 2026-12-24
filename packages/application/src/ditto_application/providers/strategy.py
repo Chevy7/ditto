@@ -5,8 +5,6 @@ from __future__ import annotations
 from functools import partial
 
 from dishka import Provider, Scope, provide
-from ditto_data.catalog import DataCatalogReader
-from ditto_data.lineage import DataLineageReader
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.audit import ExecutionAuditService
 from ditto_strategy.contracts import StrategyCatalogReader
@@ -28,7 +26,6 @@ from ditto_application.queries.backtest import (
     BacktestQueryFacade,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
-from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.research_catalog import (
     ResearchCatalogQueryFacade,
@@ -120,21 +117,5 @@ class AppStrategyQueryProvider(Provider):
         """Supply the execution qualification over Lake v2."""
         return BacktestHistoricalCoverageQuery(
             partial(runtime_builder.qualify_publication, include_alternatives=True),
-            lake_market=lake_market,
-        )
-
-    @provide
-    def lineage_query_facade(
-        self,
-        run_service: StrategyRunLifecycleStore,
-        data_lineage_reader: DataLineageReader,
-        data_catalog_reader: DataCatalogReader,
-        lake_market: LakeMarketReader,
-    ) -> LineageQueryFacade:
-        """运行血统查询 facade — 提供 lineage chain 查询."""
-        return LineageQueryFacade(
-            run_service=run_service,
-            data_lineage_reader=data_lineage_reader,
-            data_catalog_reader=data_catalog_reader,
             lake_market=lake_market,
         )

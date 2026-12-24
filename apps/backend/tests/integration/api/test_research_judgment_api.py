@@ -17,10 +17,6 @@ from ditto_application.queries.research_judgments import (
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_apps.api.routes.research_judgment_routes import router
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.registry.research_judgment import (
-    AnalysisResearchJudgmentFactory,
-    AnalysisResearchJudgmentStoreAdapter,
-)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.services.strategy_catalog_service import (
@@ -85,17 +81,14 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
         @provide
         def record_process(self) -> RecordResearchJudgment:
             return RecordResearchJudgment(
-                factory=AnalysisResearchJudgmentFactory(),
-                recorder=AnalysisResearchJudgmentStoreAdapter(store),
+                recorder=store,
                 clock=_clock,
                 strategy_version_reader=strategy_query,
             )
 
         @provide
         def judgment_query(self) -> ResearchJudgmentQueryService:
-            return ResearchJudgmentQueryService(
-                AnalysisResearchJudgmentStoreAdapter(store)
-            )
+            return ResearchJudgmentQueryService(store)
 
     app = FastAPI()
     configure_exception_handlers(app)

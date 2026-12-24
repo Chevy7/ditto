@@ -31,9 +31,7 @@ def test_task8_process_provider_forbids_behavior_adapters() -> None:
     ]
 
 
-def test_tach_toml_restricts_application_analysis_imports_to_exact_six_modules() -> (
-    None
-):
+def test_tach_toml_restricts_application_analysis_imports_to_approved_set() -> None:
     cfg = tomllib.loads(_TACH_TOML.read_text(encoding="utf-8"))
     app_analysis_mods = {
         str(mod["path"])
@@ -47,12 +45,11 @@ def test_tach_toml_restricts_application_analysis_imports_to_exact_six_modules()
         )
     }
     assert app_analysis_mods == {
+        "ditto_application",
         "ditto_application.processes",
-        "ditto_application.processes.research_dataset",
-        "ditto_application.processes.research_dataset_helpers",
         "ditto_application.providers",
+        "ditto_application.queries",
         "ditto_application.queries.intraday",
-        "ditto_application.queries.research",
     }
 
 

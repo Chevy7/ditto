@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 __all__ = [
     "STYLE_ATTRIBUTION_ORDER",
@@ -85,6 +86,11 @@ class BrinsonAttributionReport:
     residual_error: float
     periods_count: int
     buckets: tuple[BrinsonBucketAttribution, ...]
+    benchmark_index_code: str = "000300.SH"
+    benchmark_caliber: Literal["index_weights", "equal_weight_fallback"] = (
+        "equal_weight_fallback"
+    )
+    benchmark_fallback_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

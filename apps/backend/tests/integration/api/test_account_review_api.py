@@ -19,13 +19,6 @@ from ditto_application.queries.account_reviews import (
 )
 from ditto_apps.api.routes.account_review_routes import router
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.registry.account_review import (
-    AnalysisAccountPeriodReviewFactory,
-    AnalysisAccountPeriodReviewStoreAdapter,
-)
-from ditto_apps.registry.research_judgment import (
-    AnalysisResearchJudgmentStoreAdapter,
-)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,7 +48,6 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool, str]:
     judgment_store = SQLiteResearchJudgmentStore(client)
     judgment_store.init_schema()
     saved_judgment_id = _seed_saved_judgment(judgment_store)
-    judgment_reader = AnalysisResearchJudgmentStoreAdapter(judgment_store)
     recording_minutes = iter(range(5, 60))
 
     def _clock() -> datetime:
@@ -67,17 +59,14 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool, str]:
         @provide
         def record_process(self) -> RecordAccountPeriodReview:
             return RecordAccountPeriodReview(
-                factory=AnalysisAccountPeriodReviewFactory(),
-                recorder=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                recorder=review_store,
                 clock=_clock,
-                judgment_reader=judgment_reader,
+                judgment_reader=judgment_store,
             )
 
         @provide
         def review_query(self) -> AccountPeriodReviewQueryService:
-            return AccountPeriodReviewQueryService(
-                AnalysisAccountPeriodReviewStoreAdapter(review_store)
-            )
+            return AccountPeriodReviewQueryService(review_store)
 
     app = FastAPI()
     configure_exception_handlers(app)

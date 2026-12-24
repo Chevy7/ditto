@@ -16,9 +16,6 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
-from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
-from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
@@ -78,14 +75,10 @@ def _make_test_container():
 
 
 @contextmanager
-def _materialization_bundle_context():
+def _materialization_orchestrator_context():
     container = _make_test_container()
     try:
-        yield MaterializationBundle(
-            materialization_service=container.get(DerivedMaterializationOrchestrator),
-            research_dataset_build=container.get(ResearchDatasetBuildProcess),
-            research_dataset_query=container.get(ResearchDatasetQuery),
-        )
+        yield container.get(DerivedMaterializationOrchestrator)
     finally:
         container.close()
 
@@ -97,8 +90,8 @@ def _run_daily_materialization(
     derived_ids: list[str] | None = None,
     data_version_id: str | None = None,
 ) -> dict[str, Any]:
-    with _materialization_bundle_context() as bundle:
-        results = bundle.materialization_service.materialize_daily(
+    with _materialization_orchestrator_context() as orchestrator:
+        results = orchestrator.materialize_daily(
             trade_date=trade_date,
             mode=mode,
             derived_ids=derived_ids,

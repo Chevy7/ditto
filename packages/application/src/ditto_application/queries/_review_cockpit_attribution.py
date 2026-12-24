@@ -11,6 +11,12 @@ from decimal import Decimal
 from typing import Final, Literal, Protocol
 
 import polars as pl
+from ditto_analysis.review_cockpit.alpha_waterfall import VetoSignalInput
+from ditto_analysis.review_cockpit.brinson import (
+    BrinsonBucketInput,
+    BrinsonPeriodInput,
+    StyleAttributionPeriodInput,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
     latest_series_value_on_or_before,
@@ -40,12 +46,6 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
-from ditto_application.contracts.review_cockpit import (
-    AppBrinsonBucketInput,
-    AppBrinsonPeriodInput,
-    AppStyleAttributionPeriodInput,
-    AppVetoSignalInput,
-)
 from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
@@ -134,7 +134,7 @@ class VetoCounterfactualPolicy:
 class VetoCounterfactualEvaluation:
     """Evaluated veto inputs paired with honest coverage counts."""
 
-    inputs: tuple[AppVetoSignalInput, ...]
+    inputs: tuple[VetoSignalInput, ...]
     total_count: int
     evaluated_count: int
     coverage_ratio: float | None
@@ -159,7 +159,7 @@ class BrinsonAssemblyContext:
 class BrinsonPeriodsResult:
     """Assembled multi-period Carino inputs plus honest benchmark caliber."""
 
-    periods: tuple[AppBrinsonPeriodInput, ...]
+    periods: tuple[BrinsonPeriodInput, ...]
     benchmark_index_code: str
     benchmark_caliber: Literal["index_weights", "equal_weight_fallback"]
     benchmark_fallback_reason: str | None
@@ -413,7 +413,7 @@ def build_veto_counterfactual_inputs(
         end_date=end_date,
     )
 
-    evaluated: list[AppVetoSignalInput] = []
+    evaluated: list[VetoSignalInput] = []
     for v in veto_rows:
         if v.reference_price <= _EPS:
             continue
@@ -433,7 +433,7 @@ def build_veto_counterfactual_inputs(
         meta = inst_meta.get(v.instrument_id)
         is_etf = meta is not None and meta.asset_class == "etf"
         evaluated.append(
-            AppVetoSignalInput(
+            VetoSignalInput(
                 veto_id=v.veto_id,
                 signal_id=v.signal_id,
                 instrument_id=v.instrument_id,
@@ -578,7 +578,7 @@ def _build_day_portfolio_buckets(
     day_events: Sequence[AccountEvent],
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     curr_d: date,
-) -> tuple[AppBrinsonBucketInput, ...] | None:
+) -> tuple[BrinsonBucketInput, ...] | None:
     nav_basis = float(open_snap.total_value) + max(
         _day_external_inflow(day_events), 0.0
     )
@@ -608,11 +608,11 @@ def _build_day_portfolio_buckets(
 
     sum_ind_cap = sum(ind_cap.values())
     if sum_ind_cap <= _EPS:
-        return (AppBrinsonBucketInput("Cash", 1.0, 0.0),)
+        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
 
     if sum_ind_cap <= nav_basis + _EPS:
         buckets = [
-            AppBrinsonBucketInput(
+            BrinsonBucketInput(
                 bucket=ind,
                 weight=cap_w / nav_basis,
                 period_return=ind_pnl[ind] / cap_w,
@@ -636,7 +636,7 @@ def _build_day_portfolio_buckets(
             w_ind = invested_frac * (cap_w / sum_ind_cap)
             denom = w_ind * nav_basis
             buckets.append(
-                AppBrinsonBucketInput(
+                BrinsonBucketInput(
                     bucket=ind,
                     weight=w_ind,
                     period_return=(ind_pnl[ind] / denom) if denom > _EPS else 0.0,
@@ -644,7 +644,7 @@ def _build_day_portfolio_buckets(
             )
     cash_w = max(0.0, 1.0 - sum(b.weight for b in buckets))
     if cash_w > _EPS or not buckets:
-        buckets.append(AppBrinsonBucketInput("Cash", max(cash_w, 0.0), 0.0))
+        buckets.append(BrinsonBucketInput("Cash", max(cash_w, 0.0), 0.0))
     return tuple(buckets)
 
 
@@ -655,7 +655,7 @@ def _build_day_index_benchmark_buckets(
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     prev_d: date,
     curr_d: date,
-) -> tuple[tuple[AppBrinsonBucketInput, ...] | None, str | None]:
+) -> tuple[tuple[BrinsonBucketInput, ...] | None, str | None]:
     if not basket:
         return None, "no_pit_visible_index_weights"
     ind_w: dict[str, float] = {}
@@ -677,7 +677,7 @@ def _build_day_index_benchmark_buckets(
     if covered_w <= _EPS:
         return None, "index_constituent_prices_missing"
     buckets = tuple(
-        AppBrinsonBucketInput(
+        BrinsonBucketInput(
             bucket=ind,
             weight=w / covered_w,
             period_return=ind_wr[ind] / w,
@@ -690,12 +690,12 @@ def _build_day_index_benchmark_buckets(
 
 def _build_day_equal_weight_fallback_buckets(
     *,
-    p_buckets: Sequence[AppBrinsonBucketInput],
+    p_buckets: Sequence[BrinsonBucketInput],
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     prev_d: date,
     curr_d: date,
-) -> tuple[AppBrinsonBucketInput, ...]:
+) -> tuple[BrinsonBucketInput, ...]:
     univ_rets: dict[str, list[float]] = {}
     for iid, series in adj_closes.items():
         p0 = latest_series_value_on_or_before(series, prev_d)
@@ -707,11 +707,11 @@ def _build_day_equal_weight_fallback_buckets(
     non_cash = sorted({b.bucket for b in p_buckets if b.bucket != "Cash"})
     bench_inds = sorted(set(non_cash) | set(bench_ret))
     if not bench_inds:
-        return (AppBrinsonBucketInput("Cash", 1.0, 0.0),)
+        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
     bw = 1.0 / len(bench_inds)
     p_ret_map = {b.bucket: b.period_return for b in p_buckets}
     return tuple(
-        AppBrinsonBucketInput(
+        BrinsonBucketInput(
             bucket=ind,
             weight=bw,
             period_return=bench_ret.get(ind, p_ret_map.get(ind, 0.0)),
@@ -780,7 +780,7 @@ def build_multi_period_brinson_inputs(
         end_date=ctx.end_date,
     )
 
-    periods: list[AppBrinsonPeriodInput] = []
+    periods: list[BrinsonPeriodInput] = []
     fallback_reasons: list[str] = []
     for prev_d, curr_d in pairs:
         open_snap = ctx.rebuilder.rebuild(
@@ -827,7 +827,7 @@ def build_multi_period_brinson_inputs(
                 curr_d=curr_d,
             )
         periods.append(
-            AppBrinsonPeriodInput(
+            BrinsonPeriodInput(
                 period_label=curr_d.isoformat(),
                 portfolio=p_buckets,
                 benchmark=b_buckets,
@@ -1036,7 +1036,7 @@ def _compute_active_style_contributions(
 
 def build_multi_period_style_attribution_inputs(
     ctx: BrinsonAssemblyContext,
-) -> tuple[AppStyleAttributionPeriodInput, ...]:
+) -> tuple[StyleAttributionPeriodInput, ...]:
     """Assemble PIT daily CNE6-Lite industry + 6-style active attribution inputs."""
     panel_start = shift_date_clamped(ctx.start_date, -380)
     panel, bench_df = load_cne6_lite_market_panel(
@@ -1120,7 +1120,7 @@ def build_multi_period_style_attribution_inputs(
         end_date=ctx.end_date,
     )
 
-    out_periods: list[AppStyleAttributionPeriodInput] = []
+    out_periods: list[StyleAttributionPeriodInput] = []
     for prev_d, curr_d in pairs:
         f_row = factor_ret_by_day.get(curr_d)
         if f_row is None:
@@ -1169,7 +1169,7 @@ def build_multi_period_style_attribution_inputs(
             )
         )
         out_periods.append(
-            AppStyleAttributionPeriodInput(
+            StyleAttributionPeriodInput(
                 period_label=curr_d.isoformat(),
                 portfolio_return=r_p,
                 benchmark_return=r_b,

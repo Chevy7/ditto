@@ -11,8 +11,6 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
-from ditto_application.contracts.next_day_plan import NextDayPlanView
-from ditto_application.contracts.review_cockpit import ReviewCockpitMathPort
 from ditto_application.queries.portfolio_risk import (
     PortfolioRiskOverviewQueryService,
 )
@@ -81,15 +79,15 @@ class _MemPlanReader:
     def __init__(self, plans: tuple[NextDayPlan, ...] = ()) -> None:
         self._plans = plans
 
-    def get(self, plan_id: str) -> NextDayPlanView | None:
+    def get(self, plan_id: str) -> NextDayPlan | None:
         return next((p for p in self._plans if p.plan_id == plan_id), None)
 
-    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlanView, ...]:
+    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlan, ...]:
         return self._plans[:limit]
 
     def list_by_observation(
         self, observation_date: str, *, limit: int = 20
-    ) -> tuple[NextDayPlanView, ...]:
+    ) -> tuple[NextDayPlan, ...]:
         return tuple(
             p for p in self._plans if p.observation_date.isoformat() == observation_date
         )[:limit]
@@ -346,7 +344,6 @@ def _setup_stores(
 
 def test_review_comparability_guard_blocks_all_silent_fallbacks(
     tmp_path: Path,
-    review_math_port: ReviewCockpitMathPort,
 ) -> None:
     """Missing/invalid Paper or Model comparator sets alpha_waterfall=None cleanly."""
     days = [date(2026, 3, 2) + timedelta(days=i) for i in range(6)]
@@ -444,7 +441,6 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
             signal_store=sig_store,
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(plan_reader=_MemPlanReader((plan,))),
-            math_port=review_math_port,
         )
 
         # 1. Both comparators omitted
@@ -524,7 +520,6 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
 @pytest.mark.pit
 def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
     tmp_path: Path,
-    review_math_port: ReviewCockpitMathPort,
 ) -> None:
     """Chained multi-rebalance Model + T+5 Paper-parity veto + 8-step closure + PIT."""
     # 9 trading days: Mar 2 .. Mar 10 + 1 future day Mar 11
@@ -679,7 +674,6 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
             readers=ReviewCockpitReaders(
                 plan_reader=_MemPlanReader(), veto_store=veto_store
             ),
-            math_port=review_math_port,
         )
         cockpit_before = svc.get_cockpit(
             account_id="manual-r",
@@ -883,7 +877,6 @@ def _seed_cross_year_brinson_data(
 @pytest.mark.pit
 def test_review_brinson_pit_index_weights_cross_year_carino_and_fallback(
     tmp_path: Path,
-    review_math_port: ReviewCockpitMathPort,
 ) -> None:
     """PIT index_weights (cross-year) + multi-period Carino + fallback disclosure."""
     (
@@ -950,7 +943,6 @@ def test_review_brinson_pit_index_weights_cross_year_carino_and_fallback(
             signal_store=sig_store,
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(plan_reader=_MemPlanReader()),
-            math_port=review_math_port,
         )
 
         # 1. Strategy universe -> 000905.SH using prior-year 2025-12-31 weights!
@@ -1115,7 +1107,6 @@ def _seed_risk_accounts(
 @pytest.mark.pit
 def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
     tmp_path: Path,
-    review_math_port: ReviewCockpitMathPort,
 ) -> None:
     """Cover all 4 account_state modes, realized vs 120d simulated DD & 105/252 IC."""
     days = [date(2026, 3, 2) + timedelta(days=i) for i in range(9)]
@@ -1142,7 +1133,6 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
             lake_query=lake_query,
             reference_store=control,
             strategy_store=strat_store,
-            math_port=review_math_port,
             factor_lab=_FixedDaysFactorLab(n_days=105),
         )
 

@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
+    DataAssetRef,
     DataLineageReader,
     DataLineageRecorder,
     LineageEvent,

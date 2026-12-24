@@ -10,8 +10,6 @@ from ditto_platform.foundation import (
     SQLitePool,
 )
 
-from ditto_data.catalog.contracts import DataCatalogReader, DataCatalogWriter
-from ditto_data.catalog.sqlite_store import SQLiteDataCatalog
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.lineage import DataLineageReader, DataLineageRecorder
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
@@ -30,25 +28,6 @@ class RuntimeProvider(Provider):
     def sqlite_client(self, sqlite_pool: SQLitePool) -> SQLiteClient:
         """SQLite 客户端（绑定组合根提供的 ``workstation.sqlite`` 池）."""
         return SQLiteClient(sqlite_pool)
-
-    @provide
-    def data_catalog_store(self, legacy_db: LegacyCompatDatabase) -> SQLiteDataCatalog:
-        """Legacy SQLite data catalog store isolated from ``workstation.sqlite``."""
-        return SQLiteDataCatalog(SQLiteClient(legacy_db.pool))
-
-    @provide
-    def data_catalog_writer(
-        self, data_catalog_store: SQLiteDataCatalog
-    ) -> DataCatalogWriter:
-        """DataCatalog 写入端口."""
-        return data_catalog_store
-
-    @provide
-    def data_catalog_reader(
-        self, data_catalog_store: SQLiteDataCatalog
-    ) -> DataCatalogReader:
-        """DataCatalog 读取端口."""
-        return data_catalog_store
 
     @provide
     def data_lineage_store(self, legacy_db: LegacyCompatDatabase) -> SQLiteDataLineage:

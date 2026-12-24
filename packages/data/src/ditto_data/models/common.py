@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import warnings
 from enum import Enum, StrEnum
 from typing import Literal, NamedTuple
-
-from ditto_kernel.instrument import AssetClass
 
 # 资产类别类型别名
 type AssetClassType = Literal[
@@ -130,63 +127,6 @@ class Dataset(StrEnum):
     NAME_CHANGE = "namechange"
     ST_HISTORY = "st_history"
 
-    def _legacy_asset_class(self) -> AssetClass | None:
-        """Return legacy Dataset-owned asset-class mapping without warnings."""
-        # Stock 数据集
-        if self in (
-            Dataset.STOCK_DAILY,
-            Dataset.ADJ_FACTOR,
-            Dataset.STOCK_STATUS,
-            Dataset.VALUATION_METRICS,
-            Dataset.BALANCE_SHEET,
-            Dataset.INCOME_STATEMENT,
-            Dataset.CASH_FLOW,
-            Dataset.DIVIDEND,
-            Dataset.MARGIN_TRADING,
-            Dataset.PLEDGE_RATIO,
-            Dataset.STOCK_LIMIT,
-            Dataset.MONEYFLOW,
-            Dataset.CYQ_PERF,
-            Dataset.LIMIT_LIST,
-            Dataset.TOP_LIST,
-            Dataset.TOP_INST,
-            Dataset.FINA_INDICATOR,
-        ):
-            return AssetClass.STOCK
-        # ETF 数据集
-        if self in (
-            Dataset.ETF_DAILY,
-            Dataset.FUND_ADJ,
-            Dataset.ETF_NAV,
-            Dataset.FUND_SHARE,
-        ):
-            return AssetClass.ETF
-        # Index 数据集
-        if self in (
-            Dataset.INDEX_DAILY,
-            Dataset.GLOBAL_INDEX_DAILY,
-            Dataset.INDEX_WEIGHT,
-        ):
-            return AssetClass.INDEX
-        return None
-
-    @property
-    def asset_class(self) -> AssetClass | None:
-        """
-        获取数据集对应的资产类型。
-
-        Returns:
-            资产类型枚举，如果数据集不关联特定资产类型则返回 None。
-
-        """
-        warnings.warn(
-            "Dataset.asset_class is a deprecated compatibility helper; use "
-            + "DatasetMetadata.asset_class or an application catalog boundary instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self._legacy_asset_class()
-
     @classmethod
     def all_datasets(cls) -> list[str]:
         """返回所有已注册数据集的值列表。"""
@@ -205,45 +145,6 @@ class Dataset(StrEnum):
     def is_calendar_dataset(cls, dataset: str) -> bool:
         """判断是否为 calendar 数据集。"""
         return dataset == cls.CALENDAR.value
-
-    @classmethod
-    def get_asset_class(
-        cls, dataset: Dataset | str
-    ) -> Literal["stock", "etf", "index", "other"]:
-        """
-        获取数据集对应的资产类别。
-
-        Args:
-            dataset: 数据集枚举或字符串
-
-        Returns:
-            资产类别: "stock" | "etf" | "index" | "other"
-
-        Note:
-            此方法为兼容性方法，推荐使用 ``DatasetMetadata.asset_class``。
-
-        """
-        warnings.warn(
-            "Dataset.get_asset_class is a deprecated compatibility helper; use "
-            + "DatasetMetadata.asset_class or an application catalog boundary instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        # 转换为 Dataset 枚举
-        dataset_enum = dataset if isinstance(dataset, Dataset) else cls(dataset)
-
-        # 使用 asset_class 属性获取类型
-        asset_class = dataset_enum._legacy_asset_class()
-
-        # 转换为字符串字面量（保持向后兼容）
-        if asset_class is None:
-            return "other"
-        # asset_class 只会是 STOCK, ETF, INDEX 之一，因为 asset_class 属性只返回这些
-        if asset_class == AssetClass.STOCK:
-            return "stock"
-        if asset_class == AssetClass.ETF:
-            return "etf"
-        return "index"
 
 
 # ============ Domain 枚举 ============

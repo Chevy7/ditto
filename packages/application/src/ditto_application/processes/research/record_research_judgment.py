@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+from ditto_analysis.research.judgments import ResearchJudgment
+
 from ditto_application.contracts.core import StrategySpecInfo
 from ditto_application.contracts.research_judgment import (
     JudgmentClock,
-    ResearchJudgmentFactory,
-    ResearchJudgmentMaterial,
     ResearchJudgmentRecorder,
-    ResearchJudgmentView,
 )
 from ditto_application.exceptions import AppCommandError
 
@@ -54,18 +53,16 @@ class RecordResearchJudgment:
     def __init__(
         self,
         *,
-        factory: ResearchJudgmentFactory,
         recorder: ResearchJudgmentRecorder,
         clock: JudgmentClock,
         strategy_version_reader: JudgmentStrategyVersionReader,
     ) -> None:
-        self._factory = factory
         self._recorder = recorder
         self._clock = clock
         self._strategy_version_reader = strategy_version_reader
 
-    def record(self, request: RecordResearchJudgmentRequest) -> ResearchJudgmentView:
-        """Persist one immutable judgment and return its exact view."""
+    def record(self, request: RecordResearchJudgmentRequest) -> ResearchJudgment:
+        """Persist one immutable judgment and return its exact domain entity."""
         run_ids = _run_ids(request.run_ids)
         judgment_text = _text(request.judgment, field_name="judgment")
         strategy_id, strategy_version = self._existing_strategy_reference(
@@ -104,8 +101,8 @@ class RecordResearchJudgment:
             if request.pinned_date is not None
             else None
         )
-        view = self._factory.create(
-            ResearchJudgmentMaterial(
+        try:
+            judgment = ResearchJudgment(
                 run_ids=run_ids,
                 judgment=judgment_text,
                 created_at=self._clock(),
@@ -117,8 +114,9 @@ class RecordResearchJudgment:
                 selected_end_date=selected_end_date,
                 pinned_date=pinned_date,
             )
-        )
-        return self._recorder.save(view)
+        except ValueError as exc:
+            raise AppCommandError(str(exc)) from exc
+        return self._recorder.save(judgment)
 
     def _existing_strategy_reference(
         self, strategy_id: str | None, strategy_version: int | None

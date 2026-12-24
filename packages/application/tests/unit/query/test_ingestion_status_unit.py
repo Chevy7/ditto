@@ -1,8 +1,8 @@
-"""Tests for ingestion status query facade."""
+"""Tests for ingestion status query facade (LakeCatalogStore watermarks & runs)."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
 import ditto_application.queries.ingestion_status as ingestion_status_module
@@ -10,99 +10,41 @@ from ditto_application.queries.ingestion_status import (
     DatasetStatus,
     IngestionStatusQueryFacade,
 )
-from ditto_data.catalog import (
-    DataAssetRef,
-    DataCatalogEntry,
-    DataSchemaFingerprint,
-    InMemoryDataCatalog,
-)
+from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow
 
 
-def _catalog_entry(
-    dataset_id: str,
-    *,
-    storage_uri: str,
-    freshness_at: datetime,
-    row_count: int = 17,
-) -> DataCatalogEntry:
-    return (
-        DataCatalogEntry(
-            # #394:概览只消费数据集级 catalog 行。
-            asset=DataAssetRef(dataset_id=dataset_id, namespace="market"),
-        )
-        if False
-        else DataCatalogEntry(
-            asset=DataAssetRef(
-                dataset_id=dataset_id,
-                namespace="market",
-                partition_keys=(),
-            ),
-            storage_uri=storage_uri,
-            schema=DataSchemaFingerprint(
-                schema_hash=f"schema:{dataset_id}:v1",
-                row_count=row_count,
-                created_at=datetime(2026, 6, 1, 9, 30, tzinfo=UTC),
-            ),
-            source="tushare",
-            freshness_at=freshness_at,
-        )
-    )
-
-
-def _lake_market() -> MagicMock:
+def _lake_market(
+    watermark: DatasetWatermarkRow | None = None,
+) -> MagicMock:
     market = MagicMock()
-    market.catalog_store.get_watermark.return_value = None
+    market.catalog_store.get_watermark.return_value = watermark
     market.catalog_store.list_ingestion_runs.return_value = []
     return market
 
 
-def _facade(
-    catalog=None,
-    *,
-    now=lambda: datetime(2026, 6, 2, 9, 0, tzinfo=UTC),
-) -> IngestionStatusQueryFacade:
-    return IngestionStatusQueryFacade(
-        lake_market=_lake_market(),
-        data_catalog_reader=catalog if catalog is not None else InMemoryDataCatalog(),
-        now=now,
-    )
-
-
-class TestIngestionStatusCatalogOverlay:
-    def test_status_includes_latest_catalog_freshness_storage_schema_and_sla(
+class TestIngestionStatusLakeCatalog:
+    def test_status_projects_ready_lake_watermark_and_sla(
         self,
     ) -> None:
-        catalog = InMemoryDataCatalog()
-        catalog.upsert_asset(
-            _catalog_entry(
-                "stock_daily",
-                storage_uri="stock_daily/older",
-                freshness_at=datetime(2026, 6, 1, 9, 31, tzinfo=UTC),
-                row_count=11,
-            )
+        wm = DatasetWatermarkRow(
+            dataset_key="eq_bar_daily",
+            wave="daily",
+            latest_business_date=date(2026, 6, 1),
+            row_count=23,
+            lake_generation_id=4,
+            status="ready",
+            source="tushare",
+            degraded_reason=None,
+            optional_skip=False,
+            updated_at="2026-06-01T10:01:00Z",
         )
-        catalog.upsert_asset(
-            _catalog_entry(
-                "stock_daily",
-                storage_uri="stock_daily/newer",
-                freshness_at=datetime(2026, 6, 1, 10, 1, tzinfo=UTC),
-                row_count=23,
-            )
-        )
-        catalog.upsert_asset(
-            _catalog_entry(
-                "etf_daily",
-                storage_uri="etf_daily/newer",
-                freshness_at=datetime(2026, 6, 1, 10, 5, tzinfo=UTC),
-            )
-        )
-        facade = _facade(catalog)
+        facade = IngestionStatusQueryFacade(lake_market=_lake_market(wm))
 
         status = facade.get_status(["stock_daily"])[0]
 
         assert status.catalog_freshness_at == datetime(2026, 6, 1, 10, 1, tzinfo=UTC)
-        assert status.catalog_storage_uri == "stock_daily/newer"
-        assert status.catalog_schema_hash == "schema:stock_daily:v1"
+        assert status.catalog_storage_uri == "lake-v2://eq_bar_daily"
+        assert status.catalog_schema_hash == "gen-4"
         assert status.catalog_row_count == 23
         assert status.catalog_freshness_sla_hours == 36
         assert status.catalog_freshness_status == "fresh"
@@ -112,39 +54,40 @@ class TestIngestionStatusCatalogOverlay:
     def test_initial_focus_status_has_no_maturity_warning(
         self,
     ) -> None:
-        facade = _facade()
+        facade = IngestionStatusQueryFacade(lake_market=_lake_market())
 
         status = facade.get_status(["etf_daily"])[0]
 
         assert status.dataset_maturity == "initial-focus"
         assert status.dataset_maturity_warning is None
 
-    def test_status_marks_catalog_asset_stale_when_freshness_exceeds_sla(
+    def test_status_marks_degraded_lake_watermark_stale(
         self,
     ) -> None:
-        catalog = InMemoryDataCatalog()
-        catalog.upsert_asset(
-            _catalog_entry(
-                "stock_daily",
-                storage_uri="stock_daily/stale",
-                freshness_at=datetime(2026, 5, 30, 10, 1, tzinfo=UTC),
-            )
+        wm = DatasetWatermarkRow(
+            dataset_key="eq_bar_daily",
+            wave="daily",
+            latest_business_date=date(2026, 5, 30),
+            row_count=11,
+            lake_generation_id=2,
+            status="degraded",
+            source="tushare",
+            degraded_reason="source_lag",
+            optional_skip=False,
+            updated_at="2026-05-30T10:01:00Z",
         )
-        facade = _facade(catalog)
+        facade = IngestionStatusQueryFacade(lake_market=_lake_market(wm))
 
         status = facade.get_status(["stock_daily"])[0]
 
         assert status.catalog_freshness_status == "stale"
         assert status.catalog_freshness_sla_hours == 36
 
-    def test_status_catalog_fields_are_none_when_dataset_has_no_catalog_asset(
+    def test_status_catalog_fields_are_none_when_dataset_has_no_watermark(
         self,
     ) -> None:
         lake_market = _lake_market()
-        facade = IngestionStatusQueryFacade(
-            lake_market=lake_market,
-            data_catalog_reader=InMemoryDataCatalog(),
-        )
+        facade = IngestionStatusQueryFacade(lake_market=lake_market)
 
         status = facade.get_status(["stock_daily"])[0]
 
@@ -161,7 +104,7 @@ class TestIngestionStatusCatalogOverlay:
         )
 
     def test_status_marks_newly_supported_dataset_missing_until_ingested(self) -> None:
-        facade = _facade()
+        facade = IngestionStatusQueryFacade(lake_market=_lake_market())
 
         status = facade.get_status(["index_weight"])[0]
 

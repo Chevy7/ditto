@@ -32,18 +32,6 @@ from ditto_apps.api.routes.research_judgment_routes import (
     router as judgment_router,
 )
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.registry.account_review import (
-    AnalysisAccountPeriodReviewFactory,
-    AnalysisAccountPeriodReviewStoreAdapter,
-)
-from ditto_apps.registry.next_day_plan import (
-    AnalysisNextDayPlanFactory,
-    AnalysisNextDayPlanStoreAdapter,
-)
-from ditto_apps.registry.research_judgment import (
-    AnalysisResearchJudgmentFactory,
-    AnalysisResearchJudgmentStoreAdapter,
-)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -76,46 +64,39 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
         @provide
         def record_process(self) -> RecordNextDayPlan:
             return RecordNextDayPlan(
-                factory=AnalysisNextDayPlanFactory(),
-                recorder=AnalysisNextDayPlanStoreAdapter(store),
+                recorder=store,
                 clock=_clock,
-                judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
-                review_reader=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                judgment_reader=judgment_store,
+                review_reader=review_store,
             )
 
         @provide
         def plan_query(self) -> NextDayPlanQueryService:
-            return NextDayPlanQueryService(AnalysisNextDayPlanStoreAdapter(store))
+            return NextDayPlanQueryService(store)
 
         @provide
         def judgment_record_process(self) -> RecordResearchJudgment:
             return RecordResearchJudgment(
-                factory=AnalysisResearchJudgmentFactory(),
-                recorder=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+                recorder=judgment_store,
                 clock=_clock,
                 strategy_version_reader=_NoStrategyVersions(),
             )
 
         @provide
         def judgment_query(self) -> ResearchJudgmentQueryService:
-            return ResearchJudgmentQueryService(
-                AnalysisResearchJudgmentStoreAdapter(judgment_store)
-            )
+            return ResearchJudgmentQueryService(judgment_store)
 
         @provide
         def review_record_process(self) -> RecordAccountPeriodReview:
             return RecordAccountPeriodReview(
-                factory=AnalysisAccountPeriodReviewFactory(),
-                recorder=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                recorder=review_store,
                 clock=_clock,
-                judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+                judgment_reader=judgment_store,
             )
 
         @provide
         def review_query(self) -> AccountPeriodReviewQueryService:
-            return AccountPeriodReviewQueryService(
-                AnalysisAccountPeriodReviewStoreAdapter(review_store)
-            )
+            return AccountPeriodReviewQueryService(review_store)
 
     app = FastAPI()
     configure_exception_handlers(app)

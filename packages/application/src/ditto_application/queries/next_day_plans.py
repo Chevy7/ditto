@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from ditto_application.contracts.next_day_plan import (
-    NextDayPlanReader,
-    NextDayPlanView,
-)
+from ditto_analysis.research.plans import NextDayPlan
+
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
 from ditto_application.exceptions import AppQueryError
 
 __all__ = ["NextDayPlanQueryService", "NextDayPlanSummary"]
@@ -33,7 +32,7 @@ class NextDayPlanQueryService:
     def __init__(self, reader: NextDayPlanReader) -> None:
         self._reader = reader
 
-    def get(self, plan_id: str) -> NextDayPlanView:
+    def get(self, plan_id: str) -> NextDayPlan:
         """Return one exact persisted plan or a typed query-boundary error."""
         if not plan_id.strip():
             raise AppQueryError(
@@ -66,7 +65,7 @@ class NextDayPlanQueryService:
         )
 
 
-def _summary(item: NextDayPlanView) -> NextDayPlanSummary:
+def _summary(item: NextDayPlan) -> NextDayPlanSummary:
     return NextDayPlanSummary(
         plan_id=item.plan_id,
         observation_date=item.observation_date,

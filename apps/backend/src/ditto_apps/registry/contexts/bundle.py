@@ -8,12 +8,7 @@ from pathlib import Path
 from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.materialization.orchestrator import (
-    DerivedMaterializationOrchestrator,
-)
-from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.processes.strategy.seed_bootstrap import SeedStrategyBootstrap
-from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_strategy.contracts import (
     BacktestAttemptStore,
     StrategyCatalogReader,
@@ -21,18 +16,8 @@ from ditto_strategy.contracts import (
 )
 
 __all__ = [
-    "MaterializationBundle",
     "StrategyBundle",
 ]
-
-
-@dataclass(frozen=True)
-class MaterializationBundle:
-    """物化上下文组合包。"""
-
-    materialization_service: DerivedMaterializationOrchestrator
-    research_dataset_build: ResearchDatasetBuildProcess
-    research_dataset_query: ResearchDatasetQuery
 
 
 @dataclass(frozen=True)

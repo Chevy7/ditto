@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Protocol, cast
 
-__all__ = ["AccountPeriodReview"]
+__all__ = ["AccountPeriodReview", "AccountPeriodReviewStorePort"]
 
 _SCHEMA_VERSION = 1
 
@@ -210,8 +210,14 @@ class AccountPeriodReview:
 class AccountPeriodReviewStorePort(Protocol):
     """Port for reading and persisting content-addressed account period reviews."""
 
-    def save(self, value: AccountPeriodReview, /) -> AccountPeriodReview: ...
+    def save(self, value: AccountPeriodReview, /) -> AccountPeriodReview:
+        """Persist a content-addressed account period review."""
+        ...
 
-    def get(self, review_id: str) -> AccountPeriodReview | None: ...
+    def get(self, review_id: str) -> AccountPeriodReview | None:
+        """Return an account period review by its content-addressed ID, or None."""
+        ...
 
-    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReview, ...]: ...
+    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReview, ...]:
+        """List the most recently created account period reviews."""
+        ...

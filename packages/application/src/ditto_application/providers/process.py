@@ -6,8 +6,6 @@ from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
-from ditto_analysis.research.artifact_service import ResearchArtifactService
-from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.quality import QualityEngine
@@ -40,8 +38,6 @@ from ditto_application.processes.execution.backtest_audit import (
     recover_backtest_report,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
-from ditto_application.processes.execution.replay_process import ReplayProcess
-from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,
@@ -53,11 +49,9 @@ from ditto_application.processes.quality import (
     QualityCompletenessService,
     QualityPatrolService,
 )
-from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.run import RunReadModel
 
 __all__ = ["AppProcessProvider"]
 
@@ -66,22 +60,6 @@ class AppProcessProvider(Provider):
     """App Process 层 DI Provider — 编排/物化/质量服务注册。"""
 
     scope = Scope.APP
-
-    @provide
-    def research_dataset_build(
-        self,
-        lake_market: LakeMarketReader,
-        research_catalog_service: ResearchCatalogService,
-        artifact_reader: DerivedArtifactReader,
-        research_artifact_service: ResearchArtifactService,
-    ) -> ResearchDatasetBuildProcess:
-        """研究数据集快照构建 facade."""
-        return ResearchDatasetBuildProcess(
-            lake_market=lake_market,
-            research_catalog_service=research_catalog_service,
-            artifact_reader=artifact_reader,
-            research_artifact_service=research_artifact_service,
-        )
 
     @provide
     def compile_cache_service(self) -> ExpressionCompiler:
@@ -205,22 +183,6 @@ class AppProcessProvider(Provider):
     ) -> BacktestReportRecovery:
         """Bind recoverable completion to the shared strategy stores."""
         return partial(recover_backtest_report, evidence_layout, artifact_service, runs)
-
-    @provide
-    def replay_process(
-        self,
-        strategy_facade: StrategyFacade,
-        artifact_service: StrategyArtifactService,
-        run_model: RunReadModel,
-        evidence_layout: ArtifactFileLayout,
-    ) -> ReplayProcess:
-        """回测重放流程."""
-        return ReplayProcess(
-            strategy_facade=strategy_facade,
-            artifact_service=artifact_service,
-            run_model=run_model,
-            evidence_layout=evidence_layout,
-        )
 
     @provide
     def factor_bridge(self) -> FactorBridge:

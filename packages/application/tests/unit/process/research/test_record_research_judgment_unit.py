@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
+from ditto_analysis.research.judgments import ResearchJudgment
 from ditto_application.contracts.core import StrategySpecInfo
-from ditto_application.contracts.research_judgment import (
-    ResearchJudgmentMaterial,
-    ResearchJudgmentView,
-)
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
@@ -27,74 +24,11 @@ _STRATEGY_SPEC = StrategySpecInfo(
 )
 
 
-@dataclass(frozen=True)
-class _StubView:
-    material: ResearchJudgmentMaterial
-
-    @property
-    def judgment_id(self) -> str:
-        digest = hash(self.material) & 0xFFFFFFFFFFFFFFFF
-        return f"research-judgment:sha256:{digest:016x}"
-
-    @property
-    def run_ids(self) -> tuple[str, ...]:
-        return self.material.run_ids
-
-    @property
-    def judgment(self) -> str:
-        return self.material.judgment
-
-    @property
-    def created_at(self) -> datetime:
-        return self.material.created_at
-
-    @property
-    def strategy_id(self) -> str | None:
-        return self.material.strategy_id
-
-    @property
-    def strategy_version(self) -> int | None:
-        return self.material.strategy_version
-
-    @property
-    def schema_version(self) -> int:
-        return 1
-
-    @property
-    def baseline_run_id(self) -> str | None:
-        return self.material.baseline_run_id
-
-    @property
-    def variant_run_id(self) -> str | None:
-        return self.material.variant_run_id
-
-    @property
-    def selected_start_date(self) -> str | None:
-        return self.material.selected_start_date
-
-    @property
-    def selected_end_date(self) -> str | None:
-        return self.material.selected_end_date
-
-    @property
-    def pinned_date(self) -> str | None:
-        return self.material.pinned_date
-
-
-class _Factory:
-    def __init__(self) -> None:
-        self.materials: list[ResearchJudgmentMaterial] = []
-
-    def create(self, material: ResearchJudgmentMaterial) -> ResearchJudgmentView:
-        self.materials.append(material)
-        return _StubView(material)
-
-
 class _Recorder:
     def __init__(self) -> None:
-        self.saved: list[ResearchJudgmentView] = []
+        self.saved: list[ResearchJudgment] = []
 
-    def save(self, judgment: ResearchJudgmentView) -> ResearchJudgmentView:
+    def save(self, judgment: ResearchJudgment) -> ResearchJudgment:
         self.saved.append(judgment)
         return judgment
 
@@ -122,9 +56,8 @@ def _request() -> RecordResearchJudgmentRequest:
 
 
 def test_record_stamps_the_server_clock_and_persists_the_view() -> None:
-    factory, recorder = _Factory(), _Recorder()
+    recorder = _Recorder()
     process = RecordResearchJudgment(
-        factory=factory,
         recorder=recorder,
         clock=lambda: _CREATED,
         strategy_version_reader=_StrategyVersionReader(_STRATEGY_SPEC),
@@ -138,13 +71,11 @@ def test_record_stamps_the_server_clock_and_persists_the_view() -> None:
     assert view.strategy_version is None
     assert view.created_at == _CREATED
     assert recorder.saved == [view]
-    assert factory.materials[0].created_at == _CREATED
 
 
 def test_record_carries_the_optional_follow_up_strategy_reference() -> None:
-    factory, recorder = _Factory(), _Recorder()
+    recorder = _Recorder()
     process = RecordResearchJudgment(
-        factory=factory,
         recorder=recorder,
         clock=lambda: _CREATED,
         strategy_version_reader=_StrategyVersionReader(
@@ -167,10 +98,9 @@ def test_record_carries_the_optional_follow_up_strategy_reference() -> None:
 
 
 def test_record_rejects_a_follow_up_strategy_version_that_does_not_exist() -> None:
-    factory, recorder = _Factory(), _Recorder()
-    reader = _StrategyVersionReader()  # 空目录：任何策略版本引用都不可解析
+    recorder = _Recorder()
+    reader = _StrategyVersionReader()
     process = RecordResearchJudgment(
-        factory=factory,
         recorder=recorder,
         clock=lambda: _CREATED,
         strategy_version_reader=reader,
@@ -188,9 +118,7 @@ def test_record_rejects_a_follow_up_strategy_version_that_does_not_exist() -> No
 
     assert exc_info.value.details["reason"] == "strategy_version_not_found"
     assert reader.requested == [("ghost-strategy", 7)]
-    # Fail closed 发生在持久化之前：不落幽灵策略引用。
     assert recorder.saved == []
-    assert factory.materials == []
 
 
 @pytest.mark.parametrize(
@@ -212,7 +140,6 @@ def test_record_rejects_invalid_user_input(
     mutation: Callable[[RecordResearchJudgmentRequest], RecordResearchJudgmentRequest],
 ) -> None:
     process = RecordResearchJudgment(
-        factory=_Factory(),
         recorder=_Recorder(),
         clock=lambda: _CREATED,
         strategy_version_reader=_StrategyVersionReader(_STRATEGY_SPEC),

@@ -5,20 +5,41 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
+
+from ditto_analysis.research.plans import (
+    NextDayPlan,
+    PlanCandidateNote,
+    PlanScreenerSource,
+)
+from ditto_kernel.identity import InstrumentId
 
 from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.contracts.next_day_plan import (
-    NextDayPlanFactory,
-    NextDayPlanMaterial,
     NextDayPlanRecorder,
-    NextDayPlanScreenerSourceInput,
-    NextDayPlanView,
     PlanClock,
 )
 from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.exceptions import AppCommandError
 
-__all__ = ["RecordNextDayPlan", "RecordNextDayPlanRequest"]
+__all__ = [
+    "NextDayPlanScreenerSourceInput",
+    "RecordNextDayPlan",
+    "RecordNextDayPlanRequest",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class NextDayPlanScreenerSourceInput:
+    """One screener source carried into NextDayPlan creation."""
+
+    screener_id: str
+    screener_name: str
+    observation_date: str
+    comparison_date: str | None = None
+    change_kind: Literal["added", "exited", "matched"] = "matched"
+    hit_value: float | None = None
+    threshold: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,20 +72,18 @@ class RecordNextDayPlan:
     def __init__(
         self,
         *,
-        factory: NextDayPlanFactory,
         recorder: NextDayPlanRecorder,
         clock: PlanClock,
         judgment_reader: ResearchJudgmentReader,
         review_reader: AccountPeriodReviewReader,
     ) -> None:
-        self._factory = factory
         self._recorder = recorder
         self._clock = clock
         self._judgment_reader = judgment_reader
         self._review_reader = review_reader
 
-    def record(self, request: RecordNextDayPlanRequest) -> NextDayPlanView:
-        """Persist one immutable plan revision and return its exact view."""
+    def record(self, request: RecordNextDayPlanRequest) -> NextDayPlan:
+        """Persist one immutable plan revision and return its exact domain entity."""
         observation_date = _observation_date(request.observation_date)
         notes = _candidate_notes(request.candidate_notes)
         plan_text = _text(request.next_day_plan, field_name="next_day_plan")
@@ -74,16 +93,36 @@ class RecordNextDayPlan:
         source_review_id = self._existing_review_id(
             _source_review_id(request.source_review_id)
         )
-        view = self._factory.create(
-            NextDayPlanMaterial(
+        try:
+            plan = NextDayPlan(
                 observation_date=observation_date,
-                candidate_notes=notes,
+                candidate_notes=tuple(
+                    PlanCandidateNote(
+                        instrument_id=InstrumentId(instrument_id), reason=reason
+                    )
+                    for instrument_id, reason in notes
+                ),
                 next_day_plan=plan_text,
                 created_at=self._clock(),
                 source_judgment_id=source_judgment_id,
                 source_review_id=source_review_id,
                 account_id=request.account_id,
-                screener_sources=request.screener_sources,
+                screener_sources=tuple(
+                    PlanScreenerSource(
+                        screener_id=src.screener_id,
+                        screener_name=src.screener_name,
+                        observation_date=_observation_date(src.observation_date),
+                        comparison_date=(
+                            _observation_date(src.comparison_date)
+                            if src.comparison_date is not None
+                            else None
+                        ),
+                        change_kind=src.change_kind,
+                        hit_value=src.hit_value,
+                        threshold=src.threshold,
+                    )
+                    for src in request.screener_sources
+                ),
                 structured_condition=request.structured_condition,
                 planned_entry=request.planned_entry,
                 planned_stop=request.planned_stop,
@@ -92,8 +131,9 @@ class RecordNextDayPlan:
                 tags=request.tags,
                 signal_id=request.signal_id,
             )
-        )
-        return self._recorder.save(view)
+        except ValueError as exc:
+            raise AppCommandError(str(exc)) from exc
+        return self._recorder.save(plan)
 
     def _existing_judgment_id(self, value: str | None) -> str | None:
         """Fail closed: a cited source judgment must already be saved."""
@@ -126,14 +166,14 @@ class RecordNextDayPlan:
         return value
 
 
-def _observation_date(value: str) -> str:
+def _observation_date(value: str) -> date:
     try:
         parsed = date.fromisoformat(value)
     except ValueError as exc:
         raise AppCommandError("observation_date must be an ISO calendar date") from exc
     if parsed.isoformat() != value:
         raise AppCommandError("observation_date must be a canonical ISO date")
-    return value
+    return parsed
 
 
 def _candidate_notes(

@@ -11,39 +11,9 @@ from ditto_execution.audit.models import ExecutionTimelineEntry
 __all__ = [
     "query_account_snapshot_entries",
     "query_broker_event_entries",
-    "query_order_event_entries",
     "query_position_entries",
     "timeline_sort_key",
 ]
-
-
-def query_order_event_entries(
-    conn: sqlite3.Connection,
-    *,
-    run_id: str,
-    start_date: str | None,
-    end_date: str | None,
-    order_id: str | None,
-) -> tuple[ExecutionTimelineEntry, ...]:
-    """Return normalized entries from append-only order journal events."""
-    if not _table_exists(conn, "order_events"):
-        return ()
-
-    cursor = conn.execute(
-        """
-        SELECT event_seq, client_id, event_type, event_json, created_at
-        FROM order_events
-        WHERE (? IS NULL OR client_id = ?)
-          AND (? IS NULL OR substr(created_at, 1, 10) >= ?)
-          AND (? IS NULL OR substr(created_at, 1, 10) <= ?)
-        ORDER BY event_seq ASC
-        """,
-        (order_id, order_id, start_date, start_date, end_date, end_date),
-    )
-    return tuple(
-        _order_event_row_to_entry(run_id=run_id, row=dict(row))
-        for row in cursor.fetchall()
-    )
 
 
 def query_position_entries(
@@ -175,34 +145,6 @@ def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> frozenset[str]:
     return frozenset(
         str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table_name})")
-    )
-
-
-def _order_event_row_to_entry(
-    *, run_id: str, row: dict[str, object]
-) -> ExecutionTimelineEntry:
-    created_at = str(row["created_at"])
-    client_id = str(row["client_id"])
-    event_json = cast(str, row["event_json"])
-    event_seq = int(cast(int | str, row["event_seq"]))
-    payload = cast(dict[str, object], json.loads(event_json))
-    payload = {
-        **payload,
-        "event_seq": event_seq,
-        "event_type": str(row["event_type"]),
-    }
-    return ExecutionTimelineEntry(
-        id=event_seq,
-        run_id=run_id,
-        trade_date=created_at[:10],
-        record_type="order_event",
-        instrument_id=None,
-        instrument_scope="order",
-        order_id=client_id,
-        fill_id=None,
-        correlation_id=client_id,
-        payload=payload,
-        created_at=created_at,
     )
 
 

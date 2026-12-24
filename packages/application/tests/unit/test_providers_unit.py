@@ -15,12 +15,8 @@ from ditto_application.builders import (
 )
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.config.settings import ResearchExecutionSettings, TradingSettings
-from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
-)
-from ditto_application.processes.execution.replay_process import (
-    ReplayProcess,
 )
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.materialization.orchestrator import (
@@ -43,12 +39,9 @@ from ditto_application.providers.bundle import (
 from ditto_application.providers.market import AppMarketQueryProvider
 from ditto_application.providers.portfolio import AppPortfolioQueryProvider
 from ditto_application.providers.strategy import AppStrategyQueryProvider
-from ditto_application.queries.catalog import CatalogQueryFacade
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
-from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.source import SourceDataPort
-from ditto_data.catalog import InMemoryDataCatalog
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di import (
@@ -56,7 +49,6 @@ from ditto_data.di import (
     QualityProvider,
     RuntimeProvider,
 )
-from ditto_data.lineage import InMemoryDataLineage
 from ditto_data.quality.config import DQSettings
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.protocols import (
@@ -281,10 +273,6 @@ class _ProtocolAdapterProvider(Provider):
         return MagicMock(spec=InstrumentStoreProtocol)
 
     @provide
-    def validation_tools_port(self) -> ValidationToolsPort:
-        return MagicMock(spec=ValidationToolsPort)
-
-    @provide
     def source_data_port(self) -> SourceDataPort:
         return MagicMock(spec=SourceDataPort)
 
@@ -342,8 +330,6 @@ class TestAppProviderStructure:
             "derived_query_facade",
             "market_query_facade",
             "source_query_facade",
-            "research_dataset_query",
-            "catalog_query_facade",
             "metadata_query_facade",
             "capital_query_facade",
             "fundamental_query_facade",
@@ -365,7 +351,7 @@ class TestAppProviderStructure:
             "backtest_query_facade",
             "run_read_model",
             "strategy_query_facade",
-            "lineage_query_facade",
+            "research_catalog_query_facade",
         }
         assert expected.issubset(method_names)
 
@@ -408,18 +394,6 @@ class TestAppProviderStructure:
             "quality_patrol_service",
         }
         assert expected.issubset(method_names)
-
-    def test_replay_provider_wires_replay_process(self) -> None:
-        provider = AppProcessProvider()
-        strategy_artifacts = MagicMock()
-        process = provider.replay_process(
-            strategy_facade=MagicMock(),
-            artifact_service=strategy_artifacts,
-            run_model=MagicMock(),
-            evidence_layout=MagicMock(),
-        )
-
-        assert isinstance(process, ReplayProcess)
 
     def test_quality_batch_coordinator_provider_wires_application_dependencies(
         self,
@@ -481,50 +455,13 @@ class TestAppProviderStructure:
         }
         assert expected.issubset(method_names)
 
-    def test_lineage_query_facade_receives_data_readers(self) -> None:
-        """LineageQueryFacade 应接收 lineage/catalog/Lake v2 读取端口。"""
-        provider = AppStrategyQueryProvider()
-        lineage_reader = InMemoryDataLineage()
-        catalog_reader = InMemoryDataCatalog()
-        lake_market = MagicMock()
-        facade = provider.lineage_query_facade(
-            run_service=MagicMock(),
-            data_lineage_reader=lineage_reader,
-            data_catalog_reader=catalog_reader,
-            lake_market=lake_market,
-        )
-
-        assert isinstance(facade, LineageQueryFacade)
-        assert facade._data_lineage_reader is lineage_reader
-        assert facade._data_catalog_reader is catalog_reader
-        assert facade._lake_market is lake_market
-
-    def test_catalog_query_facade_receives_data_catalog_reader(self) -> None:
-        """CatalogQueryFacade 应接收 catalog reader 与 Lake v2 读取端口。"""
+    def test_ingestion_status_query_facade_receives_lake_market(self) -> None:
+        """IngestionStatusQueryFacade 应接收 Lake v2 读取端口."""
         provider = AppMarketQueryProvider()
-        reader = InMemoryDataCatalog()
         lake_market = MagicMock()
-        facade = provider.catalog_query_facade(
-            data_catalog_reader=reader,
-            lake_market=lake_market,
-        )
-
-        assert isinstance(facade, CatalogQueryFacade)
-        assert facade._data_catalog_reader is reader
-        assert facade._lake_market is lake_market
-
-    def test_ingestion_status_query_facade_receives_data_catalog_reader(self) -> None:
-        """IngestionStatusQueryFacade 应接收 Lake v2 与 catalog reader."""
-        provider = AppMarketQueryProvider()
-        reader = InMemoryDataCatalog()
-        lake_market = MagicMock()
-        facade = provider.ingestion_status_query_facade(
-            lake_market=lake_market,
-            data_catalog_reader=reader,
-        )
+        facade = provider.ingestion_status_query_facade(lake_market=lake_market)
 
         assert isinstance(facade, IngestionStatusQueryFacade)
-        assert facade._data_catalog_reader is reader
         assert facade._lake_market is lake_market
 
 
@@ -571,7 +508,10 @@ class TestAppProviderIntegration:
     def test_query_services_resolved(self, app_container) -> None:
         """AppMarketQueryProvider 的服务应可从容器解析."""
         assert isinstance(app_container.get(DerivedQueryFacade), DerivedQueryFacade)
-        assert isinstance(app_container.get(CatalogQueryFacade), CatalogQueryFacade)
+        assert isinstance(
+            app_container.get(IngestionStatusQueryFacade),
+            IngestionStatusQueryFacade,
+        )
 
     def test_process_services_resolved(self, app_container) -> None:
         """AppProcessProvider 的服务应可从容器解析."""

@@ -13,6 +13,14 @@ from unittest.mock import MagicMock
 import numpy as np
 import polars as pl
 import pytest
+from ditto_analysis.research.backtest_divergence import (
+    BacktestDivergenceAnalysis,
+    DailyHoldingImpactInput,
+    NavPointInput,
+    TradeCostInput,
+    analyze_backtest_divergence,
+)
+from ditto_analysis.research.blind_replay import BlindReplayBar
 from ditto_analysis.review_cockpit.alpha_waterfall import (
     DataRevisionLogInput,
     DriftDailyNavInput,
@@ -29,13 +37,6 @@ from ditto_application.commands.account_ledger import (
     RecordManualEventCommand,
 )
 from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
-from ditto_application.contracts.research_workspace import (
-    AppBacktestDivergenceAnalysis,
-    AppBlindReplayBar,
-    AppDailyHoldingImpactInput,
-    AppNavPointInput,
-    AppTradeCostInput,
-)
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
@@ -74,7 +75,6 @@ from ditto_application.queries.intraday.alert_evaluators import (
 )
 from ditto_application.queries.intraday.tca_query import IntradayTcaQueryService
 from ditto_application.queries.live_backtest_drift import _overlaps_window
-from ditto_application.queries.research import AnalysisResearchMathAdapter
 from ditto_data.catalog.lake_catalog_store import (
     HistoricalDriftRow,
     LakeCatalogStore,
@@ -601,7 +601,7 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         assert cal.events[0].plan_progress.planned_shares == 100
 
         bars = tuple(
-            AppBlindReplayBar(
+            BlindReplayBar(
                 bar_index=i,
                 timestamp=f"2026-01-{1 + (i % 28):02d} 09:{30 + (i % 25):02d}:00",
                 open=100.0 + i,
@@ -615,7 +615,6 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         lake_mock.reference_store = reference_store
         res_svc = ResearchWorkspaceService(
             research_store=research_store,
-            math_port=AnalysisResearchMathAdapter(),
             factor_lab=MagicMock(),
             lake_query=lake_mock,
             catalog_store=catalog_store,
@@ -647,32 +646,37 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         pool.close_all()
 
 
-def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
+def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """N3-8: BacktestDivergenceQueryService reconstructs real holding_impacts."""
     captured: dict[str, Any] = {}
 
-    class _FakeMath(AnalysisResearchMathAdapter):
-        def analyze_backtest_divergence(
-            self,
-            *,
-            baseline_nav: Sequence[AppNavPointInput],
-            variant_nav: Sequence[AppNavPointInput],
-            baseline_trades: Sequence[AppTradeCostInput] = (),
-            variant_trades: Sequence[AppTradeCostInput] = (),
-            holding_impacts: Sequence[AppDailyHoldingImpactInput] = (),
-            significance_threshold_pp: float = 0.15,
-            post_window_days: int = 5,
-        ) -> AppBacktestDivergenceAnalysis:
-            del (
-                baseline_nav,
-                variant_nav,
-                baseline_trades,
-                variant_trades,
-                significance_threshold_pp,
-                post_window_days,
-            )
-            captured["holding_impacts"] = holding_impacts
-            return MagicMock(spec=AppBacktestDivergenceAnalysis)
+    def _spy_analyze(
+        *,
+        baseline_nav: Sequence[NavPointInput],
+        variant_nav: Sequence[NavPointInput],
+        baseline_trades: Sequence[TradeCostInput] = (),
+        variant_trades: Sequence[TradeCostInput] = (),
+        holding_impacts: Sequence[DailyHoldingImpactInput] = (),
+        significance_threshold_pp: float = 0.15,
+        post_window_days: int = 5,
+    ) -> BacktestDivergenceAnalysis:
+        captured["holding_impacts"] = holding_impacts
+        return analyze_backtest_divergence(
+            baseline_nav=baseline_nav,
+            variant_nav=variant_nav,
+            baseline_trades=baseline_trades,
+            variant_trades=variant_trades,
+            holding_impacts=holding_impacts,
+            significance_threshold_pp=significance_threshold_pp,
+            post_window_days=post_window_days,
+        )
+
+    monkeypatch.setattr(
+        "ditto_application.queries.backtest_divergence.analyze_backtest_divergence",
+        _spy_analyze,
+    )
 
     @dataclass(frozen=True)
     class _FakeRun:
@@ -730,7 +734,6 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
     ]
     svc = BacktestDivergenceQueryService(
         backtest_query=facade,
-        math_port=_FakeMath(),
         lake_query=lake,
         reference_store=ctrl,
     )
@@ -894,7 +897,6 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
     assert _overlaps_window(eq_row, date(2026, 6, 1), date(2026, 6, 5)) is True
 
     review_handler = RecordAccountPeriodReview(
-        factory=MagicMock(),
         recorder=MagicMock(),
         clock=MagicMock(),
         judgment_reader=MagicMock(),
@@ -1788,7 +1790,7 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
     _apply_trades_to_qty(
         qty,
         [
-            AppTradeCostInput(
+            TradeCostInput(
                 trade_date="2026-06-02",
                 instrument_id=600519,
                 symbol="600519.SH",
@@ -1804,7 +1806,7 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
     hold, _ = _reconstruct_holdings_by_date(
         ["2026-06-05", "2026-06-06"],
         (
-            AppTradeCostInput(
+            TradeCostInput(
                 trade_date="2026-06-01",
                 instrument_id=0,
                 symbol="BAD",
@@ -1813,7 +1815,7 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
                 price=10.0,
                 pnl=0.0,
             ),
-            AppTradeCostInput(
+            TradeCostInput(
                 trade_date="2026-06-01",
                 instrument_id=600519,
                 symbol="600519.SH",
@@ -1849,12 +1851,11 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
 
     svc = BacktestDivergenceQueryService(
         backtest_query=MagicMock(),
-        math_port=AnalysisResearchMathAdapter(),
         lake_query=lake_fail,
     )
-    nav_1 = (AppNavPointInput(trade_date="2026-06-05", nav=1.0),)
+    nav_1 = (NavPointInput(trade_date="2026-06-05", nav=1.0),)
     trade_ok = (
-        AppTradeCostInput(
+        TradeCostInput(
             trade_date="2026-06-01",
             instrument_id=600519,
             symbol="600519.SH",
@@ -1874,12 +1875,12 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
         == ()
     )
     nav_2 = (
-        AppNavPointInput(trade_date="2026-06-05", nav=100000.0),
-        AppNavPointInput(trade_date="2026-06-06", nav=101000.0),
+        NavPointInput(trade_date="2026-06-05", nav=100000.0),
+        NavPointInput(trade_date="2026-06-06", nav=101000.0),
     )
     # No held iids (invalid trade)
     bad_trade = (
-        AppTradeCostInput(
+        TradeCostInput(
             trade_date="2026-06-01",
             instrument_id=0,
             symbol="BAD",
@@ -1924,12 +1925,11 @@ def test_backtest_divergence_holding_impact_edge_cases() -> None:
     )
     svc_eq = BacktestDivergenceQueryService(
         backtest_query=MagicMock(),
-        math_port=AnalysisResearchMathAdapter(),
         lake_query=lake_eq,
     )
     trade_missing_px = (
         *trade_ok,
-        AppTradeCostInput(
+        TradeCostInput(
             trade_date="2026-06-01",
             instrument_id=1,
             symbol="000001.SZ",

@@ -2,25 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.processes.research.create_factor_evaluation_run import (
-    CreateFactorEvaluationRun,
-    CreateFactorEvaluationRunRequest,
-)
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
-)
-from ditto_application.queries.factor_evaluation_runs import (
-    FactorEvaluationRunQueryService,
-)
-from ditto_features.storage.sqlite.evaluation_run_store import (
-    SQLiteFactorEvaluationRunStore,
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
@@ -159,42 +149,3 @@ def test_actual_cost_option_changes_metrics_without_forging_input(
     assert costly.input_identity == plain.input_identity
     assert costly.cost_bps == 100
     assert costly.net_return_after_cost <= plain.net_return_after_cost
-
-
-@pytest.mark.pit
-def test_create_and_read_immutable_factor_evaluation_run(
-    evaluation_runtime,
-) -> None:
-    facade, fx, data_id, run_id, sqlite_client = evaluation_runtime
-    store = SQLiteFactorEvaluationRunStore(sqlite_client)
-    store.init_schema()
-    creator = CreateFactorEvaluationRun(
-        facade=facade,
-        store=store,
-        clock=lambda: datetime(2026, 1, 12, 8, 0, tzinfo=UTC),
-        lake_market=fx.lake_market,
-    )
-    queries = FactorEvaluationRunQueryService(store, fx.lake_market)
-
-    req = CreateFactorEvaluationRunRequest(
-        factor_id="factor.test",
-        version=1,
-        start="2026-01-02",
-        end="2026-01-12",
-        holding_period=1,
-        n_quantiles=2,
-        asset_class="stock",
-        adj="none",
-        cost_bps=10.0,
-    )
-    created = creator.create(req)
-    replayed = creator.create(req)
-
-    assert created.run_id == replayed.run_id
-    assert created.input_identity.data_version_id == data_id
-    assert created.input_identity.factor_run_id == run_id
-
-    loaded = queries.get("factor.test", created.run_id)
-    assert loaded is not None
-    assert loaded.summary.run_id == created.run_id
-    assert loaded.ic_summary.mean == pytest.approx(1.0)

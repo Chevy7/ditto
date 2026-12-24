@@ -24,8 +24,8 @@ from ditto_application.processes.materialization.types import (
     InMemoryDerivedInputProvider,
     InputContext,
 )
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput
+from ditto_data.lineage.contracts import DataAssetRef
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_features.derived_types import (
     DerivedRole,

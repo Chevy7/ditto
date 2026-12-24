@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from ditto_application.contracts.research_judgment import (
-    ResearchJudgmentReader,
-    ResearchJudgmentView,
-)
+from ditto_analysis.research.judgments import ResearchJudgment
+
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.exceptions import AppQueryError
 
 __all__ = ["ResearchJudgmentQueryService", "ResearchJudgmentSummary"]
@@ -37,7 +36,7 @@ class ResearchJudgmentQueryService:
     def __init__(self, reader: ResearchJudgmentReader) -> None:
         self._reader = reader
 
-    def get(self, judgment_id: str) -> ResearchJudgmentView:
+    def get(self, judgment_id: str) -> ResearchJudgment:
         """Return one exact persisted judgment or a typed query error."""
         if not judgment_id.strip():
             raise AppQueryError(
@@ -62,7 +61,7 @@ class ResearchJudgmentQueryService:
         )
 
 
-def _summary(item: ResearchJudgmentView) -> ResearchJudgmentSummary:
+def _summary(item: ResearchJudgment) -> ResearchJudgmentSummary:
     return ResearchJudgmentSummary(
         judgment_id=item.judgment_id,
         run_ids=item.run_ids,

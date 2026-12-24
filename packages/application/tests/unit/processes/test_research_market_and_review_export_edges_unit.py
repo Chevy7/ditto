@@ -10,10 +10,8 @@ from typing import cast
 
 import polars as pl
 import pytest
-from ditto_application.contracts.review_cockpit import (
-    AppTagExpectancyRow,
-    IntradayTcaLoaderPort,
-)
+from ditto_analysis.review_cockpit.tag_expectancy import TagExpectancyRow
+from ditto_application.contracts.intraday_tca import IntradayTcaLoaderPort
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
@@ -599,7 +597,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
     )
     cockpit_full = cast(ReviewCockpitView, cockpit_ns)
     tags = (
-        AppTagExpectancyRow(
+        TagExpectancyRow(
             tag="chasing_high",
             is_preset=True,
             is_discipline_violation=True,
@@ -659,7 +657,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
         def get_cockpit(self, **_kw: object) -> ReviewCockpitView:
             return cockpit_clean
 
-        def get_tag_stats(self, **_kw: object) -> tuple[AppTagExpectancyRow, ...]:
+        def get_tag_stats(self, **_kw: object) -> tuple[TagExpectancyRow, ...]:
             return ()
 
     class _FailDriftSvc:

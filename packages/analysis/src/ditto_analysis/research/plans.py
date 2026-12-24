@@ -12,7 +12,12 @@ from typing import Literal, Protocol, cast
 
 from ditto_kernel.identity import InstrumentId
 
-__all__ = ["NextDayPlan", "PlanCandidateNote", "PlanScreenerSource"]
+__all__ = [
+    "NextDayPlan",
+    "NextDayPlanStorePort",
+    "PlanCandidateNote",
+    "PlanScreenerSource",
+]
 
 _SCHEMA_VERSION = 1
 
@@ -134,7 +139,6 @@ class PlanCandidateNote:
     reason: str
 
     def __post_init__(self) -> None:
-        """Validate screener source fields."""
         """Wrap a positive integer identity and reject padded empty reasons."""
         # 与 ResearchCase._candidate_ids 同语义：接受正整数并包装为域身份。
         if type(self.instrument_id) is not int or self.instrument_id <= 0:
@@ -176,7 +180,6 @@ class NextDayPlan:
     signal_id: str | None = None
 
     def __post_init__(self) -> None:
-        """Validate screener source fields."""
         """Fail closed on erased dates, candidates, reasons, or plan text."""
         if (
             type(self.schema_version) is not int
@@ -313,12 +316,20 @@ class NextDayPlan:
 class NextDayPlanStorePort(Protocol):
     """Port for reading and persisting content-addressed next-day trading plans."""
 
-    def save(self, value: NextDayPlan, /) -> NextDayPlan: ...
+    def save(self, value: NextDayPlan, /) -> NextDayPlan:
+        """Persist a content-addressed next-day trading plan."""
+        ...
 
-    def get(self, plan_id: str) -> NextDayPlan | None: ...
+    def get(self, plan_id: str) -> NextDayPlan | None:
+        """Return a next-day trading plan by its content-addressed ID, or None."""
+        ...
 
-    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlan, ...]: ...
+    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlan, ...]:
+        """List the most recently created next-day trading plans."""
+        ...
 
     def list_by_observation(
         self, observation_date: str, *, limit: int = 20
-    ) -> tuple[NextDayPlan, ...]: ...
+    ) -> tuple[NextDayPlan, ...]:
+        """List next-day trading plans recorded for a specific observation date."""
+        ...

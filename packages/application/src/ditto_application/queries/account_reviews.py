@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from ditto_application.contracts.account_review import (
-    AccountPeriodReviewReader,
-    AccountPeriodReviewView,
-)
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
+from ditto_analysis.research.reviews import AccountPeriodReview
+
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.exceptions import AppQueryError
 
 __all__ = ["AccountPeriodReviewQueryService", "AccountPeriodReviewSummary"]
@@ -35,14 +35,20 @@ class AccountPeriodReviewQueryService:
     def __init__(self, reader: AccountPeriodReviewReader) -> None:
         self._reader = reader
 
-    def get(self, review_id: str) -> AccountPeriodReviewView:
+    def get(self, review_id: str) -> AccountPeriodReview:
         """Return one exact persisted review or a typed query error."""
         if not review_id.strip():
             raise AppQueryError(
                 "account review review_id must be non-empty",
                 details={"reason": "invalid_account_review_id"},
             )
-        value = self._reader.get(review_id)
+        try:
+            value = self._reader.get(review_id)
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppQueryError(
+                str(exc),
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
         if value is None:
             raise AppQueryError(
                 f"account review not found: {review_id}",
@@ -55,12 +61,18 @@ class AccountPeriodReviewQueryService:
 
     def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReviewSummary, ...]:
         """List the newest saved reviews as reopen summaries."""
-        return tuple(
-            _summary(item) for item in self._reader.list_recent(limit=_limit(limit))
-        )
+        resolved_limit = _limit(limit)
+        try:
+            rows = self._reader.list_recent(limit=resolved_limit)
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppQueryError(
+                str(exc),
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
+        return tuple(_summary(item) for item in rows)
 
 
-def _summary(item: AccountPeriodReviewView) -> AccountPeriodReviewSummary:
+def _summary(item: AccountPeriodReview) -> AccountPeriodReviewSummary:
     return AccountPeriodReviewSummary(
         review_id=item.review_id,
         account_kind=item.account_kind,

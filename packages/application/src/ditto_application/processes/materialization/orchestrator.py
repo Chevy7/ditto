@@ -15,8 +15,8 @@ from typing import NamedTuple
 from uuid import uuid4
 
 import polars as pl
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
+    DataAssetRef,
     DataLineageRecorder,
     LineageEvent,
     LineageInputRef,

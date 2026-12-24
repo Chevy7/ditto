@@ -6,10 +6,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_analysis.review_cockpit.tag_expectancy import TagExpectancyRow
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.contracts.review_cockpit import (
-    AppTagExpectancyRow,
+from ditto_application.contracts.intraday_tca import (
     IntradayTcaBucketLike,
     IntradayTcaLoaderPort,
     IntradayTcaReportLike,
@@ -312,7 +312,7 @@ def _render_intraday_tca(intraday_tca: IntradayTcaReportLike | None) -> list[str
     return lines
 
 
-def _render_tag_expectancy(tag_stats: Sequence[AppTagExpectancyRow]) -> list[str]:
+def _render_tag_expectancy(tag_stats: Sequence[TagExpectancyRow]) -> list[str]:
     lines = ["## 5. 纪律与结构标签期望 (1R 口径)", ""]
     if not tag_stats:
         lines.extend(["> 区间内暂无带标签的交易样本。", ""])
@@ -396,7 +396,7 @@ def _render_drift_summary(drift: LiveBacktestDriftView | None) -> list[str]:
 
 def _render_checklist(
     cockpit: ReviewCockpitView,
-    tag_stats: Sequence[AppTagExpectancyRow],
+    tag_stats: Sequence[TagExpectancyRow],
     drift: LiveBacktestDriftView | None,
 ) -> list[str]:
     lines = ["## 7. 未解复查清单与下周期行动项", ""]
@@ -448,7 +448,7 @@ def _render_checklist(
 def render_periodic_review_markdown(
     *,
     cockpit: ReviewCockpitView,
-    tag_stats: Sequence[AppTagExpectancyRow],
+    tag_stats: Sequence[TagExpectancyRow],
     intraday_tca: IntradayTcaReportLike | None = None,
     drift: LiveBacktestDriftView | None = None,
     paper_account_id: str | None = None,
