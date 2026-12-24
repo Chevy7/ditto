@@ -199,6 +199,13 @@ export default {
 			to: { path: "^src/lib/api-client" },
 		},
 		{
+			name: "msw-node-server-only-through-setup-msw",
+			comment: "Unit tests must import MSW server via src/test/setup-msw.ts so lifecycle hooks always run.",
+			severity: "error",
+			from: { path: "^src/", pathNot: "^src/test/setup-msw\\.ts$" },
+			to: { path: "^src/mocks/server\\.[cm]?[jt]sx?$" },
+		},
+		{
 			name: "features-do-not-depend-on-composition-roots",
 			comment: "Features must stay reusable below routes and cross-feature workflows.",
 			severity: "error",

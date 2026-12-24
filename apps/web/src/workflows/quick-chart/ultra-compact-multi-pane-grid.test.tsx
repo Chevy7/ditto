@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { SystemSettingsPage } from "@/features/system/components/settings-page";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { LinkedQuickChartWorkflow } from "./linked-quick-chart-workflow";
 
 vi.mock("@tanstack/react-router", () => ({

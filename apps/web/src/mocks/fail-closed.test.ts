@@ -1,3 +1,4 @@
+import "@/test/setup-msw";
 import { expect, it } from "vitest";
 
 it("fails an unhandled mock API request without reaching a real API", async () => {

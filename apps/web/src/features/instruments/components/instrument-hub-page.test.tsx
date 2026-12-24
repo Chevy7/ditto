@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { InstrumentHubPage } from "./instrument-hub-page";
 
 vi.mock("@tanstack/react-router", async () => {

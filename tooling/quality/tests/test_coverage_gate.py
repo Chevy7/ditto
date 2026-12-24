@@ -172,9 +172,13 @@ def test_coverage_gate_policy_matches_codecov_and_vitest_config() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     codecov = (repo_root / ".github/codecov.yml").read_text(encoding="utf-8")
     vitest = (repo_root / "apps/web/vitest.config.ts").read_text(encoding="utf-8")
+    scope = (repo_root / "apps/web/vitest-coverage-scope.mjs").read_text(
+        encoding="utf-8"
+    )
     for prefix in cg.CRITICAL_PREFIXES:
         assert prefix in codecov
-    assert 'include: ["src/**/*.{ts,tsx}"]' in vitest
+    assert 'WEB_COVERAGE_INCLUDE = ["src/**/*.{ts,tsx}"]' in scope
+    assert "include: WEB_COVERAGE_INCLUDE" in vitest
     assert cg._WEB_EXTS == (".ts", ".tsx")
     for ignored in (
         "packages/risk/tests/test_x.py",

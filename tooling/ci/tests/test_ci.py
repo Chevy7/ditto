@@ -86,7 +86,7 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
 
     wp = ["apps/web/src/features/watchlist/card.tsx"]
     web_f = required_jobs(wp)
-    assert {"web-build", "web-quality", "api-contract"} <= web_f
+    assert {"web-build", "web-shards", "web-quality", "api-contract"} <= web_f
     assert "backend-shards" not in web_f
     assert "golden-snapshot" not in web_f
     assert deep_jobs(wp) == {"system-e2e", "security-full"}
@@ -112,7 +112,9 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
             "marker-dump",
             "api-contract",
         } <= f_jobs, paths
-        assert not ({"web-build", "web-quality", "skill-validation"} & f_jobs), paths
+        assert not (
+            {"web-build", "web-shards", "web-quality", "skill-validation"} & f_jobs
+        ), paths
         assert d_jobs == {"system-e2e", "backend-capacity", "security-full"}, paths
         assert codeql_languages(paths) == ("python",), paths
         assert (bool(d_jobs & FAST_JOBS), bool(f_jobs & DEEP_JOBS)) == (False, False)
@@ -125,6 +127,7 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
     ]
     assert "skill-validation" in required_jobs(be_plus_agents)
     assert {"backend-shards", "golden-snapshot"} <= required_jobs(be_plus_agents)
+    assert "web-shards" not in required_jobs(be_plus_agents)
     assert "web-quality" not in required_jobs(be_plus_agents)
     assert deep_jobs(be_plus_agents) == {
         "system-e2e",
@@ -137,8 +140,8 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         "apps/web/src/features/watchlist/card.tsx",
         "AGENTS.md",
     ]
-    assert {"skill-validation", "web-quality", "web-build"} <= required_jobs(
-        web_plus_agents
+    assert {"skill-validation", "web-shards", "web-quality", "web-build"} <= (
+        required_jobs(web_plus_agents)
     )
     assert "backend-shards" not in required_jobs(web_plus_agents)
     assert "golden-snapshot" not in required_jobs(web_plus_agents)
@@ -417,23 +420,27 @@ def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
         }
         return _run_gate("deep-ci.yml", "deep-gate", env)
 
-    rp, dw, se, bc = (
+    rp, dw, se, sev, bc = (
         "repository-policy",
         "deep-web-build",
         "system-e2e",
+        "system-e2e-verify",
         "backend-capacity",
     )
-    assert not _dg(set(), {rp: "success"})
-    assert not _dg({se}, {rp: "success", dw: "success", se: "success"})
+    assert not _dg(set(), {rp: "success", sev: "skipped"})
+    assert not _dg({se}, {rp: "success", dw: "success", se: "success", sev: "success"})
+    assert _dg({se}, {rp: "success", dw: "success", se: "success", sev: "skipped"})
+    assert _dg({se}, {rp: "success", dw: "success", se: "success", sev: "failure"})
+    assert _dg({se}, {rp: "success", dw: "success", se: "success"})
     assert not _dg(
         {se, bc},
-        {rp: "success", dw: "success", se: "success", bc: "success"},
+        {rp: "success", dw: "success", se: "success", sev: "success", bc: "success"},
     )
     assert _dg(
         {se, bc},
-        {rp: "success", dw: "success", se: "success", bc: "skipped"},
+        {rp: "success", dw: "success", se: "success", sev: "success", bc: "skipped"},
     )
-    assert _dg({se}, {rp: "success", dw: "skipped", se: "success"})
+    assert _dg({se}, {rp: "success", dw: "skipped", se: "success", sev: "success"})
     assert _dg({"security-full"}, {rp: "success", "security-full": "failure"})
     for bad_langs in (
         "[]",
@@ -513,6 +520,7 @@ def test_deep_gate_classifies_macos_starvation_vs_real_failure(
             "platform-smoke": {"result": plat_result},
             "deep-web-build": {"result": "skipped"},
             "system-e2e": {"result": "skipped"},
+            "system-e2e-verify": {"result": "skipped"},
             "backend-capacity": {"result": "skipped"},
             "container-smoke": {"result": "skipped"},
             "security-full": {"result": "skipped"},

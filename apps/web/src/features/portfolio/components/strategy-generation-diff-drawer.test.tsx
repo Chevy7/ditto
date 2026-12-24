@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { StrategyGenerationDiffDrawer } from "./strategy-generation-diff-drawer";
 
 function renderWithQuery(ui: React.ReactElement) {

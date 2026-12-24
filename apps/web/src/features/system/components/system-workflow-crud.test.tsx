@@ -9,7 +9,7 @@ import { RiskScenarioRecomputePanel } from "@/features/portfolio/components/risk
 import { SignalsPage } from "@/features/portfolio/components/signals-page";
 import { FactorUniverseDrawer } from "@/features/research/factor-lab/factor-lab-drawers";
 import { useQueryClockStore } from "@/features/shell";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { SystemPage } from "./system-page";
 
 function createWrapper() {

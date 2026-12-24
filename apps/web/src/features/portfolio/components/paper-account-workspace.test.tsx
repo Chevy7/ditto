@@ -4,8 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
 import { singleSegmentRiskPayload } from "@/test/fixtures/account-risk.fixture";
+import { server } from "@/test/setup-msw";
 import type { PaperAccountLedger as PaperLedger, PaperSessionRead } from "../api/paper-accounts";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 

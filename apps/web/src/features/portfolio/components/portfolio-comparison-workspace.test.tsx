@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import type { PortfolioComparison, PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { PortfolioComparisonWorkspace } from "./portfolio-comparison-workspace";
 import { UnifiedAccountsPage } from "./unified-accounts-page";

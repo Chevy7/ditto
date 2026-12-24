@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
 

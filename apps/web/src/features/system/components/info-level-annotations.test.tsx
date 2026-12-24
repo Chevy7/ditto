@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { systemHandlers } from "@/mocks/handlers/system";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { SystemPage } from "./system-page";
 
 function createWrapper() {

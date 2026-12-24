@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { HomePage } from "./home-page";
 
 const mockNavigate = vi.fn();

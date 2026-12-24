@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import type { PaperAccountLedger as PaperLedger, PaperSessionRead } from "../api/paper-accounts";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 

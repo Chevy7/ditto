@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import type { TechnicalAnalysisRequest, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
 import { InstrumentTechnicalView } from "./instrument-technical-view";
 

@@ -21,7 +21,7 @@ from tooling.agent_harness.policy import (
 _FAST_CSV = (
     "skill-validation,repository-policy,security-quick,backend-types,"
     "marker-dump,golden-snapshot,backend-shards,backend-tests,architecture-harness,"
-    "api-contract,web-quality,web-build"
+    "api-contract,web-shards,web-quality,web-build"
 )
 _DEEP_CSV = "platform-smoke,container-smoke,system-e2e,backend-capacity,security-full"
 FAST_JOBS = frozenset(_FAST_CSV.split(","))
@@ -29,7 +29,7 @@ DEEP_JOBS = frozenset(_DEEP_CSV.split(","))
 ALL_CODEQL_LANGUAGES = ("actions", "javascript-typescript", "python")
 _PR_FULL_DEEP = DEEP_JOBS - {"platform-smoke"}
 _ALWAYS = {"repository-policy", "security-quick"}
-_FAST_WEB = {"web-quality", "web-build", "api-contract"}
+_FAST_WEB = {"web-shards", "web-quality", "web-build", "api-contract"}
 _DEEP_WEB = {"system-e2e", "security-full"}
 _FAST_BE_CSV = (
     "backend-types,marker-dump,golden-snapshot,backend-shards,backend-tests,"

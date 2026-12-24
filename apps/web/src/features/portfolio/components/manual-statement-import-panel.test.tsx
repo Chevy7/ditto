@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import type { PreviewStatementImportRequest } from "../api/manual-accounts";
 import { IMPORT_COLUMNS } from "../lib/statement-import";
 import { ManualStatementImportPanel } from "./manual-statement-import-panel";

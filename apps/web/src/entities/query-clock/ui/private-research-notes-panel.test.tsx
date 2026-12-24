@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { HistoricalIndependentBanner } from "@/components/domain/historical-independent-banner";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { PrivateResearchNotesPanel } from "./private-research-notes-panel";
 
 function renderWithQuery(ui: React.ReactElement) {

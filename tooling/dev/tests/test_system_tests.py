@@ -367,3 +367,87 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
 
     # Missing/empty keys never falsely match None == None.
     assert st.web_build_matches_cohort(root, {"DITTO_GIT_SHA": ""}) is False
+
+
+def test_system_e2e_groups_partition_isolation_and_fail_fast_annotations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    st.validate_system_e2e_groups()
+    all_lanes = [ln for grp in st.SYSTEM_E2E_GROUPS for ln in grp.lanes]
+    assert len(all_lanes) == len(set(all_lanes)) == 1 + len(st.FIXTURE_LANES)
+    assert set(all_lanes) == {"primary"} | {ln.name for ln in st.FIXTURE_LANES}
+    assert {".vitest-reports", ".vitest-manifests"} <= st._WEB_SKIP_DIRS
+
+    run_p, lanes_p, w_p = st.resolve_group("primary")
+    assert (run_p, lanes_p, w_p) == (True, [], 1)
+
+    run_m, lanes_m, w_m = st.resolve_group("markets-perf")
+    assert run_m is False
+    assert w_m == 1
+    assert "today-markets-v2" in [ln.name for ln in lanes_m]
+
+    with pytest.raises(ValueError, match="unknown system group"):
+        st.resolve_group("no-such-group")
+
+    # --group and --lane are mutually exclusive, and workers=1 groups reject overrides.
+    monkeypatch.setattr(st.shutil, "which", lambda _n: "/bin/pnpm")
+    assert st.main(["--group", "primary", "--lane", "primary"]) == 1
+    assert "mutually exclusive" in capsys.readouterr().err
+    assert st.main(["--group", "markets-perf", "--workers", "2"]) == 1
+    assert "requires workers=1 isolation" in capsys.readouterr().err
+
+    # --group + --commit writes group manifest and releases ports if build fails.
+    fr = tmp_path / "ws"
+    (fr / "apps/web/dist").mkdir(parents=True)
+    monkeypatch.setattr(st, "__file__", str(fr / "tooling/dev/system_tests.py"))
+    monkeypatch.setattr(st, "validate_toolchain", lambda _r: None)
+    monkeypatch.setattr(st, "node_executable", lambda _r: "/bin/node")
+    monkeypatch.setattr(st, "_prepare_env", lambda *_a: {})
+    monkeypatch.setattr(st, "_prepare_web_build", lambda *_a: None)
+    monkeypatch.setattr(
+        st,
+        "_execute_lanes",
+        lambda *_a: [st._LaneOutcome("primary", 1.2, None)],
+    )
+    assert st.main(["--group", "primary", "--commit", "cafebabe"]) == 0
+    manifest_path = fr / "build/system-e2e/manifest-primary.json"
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    assert manifest == {
+        "commit": "cafebabe",
+        "failed": [],
+        "group": "primary",
+        "lanes": ["primary"],
+        "passed": ["primary"],
+        "project": "chromium",
+        "schema": "ditto.system-e2e-group.v1",
+        "workers": 1,
+    }
+    # If _prepare_web_build raises, reserved ports must be released from _RESERVED.
+    monkeypatch.setattr(
+        st,
+        "_prepare_web_build",
+        lambda *_a: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    before_ports = set(st._RESERVED)
+    assert st.main(["--group", "primary"]) == 1
+    assert before_ports == set(st._RESERVED)
+
+    # Fail-fast GitHub Actions ::error:: annotation extracts meaningful Playwright
+    # error line and truncates BEFORE percent-escaping.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    capsys.readouterr()
+    pw_err = (
+        "command failed (1): playwright test\n"
+        "Running 1 test using 1 worker\n"
+        f"Error: {'x' * 189}100% failed\n"
+    )
+    st._emit_lane_failure(st._LaneOutcome("today-markets-v2", 12.3, pw_err), "chromium")
+    captured = capsys.readouterr()
+    assert "repro: task test-system -- --lane today-markets-v2 --workers 1" in (
+        captured.err
+    )
+    assert "::error title=system-e2e (today-markets-v2)::" in captured.out
+    assert "Error: " in captured.out
+    assert "100%25" in captured.out
+    assert not captured.out.rstrip().endswith("%2")
+    assert "\n" not in captured.out.strip()

@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockBacktestReport, mockBacktestRuns, mockBacktestTrades } from "@/mocks/fixtures/backtest";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 
 // jsdom 无法承载 fancy-canvas：barrel 级同步 stub ChartCockpit，捕获 props 断言喂养数据。
 const cockpitProps: Array<Record<string, unknown>> = [];

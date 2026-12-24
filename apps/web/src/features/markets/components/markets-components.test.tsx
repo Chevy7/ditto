@@ -5,7 +5,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { WatchlistPage } from "@/workflows/market-pages";
 
 const mockNavigate = vi.fn();

@@ -9,7 +9,7 @@ import { ReviewCockpitPage, SignalsPage } from "@/features/portfolio";
 import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
 import { HomePage } from "@/features/today";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 
 const mockNavigate = vi.fn();
 

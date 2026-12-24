@@ -12,8 +12,11 @@ import { fileURLToPath } from "node:url";
  * statically so callers fail closed to the full `check-web` gate.
  */
 export function parseVitestSetupFiles(source) {
+	const declaredCount = [...source.matchAll(/setupFiles\s*:/g)].length;
 	const files = [];
+	let matchedArrays = 0;
 	for (const match of source.matchAll(/setupFiles\s*:\s*\[([^\]]*)\]/g)) {
+		matchedArrays++;
 		const entries = match[1]
 			.split(",")
 			.map((part) => part.trim())
@@ -24,7 +27,8 @@ export function parseVitestSetupFiles(source) {
 			files.push(literal[1].replace(/^\.\//, ""));
 		}
 	}
-	if (/setupFiles\s*:/.test(source) && files.length === 0) return null;
+	if (declaredCount !== matchedArrays) return null;
+	if (declaredCount > 0 && files.length === 0) return null;
 	return files;
 }
 

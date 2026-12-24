@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { runBlockBootstrap, runCostSensitivity, runRebalanceTimingSensitivity } from "./backtest-robustness";
 
 describe("backtest-robustness API adapter (through real apiClient + MSW)", () => {

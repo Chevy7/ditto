@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import {
 	adaptTodayAccountPnl,
 	fetchTodaySummary,

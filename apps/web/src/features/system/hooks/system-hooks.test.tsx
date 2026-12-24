@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { systemHandlers } from "@/mocks/handlers/system";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { useSystemDataHealth } from "./use-system-data-health";
 import { useSystemSettings } from "./use-system-settings";
 

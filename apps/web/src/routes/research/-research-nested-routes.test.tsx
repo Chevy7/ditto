@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { mockBacktestRuns } from "@/mocks/fixtures/backtest";
-import { server } from "@/mocks/server";
 import { QueryProvider } from "@/providers";
 import { routeTree } from "@/routeTree.gen";
+import { server } from "@/test/setup-msw";
 
 function renderRoute(path: string): void {
 	const history = createMemoryHistory({ initialEntries: [path] });
