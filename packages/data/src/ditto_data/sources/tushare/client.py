@@ -83,27 +83,6 @@ def _page_fingerprint(
     return current
 
 
-@dataclass(frozen=True, slots=True)
-class _PageDuplicateContext:
-    """一页重复记账的定位上下文（去重合并辅助方法的参数载体，#672）。"""
-
-    api_name: str
-    offset: int
-    in_page_duplicates: int
-    cross_page_duplicates: int
-
-
-@dataclass(frozen=True, slots=True)
-class _ShortPageContext:
-    """短页续探的几何与状态载体（控制参数个数并透传 ``has_more`` 语义）。"""
-
-    received: range
-    active_page_size: int
-    seen_rows: set[int]
-    first_row_hash: int | None
-    has_more: bool | None = None
-
-
 _retain_row_identity = ContextVar("tushare_retain_row_identity", default=False)
 _field_omission_observer: ContextVar[Callable[[str, tuple[str, ...]], None] | None] = (
     ContextVar("tushare_field_omission_observer", default=None)
@@ -738,12 +717,10 @@ class TushareClient:
                     page,
                     page_hash_list,
                     seen_rows,
-                    _PageDuplicateContext(
-                        api_name=api_name,
-                        offset=offset,
-                        in_page_duplicates=in_page_duplicates,
-                        cross_page_duplicates=cross_page_duplicates,
-                    ),
+                    api_name=api_name,
+                    offset=offset,
+                    in_page_duplicates=in_page_duplicates,
+                    cross_page_duplicates=cross_page_duplicates,
                     dedup_merge=dedup_merge,
                     echo_probes=echo_probes,
                 )
@@ -768,13 +745,11 @@ class TushareClient:
                     api_name,
                     fields,
                     pages=pages,
-                    ctx=_ShortPageContext(
-                        received=range(offset, offset + raw_page.height),
-                        active_page_size=active_page_size,
-                        seen_rows=seen_rows,
-                        first_row_hash=first_row_hash,
-                        has_more=has_more,
-                    ),
+                    received=range(offset, offset + raw_page.height),
+                    active_page_size=active_page_size,
+                    seen_rows=seen_rows,
+                    first_row_hash=first_row_hash,
+                    has_more=has_more,
                     **params,
                 )
                 if geometry is None:
@@ -807,8 +782,11 @@ class TushareClient:
         raw_page: pl.DataFrame,
         page_hash_list: list[int],
         seen_rows: set[int],
-        page_ctx: _PageDuplicateContext,
         *,
+        api_name: str,
+        offset: int,
+        in_page_duplicates: int,
+        cross_page_duplicates: int,
         dedup_merge: bool,
         echo_probes: int,
     ) -> tuple[pl.DataFrame | None, int]:
@@ -825,10 +803,10 @@ class TushareClient:
         if not dedup_merge:
             raise PaginationCorruptionError(
                 message=(
-                    f"Tushare {page_ctx.api_name} pagination returned "
-                    f"duplicate rows at offset={page_ctx.offset} "
-                    f"(in-page={page_ctx.in_page_duplicates}, "
-                    f"cross-page={page_ctx.cross_page_duplicates}): "
+                    f"Tushare {api_name} pagination returned "
+                    f"duplicate rows at offset={offset} "
+                    f"(in-page={in_page_duplicates}, "
+                    f"cross-page={cross_page_duplicates}): "
                     "服务端忽略 offset、排序不稳定或翻页期间源数据变更"
                 ),
                 source="tushare",
@@ -841,9 +819,9 @@ class TushareClient:
         logger.warning(
             "pagination cross-page overlap; dedup-merging and continuing",
             event="tushare_pagination_dedup_merge",
-            api_name=page_ctx.api_name,
-            offset=page_ctx.offset,
-            cross_page_duplicates=page_ctx.cross_page_duplicates,
+            api_name=api_name,
+            offset=offset,
+            cross_page_duplicates=cross_page_duplicates,
             # correctness F3：以 mask 实数为准（页内重复行不虚增 new_rows）。
             new_rows=new_count,
         )
@@ -852,8 +830,8 @@ class TushareClient:
         if echo_probes + 1 >= _PAGINATION_ZERO_NEW_ECHO_LIMIT:
             raise PaginationCorruptionError(
                 message=(
-                    f"Tushare {page_ctx.api_name} pagination returned "
-                    f"duplicate rows at offset={page_ctx.offset} "
+                    f"Tushare {api_name} pagination returned "
+                    f"duplicate rows at offset={offset} "
                     "(dedup-merge echo, consecutive zero-new pages): "
                     "服务端忽略 offset, 整页回显无法收敛"
                 ),
@@ -867,7 +845,11 @@ class TushareClient:
         fields: str,
         *,
         pages: list[pl.DataFrame],
-        ctx: _ShortPageContext,
+        received: range,
+        active_page_size: int,
+        seen_rows: set[int],
+        first_row_hash: int | None,
+        has_more: bool | None = None,
         **params: str | int,
     ) -> tuple[int, int] | None:
         """
@@ -881,25 +863,25 @@ class TushareClient:
         失效证据不足，不以模糊探针判取尽（#658 批次1）。续拉整页仍经
         现有跨页重复拒绝/换档去重及连续回显守卫（#708）。
 
-        当 ``ctx.received.stop > TUSHARE_MAX_OFFSET`` 时，网关会拒绝任何越界
+        当 ``received.stop > TUSHARE_MAX_OFFSET`` 时，网关会拒绝任何越界
         探针：若服务端已显式声明 ``has_more=False`` 则直接确认取尽；否则
         fail-closed 抛出 :class:`OffsetLimitExceededError`，由调用方降级分片。
         """
-        if ctx.received.stop > TUSHARE_MAX_OFFSET:
-            if ctx.has_more is False:
+        if received.stop > TUSHARE_MAX_OFFSET:
+            if has_more is False:
                 return None
             raise OffsetLimitExceededError(
                 message=(
                     f"Tushare {api_name} pagination tail probe "
-                    f"offset={ctx.received.stop} exceeds gateway limit "
-                    f"{TUSHARE_MAX_OFFSET} (has_more={ctx.has_more!r})"
+                    f"offset={received.stop} exceeds gateway limit "
+                    f"{TUSHARE_MAX_OFFSET} (has_more={has_more!r})"
                 ),
                 source="tushare",
                 details={
                     "api_name": api_name,
-                    "offset": ctx.received.stop,
+                    "offset": received.stop,
                     "max_offset": TUSHARE_MAX_OFFSET,
-                    "has_more": ctx.has_more,
+                    "has_more": has_more,
                     "failure_code": "SOURCE_OFFSET_LIMIT",
                     "retryable": False,
                 },
@@ -909,9 +891,9 @@ class TushareClient:
                 api_name,
                 fields,
                 pages=pages,
-                offset=ctx.received.stop,
-                seen_rows=ctx.seen_rows,
-                first_row_hash=ctx.first_row_hash,
+                offset=received.stop,
+                seen_rows=seen_rows,
+                first_row_hash=first_row_hash,
                 **params,
             )
         except PaginationCorruptionError:
@@ -922,16 +904,16 @@ class TushareClient:
                 "ambiguous tail probe; continuing with guarded full page",
                 event="tushare_pagination_probe_continuation",
                 api_name=api_name,
-                offset=ctx.received.stop,
+                offset=received.stop,
             )
-            return ctx.active_page_size, ctx.received.stop
+            return active_page_size, received.stop
         if not more:
             return None
-        if len(ctx.received) < _PAGINATION_MIN_PAGE_SIZE:
+        if len(received) < _PAGINATION_MIN_PAGE_SIZE:
             raise SourceFetchError(
                 message=(
                     f"Tushare {api_name} pagination truncated below "
-                    f"floor: page={len(ctx.received)} at offset={ctx.received.start} "
+                    f"floor: page={len(received)} at offset={received.start} "
                     f"but more rows exist (server cap < "
                     f"{_PAGINATION_MIN_PAGE_SIZE})"
                 ),
@@ -941,11 +923,11 @@ class TushareClient:
             "pagination truncated by server cap; shrinking page size",
             event="tushare_pagination_truncation_detected",
             api_name=api_name,
-            requested_page_size=ctx.active_page_size,
-            server_cap=len(ctx.received),
-            offset=ctx.received.start,
+            requested_page_size=active_page_size,
+            server_cap=len(received),
+            offset=received.start,
         )
-        return len(ctx.received), ctx.received.stop
+        return len(received), received.stop
 
     def _probe_unseen_row_beyond(
         self,

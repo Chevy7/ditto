@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -45,7 +46,7 @@ from ditto_data.services.lake_runtime import (
 from ditto_data.services.lake_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
-from ditto_data.sources.protocols import CnBondYieldProviderPort
+from ditto_data.sources.protocols import CnBondYieldProviderPort, SourceId
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
     WorkstationBackupService,
@@ -205,7 +206,7 @@ def build_cli_services(
     """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
     source_registry = build_lake_source_registry(source_settings=source_settings)
-    cn_bond_provider = source_registry.get("cn_bond", CnBondYieldProviderPort)
+    cn_bond_provider = source_registry.get(SourceId.CN_BOND, CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,
@@ -261,6 +262,18 @@ def build_cli_services(
         if source_settings is not None and source_settings.tushare_token
         else None
     )
+
+    @contextmanager
+    def _cli_wave_context() -> Generator[None]:
+        try:
+            if source_settings is not None and source_settings.tushare_token:
+                with shared_tushare_wave_client(source_settings):
+                    yield
+            else:
+                yield
+        finally:
+            source_registry.close()
+
     explicit_workstation = resolved_ws_override is not None
     scheduler = DataLakeWaveScheduler(
         reference_store=bundle.reference_store,
@@ -294,6 +307,7 @@ def build_cli_services(
                 },
             },
             on_refresh_master=on_refresh_master,
+            wave_context_factory=_cli_wave_context,
         )
     )
     return (
@@ -325,7 +339,7 @@ def run_cli_bootstrap(
         )
         raise AppProcessError(msg)
     source_registry = build_lake_source_registry(source_settings=source_settings)
-    cn_bond_provider = source_registry.get("cn_bond", CnBondYieldProviderPort)
+    cn_bond_provider = source_registry.get(SourceId.CN_BOND, CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,

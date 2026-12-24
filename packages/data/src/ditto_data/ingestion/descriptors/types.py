@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -23,7 +23,7 @@ from ditto_data.lake.layout import (
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.sources.protocols import SourceRegistryPort
+from ditto_data.sources.protocols import SourceId, SourceRegistryPort
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -38,7 +38,9 @@ __all__ = [
     "DatasetQuarterlyBootstrapHandler",
     "IngestionRuntimeContext",
     "WaveFetchBatch",
+    "bootstrap_bar_quarter",
     "clamped_dataset_range",
+    "finalize_non_trading_index_batch",
     "make_descriptor",
 ]
 
@@ -63,7 +65,7 @@ class WaveFetchBatch:
 
     frame: pl.DataFrame
     partition_key: str
-    source: str = "tushare"
+    source: str = SourceId.TUSHARE
     degraded_reason: str | None = None
     optional_skip: bool = False
     replace_window: tuple[str, date, date] | None = None
@@ -71,13 +73,35 @@ class WaveFetchBatch:
     coalesce_columns: tuple[str, ...] | None = None
 
 
+def finalize_non_trading_index_batch(batch: WaveFetchBatch) -> WaveFetchBatch:
+    """Normalize partition key or optional_skip for non-trading-day index fetches."""
+    if batch.frame.is_empty():
+        return WaveFetchBatch(
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=True,
+        )
+    max_td = batch.frame.get_column("trade_date").max()
+    part_key = str(max_td.year) if isinstance(max_td, date) else batch.partition_key
+    return WaveFetchBatch(
+        frame=batch.frame,
+        partition_key=part_key,
+        source=batch.source,
+        degraded_reason=batch.degraded_reason,
+        optional_skip=batch.optional_skip,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class IngestionRuntimeContext:
     """
     Execution context supplied to declarative dataset ingestion descriptors.
 
-    Encapsulates storage handles, upstream source registry resolution, Tushare
-    wave-client borrowing, and calendar helpers behind one cohesive interface.
+    Encapsulates storage handles, upstream ``SourceRegistryPort`` resolution,
+    Tushare wave-client borrowing, thread-safe per-wave FRED sync caching, and
+    calendar helpers behind one cohesive interface.
     """
 
     reference_store: ReferenceReaderPort | None
@@ -97,6 +121,7 @@ class IngestionRuntimeContext:
     fred_wave_cache: dict[date, tuple[pl.DataFrame, pl.DataFrame]] = field(
         default_factory=dict
     )
+    fred_wave_lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
     def has_tushare(self) -> bool:
@@ -125,7 +150,7 @@ class IngestionRuntimeContext:
         fn: Callable[[TushareClient], pl.DataFrame],
         *,
         partition_key: str,
-        source: str = "tushare",
+        source: str = SourceId.TUSHARE,
         trade_date: date | None = None,
     ) -> WaveFetchBatch:
         """Execute one Tushare fetch under tier/field-omission/permission guards."""
@@ -139,7 +164,9 @@ class IngestionRuntimeContext:
             trade_date=trade_date,
         )
 
-    def try_source(self, name: str, protocol: type[_TSource]) -> _TSource | None:
+    def try_source(
+        self, name: SourceId | str, protocol: type[_TSource]
+    ) -> _TSource | None:
         """Resolve an optional upstream client from ``source_registry``."""
         return self.source_registry.try_get(name, protocol)
 
@@ -165,11 +192,8 @@ class IngestionRuntimeContext:
         """Return the ``count`` open sessions strictly before ``day``."""
         ref = self.require_reference_store()
         previous = ref.prev_trading_day(day)
-        return tuple(
-            ref.list_trading_days(
-                ref.offset_trading_days(previous, 1 - count), previous
-            )
-        )
+        start = ref.offset_trading_days(previous, 1 - count)
+        return tuple(ref.list_trading_days(start, previous))
 
     def recent_sessions_inclusive(self, day: date, count: int) -> tuple[date, ...]:
         """Return up to ``count`` open sessions ending on last open day <= ``day``."""
@@ -324,11 +348,9 @@ class BootstrapRuntimeContext:
             return empty_lake_frame(dataset_key)
         with self._slice_lock:
             cached = self._full_range_cache.get(dataset_key)
-        if cached is None:
-            fetched = fetch_all()
-            with self._slice_lock:
-                self._full_range_cache[dataset_key] = fetched
-                cached = fetched
+            if cached is None:
+                cached = fetch_all()
+                self._full_range_cache[dataset_key] = cached
         if cached.is_empty():
             return empty_lake_frame(dataset_key)
         sliced = cached.filter(pl.col("trade_date").dt.year() == year)
@@ -340,12 +362,40 @@ class BootstrapRuntimeContext:
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
         """Fetch and cache the paired ``(macro_us, rate_us)`` bootstrap frames once."""
         with self._slice_lock:
-            if self._fred_split_cache is not None:
-                return self._fred_split_cache
-        result = fetch_split()
-        with self._slice_lock:
-            self._fred_split_cache = result
-            return result
+            if self._fred_split_cache is None:
+                self._fred_split_cache = fetch_split()
+            return self._fred_split_cache
+
+
+def bootstrap_bar_quarter(
+    ctx: BootstrapRuntimeContext,
+    dataset_key: str,
+    year: int,
+    quarter: int,
+    fetch_dates: Callable[..., pl.DataFrame],
+) -> pl.DataFrame:
+    """Execute one quarterly slice of a daily bar dataset during bootstrap."""
+    start_month = (quarter - 1) * 3 + 1
+    end_month = quarter * 3
+    q_days = [
+        d
+        for d in ctx.open_days(year, dataset_key=dataset_key)
+        if start_month <= d.month <= end_month
+    ]
+    if not q_days:
+        return empty_lake_frame(dataset_key)
+    with (
+        ctx.dataset_tier_context(dataset_key),
+        ctx.field_omission_context(ctx.catalog_store, dataset_key=dataset_key),
+        ctx.borrow_tushare_client(ctx.source_settings) as client,
+    ):
+        return fetch_dates(
+            client=client,
+            reference_store=ctx.reference_store,
+            catalog_store=ctx.catalog_store,
+            trade_dates=q_days,
+            lake_reader=ctx.resolve_reader(),
+        )
 
 
 type DatasetIngestHandler = Callable[[IngestionRuntimeContext, date], WaveFetchBatch]
@@ -357,9 +407,9 @@ type DatasetAvailabilityPredicate = Callable[[IngestionRuntimeContext], bool]
 
 
 def _default_is_available(
-    required_sources: tuple[str, ...], ctx: IngestionRuntimeContext
+    required_sources: tuple[SourceId, ...], ctx: IngestionRuntimeContext
 ) -> bool:
-    return not ("tushare" in required_sources and not ctx.has_tushare)
+    return not (SourceId.TUSHARE in required_sources and not ctx.has_tushare)
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,7 +425,7 @@ class DatasetIngestionDescriptor:
     wave: WaveName
     criticality: CriticalityTier
     hard_dependencies: tuple[str, ...]
-    required_sources: tuple[str, ...]
+    required_sources: tuple[SourceId, ...]
     extract_and_shape: DatasetIngestHandler
     wave_overrides: Mapping[WaveName, DatasetIngestHandler] = field(
         default_factory=dict
@@ -386,6 +436,7 @@ class DatasetIngestionDescriptor:
     bootstrap_handler: DatasetBootstrapHandler | None = None
     quarterly_bootstrap_handler: DatasetQuarterlyBootstrapHandler | None = None
     availability_predicate: DatasetAvailabilityPredicate | None = None
+    optional_bootstrap_source: SourceId | None = None
 
     def is_available_for_wave(self, ctx: IngestionRuntimeContext) -> bool:
         """Return whether this dataset can produce a wave handler under ``ctx``."""
@@ -408,7 +459,7 @@ class DatasetIngestionDescriptor:
 def make_descriptor(
     dataset_key: str,
     *,
-    required_sources: tuple[str, ...],
+    required_sources: tuple[SourceId, ...],
     extract_and_shape: DatasetIngestHandler,
     wave_overrides: Mapping[WaveName, DatasetIngestHandler] | None = None,
     wave_override_predicates: Mapping[WaveName, DatasetAvailabilityPredicate]
@@ -416,6 +467,7 @@ def make_descriptor(
     bootstrap_handler: DatasetBootstrapHandler | None = None,
     quarterly_bootstrap_handler: DatasetQuarterlyBootstrapHandler | None = None,
     availability_predicate: DatasetAvailabilityPredicate | None = None,
+    optional_bootstrap_source: SourceId | None = None,
 ) -> DatasetIngestionDescriptor:
     """
     Build one ``DatasetIngestionDescriptor`` anchored to ``LAKE_DATASET_SPECS``.
@@ -436,6 +488,7 @@ def make_descriptor(
         bootstrap_handler=bootstrap_handler,
         quarterly_bootstrap_handler=quarterly_bootstrap_handler,
         availability_predicate=availability_predicate,
+        optional_bootstrap_source=optional_bootstrap_source,
     )
 
 
@@ -492,6 +545,49 @@ class DatasetDescriptorRegistry:
     def dataset_keys(self) -> tuple[str, ...]:
         """Return all registered dataset keys."""
         return tuple(self._by_key.keys())
+
+    def bootstrap_dataset_keys(
+        self,
+        *,
+        enabled_optional_sources: Collection[SourceId] = (),
+    ) -> tuple[str, ...]:
+        """Return topologically valid bootstrap keys given enabled optional sources."""
+        enabled = set(enabled_optional_sources)
+        ordered = [
+            key
+            for key, desc in self._by_key.items()
+            if desc.bootstrap_handler is not None
+            and (
+                desc.optional_bootstrap_source is None
+                or desc.optional_bootstrap_source in enabled
+            )
+        ]
+        # Stable topological ordering respecting hard_dependencies (e.g.
+        # idx_bar_daily & fut_cn_bar_daily before fut_index_basis_daily,
+        # fin_statement_vintages before fin_metric_vintages).
+        remaining = list(ordered)
+        selected_set = set(ordered)
+        resolved: list[str] = []
+        resolved_set: set[str] = set()
+        while remaining:
+            progressed = False
+            next_remaining: list[str] = []
+            for key in remaining:
+                spec = LAKE_DATASET_SPECS[key]
+                boot_deps = (
+                    set(spec.hard_dependencies) | set(spec.soft_ordering_dependencies)
+                ) & selected_set
+                if boot_deps <= resolved_set:
+                    resolved.append(key)
+                    resolved_set.add(key)
+                    progressed = True
+                else:
+                    next_remaining.append(key)
+            if not progressed:
+                resolved.extend(next_remaining)
+                break
+            remaining = next_remaining
+        return tuple(resolved)
 
     def build_wave_handlers(
         self, ctx: IngestionRuntimeContext

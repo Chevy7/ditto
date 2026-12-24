@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Protocol, TypeVar
 
 import polars as pl
@@ -22,12 +23,14 @@ __all__ = [
     "CnBondYieldProviderPort",
     "CnBondYieldResultPort",
     "CnbcBatchQuoteClientPort",
+    "EltdxEmergencyBarPort",
     "FredMacroSyncPort",
     "FundamentalFetcher",
     "FuyaoEmergencySourcePort",
     "MacroFetcher",
     "MarketFetcher",
     "MetadataFetcher",
+    "SourceId",
     "SourceRegistryPort",
     "TwelveDataClientPort",
     "TwelveDataFetchResultPort",
@@ -35,6 +38,21 @@ __all__ = [
 ]
 
 _TSource = TypeVar("_TSource")
+
+
+class SourceId(StrEnum):
+    """Canonical external data source identifiers registered in ``SourceRegistry``."""
+
+    TUSHARE = "tushare"
+    FRED = "fred"
+    CN_BOND = "cn_bond"
+    ELTDX = "eltdx"
+    TENCENT = "tencent"
+    BINANCE = "binance"
+    CNBC = "cnbc"
+    TWELVEDATA = "twelvedata"
+    YAHOO = "yahoo"
+    FUYAO = "fuyao"
 
 
 class MetadataFetcher(Protocol):
@@ -585,16 +603,16 @@ class CnBondYieldProviderPort(Protocol):
         ...
 
 
+class EltdxEmergencyBarPort(Protocol):
+    """Consumer-owned narrow port for local eltdx C0 emergency daily bar retrieval."""
+
+    def fetch_daily_bars(self, symbol: str, *, count: int = 10) -> Sequence[object]:
+        """Fetch trailing unadjusted daily bars for one security symbol."""
+        ...
+
+
 class FredMacroSyncPort(Protocol):
     """Consumer-owned narrow port for FRED/ALFRED US macro vintage retrieval."""
-
-    def __enter__(self) -> FredMacroSyncPort:
-        """Enter managed HTTP client lifecycle."""
-        ...
-
-    def __exit__(self, *args: object) -> None:
-        """Close underlying HTTP client resources."""
-        ...
 
     def fetch_alfred_vintages(
         self,
@@ -614,6 +632,10 @@ class FredMacroSyncPort(Protocol):
         last_sync_date: date | None = None,
     ) -> pl.DataFrame:
         """Incrementally sync ALFRED macro vintages up to ``target_date``."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying HTTP transport resources."""
         ...
 
 

@@ -1439,7 +1439,7 @@ def test_cross_market_shared_pool_basis_roll_and_resume_merge(
 ) -> None:
     """Verify pre-listing error raise, IF.CFX roll flag, client pool & disk merge."""
     from ditto_data.errors.network import SourceFetchError
-    from ditto_data.ingestion.descriptors.cross_market_macro import (
+    from ditto_data.ingestion.descriptors.cross_market import (
         load_bootstrap_cn_futures,
     )
     from ditto_data.sources.protocols import (

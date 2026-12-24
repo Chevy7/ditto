@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Self, TypeVar
 
 __all__ = ["SourceRegistry"]
@@ -25,6 +25,7 @@ class SourceRegistry:
         self._lock = threading.RLock()
         self._entries: dict[str, dict[type[Any], Any]] = {}
         self._factories: dict[str, dict[type[Any], tuple[Callable[[], Any], bool]]] = {}
+        self._shared_groups: dict[tuple[str, type[Any]], tuple[type[Any], ...]] = {}
         self._owned_instances: list[Any] = []
 
     def register(self, name: str, protocol: type[T], source: T) -> None:
@@ -34,6 +35,7 @@ class SourceRegistry:
             name_factories = self._factories.get(name)
             if name_factories is not None:
                 name_factories.pop(protocol, None)
+            self._shared_groups.pop((name, protocol), None)
 
     def register_factory(
         self,
@@ -49,6 +51,28 @@ class SourceRegistry:
             name_entries = self._entries.get(name)
             if name_entries is not None:
                 name_entries.pop(protocol, None)
+            self._shared_groups.pop((name, protocol), None)
+
+    def register_shared_factory(
+        self,
+        name: str,
+        protocols: Sequence[type[Any]],
+        factory: Callable[[], Any],
+        *,
+        owned: bool = True,
+    ) -> None:
+        """Register one lazy factory shared across multiple protocols for ``name``."""
+        group = tuple(dict.fromkeys(protocols))
+        if not group:
+            return
+        with self._lock:
+            name_factories = self._factories.setdefault(name, {})
+            name_entries = self._entries.get(name)
+            for proto in group:
+                name_factories[proto] = (factory, owned)
+                if name_entries is not None:
+                    name_entries.pop(proto, None)
+                self._shared_groups[(name, proto)] = group
 
     def has(self, name: str, protocol: type[Any]) -> bool:
         """Return whether an instance or factory exists for ``(name, protocol)``."""
@@ -73,7 +97,10 @@ class SourceRegistry:
                 return None
             factory, owned = name_factories[protocol]
             instance = factory()
-            self._entries.setdefault(name, {})[protocol] = instance
+            target_entries = self._entries.setdefault(name, {})
+            shared_group = self._shared_groups.get((name, protocol), (protocol,))
+            for proto in shared_group:
+                target_entries[proto] = instance
             if owned:
                 self._owned_instances.append(instance)
             return instance
@@ -111,7 +138,12 @@ class SourceRegistry:
         return results
 
     def close(self) -> None:
-        """Close all lazily instantiated clients owned by this registry."""
+        """
+        Close every lazily instantiated client owned by this registry.
+
+        Always attempts to close all remaining owned clients even if one raises;
+        re-raises the first close failure after teardown completes.
+        """
         with self._lock:
             instances = list(reversed(self._owned_instances))
             self._owned_instances.clear()
@@ -121,6 +153,7 @@ class SourceRegistry:
                     for proto in proto_map:
                         entries.pop(proto, None)
         seen: set[int] = set()
+        first_error: Exception | None = None
         for inst in instances:
             obj_id = id(inst)
             if obj_id in seen:
@@ -128,7 +161,13 @@ class SourceRegistry:
             seen.add(obj_id)
             close_fn = getattr(inst, "close", None)
             if callable(close_fn):
-                close_fn()
+                try:
+                    close_fn()
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+        if first_error is not None:
+            raise first_error
 
     def __enter__(self) -> Self:
         """Enter registry context."""

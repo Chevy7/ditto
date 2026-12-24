@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.ingestion.descriptors.cross_market_macro import (
+from ditto_data.ingestion.descriptors.cross_market import (
     _load_prior_dominant_contracts,
 )
 from ditto_data.ingestion.doctor import DataLakeDoctor

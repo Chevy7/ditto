@@ -63,6 +63,7 @@ from ditto_data.quality.protocols import (
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
+from ditto_data.sources.protocols import SourceRegistryPort
 from ditto_data.sources.source import DataSources
 from ditto_platform.foundation import (
     DataCache,
@@ -171,6 +172,12 @@ def _sources_provider() -> Provider:
         @provide
         def exchange_transformers(self) -> ExchangeTransformers:
             return ExchangeTransformers(tushare=MagicMock())
+
+        @provide
+        def source_registry_port(self) -> SourceRegistryPort:
+            from ditto_data.di.sources import build_lake_source_registry
+
+            return build_lake_source_registry()
 
     return SourcesProvider()
 

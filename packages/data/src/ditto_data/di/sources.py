@@ -27,12 +27,14 @@ from ditto_data.sources.protocols import (
     CapitalFetcher,
     CnbcBatchQuoteClientPort,
     CnBondYieldProviderPort,
+    EltdxEmergencyBarPort,
     FredMacroSyncPort,
     FundamentalFetcher,
     FuyaoEmergencySourcePort,
     MacroFetcher,
     MarketFetcher,
     MetadataFetcher,
+    SourceId,
     SourceRegistryPort,
     TwelveDataClientPort,
     YahooChartClientPort,
@@ -72,24 +74,24 @@ def _register_primary_sources(
 ) -> None:
     if tushare_source is not None:
         for proto in _TUSHARE_PROTOCOLS:
-            registry.register("tushare", proto, tushare_source)
+            registry.register(SourceId.TUSHARE, proto, tushare_source)
 
     if fred_source is not None:
         for proto in _FRED_PROTOCOLS:
-            registry.register("fred", proto, fred_source)
+            registry.register(SourceId.FRED, proto, fred_source)
     if source_settings is not None and source_settings.fred_api_key:
         fred_key = source_settings.fred_api_key
         registry.register_factory(
-            "fred",
+            SourceId.FRED,
             FredMacroSyncPort,
             lambda: MacroFredAdapter(api_key=fred_key),
         )
 
     if cn_bond_provider is not None:
-        registry.register("cn_bond", CnBondYieldProviderPort, cn_bond_provider)
+        registry.register(SourceId.CN_BOND, CnBondYieldProviderPort, cn_bond_provider)
     else:
         registry.register_factory(
-            "cn_bond",
+            SourceId.CN_BOND,
             CnBondYieldProviderPort,
             lambda: CnBondYieldProvider(provider_mode="auto"),
             owned=False,
@@ -97,11 +99,11 @@ def _register_primary_sources(
 
     if fuyao_source is not None:
         for proto in _FUYAO_PROTOCOLS:
-            registry.register("fuyao", proto, fuyao_source)
+            registry.register(SourceId.FUYAO, proto, fuyao_source)
     elif source_settings is not None and source_settings.fuyao_api_key:
         fuyao_settings = source_settings
         registry.register_factory(
-            "fuyao",
+            SourceId.FUYAO,
             FuyaoEmergencySourcePort,
             lambda: FuyaoSource(
                 client=FuyaoClient(
@@ -125,9 +127,9 @@ def build_lake_source_registry(
     Assemble the unified consumer-owned ``SourceRegistry`` across all 10 sources.
 
     Covers Tushare, FRED/ALFRED, ChinaBond/Eastmoney, eltdx, Tencent, Binance,
-    CNBC, TwelveData, Yahoo Chart, and Fuyao using lazy factories for network
-    clients so connection pools and circuit breakers are only materialized on
-    demand and closed deterministically via ``registry.close()``.
+    CNBC, TwelveData, Yahoo Chart, and Fuyao using lazy factories so connection
+    pools and circuit breakers are materialized on demand and deterministically
+    closed via ``registry.close()``.
     """
     registry = SourceRegistry()
     _register_primary_sources(
@@ -139,15 +141,19 @@ def build_lake_source_registry(
         cn_bond_provider=cn_bond_provider,
     )
 
-    registry.register_factory("binance", BinanceKlinesClientPort, BinanceVisionClient)
-    registry.register_factory("yahoo", YahooChartClientPort, YahooChartClient)
-    registry.register_factory("cnbc", CnbcBatchQuoteClientPort, CnbcBatchQuoteClient)
+    registry.register_factory(
+        SourceId.BINANCE, BinanceKlinesClientPort, BinanceVisionClient
+    )
+    registry.register_factory(SourceId.YAHOO, YahooChartClientPort, YahooChartClient)
+    registry.register_factory(
+        SourceId.CNBC, CnbcBatchQuoteClientPort, CnbcBatchQuoteClient
+    )
 
     td_api_key = (
         source_settings.twelvedata_api_key if source_settings is not None else ""
     )
     registry.register_factory(
-        "twelvedata",
+        SourceId.TWELVEDATA,
         TwelveDataClientPort,
         lambda: TwelveDataClient(api_key=td_api_key),
     )
@@ -155,23 +161,18 @@ def build_lake_source_registry(
     effective_settings = (
         source_settings if source_settings is not None else DataSourceSettings()
     )
-    registry.register_factory(
-        "eltdx",
-        IntradayBarSourcePort,
+
+    registry.register_shared_factory(
+        SourceId.ELTDX,
+        (IntradayBarSourcePort, EltdxEmergencyBarPort),
         lambda: EldtxIntradayAdapter(pool=EldtxClientPool(settings=effective_settings)),
-        owned=False,
+        owned=True,
     )
-    registry.register_factory(
-        "tencent",
-        IntradayFallbackBarSourcePort,
+    registry.register_shared_factory(
+        SourceId.TENCENT,
+        (IntradayFallbackBarSourcePort, LiveQuoteFallbackSourcePort),
         lambda: TencentIfzqFallbackSource(settings=effective_settings),
-        owned=False,
-    )
-    registry.register_factory(
-        "tencent",
-        LiveQuoteFallbackSourcePort,
-        lambda: TencentIfzqFallbackSource(settings=effective_settings),
-        owned=False,
+        owned=True,
     )
 
     return registry
@@ -238,18 +239,26 @@ class SourcesProvider(Provider):
     def source_registry(
         self,
         data_source_settings: DataSourceSettings,
-        tushare_source: TushareSource,
+        reference_store: ReferenceReaderPort,
         fred_source: FredSource | None,
         fuyao_source: FuyaoSource | None,
-        cn_bond_provider: CnBondYieldProviderPort,
     ) -> Iterator[SourceRegistry]:
         registry = build_lake_source_registry(
             source_settings=data_source_settings,
-            tushare_source=tushare_source,
             fred_source=fred_source,
             fuyao_source=fuyao_source,
-            cn_bond_provider=cn_bond_provider,
         )
+        if data_source_settings.tushare_token:
+            registry.register_shared_factory(
+                SourceId.TUSHARE,
+                _TUSHARE_PROTOCOLS,
+                lambda: TushareSource(
+                    settings=data_source_settings,
+                    token=data_source_settings.tushare_token,
+                    reference_store=reference_store,
+                ),
+                owned=True,
+            )
         yield registry
         registry.close()
 

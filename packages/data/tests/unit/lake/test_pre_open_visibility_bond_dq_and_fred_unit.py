@@ -9,6 +9,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.macro_indicators import FRED_INDICATORS
 from ditto_data.ingestion.fetchers.cn_macro import split_us_macro_and_rate_yields
 from ditto_data.ingestion.fetchers.etfs import (
     fetch_etf_bar_daily_dates,
@@ -28,7 +29,6 @@ from ditto_data.sources.bond.cn_bond_yield import (
 )
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.client import FredClient
-from ditto_data.sources.fred.indicators import FRED_INDICATORS
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock

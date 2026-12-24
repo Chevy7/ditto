@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -26,10 +26,10 @@ from ditto_data.ingestion.descriptors import (
     WaveFetchBatch,
     clamped_dataset_range,
 )
-from ditto_data.ingestion.descriptors.cross_market_macro import ingest_cn_rate_day
 from ditto_data.ingestion.descriptors.equities import (
     fetch_c0_bars_eltdx_emergency as _fetch_c0_eltdx,
 )
+from ditto_data.ingestion.descriptors.rates_macro import ingest_cn_rate_day
 from ditto_data.ingestion.fetchers.convertible_bonds import sync_cb_basic_and_profiles
 from ditto_data.ingestion.fetchers.equities import build_equity_adj_refetcher
 from ditto_data.ingestion.fetchers.etfs import build_etf_adj_refetcher
@@ -38,7 +38,7 @@ from ditto_data.ingestion.guards import (
     validate_explicit_data_roots,
 )
 from ditto_data.lake.cache import LakeHotCache
-from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.layout import LAKE_DATASET_SPECS, WaveName
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
@@ -65,6 +65,7 @@ from ditto_data.services.master_refresh import (
 from ditto_data.sources.protocols import (
     CnBondYieldProviderPort,
     FredMacroSyncPort,
+    SourceId,
     SourceRegistryPort,
 )
 from ditto_data.sources.registry import SourceRegistry
@@ -113,51 +114,12 @@ __all__ = [
 ]
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
-
-_DEFAULT_BOOTSTRAP_DATASETS: Final[tuple[str, ...]] = (
-    "idx_bar_daily",
-    "idx_global_bar_daily",
-    "idx_valuation_daily",
-    "fut_cn_bar_daily",
-    "fut_global_bar_daily",
-    "fut_index_basis_daily",
-    "crypto_bar_daily",
-    "idx_constituent_weight_monthly",
-    "ref_industry_intervals",
-    "ref_security_status_intervals",
-    "ref_margin_eligibility_intervals",
-    "corp_dividend_events",
-    "etf_dividend_events",
-    "fin_statement_vintages",
-    "fin_metric_vintages",
-    "fin_earnings_events",
-    "eq_bar_daily",
-    "eq_valuation_daily",
-    "eq_moneyflow_daily",
-    "eq_chip_distribution_daily",
-    "etf_bar_daily",
-    "etf_nav_daily",
-    "eq_limit_hit_daily",
-    "eq_dragon_tiger_seat_daily",
-    "idx_sector_moneyflow_daily",
-    "eq_margin_daily",
-    "corp_equity_pledge_weekly",
-    "corp_share_unlock_events",
-    "corp_repurchase_events",
-    "corp_holder_count_events",
-    "corp_insider_trade_events",
-    "rate_cn_yield_daily",
-    "rate_exchange_repo_daily",
-    "cb_bar_daily",
-    "macro_cn_indicator_vintages",
-    "fx_bar_daily",
-    "commodity_spot_bar_daily",
-)
+_TSource = TypeVar("_TSource")
 
 CANONICAL_BOOTSTRAP_DATASETS: Final[tuple[str, ...]] = (
-    *_DEFAULT_BOOTSTRAP_DATASETS,
-    "macro_us_indicator_vintages",
-    "rate_us_yield_daily",
+    DEFAULT_DESCRIPTOR_REGISTRY.bootstrap_dataset_keys(
+        enabled_optional_sources=(SourceId.FRED,)
+    )
 )
 
 _wave_shared_tushare_client: ContextVar[TushareClient | None] = ContextVar(
@@ -174,6 +136,49 @@ def _clamped_bootstrap_range(
     dataset_key: str, start: date, end: date
 ) -> tuple[date, date] | None:
     return clamped_dataset_range(dataset_key, start, end)
+
+
+class _OverrideSourceRegistry:
+    """Non-mutating overlay placing explicit overrides ahead of a base registry."""
+
+    def __init__(
+        self,
+        base: SourceRegistryPort,
+        overrides: Mapping[tuple[str, type[Any]], Any],
+    ) -> None:
+        self._base = base
+        self._overrides = dict(overrides)
+
+    def try_get(self, name: str, protocol: type[_TSource]) -> _TSource | None:
+        key = (str(name), protocol)
+        if key in self._overrides:
+            return self._overrides[key]
+        return self._base.try_get(name, protocol)
+
+    def get(self, name: str, protocol: type[_TSource]) -> _TSource:
+        resolved = self.try_get(name, protocol)
+        if resolved is None:
+            return self._base.get(name, protocol)
+        return resolved
+
+    def has(self, name: str, protocol: type[object]) -> bool:
+        return (str(name), protocol) in self._overrides or self._base.has(
+            name, protocol
+        )
+
+    def get_all(self, protocol: type[_TSource]) -> list[_TSource]:
+        results: list[_TSource] = [
+            val for (_n, proto), val in self._overrides.items() if proto is protocol
+        ]
+        seen = {id(item) for item in results}
+        for item in self._base.get_all(protocol):
+            if id(item) not in seen:
+                results.append(item)
+                seen.add(id(item))
+        return results
+
+    def close(self) -> None:
+        self._base.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,7 +330,7 @@ def _run_tushare_wave_batch(
     dataset_key: str,
     fn: Callable[[TushareClient], pl.DataFrame],
     partition_key: str,
-    source: str = "tushare",
+    source: str = SourceId.TUSHARE,
     catalog_store: LakeCatalogStore | None = None,
     trade_date: date | None = None,
 ) -> WaveFetchBatch:
@@ -425,20 +430,15 @@ def _resolve_runtime_registry(
     *,
     cn_bond_provider: CnBondYieldProviderPort | None = None,
 ) -> SourceRegistryPort:
-    if source_registry is not None:
-        if (
-            cn_bond_provider is not None
-            and isinstance(source_registry, SourceRegistry)
-            and not source_registry.has("cn_bond", CnBondYieldProviderPort)
-        ):
-            source_registry.register(
-                "cn_bond", CnBondYieldProviderPort, cn_bond_provider
-            )
-        return source_registry
-    registry = SourceRegistry()
-    if cn_bond_provider is not None:
-        registry.register("cn_bond", CnBondYieldProviderPort, cn_bond_provider)
-    return registry
+    base: SourceRegistryPort = (
+        source_registry if source_registry is not None else SourceRegistry()
+    )
+    if cn_bond_provider is None:
+        return base
+    return _OverrideSourceRegistry(
+        base,
+        {(str(SourceId.CN_BOND), CnBondYieldProviderPort): cn_bond_provider},
+    )
 
 
 def _make_ingestion_context(
@@ -517,6 +517,28 @@ def build_lake_wave_handlers(
     return descriptor_registry.build_wave_handlers(ctx)
 
 
+def _build_wave_overrides(
+    wave: WaveName,
+    *,
+    reference_store: ReferenceReaderPort | None,
+    catalog_store: LakeCatalogStore | None,
+    source_settings: DataSourceSettings | None,
+    source_registry: SourceRegistryPort | None,
+    cn_bond_provider: CnBondYieldProviderPort | None = None,
+    lake_reader: LakePartitionReader | None = None,
+    descriptor_registry: DatasetDescriptorRegistry = DEFAULT_DESCRIPTOR_REGISTRY,
+) -> dict[str, Callable[[date], WaveFetchBatch]]:
+    ctx = _make_ingestion_context(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        source_settings=source_settings,
+        source_registry=source_registry,
+        cn_bond_provider=cn_bond_provider,
+        lake_reader=lake_reader,
+    )
+    return descriptor_registry.build_wave_override_handlers(wave, ctx)
+
+
 def build_lake_wave3_handlers(
     *,
     cn_bond_provider: CnBondYieldProviderPort | None = None,
@@ -528,15 +550,16 @@ def build_lake_wave3_handlers(
     descriptor_registry: DatasetDescriptorRegistry = DEFAULT_DESCRIPTOR_REGISTRY,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Wave 3 strict overrides (CN rate, CN macro, and 3d ETF NAV coalesce)."""
-    ctx = _make_ingestion_context(
+    return _build_wave_overrides(
+        "wave3",
         reference_store=reference_store,
         catalog_store=catalog_store,
         source_settings=source_settings,
         source_registry=source_registry,
         cn_bond_provider=cn_bond_provider,
         lake_reader=lake_reader,
+        descriptor_registry=descriptor_registry,
     )
-    return descriptor_registry.build_wave_override_handlers("wave3", ctx)
 
 
 def build_lake_wave4_handlers(
@@ -549,14 +572,15 @@ def build_lake_wave4_handlers(
     descriptor_registry: DatasetDescriptorRegistry = DEFAULT_DESCRIPTOR_REGISTRY,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Wave 4 pre-open multi-session re-read overrides."""
-    ctx = _make_ingestion_context(
+    return _build_wave_overrides(
+        "wave4",
         reference_store=reference_store,
         catalog_store=catalog_store,
         source_settings=source_settings,
         source_registry=source_registry,
         lake_reader=lake_reader,
+        descriptor_registry=descriptor_registry,
     )
-    return descriptor_registry.build_wave_override_handlers("wave4", ctx)
 
 
 def build_lake_weekly_handlers(
@@ -568,13 +592,14 @@ def build_lake_weekly_handlers(
     descriptor_registry: DatasetDescriptorRegistry = DEFAULT_DESCRIPTOR_REGISTRY,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Weekly wave overrides (global indices and weekly equity pledge)."""
-    ctx = _make_ingestion_context(
+    return _build_wave_overrides(
+        "weekly",
         reference_store=reference_store,
         catalog_store=catalog_store,
         source_settings=source_settings,
         source_registry=source_registry,
+        descriptor_registry=descriptor_registry,
     )
-    return descriptor_registry.build_wave_override_handlers("weekly", ctx)
 
 
 def build_lake_monthly_handlers(
@@ -587,14 +612,15 @@ def build_lake_monthly_handlers(
     descriptor_registry: DatasetDescriptorRegistry = DEFAULT_DESCRIPTOR_REGISTRY,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Monthly wave overrides: 8-period financial rescan and 12-period TTM."""
-    ctx = _make_ingestion_context(
+    return _build_wave_overrides(
+        "monthly",
         reference_store=reference_store,
         catalog_store=catalog_store,
         source_settings=source_settings,
         source_registry=source_registry,
         lake_reader=lake_reader,
+        descriptor_registry=descriptor_registry,
     )
-    return descriptor_registry.build_wave_override_handlers("monthly", ctx)
 
 
 def refresh_trading_calendar(
@@ -708,13 +734,18 @@ def _select_bootstrap_datasets(
     dataset_keys: Sequence[str] | None,
     source_settings: DataSourceSettings,
     resolved_registry: SourceRegistryPort,
+    descriptor_registry: DatasetDescriptorRegistry,
 ) -> tuple[str, ...]:
     if dataset_keys is not None:
         return tuple(dataset_keys)
-    selected = list(_DEFAULT_BOOTSTRAP_DATASETS)
-    if source_settings.fred_api_key or resolved_registry.has("fred", FredMacroSyncPort):
-        selected.extend(("macro_us_indicator_vintages", "rate_us_yield_daily"))
-    return tuple(selected)
+    optional_sources: list[SourceId] = []
+    if source_settings.fred_api_key or resolved_registry.has(
+        SourceId.FRED, FredMacroSyncPort
+    ):
+        optional_sources.append(SourceId.FRED)
+    return descriptor_registry.bootstrap_dataset_keys(
+        enabled_optional_sources=optional_sources
+    )
 
 
 def build_lake_bootstrap_fetchers(
@@ -767,7 +798,7 @@ def build_lake_bootstrap_fetchers(
     )
 
     selected_keys = _select_bootstrap_datasets(
-        dataset_keys, source_settings, resolved_registry
+        dataset_keys, source_settings, resolved_registry, descriptor_registry
     )
     dispatch = descriptor_registry.build_bootstrap_dispatch(ctx)
 

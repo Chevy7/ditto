@@ -14,8 +14,10 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services import lake_runtime
 from ditto_data.services.lake_runtime import (
+    WaveFetchBatch,
     build_lake_bootstrap_fetchers,
     build_lake_runtime,
+    build_lake_wave3_handlers,
     build_lake_wave_handlers,
     run_readonly_proxy_probe,
 )
@@ -722,7 +724,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
 
     monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _ResumeClient)
     monkeypatch.setattr(
-        "ditto_data.ingestion.descriptors.cross_market_macro.fetch_index_futures_basis_range",
+        "ditto_data.ingestion.descriptors.cross_market.fetch_index_futures_basis_range",
         _stub_basis,
     )
 
@@ -1521,3 +1523,308 @@ def test_today_follows_shanghai_wall_clock(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(lake_runtime, "datetime", _FrozenClock)
     assert lake_runtime._today() == date(2026, 12, 18)
+
+
+@pytest.mark.unit
+def test_fred_singleton_survives_multi_day_waves_and_bootstrap_until_registry_close(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #1: FRED singleton from SourceRegistry is never closed mid-run."""
+    import httpx
+    from ditto_data.di.sources import build_lake_source_registry
+    from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
+    from ditto_data.sources.protocols import FredMacroSyncPort, SourceId
+    from ditto_data.sources.throttle import MinIntervalThrottle
+
+    monkeypatch.setattr(MinIntervalThrottle, "wait", lambda self: None)
+
+    def _fake_get(
+        self: httpx.Client,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        del params, kwargs
+        assert not self.is_closed, "FRED httpx.Client closed prematurely"
+        return httpx.Response(
+            200,
+            json={"observations": []},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", _fake_get)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    settings = DataSourceSettings(tushare_token="tok", fred_api_key="test-fred-key")
+    registry = build_lake_source_registry(source_settings=settings)
+
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=settings,
+        source_registry=registry,
+    )
+    # Day 1 + Day 2 wave calls share the same singleton without closing its HTTP pool.
+    handlers["rate_us_yield_daily"](date(2026, 6, 4))
+    handlers["macro_us_indicator_vintages"](date(2026, 6, 4))
+    handlers["rate_us_yield_daily"](date(2026, 6, 5))
+    handlers["macro_us_indicator_vintages"](date(2026, 6, 5))
+
+    adapter = registry.get(SourceId.FRED, FredMacroSyncPort)
+    assert isinstance(adapter, MacroFredAdapter)
+    assert not adapter._client._client.is_closed
+
+    # Bootstrap pair also reuses the singleton without closing it.
+    fetchers = build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=settings,
+        source_registry=registry,
+        year_range=(2026, 2026),
+    )
+    fetchers.yearly_dataset_fetcher("rate_us_yield_daily", 2026)
+    fetchers.yearly_dataset_fetcher("macro_us_indicator_vintages", 2026)
+    assert not adapter._client._client.is_closed
+
+    registry.close()
+    assert adapter._client._client.is_closed
+
+
+@pytest.mark.unit
+def test_fred_wave_cache_is_thread_safe_under_concurrent_wave4(
+    tmp_path: Path,
+) -> None:
+    """Correctness #2: concurrent Wave 4 FRED tasks share exactly one sync call."""
+    import threading
+    import time
+
+    from ditto_data.ingestion.wave_scheduler import (
+        DataLakeWaveScheduler,
+        WaveSchedulerHooks,
+        WaveTaskPayload,
+    )
+    from ditto_data.lake.reader import LakePartitionReader
+    from ditto_data.lake.writer import LakePartitionWriter
+    from ditto_data.sources.protocols import FredMacroSyncPort, SourceId
+    from ditto_data.sources.registry import SourceRegistry
+
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 6, 4), True),
+            (date(2026, 6, 5), True),
+            (date(2026, 6, 8), True),
+        ],
+    )
+
+    call_count = 0
+    count_lock = threading.Lock()
+
+    class _SlowFredStub:
+        def sync_alfred_incremental(
+            self,
+            codes: list[str],
+            *,
+            target_date: date | None = None,
+            existing_frame: pl.DataFrame | None = None,
+            last_sync_date: date | None = None,
+            initial_start: date | None = None,
+        ) -> pl.DataFrame:
+            nonlocal call_count
+            del codes, target_date, existing_frame, last_sync_date, initial_start
+            time.sleep(0.05)
+            with count_lock:
+                call_count += 1
+            return pl.DataFrame(
+                {
+                    "indicator_code": ["DGS10", "CPIAUCSL"],
+                    "obs_date": [date(2026, 6, 4), date(2026, 5, 1)],
+                    "realtime_start": [date(2026, 6, 4), date(2026, 6, 4)],
+                    "value": [4.25, 314.0],
+                }
+            )
+
+        def close(self) -> None:
+            return None
+
+    registry = SourceRegistry()
+    registry.register(SourceId.FRED, FredMacroSyncPort, _SlowFredStub())
+    settings = DataSourceSettings(tushare_token="tok", fred_api_key="test-fred-key")
+    reader = LakePartitionReader(lake_root)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+    raw_wave_handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=settings,
+        source_registry=registry,
+        lake_reader=reader,
+    )
+
+    def _adapt(
+        fn: Callable[[date], WaveFetchBatch],
+    ) -> Callable[[date], WaveTaskPayload]:
+        def _wrapped(d: date) -> WaveTaskPayload:
+            b = fn(d)
+            return WaveTaskPayload(
+                frame=b.frame,
+                partition_key=b.partition_key,
+                source=b.source,
+                degraded_reason=b.degraded_reason,
+                optional_skip=b.optional_skip,
+                replace_window=b.replace_window,
+                merge_existing=b.merge_existing,
+                coalesce_columns=b.coalesce_columns,
+            )
+
+        return _wrapped
+
+    scheduler = DataLakeWaveScheduler(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            ds: _adapt(raw_wave_handlers[ds])
+            for ds in ("rate_us_yield_daily", "macro_us_indicator_vintages")
+        },
+    ).with_hooks(WaveSchedulerHooks(max_workers=3))
+    report = scheduler.run_wave(
+        "wave4",
+        target_date=date(2026, 6, 5),
+        only_datasets=("rate_us_yield_daily", "macro_us_indicator_vintages"),
+    )
+    assert report.failed_datasets == ()
+    assert call_count == 1
+
+
+@pytest.mark.unit
+def test_runtime_registry_cn_bond_override_and_fail_closed_missing_sources(
+    tmp_path: Path,
+) -> None:
+    """Correctness #4: cn_bond override wins without mutation; missing sources fail."""
+    from typing import TypeVar
+
+    from ditto_data.di.sources import build_lake_source_registry
+    from ditto_data.errors.network import SourceConfigurationError
+    from ditto_data.sources.bond.cn_bond_yield import CnBondYieldFetchResult
+    from ditto_data.sources.protocols import CnBondYieldProviderPort, SourceId
+    from ditto_data.sources.registry import SourceRegistry
+
+    _T = TypeVar("_T")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    override_calls: list[tuple[date, date]] = []
+
+    class _OverrideCnBond:
+        def fetch(
+            self,
+            *,
+            start_date: date,
+            end_date: date,
+            prior_frame: pl.DataFrame | None = None,
+            carry_forward_days_used: int = 0,
+        ) -> CnBondYieldFetchResult:
+            del prior_frame, carry_forward_days_used
+            override_calls.append((start_date, end_date))
+            return CnBondYieldFetchResult(
+                frame=pl.DataFrame(
+                    {
+                        "indicator_code": ["CN_BOND_YIELD_10Y"],
+                        "obs_date": [end_date],
+                        "period_end": [end_date],
+                        "available_date": [end_date],
+                        "value": [0.021],
+                        "frequency": ["daily"],
+                        "source": ["override_stub"],
+                    }
+                ),
+                provider_used="override_stub",
+                degraded=False,
+                severity="OK",
+            )
+
+    class _CustomRegistryPort:
+        def __init__(self) -> None:
+            self.default_provider = _OverrideCnBond()
+
+        def get(self, name: str, protocol: type[_T]) -> _T:
+            raise ValueError(f"missing {name}:{protocol.__name__}")
+
+        def try_get(self, name: str, protocol: type[_T]) -> _T | None:
+            del name, protocol
+            return None
+
+        def get_all(self, protocol: type[_T]) -> list[_T]:
+            del protocol
+            return []
+
+        def has(self, name: str, protocol: type[Any]) -> bool:
+            del name, protocol
+            return False
+
+        def close(self) -> None:
+            return None
+
+    override = _OverrideCnBond()
+    # (a) Overrides real build_lake_source_registry() without mutating it.
+    base_reg = build_lake_source_registry()
+    before_provider = base_reg.get(SourceId.CN_BOND, CnBondYieldProviderPort)
+    w3 = build_lake_wave3_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        cn_bond_provider=override,
+        source_registry=base_reg,
+    )
+    batch = w3["rate_cn_yield_daily"](date(2026, 6, 5))
+    assert batch.source == "override_stub"
+    assert base_reg.get(SourceId.CN_BOND, CnBondYieldProviderPort) is before_provider
+
+    # (b) Overrides custom non-SourceRegistry SourceRegistryPort.
+    custom_port = _CustomRegistryPort()
+    w3_custom = build_lake_wave3_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        cn_bond_provider=override,
+        source_registry=custom_port,
+    )
+    assert w3_custom["rate_cn_yield_daily"](date(2026, 6, 5)).source == "override_stub"
+    assert len(override_calls) == 2
+
+    # (c) Missing cn_bond in strict Wave 3 / bootstrap fails closed.
+    empty_reg = SourceRegistry()
+    w3_missing = build_lake_wave3_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_registry=empty_reg,
+    )
+    with pytest.raises(SourceConfigurationError, match="CN bond yield provider"):
+        w3_missing["rate_cn_yield_daily"](date(2026, 6, 5))
+
+    boot_missing = build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fk"),
+        source_registry=empty_reg,
+        year_range=(2026, 2026),
+    )
+    with pytest.raises(SourceConfigurationError, match="CN bond yield provider"):
+        boot_missing.yearly_dataset_fetcher("rate_cn_yield_daily", 2026)
+
+    # (d) Configured fred_api_key without registered FRED source fails closed.
+    with pytest.raises(SourceConfigurationError, match="FRED"):
+        boot_missing.yearly_dataset_fetcher("rate_us_yield_daily", 2026)
+
+    w_missing = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fk"),
+        source_registry=empty_reg,
+    )
+    with pytest.raises(SourceConfigurationError, match="FRED"):
+        w_missing["rate_us_yield_daily"](date(2026, 6, 5))

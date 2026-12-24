@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
+import pytest
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
@@ -344,3 +345,49 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     assert out_fail.status == "failed"
     assert out_fail.error_message is not None
     assert "boom on day 4" in out_fail.error_message
+
+
+@pytest.mark.unit
+def test_cli_services_wave_context_closes_source_registry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #5: build_cli_services closes SourceRegistry on wave exit."""
+    from ditto_application.processes.ingestion import cli_facade
+    from ditto_data.config import DataSourceSettings
+    from ditto_data.di.sources import build_lake_source_registry
+    from ditto_data.sources.registry import SourceRegistry
+
+    close_calls: list[int] = []
+    real_build = build_lake_source_registry
+
+    def _tracked_build(
+        source_settings: DataSourceSettings | None = None,
+    ) -> SourceRegistry:
+        reg = real_build(source_settings=source_settings)
+        orig_close = reg.close
+
+        def _counting_close() -> None:
+            close_calls.append(1)
+            orig_close()
+
+        monkeypatch.setattr(reg, "close", _counting_close)
+        return reg
+
+    monkeypatch.setattr(cli_facade, "build_lake_source_registry", _tracked_build)
+    _, _, _, scheduler = cli_facade.build_cli_services(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    # Normal wave exit closes the registry.
+    scheduler.run_wave(
+        "wave3", target_date=date(2026, 5, 5), only_datasets=("rate_cn_yield_daily",)
+    )
+    assert len(close_calls) == 1
+
+    # Exception inside wave context still closes the registry.
+    ctx_factory = scheduler._wave_context_factory
+    assert ctx_factory is not None
+    with pytest.raises(RuntimeError, match="boom"), ctx_factory():
+        raise RuntimeError("boom")
+    assert len(close_calls) == 2

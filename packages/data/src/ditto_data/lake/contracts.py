@@ -18,13 +18,15 @@ from typing import Final
 from ditto_platform.foundation import json_dumps
 
 from ditto_data.lake._field_contracts import (
+    CORPORATE_EVENT_FIELD_CONTRACTS,
     CROSS_MARKET_MACRO_FIELD_CONTRACTS,
     EQUITY_FIELD_CONTRACTS,
     ETF_CB_INDEX_FIELD_CONTRACTS,
-    FINANCIALS_EVENTS_FIELD_CONTRACTS,
+    FINANCIAL_FIELD_CONTRACTS,
     FieldDimension,
     LakeFieldContract,
 )
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 
 __all__ = [
     "LAKE_FIELD_CONTRACTS",
@@ -49,54 +51,13 @@ PARQUET_SCHEMA_VERSION: Final[str] = "lake-v2-canonical-2"
 _ALL_DOMAIN_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
     **EQUITY_FIELD_CONTRACTS,
     **ETF_CB_INDEX_FIELD_CONTRACTS,
-    **FINANCIALS_EVENTS_FIELD_CONTRACTS,
+    **FINANCIAL_FIELD_CONTRACTS,
+    **CORPORATE_EVENT_FIELD_CONTRACTS,
     **CROSS_MARKET_MACRO_FIELD_CONTRACTS,
 }
 
-_CANONICAL_CONTRACT_ORDER: Final[tuple[str, ...]] = (
-    "eq_bar_daily",
-    "eq_valuation_daily",
-    "eq_moneyflow_daily",
-    "eq_chip_distribution_daily",
-    "eq_limit_hit_daily",
-    "eq_dragon_tiger_seat_daily",
-    "eq_margin_daily",
-    "etf_bar_daily",
-    "etf_nav_daily",
-    "etf_dividend_events",
-    "idx_bar_daily",
-    "idx_global_bar_daily",
-    "idx_valuation_daily",
-    "idx_constituent_weight_monthly",
-    "idx_sector_moneyflow_daily",
-    "fut_index_basis_daily",
-    "rate_cn_yield_daily",
-    "rate_us_yield_daily",
-    "fx_bar_daily",
-    "commodity_spot_bar_daily",
-    "fin_statement_vintages",
-    "fin_metric_vintages",
-    "fin_earnings_events",
-    "corp_dividend_events",
-    "corp_repurchase_events",
-    "corp_share_unlock_events",
-    "corp_insider_trade_events",
-    "corp_holder_count_events",
-    "corp_equity_pledge_weekly",
-    "ref_industry_intervals",
-    "ref_security_status_intervals",
-    "ref_margin_eligibility_intervals",
-    "macro_us_indicator_vintages",
-    "macro_cn_indicator_vintages",
-    "crypto_bar_daily",
-    "fut_global_bar_daily",
-    "fut_cn_bar_daily",
-    "cb_bar_daily",
-    "rate_exchange_repo_daily",
-)
-
 LAKE_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]] = {
-    key: _ALL_DOMAIN_CONTRACTS[key] for key in _CANONICAL_CONTRACT_ORDER
+    key: _ALL_DOMAIN_CONTRACTS[key] for key in LAKE_DATASET_SPECS
 }
 
 

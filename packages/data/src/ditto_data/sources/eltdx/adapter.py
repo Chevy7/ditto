@@ -245,6 +245,10 @@ class EldtxIntradayAdapter:
         self._pool = pool
         self._cst_clock = cst_clock
 
+    def close(self) -> None:
+        """Close the underlying eltdx socket pool."""
+        self._pool.close()
+
     def fetch_5m_bars(
         self,
         symbol: str,

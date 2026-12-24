@@ -641,8 +641,10 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     lake_market = app_provider.lake_market_reader(lake_query, ref_store, cat_store)
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, ref_store, cat_store, backup)
+    from ditto_data.di.sources import build_lake_source_registry
+
     wave_sources = app_provider.wave_scheduler_sources(
-        bond, DataSourceSettings(), fallback
+        bond, DataSourceSettings(), fallback, build_lake_source_registry()
     )
     sched = app_provider.data_lake_wave_scheduler(
         ref_store,

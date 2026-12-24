@@ -50,7 +50,7 @@ from ditto_data.quality.eltdx_market_sample_audit import (
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_runtime import (
-    _DEFAULT_BOOTSTRAP_DATASETS,
+    CANONICAL_BOOTSTRAP_DATASETS,
     _borrow_tushare_client,
     build_etf_adj_refetcher_for_settings,
     build_lake_monthly_handlers,
@@ -709,7 +709,10 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     assert "share_float" in NO_OFFSET_ENDPOINTS
     assert supports_offset_pagination("share_float") is False
     assert supports_offset_pagination("index_weight") is True
-    assert len(_DEFAULT_BOOTSTRAP_DATASETS) == 37  # + macro_us + rate_us = 39/39
+    from ditto_data.ingestion.descriptors import DEFAULT_DESCRIPTOR_REGISTRY
+
+    assert len(CANONICAL_BOOTSTRAP_DATASETS) == 39
+    assert len(DEFAULT_DESCRIPTOR_REGISTRY.bootstrap_dataset_keys()) == 37
 
     # 2. Real TushareClient skips outer bisection for offset-paginated index_weight
     #    (1 call per index over 365-day span instead of 10+ bisected calls).

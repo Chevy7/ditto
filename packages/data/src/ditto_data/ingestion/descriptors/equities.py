@@ -17,6 +17,7 @@ from ditto_data.ingestion.descriptors.types import (
     DatasetIngestionDescriptor,
     IngestionRuntimeContext,
     WaveFetchBatch,
+    bootstrap_bar_quarter,
     make_descriptor,
 )
 from ditto_data.ingestion.fetchers.equities import (
@@ -36,7 +37,7 @@ from ditto_data.ingestion.fetchers.equities_smart import (
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
-from ditto_data.sources.protocols import FuyaoEmergencySourcePort
+from ditto_data.sources.protocols import FuyaoEmergencySourcePort, SourceId
 
 __all__ = [
     "EQUITY_DESCRIPTORS",
@@ -283,7 +284,7 @@ def _fetch_fuyao_batch(
             f"Fuyao emergency fallback is standby (not enabled) for {dataset_key}",
             source="fuyao_fallback",
         )
-    fuyao_source = ctx.try_source("fuyao", FuyaoEmergencySourcePort)
+    fuyao_source = ctx.try_source(SourceId.FUYAO, FuyaoEmergencySourcePort)
     if fuyao_source is None:
         raise DataSourceError(
             f"Fuyao emergency source is not registered for {dataset_key}",
@@ -307,7 +308,7 @@ def has_c0_fallback_source(ctx: IngestionRuntimeContext) -> bool:
         return False
     has_fuyao = bool(
         (ctx.source_settings is not None and ctx.source_settings.fuyao_api_key)
-        or ctx.source_registry.has("fuyao", FuyaoEmergencySourcePort)
+        or ctx.source_registry.has(SourceId.FUYAO, FuyaoEmergencySourcePort)
     )
     return has_fuyao or ctx.eltdx_emergency_adapter is not None
 
@@ -328,7 +329,7 @@ def fetch_c0_fallback_batch(
         )
     has_fuyao = bool(
         (ctx.source_settings is not None and ctx.source_settings.fuyao_api_key)
-        or ctx.source_registry.has("fuyao", FuyaoEmergencySourcePort)
+        or ctx.source_registry.has(SourceId.FUYAO, FuyaoEmergencySourcePort)
     )
     if has_fuyao:
         try:
@@ -399,27 +400,9 @@ def _ingest_eq_bar_daily(
 def _bootstrap_eq_bar_quarter(
     ctx: BootstrapRuntimeContext, year: int, quarter: int
 ) -> pl.DataFrame:
-    start_month = (quarter - 1) * 3 + 1
-    end_month = quarter * 3
-    q_days = [
-        d
-        for d in ctx.open_days(year, dataset_key="eq_bar_daily")
-        if start_month <= d.month <= end_month
-    ]
-    if not q_days:
-        return empty_lake_frame("eq_bar_daily")
-    with (
-        ctx.dataset_tier_context("eq_bar_daily"),
-        ctx.field_omission_context(ctx.catalog_store, dataset_key="eq_bar_daily"),
-        ctx.borrow_tushare_client(ctx.source_settings) as client,
-    ):
-        return fetch_equity_daily_dates(
-            client=client,
-            reference_store=ctx.reference_store,
-            catalog_store=ctx.catalog_store,
-            trade_dates=q_days,
-            lake_reader=ctx.resolve_reader(),
-        )
+    return bootstrap_bar_quarter(
+        ctx, "eq_bar_daily", year, quarter, fetch_equity_daily_dates
+    )
 
 
 def _ingest_eq_margin_daily(
@@ -447,7 +430,7 @@ def _ingest_eq_margin_daily(
 EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     make_descriptor(
         "eq_bar_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         availability_predicate=lambda ctx: (
             ctx.has_tushare or has_c0_fallback_source(ctx)
         ),
@@ -466,7 +449,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_valuation_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "eq_valuation_daily",
             lambda c: fetch_equity_daily_basic_dates(
@@ -491,7 +474,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_moneyflow_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "eq_moneyflow_daily",
             lambda c: fetch_equity_moneyflow_dates(
@@ -514,7 +497,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_chip_distribution_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "eq_chip_distribution_daily",
             lambda c: fetch_equity_cyq_perf_dates(
@@ -537,7 +520,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_limit_hit_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "eq_limit_hit_daily",
             lambda c: fetch_smart_limit_list_dates(
@@ -560,7 +543,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_dragon_tiger_seat_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "eq_dragon_tiger_seat_daily",
             lambda c: fetch_smart_top_list_inst_dates(
@@ -583,7 +566,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "eq_margin_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=_ingest_eq_margin_daily,
         wave_overrides={
             "wave4": lambda ctx, d: _ingest_eq_margin_daily(
@@ -602,7 +585,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "ref_security_status_intervals",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "ref_security_status_intervals",
             lambda c: fetch_ref_security_status_intervals(
@@ -628,7 +611,7 @@ EQUITY_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "ref_margin_eligibility_intervals",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "ref_margin_eligibility_intervals",
             lambda c: fetch_ref_margin_eligibility_intervals(

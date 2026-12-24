@@ -627,13 +627,89 @@ class TestSourceRegistry:
             DatasetDescriptorRegistry([eq_desc, eq_desc], require_complete=False)
         with pytest.raises(ValueError, match="Incomplete"):
             DatasetDescriptorRegistry([eq_desc], require_complete=True)
+        from ditto_data.sources.protocols import SourceId
+
         bad_meta = DatasetIngestionDescriptor(
             dataset_key="eq_bar_daily",
             wave="wave2",
             criticality="C0",
             hard_dependencies=(),
-            required_sources=("tushare",),
+            required_sources=(SourceId.TUSHARE,),
             extract_and_shape=eq_desc.extract_and_shape,
         )
         with pytest.raises(ValueError, match="metadata mismatch"):
             DatasetDescriptorRegistry([bad_meta], require_complete=False)
+
+    def test_close_continues_after_error_and_recreates_owned_tencent_and_eltdx(
+        self,
+    ) -> None:
+        from typing import Any, cast
+
+        from ditto_data.config import DataSourceSettings
+        from ditto_data.di.sources import build_lake_source_registry
+        from ditto_data.intraday_cache.protocols import (
+            IntradayBarSourcePort,
+            IntradayFallbackBarSourcePort,
+            LiveQuoteFallbackSourcePort,
+        )
+        from ditto_data.sources.eltdx import EldtxIntradayAdapter
+        from ditto_data.sources.protocols import EltdxEmergencyBarPort, SourceId
+        from ditto_data.sources.tencent import TencentIfzqFallbackSource
+
+        closed_order: list[str] = []
+
+        class _Closeable:
+            def __init__(self, label: str, *, fail: bool = False) -> None:
+                self.label = label
+                self.fail = fail
+
+            def close(self) -> None:
+                closed_order.append(self.label)
+                if self.fail:
+                    raise RuntimeError(f"boom:{self.label}")
+
+        reg = SourceRegistry()
+        reg.register_factory(
+            "first", MetadataFetcher, lambda: cast(Any, _Closeable("first"))
+        )
+        reg.register_factory(
+            "second", MetadataFetcher, lambda: cast(Any, _Closeable("second"))
+        )
+        reg.register_factory(
+            "third",
+            MetadataFetcher,
+            lambda: cast(Any, _Closeable("third", fail=True)),
+        )
+        reg.get("first", MetadataFetcher)
+        reg.get("second", MetadataFetcher)
+        reg.get("third", MetadataFetcher)
+
+        with pytest.raises(RuntimeError, match="boom:third"):
+            reg.close()
+        assert closed_order == ["third", "second", "first"]
+
+        # Shared lazy singletons for eltdx & tencent close cleanly and recreate fresh.
+        lake_reg = build_lake_source_registry(
+            source_settings=DataSourceSettings(tushare_token="tok")
+        )
+        eltdx_bar = lake_reg.get(SourceId.ELTDX, IntradayBarSourcePort)
+        eltdx_emg = lake_reg.get(SourceId.ELTDX, EltdxEmergencyBarPort)
+        assert eltdx_bar is eltdx_emg
+        assert isinstance(eltdx_bar, EldtxIntradayAdapter)
+
+        tencent_bar = lake_reg.get(SourceId.TENCENT, IntradayFallbackBarSourcePort)
+        tencent_quote = lake_reg.get(SourceId.TENCENT, LiveQuoteFallbackSourcePort)
+        assert tencent_bar is tencent_quote
+        assert isinstance(tencent_bar, TencentIfzqFallbackSource)
+
+        tencent_client = tencent_bar._client
+        assert not tencent_client.is_closed
+        lake_reg.close()
+        assert tencent_client.is_closed
+
+        # Next access after close() materializes a fresh live client, not a closed one.
+        tencent_after = lake_reg.get(SourceId.TENCENT, IntradayFallbackBarSourcePort)
+        assert isinstance(tencent_after, TencentIfzqFallbackSource)
+        assert tencent_after is not tencent_bar
+        assert not tencent_after._client.is_closed
+        lake_reg.close()

@@ -40,6 +40,7 @@ from ditto_data.ingestion.fetchers.financials_incremental import (
 )
 from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.sources.protocols import SourceId
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -257,7 +258,7 @@ def _bootstrap_fin_metric_ttm(ctx: BootstrapRuntimeContext, _year: int) -> pl.Da
 FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     make_descriptor(
         "fin_statement_vintages",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "fin_statement_vintages",
             lambda c: fetch_equity_financial_raw_window(
@@ -289,7 +290,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "fin_metric_vintages",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "fin_metric_vintages",
             lambda c: fetch_equity_financial_ttm_incremental(
@@ -328,7 +329,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "fin_earnings_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "fin_earnings_events",
             lambda c: fetch_equity_earnings_events_range(
@@ -353,7 +354,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_dividend_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=_ingest_corp_dividend,
         bootstrap_handler=lambda ctx, _y: ctx.run_tushare(
             lambda c: fetch_ref_dividend_history(
@@ -368,7 +369,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_repurchase_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "corp_repurchase_events",
             lambda c: fetch_smart_repurchase_range(
@@ -393,7 +394,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_share_unlock_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "corp_share_unlock_events",
             lambda c: fetch_smart_share_float_range(
@@ -419,7 +420,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_holder_count_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "corp_holder_count_events",
             lambda c: fetch_smart_holder_window(
@@ -448,7 +449,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_insider_trade_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "corp_insider_trade_events",
             lambda c: fetch_smart_holder_window(
@@ -476,7 +477,7 @@ FINANCIALS_EVENTS_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "corp_equity_pledge_weekly",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=_ingest_pledge_weekly,
         wave_overrides={
             "weekly": lambda ctx, d: _ingest_pledge_weekly(

@@ -18,6 +18,8 @@ from ditto_data.ingestion.descriptors.types import (
     DatasetIngestionDescriptor,
     IngestionRuntimeContext,
     WaveFetchBatch,
+    bootstrap_bar_quarter,
+    finalize_non_trading_index_batch,
     make_descriptor,
 )
 from ditto_data.ingestion.fetchers.convertible_bonds import (
@@ -41,37 +43,15 @@ from ditto_data.ingestion.fetchers.indices_futures import (
     fetch_index_weights_range,
     fetch_ref_industry_member,
 )
-from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.sources.protocols import SourceId
 
 __all__ = [
     "ETF_CB_INDEX_DESCRIPTORS",
-    "finalize_non_trading_index_batch",
 ]
 
 _ETF_DIVIDEND_LOOKBACK_DAYS: Final[int] = 90
 _ETF_REREAD_SESSIONS: Final[int] = 3
 _INDEX_WEIGHTS_LOOKBACK_DAYS: Final[int] = 35
-
-
-def finalize_non_trading_index_batch(batch: WaveFetchBatch) -> WaveFetchBatch:
-    """Normalize partition key or optional_skip for non-trading-day index fetches."""
-    if batch.frame.is_empty():
-        return WaveFetchBatch(
-            frame=batch.frame,
-            partition_key=batch.partition_key,
-            source=batch.source,
-            degraded_reason=batch.degraded_reason,
-            optional_skip=True,
-        )
-    max_td = batch.frame.get_column("trade_date").max()
-    part_key = str(max_td.year) if isinstance(max_td, date) else batch.partition_key
-    return WaveFetchBatch(
-        frame=batch.frame,
-        partition_key=part_key,
-        source=batch.source,
-        degraded_reason=batch.degraded_reason,
-        optional_skip=batch.optional_skip,
-    )
 
 
 def _ingest_etf_bar_daily(
@@ -107,27 +87,9 @@ def _ingest_etf_bar_daily(
 def _bootstrap_etf_bar_quarter(
     ctx: BootstrapRuntimeContext, year: int, quarter: int
 ) -> pl.DataFrame:
-    start_month = (quarter - 1) * 3 + 1
-    end_month = quarter * 3
-    q_days = [
-        d
-        for d in ctx.open_days(year, dataset_key="etf_bar_daily")
-        if start_month <= d.month <= end_month
-    ]
-    if not q_days:
-        return empty_lake_frame("etf_bar_daily")
-    with (
-        ctx.dataset_tier_context("etf_bar_daily"),
-        ctx.field_omission_context(ctx.catalog_store, dataset_key="etf_bar_daily"),
-        ctx.borrow_tushare_client(ctx.source_settings) as client,
-    ):
-        return fetch_etf_bar_daily_dates(
-            client=client,
-            reference_store=ctx.reference_store,
-            catalog_store=ctx.catalog_store,
-            trade_dates=q_days,
-            lake_reader=ctx.resolve_reader(),
-        )
+    return bootstrap_bar_quarter(
+        ctx, "etf_bar_daily", year, quarter, fetch_etf_bar_daily_dates
+    )
 
 
 def _ingest_etf_nav_sessions(
@@ -214,7 +176,7 @@ def _bootstrap_idx_bar_year(ctx: BootstrapRuntimeContext, year: int) -> pl.DataF
 ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     make_descriptor(
         "etf_bar_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         availability_predicate=lambda ctx: (
             ctx.has_tushare
             or (
@@ -237,7 +199,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "etf_nav_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: replace(
             ctx.run_tushare(
                 "etf_nav_daily",
@@ -282,7 +244,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "etf_dividend_events",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "etf_dividend_events",
             lambda c: fetch_etf_dividend_range(
@@ -307,7 +269,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "cb_bar_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "cb_bar_daily",
             lambda c: fetch_cb_bar_daily_dates(
@@ -328,7 +290,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "rate_exchange_repo_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "rate_exchange_repo_daily",
             lambda c: fetch_rate_exchange_repo_daily_dates(
@@ -349,7 +311,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "idx_bar_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         availability_predicate=lambda ctx: (
             ctx.has_tushare or has_c0_fallback_source(ctx)
         ),
@@ -358,7 +320,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "idx_valuation_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "idx_valuation_daily",
             lambda c: fetch_index_valuation_range(
@@ -383,7 +345,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "idx_constituent_weight_monthly",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "idx_constituent_weight_monthly",
             lambda c: fetch_index_weights_range(
@@ -408,7 +370,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "idx_sector_moneyflow_daily",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, d: ctx.run_tushare(
             "idx_sector_moneyflow_daily",
             lambda c: fetch_smart_industry_flow_day(
@@ -432,7 +394,7 @@ ETF_CB_INDEX_DESCRIPTORS: Final[tuple[DatasetIngestionDescriptor, ...]] = (
     ),
     make_descriptor(
         "ref_industry_intervals",
-        required_sources=("tushare",),
+        required_sources=(SourceId.TUSHARE,),
         extract_and_shape=lambda ctx, _d: ctx.run_tushare(
             "ref_industry_intervals",
             lambda c: fetch_ref_industry_member(
