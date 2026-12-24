@@ -303,6 +303,8 @@ def run_phase_steps(
     *,
     max_workers: int,
     fail_fast: bool = True,
+    inherit_env: bool = True,
+    unset_env: Sequence[str] = (),
     out_s: Any = None,
     err_s: Any = None,
 ) -> tuple[bool, list[dict[str, Any]], dict[str, int]]:
@@ -312,7 +314,9 @@ def run_phase_steps(
     log_out = sys.stdout if out_s is None else out_s
     log_err = sys.stderr if err_s is None else err_s
     gate = _PhaseCancellation()
-    full_env = {**os.environ, **env}
+    full_env = {**os.environ, **env} if inherit_env else dict(env)
+    for key in unset_env:
+        full_env.pop(key, None)
     failures: list[dict[str, Any]] = []
     durations: dict[str, int] = {}
     eff_workers = max(1, min(max_workers, len(steps)))
@@ -429,6 +433,7 @@ def run_static_phase(
         env,
         max_workers=min(6, max(_MIN_PARALLEL_CPUS, budget.cpu_count)),
         fail_fast=True,
+        inherit_env=False,
     )
     return ok
 
@@ -600,7 +605,13 @@ def _run_remainder_suite(
             flush=True,
         )
         ok_rem, _, _ = run_phase_steps(
-            root, (step,), rem_env, max_workers=1, fail_fast=True
+            root,
+            (step,),
+            rem_env,
+            max_workers=1,
+            fail_fast=True,
+            inherit_env=False,
+            unset_env=("MARKER_DUMP",),
         )
         if not ok_rem:
             return False
@@ -747,6 +758,10 @@ def _run_required_suites_with_dedup(
                     fast_report=fast_report,
                     scratch=scratch,
                 )
+        if ok and pre_sig is not None and _worktree_signature(root) != pre_sig:
+            ok = _run_full_required_fallback(
+                root, env, scratch=scratch, include_pit=include_pit
+            )
     except EvidenceError as err:
         print(
             f"verify: required-suite evidence failed: {err}",

@@ -274,13 +274,14 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
     }
     assert expected_static_union <= static_tasks
 
-    # CONTRACT_CONFORMANCE_FILES must exist on disk and match Taskfile.yml parity.
+    # CONTRACT_CONFORMANCE_FILES must exist on disk and match Taskfile.yml 2-way parity.
     con_cmd = " ".join(
         c for c in tasks["contract-conformance"]["cmds"] if isinstance(c, str)
     )
     for rel_contract in fc.CONTRACT_CONFORMANCE_FILES:
         assert (REPO_ROOT / rel_contract).is_file(), f"missing: {rel_contract}"
-        assert rel_contract in con_cmd
+    task_contract_files = {tok for tok in con_cmd.split() if tok.endswith(".py")}
+    assert task_contract_files == set(fc.CONTRACT_CONFORMANCE_FILES)
 
     # Production EvidencePaths mode wires --junitxml on test-fast and marker-dump step.
     ev = fc.EvidencePaths(
@@ -297,3 +298,28 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
     assert "contract-conformance" not in ev_labels
     fast_step = next(s for s in ev_pool if s.label == "test-fast")
     assert any(a == f"--junitxml={ev.fast_junit}" for a in fast_step.command)
+
+
+def test_run_phase_steps_unset_env_strips_parent_marker_dump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Child subprocess must not inherit MARKER_DUMP when stripped via unset_env."""
+    monkeypatch.setenv("MARKER_DUMP", "/tmp/should-not-leak.json")
+    probe = rm.AffectedStep(
+        "check-env",
+        [
+            sys.executable,
+            "-c",
+            "import os, sys; sys.exit(0 if 'MARKER_DUMP' not in os.environ else 9)",
+        ],
+    )
+    ok, fails, _ = fc.run_phase_steps(
+        tmp_path,
+        (probe,),
+        dict(os.environ),
+        max_workers=1,
+        inherit_env=False,
+        unset_env=("MARKER_DUMP",),
+    )
+    assert ok is True
+    assert fails == []

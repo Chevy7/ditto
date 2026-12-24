@@ -680,7 +680,7 @@ def _resolve_deleted_from_base(
     if base_err:
         return base_err
     if base_fb:
-        fb_owners.update(base.workspace.production_closure(base_fb) or base_fb)
+        fb_owners.update(base.workspace.production_closure(base_fb) | base_fb)
     base_all = base_reached | {q.as_posix().replace("\\", "/") for q in base_seeds}
     if any(p in base.opaque_modules for p in base_all):
         return "dynamic import in base prod closure"
