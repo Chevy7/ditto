@@ -2,21 +2,17 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **1 张活跃 `ready-for-agent` 票据**（[local-226](tickets/local-226.md)，`0` 张 `backlog`、`0` 张 `needs-triage`）。前期全部 22 个功能与硬化原子批次（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217..219`、前端 Stage S2/S3 `local-202..203`、16 年全史回补 `local-220`、Phase G5–G8 `local-221..224`、Stage S4 `local-204`、Stage S5 `local-216` 以及 Pre-`v0.1.0` 工程封板硬化 `local-225` `H1 → H2 → H3`）均已完成合入与本机 Mac mini `:8100` 实盘切版核销；**当前唯一无阻塞研发 Frontier 为全栈深模块架构终极纯化票 [local-226](tickets/local-226.md)（`A1 → A2 → A3 → A4 → A5` 五批次净减 `1.2万–1.8万` 行冗余代码），收官后统一签发 `v0.1.0` Tag 并冻结基础架构演进**。
+- **当前队列收敛状态**：全仓共 **0 张活跃 `ready-for-agent` 票据**（`0` 张 `backlog`、`0` 张 `needs-triage`）。前期全部 22 个功能与硬化原子批次及终局架构纯化收官票 `local-226`（`A1 → A2 → A3 → A4 → A5` 全部 5 批次，PR `#131`–`#136`）均已完成合入与本机 Mac mini `:8100` 实盘切版验收并核销（按维护者指令暂不打 `v0.1.0` Tag）。
 - **编号水位**：历史与现行编号已使用至 `local-226`；新建票面从 **`local-227`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（全栈深模块架构终极纯化）：`v0.1.0` 满分封板收官（1 票 · 5 批次）
+## 一、当前活跃主线（已收官 · 0 活跃票据）
 
-在前期 22 个功能与硬化批次全线完结（总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）基础上，结合首席全栈量化架构评审与《软件设计的哲学》（APOSD 全规则 & 16 项红旗警报）穿透审计，立项唯一终局架构纯化票 [local-226](tickets/local-226.md)，通过 5 个净减代码原子批次消除一切残余偶然复杂度后签发 `v0.1.0` Tag：
+全栈深模块架构终极纯化票 `local-226`（`A1 → A2 → A3 → A4 → A5`，总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）已全部合入 `main` 并完成常开 Mac mini `:8100` 实盘切版验真（`899592918`）；当前研发队列已清零，进入长期“架构冻结、专注量化研究与实盘复盘”阶段（`v0.1.0` Tag 按维护者指令暂不签发）。
 
-| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
-| --- | --- | --- | --- |
-| [local-226](tickets/local-226.md) | **全栈深模块架构终极纯化（APOSD 100 分收官）**：策略第三积木 `0..1` 量纲合流与顶层异常聚合（删 20 路由局部重抛与业务 `v3` 后缀）、拆除零 I/O 研究域 `App*` 镜像假想接缝与 v1 双轨死分支、校准机械 Lint 并解耦声明式数据湖波次/源注册表引擎、深拆盘后信号/Paper 跟跑三模块与内部 `QueryClock` 闭环、及前端 5 薄 Workflow 裁撤/Barrel 封口/声明式状态消错（`A1 → A2 → A3 → A4 → A5`） | `ready-for-agent` · **当前唯一无阻塞研发 Frontier（5 批次规格已锁定）** | 无阻塞（前置 `local-225` 已核销）；零新增依赖、零 SQLite `user_version` 破坏迁移，累计净减 `1.2万–1.8万` LOC 后执行本机终验并签发 `v0.1.0` Tag |
-
-### 1.1 前期已完结的 22 批次基线记录表（`local-221..225` 全部核销）
+### 1.1 已完结的 27 批次基线记录表（`local-221..226` 全部核销）
 
 | 顺序 | 所属票号 | 批次代号 | 核心交付物与边界 | 前置解锁条件 |
 | --- | --- | --- | --- | --- |
@@ -42,12 +38,21 @@
 | 20 | `local-225` | **`H1`** | 卸载 `orjson`（直接生产依赖 `26 → 25`）、切换 `pydantic_core.to_json` + 标准库 `json` 单轨规范原语、清空 `osv-scanner.toml` 全部豁免 + Ruff `TID251` 封口 | **已完成（PR #126，`69de4647b`）** |
 | 21 | `local-225` | **`H2`** | `workstation v7 → v8` `strategy_trial_dedup` 同事务幂等去重（退役脱管 JSON）+ 二维网格逐点去重 + Walk-Forward 元策略独立计次与封板前审计归零 + `ResearchClient` 默认真只读 | **已完成（PR #127，`94148ef7b`）** |
 | 22 | `local-225` | **`H3`** | 前端 `QueryClock` 绑定 `reference` 开市日历与跨日/代际精确缓存失效 + `workstation`/`reference` 逐写连接 `FULL` 耐久与短命线程连接释放 + 常开 Mac mini 可验证切版防盲退 + 补丁未覆盖提示与台账清空 | **已完成（PR #128 `d2df365f5` + `launchd` 加固 PR #129 `fbb78a4cb`，2026-12-24 已完成本机 `:8100` 实盘切版与波次补跑签收，核销 `local-225`）** |
+| 23 | `local-226` | **`A1`** | 策略第三积木 `0..1` 量纲合流（`breadth_min_ratio`/`trailing_stop_rate` + 存量反序列化兼容）+ 顶层 ASGI `AppError` 异常聚合（清退 20 路由局部重抛）+ 业务模块去 `v3` 后缀与 `ditto_data.pit` 提拔 | **已完成（PR #131，`b6dc22b96`）** |
+| 24 | `local-226` | **`A2`** | 拆除零 I/O 研究/验证域 `App*` 镜像契约与组合根搬运适配器 + 清退 v1 SQLite `DataCatalog` 与零消费死代码（净减 `31,458` 行） | **已完成（PR #132，`395bbc9af`）** |
+| 25 | `local-226` | **`A3`** | Ruff 复杂度/参数与分层 Docstring 规则校准 + 数据湖声明式 39 表 `DatasetDescriptorRegistry` 通用波次引擎 + 消费侧 `SourceRegistry` 反转（解除 `tach.toml` 跨市场外部源硬依赖） | **已完成（PR #133，`05503b38d`）** |
+| 26 | `local-226` | **`A4`** | 盘后信号/Paper 跟跑巨石深拆（`3,745 → 242` 行 + 6 个高内聚子模块）+ 执行现实规则层统一涨跌停回退推导 + `lake_market_lookup` 内部接口全面合流 `QueryClock(as_of_date, phase)` | **已完成（PR #134，`266eb875c`）** |
+| 27 | `local-226` | **`A5`** | 前端裁撤 5 个单域薄 `workflows` + 11 业务域 Barrel 封口与 SWC AST 门禁 + 全域 `queryOptions` 补齐 + 次日信号工作台 `QueryClock` 复合 `key` 声明式消错与三子 Hook 深拆 + 超长页提取 + 传输层反射减重（`operation-contracts.ts` `3,405 → 225` 行，首屏 JS 降至 `296.12 KiB`） | **已完成（PR #136，`899592918`，2026-12-24 已完成本机 Mac mini `:8100` 切版验收与 `doctor` 全绿，核销 `local-226`，暂不打 Tag）** |
 
 ---
 
 ## 二、已完结核销与候选池并入裁决留档
 
-2026-12-19 大清洗、Phase G1–G3、Stage S2/S3、Phase G5–G8、Stage S4/S5 及 Pre-`v0.1.0` 工程封板硬化复核出的已完结批次与独立微修复均已按维护者裁决核销或吸收进主线规格，不再保留碎片跟进票：
+2026-12-19 大清洗、Phase G1–G3、Stage S2/S3、Phase G5–G8、Stage S4/S5、Pre-`v0.1.0` 工程封板硬化及 APOSD 全栈深模块纯化复核出的已完结批次与独立微修复均已按维护者裁决核销或吸收进主线规格，不再保留碎片跟进票：
+
+- **`local-226`（全栈深模块架构终极纯化 · APOSD 100 分收官 `A1 → A2 → A3 → A4 → A5`，已全部合入并完成本机实盘切版核销）**：
+  - 5 个净减代码原子批次（`A1` PR #131 `b6dc22b96`、`A2` PR #132 `395bbc9af`、`A3` PR #133 `05503b38d`、`A4` PR #134 `266eb875c`、`A5` PR #136 `899592918`）全部独立通过三轴审查（Spec / Standards / Correctness）与远端 `CI gate` + `Deep CI gate` 合入 `main`，零新增第三方生产依赖（维持 `<= 25` 项、`osv-scanner.toml` 零豁免）、零破坏 SQLite `PRAGMA user_version`（`workstation v8` / `reference v3` / `lake_catalog v2`）与 39 表 Parquet 黄金湖物理布局。
+  - **2026-12-24 本机 Mac mini `:8100` 实盘切版签收**：在 `/Users/chevy/.local/share/ditto/releases/899592918` 完成离线依赖同步、生产构建（首屏 JS gzip `296.12 KiB / 300.00 KiB`、`transport` chunk `28.92 kB` / `8.53 kB gzip`）与 `deploy-macos --mode precheck`（39/39 表、`doctor_ok=true`、`sqlite_versions=v8/v3/v2`），执行 `deploy-macos --mode cutover --yes` 留存切版前热备 `ditto-core-20261224T103333314679Z.tar.gz` 并平滑切换 `org.ditto.workstation`；独立验证 `ditto data doctor` `ok: true`（349/349 Parquet 0 错、`watermarks=39/39`、`sqlite_integrity=ok`、`10.23 MB / 50 MB`）、`/healthz` & `/readyz` 200、`/api/v1/system/status` `git_sha=899592918` 且 `scheduler_alive=true`、`/api/v1/system/data-health` 39/39 表在位，以及全站 17/17 条权威路由返回 HTTP 200。本票正式核销退出工作树（原文永久留存于 `git show 899592918:docs/tasks/tickets/local-226.md`），按维护者指令不签发 Tag。
 
 - **`local-225`（Pre-`v0.1.0` 工程封板硬化：清退 `orjson` 单轨 JSON、DSR 试验计数同事务幂等与分层统计口径、`ResearchClient` 默认真只读、前端开市日历与跨日代际缓存、`workstation`/`reference` `FULL` 写入耐久、常开 Mac mini 可验证切版防盲退与补丁未覆盖提示 `H1 → H2 → H3`，已全部合入并核销）**：
   - `H1`（PR #126，`69de4647b`）：彻底卸载 `orjson`（直接生产依赖 `26 → 25`、`uv.lock` 零 `orjson`、`osv-scanner.toml` 全部 3 条豁免清零），ASGI 默认响应切至 `PydanticJSONResponse`（`pydantic_core.to_json`），平台层收口标准库 `json` 规范原语（兼容存量小浮点科学记数法摘要零漂移），并在 Ruff `TID251` 与 `package_hygiene.py` 永久封禁 `orjson`。
