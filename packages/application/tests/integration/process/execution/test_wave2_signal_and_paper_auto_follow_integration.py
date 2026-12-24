@@ -11,8 +11,10 @@ import pytest
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.signal_readiness_gate import (
     Wave2AutomationStores,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore

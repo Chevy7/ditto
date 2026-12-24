@@ -51,12 +51,14 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppValidationError,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.portfolio_netting import (
     NettedPortfolioPackageRequest,
-    Wave2EodSignalAutomation,
     build_netted_portfolio_package,
     carry_forward_signal_package,
     is_strategy_rebalance_due,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
+    Wave2EodSignalAutomation,
 )
 from ditto_application.processes.strategy._joint_backtest_loader import (
     SleeveTargetLoadRequest,
@@ -540,7 +542,9 @@ class StrategyPortfolioService:
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
-        ind_map = load_industry_map(self._lake_query, effective_date)
+        ind_map = load_industry_map(
+            self._lake_query, QueryClock.post_close(effective_date)
+        )
         pkg, netting = build_netted_portfolio_package(
             NettedPortfolioPackageRequest(
                 portfolio=portfolio,

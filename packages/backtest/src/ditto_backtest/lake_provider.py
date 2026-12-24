@@ -9,7 +9,6 @@ from bisect import bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from functools import cache
 from math import isfinite
 from pathlib import Path
@@ -26,7 +25,7 @@ from ditto_execution.reality.ordinary_equity import (
     stock_rule_history,
 )
 from ditto_execution.reality.ordinary_etf import etf_rule_history
-from ditto_execution.reality.price import round_to_tick
+from ditto_execution.reality.price_limits import compute_price_limit_bounds
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.lake_alignment import (
@@ -1275,23 +1274,6 @@ def _dated_rule_lookup(
     return lookup
 
 
-def _compute_etf_price_bounds(
-    previous: float, percentage: float, tick_size: float
-) -> dict[str, float]:
-    band = Decimal(str(percentage))
-    bounds: dict[str, float] = {}
-    for name, direction in (("limit_up", 1), ("limit_down", -1)):
-        raw = Decimal(str(previous)) * (1 + direction * band)
-        value = round_to_tick(raw, tick_size)
-        if value == previous:
-            value = round_to_tick(
-                Decimal(str(previous)) + direction * Decimal(str(tick_size)),
-                tick_size,
-            )
-        bounds[name] = max(tick_size, value)
-    return bounds
-
-
 def _apply_row_execution_rules(
     row: dict[str, object],
     rules: InstrumentRules,
@@ -1325,8 +1307,10 @@ def _apply_row_execution_rules(
         and previous > 0
     ):
         row.update(
-            _compute_etf_price_bounds(
-                float(previous), rule.price_limit_pct, definition.tick_size
+            compute_price_limit_bounds(
+                float(previous),
+                rule.price_limit_pct,
+                tick_size=definition.tick_size,
             )
         )
     row["is_suspended"] = False

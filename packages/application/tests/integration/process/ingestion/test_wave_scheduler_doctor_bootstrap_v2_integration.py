@@ -1514,7 +1514,7 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
     writer.write_partition("eq_bar_daily", bars, partition_key="2026")
 
     # 1. Valuation carries forward d_prev close=15.0 on suspended day d_susp
-    prices = load_close_prices_on(query_svc, d_susp)
+    prices = load_close_prices_on(query_svc, QueryClock.post_close(d_susp))
     assert prices[InstrumentId(1_000_001)] == Decimal("15.0000")
 
     # 2. FactorPanelBuilder computes exact resumption return (16.5/15.0 - 1 = 0.10)

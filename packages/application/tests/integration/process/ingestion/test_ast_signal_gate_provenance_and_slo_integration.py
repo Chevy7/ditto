@@ -995,8 +995,13 @@ def test_partial_signal_emission_isolates_paper_autofollow_and_defers_netted_por
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Partial emission isolates Paper bindings and defers incomplete portfolios."""
-    from ditto_application.processes.execution.wave2_signal_automation import (
+    from ditto_application.processes.execution.paper_auto_follow import (
         PaperAutoFollowRunReceipt,
+    )
+    from ditto_application.processes.execution.signal_readiness_gate import (
+        Wave2AutomationStores,
+    )
+    from ditto_application.processes.execution.wave2_signal_automation import (
         Wave2EodSignalAutomation,
     )
     from ditto_strategy.specs.portfolio_store import (
@@ -1061,16 +1066,20 @@ def test_partial_signal_emission_isolates_paper_autofollow_and_defers_netted_por
     _seed_instruments(ref)
     lake_q = MagicMock()
     lake_q.query.return_value = pl.DataFrame()
-    for attr, val in (
-        ("_paper_store", paper_store),
-        ("_strategy_store", strat_store),
-        ("_signal_store", sig_store),
-        ("_portfolio_store", portfolio_store),
-        ("_reference_store", ref),
-        ("_lake_query", lake_q),
-        ("_clock_fn", lambda: now),
-    ):
-        monkeypatch.setattr(auto, attr, val, raising=False)
+    auto = Wave2EodSignalAutomation(
+        stores=Wave2AutomationStores(
+            strategy_store=strat_store,
+            signal_store=sig_store,
+            reference_store=ref,
+            paper_store=paper_store,
+            account_journal=MagicMock(),
+            portfolio_store=portfolio_store,
+        ),
+        panel_builder=MagicMock(),
+        lake_query=lake_q,
+        operate_paper=MagicMock(),
+        clock_fn=lambda: now,
+    )
 
     paper_ran: list[str] = []
 
@@ -1087,31 +1096,38 @@ def test_partial_signal_emission_isolates_paper_autofollow_and_defers_netted_por
             rejected_count=0,
         )
 
-    def _gen_pkg(spec: StrategySpec, *, signal_date: date) -> EodSignalPackage:
-        return sig_store.save_package(
-            EodSignalPackage(
-                package_id=f"pkg-{spec.strategy_id}",
-                strategy_id=spec.strategy_id,
-                strategy_version=1,
-                strategy_name=spec.name,
-                signal_date=signal_date,
-                intended_trade_date=date(2026, 6, 10),
-                spec_hash="h",
-                created_at=now,
-                items=(),
-                degraded_datasets=("panel_extra",),
-            )
+    def _gen_pkg(
+        spec: StrategySpec,
+        *,
+        signal_date: date,
+        **_kw: object,
+    ) -> EodSignalPackage:
+        return EodSignalPackage(
+            package_id=f"pkg-{spec.strategy_id}",
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            strategy_name=spec.name,
+            signal_date=signal_date,
+            intended_trade_date=date(2026, 6, 10),
+            spec_hash="h",
+            created_at=now,
+            items=(),
+            degraded_datasets=("panel_extra",),
         )
 
-    monkeypatch.setattr(auto, "run_paper_auto_follow", _run_paper)
-    monkeypatch.setattr(auto, "generate_signal_package", _gen_pkg)
-    monkeypatch.setattr(auto, "_compute_strategy_drawdown", lambda _s, **_kw: 0.0)
+    monkeypatch.setattr(auto.paper_executor, "run_account", _run_paper)
+    monkeypatch.setattr(auto.signal_generator, "preview_strategy", _gen_pkg)
     monkeypatch.setattr(
-        auto, "_resolve_portfolio_capital_cny", lambda *_a, **_kw: 1_000_000.0
+        auto.readiness_gate, "compute_strategy_drawdown", lambda _s, **_kw: 0.0
     )
     monkeypatch.setattr(
-        auto,
-        "evaluate_signal_precheck",
+        auto.signal_generator._portfolio_netter,
+        "_resolve_portfolio_capital_cny",
+        lambda *_a, **_kw: 1_000_000.0,
+    )
+    monkeypatch.setattr(
+        auto.readiness_gate,
+        "evaluate_precheck",
         lambda _p, **_kw: MagicMock(
             passed=True, kill_switch_decision=None, blocked_buy_count=0
         ),

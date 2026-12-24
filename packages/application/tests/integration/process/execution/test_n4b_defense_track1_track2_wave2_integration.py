@@ -19,8 +19,10 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.signal_readiness_gate import (
     Wave2AutomationStores,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
 from ditto_application.processes.strategy.track2_runner import (
@@ -892,7 +894,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
             fx.lake_query,
             instrument_ids=[_DEF_ETF_ID],
             start_date=d1,
-            end_date=d3,
+            clock=QueryClock.post_close(d3),
         )
         pts = series[_DEF_ETF_ID]
         assert len(pts) == 3
@@ -944,7 +946,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
             fx.lake_query,
             instrument_ids=[_DEF_ETF_ID],
             start_date=d1,
-            end_date=d3,
+            clock=QueryClock.post_close(d3),
         )[_DEF_ETF_ID]
 
         assert [day for day, _ in pts] == [d1, d3]
@@ -1013,7 +1015,7 @@ def test_wave2_on_eod_signal_ready_exercises_kill_switch_and_gates_buys(
     tmp_path: Path,
 ) -> None:
     """Regression (Spec A3): on_eod_signal_ready invokes KillSwitch & gates buys."""
-    from ditto_application.processes.execution.wave2_signal_automation import (
+    from ditto_application.processes.execution.signal_readiness_gate import (
         default_wave2_kill_switch_policy,
     )
 

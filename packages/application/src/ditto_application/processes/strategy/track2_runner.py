@@ -124,13 +124,13 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     extra_filter_dependencies,
     mask_ineligible_scores,
 )
+from ditto_application.processes.execution.eod_signal_overlays import (
+    spec_to_mask_config,
+    spec_to_preprocess_config,
+)
 from ditto_application.processes.execution.fee_override import (
     OverrideFeeModel,
     build_slippage_model,
-)
-from ditto_application.processes.execution.wave2_signal_automation import (
-    spec_to_mask_config,
-    spec_to_preprocess_config,
 )
 from ditto_application.processes.strategy.inputs import RuleTriggerSummary
 

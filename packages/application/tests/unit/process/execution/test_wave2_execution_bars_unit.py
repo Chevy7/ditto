@@ -13,8 +13,8 @@ import pytest
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
-    Wave2EodSignalAutomation,
+from ditto_application.processes.execution.paper_auto_follow import (
+    PaperAutoFollowExecutor,
 )
 from ditto_backtest.lake_provider import (
     _asset_bar_expressions,
@@ -22,7 +22,9 @@ from ditto_backtest.lake_provider import (
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_features.panel.etf_price_limits import etf_limit_expr, etf_price_limits
+from ditto_features.panel.etf_price_limits import etf_limit_expr
+from ditto_kernel.microstructure import etf_price_limits
+from ditto_kernel.query_clock import QueryClock
 
 from ._paper_process_fixtures import seed_paper_account_and_session
 
@@ -54,11 +56,11 @@ def _frame(**overrides: Any) -> pl.DataFrame:
 
 def _load(frames: dict[str, pl.DataFrame], instrument_ids: list[int]) -> dict[int, Any]:
     owner = cast(
-        Wave2EodSignalAutomation, SimpleNamespace(_lake_query=_FakeLake(frames))
+        PaperAutoFollowExecutor, SimpleNamespace(_lake_query=_FakeLake(frames))
     )
     # Only ``self._lake_query`` is read, so a stub owner is enough.
-    return Wave2EodSignalAutomation._load_execution_bars(
-        owner, date(2026, 12, 17), instrument_ids
+    return PaperAutoFollowExecutor._load_execution_bars(
+        owner, QueryClock.post_close(date(2026, 12, 17)), instrument_ids
     )
 
 
@@ -204,20 +206,23 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
     ):
         # ``_execute_planned_orders`` only reads these two collaborators.
         owner = cast(
-            Wave2EodSignalAutomation,
+            PaperAutoFollowExecutor,
             SimpleNamespace(
+                _account_journal=journal,
                 _operate_paper=OperatePaperSession(
                     store=store, account_journal=journal
                 ),
-                _next_session_date=lambda day: day + timedelta(days=1),
+                _reference_store=SimpleNamespace(
+                    next_trading_day=lambda day: day + timedelta(days=1)
+                ),
             ),
         )
-        counts = Wave2EodSignalAutomation._execute_planned_orders(
+        counts = PaperAutoFollowExecutor._execute_planned_orders(
             owner,
             session_id="paper-session-1",
             binding=binding,
             pkg_signal_date=date(2026, 8, 28),
-            trade_date=date(2026, 8, 31),
+            clock=QueryClock.post_close(date(2026, 8, 31)),
             order_batches=(("buy", [(600519, 100)]),),
             bars=bars,
             inst_meta={},

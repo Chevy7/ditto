@@ -34,6 +34,7 @@ from ditto_features.risk_estimation.cne6_lite import (
     estimate_cne6_lite_model,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -328,7 +329,7 @@ def compute_rebalancing_model_return(
             lake_query,
             instrument_ids=all_iids,
             start_date=shift_date_clamped(segments[0][0], -_PRICE_LOOKBACK_DAYS),
-            end_date=end_date,
+            clock=QueryClock.post_close(end_date),
         )
         if all_iids
         else {}
@@ -400,17 +401,18 @@ def build_veto_counterfactual_inputs(
     cal_days = reference_store.list_trading_days(min_sig_date, end_date)
     veto_iids = sorted({v.instrument_id for v in veto_rows})
     lookback_start = shift_date_clamped(min_sig_date, -_PRICE_LOOKBACK_DAYS)
+    end_clock = QueryClock.post_close(end_date)
     adj_closes = load_adjusted_close_series(
         lake_query,
         instrument_ids=veto_iids,
         start_date=lookback_start,
-        end_date=end_date,
+        clock=end_clock,
     )
     raw_closes = load_raw_close_series(
         lake_query,
         instrument_ids=veto_iids,
         start_date=lookback_start,
-        end_date=end_date,
+        clock=end_clock,
     )
 
     evaluated: list[VetoSignalInput] = []
@@ -737,13 +739,12 @@ def build_multi_period_brinson_inputs(
     ctx: BrinsonAssemblyContext,
 ) -> BrinsonPeriodsResult:
     """Assemble PIT multi-period Carino Brinson inputs using real index weights."""
-    ind_intervals = load_industry_history_intervals(
-        ctx.lake_query, end_date=ctx.end_date
-    )
+    end_clock = QueryClock.post_close(ctx.end_date)
+    ind_intervals = load_industry_history_intervals(ctx.lake_query, clock=end_clock)
     iw_history = load_index_weights_history(
         ctx.lake_query,
         index_code=ctx.benchmark_index_code,
-        end_date=ctx.end_date,
+        clock=end_clock,
     )
     visible_baskets = _index_baskets_by_visibility(
         iw_history=iw_history, reference_store=ctx.reference_store
@@ -753,7 +754,7 @@ def build_multi_period_brinson_inputs(
         ctx.lake_query,
         instrument_ids=None,
         start_date=lookback_start,
-        end_date=ctx.end_date,
+        clock=end_clock,
     )
     acct_iids = sorted(
         {
@@ -767,7 +768,7 @@ def build_multi_period_brinson_inputs(
             ctx.lake_query,
             instrument_ids=acct_iids,
             start_date=lookback_start,
-            end_date=ctx.end_date,
+            clock=end_clock,
         )
         if acct_iids
         else {}
@@ -1038,11 +1039,12 @@ def build_multi_period_style_attribution_inputs(
     ctx: BrinsonAssemblyContext,
 ) -> tuple[StyleAttributionPeriodInput, ...]:
     """Assemble PIT daily CNE6-Lite industry + 6-style active attribution inputs."""
+    end_clock = QueryClock.post_close(ctx.end_date)
     panel_start = shift_date_clamped(ctx.start_date, -380)
     panel, bench_df = load_cne6_lite_market_panel(
         ctx.lake_query,
         start_date=panel_start,
-        end_date=ctx.end_date,
+        clock=end_clock,
         benchmark_code=ctx.benchmark_index_code,
     )
     if (
@@ -1082,7 +1084,7 @@ def build_multi_period_style_attribution_inputs(
     iw_history = load_index_weights_history(
         ctx.lake_query,
         index_code=ctx.benchmark_index_code,
-        end_date=ctx.end_date,
+        clock=end_clock,
     )
     visible_baskets = _index_baskets_by_visibility(
         iw_history=iw_history, reference_store=ctx.reference_store
@@ -1092,7 +1094,7 @@ def build_multi_period_style_attribution_inputs(
         ctx.lake_query,
         instrument_ids=None,
         start_date=lookback_start,
-        end_date=ctx.end_date,
+        clock=end_clock,
     )
     acct_iids = sorted(
         {
@@ -1106,7 +1108,7 @@ def build_multi_period_style_attribution_inputs(
             ctx.lake_query,
             instrument_ids=acct_iids,
             start_date=lookback_start,
-            end_date=ctx.end_date,
+            clock=end_clock,
         )
         if acct_iids
         else {}

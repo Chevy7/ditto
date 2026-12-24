@@ -40,7 +40,7 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedScreenConfig,
     FastScreenRequest,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.eod_signal_overlays import (
     spec_to_mask_config,
     spec_to_preprocess_config,
 )

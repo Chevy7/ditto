@@ -376,8 +376,12 @@ class ReviewCockpitQueryService:
         account, all_events, rebuilder = self._resolve_account_stream(account_id)
         prior_day = start_date - timedelta(days=1)
 
-        start_prices = load_close_prices_on(self._lake_query, prior_day)
-        end_prices = load_close_prices_on(self._lake_query, end_date)
+        start_prices = load_close_prices_on(
+            self._lake_query, QueryClock.post_close(prior_day)
+        )
+        end_prices = load_close_prices_on(
+            self._lake_query, QueryClock.post_close(end_date)
+        )
 
         opening_snap = rebuilder.rebuild(
             account=account,
@@ -537,7 +541,7 @@ class ReviewCockpitQueryService:
                 self._lake_query,
                 instrument_ids=acct_iids,
                 start_date=shift_date_clamped(prior_day, -15),
-                end_date=end_date,
+                clock=QueryClock.post_close(end_date),
             )
             if acct_iids
             else {}
@@ -630,7 +634,9 @@ class ReviewCockpitQueryService:
             account_id=account_id,
             visible_events=_events_up_to(all_events, end_date),
         )
-        end_prices = load_close_prices_on(self._lake_query, end_date)
+        end_prices = load_close_prices_on(
+            self._lake_query, QueryClock.post_close(end_date)
+        )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
             start_date=start_date,
@@ -732,7 +738,9 @@ class ReviewCockpitQueryService:
             account_id=account_id,
             visible_events=_events_up_to(all_events, end_date),
         )
-        end_prices = load_close_prices_on(self._lake_query, end_date)
+        end_prices = load_close_prices_on(
+            self._lake_query, QueryClock.post_close(end_date)
+        )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
             start_date=start_date,
@@ -1259,8 +1267,12 @@ class ReviewCockpitQueryService:
         tuple[SegmentReturnSummary, ...],
         StyleAttributionReport | None,
     ]:
-        ind_map = load_industry_map(self._lake_query, ctx.end_date)
-        mv_map = load_market_cap_cny_map(self._lake_query, ctx.end_date)
+        ind_map = load_industry_map(
+            self._lake_query, QueryClock.post_close(ctx.end_date)
+        )
+        mv_map = load_market_cap_cny_map(
+            self._lake_query, QueryClock.post_close(ctx.end_date)
+        )
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
@@ -1734,7 +1746,7 @@ class ReviewCockpitQueryService:
                 self._lake_query,
                 instrument_ids=acct_iids,
                 start_date=shift_date_clamped(prior_day, -15),
-                end_date=end_date,
+                clock=QueryClock.post_close(end_date),
             )
             if acct_iids
             else {}

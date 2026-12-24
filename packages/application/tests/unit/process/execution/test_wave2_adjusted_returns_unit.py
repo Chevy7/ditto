@@ -8,11 +8,14 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.processes.execution.wave2_signal_automation import (
-    Wave2EodSignalAutomation,
+from ditto_application.processes.execution.portfolio_netting import (
+    PortfolioNettingCoordinator,
+)
+from ditto_application.processes.execution.signal_readiness_gate import (
     _load_daily_closes_by_date,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_kernel.query_clock import QueryClock
 
 # A 10-for-10 split: the raw close halves on the ex-date while the factor doubles.
 _CLOSES = [10.0, 10.0, 5.0, 5.1]
@@ -50,12 +53,15 @@ class _FakeLake:
 
 def _proxy_returns(frame: pl.DataFrame, *, dataset: str = "eq_bar_daily"):
     owner = cast(
-        Wave2EodSignalAutomation,
+        PortfolioNettingCoordinator,
         SimpleNamespace(_lake_query=_FakeLake({dataset: frame})),
     )
     # Only ``self._lake_query`` is read, so a stub owner is enough.
-    pivoted = Wave2EodSignalAutomation._load_pivoted_daily_returns(
-        owner, all_iids=[1], as_of_date=_DATES[-1], lookback_days=10
+    pivoted = PortfolioNettingCoordinator._load_pivoted_daily_returns(
+        owner,
+        all_iids=[1],
+        clock=QueryClock.post_close(_DATES[-1]),
+        lookback_days=10,
     )
     return None if pivoted is None else pivoted["1"].to_list()
 
@@ -65,7 +71,7 @@ def _drawdown_prices(frame: pl.DataFrame) -> dict[str, dict[int, float]]:
         cast(LakeQueryService, _FakeLake({"eq_bar_daily": frame})),
         instrument_ids=[1],
         start_date=_DATES[0],
-        end_date=_DATES[-1],
+        clock=QueryClock.post_close(_DATES[-1]),
     )
 
 

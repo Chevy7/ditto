@@ -34,11 +34,15 @@ from ditto_application.commands.account_ledger import (
 )
 from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
 from ditto_application.exceptions import AppCommandError
-from ditto_application.processes.execution.wave2_signal_automation import (
-    Wave2AutomationStores,
-    Wave2EodSignalAutomation,
+from ditto_application.processes.execution.portfolio_netting import (
     carry_forward_signal_package,
     is_strategy_rebalance_due,
+)
+from ditto_application.processes.execution.signal_readiness_gate import (
+    Wave2AutomationStores,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
+    Wave2EodSignalAutomation,
 )
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
@@ -91,6 +95,7 @@ from ditto_features.risk_estimation.cne6_lite import (
     estimate_cne6_lite_model,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
@@ -1054,9 +1059,9 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
             created_at=now,
             updated_at=now,
         )
-        stopped = wave2._evaluate_bound_paper_trailing_stops(
+        stopped = wave2.signal_generator._evaluate_bound_paper_trailing_stops(
             spec=spec_stop,
-            signal_date=date(2026, 6, 10),
+            clock=QueryClock.post_close(date(2026, 6, 10)),
             masked_panel=pl.DataFrame(),
         )
         assert stopped == {600519}
@@ -1105,17 +1110,31 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
     """Cover Wave2 trailing-stop, ATR, overlays, and industry weight cap."""
     from datetime import timedelta
 
-    from ditto_application.processes.execution.wave2_signal_automation import (
-        _accumulate_external_flows,
-        _apply_defensive_and_vol_target,
+    from ditto_application.processes.execution.eod_signal_overlays import (
         _apply_industry_weight_cap,
         _check_breadth_overlay,
         _check_index_below_ma,
-        _compute_atr20_by_iid,
-        _evaluate_regime_overlay,
-        _extract_open_entry_dates,
-        _is_trailing_stop_breached,
-        _resolve_signal_lookback_and_deps,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        apply_defensive_and_vol_target as _apply_defensive_and_vol_target,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        compute_atr20_by_iid as _compute_atr20_by_iid,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        evaluate_regime_overlay as _evaluate_regime_overlay,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        extract_open_entry_dates as _extract_open_entry_dates,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        is_trailing_stop_breached as _is_trailing_stop_breached,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        resolve_signal_lookback_and_deps as _resolve_signal_lookback_and_deps,
+    )
+    from ditto_application.processes.execution.signal_readiness_gate import (
+        _accumulate_external_flows,
     )
     from ditto_features.panel.tradable_mask import TRADABLE_MASK_COL
 
@@ -1397,7 +1416,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
     tmp_path: Path,
 ) -> None:
     """Cover Wave2 rebalance frequency, peak-close lookup & bound Paper capital."""
-    from ditto_application.processes.execution.wave2_signal_automation import (
+    from ditto_application.processes.execution.eod_signal_generator import (
         _load_peak_and_latest_closes,
     )
     from ditto_strategy.specs.portfolio_store import (
@@ -1503,7 +1522,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
     peaks, latest = _load_peak_and_latest_closes(
         lake_err,
         entry_date_by_iid={600519: date(2026, 6, 8)},
-        signal_date=date(2026, 6, 10),
+        clock=QueryClock.post_close(date(2026, 6, 10)),
     )
     assert peaks == {600519: 90.0}
     assert latest == {600519: 90.0}
@@ -1560,24 +1579,26 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
             operate_paper=MagicMock(),
             clock_fn=lambda: now,
         )
-        assert wave2._resolve_portfolio_capital_cny(
-            ("strat-atr",), as_of_date=date(2026, 6, 10)
+        clock_d = QueryClock.post_close(date(2026, 6, 10))
+        netter = wave2.signal_generator._portfolio_netter
+        assert netter._resolve_portfolio_capital_cny(
+            ("strat-atr",), clock=clock_d
         ) == pytest.approx(250_000.0)
         assert (
-            wave2._resolve_bound_paper_open_entries(
+            wave2.signal_generator._resolve_bound_paper_open_entries(
                 spec=spec_atr, signal_date=date(2026, 6, 10)
             )
             == {}
         )
         assert (
-            wave2._evaluate_bound_paper_trailing_stops(
-                spec=spec_atr, signal_date=date(2026, 6, 10), masked_panel=panel_atr
+            wave2.signal_generator._evaluate_bound_paper_trailing_stops(
+                spec=spec_atr, clock=clock_d, masked_panel=panel_atr
             )
             == set()
         )
-        assert wave2._estimate_member_return_series(
-            ("strat-atr",), as_of_date=date(2026, 6, 10)
-        ) == {"strat-atr": [0.01, -0.005]}
+        assert netter.estimate_member_return_series(("strat-atr",), clock=clock_d) == {
+            "strat-atr": [0.01, -0.005]
+        }
 
         port = StrategyPortfolio(
             portfolio_id="sp-indep",
@@ -1592,7 +1613,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
                 StrategyPortfolioMember(strategy_id="strat-b", fixed_weight=0.5),
             ),
         )
-        m_pkgs, _ = wave2._collect_portfolio_member_packages(
+        m_pkgs, _ = netter._collect_portfolio_member_packages(
             portfolio=port,
             enabled_sids=("strat-atr",),
             target_date=date(2026, 6, 10),
@@ -1655,7 +1676,7 @@ def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
         operate_paper=MagicMock(),
         strategy_v3_service=svc,
     )
-    loader = automation._member_returns_loader
+    loader = automation.signal_generator._portfolio_netter._member_returns_loader
     assert loader is not None
     res = loader(("s1", "s2"), date(2026, 6, 10), 10)
     assert res == {"s1": [-0.02, 0.03], "s2": [0.005, 0.015]}

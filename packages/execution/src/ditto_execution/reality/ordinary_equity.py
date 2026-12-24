@@ -9,7 +9,7 @@ These are reconstructed rules, never evidence of historical knowability.
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import Decimal
 from math import isfinite
 
 from ditto_kernel.identity import InstrumentId as _InstrumentId
@@ -34,6 +34,7 @@ from ditto_kernel.trading import (
 
 from ditto_execution.errors import ExecutionError as _ExecutionError
 from ditto_execution.reality.price import round_to_tick
+from ditto_execution.reality.price_limits import compute_price_limit_bounds
 
 __all__ = [
     "MIN_ORDINARY_LISTED_DAYS",
@@ -997,31 +998,12 @@ def stock_execution_bounds(
 def _price_limit_bounds(
     previous: float, percentage: float, definition: _InstrumentDefinition
 ) -> dict[str, float]:
-    band = Decimal(str(percentage))
-    bounds: dict[str, float] = {}
-    for name, direction in (("limit_up", 1), ("limit_down", -1)):
-        value = _band_tick(previous, band, direction, definition)
-        if value == previous:
-            value = round_to_tick(
-                Decimal(str(previous)) + direction * Decimal(str(definition.tick_size)),
-                definition.tick_size,
-            )
-        bounds[name] = max(definition.tick_size, value)
-    return bounds
-
-
-def _band_tick(
-    previous: float, band: Decimal, direction: int, definition: _InstrumentDefinition
-) -> float:
-    raw = Decimal(str(previous)) * (1 + direction * band)
-    if definition.board_segment == "bse":
-        return float(
-            raw.quantize(
-                Decimal(str(definition.tick_size)),
-                rounding=ROUND_FLOOR if direction > 0 else ROUND_CEILING,
-            )
-        )
-    return round_to_tick(raw, definition.tick_size)
+    return compute_price_limit_bounds(
+        previous,
+        percentage,
+        tick_size=definition.tick_size,
+        board_segment=definition.board_segment,
+    )
 
 
 def _registration_date(board: str | None) -> str:
