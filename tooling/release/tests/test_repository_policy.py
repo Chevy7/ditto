@@ -90,8 +90,17 @@ def _assert_ci_quick_and_deep_hygiene(
     assert "tooling.ci.gitleaksignore --require-full-history" in rp_steps
     assert 'git diff --check "$base" "$GITHUB_SHA"' in rp_steps
     e2e_s = str(djobs["system-e2e"]["steps"])
-    assert ("task web-build" in e2e_s, "backend-capacity" in djobs) == (False, False)
-    assert "pytest -m capacity" in e2e_s
+    assert ("task web-build" in e2e_s, "backend-capacity" in djobs) == (False, True)
+    assert "pytest -m capacity" not in e2e_s
+    assert "tooling.ci.playwright_linux_deps" in e2e_s
+    assert "~/.local/share/fonts/ditto-playwright" in e2e_s
+    assert "steps.pw-ver.outputs.os_key" in e2e_s
+    assert "steps.pw-ver.outputs.version" in e2e_s
+    cap_s = str(djobs["backend-capacity"]["steps"])
+    assert "pytest -m capacity" in cap_s
+    assert "tooling.quality.required_suite_evidence" in cap_s
+    assert "--marker capacity" in cap_s
+    assert "needs-backend-capacity" not in str(djobs["repository-policy"])
     cs_s = str(djobs["container-smoke"]["steps"])
     assert all(
         f in cs_s for f in ("--buildx-cache-read-only", "refs/heads/main", '"push"')
@@ -133,10 +142,20 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
     be_s = str(jobs["backend-tests"]["steps"])
     be_req = (
         "--count 6|tooling.quality.coverage_gate|required_suite_evidence|"
-        "--pit-marker|test_openapi_conformance.py|task test -- --snapshot|markers.json"
+        "--pit-marker|test_openapi_conformance.py|junit-snapshot.xml|"
+        "--marker snapshot|markers.json"
     )
     assert all(f in be_s for f in be_req.split("|"))
+    assert "task test -- --snapshot" not in be_s
     assert ("backend-capacity-" in be_s, "slow_test_gate" in be_s) == (False, False)
+    gs_s = str(jobs["golden-snapshot"]["steps"])
+    assert all(f in gs_s for f in ("task test -- --snapshot", "junit-snapshot.xml"))
+    assert set(jobs["backend-tests"]["needs"]) >= {
+        "repository-policy",
+        "backend-shards",
+        "marker-dump",
+        "golden-snapshot",
+    }
     assert "--dump-to" in str(jobs["marker-dump"]["steps"])
     bt = {s.get("run") for s in jobs["backend-types"]["steps"]}
     assert {
@@ -271,8 +290,50 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
     sec, sq = _wf("security.yml"), _wf("security-quick.yml")
     assert sec["jobs"]["security-gate"]["timeout-minutes"] == 5
     assert sq["jobs"]["security-quick-gate"]["timeout-minutes"] == 5
-    langs = set(sec["jobs"]["codeql"]["strategy"]["matrix"]["language"])
-    assert langs == {"python", "javascript-typescript", "actions"}
+    sec_inputs = sec["on"]["workflow_call"]["inputs"]
+    default_langs = set(json.loads(sec_inputs["codeql-languages"]["default"]))
+    assert default_langs == {"python", "javascript-typescript", "actions"}
+    assert sec_inputs["use-production-config"]["default"] is False
+    matrix_lang = str(sec["jobs"]["codeql"]["strategy"]["matrix"]["language"])
+    assert "fromJSON(" in matrix_lang
+    assert "inputs.codeql-languages" in matrix_lang
+    cql_steps = sec["jobs"]["codeql"]["steps"]
+    prod_init = next(
+        s for s in cql_steps if s.get("name") == "Initialize CodeQL (production scope)"
+    )
+    full_init = next(
+        s for s in cql_steps if s.get("name") == "Initialize CodeQL (full tree)"
+    )
+    assert prod_init["if"] == "${{ inputs.use-production-config }}"
+    assert prod_init["with"]["config-file"] == "./.github/codeql/codeql-config.yml"
+    assert full_init["if"] == "${{ !inputs.use-production-config }}"
+    assert "config-file" not in full_init["with"]
+    cql_cfg = yaml.safe_load(
+        (ROOT / ".github/codeql/codeql-config.yml").read_text("utf-8")
+    )
+    ignored = list(cql_cfg.get("paths-ignore", ()))
+    assert {"**/tests/**", "tests/**"} <= set(ignored)
+    prod_samples = (
+        "packages/kernel/src/ditto_kernel/identity.py",
+        "apps/backend/src/ditto_apps/main.py",
+        "apps/web/src/main.tsx",
+        "apps/web/src/features/today/today-page.tsx",
+        "tooling/ci/ci.py",
+        "scripts/test.py",
+        ".github/workflows/ci.yml",
+    )
+    for sample in prod_samples:
+        p = Path(sample)
+        assert not any(p.full_match(pat) for pat in ignored), sample
+    sec_full_with = _wf("deep-ci.yml")["jobs"]["security-full"]["with"]
+    assert (
+        sec_full_with["use-production-config"]
+        == "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
+    )
+    assert (
+        sec_full_with["codeql-languages"]
+        == "${{ needs.repository-policy.outputs.codeql-languages }}"
+    )
     txt = (
         (WORKFLOWS / "security.yml").read_text("utf-8")
         + (WORKFLOWS / "security-quick.yml").read_text("utf-8")

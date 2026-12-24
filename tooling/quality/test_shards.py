@@ -258,7 +258,11 @@ def run_shard(output: Path, commit: str, index: int, count: int) -> None:
             j_arg = f"--junitxml={output / f'junit-{index}-{serial}.xml'}"
             tail = ["--cov-append"] if ran else []
             s_args = ("-p", p_mod, "--selection-input", str(sp), f"@{fp}")
-            nw = "0" if serial else "4"
+            nw = (
+                "0"
+                if serial
+                else str(max(1, min(_PAR_LANES, os.cpu_count() or _PAR_LANES)))
+            )
             _run(*_PYTEST_BASE, "-n", nw, *_PYTEST_RUN, j_arg, *s_args, *tail)
             ran = True
         if not sel:

@@ -25,7 +25,7 @@ jobs:
       all-deep: ${{ steps.scope.outputs.all_deep }}
       full: ${{ steps.scope.outputs.full }}
       needs-deep-web-build: ${{ steps.scope.outputs.needs_deep_web_build }}
-      needs-backend-capacity: ${{ steps.scope.outputs.needs_backend_capacity }}
+      codeql-languages: ${{ steps.scope.outputs.codeql_languages }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
       deep-evidence: ${{ steps.evidence.outputs.deep_outcome }}
     permissions:
@@ -158,37 +158,29 @@ jobs:
             echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
             exit 1
           }
-      - name: Resolve Playwright version
+      - name: Resolve Playwright cache coordinates
         id: pw-ver
-        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
+        run: |
+          echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+          os_key="$(. /etc/os-release && echo "${ID}-${VERSION_ID}")-$(uname -m)"
+          echo "os_key=${os_key}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers and CJK fonts
         id: pw-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/ditto-playwright
+          key: playwright-chromium-fonts-${{ runner.os }}-${{ steps.pw-ver.outputs.os_key }}-${{ steps.pw-ver.outputs.version }}
       - name: Prepare system browser
-        env:
-          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = "true" ]; then
-            node node_modules/@playwright/test/cli.js install-deps chromium
-          else
-            node node_modules/@playwright/test/cli.js install --with-deps chromium
-          fi
+        run: >-
+          XDG_DATA_HOME="$HOME/.local/share"
+          python3 -m tooling.ci.playwright_linux_deps prepare
+          --font-cache-dir "$HOME/.local/share/fonts/ditto-playwright"
       - name: Run supervised system test
-        run: task test-system
+        run: XDG_DATA_HOME="$HOME/.local/share" task test-system
         env:
           DITTO_REUSE_WEB_BUILD: '1'
-      - name: Run backend capacity slow lane
-        if: ${{ needs.repository-policy.outputs.needs-backend-capacity == 'true' }}
-        env:
-          OMP_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-          MKL_NUM_THREADS: '1'
-          POLARS_MAX_THREADS: '1'
-          PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
-        run: uv run --no-sync pytest -m capacity -q -n 0 --no-cov
       - name: Upload system browser evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -197,6 +189,33 @@ jobs:
           path: build/system-e2e
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+  backend-capacity:
+    needs: repository-policy
+    if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'backend-capacity') }}
+    name: Backend capacity slow lane
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      POLARS_MAX_THREADS: '1'
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: python
+      - name: Run backend capacity slow lane
+        run: |-
+          mkdir -p build/backend-capacity
+          uv run --no-sync pytest -m capacity -q -n 0 --no-cov \
+            --junitxml=build/backend-capacity/junit-capacity.xml
+          uv run --no-sync python -m tooling.quality.required_suite_evidence \
+            --junit-file build/backend-capacity/junit-capacity.xml \
+            --marker capacity
   container-smoke:
     needs:
       - repository-policy
@@ -262,6 +281,8 @@ jobs:
     with:
       full-analysis: true
       skip-quick: ${{ github.event_name != 'schedule' }}
+      codeql-languages: ${{ needs.repository-policy.outputs.codeql-languages }}
+      use-production-config: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
   deep-gate:
     name: Deep CI gate
     if: ${{ always() }}
@@ -270,6 +291,7 @@ jobs:
       - deep-web-build
       - platform-smoke
       - system-e2e
+      - backend-capacity
       - container-smoke
       - security-full
     permissions: {}
@@ -280,6 +302,7 @@ jobs:
         env:
           DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
           NEEDS_DEEP_WEB_BUILD: ${{ needs.repository-policy.outputs.needs-deep-web-build }}
+          CODEQL_LANGUAGES: ${{ needs.repository-policy.outputs.codeql-languages }}
           PLATFORM_SMOKE_RUNNER_STARTED: ${{ needs.platform-smoke.outputs.runner_started }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
@@ -291,6 +314,20 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           if not isinstance(deep, list) or needs.get("repository-policy", {}).get("result") != "success":
               raise SystemExit("Deep CI fail-closed: policy selection missing")
+          if "security-full" in deep:
+              allowed = {"actions", "javascript-typescript", "python"}
+              try:
+                  langs = json.loads(os.environ.get("CODEQL_LANGUAGES", ""))
+              except json.JSONDecodeError as err:
+                  raise SystemExit(f"Deep CI fail-closed: invalid codeql_languages: {err}") from err
+              if (
+                  not isinstance(langs, list)
+                  or not langs
+                  or any(not isinstance(item, str) for item in langs)
+                  or len(set(langs)) != len(langs)
+                  or not set(langs) <= allowed
+              ):
+                  raise SystemExit(f"Deep CI fail-closed: invalid codeql_languages={langs!r}")
           expected = set(deep) | (
               {"deep-web-build"} if os.environ.get("NEEDS_DEEP_WEB_BUILD") == "true" else set()
           )

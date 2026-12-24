@@ -20,22 +20,23 @@ from tooling.agent_harness.policy import (
 
 _FAST_CSV = (
     "skill-validation,repository-policy,security-quick,backend-types,"
-    "marker-dump,backend-shards,backend-tests,architecture-harness,"
+    "marker-dump,golden-snapshot,backend-shards,backend-tests,architecture-harness,"
     "api-contract,web-quality,web-build"
 )
-_DEEP_CSV = "platform-smoke,container-smoke,system-e2e,security-full"
+_DEEP_CSV = "platform-smoke,container-smoke,system-e2e,backend-capacity,security-full"
 FAST_JOBS = frozenset(_FAST_CSV.split(","))
 DEEP_JOBS = frozenset(_DEEP_CSV.split(","))
+ALL_CODEQL_LANGUAGES = ("actions", "javascript-typescript", "python")
 _PR_FULL_DEEP = DEEP_JOBS - {"platform-smoke"}
 _ALWAYS = {"repository-policy", "security-quick"}
 _FAST_WEB = {"web-quality", "web-build", "api-contract"}
 _DEEP_WEB = {"system-e2e", "security-full"}
 _FAST_BE_CSV = (
-    "backend-types,marker-dump,backend-shards,backend-tests,"
+    "backend-types,marker-dump,golden-snapshot,backend-shards,backend-tests,"
     "architecture-harness,api-contract"
 )
 _FAST_BACKEND = set(_FAST_BE_CSV.split(","))
-_DEEP_BACKEND = {"system-e2e", "security-full"}
+_DEEP_BACKEND = {"system-e2e", "backend-capacity", "security-full"}
 _DEEP_WEB_CONSUMERS = frozenset({"system-e2e", "container-smoke"})
 _BACKEND_CONTAINER_ENTRYPOINTS = CONTRACT_PROVIDER_PATHS | frozenset(
     {"apps/backend/src/ditto_apps/api/static_web.py"}
@@ -62,27 +63,32 @@ def is_backend_source_path(path: str) -> bool:
 
 def _tiers(
     paths: Sequence[str], *, full: bool, event: str = "pull_request"
-) -> tuple[set[str], set[str], bool]:
+) -> tuple[set[str], set[str], tuple[str, ...]]:
     full_deep: set[str] = set(_PR_FULL_DEEP if event == "pull_request" else DEEP_JOBS)
-    if full:
-        return set(FAST_JOBS), full_deep, True
+    if full or event == "schedule":
+        return set(FAST_JOBS), full_deep, ALL_CODEQL_LANGUAGES
     ob = compute_obligations(paths)
     level = classify_diff(paths)
     skill_job = {"skill-validation"} if ob.harness_validate else set()
     if level == "skills":
-        return _ALWAYS | {"skill-validation"}, set(), False
+        return _ALWAYS | {"skill-validation"}, set(), ()
     if level in {"docs", "none"}:
-        return set(_ALWAYS), set(), False
+        return set(_ALWAYS), set(), ()
     if (
         not ob.full_check_escalation
         and level == "web"
         and all(is_web_source_path(p) or is_doc_or_skill_path(p) for p in paths)
     ):
-        return _ALWAYS | _FAST_WEB | skill_job, set(_DEEP_WEB), False
+        return (
+            _ALWAYS | _FAST_WEB | skill_job,
+            set(_DEEP_WEB),
+            ("javascript-typescript",),
+        )
     # Split backend-high-risk & pure backend routes/models from fullstack changes:
-    # run full backend + PIT + api-contract + system-e2e + capacity, skipping
-    # web/container-smoke (adding skill-validation only if AGENTS.md/skills changed).
-    # Keep ASGI/middleware/static-web entrypoints on full.
+    # run full backend + PIT + golden-snapshot + api-contract + system-e2e +
+    # parallel backend-capacity, skipping web/container-smoke (adding
+    # skill-validation only if AGENTS.md/skills changed) and narrowing CodeQL
+    # to Python. Keep ASGI/middleware/static-web entrypoints on full.
     if (
         not ob.full_check_escalation
         and level
@@ -99,8 +105,8 @@ def _tiers(
             for p in paths
         )
     ):
-        return _ALWAYS | _FAST_BACKEND | skill_job, set(_DEEP_BACKEND), True
-    return set(FAST_JOBS), full_deep, True
+        return _ALWAYS | _FAST_BACKEND | skill_job, set(_DEEP_BACKEND), ("python",)
+    return set(FAST_JOBS), full_deep, ALL_CODEQL_LANGUAGES
 
 
 def required_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
@@ -115,16 +121,29 @@ def deep_jobs(
     return _tiers(paths, full=full, event=event)[1]
 
 
-def _emit(required: set[str], deep: set[str], *, capacity: bool) -> None:
+def codeql_languages(
+    paths: Sequence[str], *, full: bool = False, event: str = "pull_request"
+) -> tuple[str, ...]:
+    """CodeQL languages owed by a changed scope; unknowns/schedule run all three."""
+    return _tiers(paths, full=full, event=event)[2]
+
+
+def _emit(required: set[str], deep: set[str], *, codeql_langs: Sequence[str]) -> None:
     full = required == set(FAST_JOBS) and (
         deep == set(DEEP_JOBS) or deep == set(_PR_FULL_DEEP)
     )
     needs_web = bool(deep & _DEEP_WEB_CONSUMERS)
+    if "security-full" in deep:
+        langs = (
+            sorted(set(codeql_langs)) if codeql_langs else list(ALL_CODEQL_LANGUAGES)
+        )
+    else:
+        langs = []
     out = (
         f"required={json.dumps(sorted(required))}\ndeep={json.dumps(sorted(deep))}\n"
         f"all_deep={json.dumps(sorted(DEEP_JOBS))}\nfull={str(full).lower()}\n"
         f"needs_deep_web_build={str(needs_web).lower()}\n"
-        f"needs_backend_capacity={str(capacity).lower()}\n"
+        f"codeql_languages={json.dumps(langs)}\n"
     )
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
         fh.write(out)
@@ -165,24 +184,25 @@ def main() -> int:
     head_sha = os.environ.get("GITHUB_SHA", "").strip()
     if event == "push":
         if os.environ.get("MAIN_EVIDENCE") != "verified":
-            _emit(set(FAST_JOBS), set(DEEP_JOBS), capacity=True)
+            _emit(set(FAST_JOBS), set(DEEP_JOBS), codeql_langs=ALL_CODEQL_LANGUAGES)
             return 0
         paths, diff_full = _diff_paths(base_sha, head_sha)
         if not diff_full and paths and classify_diff(paths) in {"docs", "skills"}:
-            _emit(set(_ALWAYS), set(), capacity=False)
+            _emit(set(_ALWAYS), set(), codeql_langs=())
             return 0
-        deep, cap = {"platform-smoke"}, False
+        deep: set[str] = {"platform-smoke"}
+        langs: tuple[str, ...] = ()
         if os.environ.get("DEEP_EVIDENCE") != "verified":
-            _, sel_deep, cap = _tiers(paths, full=diff_full, event="push")
+            _, sel_deep, langs = _tiers(paths, full=diff_full, event="push")
             deep |= sel_deep
-        _emit(set(_ALWAYS), deep, capacity=cap)
+        _emit(set(_ALWAYS), deep, codeql_langs=langs)
         return 0
     if event == "pull_request":
         paths, diff_full = _diff_paths(base_sha, head_sha)
-        req, deep, cap = _tiers(paths, full=diff_full, event="pull_request")
-        _emit(req, deep, capacity=cap)
+        req, deep, langs = _tiers(paths, full=diff_full, event="pull_request")
+        _emit(req, deep, codeql_langs=langs)
         return 0
-    _emit(set(FAST_JOBS), set(DEEP_JOBS), capacity=True)
+    _emit(set(FAST_JOBS), set(DEEP_JOBS), codeql_langs=ALL_CODEQL_LANGUAGES)
     return 0
 
 

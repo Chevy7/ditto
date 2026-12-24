@@ -12,6 +12,12 @@ on:
       skip-quick:
         type: boolean
         default: false
+      codeql-languages:
+        type: string
+        default: '["actions","javascript-typescript","python"]'
+      use-production-config:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,12 +39,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript-typescript, actions]
+        language: ${{ fromJSON(inputs.full-analysis && inputs.codeql-languages || '["python"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Initialize CodeQL
+      - name: Initialize CodeQL (production scope)
+        if: ${{ inputs.use-production-config }}
+        uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - name: Initialize CodeQL (full tree)
+        if: ${{ !inputs.use-production-config }}
         uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4
         with:
           languages: ${{ matrix.language }}
@@ -84,16 +98,44 @@ jobs:
         env:
           FULL_ANALYSIS: ${{ inputs.full-analysis }}
           SKIP_QUICK: ${{ inputs.skip-quick }}
+          CODEQL_LANGUAGES: ${{ inputs.codeql-languages }}
           CODEQL_RESULT: ${{ needs.codeql.result }}
           QUICK_RESULT: ${{ needs.quick.result }}
         run: |
-          if test "$SKIP_QUICK" = true; then
-            test "$QUICK_RESULT" = skipped
-          else
-            test "$QUICK_RESULT" = success
-          fi
-          if test "$FULL_ANALYSIS" = true; then
-            test "$CODEQL_RESULT" = success
-          else
-            test "$CODEQL_RESULT" = skipped
-          fi
+          python3 - <<'PYTHON'
+          import json
+          import os
+
+          allowed = {"actions", "javascript-typescript", "python"}
+          full_analysis = os.environ["FULL_ANALYSIS"] == "true"
+          skip_quick = os.environ["SKIP_QUICK"] == "true"
+          quick_result = os.environ["QUICK_RESULT"]
+          codeql_result = os.environ["CODEQL_RESULT"]
+          try:
+              langs = json.loads(os.environ["CODEQL_LANGUAGES"])
+          except json.JSONDecodeError as err:
+              raise SystemExit(f"Security fail-closed: invalid codeql-languages: {err}") from err
+          if (
+              not isinstance(langs, list)
+              or any(not isinstance(item, str) for item in langs)
+              or len(set(langs)) != len(langs)
+              or not set(langs) <= allowed
+          ):
+              raise SystemExit(f"Security fail-closed: malformed codeql-languages={langs!r}")
+          expected_quick = "skipped" if skip_quick else "success"
+          if quick_result != expected_quick:
+              raise SystemExit(
+                  f"Security fail-closed: quick={quick_result!r}, expected {expected_quick!r}"
+              )
+          if full_analysis:
+              if not langs:
+                  raise SystemExit("Security fail-closed: empty codeql-languages for full analysis")
+              if codeql_result != "success":
+                  raise SystemExit(
+                      f"Security fail-closed: codeql={codeql_result!r}, expected 'success'"
+                  )
+          elif codeql_result != "skipped":
+              raise SystemExit(
+                  f"Security fail-closed: codeql={codeql_result!r}, expected 'skipped'"
+              )
+          PYTHON

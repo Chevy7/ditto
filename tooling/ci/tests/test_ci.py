@@ -13,7 +13,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tooling.ci.ci import DEEP_JOBS, FAST_JOBS, deep_jobs, required_jobs
+from tooling.ci.ci import (
+    ALL_CODEQL_LANGUAGES,
+    DEEP_JOBS,
+    FAST_JOBS,
+    codeql_languages,
+    deep_jobs,
+    required_jobs,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -81,7 +88,9 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
     web_f = required_jobs(wp)
     assert {"web-build", "web-quality", "api-contract"} <= web_f
     assert "backend-shards" not in web_f
-    assert {"system-e2e", "security-full"} <= deep_jobs(wp)
+    assert "golden-snapshot" not in web_f
+    assert deep_jobs(wp) == {"system-e2e", "security-full"}
+    assert codeql_languages(wp) == ("javascript-typescript",)
 
     # Pure backend & backend high-risk changes skip unconsumed web/skill/macOS jobs
     for paths in (
@@ -99,11 +108,13 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         assert {
             "backend-shards",
             "backend-tests",
+            "golden-snapshot",
             "marker-dump",
             "api-contract",
         } <= f_jobs, paths
         assert not ({"web-build", "web-quality", "skill-validation"} & f_jobs), paths
-        assert d_jobs == {"system-e2e", "security-full"}, paths
+        assert d_jobs == {"system-e2e", "backend-capacity", "security-full"}, paths
+        assert codeql_languages(paths) == ("python",), paths
         assert (bool(d_jobs & FAST_JOBS), bool(f_jobs & DEEP_JOBS)) == (False, False)
 
     # Compositional monotonic union: backend/web code + plain AGENTS.md adds
@@ -113,9 +124,14 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         "packages/data/AGENTS.md",
     ]
     assert "skill-validation" in required_jobs(be_plus_agents)
-    assert "backend-shards" in required_jobs(be_plus_agents)
+    assert {"backend-shards", "golden-snapshot"} <= required_jobs(be_plus_agents)
     assert "web-quality" not in required_jobs(be_plus_agents)
-    assert deep_jobs(be_plus_agents) == {"system-e2e", "security-full"}
+    assert deep_jobs(be_plus_agents) == {
+        "system-e2e",
+        "backend-capacity",
+        "security-full",
+    }
+    assert codeql_languages(be_plus_agents) == ("python",)
 
     web_plus_agents = [
         "apps/web/src/features/watchlist/card.tsx",
@@ -125,13 +141,18 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         web_plus_agents
     )
     assert "backend-shards" not in required_jobs(web_plus_agents)
+    assert "golden-snapshot" not in required_jobs(web_plus_agents)
     assert deep_jobs(web_plus_agents) == {"system-e2e", "security-full"}
+    assert codeql_languages(web_plus_agents) == ("javascript-typescript",)
 
     pr_deep_full = DEEP_JOBS - {"platform-smoke"}
     full_s = (
         "apps/web/package.json apps/web/vite.config.ts uv.lock tach.toml "
         "ty.tests.toml pyproject.toml mise.toml deploy/docker/Dockerfile "
-        ".github/workflows/ci.yml tooling/dev/system.py unknown.bin "
+        ".github/workflows/ci.yml .github/codeql/codeql-config.yml "
+        "apps/web/scripts/generate-route-tree.mjs apps/web/src/api/client.ts "
+        "contracts/openapi/v1.json tests/system/cohort.spec.ts "
+        "tooling/dev/system.py unknown.bin "
         "apps/backend/src/ditto_apps/main.py "
         "apps/backend/src/ditto_apps/middleware.py "
         "apps/backend/src/ditto_apps/openapi_contract.py "
@@ -142,6 +163,7 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
             FAST_JOBS,
             pr_deep_full,
         )
+        assert codeql_languages([full_p]) == ALL_CODEQL_LANGUAGES
         assert deep_jobs([full_p], event="push") == DEEP_JOBS
     assert (
         required_jobs(["docs/guide.md"], full=True),
@@ -151,6 +173,7 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         pr_deep_full,
     )
     assert deep_jobs(["docs/guide.md"], full=True, event="schedule") == DEEP_JOBS
+    assert codeql_languages(["docs/guide.md"], event="schedule") == ALL_CODEQL_LANGUAGES
 
 
 def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
@@ -187,7 +210,8 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
     res = _sel("pull_request", base, _commit(tmp_path, "exec"))
     assert set(json.loads(res["required"])) == set(FAST_JOBS)
     assert set(json.loads(res["deep"])) == set(DEEP_JOBS - {"platform-smoke"})
-    assert res["needs_backend_capacity"] == "true"
+    assert "backend-capacity" in json.loads(res["deep"])
+    assert "needs_backend_capacity" not in res
 
     be = tmp_path / "packages/platform/src/ditto_platform/foundation/logging.py"
     be.parent.mkdir(parents=True)
@@ -199,11 +223,32 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
     assert set(json.loads(res["required"])) == {"repository-policy", "security-quick"}
     assert set(json.loads(res["deep"])) == {
         "system-e2e",
+        "backend-capacity",
         "security-full",
         "platform-smoke",
     }
+    assert json.loads(res["codeql_languages"]) == ["python"]
     assert res["needs_deep_web_build"] == "true"
-    assert res["needs_backend_capacity"] == "true"
+
+    web = tmp_path / "apps/web/src/features/watchlist/card.tsx"
+    web.parent.mkdir(parents=True)
+    web.write_text("export const x = 1;\n", "utf-8")
+    w0 = _commit(tmp_path, "web0")
+    web.write_text("export const x = 2;\n", "utf-8")
+    w1 = _commit(tmp_path, "web1")
+    res_web = _sel(
+        "push", w0, w1, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="full-required"
+    )
+    assert set(json.loads(res_web["deep"])) == {
+        "system-e2e",
+        "security-full",
+        "platform-smoke",
+    }
+    assert json.loads(res_web["codeql_languages"]) == ["javascript-typescript"]
+
+    res_sched = _sel("schedule", w0, w1)
+    assert set(json.loads(res_sched["deep"])) == set(DEEP_JOBS)
+    assert tuple(json.loads(res_sched["codeql_languages"])) == ALL_CODEQL_LANGUAGES
 
     be.chmod(0o755)
     res = _sel(
@@ -276,17 +321,32 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("main_ev", "deep_ev", "exp_fast", "exp_deep", "exp_web"),
+    ("main_ev", "deep_ev", "exp_fast", "exp_deep", "exp_web", "exp_langs"),
     [
-        ("full-required", "full-required", FAST_JOBS, DEEP_JOBS, "true"),
-        ("full-required", "verified", FAST_JOBS, DEEP_JOBS, "true"),
-        ("", "", FAST_JOBS, DEEP_JOBS, "true"),
+        (
+            "full-required",
+            "full-required",
+            FAST_JOBS,
+            DEEP_JOBS,
+            "true",
+            list(ALL_CODEQL_LANGUAGES),
+        ),
+        (
+            "full-required",
+            "verified",
+            FAST_JOBS,
+            DEEP_JOBS,
+            "true",
+            list(ALL_CODEQL_LANGUAGES),
+        ),
+        ("", "", FAST_JOBS, DEEP_JOBS, "true", list(ALL_CODEQL_LANGUAGES)),
         (
             "verified",
             "full-required",
             {"repository-policy", "security-quick"},
             DEEP_JOBS,
             "true",
+            list(ALL_CODEQL_LANGUAGES),
         ),
         (
             "verified",
@@ -294,6 +354,7 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
             {"repository-policy", "security-quick"},
             {"platform-smoke"},
             "false",
+            [],
         ),
     ],
 )
@@ -304,6 +365,7 @@ def test_push_evidence_fallback_matrix(
     exp_fast: set[str] | frozenset[str],
     exp_deep: set[str] | frozenset[str],
     exp_web: str,
+    exp_langs: list[str],
 ) -> None:
     env = {
         "GITHUB_EVENT_NAME": "push",
@@ -317,8 +379,9 @@ def test_push_evidence_fallback_matrix(
         set(json.loads(res["required"])),
         set(json.loads(res["deep"])),
         res["needs_deep_web_build"],
+        json.loads(res["codeql_languages"]),
     )
-    assert got == (set(exp_fast), set(exp_deep), exp_web)
+    assert got == (set(exp_fast), set(exp_deep), exp_web, exp_langs)
 
 
 def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
@@ -338,22 +401,91 @@ def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
         {"REQUIRED_JOBS": '["unknown"]', "NEEDS_JSON": json.dumps(ok_res)},
     )
 
-    def _dg(deep: set[str], res: Mapping[str, str]) -> bool:
+    def _dg(
+        deep: set[str],
+        res: Mapping[str, str],
+        *,
+        codeql_langs: str = '["python"]',
+    ) -> bool:
         env = {
             "DEEP_JOBS": json.dumps(sorted(deep)),
             "NEEDS_DEEP_WEB_BUILD": str(
                 bool(deep & {"system-e2e", "container-smoke"})
             ).lower(),
+            "CODEQL_LANGUAGES": codeql_langs,
             "NEEDS_JSON": json.dumps({k: {"result": v} for k, v in res.items()}),
         }
         return _run_gate("deep-ci.yml", "deep-gate", env)
 
-    rp, dw, se = "repository-policy", "deep-web-build", "system-e2e"
+    rp, dw, se, bc = (
+        "repository-policy",
+        "deep-web-build",
+        "system-e2e",
+        "backend-capacity",
+    )
     assert not _dg(set(), {rp: "success"})
     assert not _dg({se}, {rp: "success", dw: "success", se: "success"})
+    assert not _dg(
+        {se, bc},
+        {rp: "success", dw: "success", se: "success", bc: "success"},
+    )
+    assert _dg(
+        {se, bc},
+        {rp: "success", dw: "success", se: "success", bc: "skipped"},
+    )
     assert _dg({se}, {rp: "success", dw: "skipped", se: "success"})
     assert _dg({"security-full"}, {rp: "success", "security-full": "failure"})
+    for bad_langs in (
+        "[]",
+        '["ruby"]',
+        '["python","python"]',
+        "[{}]",
+        "not-json",
+    ):
+        assert _dg(
+            {"security-full"},
+            {rp: "success", "security-full": "success"},
+            codeql_langs=bad_langs,
+        )
+    assert not _dg(
+        {"security-full"},
+        {rp: "success", "security-full": "success"},
+        codeql_langs=json.dumps(list(ALL_CODEQL_LANGUAGES)),
+    )
     assert _dg(set(), {rp: "failure"})
+
+    # security-gate fails closed on empty/unknown/duplicate/non-str codeql-languages.
+    sec_ok = {
+        "FULL_ANALYSIS": "true",
+        "SKIP_QUICK": "true",
+        "CODEQL_LANGUAGES": json.dumps(list(ALL_CODEQL_LANGUAGES)),
+        "CODEQL_RESULT": "success",
+        "QUICK_RESULT": "skipped",
+    }
+    assert not _run_gate("security.yml", "security-gate", sec_ok)
+    for bad_langs in ("[]", '["unknown"]', '["python","python"]', "[{}]", "not-json"):
+        assert _run_gate(
+            "security.yml",
+            "security-gate",
+            {**sec_ok, "CODEQL_LANGUAGES": bad_langs},
+        )
+    assert _run_gate(
+        "security.yml",
+        "security-gate",
+        {**sec_ok, "CODEQL_RESULT": "skipped"},
+    )
+    assert not _run_gate(
+        "security.yml",
+        "security-gate",
+        {
+            **sec_ok,
+            "FULL_ANALYSIS": "false",
+            "SKIP_QUICK": "false",
+            "CODEQL_LANGUAGES": "[]",
+            "CODEQL_RESULT": "skipped",
+            "QUICK_RESULT": "success",
+        },
+    )
 
     for fn in ("ci.yml", "deep-ci.yml", "security.yml", "security-quick.yml"):
         conc = yaml.safe_load((ROOT / ".github/workflows" / fn).read_text("utf-8"))[
@@ -381,6 +513,7 @@ def test_deep_gate_classifies_macos_starvation_vs_real_failure(
             "platform-smoke": {"result": plat_result},
             "deep-web-build": {"result": "skipped"},
             "system-e2e": {"result": "skipped"},
+            "backend-capacity": {"result": "skipped"},
             "container-smoke": {"result": "skipped"},
             "security-full": {"result": "skipped"},
         }

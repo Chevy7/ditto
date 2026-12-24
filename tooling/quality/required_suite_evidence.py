@@ -47,8 +47,9 @@ def load_marker_dump(path: Path) -> dict[str, list[str]]:
         raise EvidenceError(f"marker dump unreadable: {err}") from err
     ok = isinstance(dump, dict) and all(
         isinstance(k, str)
+        and bool(k.strip())
         and isinstance(v, list)
-        and all(isinstance(m, str) for m in v)
+        and all(isinstance(m, str) and bool(m.strip()) for m in v)
         for k, v in dump.items()
     )
     if not ok:
@@ -85,17 +86,23 @@ def collect_marker_dump(
 def required_from_dump(
     dump: dict[str, list[str]],
     *,
-    pit_marker: bool,
+    pit_marker: bool = False,
+    markers: Sequence[str] = (),
     path: str | None = None,
     paths: Sequence[str] = (),
 ) -> list[str]:
     """Derive required nodeids, validating every selector independently."""
     parts: list[list[str]] = []
-    if pit_marker:
-        if not (pit := [n for n, ms in dump.items() if "pit" in ms]):
-            raise EvidenceError("pit selector matched no collected test")
-        parts.append(pit)
+    all_markers = list(dict.fromkeys([*(["pit"] if pit_marker else []), *markers]))
+    for marker in all_markers:
+        if not marker.strip():
+            raise EvidenceError("marker selector must be non-empty")
+        if not (by_marker := [n for n, ms in dump.items() if marker in ms]):
+            raise EvidenceError(f"{marker} selector matched no collected test")
+        parts.append(by_marker)
     for sel in ([path] if path is not None else []) + list(paths):
+        if not sel.strip():
+            raise EvidenceError("path selector must be non-empty")
         if not (by_path := [n for n in dump if n.startswith(sel + "::")]):
             raise EvidenceError(f"path selector matched no collected test: {sel}")
         parts.append(by_path)
@@ -472,6 +479,23 @@ def run_junit_file_checks(
     }
 
 
+def _validate_cli_args(
+    p: argparse.ArgumentParser, a: argparse.Namespace
+) -> tuple[list[str], bool]:
+    if any(not m.strip() for m in a.marker):
+        p.error("--marker must be non-empty")
+    if any(not sel.strip() for sel in a.path):
+        p.error("--path must be non-empty")
+    all_markers = list(dict.fromkeys([*(["pit"] if a.pit_marker else []), *a.marker]))
+    if not (all_markers or a.path):
+        p.error("at least one selector (--pit-marker, --marker, or --path) is required")
+    shard_mode = bool(a.nodes_glob or a.junit_glob)
+    file_mode = a.junit_file is not None
+    if shard_mode == file_mode or (shard_mode and not (a.nodes_glob and a.junit_glob)):
+        p.error("specify either (--nodes-glob and --junit-glob) or --junit-file")
+    return all_markers, file_mode
+
+
 def main(argv: list[str] | None = None) -> int:
     """Collect markers live or from ``--markers``, then verify fail-closed."""
     p = argparse.ArgumentParser(description=__doc__)
@@ -480,33 +504,38 @@ def main(argv: list[str] | None = None) -> int:
     for f in ("--dump-to", "--markers", "--junit-file"):
         p.add_argument(f, type=Path)
     p.add_argument("--pit-marker", action="store_true")
+    p.add_argument("--marker", action="append", default=[])
     p.add_argument("--path", action="append", default=[])
     a = p.parse_args(argv)
     if a.dump_to:
-        if a.nodes_glob or a.junit_glob or a.junit_file or a.markers:
+        extra = (
+            a.nodes_glob,
+            a.junit_glob,
+            a.junit_file,
+            a.markers,
+            a.pit_marker,
+            a.marker,
+            a.path,
+        )
+        if any(extra):
             p.error("--dump-to runs alone")
         a.dump_to.parent.mkdir(parents=True, exist_ok=True)
         n = len(collect_marker_dump(a.dump_to))
         sys.stdout.write(json.dumps({"dumped": n}) + "\n")
         return 0
-    if not (a.pit_marker or a.path):
-        p.error("at least one selector (--pit-marker or --path) is required")
-    shard_mode = bool(a.nodes_glob or a.junit_glob)
-    file_mode = a.junit_file is not None
-    if shard_mode == file_mode or (shard_mode and not (a.nodes_glob and a.junit_glob)):
-        p.error("specify either (--nodes-glob and --junit-glob) or --junit-file")
+    all_markers, file_mode = _validate_cli_args(p, a)
     if a.markers is not None:
         dump = load_marker_dump(a.markers)
     else:
         with tempfile.TemporaryDirectory() as td:
-            scoped = () if a.pit_marker else tuple(a.path)
+            scoped = () if all_markers else tuple(a.path)
             dump = collect_marker_dump(Path(td) / "markers.json", target_paths=scoped)
-    req = required_from_dump(dump, pit_marker=a.pit_marker, paths=a.path)
+    req = required_from_dump(dump, markers=all_markers, paths=a.path)
     if file_mode:
         res = run_junit_file_checks(req, junit_file=a.junit_file)
     else:
         res = run_checks(req, nodes_glob=a.nodes_glob, junit_glob=a.junit_glob)
-    res["suites"] = [*(["pit"] if a.pit_marker else []), *a.path]
+    res["suites"] = [*all_markers, *a.path]
     sys.stdout.write(json.dumps(res, sort_keys=True) + "\n")
     return 0
 
