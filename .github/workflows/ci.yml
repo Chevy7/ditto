@@ -106,8 +106,6 @@ jobs:
         run: task lint
       - name: Strict type check
         run: task type -- --all --clean
-      - name: Platform smoke manifest precheck
-        run: task platform-manifest-check
   # #538 串行 PIT 并行化：无过滤 marker 收集是 PIT/OpenAPI 红线证据的慢尾，
   # 抽成与分片并行的独立 job，合并 job 只做核对。
   marker-dump:

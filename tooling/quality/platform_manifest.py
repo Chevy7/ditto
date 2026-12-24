@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -13,10 +15,40 @@ from typing import Any, Literal, NamedTuple
 
 import yaml
 
-from tooling.dev.system_tests import FIXTURE_LANES, PRIMARY_SPECS
+from tooling.dev.system_tests import PRIMARY_SPECS, resolve_lanes
 
 _PYTEST_PLATFORM_TASKS = ("platform-native-test", "platform-backend-unit")
-_FIXTURE_SPEC_BY_NAME = {lane.name: lane.spec for lane in FIXTURE_LANES}
+_PYTEST_VALUE_FLAGS = frozenset(
+    {
+        "-c",
+        "-k",
+        "-m",
+        "-n",
+        "-o",
+        "-p",
+        "-r",
+        "-W",
+        "--basetemp",
+        "--confcutdir",
+        "--cov",
+        "--cov-config",
+        "--cov-report",
+        "--dist",
+        "--durations",
+        "--ignore",
+        "--ignore-glob",
+        "--import-mode",
+        "--junitxml",
+        "--log-level",
+        "--maxfail",
+        "--numprocesses",
+        "--override-ini",
+        "--rootdir",
+        "--tb",
+        "--timeout",
+    }
+)
+_PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s+(\d+)\s+tests?")
 
 
 class PlatformManifestTarget(NamedTuple):
@@ -34,8 +66,8 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return raw
 
 
-def _extract_pytest_paths(cmds: Sequence[object]) -> tuple[str, ...]:
-    paths: list[str] = []
+def _extract_pytest_targets(cmds: Sequence[object]) -> tuple[str, ...]:
+    targets: list[str] = []
     for entry in cmds:
         if not isinstance(entry, str):
             continue
@@ -44,12 +76,24 @@ def _extract_pytest_paths(cmds: Sequence[object]) -> tuple[str, ...]:
             idx = tokens.index("pytest")
         except ValueError:
             continue
-        for tok in tokens[idx + 1 :]:
-            if tok.startswith("-") or "{{" in tok:
+        pos = idx + 1
+        while pos < len(tokens):
+            tok = tokens[pos]
+            if "{{" in tok:
+                pos += 1
                 continue
-            if tok.endswith(".py"):
-                paths.append(tok)
-    return tuple(paths)
+            if tok == "--":
+                targets.extend(t for t in tokens[pos + 1 :] if "{{" not in t)
+                break
+            if tok in _PYTEST_VALUE_FLAGS:
+                pos += 2
+                continue
+            if tok.startswith("-"):
+                pos += 1
+                continue
+            targets.append(tok)
+            pos += 1
+    return tuple(targets)
 
 
 def _extract_python_module(cmds: Sequence[object]) -> tuple[str, ...]:
@@ -105,7 +149,7 @@ def extract_platform_targets(root: Path) -> tuple[PlatformManifestTarget, ...]:
             PlatformManifestTarget(
                 task_name=task_name,
                 kind="pytest",
-                targets=_extract_pytest_paths(cmds if isinstance(cmds, list) else ()),
+                targets=_extract_pytest_targets(cmds if isinstance(cmds, list) else ()),
             )
         )
 
@@ -132,25 +176,83 @@ def extract_platform_targets(root: Path) -> tuple[PlatformManifestTarget, ...]:
     return tuple(targets)
 
 
-def _check_system_lanes(root: Path, lanes: Sequence[str], errors: list[str]) -> None:
+def _normalize_target_path(raw: str) -> tuple[str, str]:
+    file_part, sep, node_suffix = raw.partition("::")
+    norm_path = Path(file_part).as_posix()
+    return norm_path, (f"{norm_path}::{node_suffix}" if sep else norm_path)
+
+
+def _collect_playwright_specs(
+    root: Path,
+    specs: Sequence[str],
+    *,
+    playwright_cli: Path | None = None,
+) -> list[str]:
+    cli = playwright_cli or (root / "node_modules/@playwright/test/cli.js")
+    cfg = root / "tests/system/playwright.config.ts"
+    node = shutil.which("node")
+    if not cli.is_file() or not cfg.is_file() or node is None:
+        return ["platform-smoke:webkit: Playwright CLI or config missing for --collect"]
+    env = {**os.environ, "DITTO_SYSTEM_WEB_ORIGIN": "http://127.0.0.1:1"}
+    errors: list[str] = []
+    for spec_name in specs:
+        cmd = [
+            node,
+            str(cli),
+            "test",
+            "--config",
+            str(cfg),
+            "--project=webkit",
+            "--list",
+            spec_name,
+        ]
+        proc = subprocess.run(  # noqa: S603 - fixed Playwright --list probe
+            cmd, cwd=root, env=env, capture_output=True, text=True, check=False
+        )
+        combined = f"{proc.stdout}\n{proc.stderr}".strip()
+        if proc.returncode != 0:
+            tail = combined.splitlines()[-1] if combined else f"exit {proc.returncode}"
+            errors.append(
+                f"platform-smoke:webkit: Playwright collection failed for "
+                f"{spec_name}: {tail}"
+            )
+            continue
+        match = _PLAYWRIGHT_TOTAL_RE.search(combined)
+        count = int(match.group(1)) if match else 0
+        if count <= 0:
+            errors.append(
+                f"platform-smoke:webkit: Playwright collected 0 tests from {spec_name}"
+            )
+    return errors
+
+
+def _check_system_lanes(
+    root: Path,
+    lanes: Sequence[str],
+    errors: list[str],
+    *,
+    collect: bool,
+    playwright_cli: Path | None = None,
+) -> None:
     if not lanes:
         errors.append("platform-smoke:webkit declares no --lane targets")
         return
-    for raw in lanes:
-        name = raw.strip().removesuffix(".spec.ts")
-        if name == "primary":
-            specs: Sequence[str] = PRIMARY_SPECS
-        elif (spec := _FIXTURE_SPEC_BY_NAME.get(name)) is not None:
-            specs = (spec,)
-        else:
-            errors.append(f"platform-smoke:webkit references unknown lane '{raw}'")
-            continue
-        for spec_name in specs:
-            if not (root / "tests/system" / spec_name).is_file():
-                errors.append(
-                    f"platform-smoke:webkit lane '{raw}' missing spec "
-                    f"tests/system/{spec_name}"
-                )
+    try:
+        run_primary, fixture_lanes = resolve_lanes(lanes)
+    except ValueError as err:
+        errors.append(f"platform-smoke:webkit: {err}")
+        return
+    specs: list[str] = []
+    if run_primary:
+        specs.extend(PRIMARY_SPECS)
+    specs.extend(lane.spec for lane in fixture_lanes)
+    missing = [s for s in specs if not (root / "tests/system" / s).is_file()]
+    for spec_name in missing:
+        errors.append(f"platform-smoke:webkit: missing spec tests/system/{spec_name}")
+    if collect and not missing:
+        errors.extend(
+            _collect_playwright_specs(root, specs, playwright_cli=playwright_cli)
+        )
 
 
 def _check_python_modules(
@@ -169,7 +271,7 @@ def _check_python_modules(
 def _collect_pytest_targets(
     root: Path,
     task_name: str,
-    rel_paths: Sequence[str],
+    raw_targets: Sequence[str],
     *,
     python_executable: str | None = None,
 ) -> list[str]:
@@ -177,12 +279,14 @@ def _collect_pytest_targets(
         python_executable or sys.executable,
         "-m",
         "pytest",
-        *rel_paths,
+        *raw_targets,
         "-o",
         "addopts=",
         "-p",
         "no:tach",
         "--import-mode=importlib",
+        "--strict-markers",
+        "--strict-config",
         "--collect-only",
         "-q",
         "-n0",
@@ -196,22 +300,64 @@ def _collect_pytest_targets(
         cmd, cwd=root, env=env, capture_output=True, text=True, check=False
     )
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip().splitlines()
-        tail = detail[-1] if detail else f"exit {proc.returncode}"
+        combined = "\n".join(
+            part for part in (proc.stdout.strip(), proc.stderr.strip()) if part
+        )
+        lines = [ln.strip() for ln in combined.splitlines() if ln.strip()]
+        tail = lines[-1] if lines else f"exit {proc.returncode}"
         return [f"{task_name}: pytest collection failed ({proc.returncode}): {tail}"]
-    collected_files = {
-        line.split("::", 1)[0].strip()
-        for line in proc.stdout.splitlines()
-        if "::" in line
-    }
+    collected_nodes = [
+        line.strip() for line in proc.stdout.splitlines() if "::" in line
+    ]
+    collected_files = {node.split("::", 1)[0] for node in collected_nodes}
     errors: list[str] = []
-    if not collected_files:
+    if not collected_nodes:
         errors.append(f"{task_name}: pytest collected 0 items")
         return errors
-    for rel in rel_paths:
-        if rel not in collected_files:
-            errors.append(f"{task_name}: pytest collected 0 items from {rel}")
+    for raw in raw_targets:
+        norm_path, norm_full = _normalize_target_path(raw)
+        if "::" in raw:
+            matched = any(
+                n == norm_full or n.startswith(f"{norm_full}[") for n in collected_nodes
+            )
+        elif (root / norm_path).is_dir():
+            prefix = f"{norm_path.rstrip('/')}/"
+            matched = any(f.startswith(prefix) for f in collected_files)
+        else:
+            matched = norm_path in collected_files
+        if not matched:
+            errors.append(f"{task_name}: pytest collected 0 items from {raw}")
     return errors
+
+
+def _check_pytest_entry(
+    root: Path,
+    entry: PlatformManifestTarget,
+    errors: list[str],
+    *,
+    collect: bool,
+    python_executable: str | None = None,
+) -> None:
+    if not entry.targets:
+        errors.append(f"{entry.task_name}: declares no pytest target paths")
+        return
+    missing: list[str] = []
+    for raw in entry.targets:
+        norm_path, _ = _normalize_target_path(raw)
+        disk = root / norm_path
+        exists = disk.is_file() if "::" in raw else (disk.is_file() or disk.is_dir())
+        if not exists:
+            missing.append(raw)
+            errors.append(f"{entry.task_name}: missing test target {raw}")
+    if collect and not missing:
+        errors.extend(
+            _collect_pytest_targets(
+                root,
+                entry.task_name,
+                entry.targets,
+                python_executable=python_executable,
+            )
+        )
 
 
 def validate_platform_manifest(
@@ -219,6 +365,7 @@ def validate_platform_manifest(
     *,
     collect: bool = False,
     python_executable: str | None = None,
+    playwright_cli: Path | None = None,
 ) -> list[str]:
     """Verify all platform smoke targets exist and optionally collect > 0 tests."""
     errors: list[str] = []
@@ -229,25 +376,22 @@ def validate_platform_manifest(
 
     for entry in entries:
         if entry.kind == "system_lane":
-            _check_system_lanes(root, entry.targets, errors)
-            continue
-        if entry.kind == "python_module":
+            _check_system_lanes(
+                root,
+                entry.targets,
+                errors,
+                collect=collect,
+                playwright_cli=playwright_cli,
+            )
+        elif entry.kind == "python_module":
             _check_python_modules(root, entry.task_name, entry.targets, errors)
-            continue
-        if not entry.targets:
-            errors.append(f"{entry.task_name}: declares no pytest target paths")
-            continue
-        missing = [p for p in entry.targets if not (root / p).is_file()]
-        for path in missing:
-            errors.append(f"{entry.task_name}: missing test file {path}")
-        if collect and not missing:
-            errors.extend(
-                _collect_pytest_targets(
-                    root,
-                    entry.task_name,
-                    entry.targets,
-                    python_executable=python_executable,
-                )
+        else:
+            _check_pytest_entry(
+                root,
+                entry,
+                errors,
+                collect=collect,
+                python_executable=python_executable,
             )
     return errors
 
@@ -264,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--collect",
         action="store_true",
-        help="Run pytest --collect-only to prove non-empty collection for every file.",
+        help="Run pytest and Playwright collection probes to prove non-empty targets.",
     )
     parser.add_argument(
         "--python",

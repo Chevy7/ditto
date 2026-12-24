@@ -302,7 +302,6 @@ tasks:
     - task: fmt-check
     - task: type-all
     - task: arch-check
-    - task: platform-manifest-check
   check-backend:
     deps: [backend-static]
     cmds:

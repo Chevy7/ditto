@@ -143,7 +143,6 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
         "task fmt-check",
         "task lint",
         "task type -- --all --clean",
-        "task platform-manifest-check",
     } <= bt
     assert "task harness-check" in str(jobs["architecture-harness"]["steps"])
     assert "platform-manifest-check" in _deps(tasks["harness-check"])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from tooling.quality.platform_manifest import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
+_PLAYWRIGHT_CLI = ROOT / "node_modules/@playwright/test/cli.js"
 
 
 def _write_minimal_repo(
@@ -24,6 +26,9 @@ def _write_minimal_repo(
     webkit_cmd: str = (
         "uv run --no-sync python -m tooling.dev.system_tests "
         "--project webkit --lane today-markets-v2 --workers 1"
+    ),
+    spec_content: str = (
+        "import { test } from '@playwright/test';\ntest('smoke', async () => {});\n"
     ),
 ) -> None:
     (root / "Taskfile.yml").write_text(
@@ -52,9 +57,15 @@ def _write_minimal_repo(
     (root / "tooling/dev").mkdir(parents=True, exist_ok=True)
     (root / "tooling/dev/platform_smoke.py").write_text("# smoke\n", encoding="utf-8")
     (root / "tests/system").mkdir(parents=True, exist_ok=True)
-    (root / "tests/system/today-markets-v2.spec.ts").write_text(
-        "// spec\n", encoding="utf-8"
+    shutil.copyfile(
+        ROOT / "tests/system/playwright.config.ts",
+        root / "tests/system/playwright.config.ts",
     )
+    (root / "tests/system/today-markets-v2.spec.ts").write_text(
+        spec_content, encoding="utf-8"
+    )
+    if (root / "node_modules").exists() is False and (ROOT / "node_modules").is_dir():
+        (root / "node_modules").symlink_to(ROOT / "node_modules")
 
 
 def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> None:
@@ -82,15 +93,18 @@ def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> No
     assert validate_platform_manifest(ROOT, collect=True) == []
 
 
-def test_platform_manifest_rejects_missing_test_file_and_unknown_lane(
+def test_platform_manifest_rejects_missing_files_dirs_nodeids_and_unknown_lane(
     tmp_path: Path,
 ) -> None:
     _write_minimal_repo(
         tmp_path,
-        native_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+        native_cmd=(
+            "uv run --no-sync pytest tests/test_ok.py tests/deleted_dir -q -n0 --no-cov"
+        ),
         unit_cmd=(
             "uv run --no-sync pytest tests/test_ok.py "
-            "packages/analysis/tests/unit/deleted_test.py -q -n0 --no-cov"
+            "packages/analysis/tests/unit/deleted_test.py "
+            "tests/test_ok.py::test_nonexistent -k test_ignored.py -q -n0 --no-cov"
         ),
         webkit_cmd=(
             "uv run --no-sync python -m tooling.dev.system_tests "
@@ -101,22 +115,27 @@ def test_platform_manifest_rejects_missing_test_file_and_unknown_lane(
     (tmp_path / "tests/test_ok.py").write_text(
         "def test_pass(): assert True\n", "utf-8"
     )
+    (tmp_path / "tooling/dev/platform_smoke.py").unlink()
 
     errors = validate_platform_manifest(tmp_path, collect=False)
+    assert any("deleted_dir" in err for err in errors)
     assert any("deleted_test.py" in err for err in errors)
     assert any("nonexistent-lane" in err for err in errors)
+    assert any("platform_smoke" in err for err in errors)
+    assert not any("test_ignored.py" in err for err in errors)
 
 
-def test_platform_manifest_collect_rejects_empty_test_file(
+def test_platform_manifest_collect_rejects_empty_pytest_strict_marker_and_empty_spec(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_minimal_repo(
         tmp_path,
-        native_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+        native_cmd="uv run --no-sync pytest ./tests/test_ok.py -q -n0 --no-cov",
         unit_cmd=(
             "uv run --no-sync pytest tests/test_ok.py tests/test_empty.py "
             "-q -n0 --no-cov"
         ),
+        spec_content="// empty spec with zero Playwright tests\n",
     )
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests/test_ok.py").write_text(
@@ -125,17 +144,34 @@ def test_platform_manifest_collect_rejects_empty_test_file(
     (tmp_path / "tests/test_empty.py").write_text("# no tests here\n", "utf-8")
 
     errors = validate_platform_manifest(
-        tmp_path, collect=True, python_executable=sys.executable
+        tmp_path,
+        collect=True,
+        python_executable=sys.executable,
+        playwright_cli=_PLAYWRIGHT_CLI,
     )
     assert any("test_empty.py" in err for err in errors)
+    assert any("today-markets-v2.spec.ts" in err for err in errors)
 
-    # CLI exits non-zero on error and zero when fixed.
-    bad_rc = pm.main(["--root", str(tmp_path), "--collect", "--python", sys.executable])
-    assert bad_rc == 1
-    assert "test_empty.py" in capsys.readouterr().err
+    # Unregistered marker must fail collection under --strict-markers.
+    (tmp_path / "tests/test_empty.py").write_text(
+        "import pytest\n@pytest.mark.unregistered_typo\ndef test_x(): pass\n",
+        "utf-8",
+    )
+    marker_errors = validate_platform_manifest(
+        tmp_path,
+        collect=True,
+        python_executable=sys.executable,
+        playwright_cli=_PLAYWRIGHT_CLI,
+    )
+    assert any("pytest collection failed" in err for err in marker_errors)
 
+    # Fix both pytest file and Playwright spec -> CLI exits 0.
     (tmp_path / "tests/test_empty.py").write_text(
         "def test_now_present(): assert 1 == 1\n", "utf-8"
+    )
+    (tmp_path / "tests/system/today-markets-v2.spec.ts").write_text(
+        "import { test } from '@playwright/test';\ntest('smoke', async () => {});\n",
+        "utf-8",
     )
     ok_rc = pm.main(["--root", str(tmp_path), "--collect", "--python", sys.executable])
     assert ok_rc == 0

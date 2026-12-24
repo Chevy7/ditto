@@ -666,34 +666,64 @@ def test_structured_failure_summary_json_and_runner_telemetry(
     assert isinstance(vp_row.get("first_actionable_ms"), int)
     assert isinstance(vp_row.get("first_actionable_at"), str)
     assert isinstance(vp_row.get("candidate_frozen_at"), str)
-    assert isinstance(vp_row.get("evidence_ready_at"), str)
+    assert "evidence_ready_at" not in vp_row
     assert isinstance(vp_row.get("stage_durations_ms"), dict)
     assert "fast-tests" in vp_row["stage_durations_ms"]
     assert any(
         r.get("event") == "abort-test" and r.get("outcome") == "fail" for r in rows
     )
 
-    # Passing git-backed verification captures head_sha, dirty flag, and stage timings.
+    # Passing git-backed verification sanitizes stage labels (no raw paths/args).
     _commit(root, "tel-base")
     (root / _SVC).write_text("VALUE = 7\n", "utf-8")
     monkeypatch.setattr(
         rm,
         "verification_commands",
-        lambda *_a, **_kw: [[sys.executable, "-c", "print('ok')"]],
+        lambda *_a, **_kw: [[sys.executable, "-c", "print('ok')", "/secret/path.py"]],
     )
-    ok_res = rm.run_verification(root, "full", [_SVC], event="verify-push")
+    ok_res = rm.run_verification(
+        root, "backend", [_SVC], event="check-changed", full=True
+    )
     assert ok_res.ok is True
     tel2 = (root / ".cache/ditto-agent-harness/telemetry.jsonl").read_text("utf-8")
     last = json.loads(tel2.splitlines()[-1])
-    assert last["command"] == "verify-push --full"
+    assert last["command"] == "check-changed --full"
     assert isinstance(last.get("head_sha"), str)
     assert len(last["head_sha"]) >= 7
     assert last.get("dirty") is True
     assert isinstance(last.get("candidate_frozen_at"), str)
     assert isinstance(last.get("evidence_ready_at"), str)
     assert isinstance(last.get("stage_durations_ms"), dict)
-    assert len(last["stage_durations_ms"]) == 1
+    assert "/secret/path.py" not in json.dumps(last)
     assert "failed_stage" not in last
+
+    # Fast exit-5 escalation passing must NOT pollute telemetry with failed_stage;
+    # escalation failing must attribute failed_stage to escalate:check.
+    real_run = subprocess.run
+    esc_plan = _plan((_step("fast-tests", "import sys; sys.exit(5)", "fast"),))
+    for esc_rc, exp_out, exp_stage in ((0, "ok", None), (2, "fail", "escalate:check")):
+        esc_p = subprocess.CompletedProcess(["task", "check"], esc_rc, "", "")
+        monkeypatch.setattr(
+            rm.subprocess,
+            "run",
+            lambda c, *a, _p=esc_p, **kw: (
+                _p if c == ["task", "check"] else real_run(c, *a, **kw)
+            ),
+        )
+        assert rm.run_affected(root, esc_plan, env, event="esc-tel") == esc_rc
+        row = json.loads(
+            (root / ".cache/ditto-agent-harness/telemetry.jsonl")
+            .read_text("utf-8")
+            .splitlines()[-1]
+        )
+        assert row["outcome"] == exp_out
+        if exp_stage is None:
+            assert "failed_stage" not in row
+            assert "first_actionable_ms" not in row
+            assert isinstance(row.get("evidence_ready_at"), str)
+        else:
+            assert row["failed_stage"] == exp_stage
+            assert "evidence_ready_at" not in row
 
 
 def test_runner_json_contract_all_modes_escalation_and_large_payload(

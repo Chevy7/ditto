@@ -383,6 +383,7 @@ def test_deep_gate_classifies_macos_starvation_vs_real_failure(
     res_starved = _run_dg("cancelled", "", s_starved)
     assert res_starved.returncode != 0
     assert "INFRA_RUNNER_UNAVAILABLE" in res_starved.stdout
+    assert "eligible_for_redispatch" not in res_starved.stdout
     assert "INFRA_RUNNER_UNAVAILABLE" in res_starved.stderr
     assert "INFRA_RUNNER_UNAVAILABLE" in s_starved.read_text("utf-8")
 
@@ -400,9 +401,12 @@ def test_deep_gate_classifies_macos_starvation_vs_real_failure(
     assert "INFRA_RUNNER_UNAVAILABLE" not in res_mid.stdout
 
 
-def test_notify_workflow_emits_platform_smoke_classification_gracefully(
+def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
     tmp_path: Path,
 ) -> None:
+    import http.server
+    import threading
+
     loaded = yaml.safe_load((ROOT / ".github/workflows/notify.yml").read_text("utf-8"))
     script = loaded["jobs"]["notify"]["steps"][0]["run"]
     assert loaded["jobs"]["notify"]["permissions"] == {
@@ -411,38 +415,134 @@ def test_notify_workflow_emits_platform_smoke_classification_gracefully(
     }
     bash = shutil.which("bash")
     assert bash is not None
-    ev_path = tmp_path / "event.json"
-    ev_path.write_text(
-        json.dumps(
-            {
-                "workflow_run": {
-                    "id": 999,
-                    "name": "Deep CI",
-                    "conclusion": "failure",
-                    "head_sha": "a" * 40,
-                    "pull_requests": [],
-                    "html_url": "https://example.invalid/runs/999",
+
+    responses: dict[str, tuple[int, bytes]] = {
+        "/repos/Chevy7/ditto/actions/runs/101/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {"name": "Repository policy (deep)", "conclusion": "success"},
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "cancelled",
+                            "steps": [],
+                        },
+                        {"name": "Deep CI gate", "conclusion": "failure"},
+                    ]
                 }
-            }
+            ).encode("utf-8"),
         ),
-        encoding="utf-8",
-    )
-    summary_path = tmp_path / "summary.md"
-    res = subprocess.run(  # noqa: S603 - checked-in workflow script
-        [bash, "-c", script],
-        env={
-            **os.environ,
-            "GITHUB_EVENT_NAME": "workflow_run",
-            "GITHUB_EVENT_PATH": str(ev_path),
-            "GITHUB_STEP_SUMMARY": str(summary_path),
-            "GITHUB_REPOSITORY": "Chevy7/ditto",
-            "GH_TOKEN": "",
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr
-    out_doc = json.loads(res.stdout.strip())
-    assert out_doc["workflow"] == "Deep CI"
-    assert out_doc["conclusion"] == "failure"
+        "/repos/Chevy7/ditto/actions/runs/102/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "cancelled",
+                            "steps": [],
+                        },
+                        {
+                            "name": "Supervised backend-Web system test",
+                            "conclusion": "failure",
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/103/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "cancelled",
+                            "steps": None,
+                        }
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/104/jobs?per_page=100": (
+            500,
+            b"internal error",
+        ),
+    }
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status, body = responses.get(self.path, (404, b"{}"))
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            _ = (format, args)
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+
+        def _invoke_notify(run_id: int, branch: str = "main") -> dict[str, object]:
+            ev_path = tmp_path / f"event-{run_id}.json"
+            ev_path.write_text(
+                json.dumps(
+                    {
+                        "workflow_run": {
+                            "id": run_id,
+                            "name": "Deep CI",
+                            "event": "push",
+                            "status": "completed",
+                            "head_branch": branch,
+                            "conclusion": "failure",
+                            "head_sha": "a" * 40,
+                            "pull_requests": [],
+                            "html_url": f"https://example.invalid/runs/{run_id}",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = subprocess.run(  # noqa: S603 - checked-in workflow script
+                [bash, "-c", script],
+                env={
+                    **os.environ,
+                    "GITHUB_EVENT_NAME": "workflow_run",
+                    "GITHUB_EVENT_PATH": str(ev_path),
+                    "GITHUB_STEP_SUMMARY": str(tmp_path / f"sum-{run_id}.md"),
+                    "GITHUB_REPOSITORY": "Chevy7/ditto",
+                    "GITHUB_API_URL": f"http://127.0.0.1:{port}",
+                    "GH_TOKEN": "test-token",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert res.returncode == 0, res.stderr
+            return json.loads(res.stdout.strip())
+
+        starved = _invoke_notify(101)
+        assert starved["platform_smoke_classification"] == "INFRA_RUNNER_UNAVAILABLE"
+        assert starved["platform_smoke_steps_executed"] == 0
+        assert starved["infra_redispatch_eligible"] is True
+
+        mixed = _invoke_notify(102)
+        assert mixed["platform_smoke_classification"] == "INFRA_RUNNER_UNAVAILABLE"
+        assert mixed["infra_redispatch_eligible"] is False
+
+        malformed = _invoke_notify(103)
+        assert malformed["platform_smoke_classification"] == "UNKNOWN"
+        assert malformed["infra_redispatch_eligible"] is False
+
+        err500 = _invoke_notify(104)
+        assert err500["platform_smoke_classification"] == "UNKNOWN"
+        assert err500["infra_redispatch_eligible"] is False
+    finally:
+        server.shutdown()
+        server.server_close()

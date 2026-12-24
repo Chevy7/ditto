@@ -316,7 +316,6 @@ jobs:
                       "result": failures["platform-smoke"],
                       "runner_started": started,
                       "classification": classification,
-                      "eligible_for_redispatch": classification == "INFRA_RUNNER_UNAVAILABLE",
                   }
                   print(f"platform_smoke_diagnosis={json.dumps(diag, sort_keys=True)}")
                   summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
@@ -324,7 +323,9 @@ jobs:
                       with open(summary_path, "a", encoding="utf-8") as sink:
                           sink.write(
                               f"### Platform smoke diagnosis\n"
-                              f"- classification: `{classification}`\n"
+                              f"- classification: `{classification}` "
+                              f"(authoritative step-count check via "
+                              f"`python3 -m tooling.ci.platform_smoke_diagnosis inspect-run`)\n"
                               f"- result: `{failures['platform-smoke']}` (`runner_started={started}`)\n"
                           )
               suffix = f" [platform-smoke={classification}]" if classification else ""

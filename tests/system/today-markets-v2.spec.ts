@@ -267,7 +267,7 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 
 		// Back button restores ?tab=chart via controlled bidirectional sync
 		await page.goBack();
-		await expect(page).toHaveURL(/\/instruments\/100001/);
+		await expect(page).toHaveURL(/\/instruments\/100001(?:\?tab=chart)?$/);
 		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
 
 		// 2. Stock C: non-blocking adj_status='SUSPECT_JUMP' quarantine disclosure banner linking to /system
