@@ -231,16 +231,54 @@ function contractMismatch(
 	});
 }
 
-function mediaEssence(headerValue: string | null): string | undefined {
+const MEDIA_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+
+type ParsedMediaType = {
+	readonly essence: string;
+	readonly type: string;
+	readonly subtype: string;
+	readonly parameters: ReadonlyMap<string, string>;
+};
+
+function parseMediaType(headerValue: string | null): ParsedMediaType | undefined {
 	if (!headerValue) return undefined;
-	const essence = headerValue.split(";", 1)[0]?.trim().toLowerCase();
-	return essence?.includes("/") ? essence : undefined;
+	const parts = headerValue.split(";");
+	const rawEssence = parts[0]?.trim() ?? "";
+	const slash = rawEssence.indexOf("/");
+	if (slash <= 0 || rawEssence.indexOf("/", slash + 1) !== -1) return undefined;
+	const rawType = rawEssence.slice(0, slash).trim();
+	const rawSubtype = rawEssence.slice(slash + 1).trim();
+	if (
+		(rawType !== "*" && !MEDIA_TOKEN.test(rawType)) ||
+		(rawSubtype !== "*" && !MEDIA_TOKEN.test(rawSubtype)) ||
+		(rawType === "*" && rawSubtype !== "*")
+	) {
+		return undefined;
+	}
+	const parameters = new Map<string, string>();
+	for (const seg of parts.slice(1)) {
+		const trimmed = seg.trim();
+		if (!trimmed) return undefined;
+		const eq = trimmed.indexOf("=");
+		if (eq <= 0) return undefined;
+		const name = trimmed.slice(0, eq).trim().toLowerCase();
+		let val = trimmed.slice(eq + 1).trim();
+		if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
+			val = val.slice(1, -1);
+		} else if (!MEDIA_TOKEN.test(val)) {
+			return undefined;
+		}
+		if (!MEDIA_TOKEN.test(name) || parameters.has(name)) return undefined;
+		parameters.set(name, name === "charset" ? val.toLowerCase() : val);
+	}
+	const type = rawType.toLowerCase();
+	const subtype = rawSubtype.toLowerCase();
+	return { essence: `${type}/${subtype}`, type, subtype, parameters };
 }
 
-function isJsonEssence(essence: string | undefined): boolean {
-	if (!essence) return false;
-	const subtype = essence.slice(essence.indexOf("/") + 1);
-	return subtype === "json" || subtype.endsWith("+json");
+function isJsonMedia(parsed: ParsedMediaType | undefined): boolean {
+	if (!parsed) return false;
+	return parsed.subtype === "json" || parsed.subtype.endsWith("+json");
 }
 
 function declaredSuccessMediaTypes(contract: OperationSuccessContract, status: number): readonly string[] | undefined {
@@ -250,14 +288,15 @@ function declaredSuccessMediaTypes(contract: OperationSuccessContract, status: n
 	return contract[String(status)] ?? contract["2XX"];
 }
 
-function matchesDeclaredMedia(actualEssence: string, declared: string): boolean {
-	const declaredEssence = mediaEssence(declared);
-	if (!declaredEssence) return false;
-	if (declaredEssence === "*/*") return true;
-	if (declaredEssence.endsWith("/*")) {
-		return actualEssence.startsWith(declaredEssence.slice(0, -1));
+function matchesDeclaredMedia(actual: ParsedMediaType, declaredValue: string): boolean {
+	const declared = parseMediaType(declaredValue);
+	if (!declared) return false;
+	if (declared.type !== "*" && declared.type !== actual.type) return false;
+	if (declared.subtype !== "*" && declared.subtype !== actual.subtype) return false;
+	for (const [name, value] of declared.parameters) {
+		if (actual.parameters.get(name) !== value) return false;
 	}
-	return actualEssence === declaredEssence;
+	return true;
 }
 
 function parseJsonBody(raw: unknown, result: ApiFetchResult, method: HttpMethod, path: string): unknown {
@@ -286,12 +325,12 @@ function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMet
 		});
 	}
 	const actualHeader = result.response.headers.get("Content-Type")?.trim() ?? null;
-	const essence = mediaEssence(actualHeader);
+	const parsedMedia = parseMediaType(actualHeader);
 
 	if (!result.response.ok) {
 		const rawError = result.error;
 		const parsedError =
-			rawError !== undefined && rawError !== "" && isJsonEssence(essence)
+			rawError !== undefined && rawError !== "" && isJsonMedia(parsedMedia)
 				? parseJsonBody(rawError, result, method, path)
 				: rawError;
 		throw apiError({ error: parsedError, response: result.response });
@@ -316,7 +355,7 @@ function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMet
 		}
 		return undefined;
 	}
-	if (!essence || !declaredMediaTypes.some((declared) => matchesDeclaredMedia(essence, declared))) {
+	if (!parsedMedia || !declaredMediaTypes.some((declared) => matchesDeclaredMedia(parsedMedia, declared))) {
 		throw contractMismatch(
 			result,
 			`response media type ${actualHeader ?? "<missing>"} is not declared for ${operation}; expected ${declaredMediaTypes.join(", ")}`,
@@ -337,7 +376,7 @@ function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMet
 			status: result.response.status,
 		});
 	}
-	const decoded = isJsonEssence(essence) ? parseJsonBody(result.data, result, method, path) : result.data;
+	const decoded = isJsonMedia(parsedMedia) ? parseJsonBody(result.data, result, method, path) : result.data;
 	if (!unwrapEnvelope) return decoded;
 	const payload = record(decoded);
 	return payload && Object.hasOwn(payload, "data") ? payload["data"] : decoded;

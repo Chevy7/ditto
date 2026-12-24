@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { QueryClockKey, QueryClockPhase } from "@/features/shell";
+import { type QueryClockKey, toQueryClockParams } from "@/features/shell";
 import { closeReadinessKey, fetchCloseReadiness } from "../api/close-readiness";
 import { fetchTodaySummary } from "../api/today-summary";
 
@@ -14,17 +14,17 @@ export const todayQueries = {
 		readonly accountId: string | undefined;
 		readonly watchlistIds: readonly number[];
 		readonly clock: QueryClockKey;
-		readonly asOfDate?: string;
-		readonly phase?: QueryClockPhase;
 	}) =>
 		queryOptions({
 			queryKey: todaySummaryKeys.view(params.accountId, params.watchlistIds, params.clock),
-			queryFn: () =>
-				fetchTodaySummary({
+			queryFn: () => {
+				const clockParams = toQueryClockParams(params.clock);
+				return fetchTodaySummary({
 					accountId: params.accountId,
 					watchlistIds: params.watchlistIds,
-					...(params.asOfDate && params.phase ? { asOfDate: params.asOfDate, phase: params.phase } : {}),
-				}),
+					...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
+				});
+			},
 			staleTime: 30_000,
 		}),
 	closeReadiness: (targetDate: string) =>

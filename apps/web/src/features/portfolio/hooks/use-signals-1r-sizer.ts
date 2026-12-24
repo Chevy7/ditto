@@ -26,6 +26,7 @@ import {
 	type ManualFillDraft,
 	makeFillDraftKey,
 	mintFillIdempotencyKey,
+	resolveSignalSide,
 	type SignalFeedback,
 	type SignalPlanParams,
 } from "../model/signals-view-model";
@@ -69,6 +70,10 @@ export function useSignals1RSizer({
 	const sizeRequestSeqRef = useRef(0);
 	const selectedSignalIdRef = useRef<string | null>(null);
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
+	const effectiveManualIdRef = useRef(effectiveManualId);
+	effectiveManualIdRef.current = effectiveManualId;
+	const signalDateRef = useRef(signalDate);
+	signalDateRef.current = signalDate;
 
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [capitalOverride, setCapitalOverride] = useState<{
@@ -191,6 +196,8 @@ export function useSignals1RSizer({
 		mutationFn: async (input: PreTrade1RCalcInput) => {
 			const reqSeq = ++sizeRequestSeqRef.current;
 			const reqSignalId = selectedSignal?.signal_id ?? null;
+			const reqAccountId = effectiveManualId;
+			const reqSignalDate = signalDate;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
 				total_capital: input.totalCapital,
 				risk_rate: input.riskPct,
@@ -198,11 +205,11 @@ export function useSignals1RSizer({
 				stop_price: input.stopPrice,
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
-				as_of_date: signalDate,
+				as_of_date: reqSignalDate,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;
-			if (effectiveManualId) payload.account_id = effectiveManualId;
+			if (reqAccountId) payload.account_id = reqAccountId;
 			const res = await sizePreTrade1R(payload);
 			const mapped: PreTrade1RServerResult = {
 				lotStep: res.lot_step,
@@ -222,10 +229,17 @@ export function useSignals1RSizer({
 					postBuyWeightPct: Number(b.post_buy_weight) * 100,
 				})),
 			};
-			return { reqSeq, reqSignalId, mapped };
+			return { reqSeq, reqSignalId, reqAccountId, reqSignalDate, mapped };
 		},
-		onSuccess: ({ reqSeq, reqSignalId, mapped }) => {
-			if (reqSeq !== sizeRequestSeqRef.current || reqSignalId !== selectedSignalIdRef.current) return;
+		onSuccess: ({ reqSeq, reqSignalId, reqAccountId, reqSignalDate, mapped }) => {
+			if (
+				reqSeq !== sizeRequestSeqRef.current ||
+				reqSignalId !== selectedSignalIdRef.current ||
+				reqAccountId !== effectiveManualIdRef.current ||
+				reqSignalDate !== signalDateRef.current
+			) {
+				return;
+			}
 			setServerSizeResult(mapped);
 			onFeedback({
 				kind: "ok",
@@ -305,7 +319,10 @@ export function useSignals1RSizer({
 			if (isHistoricalReadOnly) return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
-			if (selectedSignalIdRef.current !== row.signal_id) setServerSizeResult(null);
+			if (selectedSignalIdRef.current !== row.signal_id) {
+				sizeRequestSeqRef.current += 1;
+				setServerSizeResult(null);
+			}
 			const plan = getPlanForRow(row);
 			const planEntryNum = Number(plan.entry);
 			const planStopNum = Number(plan.stop);
@@ -344,14 +361,7 @@ export function useSignals1RSizer({
 				: auto1r?.valid
 					? auto1r.risk1r
 					: Number((defaultQty * Math.max(defaultEntry - defaultStopPrice, 0)).toFixed(2));
-			const side: "buy" | "sell" =
-				row.direction === "sell"
-					? "sell"
-					: row.direction === "buy"
-						? "buy"
-						: row.weight_delta_vs_manual < 0
-							? "sell"
-							: "buy";
+			const side = resolveSignalSide(row);
 			const estimatedFees = (defaultQty * defaultEntry * 0.0003).toFixed(2);
 			const defaultTradeDate = row.intended_trade_date || signalDate;
 
@@ -449,7 +459,13 @@ export function useSignals1RSizer({
 		retry: false,
 	});
 
+	const clearServerSizeResult = useCallback(() => {
+		sizeRequestSeqRef.current += 1;
+		setServerSizeResult(null);
+	}, []);
+
 	const clearSizingDrafts = useCallback(() => {
+		sizeRequestSeqRef.current += 1;
 		setFillDraft(null);
 		setServerSizeResult(null);
 	}, []);
@@ -470,6 +486,7 @@ export function useSignals1RSizer({
 		updateActivePlanField,
 		serverSizeResult,
 		setServerSizeResult,
+		clearServerSizeResult,
 		sizeMutation,
 		lotDiagnostics: lotDiagnosticsQuery.data ?? null,
 		fillDraft,

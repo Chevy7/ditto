@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
-import { FactorLabPage, FactorQuickChartRiskPanel, type FactorQuickChartSelection } from "@/features/research";
+import { FactorLabPage, FactorQuickChartRiskPanel } from "@/features/research";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
-import { type LinkedQuickChartTarget, LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
+import { LinkedQuickChartWorkflow, useLinkedQuickChartState } from "@/workflows/quick-chart";
 
 export const Route = createFileRoute("/research/factors/")({
 	validateSearch: parseFactorLabRouteSearch,
@@ -11,26 +10,13 @@ export const Route = createFileRoute("/research/factors/")({
 
 function FactorLabRouteComponent() {
 	const { factor, preset, tab, month, studyId, resume } = Route.useSearch();
-	const [quickTarget, setQuickTarget] = useState<LinkedQuickChartTarget | null>(null);
-	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
-
-	const handleOpenQuickChart = useCallback((selection: FactorQuickChartSelection) => {
-		setReturnFocusEl(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-		setQuickTarget({
-			instrumentId: selection.instrumentId,
-			ticker: selection.tsCode,
-			name: selection.name,
-			observeDate: selection.latestDate,
-			extraPanels: <FactorQuickChartRiskPanel selection={selection} />,
-		});
-	}, []);
-
+	const quickChart = useLinkedQuickChartState();
 	return (
 		<LinkedQuickChartWorkflow
-			open={quickTarget !== null}
-			target={quickTarget}
-			onClose={() => setQuickTarget(null)}
-			returnFocusEl={returnFocusEl}
+			open={quickChart.open}
+			target={quickChart.target}
+			onClose={quickChart.close}
+			returnFocusEl={quickChart.returnFocusEl}
 		>
 			<FactorLabPage
 				{...(factor !== undefined ? { initialFactor: factor } : {})}
@@ -39,7 +25,15 @@ function FactorLabRouteComponent() {
 				{...(month !== undefined ? { initialMonth: month } : {})}
 				{...(studyId !== undefined ? { initialStudyId: studyId } : {})}
 				{...(resume === "1" ? { resumeFromRecent: true } : {})}
-				onOpenQuickChart={handleOpenQuickChart}
+				onOpenQuickChart={(selection) =>
+					quickChart.openTarget({
+						instrumentId: selection.instrumentId,
+						ticker: selection.tsCode,
+						name: selection.name,
+						observeDate: selection.latestDate,
+						extraPanels: <FactorQuickChartRiskPanel selection={selection} />,
+					})
+				}
 			/>
 		</LinkedQuickChartWorkflow>
 	);

@@ -1,5 +1,5 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "@/api/errors";
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
@@ -39,12 +39,6 @@ export interface InstrumentHubSearch {
 	readonly layout?: ChartLayoutMode | undefined;
 }
 
-export interface InstrumentTechnicalSlotProps {
-	readonly id: string;
-	readonly observeDate?: string | undefined;
-	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
-}
-
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
 	if (raw === "fundamentals" || raw === "capital" || raw === "technical") return raw;
 	// Merge legacy "overview" directly into "chart" so naked K-line chart occupies primary visual first.
@@ -52,11 +46,9 @@ function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
 }
 
 export function InstrumentHubPage({
-	renderTechnical,
 	search = {},
 	onTabChange,
 }: {
-	readonly renderTechnical?: (props: InstrumentTechnicalSlotProps) => ReactNode;
 	readonly search?: InstrumentHubSearch;
 	readonly onTabChange?: (nextTab: InstrumentHubTab) => void;
 }) {
@@ -249,19 +241,11 @@ export function InstrumentHubPage({
 							</TabsContent>
 							<TabsContent value="technical" className="h-full min-h-0 overflow-hidden">
 								<div data-info-level="l1" data-info-unit="instrument-technical" className="h-full">
-									{renderTechnical ? (
-										renderTechnical({
-											id: instrumentId,
-											observeDate: search.observeDate,
-											onSnapshotIdentity: setTechnicalSnapshotId,
-										})
-									) : (
-										<InstrumentTechnicalView
-											id={instrumentId}
-											observeDate={search.observeDate}
-											onSnapshotIdentity={setTechnicalSnapshotId}
-										/>
-									)}
+									<InstrumentTechnicalView
+										id={instrumentId}
+										observeDate={search.observeDate}
+										onSnapshotIdentity={setTechnicalSnapshotId}
+									/>
 								</div>
 							</TabsContent>
 						</>

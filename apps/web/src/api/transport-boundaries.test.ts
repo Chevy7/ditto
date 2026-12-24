@@ -61,6 +61,18 @@ describe("untrusted transport boundary inputs", () => {
 		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
 	});
 
+	it.each(["/json", "application/", "application/json/extra", "application/json; broken"])(
+		"rejects malformed response Content-Type header: %j",
+		async (contentType) => {
+			const client = createApiClient({
+				apiBaseUrl: "http://127.0.0.1:8000",
+				apiContractVersion: "v1",
+				fetcher: async () => new Response('{"status":"ok"}', { headers: { "Content-Type": contentType } }),
+			});
+			await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+		},
+	);
+
 	it("rejects an invalid fetch seam", async () => {
 		const invalid = createApiClient({
 			apiBaseUrl: "http://127.0.0.1:8000",

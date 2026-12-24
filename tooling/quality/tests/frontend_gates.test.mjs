@@ -92,17 +92,22 @@ describe("frontend regex gates", () => {
 		assert.equal(hasSprintCodenameFilename("src/features/today/s2b-workbench.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
 		assert.deepEqual(
-			findLeakedFeatureBarrelExports('export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\n'),
-			["FooResponse", "BarRequest"],
+			findLeakedFeatureBarrelExports(
+				'export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\nexport const BazResponse = 1;\nexport * from "./api/baz";\n',
+			),
+			["FooResponse", "BarRequest", "BazResponse", "* from ./api/baz"],
 		);
 		await withFixtureWeb(
 			{
-				"src/features/demo/index.ts": 'export { type DemoItemResponse, type CreateDemoRequest, DemoPage } from "./api/demo";\n',
+				"src/features/demo/index.ts":
+					'export { type DemoItemResponse, type CreateDemoRequest, DemoPage } from "./api/demo";\nexport const ExtraResponse = 1;\nexport * from "./api/raw";\n',
 			},
 			async (root) => {
 				const errs = await runFrontendGates(root);
 				assert.ok(errs.some((e) => e.includes("DemoItemResponse") && e.includes("wire DTO")));
 				assert.ok(errs.some((e) => e.includes("CreateDemoRequest") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("ExtraResponse") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("* from ./api/raw") && e.includes("wire DTO")));
 			},
 		);
 	});

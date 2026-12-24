@@ -26,9 +26,10 @@ inference is forbidden.
    snapshot into temporary paths. Require zero diff with both
    `apps/web/src/api/generated/schema.d.ts` and
    `apps/web/src/api/generated/operation-contracts.ts`.
-6. Verify that typed transport rejects any undeclared success status or response
-   media type before feature adapters run; `default` may cover undeclared error
-   statuses, never an undeclared 2xx response.
+6. Verify that typed transport rejects any undeclared 2xx success status or
+   response media type before feature adapters run; non-2xx errors normalize
+   into RFC 9457 `ApiError`, and request parameter shapes are enforced
+   statically from `schema.d.ts`.
 7. Verify feature adapter tests and production-mode system E2E.
 
 For prelaunch workstation changes, follow the maintainer's scoped

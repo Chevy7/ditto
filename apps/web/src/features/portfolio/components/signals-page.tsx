@@ -67,8 +67,19 @@ export function SignalsPage(props: SignalsPageProps = {}) {
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
-	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
-	const sessionKey = `${clockMode}:${effectiveClockDate}:${clockPhase}`;
+	// Absorb cold-load liveDate hydration (null -> D) into the initial live epoch so resolving
+	// /api/v1/system/data-health never clobbers user edits, while still remounting cleanly on
+	// every live<->historical switch, historical date/phase change, or real live cross-day rollover.
+	const initialLiveDateRef = useRef<string | null>(clockLiveDate);
+	if (clockMode === "live" && initialLiveDateRef.current === null && clockLiveDate !== null) {
+		initialLiveDateRef.current = clockLiveDate;
+	}
+	const sessionKey =
+		clockMode === "historical"
+			? `historical:${clockAsOfDate ?? ""}:${clockPhase}`
+			: clockLiveDate === initialLiveDateRef.current
+				? "live:initial"
+				: `live:${clockLiveDate ?? "init"}:${clockPhase}`;
 
 	return <SignalsPageSession key={sessionKey} {...props} />;
 }
@@ -668,14 +679,14 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 						activeRowKey={selectedSignal?.signal_id ?? null}
 						onActiveRowChange={(row) => {
 							wb.setSelectedSignalId(row.signal_id);
-							wb.setServerSizeResult(null);
+							wb.clearServerSizeResult();
 							if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) {
 								wb.setFillDraft(null);
 							}
 						}}
 						onToggleQuickChart={(row, rowEl) => {
 							wb.setReturnFocusEl(rowEl);
-							if (selectedSignalId !== row.signal_id) wb.setServerSizeResult(null);
+							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
 							wb.setSelectedSignalId(row.signal_id);
 							wb.setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
 						}}

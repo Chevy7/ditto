@@ -22,6 +22,7 @@ import {
 	DEFAULT_1R_STOP_RATIO,
 	isAuctionAnomaly,
 	isMorningAuctionWindow,
+	resolveSignalSide,
 	type SignalFeedback,
 	type SignalsViewMode,
 } from "../model/signals-view-model";
@@ -239,14 +240,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	});
 	clearVetoDraftRef.current = veto.clearVetoDraft;
 
-	const selectedSide: "buy" | "sell" =
-		selectedSignal?.direction === "sell"
-			? "sell"
-			: selectedSignal?.direction === "buy"
-				? "buy"
-				: (selectedSignal?.weight_delta_vs_manual ?? 0) < 0
-					? "sell"
-					: "buy";
+	const selectedSide: "buy" | "sell" = selectedSignal ? resolveSignalSide(selectedSignal) : "buy";
 
 	const selectedInstrumentIds = useMemo(() => (selectedSignal ? [selectedSignal.instrument_id] : []), [selectedSignal]);
 	const plannedOrderCnyById = useMemo(
@@ -298,14 +292,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					stopPrice: stopNum,
 					instrumentCode: row.ticker,
 				});
-				const side: "buy" | "sell" =
-					row.direction === "sell"
-						? "sell"
-						: row.direction === "buy"
-							? "buy"
-							: row.weight_delta_vs_manual < 0
-								? "sell"
-								: "buy";
+				const side = resolveSignalSide(row);
 				return {
 					instrument_id: row.instrument_id,
 					side,
@@ -377,6 +364,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			setCheckedMicrostructure(null);
 			sizer.clearSizingDrafts();
 			veto.clearVetoDraft();
+			basket.clearBatchSimulation();
 		},
 		effectiveManualId,
 		setManualAccountId: (id: string) => {
@@ -386,6 +374,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			setCheckedMicrostructure(null);
 			sizer.clearSizingDrafts();
 			veto.clearVetoDraft();
+			basket.clearBatchSimulation();
 		},
 		manualAccounts: manualAccountsQuery.data ?? [],
 		effectivePaperId,
@@ -428,6 +417,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		updateActivePlanField: sizer.updateActivePlanField,
 		serverSizeResult: sizer.serverSizeResult,
 		setServerSizeResult: sizer.setServerSizeResult,
+		clearServerSizeResult: sizer.clearServerSizeResult,
 		sizeMutation: sizer.sizeMutation,
 		preOpenResult,
 		preOpenByInstrumentId,

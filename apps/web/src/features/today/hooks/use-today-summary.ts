@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
+import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { readLocalWatchlist } from "@/lib/local-watchlist";
 import { type HomeAccountOption, resolveHomeAccountId } from "../api/today-summary";
 import { todayQueries, todaySummaryKeys } from "../queries/today-queries";
@@ -17,7 +17,6 @@ export function useTodaySummary(defaultHomeAccount: string, availableAccounts: r
 		() => selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase }),
 		[mode, asOfDate, phase, liveDate, livePhase],
 	);
-	const clockParams = toQueryClockParams(clock);
 	const watchlistIds = useMemo(() => readLocalWatchlist(), []);
 	const accountId = useMemo(
 		() => resolveHomeAccountId(defaultHomeAccount, availableAccounts),
@@ -29,7 +28,6 @@ export function useTodaySummary(defaultHomeAccount: string, availableAccounts: r
 			accountId,
 			watchlistIds,
 			clock,
-			...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
 		}),
 	);
 }

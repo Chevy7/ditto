@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
-import { BacktestPage, type BacktestTradeRecord, buildBacktestTradeQuickChartTarget } from "@/features/backtest";
+import { BacktestPage, buildBacktestTradeQuickChartTarget } from "@/features/backtest";
 import { parseBacktestRouteSearch } from "@/lib/recent-research";
-import { type LinkedQuickChartTarget, LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
+import { LinkedQuickChartWorkflow, useLinkedQuickChartState } from "@/workflows/quick-chart";
 
 export const Route = createFileRoute("/research/backtests/$id")({
 	validateSearch: parseBacktestRouteSearch,
@@ -11,22 +10,18 @@ export const Route = createFileRoute("/research/backtests/$id")({
 
 function BacktestDetailRouteComponent() {
 	const routeSearch = Route.useSearch();
-	const [quickTarget, setQuickTarget] = useState<LinkedQuickChartTarget | null>(null);
-	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
-
-	const handleOpenTradeQuickChart = useCallback((trade: BacktestTradeRecord) => {
-		setReturnFocusEl(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-		setQuickTarget(buildBacktestTradeQuickChartTarget(trade));
-	}, []);
-
+	const quickChart = useLinkedQuickChartState();
 	return (
 		<LinkedQuickChartWorkflow
-			open={quickTarget !== null}
-			target={quickTarget}
-			onClose={() => setQuickTarget(null)}
-			returnFocusEl={returnFocusEl}
+			open={quickChart.open}
+			target={quickChart.target}
+			onClose={quickChart.close}
+			returnFocusEl={quickChart.returnFocusEl}
 		>
-			<BacktestPage routeSearch={routeSearch} onOpenTradeQuickChart={handleOpenTradeQuickChart} />
+			<BacktestPage
+				routeSearch={routeSearch}
+				onOpenTradeQuickChart={(trade) => quickChart.openTarget(buildBacktestTradeQuickChartTarget(trade))}
+			/>
 		</LinkedQuickChartWorkflow>
 	);
 }

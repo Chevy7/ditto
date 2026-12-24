@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	type BatchSignalItemRequest,
 	previewSignalVeto,
@@ -52,6 +52,7 @@ export function useSignalsVetoController({
 	onFeedback,
 }: UseSignalsVetoControllerOptions) {
 	const queryClient = useQueryClient();
+	const vetoPreviewSeqRef = useRef(0);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
 	const [vetoPreviewResult, setVetoPreviewResult] = useState<VetoPreviewResponse | null>(null);
 	const [vetoRestoreMap, setVetoRestoreMap] = useState<
@@ -62,6 +63,7 @@ export function useSignalsVetoController({
 	// Fail-closed isolation when account or signal date changes inside the same QueryClock session
 	useEffect(() => {
 		if (vetoDraft && (vetoDraft.accountId !== effectiveManualId || vetoDraft.signalDate !== signalDate)) {
+			vetoPreviewSeqRef.current += 1;
 			setVetoDraft(null);
 			setVetoPreviewResult(null);
 		}
@@ -74,8 +76,9 @@ export function useSignalsVetoController({
 		}: {
 			readonly row: TodaySignalRowResponse;
 			readonly mode: VetoPreviewModeLiteral;
-		}) =>
-			previewSignalVeto({
+		}) => {
+			const reqSeq = ++vetoPreviewSeqRef.current;
+			const res = await previewSignalVeto({
 				mode,
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
@@ -83,8 +86,13 @@ export function useSignalsVetoController({
 				total_equity: effectiveCapitalNum,
 				target: buildBatchItemForRow(row),
 				batch_items: selectedBatchItems.map((it) => ({ ...it })),
-			}),
-		onSuccess: (res) => setVetoPreviewResult(res),
+			});
+			return { reqSeq, res };
+		},
+		onSuccess: ({ reqSeq, res }) => {
+			if (reqSeq !== vetoPreviewSeqRef.current) return;
+			setVetoPreviewResult(res);
+		},
 		onError: () => setVetoPreviewResult(null),
 	});
 
@@ -185,6 +193,7 @@ export function useSignalsVetoController({
 	});
 
 	const clearVetoDraft = useCallback(() => {
+		vetoPreviewSeqRef.current += 1;
 		setVetoDraft(null);
 		setVetoPreviewResult(null);
 	}, []);

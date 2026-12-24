@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
 import {
 	type BatchSignalItemRequest,
@@ -19,6 +19,7 @@ import {
 import {
 	DEFAULT_1R_RISK_PCT,
 	DEFAULT_1R_STOP_RATIO,
+	resolveSignalSide,
 	type SignalFeedback,
 	type SignalPlanParams,
 } from "../model/signals-view-model";
@@ -53,6 +54,7 @@ export function useSignalsBatchBasket({
 	getPlanForRow,
 	onFeedback,
 }: UseSignalsBatchBasketOptions) {
+	const batchSimSeqRef = useRef(0);
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
 	const [batchRevision, setBatchRevision] = useState(0);
@@ -64,15 +66,7 @@ export function useSignalsBatchBasket({
 			const localParams = getPlanForRow(row);
 			const entryNum = Number(localParams.entry) || row.reference_price || 10;
 			const stopNum = Number(localParams.stop) || Number((entryNum * DEFAULT_1R_STOP_RATIO).toFixed(2));
-			const side: "buy" | "sell" =
-				plan?.side ??
-				(row.direction === "sell"
-					? "sell"
-					: row.direction === "buy"
-						? "buy"
-						: row.weight_delta_vs_manual < 0
-							? "sell"
-							: "buy");
+			const side: "buy" | "sell" = plan?.side ?? resolveSignalSide(row);
 			if (plan) {
 				return {
 					plan_id: plan.plan_id,
@@ -136,8 +130,9 @@ export function useSignalsBatchBasket({
 	}, []);
 
 	const batchSimulateMutation = useMutation({
-		mutationFn: async (items: readonly BatchSignalItemRequest[]) =>
-			batchSimulateSignals({
+		mutationFn: async (items: readonly BatchSignalItemRequest[]) => {
+			const reqSeq = ++batchSimSeqRef.current;
+			const res = await batchSimulateSignals({
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
 				starting_cash: effectiveStartingCash,
@@ -145,12 +140,22 @@ export function useSignalsBatchBasket({
 				items: [...items],
 				focus_plan_id: selectedPlan?.plan_id ?? null,
 				focus_instrument_id: selectedSignal?.instrument_id ?? null,
-			}),
-		onSuccess: (res) => setBatchSimResult(res),
+			});
+			return { reqSeq, res };
+		},
+		onSuccess: ({ reqSeq, res }) => {
+			if (reqSeq !== batchSimSeqRef.current) return;
+			setBatchSimResult(res);
+		},
 		onError: (err) => {
 			onFeedback({ kind: "error", text: `批量试算失败：${describeApiError(err)}` });
 		},
 	});
+
+	const clearBatchSimulation = useCallback(() => {
+		batchSimSeqRef.current += 1;
+		setBatchSimResult(null);
+	}, []);
 
 	const exportableBasketRows = useMemo<readonly OrderBasketRowInput[]>(() => {
 		const actionableRows = signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
@@ -168,8 +173,7 @@ export function useSignalsBatchBasket({
 				buildBatchItemForRow(row).planned_shares ??
 				100;
 			if (!Number.isFinite(shares) || shares <= 0) return [];
-			const side: "buy" | "sell" =
-				row.direction === "sell" || (row.direction !== "buy" && row.weight_delta_vs_manual < 0) ? "sell" : "buy";
+			const side = resolveSignalSide(row);
 			return [{ tsCode: row.ticker, name: row.name, side, quantity: shares, price, strategyName: row.strategy_name }];
 		});
 	}, [batchSelectedIds, buildBatchItemForRow, getPlanForRow, getPlanForSignal, signals]);
@@ -213,6 +217,7 @@ export function useSignalsBatchBasket({
 		buildBatchItemForRow,
 		batchSimResult,
 		batchSimulateMutation,
+		clearBatchSimulation,
 		exportableBasketRows,
 		handleDownloadBasketCsv,
 		handleCopyBasketClipboard,

@@ -23,9 +23,8 @@ export {
 	InstrumentHubPage,
 	type InstrumentHubSearch,
 	type InstrumentHubTab,
-	type InstrumentTechnicalSlotProps,
 } from "./components/instrument-hub-page";
-export { InstrumentTechnicalView } from "./components/instrument-technical-view";
 export { useInstrumentChart, useInstrumentDetail } from "./hooks";
 export { toCockpitBars, tradeDateToUnix } from "./lib/chart-mapping";
+export { parseInstrumentSearch, serializeInstrumentSearch } from "./model/instrument-hub-search";
 export { instrumentKeys, instrumentQueries } from "./queries/instrument-queries";

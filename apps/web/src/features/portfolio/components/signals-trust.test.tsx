@@ -330,4 +330,123 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect(await screen.findByLabelText("总资金")).not.toHaveValue(50000);
 		expect(screen.getByTestId("signal-batch-check-sig-12")).not.toBeChecked();
 	});
+
+	it("preserves user signalDate, 1R override, and open fillDraft across cold-load liveDate hydration", async () => {
+		useQueryClockStore.setState({ mode: "live", asOfDate: null, phase: "POST_CLOSE", liveDate: null });
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("signal_date") ?? "2026-10-15";
+				return HttpResponse.json({
+					data: {
+						signal_date: d,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [{ ...SAMPLE_SIGNAL, signal_date: d, intended_trade_date: d }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// User edits signalDate, capital, and opens fill draft before /system/data-health resolves
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-15" } });
+		fireEvent.change(await screen.findByLabelText("总资金"), { target: { value: "60000" } });
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+
+		// Cold-load live boundary hydration (null -> 2026-10-16 PRE_OPEN) must NOT clobber active work
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-16", "PRE_OPEN");
+		});
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-15");
+		expect(screen.getByLabelText("总资金")).toHaveValue(60000);
+		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+
+		// Real cross-day rollover (2026-10-16 -> 2026-10-17) DOES declaratively reset stale drafts
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "POST_CLOSE");
+		});
+		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-17");
+	});
+
+	it("discards stale in-flight 1R server sizing response after switching Manual account", async () => {
+		let resolveSizing: (() => void) | null = null;
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "manual-a",
+								account_name: "主实盘账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 1,
+								latest_trade_date: "2026-10-15",
+							},
+							{
+								account_id: "manual-b",
+								account_name: "实验账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 0,
+								latest_trade_date: null,
+							},
+						],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL],
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/signals/size-1r", async () => {
+				await new Promise<void>((resolve) => {
+					resolveSizing = resolve;
+				});
+				return HttpResponse.json({
+					data: {
+						lot_step: 100,
+						is_star_board: false,
+						suggested_shares: 9900,
+						notional_amount: "118800.00",
+						position_weight: 0.24,
+						risk_1r: "9504.00",
+						actual_risk_rate: 0.01,
+						reward_risk_ratio: 2.25,
+						instrument_industry: "银行",
+						pre_buy_industry_weight: 0.1,
+						post_buy_industry_weight: 0.34,
+						post_buy_industry_breakdown: [{ industry: "银行", pre_buy_weight: 0.1, post_buy_weight: 0.34 }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Start server 1R sizing while on manual-a, then switch to manual-b before it resolves
+		fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
+		await waitFor(() => expect(resolveSizing).not.toBeNull());
+		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+
+		// Resolve stale manual-a sizing response -> MUST be ignored under manual-b
+		act(() => {
+			resolveSizing?.();
+		});
+		await waitFor(() => expect(screen.queryByText(/9900 股/)).not.toBeInTheDocument());
+		expect(screen.queryByTestId("signals-feedback")).not.toBeInTheDocument();
+	});
 });

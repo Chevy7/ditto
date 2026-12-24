@@ -60,15 +60,24 @@ export function findLeakedFeatureBarrelExports(source, ext = ".ts") {
 	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
 	const leaked = [];
 	for (const stmt of ast.body ?? []) {
-		if (stmt.type === "ExportNamedDeclaration") {
+		if (stmt.type === "ExportAllDeclaration") {
+			leaked.push(`* from ${stmt.source?.value ?? "unknown"}`);
+		} else if (stmt.type === "ExportNamedDeclaration") {
 			for (const spec of stmt.specifiers ?? []) {
 				const name = spec.exported?.value ?? spec.orig?.value;
 				if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
 			}
 		} else if (stmt.type === "ExportDeclaration") {
 			const decl = stmt.declaration;
-			const name = decl?.identifier?.value ?? decl?.id?.value;
-			if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+			if (decl?.type === "VariableDeclaration") {
+				for (const item of decl.declarations ?? []) {
+					const name = item.id?.value;
+					if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+				}
+			} else {
+				const name = decl?.identifier?.value ?? decl?.id?.value;
+				if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+			}
 		}
 	}
 	return leaked;
