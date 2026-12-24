@@ -13,8 +13,13 @@ from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_corp_equity_pledge_weekly_dates,
 )
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.calendar_fallback import (
+    next_trading_day_with_fallback,
+    offset_trading_days_with_fallback,
+)
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.financial_ttm import build_financial_ttm
+from ditto_data.lake.intervals import build_margin_eligibility_intervals
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
@@ -1545,3 +1550,77 @@ def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
         trade_dates=(date(2026, 6, 19),),
     )
     assert horizon_df["available_date"].to_list() == [date(2026, 6, 24)]
+
+    # Sibling interval & event builders share the same single-authority fallback and
+    # skip recorded holiday 06-22 (deriving Tue 06-23 instead of closed Mon 06-22).
+    elig_df = build_margin_eligibility_intervals(
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [date(2026, 6, 19)],
+                "is_margin_buy_eligible": [True],
+            }
+        ),
+        reference_store=partial_ref,
+    )
+    assert elig_df["available_date"].to_list() == [date(2026, 6, 23)]
+    ev_df = enrich_event_lifecycle_columns(
+        "corp_repurchase_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "ann_date": [date(2026, 6, 19)],
+                "proc": ["预案"],
+            }
+        ),
+        reference_store=partial_ref,
+    )
+    assert ev_df["available_date"].to_list() == [date(2026, 6, 23)]
+
+    # 4. Pre-horizon dates (e.g. warmup years before min_open=06-19) and >20d unseeded
+    # holes must fall back to weekdays instead of teleporting forward to min_open.
+    assert next_trading_day_with_fallback(date(2026, 6, 5), partial_ref) == date(
+        2026, 6, 8
+    )
+    assert offset_trading_days_with_fallback(date(2026, 6, 5), 2, partial_ref) == date(
+        2026, 6, 9
+    )
+    gapped_ref = ReferenceStore(tmp_path / "gapped_state")
+    gapped_ref.upsert_trading_calendar(
+        "SSE",
+        [(date(2026, 5, 4), True), (date(2026, 6, 19), True)],
+    )
+    assert next_trading_day_with_fallback(date(2026, 5, 4), gapped_ref) == date(
+        2026, 5, 5
+    )
+    assert offset_trading_days_with_fallback(date(2026, 5, 4), 2, gapped_ref) == date(
+        2026, 5, 6
+    )
+
+    # 5. Open-only calendar fixtures omitting interior closed holidays: Fri 06-12 &
+    # Tue 06-16 open (Mon 06-15 omitted holiday, Wed 06-17 beyond right horizon) must
+    # still derive T+2 = Wed 06-17 rather than collapsing to T+1 = Tue 06-16.
+    open_only_ref = ReferenceStore(tmp_path / "open_only_state")
+    open_only_ref.upsert_trading_calendar(
+        "SSE",
+        [(date(2026, 6, 12), True), (date(2026, 6, 16), True)],
+    )
+    open_only_ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    open_only_df = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _PledgeClient()),
+        reference_store=open_only_ref,
+        trade_dates=(date(2026, 6, 12),),
+    )
+    assert open_only_df["available_date"].to_list() == [date(2026, 6, 17)]

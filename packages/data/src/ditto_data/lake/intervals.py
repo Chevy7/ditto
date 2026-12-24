@@ -16,11 +16,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
+
+from ditto_data.lake.calendar_fallback import next_trading_day_with_fallback
 
 __all__ = [
     "OPEN_ENDED_SENTINEL",
@@ -66,16 +68,6 @@ def _prepare_interval_columns(frame: pl.DataFrame) -> pl.DataFrame:
             pl.col("available_date"),
         ).alias("effective_from")
     )
-
-
-_WEEKEND_WEEKDAY: Final[int] = 5
-
-
-def _next_weekday_strict(day: date) -> date:
-    cur = day + timedelta(days=1)
-    while cur.weekday() >= _WEEKEND_WEEKDAY:
-        cur += timedelta(days=1)
-    return cur
 
 
 def _seal_group_intervals(
@@ -352,18 +344,11 @@ def _derive_next_open_available_dates(
     reference_store: ReferenceReaderPort | None,
     exchange: str,
 ) -> pl.Series:
-    avail_map: dict[date, date] = {}
-    for d in raw_series.unique().to_list():
-        if isinstance(d, date):
-            if reference_store is not None:
-                try:
-                    avail_map[d] = reference_store.first_trading_day_strictly_after(
-                        d, exchange=exchange
-                    )
-                    continue
-                except LookupError:
-                    pass
-            avail_map[d] = _next_weekday_strict(d)
+    avail_map = {
+        d: next_trading_day_with_fallback(d, reference_store, exchange=exchange)
+        for d in raw_series.unique().to_list()
+        if isinstance(d, date)
+    }
     avail_vals = [
         avail_map[d] if isinstance(d, date) else None for d in raw_series.to_list()
     ]

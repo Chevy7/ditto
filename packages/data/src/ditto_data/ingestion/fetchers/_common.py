@@ -42,6 +42,10 @@ from ditto_data.ingestion.guards import (
     DEFAULT_PROVIDER_PAGE_CAPS,
     EmptySuspectError,
 )
+from ditto_data.lake.calendar_fallback import (
+    next_trading_day_with_fallback,
+    offset_trading_days_with_fallback,
+)
 from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
 from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
@@ -939,55 +943,23 @@ def _left_join_ts_date(
 _WEEKDAY_SATURDAY: Final[int] = 5
 
 
-def _is_open_session_or_weekday(
-    reference_store: ReferenceReaderPort | None,
-    day: date,
-) -> bool:
-    """Honor recorded calendar sessions first; fall back to Mon-Fri if unrecorded."""
-    if reference_store is not None:
-        try:
-            return reference_store.is_trading_day(day)
-        except LookupError:
-            pass
-    return day.weekday() < _WEEKDAY_SATURDAY
-
-
 def _offset_trading_days_or_weekdays(
     reference_store: ReferenceReaderPort | None,
     base_day: date,
     lag_days: int,
 ) -> date:
-    """Shift ``base_day`` by ``lag_days`` trading days (holiday-aware fallback)."""
+    """Shift ``base_day`` forward by ``lag_days`` sessions (horizon-safe fallback)."""
     if lag_days <= 0:
         return base_day
-    if reference_store is not None:
-        try:
-            return reference_store.offset_trading_days(base_day, lag_days)
-        except LookupError:
-            pass
-    cur = base_day
-    remaining = lag_days
-    while remaining > 0:
-        cur += timedelta(days=1)
-        if _is_open_session_or_weekday(reference_store, cur):
-            remaining -= 1
-    return cur
+    return offset_trading_days_with_fallback(base_day, lag_days, reference_store)
 
 
 def _next_trading_day_or_weekday(
     reference_store: ReferenceReaderPort | None,
     base_day: date,
 ) -> date:
-    """First trading day strictly after ``base_day`` (holiday-aware fallback)."""
-    if reference_store is not None:
-        try:
-            return reference_store.next_trading_day(base_day)
-        except LookupError:
-            pass
-    cur = base_day + timedelta(days=1)
-    while not _is_open_session_or_weekday(reference_store, cur):
-        cur += timedelta(days=1)
-    return cur
+    """First trading day strictly after ``base_day`` (horizon-safe fallback)."""
+    return next_trading_day_with_fallback(base_day, reference_store)
 
 
 _INT_STRING_PATTERN: Final[str] = r"^[+-]?\d+$"
