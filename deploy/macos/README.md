@@ -28,9 +28,9 @@
 
 从 `local-225` H3 起，推荐使用单一命令 `ditto ops deploy-macos`（或根 `task deploy-macos`）替代手工 `sed` / `launchctl` 切版。该工具按以下闭环执行：
 
-- **`precheck`（只读预检）**：校验 `pyproject.toml` / `package.json` / `apps/web/package.json` 三方版本号一致与 `contracts/openapi/v1.json` 存在性，检查 `lake_catalog.sqlite` 39 表水位（缺失任意 `C0`/`C1` 核心表直接阻断 `MACOS_CORE_WATERMARK_MISSING`），运行 `DataLakeDoctor`，并核对三套 SQLite `PRAGMA user_version` 不超过目标发布上限。
-- **`cutover`（原子切版，须 `--yes`）**：先执行严格 `precheck` → 触发切版前 `core` 热备 → 落盘包含产品版本、Git SHA、OpenAPI SHA-256、环境锁哈希与 `max_supported_sqlite_versions` 的 `release-manifest.json` → 渲染并 `chmod 600` + `plutil -lint` 校验 `org.ditto.workstation.plist` → `launchctl bootstrap` / `kickstart -k` → 轮询验证 `/readyz`（200）与 `/api/v1/system/status`（`git_sha` 匹配且 `scheduler.alive == true`），输出结构化 JSON 回执。
-- **`rollback`（防盲退回滚，须 `--yes`）**：读取上一版目录的 `release-manifest.json` 并比对磁盘现行 SQLite `PRAGMA user_version`。若磁盘库已完成不可逆升版（如 `workstation v8` 回退至仅支持 `v7` 的旧版），工具会**硬阻断**（`MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE`）并输出对应切版前热备的 `ditto ops restore-workstation` 恢复命令，严禁盲退旧二进制。
+- **`precheck`（只读预检）**：校验 `pyproject.toml` / `package.json` / `apps/web/package.json` 三方版本号一致与 `contracts/openapi/v1.json` 存在性，检查 `lake_catalog.sqlite` 39 表水位（缺失任意 `C0`/`C1` 核心表直接阻断 `MACOS_CORE_WATERMARK_MISSING`），运行 `DataLakeDoctor`（支持解耦的 `DITTO_DATA_ROOT`），并 fail-closed 核对三套 SQLite `PRAGMA user_version` 均在目标发布支持上限内。
+- **`cutover`（原子切版，须 `--yes`）**：先执行严格 `precheck` → 触发切版前 `core` 热备 → 落盘包含产品版本、Git SHA、OpenAPI SHA-256、环境锁哈希与 `max_supported_sqlite_versions` 的 `release-manifest.json` 及 `runtime/macos_active_release.json` → 渲染 plist（自动保留既有 `org.ditto.workstation.plist` 中非模板托管的自定义环境变量如 `TUSHARE_HTTP_BASE_URL` / `HTTP_BASE_URL` / `DITTO_PUBLISH_A_SHARE_HISTORY`，XML 转义后先写入 `0600` 临时文件经 `plutil -lint` 校验通过再原子替换）→ `launchctl bootout` 后轮询 `launchctl print` 等待异步卸载完成再 `bootstrap` / `kickstart -k` → 轮询验证 `/readyz`（200）与 `/api/v1/system/status`（`git_sha` 匹配且 `scheduler.alive == true`），输出结构化 JSON 回执。
+- **`rollback`（防盲退回滚，须 `--yes`）**：读取上一版目录的 `release-manifest.json` 并与磁盘现行 SQLite `PRAGMA user_version` 比对。若磁盘库已完成不可逆升版（如 `workstation v8` 回退至仅支持 `v7` 的旧版，或旧版清单缺少现行库声明），工具会**硬阻断**（`MACOS_ROLLBACK_SCHEMA_INCOMPATIBLE`）并依据 `runtime/macos_active_release.json` 输出对应升版前热备的 `ditto ops restore-workstation` 恢复命令，严禁盲退旧二进制。
 
 ```bash
 # 1. 切版前只读预检
