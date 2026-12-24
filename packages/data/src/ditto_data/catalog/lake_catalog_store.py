@@ -24,10 +24,13 @@ from ditto_platform.foundation.db.sqlite_handle import (
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     run_sqlite_migrations,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
+    "CATALOG_BASELINE_VERSION",
     "CATALOG_SCHEMA_VERSION",
     "CATALOG_TABLE_NAMES",
     "AlertDispatchLogInput",
@@ -48,6 +51,7 @@ __all__ = [
     "lake_catalog_migrations",
 ]
 
+CATALOG_BASELINE_VERSION: Final[int] = 2
 CATALOG_SCHEMA_VERSION: Final[int] = 2
 
 CATALOG_TABLE_NAMES: Final[tuple[str, ...]] = (
@@ -273,7 +277,7 @@ def lake_catalog_migrations() -> tuple[SQLiteMigration, ...]:
     """Return single-step STRICT baseline migration for ``lake_catalog.sqlite`` (v2)."""
     return (
         SQLiteMigration(
-            version=CATALOG_SCHEMA_VERSION,
+            version=CATALOG_BASELINE_VERSION,
             name="lake_catalog_strict_baseline_v2",
             sql=_load_catalog_sql("catalog_schema.sql"),
         ),
@@ -331,7 +335,9 @@ class LakeCatalogStore:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._checkpoint_path = self._db_path.parent / _BOOTSTRAP_CHECKPOINT_FILENAME
         self._db = SQLiteDbHandle(self._db_path)
-        if not read_only:
+        if read_only:
+            verify_sqlite_schema_version(self._db_path, lake_catalog_migrations())
+        else:
             self._ensure_initialized()
 
     @property
@@ -362,10 +368,13 @@ class LakeCatalogStore:
             yield conn
 
     def _ensure_initialized(self) -> None:
+        migrations = lake_catalog_migrations()
+        if self._db_path.is_file():
+            validate_sqlite_schema_version_for_open(self._db_path, migrations)
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
-            run_sqlite_migrations(conn, lake_catalog_migrations())
+            run_sqlite_migrations(conn, migrations)
 
     def ping(self) -> bool:
         """Return whether ``lake_catalog.sqlite`` is reachable."""

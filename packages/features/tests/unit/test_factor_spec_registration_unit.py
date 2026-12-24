@@ -15,6 +15,7 @@ from ditto_features.services import (
 )
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.derived import (
+    DERIVED_COMPAT_DDL,
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
 )
@@ -25,10 +26,8 @@ from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 @pytest.fixture
 def derived_sqlite_client() -> Generator[SQLiteClient]:
     """Provide an in-memory SQLite client with the derived compat schema loaded."""
-    from ditto_apps.registry.infra.workstation_storage import _LEGACY_PRE219_COMPAT_DDL
-
     pool = SQLitePool(":memory:")
-    pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     try:
         yield SQLiteClient(pool)
     finally:

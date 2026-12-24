@@ -14,6 +14,8 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 
 
@@ -506,3 +508,115 @@ def test_baseline_supports_future_sequential_upgrades_and_rejects_gaps(
         assert conn.execute("SELECT item_id, label, note FROM item").fetchall() == [
             (42, "kept", None)
         ]
+
+
+@pytest.mark.unit
+def test_migrator_rejects_negative_version_nonempty_v0_and_enforces_readonly_verify(
+    tmp_path: Path,
+) -> None:
+    """Negative user_version, non-empty v0, and read-only verify all fail closed."""
+    v8 = SQLiteMigration(
+        version=8,
+        name="baseline_v8",
+        sql="CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY) STRICT;",
+    )
+    v9 = SQLiteMigration(
+        version=9,
+        name="upgrade_v9",
+        sql="ALTER TABLE item ADD COLUMN tag TEXT;",
+    )
+
+    # 1. Negative user_version (-1) fails closed with typed historical error.
+    neg_db = tmp_path / "neg.sqlite"
+    with sqlite3.connect(neg_db) as conn:
+        conn.execute("PRAGMA user_version = -1")
+        conn.commit()
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as neg_exc:
+            run_sqlite_migrations(conn, (v8,))
+        assert neg_exc.value.current_version == -1
+        assert neg_exc.value.required_version == 8
+        assert read_sqlite_user_version(conn) == -1
+
+    # 2. Non-empty user_version = 0 DB fails closed for baseline_version > 1.
+    dirty_v0 = tmp_path / "dirty_v0.sqlite"
+    with sqlite3.connect(dirty_v0) as conn:
+        conn.execute("CREATE TABLE legacy_universe (universe_id TEXT PRIMARY KEY)")
+        conn.commit()
+        with pytest.raises(SQLiteMigrationError, match="non-empty unversioned"):
+            run_sqlite_migrations(conn, (v8,))
+        assert read_sqlite_user_version(conn) == 0
+        with pytest.raises(SQLiteMigrationError, match="non-empty unversioned"):
+            validate_sqlite_schema_version_for_open(dirty_v0, (v8,))
+        with pytest.raises(SQLiteMigrationError, match="non-empty unversioned"):
+            validate_sqlite_schema_version_for_open(conn, (v8,))
+
+    # 3. verify_sqlite_schema_version checks exact target version read-only.
+    ro_db = tmp_path / "ro_verify.sqlite"
+    with sqlite3.connect(ro_db) as conn:
+        # Uninitialized v0 rejected.
+        with pytest.raises(SQLiteMigrationError, match="uninitialized"):
+            verify_sqlite_schema_version(conn, (v8,))
+
+        # Apply v8 -> verify(v8) passes, verify(v8, v9) rejects (needs upgrade).
+        run_sqlite_migrations(conn, (v8,))
+        assert verify_sqlite_schema_version(conn, (v8,)) == 8
+        assert verify_sqlite_schema_version(ro_db, (v8,)) == 8
+        with pytest.raises(SQLiteMigrationError, match="requires upgrade"):
+            verify_sqlite_schema_version(conn, (v8, v9))
+
+        # Historical v5 and negative -1 rejected; future v9 rejected.
+        conn.execute("PRAGMA user_version = 5")
+        conn.commit()
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError):
+            verify_sqlite_schema_version(ro_db, (v8,))
+        conn.execute("PRAGMA user_version = -1")
+        conn.commit()
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError):
+            verify_sqlite_schema_version(ro_db, (v8,))
+        conn.execute("PRAGMA user_version = 9")
+        conn.commit()
+        with pytest.raises(SQLiteMigrationError, match="newer than"):
+            verify_sqlite_schema_version(ro_db, (v8,))
+
+
+@pytest.mark.unit
+def test_concurrent_first_open_single_step_baseline_applies_once(
+    tmp_path: Path,
+) -> None:
+    """Two concurrent openers at v0 apply single-step v8 baseline exactly once."""
+    db_path = tmp_path / "concurrent_v8.sqlite"
+    v8 = SQLiteMigration(
+        version=8,
+        name="baseline_v8",
+        sql="CREATE TABLE item (id INTEGER PRIMARY KEY) STRICT;",
+    )
+    with sqlite3.connect(db_path) as init_conn:
+        init_conn.execute("PRAGMA journal_mode = WAL")
+
+    barrier = threading.Barrier(2)
+    applied_all: list[tuple[int, ...]] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker() -> None:
+        conn = sqlite3.connect(db_path, timeout=10.0)
+        try:
+            barrier.wait(timeout=5.0)
+            res = run_sqlite_migrations(conn, (v8,))
+            with lock:
+                applied_all.append(res.applied_versions)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            with lock:
+                errors.append(exc)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert errors == []
+    assert sorted(applied_all) == [(), (8,)]
+    assert read_sqlite_user_version(db_path) == 8

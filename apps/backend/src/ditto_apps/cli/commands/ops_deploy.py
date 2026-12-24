@@ -7,6 +7,8 @@ from pathlib import Path
 
 import typer
 from ditto_application.processes.maintenance.macos_deploy import (
+    CURRENT_SUPPORTED_SQLITE_VERSIONS,
+    MIN_SUPPORTED_SQLITE_VERSIONS,
     MacOSDeployError,
     MacOSDeployTarget,
     execute_macos_cutover,
@@ -17,6 +19,10 @@ from ditto_platform.foundation import get_environment
 
 from ditto_apps.cli.utils.output import output_json_dict
 from ditto_apps.config import load_runtime_paths
+from ditto_apps.registry.infra.workstation_storage import (
+    WORKSTATION_BASELINE_VERSION,
+    WORKSTATION_SCHEMA_VERSION,
+)
 
 __all__ = ["deploy_macos"]
 
@@ -92,6 +98,14 @@ def deploy_macos(
             }
         )
         raise typer.Exit(2)
+    supported_versions = {
+        **CURRENT_SUPPORTED_SQLITE_VERSIONS,
+        "workstation": WORKSTATION_SCHEMA_VERSION,
+    }
+    min_versions = {
+        **MIN_SUPPORTED_SQLITE_VERSIONS,
+        "workstation": WORKSTATION_BASELINE_VERSION,
+    }
     try:
         if mode_norm == "precheck":
             report = run_macos_deploy_precheck(
@@ -99,6 +113,8 @@ def deploy_macos(
                 state_root=target.state_root,
                 data_root=target.data_root,
                 git_sha=eff_sha or None,
+                supported_sqlite_versions=supported_versions,
+                min_supported_sqlite_versions=min_versions,
             )
             output_json_dict(report.to_dict())
             if not report.ok:
@@ -118,6 +134,8 @@ def deploy_macos(
                 target,
                 git_sha=eff_sha,
                 environment_lock_hash=eff_lock,
+                supported_sqlite_versions=supported_versions,
+                min_supported_sqlite_versions=min_versions,
             )
             output_json_dict(receipt.to_dict())
             return

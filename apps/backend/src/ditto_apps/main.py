@@ -28,6 +28,7 @@ from ditto_platform.foundation import (
     SQLitePool,
     get_environment,
     logger,
+    validate_sqlite_schema_version_for_open,
 )
 from ditto_platform.foundation.storage import acquire_server_runtime_lock
 from fastapi import FastAPI
@@ -71,6 +72,9 @@ from ditto_apps.openapi_contract import (
 from ditto_apps.registry.container import make_async_app_container
 from ditto_apps.registry.infra.config import data_store_settings_type
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
+from ditto_apps.registry.infra.workstation_storage import (
+    workstation_sqlite_migrations,
+)
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 
 T = TypeVar("T")
@@ -187,11 +191,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # 启动它，确保首个请求前结构化日志管道已就绪。
         await typed_container.get(ObservabilityLifecycle)
 
-        # 初始化配置（fail-fast 模式）
+        # 初始化配置（fail-fast 模式）：在任何 init provider 打开读写连接前，
+        # 先只读核验已有 workstation.sqlite 的 PRAGMA user_version，历史旧库立即
+        # 抛出 UnsupportedHistoricalSchemaVersionError 并保持磁盘零改动。
         coordinator: ConfigInitCoordinator = await typed_container.get(
             ConfigInitCoordinator
         )
         data_store_settings = await typed_container.get(data_store_settings_type())
+        ws_db_path = data_store_settings.resolved_workstation_sqlite_path
+        if ws_db_path.is_file():
+            validate_sqlite_schema_version_for_open(
+                ws_db_path, workstation_sqlite_migrations()
+            )
         try:
             coordinator.initialize(
                 scope=InitScope.STARTUP,

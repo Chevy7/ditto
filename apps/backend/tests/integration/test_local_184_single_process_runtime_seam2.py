@@ -644,10 +644,10 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
 
 
 @pytest.mark.integration
-def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
+def test_seam2_wave_identity_backup_failure_and_baseline_v8_guard(
     tmp_path: Path,
 ) -> None:
-    """Verify real wave identity, backup failure gating, and legacy trading v1."""
+    """Verify real wave identity, backup failure gating, and v8 baseline guard."""
     # 1. Fresh workstation.sqlite initializes in one step (0 -> 8) with link columns,
     #    while retired historical user_version (e.g. v5) fails closed.
     fresh_ws = tmp_path / "fresh_workstation.sqlite"

@@ -228,7 +228,7 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_baseline()
 
         for tbl, (source_name, domain_snap) in sorted(domain_snapshots.items()):
             assert tbl in auth_tables, (
-                f"{source_name} defines table {tbl!r} absent from workstation v7"
+                f"{source_name} defines table {tbl!r} absent from workstation v8"
             )
             auth_snap = _snapshot_table_schema(auth_conn, tbl)
             assert domain_snap["strict"] == auth_snap["strict"], (
@@ -242,17 +242,17 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_baseline()
             assert domain_snap["columns"] == auth_snap["columns"], (
                 f"{tbl} ({source_name}) PRAGMA table_xinfo mismatch:\n"
                 f"  domain={domain_snap['columns']}\n"
-                f"  v7    ={auth_snap['columns']}"
+                f"  v8    ={auth_snap['columns']}"
             )
             assert domain_snap["foreign_keys"] == auth_snap["foreign_keys"], (
                 f"{tbl} ({source_name}) FK mismatch:\n"
                 f"  domain={domain_snap['foreign_keys']}\n"
-                f"  v7    ={auth_snap['foreign_keys']}"
+                f"  v8    ={auth_snap['foreign_keys']}"
             )
             assert domain_snap["indexes"] == auth_snap["indexes"], (
                 f"{tbl} ({source_name}) index mismatch:\n"
                 f"  domain={domain_snap['indexes']}\n"
-                f"  v7    ={auth_snap['indexes']}"
+                f"  v8    ={auth_snap['indexes']}"
             )
     finally:
         auth_pool.close_all()

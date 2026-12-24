@@ -1055,3 +1055,108 @@ def test_macos_deploy_preserves_custom_env_and_waits_for_bootout_unload(
         max_unload_attempts=5,
     )
     assert seq == ["bootout", "print", "print", "print", "bootstrap"]
+
+
+def test_macos_deploy_precheck_and_cutover_reject_historical_sqlite_versions(
+    tmp_path: Path,
+) -> None:
+    """B3: Precheck & cutover block historical workstation v7, ref v2, and cat v1."""
+    rel = _seed_release_dir(tmp_path / "rel_v8", version="0.1.0")
+    plist_path = tmp_path / "LaunchAgents" / "org.ditto.workstation.plist"
+
+    # 1. workstation v7 with valid reference v3 & catalog v2 watermarks -> MUST block!
+    ws_v7_state = tmp_path / "ws_v7_state"
+    _seed_state_with_all_watermarks(ws_v7_state)
+    with closing(
+        sqlite3.connect(ws_v7_state / "workstation" / "workstation.sqlite")
+    ) as c:
+        c.execute("PRAGMA user_version = 7")
+        c.commit()
+
+    pre_v7 = run_macos_deploy_precheck(
+        release_dir=rel,
+        state_root=ws_v7_state,
+        doctor_runner=lambda _sr: (True, ()),
+        strict=False,
+    )
+    assert pre_v7.ok is False
+    assert any(
+        "below target release minimum supported baseline v8" in e for e in pre_v7.errors
+    )
+
+    ran_cmds: list[tuple[str, ...]] = []
+    with pytest.raises(MacOSDeployError) as cut_exc:
+        execute_macos_cutover(
+            MacOSDeployTarget(
+                release_dir=rel,
+                state_root=ws_v7_state,
+                config_root=tmp_path / "cfg",
+                cache_root=tmp_path / "cache",
+                plist_path=plist_path,
+                port=8199,
+            ),
+            git_sha="abc1234567890",
+            runtime=MacOSDeployRuntime(
+                run_cmd=lambda argv: ran_cmds.append(tuple(argv)) or (0, "", ""),
+                http_get_json=lambda _url: (200, {"status": "ready"}),
+                doctor_runner=lambda _sr: (True, ()),
+                retry_delay_seconds=0.0,
+            ),
+        )
+    assert cut_exc.value.details["code"] == "MACOS_SQLITE_VERSION_INCOMPATIBLE"
+    assert ran_cmds == []
+    assert not plist_path.exists()
+
+    # 2. lake_catalog v1 (missing dataset_watermark) -> structured ok=False, zero crash!
+    cat_v1_state = tmp_path / "cat_v1_state"
+    cat_db = cat_v1_state / "catalog" / "lake_catalog.sqlite"
+    cat_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(cat_db)) as c:
+        c.execute("CREATE TABLE dataset_watermarks (dataset_key TEXT PRIMARY KEY)")
+        c.execute("PRAGMA user_version = 1")
+        c.commit()
+
+    pre_cat_v1 = run_macos_deploy_precheck(
+        release_dir=rel,
+        state_root=cat_v1_state,
+        strict=False,
+    )
+    assert pre_cat_v1.ok is False
+    assert any(
+        "below target release minimum supported baseline v2" in e
+        for e in pre_cat_v1.errors
+    )
+
+    # 3. reference v2 -> structured ok=False, zero crash!
+    ref_v2_state = tmp_path / "ref_v2_state"
+    ref_db = ref_v2_state / "reference" / "reference.sqlite"
+    ref_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(ref_db)) as c:
+        c.execute("CREATE TABLE instrument_master (instrument_id INTEGER PRIMARY KEY)")
+        c.execute("PRAGMA user_version = 2")
+        c.commit()
+
+    pre_ref_v2 = run_macos_deploy_precheck(
+        release_dir=rel,
+        state_root=ref_v2_state,
+        strict=False,
+    )
+    assert pre_ref_v2.ok is False
+    assert any(
+        "below target release minimum supported baseline v3" in e
+        for e in pre_ref_v2.errors
+    )
+
+    # 4. Default real DataLakeDoctor runner path executes cleanly on valid v8/v3/v2.
+    valid_state = tmp_path / "valid_doctor_state"
+    _seed_state_with_all_watermarks(valid_state)
+    pre_real_doctor = run_macos_deploy_precheck(
+        release_dir=rel,
+        state_root=valid_state,
+        strict=False,
+    )
+    assert pre_real_doctor.sqlite_versions == {
+        "workstation": 8,
+        "reference": 3,
+        "lake_catalog": 2,
+    }

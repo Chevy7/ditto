@@ -66,6 +66,11 @@ from ditto_features.panel.pipeline import (
 )
 from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import (
+    SQLiteMigrationError,
+    UnsupportedHistoricalSchemaVersionError,
+    read_sqlite_user_version,
+)
 from ditto_strategy.di.storage import (
     open_strategy_trial_counter_store,
 )
@@ -74,6 +79,9 @@ from ditto_strategy.specs.models import StrategySpec
 from ditto_application.exceptions import AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+)
+from ditto_application.processes.maintenance.macos_deploy import (
+    TARGET_WORKSTATION_VERSION,
 )
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
@@ -148,6 +156,26 @@ class ResearchWorkspace:
         self._reference_store = ReferenceStore(self._state_root, read_only=read_only)
         self._catalog_store = LakeCatalogStore(self._state_root, read_only=read_only)
         ws_db = self._state_root / "workstation" / "workstation.sqlite"
+        if ws_db.is_file():
+            ws_ver = read_sqlite_user_version(ws_db)
+            if ws_ver > TARGET_WORKSTATION_VERSION:
+                msg = (
+                    f"workstation.sqlite PRAGMA user_version ({ws_ver}) is newer than "
+                    f"supported schema version ({TARGET_WORKSTATION_VERSION}); "
+                    "refusing to open"
+                )
+                raise SQLiteMigrationError(msg)
+            if ws_ver < 0 or (0 < ws_ver < TARGET_WORKSTATION_VERSION):
+                raise UnsupportedHistoricalSchemaVersionError(
+                    current_version=ws_ver,
+                    required_version=TARGET_WORKSTATION_VERSION,
+                )
+            if read_only and ws_ver == 0:
+                msg = (
+                    "workstation.sqlite PRAGMA user_version (0) is uninitialized; "
+                    f"required v{TARGET_WORKSTATION_VERSION} for read-only access"
+                )
+                raise SQLiteMigrationError(msg)
         self._custom_factor_store: CustomFactorStorePort = open_custom_factor_store(
             ws_db, read_only=read_only
         )

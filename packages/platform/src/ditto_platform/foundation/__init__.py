@@ -41,6 +41,8 @@ from ditto_platform.foundation.db import (
     split_sql_statements,
     sqlite_sidecar_bytes,
     utc_iso_now,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.json_types import (
     JsonDict,
@@ -169,5 +171,7 @@ __all__ = [
     "split_sql_statements",
     "sqlite_sidecar_bytes",
     "utc_iso_now",
+    "validate_sqlite_schema_version_for_open",
+    "verify_sqlite_schema_version",
     "writer_unique_tmp",
 ]

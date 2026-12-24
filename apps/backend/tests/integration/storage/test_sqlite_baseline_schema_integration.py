@@ -20,6 +20,7 @@ Covers E2 & G1 acceptance criteria:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import re
@@ -33,37 +34,51 @@ import pytest
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.maintenance.macos_deploy import (
     CURRENT_SUPPORTED_SQLITE_VERSIONS,
+    MIN_SUPPORTED_SQLITE_VERSIONS,
     TARGET_CATALOG_VERSION,
     TARGET_REFERENCE_VERSION,
     TARGET_WORKSTATION_VERSION,
 )
+from ditto_application.research import open_research_client
 from ditto_apps.cli.commands.ops import app as ops_app
+from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.infra import workstation_storage as ws_storage_mod
+from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.workstation_storage import (
+    WORKSTATION_BASELINE_VERSION,
     WORKSTATION_SCHEMA_VERSION,
-    WORKSTATION_SQLITE_MIGRATIONS,
     create_pre_migration_online_backup,
     initialize_workstation_storage,
+    workstation_sqlite_migrations,
 )
 from ditto_data.catalog.lake_catalog_store import (
+    CATALOG_BASELINE_VERSION,
     CATALOG_SCHEMA_VERSION,
     LakeCatalogStore,
     LakeCommitRecord,
 )
+from ditto_data.config import DataSourceSettings
+from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import (
+    REFERENCE_BASELINE_VERSION,
     REFERENCE_SCHEMA_VERSION,
     ReferenceStore,
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_features.config import FeatureArtifactStoreSettings
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
+    ConfigInitError,
+    Environment,
+    InitScope,
     SQLiteClient,
     SQLiteMigration,
     SQLiteMigrationError,
     SQLitePool,
     UnsupportedHistoricalSchemaVersionError,
+    WorkstationDatabase,
     read_sqlite_user_version,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -481,8 +496,8 @@ def test_workstation_baseline_supports_future_v8_to_v9_upgrade_with_online_backu
         )
         monkeypatch.setattr(
             ws_storage_mod,
-            "WORKSTATION_SQLITE_MIGRATIONS",
-            (*WORKSTATION_SQLITE_MIGRATIONS, v9),
+            "workstation_sqlite_migrations",
+            lambda: (*workstation_sqlite_migrations(), v9),
         )
         initialize_workstation_storage(pool)
         assert pool.user_version() == 9
@@ -507,10 +522,30 @@ def test_workstation_baseline_supports_future_v8_to_v9_upgrade_with_online_backu
 
 def test_retired_migration_modules_cli_removed_and_versions_aligned() -> None:
     """Retired modules raise missing spec, CLI drops 3 commands, versions align."""
-    assert TARGET_WORKSTATION_VERSION == WORKSTATION_SCHEMA_VERSION == 8
-    assert TARGET_REFERENCE_VERSION == REFERENCE_SCHEMA_VERSION == 3
-    assert TARGET_CATALOG_VERSION == CATALOG_SCHEMA_VERSION == 2
+    assert (
+        TARGET_WORKSTATION_VERSION
+        == WORKSTATION_SCHEMA_VERSION
+        == WORKSTATION_BASELINE_VERSION
+        == 8
+    )
+    assert (
+        TARGET_REFERENCE_VERSION
+        == REFERENCE_SCHEMA_VERSION
+        == REFERENCE_BASELINE_VERSION
+        == 3
+    )
+    assert (
+        TARGET_CATALOG_VERSION
+        == CATALOG_SCHEMA_VERSION
+        == CATALOG_BASELINE_VERSION
+        == 2
+    )
     assert CURRENT_SUPPORTED_SQLITE_VERSIONS == {
+        "workstation": 8,
+        "reference": 3,
+        "lake_catalog": 2,
+    }
+    assert MIN_SUPPORTED_SQLITE_VERSIONS == {
         "workstation": 8,
         "reference": 3,
         "lake_catalog": 2,
@@ -534,3 +569,194 @@ def test_retired_migration_modules_cli_removed_and_versions_aligned() -> None:
         assert retired_cmd not in help_res.stdout
         bad_res = _RUNNER.invoke(ops_app, [retired_cmd])
         assert bad_res.exit_code != 0
+
+
+def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1: Startup coordinator and FastAPI lifespan never mutate historical v5 DB."""
+    from ditto_apps.main import lifespan
+    from ditto_apps.registry.container import make_async_app_container
+    from ditto_platform.foundation import reset_for_testing
+    from fastapi import FastAPI
+
+    state_root = tmp_path / "historical_srv"
+    ws_db = state_root / "workstation" / "workstation.sqlite"
+    ws_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(ws_db)) as conn:
+        conn.execute("CREATE TABLE risk_events (event_id TEXT PRIMARY KEY)")
+        conn.execute("PRAGMA user_version = 5")
+        conn.commit()
+    original_bytes = ws_db.read_bytes()
+
+    # 1. ConfigInitCoordinator (with WorkstationDb + R4RiskSchema providers) fails
+    #    closed without writing singular risk_event or WAL files onto v5 DB.
+    coordinator = ConfigProvider().init_coordinator(
+        DataStoreSettings(data_root=state_root, state_root=state_root),
+        FeatureArtifactStoreSettings(data_root=state_root),
+        DataSourceSettings(tushare_token="test-token"),
+        Environment.TESTING,
+    )
+    with pytest.raises(ConfigInitError) as init_exc:
+        coordinator.initialize(scope=InitScope.STARTUP, data_root=state_root)
+    assert "workstation_db" in init_exc.value.failed_providers
+    assert "r4_risk_schema" in init_exc.value.failed_providers
+    assert ws_db.read_bytes() == original_bytes
+    assert not Path(f"{ws_db}-wal").exists()
+
+    # 2. Full FastAPI lifespan raises UnsupportedHistoricalSchemaVersionError directly
+    #    and leaves the historical v5 DB byte-for-byte untouched on disk.
+    monkeypatch.setenv("ENVIRONMENT", "testing")
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
+    for var in (
+        "SQLITE_PATH",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_TRADING_SQLITE_PATH",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    async def _enter_lifespan() -> None:
+        reset_for_testing()
+        runtime_app = FastAPI()
+        runtime_app.state.dishka_container = make_async_app_container()
+        try:
+            async with lifespan(runtime_app):
+                pass  # pragma: no cover - must fail before yielding
+        finally:
+            await runtime_app.state.dishka_container.close()
+            reset_for_testing()
+
+    with pytest.raises(UnsupportedHistoricalSchemaVersionError) as srv_exc:
+        asyncio.run(_enter_lifespan())
+    assert srv_exc.value.current_version == 5
+    assert srv_exc.value.required_version == 8
+
+    with closing(sqlite3.connect(ws_db)) as conn:
+        tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert tables == {"risk_events"}
+        assert read_sqlite_user_version(conn) == 5
+    assert ws_db.read_bytes() == original_bytes
+    assert not Path(f"{ws_db}-wal").exists()
+
+
+def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2/W3: read_only=True opens and ResearchClient reject historical/future/v0."""
+    # Seed valid live v8 / v3 / v2 root first -> read_only opens succeed.
+    live_root = tmp_path / "live"
+    ws_path = live_root / "workstation" / "workstation.sqlite"
+    ws_path.parent.mkdir(parents=True)
+    ws_pool = SQLitePool(str(ws_path), synchronous="FULL")
+    try:
+        initialize_workstation_storage(ws_pool)
+    finally:
+        ws_pool.close_all()
+    ReferenceStore(live_root)
+    LakeCatalogStore(live_root)
+
+    assert ReferenceStore(live_root, read_only=True).user_version() == 3
+    assert LakeCatalogStore(live_root, read_only=True).user_version() == 2
+    assert open_research_client(live_root).read_only is True
+
+    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+
+    r4_provider = R4RiskSchemaInitProvider()
+    assert r4_provider.check(live_root) is False
+    assert r4_provider.initialize(live_root).success is True
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(live_root))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(live_root))
+    for var in (
+        "SQLITE_PATH",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_TRADING_SQLITE_PATH",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    ro_container = make_app_container(read_only_workstation=True)
+    try:
+        assert ro_container.get(WorkstationDatabase).pool.user_version() == 8
+    finally:
+        ro_container.close()
+
+    # Historical workstation v7 rejected by read_only DI container & ResearchClient
+    # (both read_only=True and read_only=False) without mutating disk.
+    bad_ws_root = tmp_path / "bad_ws_v7"
+    ReferenceStore(bad_ws_root)
+    LakeCatalogStore(bad_ws_root)
+    bad_ws = bad_ws_root / "workstation" / "workstation.sqlite"
+    bad_ws.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(bad_ws)) as conn:
+        conn.execute("CREATE TABLE legacy_only (id INTEGER PRIMARY KEY)")
+        conn.execute("PRAGMA user_version = 7")
+        conn.commit()
+    ws_before = bad_ws.read_bytes()
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(bad_ws_root))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(bad_ws_root))
+    bad_container = make_app_container(read_only_workstation=True)
+    try:
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_di:
+            bad_container.get(WorkstationDatabase)
+        assert exc_di.value.current_version == 7
+        assert exc_di.value.required_version == 8
+    finally:
+        bad_container.close()
+
+    for ro_flag in (True, False):
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_sdk:
+            open_research_client(bad_ws_root, read_only=ro_flag)
+        assert exc_sdk.value.current_version == 7
+    assert bad_ws.read_bytes() == ws_before
+
+    # Future v9 and uninitialized v0 workstation DB rejected by open_research_client.
+    for ws_ver in (9, 0):
+        ws_err_root = tmp_path / f"ws_sdk_v{ws_ver}"
+        ReferenceStore(ws_err_root)
+        LakeCatalogStore(ws_err_root)
+        ws_err_db = ws_err_root / "workstation" / "workstation.sqlite"
+        ws_err_db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(ws_err_db)) as conn:
+            conn.execute(f"PRAGMA user_version = {ws_ver}")
+            conn.commit()
+        with pytest.raises(SQLiteMigrationError):
+            open_research_client(ws_err_root, read_only=True)
+
+    # Uninitialized v0 and future v9/v4/v3 rejected in read_only mode.
+    for db_ver, expected_err in (
+        (0, SQLiteMigrationError),
+        (2, UnsupportedHistoricalSchemaVersionError),
+        (4, SQLiteMigrationError),
+    ):
+        r_root = tmp_path / f"ref_ro_v{db_ver}"
+        r_db = r_root / "reference" / "reference.sqlite"
+        r_db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(r_db)) as conn:
+            conn.execute(f"PRAGMA user_version = {db_ver}")
+            conn.commit()
+        with pytest.raises(expected_err):
+            ReferenceStore(r_root, read_only=True)
+
+    for db_ver, expected_err in (
+        (0, SQLiteMigrationError),
+        (1, UnsupportedHistoricalSchemaVersionError),
+        (3, SQLiteMigrationError),
+    ):
+        c_root = tmp_path / f"cat_ro_v{db_ver}"
+        c_db = c_root / "catalog" / "lake_catalog.sqlite"
+        c_db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(c_db)) as conn:
+            conn.execute(f"PRAGMA user_version = {db_ver}")
+            conn.commit()
+        with pytest.raises(expected_err):
+            LakeCatalogStore(c_root, read_only=True)

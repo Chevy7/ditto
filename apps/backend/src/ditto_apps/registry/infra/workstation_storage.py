@@ -23,16 +23,20 @@ from ditto_platform.foundation import (
     logger,
     read_sqlite_user_version,
     run_sqlite_migrations,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 
 __all__ = [
+    "WORKSTATION_BASELINE_VERSION",
     "WORKSTATION_SCHEMA_VERSION",
-    "WORKSTATION_SQLITE_MIGRATIONS",
     "WorkstationStorageProvider",
     "create_pre_migration_online_backup",
     "initialize_workstation_storage",
+    "workstation_sqlite_migrations",
 ]
 
+WORKSTATION_BASELINE_VERSION: Final[int] = 8
 WORKSTATION_SCHEMA_VERSION: Final[int] = 8
 
 _LEGACY_PRE219_COMPAT_DDL = """
@@ -252,20 +256,25 @@ def create_pre_migration_online_backup(
     return backup_path, sha256
 
 
-WORKSTATION_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
-    SQLiteMigration(
-        version=WORKSTATION_SCHEMA_VERSION,
-        name="workstation_strict_baseline_v8",
-        sql=_load_workstation_schema_sql(),
-    ),
-)
+def workstation_sqlite_migrations() -> tuple[SQLiteMigration, ...]:
+    """Return single-step STRICT baseline migration for ``workstation.sqlite`` (v8)."""
+    return (
+        SQLiteMigration(
+            version=WORKSTATION_BASELINE_VERSION,
+            name="workstation_strict_baseline_v8",
+            sql=_load_workstation_schema_sql(),
+        ),
+    )
 
 
 def initialize_workstation_storage(pool: SQLitePool) -> None:
     """Apply the single-step STRICT baseline (and future upgrades) to workstation DB."""
+    migrations = workstation_sqlite_migrations()
+    baseline_version = migrations[0].version
+    target_version = migrations[-1].version
+    if str(pool.db_path) != ":memory:" and pool.db_path.is_file():
+        validate_sqlite_schema_version_for_open(pool.db_path, migrations)
     conn = pool.get_connection()
-    baseline_version = WORKSTATION_SQLITE_MIGRATIONS[0].version
-    target_version = WORKSTATION_SQLITE_MIGRATIONS[-1].version
     current_version = read_sqlite_user_version(conn)
     if (
         baseline_version <= current_version < target_version
@@ -277,7 +286,7 @@ def initialize_workstation_storage(pool: SQLitePool) -> None:
             from_version=current_version,
             to_version=target_version,
         )
-    run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+    run_sqlite_migrations(conn, migrations)
 
 
 class WorkstationStorageProvider(Provider):
@@ -296,14 +305,17 @@ class WorkstationStorageProvider(Provider):
     ) -> Iterator[SQLitePool]:
         """Own the sole workstation SQLite pool (retiring ``metadata.sqlite``)."""
         database = settings.resolved_workstation_sqlite_path
+        migrations = workstation_sqlite_migrations()
         if self._read_only:
             pool = SQLitePool(str(database), read_only=True)
             try:
-                pool.get_connection()
+                verify_sqlite_schema_version(pool.get_connection(), migrations)
                 yield pool
             finally:
                 pool.close_all()
             return
+        if database.is_file():
+            validate_sqlite_schema_version_for_open(database, migrations)
         database.parent.mkdir(parents=True, exist_ok=True)
         pool = SQLitePool(str(database), synchronous="FULL")
         try:

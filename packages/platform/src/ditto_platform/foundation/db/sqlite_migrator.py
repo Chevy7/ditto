@@ -19,6 +19,8 @@ __all__ = [
     "read_sqlite_user_version",
     "run_sqlite_migrations",
     "split_sql_statements",
+    "validate_sqlite_schema_version_for_open",
+    "verify_sqlite_schema_version",
 ]
 
 _NON_TX_PRAGMA = re.compile(
@@ -249,6 +251,106 @@ def _execute_migration_body(
             raise SQLiteMigrationError(msg)
 
 
+def _check_schema_version_bounds(
+    current_version: int,
+    *,
+    baseline_version: int,
+    target_version: int,
+) -> None:
+    if current_version > target_version:
+        msg = (
+            f"Database PRAGMA user_version ({current_version}) is newer than "
+            f"supported schema version ({target_version}); refusing to start"
+        )
+        raise SQLiteMigrationError(msg)
+    if current_version < 0 or (0 < current_version < baseline_version):
+        raise UnsupportedHistoricalSchemaVersionError(
+            current_version=current_version,
+            required_version=baseline_version,
+        )
+
+
+def _check_unversioned_db_is_empty(
+    conn: sqlite3.Connection,
+    *,
+    baseline_version: int,
+) -> None:
+    if baseline_version <= 1:
+        return
+    existing = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+            "ORDER BY name"
+        ).fetchall()
+    ]
+    if existing:
+        sample = ", ".join(existing[:5])
+        msg = (
+            f"Refusing to apply baseline v{baseline_version} onto non-empty "
+            f"unversioned database (user_version=0 with {len(existing)} "
+            f"existing table(s): {sample})"
+        )
+        raise SQLiteMigrationError(msg)
+
+
+def verify_sqlite_schema_version(
+    target: sqlite3.Connection | Path,
+    migrations: Sequence[SQLiteMigration],
+) -> int:
+    """Fail-closed ``PRAGMA user_version`` check for read-only database opens."""
+    ordered = _validate_migration_sequence(migrations)
+    baseline_version = ordered[0].version
+    target_version = ordered[-1].version
+    current_version = read_sqlite_user_version(target)
+    _check_schema_version_bounds(
+        current_version,
+        baseline_version=baseline_version,
+        target_version=target_version,
+    )
+    if current_version == 0:
+        msg = (
+            "Database PRAGMA user_version (0) is uninitialized; "
+            f"required v{target_version} for read-only access"
+        )
+        raise SQLiteMigrationError(msg)
+    if current_version < target_version:
+        msg = (
+            f"Database PRAGMA user_version ({current_version}) requires "
+            f"upgrade to v{target_version} and cannot open read-only"
+        )
+        raise SQLiteMigrationError(msg)
+    return current_version
+
+
+def validate_sqlite_schema_version_for_open(
+    target: sqlite3.Connection | Path,
+    migrations: Sequence[SQLiteMigration],
+) -> int:
+    """Read-only pre-open version bound check before opening a DB read-write."""
+    ordered = _validate_migration_sequence(migrations)
+    baseline_version = ordered[0].version
+    target_version = ordered[-1].version
+    current_version = read_sqlite_user_version(target)
+    _check_schema_version_bounds(
+        current_version,
+        baseline_version=baseline_version,
+        target_version=target_version,
+    )
+    if current_version == 0 and baseline_version > 1:
+        if isinstance(target, sqlite3.Connection):
+            _check_unversioned_db_is_empty(target, baseline_version=baseline_version)
+        else:
+            uri = f"{target.expanduser().resolve(strict=True).as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+            try:
+                _check_unversioned_db_is_empty(conn, baseline_version=baseline_version)
+            finally:
+                conn.close()
+    return current_version
+
+
 def _apply_one_migration(
     conn: sqlite3.Connection,
     migration: SQLiteMigration,
@@ -260,19 +362,13 @@ def _apply_one_migration(
     conn.execute("BEGIN IMMEDIATE")
     try:
         current_version = read_sqlite_user_version(conn)
-        if current_version > target_version:
-            conn.execute("ROLLBACK")
-            msg = (
-                f"Database PRAGMA user_version ({current_version}) is newer than "
-                f"supported schema version ({target_version}); refusing to start"
-            )
-            raise SQLiteMigrationError(msg)
-        if 0 < current_version < baseline_version:
-            conn.execute("ROLLBACK")
-            raise UnsupportedHistoricalSchemaVersionError(
-                current_version=current_version,
-                required_version=baseline_version,
-            )
+        _check_schema_version_bounds(
+            current_version,
+            baseline_version=baseline_version,
+            target_version=target_version,
+        )
+        if current_version == 0:
+            _check_unversioned_db_is_empty(conn, baseline_version=baseline_version)
         if current_version >= migration.version:
             conn.execute("COMMIT")
             return False
@@ -327,18 +423,11 @@ def run_sqlite_migrations(
     target_version = ordered[-1].version
     previous_version = read_sqlite_user_version(conn)
 
-    if previous_version > target_version:
-        msg = (
-            f"Database PRAGMA user_version ({previous_version}) is newer than "
-            f"supported schema version ({target_version}); refusing to start"
-        )
-        raise SQLiteMigrationError(msg)
-
-    if 0 < previous_version < baseline_version:
-        raise UnsupportedHistoricalSchemaVersionError(
-            current_version=previous_version,
-            required_version=baseline_version,
-        )
+    _check_schema_version_bounds(
+        previous_version,
+        baseline_version=baseline_version,
+        target_version=target_version,
+    )
 
     if previous_version == target_version:
         return SQLiteMigrationResult(
@@ -347,6 +436,9 @@ def run_sqlite_migrations(
             applied_versions=(),
             integrity_ok=True,
         )
+
+    if previous_version == 0:
+        _check_unversioned_db_is_empty(conn, baseline_version=baseline_version)
 
     if conn.in_transaction:
         raise SQLiteMigrationError(

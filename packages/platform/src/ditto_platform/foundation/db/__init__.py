@@ -20,6 +20,8 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.db.workstation import (
@@ -48,4 +50,6 @@ __all__ = [
     "split_sql_statements",
     "sqlite_sidecar_bytes",
     "utc_iso_now",
+    "validate_sqlite_schema_version_for_open",
+    "verify_sqlite_schema_version",
 ]

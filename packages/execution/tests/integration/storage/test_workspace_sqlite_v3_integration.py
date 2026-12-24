@@ -1,4 +1,4 @@
-"""Real SQLite CRUD & Tier-1 backup/restore tests for 11 N3 workspace tables."""
+"""Real SQLite CRUD & Tier-1 backup/restore tests for workspace tables."""
 
 from __future__ import annotations
 

@@ -12,6 +12,7 @@ from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
 )
+from ditto_features.storage.sqlite.derived import DERIVED_COMPAT_DDL
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
@@ -24,10 +25,8 @@ from packages.application.tests.lake_v2_test_support import (
 
 @pytest.fixture
 def sqlite_client():
-    from ditto_apps.registry.infra.workstation_storage import _LEGACY_PRE219_COMPAT_DDL
-
     pool = SQLitePool(":memory:")
-    pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     yield SQLiteClient(pool)
     pool.close()
 

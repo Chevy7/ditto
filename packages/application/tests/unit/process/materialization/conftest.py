@@ -3,6 +3,7 @@
 from collections.abc import Generator
 
 import pytest
+from ditto_features.storage.sqlite.derived import DERIVED_COMPAT_DDL
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
@@ -13,10 +14,8 @@ def sqlite_memory_pool() -> Generator[SQLitePool]:
 
     每个测试函数使用独立的内存数据库，测试结束后自动清理。
     """
-    from ditto_apps.registry.infra.workstation_storage import _LEGACY_PRE219_COMPAT_DDL
-
     pool = SQLitePool(":memory:")
-    pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     yield pool
     pool.close()
 

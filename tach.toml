@@ -659,7 +659,7 @@ depends_on = ["ditto_application.queries", "ditto_apps.registry.container"]
 
 [[modules]]
 path = "ditto_apps"
-depends_on = ["ditto_apps.config", "ditto_apps.registry.container", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.observability", "ditto_apps.registry.runtime_handles", "ditto_platform", "ditto_platform.foundation.storage", "ditto_apps.api.routes", "ditto_apps.api", "ditto_apps.models", "ditto_apps.jobs", "ditto_apps.middleware"]
+depends_on = ["ditto_apps.config", "ditto_apps.registry.container", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.runtime_handles", "ditto_platform", "ditto_platform.foundation.storage", "ditto_apps.api.routes", "ditto_apps.api", "ditto_apps.models", "ditto_apps.jobs", "ditto_apps.middleware"]
 
 [[modules]]
 path = "ditto_features.storage.sqlite"
@@ -722,7 +722,7 @@ depends_on = [ "ditto_application", "ditto_apps.models", "ditto_kernel", "ditto_
 
 [[modules]]
 path = "ditto_apps.cli"
-depends_on = ["ditto_apps.config", "ditto_apps.registry.infra.protocol_adapters", "ditto_application", "ditto_application.commands", "ditto_apps.api", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra.config", "ditto_apps.registry", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.container", "ditto_platform", "ditto_platform.foundation.storage", "ditto_application.processes", "ditto_application.processes.quality", "ditto_apps.models", "ditto_kernel.exceptions", "ditto_application.queries", "ditto_apps.errors"]
+depends_on = ["ditto_apps.config", "ditto_apps.registry.infra.protocol_adapters", "ditto_application", "ditto_application.commands", "ditto_apps.api", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra.config", "ditto_apps.registry", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.container", "ditto_platform", "ditto_platform.foundation.storage", "ditto_application.processes", "ditto_application.processes.quality", "ditto_apps.models", "ditto_kernel.exceptions", "ditto_application.queries", "ditto_apps.errors"]
 
 [[modules]]
 path = "ditto_apps.jobs"

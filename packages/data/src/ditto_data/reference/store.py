@@ -30,6 +30,8 @@ from ditto_platform.foundation.db.sqlite_handle import (
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     run_sqlite_migrations,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
@@ -49,6 +51,7 @@ from ditto_data.reference._writers import (
 )
 
 __all__ = [
+    "REFERENCE_BASELINE_VERSION",
     "REFERENCE_SCHEMA_VERSION",
     "REFERENCE_TABLE_NAMES",
     "InstrumentRegistrationSpec",
@@ -56,6 +59,7 @@ __all__ = [
     "reference_store_migrations",
 ]
 
+REFERENCE_BASELINE_VERSION: Final[int] = 3
 REFERENCE_SCHEMA_VERSION: Final[int] = 3
 
 REFERENCE_TABLE_NAMES: Final[tuple[str, ...]] = (
@@ -88,7 +92,7 @@ def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
     """Return single-step STRICT baseline migration for ``reference.sqlite`` (v3)."""
     return (
         SQLiteMigration(
-            version=REFERENCE_SCHEMA_VERSION,
+            version=REFERENCE_BASELINE_VERSION,
             name="reference_strict_baseline_v3",
             sql=_load_reference_sql("reference_schema.sql"),
         ),
@@ -139,7 +143,9 @@ class ReferenceStore:
         self._master_local_writes = 0
         self._master_cache_sig: tuple[_FileSig, int] | None = None
         self._master_snapshot: ReferenceMasterSnapshot | None = None
-        if not read_only:
+        if read_only:
+            verify_sqlite_schema_version(self._db_path, reference_store_migrations())
+        else:
             self._ensure_initialized()
 
     @property
@@ -167,10 +173,13 @@ class ReferenceStore:
             yield conn
 
     def _ensure_initialized(self) -> None:
+        migrations = reference_store_migrations()
+        if self._db_path.is_file():
+            validate_sqlite_schema_version_for_open(self._db_path, migrations)
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = FULL")
-            run_sqlite_migrations(conn, reference_store_migrations())
+            run_sqlite_migrations(conn, migrations)
 
     def ping(self) -> bool:
         """Return whether ``reference.sqlite`` is reachable."""
