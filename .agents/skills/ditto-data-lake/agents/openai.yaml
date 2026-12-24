@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ditto Data Lake & Ledger"
+  short_description: "Guard five-domain storage, ingestion waves, and 3-account ledger"
+  default_prompt: "Use $ditto-data-lake to check storage, ingestion, and ledger invariants for this change."

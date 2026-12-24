@@ -48,7 +48,7 @@
 
 | 目录 | 作用 | 关键引用 |
 |---|---|---|
-| `.agents/` | 宿主无关 skill 唯一编辑源：`skills/{ditto-pit-safety,ditto-contract-pipeline,ditto-data-lake-v2}/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode/Antigravity 直读；CI `skill-validation` |
+| `.agents/` | 宿主无关 skill 唯一编辑源：`skills/{ditto-pit-safety,ditto-contract-pipeline,ditto-data-lake}/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode/Antigravity 直读；CI `skill-validation` |
 | `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |

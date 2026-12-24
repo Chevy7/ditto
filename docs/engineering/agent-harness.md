@@ -27,7 +27,7 @@ tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（mai
 
 - `ditto-pit-safety`（`backend`）：`QueryClock` 业务时间可见性、半开版本区间、滚动/as-of join 与未来哨兵测试；
 - `ditto-contract-pipeline`（`cross-stack`）：FastAPI → 无副作用 OpenAPI snapshot → Redocly/`oasdiff` → `openapi-typescript` / `operation-contracts` → typed transport/adapter 与 integrator 单写 lease 协奏；
-- `ditto-data-lake-v2`（`backend`）：五域存储与三纯净 SQLite（`workstation` / `reference` / `catalog`，[ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）、Data Lake v2 26+ 表四波次摄取、APScheduler 3.11 休眠补跑、分级 DQ 隔离、`PRAGMA user_version` 迁移、分级核心热备与三账户单事件溯源账本不变量。
+- `ditto-data-lake`（`backend`）：五域存储与三纯净 SQLite（`workstation` / `reference` / `catalog`，[ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）、声明式数据湖四波次摄取、APScheduler 3.11 休眠补跑、分级 DQ 隔离、`PRAGMA user_version` 迁移、分级核心热备与三账户单事件溯源账本不变量。
 
 API 兼容规则见 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
@@ -183,7 +183,7 @@ PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门�
 ## 维护规则
 
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
-- 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`；可选 metadata 与正文长度不设仓库私有格式门。
+- 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`（遵循 `agentskills.io` 开放规范上限：`SKILL.md < 500` 行）；可选 metadata 不设仓库私有格式门。
 - Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。
 - 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 绝不修改仓库受控文件（仅可选向 gitignored `.cache/ditto-agent-harness/telemetry.jsonl` 追加本地非敏感遥测，可通过 `DITTO_HARNESS_TELEMETRY=0` 关闭）。
 - `docs/archive`、`docs/plans/archive` 等历史目录不参加活跃 workflow 依赖扫描。
@@ -209,7 +209,7 @@ task pre-commit-run
 validator 检查可发现 skill 与 registry 一致性、本地指令文件存在性和必要 hook 覆盖，
 不锁死 skill 数量或合法 hook 组合。
 
-从仓库根、`apps/web` 和目标 capability package 检查宿主发现：项目应发现三项注册技能（`ditto-pit-safety`、`ditto-contract-pipeline`、`ditto-data-lake-v2`），
+从仓库根、`apps/web` 和目标 capability package 检查宿主发现：项目应发现三项注册技能（`ditto-pit-safety`、`ditto-contract-pipeline`、`ditto-data-lake`），
 用户全局技能和本地 hook trust 不由仓库脚本修改。宿主实际发现与 CLI 验证分别报告。
 
 ### 推送范围验证

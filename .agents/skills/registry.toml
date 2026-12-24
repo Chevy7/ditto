@@ -9,5 +9,5 @@ name = "ditto-contract-pipeline"
 owner = "cross-stack"
 
 [[skills]]
-name = "ditto-data-lake-v2"
+name = "ditto-data-lake"
 owner = "backend"

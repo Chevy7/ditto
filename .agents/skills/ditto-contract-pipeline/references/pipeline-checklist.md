@@ -7,9 +7,9 @@ The shared Git common-dir lease (`tooling/agent_harness/lease.py`) guards:
 - `contracts/**` and `apps/web/src/api/generated/**`
 - Root `pnpm-lock.yaml`, `uv.lock`
 - Non-`docs/**` migration directories or `migration_*` files
-- `.redocly.yaml`, `tooling/contracts/**`, Web OpenAPI/routeTree/token generator scripts, and `apps/web/src/routeTree.gen.ts`
+- `.redocly.yaml`, `tooling/contracts/**`, Web OpenAPI/routeTree/token generator scripts, `apps/web/src/routeTree.gen.ts`, and `apps/web/dist/tokens/**`
 
-Check lease status anytime with `task integrator-lease -- status`. PreToolUse hooks and `task check-changed` both enforce lease ownership fail-closed.
+Check lease status anytime with `task integrator-lease -- status`. PreToolUse hooks and `task check-changed` both enforce lease ownership fail-closed on dirty protected files—always run `task check-changed` (or commit the verified batch) **before** calling `task integrator-lease -- release`.
 
 ## Generated artifacts (never hand-edit)
 
@@ -34,4 +34,4 @@ Note on `openapi-typescript`: Web uses TypeScript 7 (`tsgo`) for typechecking wh
 - Never generate OpenAPI from a live server or network URL; always export from `ditto_apps.openapi_contract:create_openapi_app`.
 - Validate critical discriminators, hashes, statuses, ledger mutations, and approval/recovery payloads at runtime in Web adapters — compile-time TypeScript types alone are insufficient.
 - Read-only `task check-changed` / `task verify-push` intentionally refuse to mutate `routeTree.gen.ts`; if route-tree freshness fails, acquire the lease and run `pnpm --dir apps/web run routes:generate` explicitly.
-- Contract changes also require `task verify-push --full` (including `task test-system`) before requesting review.
+- Committed contract changes require `task verify-push -- --full` (Note the `--` separator required by Task to forward `--full` to the harness runner, covering `task check`, `task test-system`, and `task pit`) before requesting review.

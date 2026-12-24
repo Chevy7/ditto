@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ditto Contract Pipeline"
+  short_description: "Sync FastAPI OpenAPI snapshot and Web bindings"
+  default_prompt: "Use $ditto-contract-pipeline to update and verify this cross-stack contract change."

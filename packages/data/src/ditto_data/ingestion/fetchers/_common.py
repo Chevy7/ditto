@@ -939,12 +939,25 @@ def _left_join_ts_date(
 _WEEKDAY_SATURDAY: Final[int] = 5
 
 
+def _is_open_session_or_weekday(
+    reference_store: ReferenceReaderPort | None,
+    day: date,
+) -> bool:
+    """Honor recorded calendar sessions first; fall back to Mon-Fri if unrecorded."""
+    if reference_store is not None:
+        try:
+            return reference_store.is_trading_day(day)
+        except LookupError:
+            pass
+    return day.weekday() < _WEEKDAY_SATURDAY
+
+
 def _offset_trading_days_or_weekdays(
     reference_store: ReferenceReaderPort | None,
     base_day: date,
     lag_days: int,
 ) -> date:
-    """Shift ``base_day`` by ``lag_days`` trading days (weekday fallback)."""
+    """Shift ``base_day`` by ``lag_days`` trading days (holiday-aware fallback)."""
     if lag_days <= 0:
         return base_day
     if reference_store is not None:
@@ -956,7 +969,7 @@ def _offset_trading_days_or_weekdays(
     remaining = lag_days
     while remaining > 0:
         cur += timedelta(days=1)
-        if cur.weekday() < _WEEKDAY_SATURDAY:
+        if _is_open_session_or_weekday(reference_store, cur):
             remaining -= 1
     return cur
 
@@ -965,14 +978,14 @@ def _next_trading_day_or_weekday(
     reference_store: ReferenceReaderPort | None,
     base_day: date,
 ) -> date:
-    """First trading day strictly after ``base_day`` (weekday fallback if unseeded)."""
+    """First trading day strictly after ``base_day`` (holiday-aware fallback)."""
     if reference_store is not None:
         try:
             return reference_store.next_trading_day(base_day)
         except LookupError:
             pass
     cur = base_day + timedelta(days=1)
-    while cur.weekday() >= _WEEKDAY_SATURDAY:
+    while not _is_open_session_or_weekday(reference_store, cur):
         cur += timedelta(days=1)
     return cur
 
