@@ -22,6 +22,8 @@ from typing import Any, NamedTuple
 import tach
 from tach import extension as tach_ext
 
+from tooling.agent_harness import policy as pm
+
 SCAN_ROOTS = ("packages", "apps/backend", "tooling", "scripts", "tests")
 _EXCLUDES_S = (
     "**/__pycache__/**,.venv/**,build/**,dist/**,node_modules/**,.git/**,.cache/**,"
@@ -49,7 +51,7 @@ class CachedDependentMap:
 
     def __init__(self, dependents: Mapping[str, Sequence[str]]) -> None:
         self.dependents: dict[str, tuple[str, ...]] = {
-            k.replace("\\", "/"): tuple(v.replace("\\", "/") for v in vs)
+            k.replace("\\", "/"): tuple(dict.fromkeys(v.replace("\\", "/") for v in vs))
             for k, vs in dependents.items()
         }
 
@@ -381,14 +383,35 @@ def _try_load_cached_graph(
     ):
         return None
     try:
-        dep_map = CachedDependentMap(doc["dependents"])
-        files = frozenset(str(x) for x in doc["files"])
-        tbd = {str(k): tuple(str(x) for x in v) for k, v in doc["tests_by_dir"].items()}
-        cfs = frozenset(str(x) for x in doc["conftests"])
-        always = frozenset(str(x) for x in doc["always_selected"])
-        opaque = frozenset(str(x) for x in doc["opaque_modules"])
-        pit = frozenset(str(x) for x in doc["pit_tests"])
-        source_roots = tuple(str(x) for x in doc["source_roots"])
+        raw_deps = doc["dependents"]
+        raw_files = doc["files"]
+        raw_tbd = doc["tests_by_dir"]
+        raw_cfs = doc["conftests"]
+        raw_always = doc["always_selected"]
+        raw_opaque = doc["opaque_modules"]
+        raw_pit = doc["pit_tests"]
+        raw_sr = doc["source_roots"]
+        if not (
+            isinstance(raw_deps, dict)
+            and isinstance(raw_files, list)
+            and isinstance(raw_tbd, dict)
+            and isinstance(raw_cfs, list)
+            and isinstance(raw_always, list)
+            and isinstance(raw_opaque, list)
+            and isinstance(raw_pit, list)
+            and isinstance(raw_sr, list)
+            and all(isinstance(v, list) for v in raw_deps.values())
+            and all(isinstance(v, list) for v in raw_tbd.values())
+        ):
+            return None
+        dep_map = CachedDependentMap(raw_deps)
+        files = frozenset(str(x) for x in raw_files)
+        tbd = {str(k): tuple(str(x) for x in v) for k, v in raw_tbd.items()}
+        cfs = frozenset(str(x) for x in raw_cfs)
+        always = frozenset(str(x) for x in raw_always)
+        opaque = frozenset(str(x) for x in raw_opaque)
+        pit = frozenset(str(x) for x in raw_pit)
+        source_roots = tuple(str(x) for x in raw_sr)
     except (KeyError, TypeError, AttributeError):
         return None
     return ModuleGraph(
@@ -410,12 +433,11 @@ def _cache_dir_safe_to_write(root: Path) -> bool:
     """Refuse to write cache files inside a git repo unless CACHE_REL is gitignored."""
     if not (root / ".git").exists():
         return True
-    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
         res = subprocess.run(
             ["git", "check-ignore", "-q", "--", CACHE_REL],
             cwd=root,
-            env=clean_env,
+            env=pm.clean_git_env(),
             capture_output=True,
             check=False,
         )
@@ -447,6 +469,7 @@ def _save_cached_graph(root: Path, fingerprint: str, graph: ModuleGraph) -> None
         "pit_tests": sorted(graph.pit_tests),
         "source_roots": list(graph.source_roots),
     }
+    tmp: Path | None = None
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         encoded = json.dumps(payload, separators=(",", ":"))
@@ -458,7 +481,10 @@ def _save_cached_graph(root: Path, fingerprint: str, graph: ModuleGraph) -> None
             )
             tmp.write_text(encoded, encoding="utf-8")
             tmp.replace(cache_path)
+            tmp = None
     except OSError:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
         return
 
 
@@ -492,66 +518,69 @@ def load_module_graph(root: Path, *, use_cache: bool = True) -> ModuleGraph:
         inc or ws.incomplete,
         source_roots,
     )
-    if fingerprint is not None and not graph.incomplete:
+    if (
+        fingerprint is not None
+        and not graph.incomplete
+        and compute_graph_fingerprint(resolved) == fingerprint
+    ):
         _save_cached_graph(resolved, fingerprint, graph)
     return graph
+
+
+def _incomplete_graph(root: Path) -> ModuleGraph:
+    return ModuleGraph(
+        root,
+        CachedDependentMap({}),
+        frozenset(),
+        {},
+        frozenset(),
+        frozenset(),
+        frozenset(),
+        frozenset(),
+        WorkspaceGraph(frozenset(), {}, incomplete=True),
+        incomplete=True,
+    )
 
 
 def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
     """Build a module graph for a historical git ref (deleted/renamed paths)."""
     resolved = root.resolve()
-    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    clean_env = pm.clean_git_env()
     names = (*SCAN_ROOTS, "conftest.py", "tach.toml")
-    listed = subprocess.run(
-        ["git", "ls-tree", "--name-only", ref, "--", *names],
-        cwd=resolved,
-        env=clean_env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    roots = [ln for ln in listed.stdout.splitlines() if ln]
-    if listed.returncode != 0 or not roots:
-        return ModuleGraph(
-            resolved,
-            CachedDependentMap({}),
-            frozenset(),
-            {},
-            frozenset(),
-            frozenset(),
-            frozenset(),
-            frozenset(),
-            WorkspaceGraph(frozenset(), {}, incomplete=True),
-            incomplete=True,
-        )
-    with tempfile.TemporaryDirectory(prefix="ditto-impact-base-") as td:
-        td_path = Path(td)
-        archive = td_path / "base.tar"
-        tree = td_path / "tree"
-        tree.mkdir()
-        arch = subprocess.run(
-            ["git", "archive", f"--output={archive}", ref, *roots],
+    try:
+        listed = subprocess.run(
+            ["git", "ls-tree", "--name-only", ref, "--", *names],
             cwd=resolved,
             env=clean_env,
             capture_output=True,
+            text=True,
             check=False,
         )
-        if arch.returncode != 0:
-            return ModuleGraph(
-                resolved,
-                CachedDependentMap({}),
-                frozenset(),
-                {},
-                frozenset(),
-                frozenset(),
-                frozenset(),
-                frozenset(),
-                WorkspaceGraph(frozenset(), {}, incomplete=True),
-                incomplete=True,
+    except OSError:
+        return _incomplete_graph(resolved)
+    roots = [ln for ln in listed.stdout.splitlines() if ln]
+    if listed.returncode != 0 or not roots:
+        return _incomplete_graph(resolved)
+    try:
+        with tempfile.TemporaryDirectory(prefix="ditto-impact-base-") as td:
+            td_path = Path(td)
+            archive = td_path / "base.tar"
+            tree = td_path / "tree"
+            tree.mkdir()
+            arch = subprocess.run(
+                ["git", "archive", f"--output={archive}", ref, *roots],
+                cwd=resolved,
+                env=clean_env,
+                capture_output=True,
+                check=False,
             )
-        with tarfile.open(archive) as tar:
-            tar.extractall(tree, filter="data")
-        return load_module_graph(tree, use_cache=False)
+            if arch.returncode != 0:
+                return _incomplete_graph(resolved)
+            with tarfile.open(archive) as tar:
+                tar.extractall(tree, filter="data")
+            return load_module_graph(tree, use_cache=False)
+    except (OSError, tarfile.TarError):
+        return _incomplete_graph(resolved)
 
 
 def _expand_init_submodules(graph: ModuleGraph, path: str) -> list[Path]:
@@ -567,8 +596,8 @@ def _expand_init_submodules(graph: ModuleGraph, path: str) -> list[Path]:
 
 
 def _is_managed_leaf(graph: ModuleGraph, qs: str) -> bool:
-    """Return True if ``qs`` is managed so absence in tach_map means 0 dependents."""
-    if is_test_path(qs) or Path(qs).name == "conftest.py" or is_production_source(qs):
+    """Return True if ``qs`` is in configured source_roots or test/conftest trees."""
+    if is_test_path(qs) or Path(qs).name == "conftest.py":
         return True
     return any(
         qs.startswith(f"{sr.rstrip('/')}/")
@@ -577,11 +606,9 @@ def _is_managed_leaf(graph: ModuleGraph, qs: str) -> bool:
     )
 
 
-def _closure(
+def _single_closure_step(
     graph: ModuleGraph, qfiles: list[Path], fb_owners: set[str]
 ) -> tuple[set[str], str]:
-    if not qfiles:
-        return set(), ""
     try:
         return {p.replace("\\", "/") for p in graph.tach_map.get_closure(qfiles)}, ""
     except ValueError:
@@ -603,21 +630,57 @@ def _closure(
         return reached, ""
 
 
+def _closure(
+    graph: ModuleGraph, qfiles: list[Path], fb_owners: set[str]
+) -> tuple[set[str], str]:
+    """Compute reverse closure with transitive CPython ``__init__.py`` expansion."""
+    if not qfiles:
+        return set(), ""
+    reached: set[str] = set()
+    expanded_inits: set[str] = set()
+    frontier = list(dict.fromkeys(qfiles))
+    while frontier:
+        step_reached, err = _single_closure_step(graph, frontier, fb_owners)
+        if err:
+            return set(), err
+        reached.update(step_reached)
+        next_frontier: list[Path] = []
+        for item in sorted(step_reached):
+            if (
+                item in graph.files
+                and Path(item).name == "__init__.py"
+                and item not in expanded_inits
+            ):
+                expanded_inits.add(item)
+                for sub in _expand_init_submodules(graph, item):
+                    sub_s = sub.as_posix().replace("\\", "/")
+                    if sub_s not in reached:
+                        next_frontier.append(sub)
+        frontier = list(dict.fromkeys(next_frontier))
+    return reached, ""
+
+
 def _resolve_deleted_from_base(
     head: ModuleGraph,
     base: ModuleGraph,
     deleted_path: str,
     qfiles: list[Path],
     selected: set[str],
+    fb_owners: set[str],
 ) -> str:
     """Trace a deleted/renamed path through ``base`` graph into surviving head files."""
-    if Path(deleted_path).name == "conftest.py":
+    if Path(deleted_path).name == "conftest.py" or (
+        Path(deleted_path).name == "__init__.py"
+        and ("/tests/" in deleted_path or deleted_path.startswith("tests/"))
+    ):
         selected.update(head.tests_by_dir.get(Path(deleted_path).parent.as_posix(), ()))
     base_seeds = _expand_init_submodules(base, deleted_path)
     base_fb: set[str] = set()
     base_reached, base_err = _closure(base, base_seeds, base_fb)
     if base_err:
         return base_err
+    if base_fb:
+        fb_owners.update(base.workspace.production_closure(base_fb) or base_fb)
     base_all = base_reached | {q.as_posix().replace("\\", "/") for q in base_seeds}
     if any(p in base.opaque_modules for p in base_all):
         return "dynamic import in base prod closure"
@@ -626,7 +689,7 @@ def _resolve_deleted_from_base(
             continue
         if is_test_path(r) and r in head.files:
             selected.add(r)
-        elif r in head.conftests:
+        elif r in head.conftests or r in base.conftests:
             selected.update(head.tests_by_dir.get(Path(r).parent.as_posix(), ()))
         elif r in head.files:
             qfiles.append(Path(r))
@@ -658,7 +721,9 @@ def _seed(
             and not base_graph.incomplete
             and p in base_graph.files
         ):
-            err = _resolve_deleted_from_base(graph, base_graph, p, qfiles, selected)
+            err = _resolve_deleted_from_base(
+                graph, base_graph, p, qfiles, selected, fb_owners
+            )
             if err:
                 return [], set(), set(), err
         elif own := _owner(p):
@@ -667,6 +732,22 @@ def _seed(
             return [], set(), set(), f"unowned changed path: {p}"
     dedup_q = list(dict.fromkeys(qfiles))
     return dedup_q, selected, fb_owners, ""
+
+
+def _widen_fallback_owners(
+    graph: ModuleGraph, fb_owners: set[str], selected: set[str]
+) -> tuple[tuple[str, ...], str]:
+    if not fb_owners:
+        return (), ""
+    if unreg := sorted(fb_owners - graph.workspace.owners):
+        return (), f"unregistered workspace owner: {', '.join(unreg)}"
+    ws_owns = graph.workspace.production_closure(fb_owners)
+    widened = tuple(
+        sorted(td for o in ws_owns if (graph.root / (td := f"{o}/tests")).is_dir())
+    )
+    for td in widened:
+        selected.update(graph.tests_by_dir.get(td, ()))
+    return widened, ""
 
 
 def select_affected_tests(
@@ -693,12 +774,9 @@ def select_affected_tests(
             selected.add(p)
         if p in graph.conftests:
             selected.update(graph.tests_by_dir.get(Path(p).parent.as_posix(), ()))
-    ws_owns = graph.workspace.production_closure(fb_owners) if fb_owners else ()
-    widened = sorted(
-        td for o in ws_owns if (graph.root / (td := f"{o}/tests")).is_dir()
-    )
-    for td in widened:
-        selected.update(graph.tests_by_dir.get(td, ()))
+    widened, w_err = _widen_fallback_owners(graph, fb_owners, selected)
+    if w_err:
+        return AffectedSelection((), (), (), (), True, w_err)
     if any(not is_test_path(p) for p in changed):
         has_tool = any(p.startswith(("tooling/", "scripts/")) for p in changed)
         selected.update(
@@ -708,7 +786,7 @@ def select_affected_tests(
     tooling = tuple(p for p in ordered if p.startswith("tooling/"))
     non_t = tuple(p for p in ordered if not p.startswith("tooling/"))
     pit_sel = tuple(p for p in non_t if p in graph.pit_tests)
-    return AffectedSelection(non_t, pit_sel, tooling, tuple(widened))
+    return AffectedSelection(non_t, pit_sel, tooling, widened)
 
 
 def plan_backend_scope(root: Path, changed: Sequence[str]) -> tuple[list[str], bool]:

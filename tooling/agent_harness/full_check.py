@@ -22,13 +22,17 @@ from tooling.agent_harness import runner as rm
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
     JUnitReport,
+    check_no_disqualified_required_nodes,
     compute_remaining_required_nodes,
     load_marker_dump,
     required_from_dump,
     verify_combined_required_suite_evidence,
     verify_junit_report,
 )
-from tooling.quality.test_selection import UPFRONT_SERIAL_EXPR
+from tooling.quality.test_selection import (
+    CONTRACT_CONFORMANCE_FILES,
+    UPFRONT_SERIAL_EXPR,
+)
 
 _MIN_PARALLEL_CPUS = 2
 _SMALL_CPU_CEILING = 2
@@ -53,11 +57,6 @@ _SERIAL_TRIGGER_FILES: tuple[str, ...] = (
 _SERIAL_TRIGGER_DIRS: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/registry/infra/",
     "apps/backend/tests/fixtures/",
-)
-CONTRACT_CONFORMANCE_FILES: tuple[str, ...] = (
-    "apps/backend/tests/contract/test_openapi_conformance.py",
-    "apps/backend/tests/contract/test_validation_error_compatibility.py",
-    "apps/backend/tests/contract/test_openapi_naming_and_aip140_standards.py",
 )
 _PHASE1_STATIC_STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("toolchain-check", ("task", "toolchain-check")),
@@ -351,9 +350,16 @@ def run_phase_steps(
     return not failures, failures, durations
 
 
+class EvidencePaths(NamedTuple):
+    """Coupled temp artifact paths for exact nodeid diff dedup within a run."""
+
+    fast_junit: Path
+    markers_json: Path
+
+
 def _worktree_signature(root: Path) -> str | None:
     """Hash HEAD + porcelain status + dirty file bytes to detect mid-run mutations."""
-    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    clean_env = pm.clean_git_env()
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=root,
@@ -363,7 +369,14 @@ def _worktree_signature(root: Path) -> str | None:
         check=False,
     )
     status = subprocess.run(
-        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        [
+            "git",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--no-renames",
+        ],
         cwd=root,
         env=clean_env,
         capture_output=True,
@@ -375,7 +388,7 @@ def _worktree_signature(root: Path) -> str | None:
     hasher.update(head.stdout.strip().encode("utf-8") + b"\0")
     hasher.update(status.stdout + b"\0")
     for rec in status.stdout.split(b"\0"):
-        if len(rec) < _MIN_PORCELAIN_REC_LEN:
+        if len(rec) < _MIN_PORCELAIN_REC_LEN or rec[2:3] != b" ":
             continue
         rel = os.fsdecode(rec[3:])
         disk = root / rel
@@ -425,8 +438,7 @@ def build_tests_phase_steps(
     budget: LocalConcurrencyBudget,
     changed_paths: Sequence[str],
     *,
-    fast_junit: Path | None = None,
-    markers_json: Path | None = None,
+    evidence: EvidencePaths | None = None,
 ) -> tuple[list[rm.AffectedStep], list[rm.AffectedStep]]:
     """Build upfront serial and concurrency-budgeted Phase 2 test steps."""
     upfront: list[rm.AffectedStep] = []
@@ -464,8 +476,8 @@ def build_tests_phase_steps(
         "-p",
         "no:cacheprovider",
     ]
-    if fast_junit is not None:
-        fast_cmd.append(f"--junitxml={fast_junit}")
+    if evidence is not None:
+        fast_cmd.append(f"--junitxml={evidence.fast_junit}")
     pool_steps = [
         rm.AffectedStep("test-fast", fast_cmd, "fast"),
         rm.AffectedStep(
@@ -508,7 +520,7 @@ def build_tests_phase_steps(
             "tooling",
         ),
     ]
-    if markers_json is not None:
+    if evidence is not None:
         pool_steps.append(
             rm.AffectedStep(
                 "marker-dump",
@@ -520,7 +532,7 @@ def build_tests_phase_steps(
                     "-m",
                     "tooling.quality.required_suite_evidence",
                     "--dump-to",
-                    str(markers_json),
+                    str(evidence.markers_json),
                 ],
                 "evidence",
             )
@@ -546,6 +558,7 @@ def _run_remainder_suite(
     scratch: Path,
 ) -> bool:
     """Run exact remaining required nodeids and verify combined JUnit fail-closed."""
+    check_no_disqualified_required_nodes(required_nodes, [fast_report])
     remaining = compute_remaining_required_nodes(required_nodes, [fast_report])
     reports: list[JUnitReport] = [fast_report]
     if remaining:
@@ -553,6 +566,7 @@ def _run_remainder_suite(
         rem_junit = scratch / f"{label}-junit.xml"
         sel_file.write_text("\n".join(remaining) + "\n", encoding="utf-8")
         target_files = sorted({n.split("::", 1)[0] for n in remaining})
+        rem_env = {k: v for k, v in env.items() if k != "MARKER_DUMP"}
         step = rm.AffectedStep(
             f"{label}-remainder",
             [
@@ -562,6 +576,8 @@ def _run_remainder_suite(
                 "pytest",
                 "-o",
                 "addopts=",
+                "--strict-markers",
+                "--strict-config",
                 "--import-mode=importlib",
                 "-q",
                 "-n",
@@ -584,7 +600,7 @@ def _run_remainder_suite(
             flush=True,
         )
         ok_rem, _, _ = run_phase_steps(
-            root, (step,), env, max_workers=1, fail_fast=True
+            root, (step,), rem_env, max_workers=1, fail_fast=True
         )
         if not ok_rem:
             return False
@@ -606,67 +622,58 @@ def _run_remainder_suite(
     return True
 
 
-def _run_required_suites_with_dedup(
-    root: Path,
-    env: Mapping[str, str],
-    *,
-    fast_junit: Path,
-    markers_json: Path,
-    scratch: Path,
-    include_pit: bool,
-    candidate_stable: bool,
+def _run_full_required_fallback(
+    root: Path, env: Mapping[str, str], *, scratch: Path, include_pit: bool
 ) -> bool:
-    """Verify contract (and optional PIT) suites via exact nodeid diff or fallback."""
-    if not candidate_stable or not fast_junit.is_file() or not markers_json.is_file():
-        print(
-            "verify: candidate changed or evidence missing; running full suites",
-            file=sys.stderr,
-            flush=True,
-        )
-        fb_steps = [
-            rm.AffectedStep(
+    """Run full required suites with zero-skip JUnit enforcement after tree drift."""
+    con_junit = scratch / "contract-full-junit.xml"
+    fb_steps = [
+        rm.AffectedStep(
+            "contract-conformance",
+            [
+                "task",
                 "contract-conformance",
-                ["task", "contract-conformance", "--", "-p", "no:cacheprovider"],
-                "contract",
+                "--",
+                "-p",
+                "no:cacheprovider",
+                f"--junitxml={con_junit}",
+            ],
+            "contract",
+        )
+    ]
+    pit_junit = scratch / "pit-full-junit.xml"
+    if include_pit:
+        fb_steps.append(
+            rm.AffectedStep(
+                "pit",
+                [
+                    "task",
+                    "pit",
+                    "--",
+                    "-p",
+                    "no:cacheprovider",
+                    f"--junitxml={pit_junit}",
+                ],
+                "pit",
             )
-        ]
-        if include_pit:
-            fb_steps.append(rm.AffectedStep("pit", ["task", "pit"], "pit"))
-        ok_fb, _, _ = run_phase_steps(
-            root, fb_steps, env, max_workers=1, fail_fast=True
         )
-        return ok_fb
-
+    ok_fb, _, _ = run_phase_steps(root, fb_steps, env, max_workers=1, fail_fast=True)
+    if not ok_fb:
+        return False
     try:
-        dump = load_marker_dump(markers_json)
-        contract_nodes = required_from_dump(
-            dump, pit_marker=False, paths=CONTRACT_CONFORMANCE_FILES
-        )
-        pit_nodes = required_from_dump(dump, pit_marker=True) if include_pit else []
-        fast_report = verify_junit_report(
-            fast_junit,
-            label="test-fast",
-            allow_skips=True,
+        verify_junit_report(
+            con_junit,
+            label="contract-conformance",
+            allow_skips=False,
             disallow_duplicate_cases=True,
         )
-        if not _run_remainder_suite(
-            root,
-            env,
-            label="contract",
-            required_nodes=contract_nodes,
-            fast_report=fast_report,
-            scratch=scratch,
-        ):
-            return False
-        if include_pit and not _run_remainder_suite(
-            root,
-            env,
-            label="pit",
-            required_nodes=pit_nodes,
-            fast_report=fast_report,
-            scratch=scratch,
-        ):
-            return False
+        if include_pit:
+            verify_junit_report(
+                pit_junit,
+                label="pit",
+                allow_skips=False,
+                disallow_duplicate_cases=True,
+            )
     except EvidenceError as err:
         print(
             f"verify: required-suite evidence failed: {err}",
@@ -675,6 +682,79 @@ def _run_required_suites_with_dedup(
         )
         return False
     return True
+
+
+def _run_required_suites_with_dedup(
+    root: Path,
+    env: Mapping[str, str],
+    *,
+    evidence: EvidencePaths,
+    scratch: Path,
+    include_pit: bool,
+    candidate_stable: bool,
+    pre_sig: str | None = None,
+) -> bool:
+    """Verify contract (and optional PIT) suites via exact nodeid diff fail-closed."""
+    if not candidate_stable:
+        print(
+            "verify: candidate mutated mid-run; running full required suites",
+            file=sys.stderr,
+            flush=True,
+        )
+        return _run_full_required_fallback(
+            root, env, scratch=scratch, include_pit=include_pit
+        )
+    if not evidence.fast_junit.is_file() or not evidence.markers_json.is_file():
+        print(
+            "verify: required-suite evidence failed: missing test-fast junit or "
+            "marker-dump artifact",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+
+    try:
+        dump = load_marker_dump(evidence.markers_json)
+        contract_nodes = required_from_dump(
+            dump, pit_marker=False, paths=CONTRACT_CONFORMANCE_FILES
+        )
+        pit_nodes = required_from_dump(dump, pit_marker=True) if include_pit else []
+        fast_report = verify_junit_report(
+            evidence.fast_junit,
+            label="test-fast",
+            allow_skips=True,
+            disallow_duplicate_cases=True,
+        )
+        ok = _run_remainder_suite(
+            root,
+            env,
+            label="contract",
+            required_nodes=contract_nodes,
+            fast_report=fast_report,
+            scratch=scratch,
+        )
+        if ok and include_pit:
+            if pre_sig is not None and _worktree_signature(root) != pre_sig:
+                ok = _run_full_required_fallback(
+                    root, env, scratch=scratch, include_pit=True
+                )
+            else:
+                ok = _run_remainder_suite(
+                    root,
+                    env,
+                    label="pit",
+                    required_nodes=pit_nodes,
+                    fast_report=fast_report,
+                    scratch=scratch,
+                )
+    except EvidenceError as err:
+        print(
+            f"verify: required-suite evidence failed: {err}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+    return ok
 
 
 def run_tests_phase(
@@ -689,14 +769,12 @@ def run_tests_phase(
     budget_env = {**env, **budget.thread_cap_env}
     with tempfile.TemporaryDirectory(prefix="ditto-full-check-") as td:
         scratch = Path(td)
-        fast_junit = scratch / "fast-junit.xml"
-        markers_json = scratch / "markers.json"
+        evidence = EvidencePaths(
+            fast_junit=scratch / "fast-junit.xml",
+            markers_json=scratch / "markers.json",
+        )
         upfront, pool_steps = build_tests_phase_steps(
-            root,
-            budget,
-            changed_paths,
-            fast_junit=fast_junit,
-            markers_json=markers_json,
+            root, budget, changed_paths, evidence=evidence
         )
         if upfront:
             ok_upfront, _, _ = run_phase_steps(
@@ -723,11 +801,11 @@ def run_tests_phase(
         return _run_required_suites_with_dedup(
             root,
             budget_env,
-            fast_junit=fast_junit,
-            markers_json=markers_json,
+            evidence=evidence,
             scratch=scratch,
             include_pit=include_pit,
             candidate_stable=stable,
+            pre_sig=pre_sig,
         )
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DUMP_ARGS_S = (
-    "-m pytest -o addopts= --import-mode=importlib"
+    "-m pytest -o addopts= --import-mode=importlib -p no:cacheprovider"
     " -p tooling.quality.pytest_inventory --collect-only -q --no-header"
 )
 _DUMP_ARGS = _DUMP_ARGS_S.split()
@@ -382,6 +382,16 @@ def run_checks(
     }
 
 
+def _merge_outcomes(
+    reports: Sequence[JUnitReport],
+) -> dict[tuple[str, str], list[str]]:
+    combined: dict[tuple[str, str], list[str]] = {}
+    for report in reports:
+        for key, statuses in report.outcomes.items():
+            combined.setdefault(key, []).extend(statuses)
+    return combined
+
+
 def verified_passed_nodeids(
     report: JUnitReport, candidate_nodeids: Sequence[str]
 ) -> set[str]:
@@ -399,17 +409,32 @@ def compute_remaining_required_nodes(
     passed_reports: Sequence[JUnitReport],
 ) -> list[str]:
     r"""Compute Required \ VerifiedPassedInCurrentRun without dropping skips/dups."""
-    combined: dict[tuple[str, str], list[str]] = {}
-    for report in passed_reports:
-        for key, statuses in report.outcomes.items():
-            combined.setdefault(key, []).extend(statuses)
-    remaining: list[str] = []
-    for nodeid in required_nodeids:
-        statuses = combined.get(_jkey(nodeid))
-        # Deduct ONLY when proven passed exactly once with zero skips/failures/dups.
-        if statuses != ["passed"]:
-            remaining.append(nodeid)
-    return remaining
+    combined = _merge_outcomes(passed_reports)
+    return [n for n in required_nodeids if combined.get(_jkey(n)) != ["passed"]]
+
+
+def check_no_disqualified_required_nodes(
+    required_nodeids: Sequence[str],
+    passed_reports: Sequence[JUnitReport],
+) -> None:
+    """Fail fast if any required nodeid was skipped, failed, or duplicated already."""
+    combined = _merge_outcomes(passed_reports)
+    skip = [n for n in required_nodeids if "skipped" in (combined.get(_jkey(n)) or ())]
+    dups = [n for n in required_nodeids if len(combined.get(_jkey(n)) or ()) > 1]
+    fail = [
+        n
+        for n in required_nodeids
+        if (o := combined.get(_jkey(n)))
+        and "skipped" not in o
+        and any(s != "passed" for s in o)
+    ]
+    _check_buckets(
+        {
+            "required test(s) duplicated in junit": dups,
+            "required test(s) skipped in junit": skip,
+            "required test(s) failed/errored in junit": fail,
+        }
+    )
 
 
 def verify_combined_required_suite_evidence(
@@ -421,11 +446,7 @@ def verify_combined_required_suite_evidence(
         raise EvidenceError("required nodeid set is empty")
     if not reports:
         raise EvidenceError("no junit reports provided for required suite verification")
-    combined: dict[tuple[str, str], list[str]] = {}
-    for report in reports:
-        for key, statuses in report.outcomes.items():
-            combined.setdefault(key, []).extend(statuses)
-    _check_required_outcomes(list(required_nodeids), combined)
+    _check_required_outcomes(list(required_nodeids), _merge_outcomes(reports))
     return {
         "required": len(required_nodeids),
         "selection": "combined-junit",

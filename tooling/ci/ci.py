@@ -15,7 +15,7 @@ from tooling.agent_harness.policy import (
     CONTRACT_PROVIDER_PATHS,
     classify_diff,
     compute_obligations,
-    path_categories,
+    is_doc_or_skill_path,
 )
 
 _FAST_CSV = (
@@ -60,10 +60,6 @@ def is_backend_source_path(path: str) -> bool:
     )
 
 
-def _is_doc_or_skill_path(path: str) -> bool:
-    return path_categories(path) in ({"docs"}, {"skills"})
-
-
 def _tiers(
     paths: Sequence[str], *, full: bool, event: str = "pull_request"
 ) -> tuple[set[str], set[str], bool]:
@@ -80,7 +76,7 @@ def _tiers(
     if (
         not ob.full_check_escalation
         and level == "web"
-        and all(is_web_source_path(p) or _is_doc_or_skill_path(p) for p in paths)
+        and all(is_web_source_path(p) or is_doc_or_skill_path(p) for p in paths)
     ):
         return _ALWAYS | _FAST_WEB | skill_job, set(_DEEP_WEB), False
     # Split backend-high-risk & pure backend routes/models from fullstack changes:
@@ -99,7 +95,7 @@ def _tiers(
         }
         and all(
             (is_backend_source_path(p) and p not in _BACKEND_CONTAINER_ENTRYPOINTS)
-            or _is_doc_or_skill_path(p)
+            or is_doc_or_skill_path(p)
             for p in paths
         )
     ):

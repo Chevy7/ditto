@@ -273,3 +273,27 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
         "platform-manifest-check",
     }
     assert expected_static_union <= static_tasks
+
+    # CONTRACT_CONFORMANCE_FILES must exist on disk and match Taskfile.yml parity.
+    con_cmd = " ".join(
+        c for c in tasks["contract-conformance"]["cmds"] if isinstance(c, str)
+    )
+    for rel_contract in fc.CONTRACT_CONFORMANCE_FILES:
+        assert (REPO_ROOT / rel_contract).is_file(), f"missing: {rel_contract}"
+        assert rel_contract in con_cmd
+
+    # Production EvidencePaths mode wires --junitxml on test-fast and marker-dump step.
+    ev = fc.EvidencePaths(
+        fast_junit=Path("/tmp/fast.xml"), markers_json=Path("/tmp/markers.json")
+    )
+    _, ev_pool = fc.build_tests_phase_steps(
+        REPO_ROOT,
+        fc.compute_concurrency_budget(cpu_count=8, memory_bytes=16 * 1024**3, env={}),
+        [],
+        evidence=ev,
+    )
+    ev_labels = {s.label for s in ev_pool}
+    assert "marker-dump" in ev_labels
+    assert "contract-conformance" not in ev_labels
+    fast_step = next(s for s in ev_pool if s.label == "test-fast")
+    assert any(a == f"--junitxml={ev.fast_junit}" for a in fast_step.command)

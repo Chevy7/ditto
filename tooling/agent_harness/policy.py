@@ -237,8 +237,13 @@ FORBIDDEN_PACKAGE_MANAGER_DIRECTORIES = frozenset({".pnpm-store", ".yarn"})
 _WALK_EXCLUDED = frozenset({".cache", ".git", ".pixi", ".venv", "node_modules"})
 
 
-def _clean_git_env() -> dict[str, str]:
+def clean_git_env() -> dict[str, str]:
+    """Return environment stripped of GIT_* overrides for isolated git subprocesses."""
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _clean_git_env() -> dict[str, str]:
+    return clean_git_env()
 
 
 def _git(cwd: Path | None, *args: str, check: bool = False):
@@ -1694,6 +1699,8 @@ def _special_cat(path: str) -> str | None:
 
 
 def path_categories(path: str) -> set[str]:
+    if path in _FRONTEND_GATE_PATHS:
+        return {"web"}
     if hit := _special_cat(path):
         return {hit}
     cats: set[str] = set()
@@ -1710,11 +1717,13 @@ def path_categories(path: str) -> set[str]:
     return cats or {"unknown"}
 
 
+def is_doc_or_skill_path(path: str) -> bool:
+    """Return True iff ``path`` is plain docs or validated skill/guide prose."""
+    return path_categories(path) in ({"docs"}, {"skills"})
+
+
 def is_prose_path(path: str) -> bool:
-    return path.endswith((".md", ".rst")) or path_categories(path) in (
-        {"docs"},
-        {"skills"},
-    )
+    return path.endswith((".md", ".rst")) or is_doc_or_skill_path(path)
 
 
 _FRONTEND_GATE_PATHS = frozenset(
@@ -1795,29 +1804,42 @@ class VerificationObligations:
         }
 
 
-def _non_plain_prose_reasons(paths: Sequence[str], root: Path) -> tuple[str, ...]:
-    prose = [p for p in paths if is_prose_path(p)]
-    if not prose:
-        return ()
+def _non_plain_mode_reasons(
+    paths: Sequence[str], root: Path, *, prose_only: bool = False
+) -> tuple[tuple[str, ...], bool]:
+    """Return (reasons, git_error) for non-100644 modes or symlinks on ``paths``."""
+    targets = [p for p in paths if is_prose_path(p)] if prose_only else list(paths)
+    if not targets:
+        return (), False
     reasons: set[str] = set()
-    for p in prose:
+    for p in targets:
         cand = root / p
         if cand.is_symlink() or (cand.is_file() and cand.stat().st_mode & 0o111):
             reasons.add(f"non-plain file mode or symlink on {p}")
-    res = _git(root, "ls-files", "--stage", "-z", "--", *prose)
-    if res.returncode:
-        reasons.add("unable to verify git index file modes for prose paths")
+    if not prose_only and not (root / ".git").exists():
+        return tuple(sorted(reasons)), False
+    res = _git(root, "ls-files", "--stage", "-z", "--", *targets)
+    git_err = res.returncode != 0
+    if git_err:
+        reasons.add("unable to verify git index file modes")
     else:
         for rec in res.stdout.split(b"\0"):
             if rec and not rec.startswith(b"100644 "):
                 path_part = rec.split(b"\t", 1)[-1].decode("utf-8", errors="replace")
                 reasons.add(f"non-100644 git mode on {path_part}")
-    return tuple(sorted(reasons))
+    return tuple(sorted(reasons)), git_err
 
 
 def _escalating_obligations(
     path: str, cats: set[str]
 ) -> VerificationObligations | None:
+    if path.startswith("tests/"):
+        return VerificationObligations(
+            system_e2e=True,
+            full_check_escalation=True,
+            escalation_reasons=(f"system/root test path: {path}",),
+            trigger_paths=(path,),
+        )
     if "root" in cats:
         return VerificationObligations(
             full_check_escalation=True,
@@ -1863,14 +1885,13 @@ def _obligations_for_single_path(path: str) -> VerificationObligations:
         or (is_contract and path.startswith(("packages/", "apps/backend/")))
     )
     is_web = "web" in cats or (is_contract and path.startswith("apps/web/"))
-    is_sys = is_contract or path.startswith("tests/")
     return VerificationObligations(
         backend_affected=is_be_prod or is_be_test,
         backend_prod=is_be_prod,
         web_affected=is_web,
         contract_gate=is_contract,
         pit_gate=is_hr,
-        system_e2e=is_sys,
+        system_e2e=is_contract,
         trigger_paths=(path,),
     )
 
@@ -1882,28 +1903,25 @@ def compute_obligations(
     acc = VerificationObligations()
     for p in paths:
         acc = acc.union(_obligations_for_single_path(p))
-    if root is not None and (mode_reasons := _non_plain_prose_reasons(paths, root)):
-        acc = acc.union(
-            VerificationObligations(
-                full_check_escalation=True,
-                escalation_reasons=mode_reasons,
+    if root is not None:
+        mode_reasons, _ = _non_plain_mode_reasons(paths, root, prose_only=False)
+        if mode_reasons:
+            acc = acc.union(
+                VerificationObligations(
+                    full_check_escalation=True,
+                    escalation_reasons=mode_reasons,
+                )
             )
-        )
     return acc
 
 
 def path_classes(paths: Sequence[str], *, root: Path | None = None) -> set[str]:
     classes = {c for p in paths for c in path_categories(p)}
-    if root is not None and (prose := [p for p in paths if is_prose_path(p)]):
-        if any(
-            (c := root / p).is_symlink() or (c.is_file() and c.stat().st_mode & 0o111)
-            for p in prose
-        ):
-            classes.add("root")
-        res = _git(root, "ls-files", "--stage", "-z", "--", *prose)
-        if res.returncode:
+    if root is not None:
+        reasons, git_err = _non_plain_mode_reasons(paths, root, prose_only=True)
+        if git_err:
             classes.add("unknown")
-        elif any(r and not r.startswith(b"100644 ") for r in res.stdout.split(b"\0")):
+        elif reasons:
             classes.add("root")
     return classes
 
@@ -2004,7 +2022,14 @@ def is_forbidden_package_manager_path(path: str) -> bool:
 
 def policy_liveness_targets() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return (exact_files, prefixes) referenced by high-risk/root/contract policy."""
-    ex = tuple(sorted(_ROOT_GATE_PATHS | _HR_EXACT | CONTRACT_PROVIDER_PATHS))
+    ex = tuple(
+        sorted(
+            _ROOT_GATE_PATHS
+            | _HR_EXACT
+            | CONTRACT_PROVIDER_PATHS
+            | _FRONTEND_GATE_PATHS
+        )
+    )
     return ex, tuple(sorted((*_HR_PREFIXES, *_CONTRACT_PREFIXES)))
 
 

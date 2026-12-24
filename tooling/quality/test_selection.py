@@ -12,3 +12,8 @@ FAST_LANE_EXPR = (
     " and not snapshot and not sandbox_live and not capacity"
 )
 UPFRONT_SERIAL_EXPR = "not slow and not snapshot and not sandbox_live and not capacity"
+CONTRACT_CONFORMANCE_FILES: tuple[str, ...] = (
+    "apps/backend/tests/contract/test_openapi_conformance.py",
+    "apps/backend/tests/contract/test_validation_error_compatibility.py",
+    "apps/backend/tests/contract/test_openapi_naming_and_aip140_standards.py",
+)

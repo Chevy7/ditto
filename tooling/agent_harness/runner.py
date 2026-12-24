@@ -120,7 +120,7 @@ def _web_plan(
     *,
     obligations: pm.VerificationObligations | None = None,
 ) -> AffectedPlan | None:
-    code_paths = [p for p in paths if not pm.is_prose_path(p)]
+    code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
     if not code_paths or any(not p.startswith("apps/web/src/") for p in code_paths):
         return None
     rel = [p.removeprefix("apps/web/") for p in code_paths]
@@ -199,7 +199,7 @@ def _backend_plan(
     base_ref: str | None = None,
 ) -> AffectedPlan | None:
     ok_p = ("packages/", "apps/backend/")
-    code_paths = [p for p in paths if not pm.is_prose_path(p)]
+    code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
     if not code_paths or any(not p.startswith(ok_p) for p in code_paths):
         return None
     g = graph or impact_scope.load_module_graph(root)
@@ -337,7 +337,7 @@ def verification_commands(
             cmds.append([*_PY_BASE[:5], "--import-mode=importlib", *sorted(tgts)])
         return cmds
     if level in {"backend", "high-risk"} and not ob.full_check_escalation:
-        code_paths = [p for p in paths if not pm.is_prose_path(p)]
+        code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
         dirs, inc = impact_scope.plan_backend_scope(ws, code_paths)
         base = (
             [["task", "check"]]
@@ -1118,9 +1118,18 @@ def _collect_push_paths(
             hdr, path = parts[i : i + 2]
             if any(m.lstrip(":") not in {"100644", "000000"} for m in hdr.split()[:2]):
                 notes.append(f"non-plain file mode on {path}; full gate required")
-                return []
             paths.add(path)
     return sorted(paths)
+
+
+def _pre_push_escalated_commands(root: Path, paths: Sequence[str]) -> list[list[str]]:
+    ob = pm.compute_obligations(paths, root=root) if paths else None
+    cmds = [["task", "check"]]
+    if ob is not None and ob.system_e2e:
+        cmds.append(["task", "test-system"])
+    if ob is not None and ob.pit_gate:
+        cmds.append(["task", "pit"])
+    return cmds
 
 
 def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
@@ -1142,7 +1151,7 @@ def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
         return 0
     paths = _collect_push_paths(root, pairs, notes)
     cmds = (
-        [["task", "check"]]
+        _pre_push_escalated_commands(root, paths)
         if notes
         else verification_commands(pm.classify_diff(paths, root=root), paths, root=root)
     )
@@ -1204,11 +1213,15 @@ def verify_paths(
         ob = (
             pm.compute_obligations(paths, root=root)
             if paths
-            else pm.VerificationObligations(
-                full_check_escalation=True,
-                escalation_reasons=("explicit --full flag",),
-            )
+            else pm.VerificationObligations()
         )
+        if full:
+            ob = ob.union(
+                pm.VerificationObligations(
+                    full_check_escalation=True,
+                    escalation_reasons=("explicit --full flag",),
+                )
+            )
         plan = (
             None if full else affected_plan(scope, paths, root=root, base_ref=base_ref)
         )
@@ -1218,6 +1231,13 @@ def verify_paths(
             else [("", c) for c in verification_commands(run_level, paths, root=root)]
         )
         mode = "affected" if plan else "full"
+        esc_reasons = list(ob.escalation_reasons)
+        if (
+            mode == "full"
+            and not esc_reasons
+            and scope not in {"none", "docs", "skills"}
+        ):
+            esc_reasons.append(f"scope '{scope}' requires non-affected fallback ladder")
         steps = [{"label": lb, "command": list(c)} for lb, c in cmds]
         head: dict[str, Any] = {"ok": True, "event": "verify-push", "dry_run": True}
         payload = head | {
@@ -1226,7 +1246,7 @@ def verify_paths(
             "steps": steps,
             "obligations": ob.to_dict(),
             "trigger_paths": list(ob.trigger_paths),
-            "escalation_reasons": list(ob.escalation_reasons),
+            "escalation_reasons": esc_reasons,
             "failures": [],
         }
         lines = [f"  {f'{lb}: ' if lb else ''}{' '.join(c)}" for lb, c in cmds]
@@ -1234,8 +1254,8 @@ def verify_paths(
         extra: list[str] = []
         if ob.trigger_paths:
             extra.append(f"  triggers: {', '.join(ob.trigger_paths[:10])}")
-        if ob.escalation_reasons:
-            extra.append(f"  escalation: {'; '.join(ob.escalation_reasons)}")
+        if esc_reasons:
+            extra.append(f"  escalation: {'; '.join(esc_reasons)}")
         _emit(out_format, payload, "\n".join([hdr, *extra, *lines]))
         return 0
     if full:
