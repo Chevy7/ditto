@@ -1,6 +1,6 @@
 ---
 name: ditto-pit-safety
-description: Use for Ditto data queries, rolling or shift operations, joins, factors, feature materialization, backtests, signals, knowledge dates, publication cutoffs, revisions, and source snapshots. Prevents look-ahead by requiring fail-closed visibility, explicit time semantics, snapshot propagation, and future-sentinel tests.
+description: Use for Ditto point-in-time visibility, data queries, windows, joins, revisions, factors, backtests and signal cutoffs. Check business clocks, snapshot identity and leakage.
 ---
 
 # Ditto PIT Safety
@@ -35,4 +35,4 @@ Construct a future sentinel strictly after `QueryClock` that would alter the out
 - Verify exclusion at the last forbidden clock, inclusion at the first allowed clock, and cumulative fact-set monotonicity `visible(PRE_OPEN(D)) <= visible(POST_CLOSE(D)) <= visible(PRE_OPEN(D+1))` within the same `lake_generation_id` (derived rolling metrics or active interval counts need not be monotonic).
 - When touching ingestion or `available_date` derivation, test **fetcher -> writer -> `LakeQueryService`** end-to-end across both a normal week and a holiday-shifted week rather than hand-seeding `available_date`.
 
-Run affected tests plus `task pit` (and `task arch-check` when crossing package boundaries); see [the testing guide](../../../docs/engineering/testing.md). Report decision clock, `available_date` rule, generation identity, window/join semantics, and verification output.
+For implementation changes, run affected tests plus `task pit` (and `task arch-check` when crossing package boundaries); see [the testing guide](../../../docs/engineering/testing.md). In a read-only review, inspect existing evidence and report gaps. Report decision clock, `available_date` rule, generation identity, window/join semantics, and verification output.

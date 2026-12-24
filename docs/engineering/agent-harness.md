@@ -39,8 +39,8 @@ Web 校验与生成辅助脚本位于 `apps/web/scripts/`（如 `generate-route-
 task harness-check
 ```
 
-Codex、ZCode 与 Antigravity/Gemini 均直接读取 `.agents/skills`，不存在镜像或同步步骤。
-validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specification)的硬性形状检查（name 为小写字母数字单词以单连字符连接 ≤64 字符、description ≤1024 字符、SKILL.md < 500 行），并自动核查 `AGENTS.md`、`**/AGENTS.md`、`CONTEXT.md`、`docs/engineering/{agent-harness,toolchain,testing}.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
+项目技能直接由宿主从 `.agents/skills` 发现，不维护镜像。每个宿主的发现与实际调用分开验证。
+validator 按 [Agent Skills 开放规范](https://agentskills.io/specification)核查名称与描述，仓库将正文精简建议落实为 `SKILL.md` 少于 500 行的校验。另核查根、应用、契约及能力包的 `AGENTS.md`、`CONTEXT.md`、`docs/engineering/{agent-harness,toolchain,testing}.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
 
 ## Hook 矩阵
 
@@ -50,7 +50,9 @@ validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specif
 | PostToolUse | Edit/Write/apply_patch | 对能精确解析出的 Python 文件限时运行 Ruff format，对 `apps/web/` 下 Biome 管控文件（跳过生成目录）限时运行 Biome format；不安装环境、不执行 lint fix |
 | Stop | 全部 | 快速提示工作区仍有改动；不执行测试、查询工具版本或宣称验证通过 |
 
-**通用跨宿主底线策略**：对于不原生加载 `.codex/hooks.json` 或 `.zcode/config.json` 的宿主（例如 Antigravity/Gemini 或 CLI Agent），共享底线依赖：① 宿主自动加载根/包级 `AGENTS.md` 与 `.agents/skills/`；② 显式调用 `task check-changed` / `task verify-push`（支持 `--format json` 输出结构化紧凑失败摘要：精确失败测试 nodeid 或静态门 `file:line`、首条根因异常与最小定向复现命令）；③ Git `pre-commit` / `pre-push` 与远端分支保护 `CI gate` + `Deep CI gate` 兜底。`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
+**跨宿主使用**。从仓库根打开项目时，显式核对根目录和改动路径上的 `AGENTS.md`，按任务读取 `.agents/skills/` 中的相关技能。宿主可能只加载根指令。未加载 Codex 或 ZCode hooks 的宿主按同一流程显式运行 `task check-changed` 和送审前的 `task verify-push`。加 `-- --format json` 可获取失败摘要和定向复现命令。Git hooks 与远端适用的 `CI gate`、`Deep CI gate` 继续生效。
+
+`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
 
 同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
 PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
@@ -70,7 +72,7 @@ task check-changed
 ```
 
 `check-changed` 按完整 changed set 分级，实时输出正在执行的命令和检查进度；`task verify-push`
-对已提交的推送范围走同一阶梯，加 `--full` 运行完整阶梯（ADR 0011，2026-12-08 补充）：
+对已提交的推送范围走同一阶梯，`task verify-push -- --full` 运行完整阶梯（ADR 0011，2026-12-08 补充）：
 
 - 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
@@ -79,7 +81,7 @@ task check-changed
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
 - Web `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 是产品/设计权威源，改动时归入 `web` 范围触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
-- Web `apps/web/src` 改动：只读 `routes:check`（确定性内容比对，零磁盘写入）、环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
+- 归入 `web` 范围的 `apps/web/src` 改动使用只读 `routes:check`（确定性内容比对，零磁盘写入）、环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
   依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行）；
   触及 `apps/web/src/routes/`、文件不在依赖图里或巡航失败时回退至只读 `task web-static-check`（内含 `web-type-check` → `routes:check && tsc -b`，绝不暗改 `routeTree.gen.ts`）+ `task web-test`。
 - 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach.extension.DependentMap`）——
@@ -96,7 +98,7 @@ task check-changed
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
   工作区任意 Python 文件不可读或不可解析时同样 fail closed。
   根 toolchain、`tooling/`（含 harness）、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
-- 契约或跨栈路径，或改了 `tests/`：加 `check-contract`（契约）与 `test-system`。
+- 契约路径（含 `apps/web/src/api/`）、跨栈路径或 `tests/` 改动运行 `task check` 和 `task test-system`。`task check` 与 `task web-quality` 都会调用路由生成器。只读核对路由用 `pnpm --dir apps/web run routes:check`。新工作树可能缺少被 Git 忽略的路由树，按[路由检查指引](../../.agents/skills/ditto-contract-pipeline/references/pipeline-checklist.md#route-freshness)处理。
 - 完整阶梯（`--full`）保留包级闭包、`type-all`、`arch-check` 与高危专项 `task pit`；
   根配置、harness、契约、跨栈四类改动开 PR 前须再跑一次（前两类默认就是完整阶梯）。
   回放验收：`python -m tooling.agent_harness.replay --since <sha>`，只凭源码改动的导入关系
@@ -135,10 +137,9 @@ OS 锁只保护 lease 元数据更新，进程退出后释放；不把操作前�
 task integrator-lease -- acquire \
   --owner <agent-id> --task <canonical-task> --ttl-seconds 1800
 task integrator-lease -- status
-task integrator-lease -- release
 ```
 
-持有者应覆盖生成、验证和最终 diff 检查的完整期间，完成后主动 release。PreToolUse
+持有者应覆盖生成、验证和最终 diff 检查。释放前再次查询状态，确认 `active`、`owned_by_this_worktree` 均为真且 `lease_id`、`owner`、`task` 与本次领取记录一致，才执行 `task integrator-lease -- release`。PreToolUse
 在 Edit/Write/apply_patch 前阻断非持有者，也识别 OpenAPI `--write`、pnpm/uv lock
 更新和直接重定向到受保护文件等已知 Bash writer；任意 shell 语义无法被完全可靠解析，
 因此显式 `check-changed` 还会对完整 Git changed set 再做同一 lease 检查。validator 检查两个宿主必要事件的 matcher 覆盖与共享命令（ZCode 事件嵌套于 `hooks.events` 且要求 `enabled: true`，否则视为惰性配置）；允许合法附加配置。
@@ -183,7 +184,7 @@ PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门�
 ## 维护规则
 
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
-- 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`（遵循 `agentskills.io` 开放规范上限：`SKILL.md < 500` 行）；可选 metadata 不设仓库私有格式门。
+- 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`，可选 metadata 不设仓库私有格式门。
 - Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。
 - 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 绝不修改仓库受控文件（仅可选向 gitignored `.cache/ditto-agent-harness/telemetry.jsonl` 追加本地非敏感遥测，可通过 `DITTO_HARNESS_TELEMETRY=0` 关闭）。
 - `docs/archive`、`docs/plans/archive` 等历史目录不参加活跃 workflow 依赖扫描。
@@ -218,7 +219,7 @@ pre-push 只承担推送身份与范围核对（#340）：待推送提交必须�
 不以未提交差异冒充推送内容；随后按同一 changed-scope 分类打印本范围送审前**欠下的显式
 验证命令**，但不执行它们。pytest、全量类型、PIT 与 system 已退出同步 push 路径——普通
 小步推送快速通过，验证责任转移到送审前的 `task verify-push`（同一计划的显式执行入口，
-默认按模块级影响范围运行，`--full` 运行完整阶梯；工作树为空时默认核对 HEAD 对
+默认按模块级影响范围运行，`task verify-push -- --full` 运行完整阶梯。工作树为空时默认核对 HEAD 对
 origin/main fork point）与权威 PR CI。纯 Web 推送和文件删除
 同样进入范围分类；缺少基线历史或模式异常时计划 fail-closed 为 `task check` 并说明原因，
 扩大的是显式验证范围，不把重测试暗中加回 push。

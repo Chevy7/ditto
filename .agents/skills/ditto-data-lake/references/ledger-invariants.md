@@ -13,11 +13,11 @@ Keep the three accounts strictly isolated in identity, mutation rules, and valua
 ## Append-only `ledger_event` replay & dual anchors
 
 - All `Manual` and `Paper` cash balances, `PositionLot` FIFO tax/cost lots, and realized/unrealized PnL derive exclusively from replaying immutable `ledger_event` rows in `workstation.sqlite` (`ledger_account` + `ledger_event`).
-- **Never `UPDATE` or `DELETE` committed `ledger_event` rows**: model corrections, cancellations, and reversals strictly as new append-only events referencing the target event ID, guarded by `Idempotency-Key` on write endpoints.
+- **Never `UPDATE` or `DELETE` committed `ledger_event` rows**: model corrections, cancellations, and reversals strictly as new append-only events referencing the target event ID, using the endpoint’s actual idempotency contract. Check a repeated request and an interrupted write through the public endpoint.
 - Every instrument-bearing ledger/plan row persists immutable `(instrument_id, ticker)` dual anchors (`instrument_id: int` + canonical `ticker: str` such as `"600519.SH"`) and fixed-point `Decimal` (`TEXT`) monetary amounts—never binary `float`/`REAL`.
 
 ## Conservation, external cash flows & `1R` denominator
 
-- **Cash & lot conservation**: Cash balance must remain non-negative across every valid replay prefix; lot transfers (splits, bonus shares, rights, CB conversions) preserve cost basis and enforce the 7 NAV conservation equations in `ditto_portfolio`.
+- **Cash & lot conservation**: Cash balance must remain non-negative across every valid replay prefix; lot transfers (splits, bonus shares, rights, CB conversions) preserve cost basis according to the action’s accounting rules. Verify the applicable NAV conservation equations in [portfolio accounting](../../../../packages/portfolio/src/ditto_portfolio/accounting/).
 - **Performance-neutral external flows**: Deposits and withdrawals adjust account equity/cash without polluting time-weighted return or strategy alpha attribution.
 - **`1R` denominator discipline**: Compute R-multiples (`mae_r`, `mfe_r`, `realized_r`) strictly over trades where `risk_1r > 0`; never blend unsized trades (`risk_1r == 0` or `NULL`) into the denominator.

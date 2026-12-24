@@ -2,14 +2,9 @@
 
 ## Lease-protected single-writer surfaces
 
-The shared Git common-dir lease (`tooling/agent_harness/lease.py`) guards:
+Use [protected_resources](../../../../tooling/agent_harness/lease.py) for the exact classes of protected paths. They include contracts, generated bindings, root lockfiles, migrations and generator inputs/outputs.
 
-- `contracts/**` and `apps/web/src/api/generated/**`
-- Root `pnpm-lock.yaml`, `uv.lock`
-- Non-`docs/**` migration directories or `migration_*` files
-- `.redocly.yaml`, `tooling/contracts/**`, Web OpenAPI/routeTree/token generator scripts, `apps/web/src/routeTree.gen.ts`, and `apps/web/dist/tokens/**`
-
-Check lease status anytime with `task integrator-lease -- status`. PreToolUse hooks and `task check-changed` both enforce lease ownership fail-closed on dirty protected files—always run `task check-changed` (or commit the verified batch) **before** calling `task integrator-lease -- release`.
+Check `task integrator-lease -- status` before protected work. Keep the lease active while editing and running `task check-changed` on pending protected changes. Follow the [lease lifecycle](../SKILL.md#http-contract-changes-only) for any protected write. Never commit to bypass ownership checks.
 
 ## Generated artifacts (never hand-edit)
 
@@ -29,9 +24,14 @@ Note on `openapi-typescript`: Web uses TypeScript 7 (`tsgo`) for typechecking wh
 - Entries are single-use: once the breaking change merges to `main`, remove consumed entries in the next PR or `oasdiff` fails closed on unconsumed entries.
 - See [contracts/AGENTS.md](../../../../contracts/AGENTS.md) and [contracts/openapi/README.md](../../../../contracts/openapi/README.md) for breaking-change policy and cohort identity rules.
 
-## Runtime validation & read-only check pitfalls
+## Runtime validation
 
 - Never generate OpenAPI from a live server or network URL; always export from `ditto_apps.openapi_contract:create_openapi_app`.
 - Validate critical discriminators, hashes, statuses, ledger mutations, and approval/recovery payloads at runtime in Web adapters — compile-time TypeScript types alone are insufficient.
-- Read-only `task check-changed` / `task verify-push` intentionally refuse to mutate `routeTree.gen.ts`; if route-tree freshness fails, acquire the lease and run `pnpm --dir apps/web run routes:generate` explicitly.
-- Committed contract changes require `task verify-push -- --full` (Note the `--` separator required by Task to forward `--full` to the harness runner, covering `task check`, `task test-system`, and `task pit`) before requesting review.
+- Run `task verify-push -- --full` before requesting review on committed contract changes. The separator forwards `--full` to the harness for `task check`, `task test-system` and `task pit`.
+
+## Route freshness
+
+`pnpm --dir apps/web run routes:check` compares without writing. A fresh worktree can lack the [ignored route tree](../../../../apps/web/.gitignore). During review report missing or stale output. For authorized setup or repair, acquire the lease, run `pnpm --dir apps/web run routes:generate` and repeat the read-only check.
+
+The `web` lane checks freshness. Contract and full runs of `task check-changed` or `task verify-push` invoke `task check`. Both `task check` and `task web-quality` invoke the route generator. Check freshness first and keep protected writes under the lease.
