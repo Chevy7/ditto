@@ -8,21 +8,17 @@ Every PIT read requires an explicit `QueryClock(as_of_date: date, phase: Literal
 
 Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed. Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md)).
 
-Do **not** rely on memorized dataset names or lag tables in prose. Always derive visibility behavior from two authoritative sources:
+Trace one real input through three decisions. Use the [data manual](../../../../packages/data/docs/data-manual.md) for the intended disclosure policy and check the executable path before changing it.
 
-1. **Dataset contract (`LAKE_DATASET_SPECS`)**: [layout.py](../../../../packages/data/src/ditto_data/lake/layout.py) defines every canonical `<domain>_<singular_entity>_<topology>` dataset's `visibility_mode` (`POST_CLOSE`, `NEXT_PRE_OPEN`, `VINTAGE_AVAILABLE_PRE_OPEN`, `EVENT_AVAILABLE_PRE_OPEN`, `INTERVAL_KNOWN_AXIS`) and `available_date_col` (plus secondary masks such as `etf_nav_daily.share_available_date`). Upstream disclosure SLAs live in [data-manual.md](../../../../packages/data/docs/data-manual.md).
-2. **Fetcher `available_date` derivation**: For any table whose visibility depends on `available_date` (or `share_available_date`), inspect its owning fetcher under `packages/data/src/ditto_data/ingestion/fetchers/`. Two `NEXT_PRE_OPEN` datasets do **not** necessarily share the same trading-day offset:
-   - T-1 overnight disclosures such as `eq_margin_daily` derive `available_date = first_trading_day_strictly_after(trade_date)` (`T+1` `PRE_OPEN`).
-   - Weekly `corp_equity_pledge_weekly` (`pledge_stat`) derives `available_date = offset_trading_days(trade_date, 2)` (`T+2` `PRE_OPEN`, e.g. Friday record -> Tuesday `PRE_OPEN`, or Wednesday if Monday is a holiday).
-   - Cross-border QDII `etf_nav_daily`, financial `_vintages` (`eff_ann = ann_date` when `update_flag == 1 and ann_date > first_ann_date` else `coalesce(first_ann_date, ann_date)`, with same-`eff_ann` field-level non-null `coalesce`), corporate `_events`, US ALFRED `realtime_start`, and CN macro schedules each apply their own domain lag in their fetcher.
+1. Look up `LAKE_DATASET_SPECS[dataset_key]` in [layout.py](../../../../packages/data/src/ditto_data/lake/layout.py). Check `date_column`, `visibility_rule`, `availability_phase` and `topology`. The phase alone does not determine the lag.
+2. Inspect the owning fetcher. With a complete calendar, [margin](../../../../packages/data/src/ditto_data/ingestion/fetchers/equities_smart.py) uses the next open session. [Weekly pledge](../../../../packages/data/src/ditto_data/ingestion/fetchers/corporate_events.py) uses the second. Both have phase `NEXT_PRE_OPEN`. Trace the specific announcement, revision and lag inputs for other families.
+3. Follow `LakeQueryService._apply_visibility_rule` in [query_service.py](../../../../packages/data/src/ditto_data/lake/query_service.py) to the handler selected by `visibility_rule`. Check field-specific masks such as ETF `share_available_date` separately from row visibility.
 
-## Trading calendar coverage & fail-closed admission
+## Trading calendar coverage
 
-- `ReferenceStore.is_trading_day` fails closed with `LookupError` when a specific date is unrecorded, whereas `first_trading_day_strictly_after` and `offset_trading_days` search `open_days` via binary search and raise `LookupError` only when exhausting the right/left bound of `open_days` (without checking pre-horizon `day < min_open` or interior gaps).
-- `DailyWaveScheduler` skips scheduled and catch-up waves when `trading_calendar` is unseeded, and `LakeQueryService` / `AlignedLakeReader` reject invalid or uncovered clock bounds (`ClockBoundError` / `LakeAlignmentContractError`).
-- **Single-authority calendar fallback**: `next_trading_day_with_fallback` and `offset_trading_days_with_fallback` in `packages/data/src/ditto_data/lake/calendar_fallback.py` (shared across fetchers, SCD2 intervals, corporate events, and schema migrations) honor recorded open/closed rows and open-only holiday gaps (`<= 20d`) while falling back to Mon–Fri weekdays before `min_open`, after `max_open`, or across multi-week unseeded holes so historical warmup disclosures never snap forward to `min_open`. Therefore:
-  - Production ingestion and backfill must ensure `trading_calendar` covers target dates plus forward lag horizon before writing lake partitions.
-  - PIT tests verifying `available_date` derivation **must** seed `trading_calendar` (including a holiday case) rather than testing against an empty `ReferenceStore`.
+- Distinguish known closure, missing calendar coverage and an invalid clock. [ReferenceStore](../../../../packages/data/src/ditto_data/reference/store.py) can reject an unrecorded day even when an open-session search finds a later date.
+- [EmbeddedWaveScheduler](../../../../apps/backend/src/ditto_apps/jobs/scheduler.py) guards scheduled trading-day work and catch-up against an unseeded calendar. [Spine validation](../../../../packages/data/src/ditto_data/lake/_align/common.py) checks structure and the decision bound against the clock. Neither a valid clock nor a successful query proves the calendar covered the fetcher's lag horizon.
+- [calendar_fallback.py](../../../../packages/data/src/ditto_data/lake/calendar_fallback.py) owns session stepping, including explicit closures, gaps in open-only calendars and weekday fallback outside coverage. For ingestion and backfill, verify coverage through the forward lag before treating a computed date as authoritative. Document any fallback separately. Test insufficient coverage independently of known holidays.
 
 ## Narrow reader protocol & quarantine
 
@@ -50,5 +46,6 @@ Do **not** rely on memorized dataset names or lag tables in prose. Always derive
 ## Future-sentinel & end-to-end lag testing
 
 1. **Query boundary test**: Insert a future row (or revised vintage) whose visibility slot is strictly after `clock` with an extreme sentinel value; assert output equality with and without that row, then step `clock` to the first allowed slot and assert consumption.
-2. **Fetcher-to-query lag test**: When adding or editing a fetcher, pass raw upstream rows through the real fetcher into a temporary lake with a seeded `trading_calendar` (covering both a standard week and a holiday), then query through `LakeQueryService` at the last forbidden phase and first allowed phase.
+2. **Fetcher-to-query lag test**: For changes to date derivation, pass raw upstream rows through the real fetcher into a temporary lake with a seeded `trading_calendar` (covering both a standard week and a holiday), then query through `LakeQueryService` at the last forbidden phase and first allowed phase.
+   See the [weekly pledge regression](../../../../packages/data/tests/integration/lake/test_lake_query_service_pit.py) for ordinary weeks, a closed Monday and partial coverage.
 3. Mark PIT regression tests `@pytest.mark.pit` beside the owning package.

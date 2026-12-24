@@ -1,6 +1,6 @@
 ---
 name: ditto-data-lake
-description: Use for Ditto Parquet/SQLite five-domain storage, 4-wave daily ingestion, APScheduler 3.11 sleep-wakeup catch-up, tiered DQ quarantine (L0/L1/L2), SQLite PRAGMA user_version migrations, workstation hot backup/restore, or 3-account single event-sourced ledger (Model/Paper/Manual) work. Enforces lake watermarks, ledger conservation, and storage safety guardrails.
+description: Use for Ditto storage, lake ingestion and quality, scheduler catch-up, SQLite migrations, backup and recovery, or Model, Paper and Manual ledger changes.
 ---
 
 # Ditto Data Lake, Five-Domain Storage & 3-Account Ledger
@@ -13,7 +13,7 @@ Ditto runs as a single-process (`--workers 1`), local-first workstation over fiv
 - `catalog/` (`lake_catalog.sqlite` `STRICT`): rebuildable watermarks, generations, ingestion runs, DQ quarantine, drift, and alert logs.
 - `runtime/`: ephemeral process/wave/bootstrap locks and scheduler state (never backed up).
 
-## Route by task (read only the reference your change touches)
+## Route by task (read the relevant sections)
 
 - **Ingestion waves, dataset/source descriptors, upstream error mapping, catch-up, or DQ quarantine** -> read [references/ingestion-and-quality.md](references/ingestion-and-quality.md). When changing `available_date` derivation or `QueryClock` visibility, also apply [ditto-pit-safety](../ditto-pit-safety/SKILL.md).
 - **SQLite `PRAGMA user_version` migrations, RPO domain ownership, `DataLakeDoctor`, or hot backup/restore** -> read [references/storage-and-recovery.md](references/storage-and-recovery.md).
@@ -25,9 +25,9 @@ Ditto runs as a single-process (`--workers 1`), local-first workstation over fiv
 - **Polars & field-contract strictness**: Never call `pl.DataFrame(rows)` with default 100-row schema inference—pass `schema=get_lake_schema(...)` for lake tables (or `schema=` / `infer_schema_length=None` elsewhere; `strict=False` is allowed only on raw external JSON dict constructors, whereas `LakeFieldContract` type casting enforces `strict=True`).
 - **RPO=0 instrument dual anchors**: Every instrument-bearing `workstation.sqlite` user table persists `(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)` and `TEXT` Decimal prices (never binary float for ledger/order prices or raw vendor `ts_code` in public DTOs).
 
-## Completion criteria
+## Verification by changed behavior
 
 - Ingestion/wave edits verify trading-day gating, idempotent catch-up, non-blocking `/readyz`, and quarantine/alert behavior.
 - Storage/migration/backup edits verify sequential `PRAGMA user_version` upgrades, `DataLakeDoctor` invariants, and active-lock restore refusal against real temporary SQLite files (not mocked connections).
 - Ledger edits verify append-only reversal idempotency, non-negative cash, and position/NAV conservation equations.
-- Run affected fast tests (`task check-changed`), plus `task pit` and `task arch-check` when temporal or cross-package seams move.
+- For implementation, use `task check-changed` for pending changes. Add `task pit` for time semantics and `task arch-check` for package boundaries. In review-only work, report evidence and unverified paths without modifying the workspace.

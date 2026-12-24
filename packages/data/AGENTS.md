@@ -11,7 +11,7 @@
 - rolling/shift/as-of join 与因子输入改动必须使用 `ditto-pit-safety`；五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、四波次摄取与分级 DQ 改动必须使用 `ditto-data-lake`。
 - 摄入保留水位、代际与质量证据；写入不可绕过 L0/L1/L2 DQ 门禁与核心列非空率 SLA。
 - Polars 行列表/外部 JSON 构帧禁止裸用默认 100 行推断：写湖表一律传显式 `schema=get_lake_schema(...)`，其余行列表传 `schema=` 或 `infer_schema_length=None`，列字典解析外部 JSON 传 `strict=False`（由架构单测 `test_polars_dataframe_constructors_avoid_truncated_schema_inference` 机审门禁）。
-- 新增或修改上游网关/代理错误码映射时，将端点级无权限响应（含 HTTP 200 包装的业务 `code=403` / `50101` / `2002`）归类为不可重试 `SOURCE_PERMISSION_DENIED`；严禁把全局鉴权（`401`/`40101`）或限流（`429`/`40203`）误判为可选降级。
+- 上游错误先按[响应解析](src/ditto_data/sources/tushare/utils/http_utils.py)区分业务码与消息，再按[端点拒绝判定](src/ditto_data/sources/tushare/proxy_probe.py)和数据集降级资格处理。不得按单个错误码统一跳过。全局鉴权失败、限流和参数错误不得降级为可选缺失。
 - `topology="grid"` 且 `auxiliary_permission_degradable=True` 的可选辅助表不得设为 `C0`/`C1`（避免上游偶发单日缺口硬阻断 `calendar_hole_audit`）。
 
 ## 验证与参考
