@@ -71,13 +71,12 @@ Stop 成功也不等于质量门通过。「维持仅提示」的再评估条件
 task check-changed
 ```
 
-`check-changed` 按完整 changed set 分级，实时输出正在执行的命令和检查进度；`task verify-push`
-对已提交的推送范围走同一阶梯，`task verify-push -- --full` 运行完整阶梯（ADR 0011，2026-12-08 补充）：
+`task check-changed` 检查工作区。`task verify-push` 合并分支差异与工作区改动，送审前在干净工作树上执行。混合改动以[整体分类](../../tooling/agent_harness/policy.py)为准，用 `task verify-push -- --dry-run` 查看[验证计划](../../tooling/agent_harness/runner.py)。
 
 - 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
-- 仅项目 skill 文本/metadata 或根/包级 `AGENTS.md`（`**/AGENTS.md`）：运行 `harness-validate` 检查结构与仓内链接/锚点；执行文件、模式变化和混合生产变更保留完整检查。
-- Harness（含与后端混合）：完整阶梯，即包含 `harness-check` 的根 `check`。
+- `skills` 包括项目技能文本和元数据、各级 `AGENTS.md` 及指定工程文档。普通文件仅运行 `task harness-validate`，检查结构、仓内链接与锚点。
+- `root`、`harness` 和 `unknown` 默认运行 `task check`，其中包含 `task harness-check`。例如同时改动 `apps/web/src/api/transport.ts` 和 `AGENTS.md` 会归入 `root`。
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
 - Web `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 是产品/设计权威源，改动时归入 `web` 范围触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
@@ -97,10 +96,9 @@ task check-changed
   全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s）与 `task arch-check`（仅测文件改动跳过 `arch-check`）。先并发完成静态检查阶段，再并发执行测试车道（快车道、PIT 与工具链车道）；结尾汇总各步耗时。执行完整性与统一 JUnit 证据证明：所有通过的测试车道均调用与远端 CI 共用的 `tooling.quality.required_suite_evidence.verify_junit_report`，严格拒绝空测试报告、必测项（PIT 与契约）被跳过以及重复必测掩盖缺项；快车道一个用例都没选中（退出码 5）时升级 `task check`（PIT/tooling 车道退出码 5 不屏蔽快车道核验）。
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
   工作区任意 Python 文件不可读或不可解析时同样 fail closed。
-  根 toolchain、`tooling/`（含 harness）、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
-- 契约路径（含 `apps/web/src/api/`）、跨栈路径或 `tests/` 改动运行 `task check` 和 `task test-system`。`task check` 与 `task web-quality` 都会调用路由生成器。只读核对路由用 `pnpm --dir apps/web run routes:check`。新工作树可能缺少被 Git 忽略的路由树，按[路由检查指引](../../.agents/skills/ditto-contract-pipeline/references/pipeline-checklist.md#route-freshness)处理。
-- 完整阶梯（`--full`）保留包级闭包、`type-all`、`arch-check` 与高危专项 `task pit`；
-  根配置、harness、契约、跨栈四类改动开 PR 前须再跑一次（前两类默认就是完整阶梯）。
+- `contract`、`contract-high-risk` 和 `cross-stack` 在 `task check` 之外运行 `task test-system`。默认走 `task check` 的范围若含根目录 `tests/` 下的文件，也会追加系统测试。高危路径还会触发 `task pit`。
+- `task check` 与 `task web-quality` 都会调用路由生成器。只读核对路由用 `pnpm --dir apps/web run routes:check`。新工作树可能缺少被 Git 忽略的路由树，按[路由检查指引](../../.agents/skills/ditto-contract-pipeline/references/pipeline-checklist.md#route-freshness)处理。
+- 根配置、Harness 实现、契约和跨栈改动开 PR 前显式运行 `task verify-push -- --full`，依次执行 `task check`、`task test-system` 和 `task pit`。
   回放验收：`python -m tooling.agent_harness.replay --since <sha>`，只凭源码改动的导入关系
   去够作者同提交改过的测试文件，够不到的逐个报告并以非零退出。
 

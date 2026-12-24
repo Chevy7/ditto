@@ -256,8 +256,8 @@ task coverage-gate -- --backend-json coverage.json --branch-baseline tooling/qua
 改动模块的测试（直接或经其他模块或经其 `conftest.py`）、测试以字符串指名或在另起进程里
 import 的模块，以及
 非代码输入所属的整棵 owner 测试树（ADR 0011，2026-12-08 补充；模块级导入闭包与包级影响图现已统一收敛于 `tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach` 依赖图，同时服务本地与 CI 分层）。`task verify-push`
-默认运行该范围，`--full` 运行完整阶梯；根配置、harness、契约、跨栈改动开 PR 前须再跑一次
-`--full`（根配置与 harness 改动默认就是完整阶梯）。契约、依赖、架构或工具链改动运行
+默认按[整体变更范围](agent-harness.md)选择检查。根配置、Harness 实现、契约和跨栈改动开 PR 前
+显式执行 `task verify-push -- --full`。契约、依赖、架构或工具链改动运行
 `task check`。远端 CI 是权威合并门（后端完整 coverage 不因本地闭包裁剪），本地通过不替代
 CI。选测规则改动后回放最近 30 个改了后端源码的已合并提交
 （`python -m tooling.agent_harness.replay --since <sha>`）：阶梯本来就会跑改动过的测试，

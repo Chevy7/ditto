@@ -14,7 +14,7 @@ Read [references/pipeline-checklist.md](references/pipeline-checklist.md) when t
 ## Match workflow to change scope
 
 - **Review only**. Inspect the requested diff, snapshot, affected adapters and existing evidence. Report gaps without taking a lease, regenerating files or running write-producing tasks.
-- **Web consumer edits on existing fields**. Check the wire contract and affected adapters, ViewModels and tests. Use `task check-changed`. Edits under `apps/web/src/api/` select contract checks that can regenerate routes. Check [route freshness](references/pipeline-checklist.md#route-freshness) first. Unprotected edits alone need no lease or OpenAPI regeneration.
+- **Web consumer edits on existing fields**. Check the wire contract and affected adapters, ViewModels and tests. Changes under `apps/web/src/api/` can trigger route generation. Check [route freshness](references/pipeline-checklist.md#route-freshness) before `task check-changed`. Unprotected edits alone need no lease or OpenAPI regeneration.
 - **Web route files only**. If the route tree needs updating, hold the lease for `pnpm --dir apps/web run routes:generate` and `task check-changed`. Follow the same ownership check below before release. Do not regenerate API bindings for a route-tree change alone.
 - **HTTP contract changes**. Follow the pipeline below for changes to routes, DTOs, statuses or media types. Read the [compatibility policy](../../../contracts/openapi/README.md) first. Deliver all affected consumers together.
 
