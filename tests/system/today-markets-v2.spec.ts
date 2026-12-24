@@ -207,32 +207,38 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 			});
 		}, WARMUP_FRAMES);
 
-		// Phase 2: steady-state 24-frame rAF measurement overlapped with continuous pointer moves on the canvas.
+		const MIN_HOVER_MOVES = 12;
+		const MAX_MEASURED_FRAMES = MEASURED_FRAMES * 2;
+		// Phase 2: steady-state >=24-frame rAF measurement overlapped with continuous mousemove on the canvas.
 		let measuring = true;
 		const measurePromise = page
-			.evaluate((measured) => {
-				return new Promise<{ measuredDeltas: number[]; pointerMoves: number }>((resolve) => {
-					const el = document.querySelector('[data-testid="industry-treemap-canvas"]');
-					let pointerMoves = 0;
-					const onMove = () => {
-						pointerMoves++;
-					};
-					el?.addEventListener("mousemove", onMove, { passive: true });
-					const deltas: number[] = [];
-					let prev = performance.now();
-					function tick(now: number) {
-						deltas.push(now - prev);
-						prev = now;
-						if (deltas.length >= measured + 1) {
-							el?.removeEventListener("mousemove", onMove);
-							resolve({ measuredDeltas: deltas.slice(1), pointerMoves });
-						} else {
-							requestAnimationFrame(tick);
+			.evaluate(
+				({ measured, minMoves, maxFrames }) => {
+					return new Promise<{ measuredDeltas: number[]; pointerMoves: number }>((resolve) => {
+						const el = document.querySelector('[data-testid="industry-treemap-canvas"]');
+						let pointerMoves = 0;
+						const onMove = () => {
+							pointerMoves++;
+						};
+						el?.addEventListener("mousemove", onMove, { passive: true });
+						const deltas: number[] = [];
+						let prev = performance.now();
+						function tick(now: number) {
+							deltas.push(now - prev);
+							prev = now;
+							const sampleCount = deltas.length - 1;
+							if (sampleCount >= measured && (pointerMoves >= minMoves || sampleCount >= maxFrames)) {
+								el?.removeEventListener("mousemove", onMove);
+								resolve({ measuredDeltas: deltas.slice(1), pointerMoves });
+							} else {
+								requestAnimationFrame(tick);
+							}
 						}
-					}
-					requestAnimationFrame(tick);
-				});
-			}, MEASURED_FRAMES)
+						requestAnimationFrame(tick);
+					});
+				},
+				{ measured: MEASURED_FRAMES, minMoves: MIN_HOVER_MOVES, maxFrames: MAX_MEASURED_FRAMES },
+			)
 			.finally(() => {
 				measuring = false;
 			});

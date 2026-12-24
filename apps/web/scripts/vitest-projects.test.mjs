@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
 import { UNIT_NODE_TESTS } from "../vitest.config.ts";
 import { parseVitestSetupFiles } from "./related-unit-tests.mjs";
@@ -250,7 +251,7 @@ describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
 				encoding: "utf8",
 			});
 			expect(mergeRun.status, `${mergeRun.stdout}\n${mergeRun.stderr}`).toBe(0);
-			expect(mergeRun.stdout).toContain("2 passed (2)");
+			expect(stripVTControlCharacters(mergeRun.stdout)).toContain("2 passed (2)");
 		} finally {
 			rmSync(scratch, { recursive: true, force: true });
 		}
