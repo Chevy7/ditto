@@ -16,7 +16,7 @@
   - **Phase G8（已完结核销）**：`local-224`（`G8A` PR #112 `07c0eee7a` / `G8B` PR #113 `872998381` / `G8C` PR #114 全部合入核销：34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 本机 222,799 行回补与 37/37 Doctor 签收］+ Tier 2 纯内存按需六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备 + `/api/v1/markets/live-overview` + Web `/markets` V15 六组矩阵］）
   - **Stage S4（已完结核销）**：`local-204`（`S4A` PR #115 `c06ad05ec` / `S4B` PR #116 `47ac242c8` / `S4C` 全部合入核销：LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重/债转股结转、`ditto_application.research` 门面与外部信号路径白名单，含 `local-150`/`155`）
   - **Stage S5（已完结核销）**：`local-216`（`S5A` PR #122 `0ea2cc604` / `S5B` PR #124 `603d420a2` / `S5C` 全部合入核销：AST 同源分层数据可信度胶囊、Active 策略代际重算 Diff、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`Paper` 原始价回撤重放 [`local-206` B2]、`09:20` 竞价与 Wave 4 隔夜增量复核及真实净值整手离散化诊断）
-  - **Pre-`v0.1.0` 工程封板硬化（已完结核销）**：`local-225`（`H1` PR #126 `69de4647b` / `H2` PR #127 `94148ef7b` / `H3` 全部合入核销：清退 `orjson` 零 OSV 豁免、`workstation v8` 事务级试验去重与 Walk-Forward 元策略独立计次、`ResearchClient` 默认真只读、前端开市日历与跨日代际缓存、`workstation`/`reference` `FULL` 耐久与常开 Mac mini 可验证切版防盲退；历史规格原文留存于 `git show 94148ef7b:docs/tasks/tickets/local-225.md`）
+  - **Pre-`v0.1.0` 工程封板硬化（已完结核销并完成本机实盘切版）**：`local-225`（`H1` PR #126 `69de4647b` / `H2` PR #127 `94148ef7b` / `H3` PR #128 `d2df365f5` + `launchd` 切版加固 PR #129 `fbb78a4cb` 全部合入核销，并于 2026-12-24 完成本机 Mac mini `:8100` `workstation v8` 实盘切版、试验计数审计归零与 39/39 `doctor` 签收；历史规格原文留存于 `git show 94148ef7b:docs/tasks/tickets/local-225.md`）
 
 ---
 
