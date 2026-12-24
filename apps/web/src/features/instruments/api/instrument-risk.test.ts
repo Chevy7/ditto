@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { adaptFinancialIndicators, fetchInstrumentIndicators, fetchInstrumentRiskProfile } from "./instrument-risk";
 
 describe("instrument-risk & PIT fundamentals API adapters", () => {

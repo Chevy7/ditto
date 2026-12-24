@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { upsertSignalPlan } from "@/entities/account";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { RiskPage } from "./risk-page";
 
 function createWrapper() {

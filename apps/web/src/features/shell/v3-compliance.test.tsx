@@ -12,7 +12,7 @@ import { portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { researchHandlers } from "@/mocks/handlers/research";
 import { strategyHandlers } from "@/mocks/handlers/strategy";
 import { systemHandlers } from "@/mocks/handlers/system";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");

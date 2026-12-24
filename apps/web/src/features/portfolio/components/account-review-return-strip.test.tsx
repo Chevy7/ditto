@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { AccountReviewReturnStrip } from "./account-review-return-strip";
 
 const REVIEW_ID = `account-review:sha256:${"6".repeat(64)}`;

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { BacktestPage } from "./backtest-page";
 
 // jsdom 无法承载 fancy-canvas：stub 掉图表 shell，信息单元测试聚焦 data-info-unit 标注。

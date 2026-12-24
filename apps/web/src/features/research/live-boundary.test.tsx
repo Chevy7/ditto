@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { FactorLabPage } from "./factor-lab";
 
 function wrapper({ children }: { readonly children: ReactNode }) {

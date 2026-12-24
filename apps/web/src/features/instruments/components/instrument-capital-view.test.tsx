@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 
 it("展示降序响应中最新十条，显式刷新仅更新当前资金画像", async () => {

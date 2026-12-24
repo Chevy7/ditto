@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { validateCruiseResult } from "./related-unit-tests.mjs";
+import { parseVitestSetupFiles, validateCruiseResult } from "./related-unit-tests.mjs";
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
 const dependencyCruiserBin = join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
@@ -134,11 +134,11 @@ test(
 			expect(testFile).toMatch(/\.(?:test\.tsx?|type-test\.ts)$/);
 		}
 
-		// src/mocks/handlers/workbench-fixtures.ts is imported by src/test/setup.ts,
+		// src/api/runtime-config.ts is imported by src/test/setup-base.ts,
 		// which reaches vitest setupFiles and must fail-closed with exit code 3.
 		const setupReachResult = spawnSync(
 			"node",
-			["scripts/related-unit-tests.mjs", "--related", "src/mocks/handlers/workbench-fixtures.ts"],
+			["scripts/related-unit-tests.mjs", "--related", "src/api/runtime-config.ts"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",
@@ -146,6 +146,21 @@ test(
 		);
 		expect(setupReachResult.status, setupReachResult.stdout).toBe(3);
 		expect(setupReachResult.stderr).toContain("setupFiles");
+
+		// src/mocks/handlers/workbench-fixtures.ts is opt-in via src/test/setup-msw.ts
+		// (not global setupFiles), so it narrows to MSW-consuming tests only.
+		const mswReachResult = spawnSync(
+			"node",
+			["scripts/related-unit-tests.mjs", "--related", "src/mocks/handlers/workbench-fixtures.ts"],
+			{
+				cwd: webRoot,
+				encoding: "utf8",
+			},
+		);
+		expect(mswReachResult.status, mswReachResult.stderr).toBe(0);
+		const mswRelated = mswReachResult.stdout.trim().split("\n").filter(Boolean);
+		expect(mswRelated).toContain("src/mocks/fail-closed.test.ts");
+		expect(mswRelated).not.toContain("src/lib/quant-decimal.test.ts");
 	},
 	dependencyCruiserTestTimeoutMs,
 );
@@ -209,6 +224,37 @@ test(
 				expect(`${res.stdout}${res.stderr}`).toContain("noExplicitAny");
 			},
 		);
+	},
+	dependencyCruiserTestTimeoutMs,
+);
+
+test(
+	"dependency-cruiser confines src/mocks/server.ts imports to src/test/setup-msw.ts and parseVitestSetupFiles fails closed on mixed dynamic setupFiles",
+	async () => {
+		const files = {
+			"tsconfig.browser.json": JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+			"src/mocks/server.ts": "export const server = {};\n",
+			"src/test/setup-msw.ts": 'export { server } from "@/mocks/server";\n',
+			"src/features/today/alias-bypass.test.ts": 'export { server } from "@/mocks/server";\n',
+			"src/features/today/rel-bypass.test.ts": 'export { server } from "../../mocks/server";\n',
+		};
+		await withCruisedFixture("ditto-msw-boundary-", files, async (root) => {
+			const rejected = cruiseFixture(root);
+			expect(rejected.summary.violations.map(({ from, rule }) => [from, rule.name, rule.severity]).sort()).toEqual([
+				["src/features/today/alias-bypass.test.ts", "msw-node-server-only-through-setup-msw", "error"],
+				["src/features/today/rel-bypass.test.ts", "msw-node-server-only-through-setup-msw", "error"],
+			]);
+			await rm(join(root, "src/features/today/alias-bypass.test.ts"));
+			await rm(join(root, "src/features/today/rel-bypass.test.ts"));
+			const allowed = cruiseFixture(root);
+			expect(allowed.summary.violations).toEqual([]);
+		});
+
+		expect(parseVitestSetupFiles('setupFiles: ["./src/test/setup-base.ts"], setupFiles: dynamicList')).toBeNull();
+		expect(parseVitestSetupFiles('setupFiles: ["./src/test/setup-base.ts", "./src/test/setup-dom.ts"]')).toEqual([
+			"src/test/setup-base.ts",
+			"src/test/setup-dom.ts",
+		]);
 	},
 	dependencyCruiserTestTimeoutMs,
 );

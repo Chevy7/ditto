@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, expect, it } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { NextDayPlanPanel } from "./next-day-plan-panel";
 
 const entry = (instrumentId: number, ticker: string) => ({

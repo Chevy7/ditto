@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 
 vi.mock("@/components/chart", async () => {

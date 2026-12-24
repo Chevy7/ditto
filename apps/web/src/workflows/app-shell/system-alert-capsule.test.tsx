@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { SystemAlertCapsule } from "./system-alert-capsule";
 
 vi.mock("@tanstack/react-router", async () => {

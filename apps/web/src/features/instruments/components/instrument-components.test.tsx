@@ -5,7 +5,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentHubPage } from "./instrument-hub-page";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";

@@ -5,7 +5,7 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExecutionAlphaWaterfall, MonthlyPnlCalendarHeatmap } from "@/components/data";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
 

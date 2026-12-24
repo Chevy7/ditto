@@ -228,10 +228,18 @@ def test_run_phase_steps_cancels_siblings_on_exception_and_interrupt(
 def test_web_package_scripts_and_taskfile_phase_parity() -> None:
     pkg = json.loads((REPO_ROOT / "apps/web/package.json").read_text("utf-8"))
     scripts = pkg["scripts"]
-    assert scripts["test:unit"] == "vitest run --project unit"
-    assert (
-        scripts["test:coverage"]
-        == "pnpm run routes:generate && vitest run --project unit --coverage"
+    assert scripts["test:unit"] == "vitest run --project unit --project unit-node"
+    assert scripts["test:coverage"] == (
+        "pnpm run routes:generate && "
+        "vitest run --project unit --project unit-node --coverage"
+    )
+    assert scripts["test:coverage:shard"] == (
+        "pnpm run routes:generate && "
+        "vitest run --project unit --project unit-node --coverage --reporter=blob"
+    )
+    assert scripts["test:coverage:merge"] == (
+        "vitest run --project unit --project unit-node --coverage "
+        "--merge-reports=.vitest-reports"
     )
     assert scripts["test:scripts"] == "vitest run --project scripts"
 

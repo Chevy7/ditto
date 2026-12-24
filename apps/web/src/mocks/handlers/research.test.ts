@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { backtestHandlers } from "./backtest";
 import { portfolioHandlers } from "./portfolio";
 import { researchHandlers } from "./research";

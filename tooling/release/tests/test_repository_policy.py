@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 
 from tooling.ci.gitleaksignore import validate_gitleaksignore
+from tooling.dev.system_tests import SYSTEM_E2E_GROUPS, validate_system_e2e_groups
 from tooling.dev.toolchain import uv_requirement_satisfied
 from tooling.release import artifact_gate
 
@@ -96,6 +97,16 @@ def _assert_ci_quick_and_deep_hygiene(
     assert "~/.local/share/fonts/ditto-playwright" in e2e_s
     assert "steps.pw-ver.outputs.os_key" in e2e_s
     assert "steps.pw-ver.outputs.version" in e2e_s
+    validate_system_e2e_groups()
+    assert djobs["system-e2e"]["strategy"]["matrix"]["group"] == [
+        g.name for g in SYSTEM_E2E_GROUPS
+    ]
+    assert "--group" in e2e_s
+    assert "system-e2e-manifest-" in e2e_s
+    assert "if-no-files-found" in e2e_s
+    sev = djobs["system-e2e-verify"]
+    assert set(sev["needs"]) >= {"repository-policy", "system-e2e"}
+    assert "tooling.ci.system_e2e_groups verify" in str(sev["steps"])
     cap_s = str(djobs["backend-capacity"]["steps"])
     assert "pytest -m capacity" in cap_s
     assert "tooling.quality.required_suite_evidence" in cap_s
@@ -184,10 +195,40 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
         tasks["cohort-compatibility-check"]
     )
     assert "cohort-compatibility-check" in _deps(tasks["check-contract"])
+    assert jobs["web-shards"]["strategy"]["matrix"]["index"] == [1, 2, 3]
+    ws_s = str(jobs["web-shards"]["steps"])
+    assert all(
+        f in ws_s
+        for f in (
+            "test:coverage:shard",
+            "verify-web-shards.mjs record",
+            "--blobs-dir apps/web/.vitest-reports",
+            "--manifests-dir apps/web/.vitest-manifests",
+        )
+    )
+    ws_upload = next(
+        s
+        for s in jobs["web-shards"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert ws_upload["with"].get("include-hidden-files") is True
+    assert ws_upload["with"].get("if-no-files-found") == "error"
+    assert set(jobs["web-quality"]["needs"]) >= {"repository-policy", "web-shards"}
     web_s = str(jobs["web-quality"]["steps"])
     assert all(
-        f in web_s for f in ("tooling.quality.coverage_gate", "task web-quality")
+        f in web_s
+        for f in (
+            "tooling.quality.coverage_gate",
+            "verify-web-shards.mjs verify-shards",
+            "--blobs-dir apps/web/.vitest-reports",
+            "--manifests-dir apps/web/.vitest-manifests",
+            "test:coverage:merge",
+            "verify-web-shards.mjs verify-coverage",
+            "task web-static",
+            "task web-scripts-test",
+        )
     )
+    assert "--shard" not in web_s
 
 
 def test_deep_ci_platform_smoke_macos_only() -> None:

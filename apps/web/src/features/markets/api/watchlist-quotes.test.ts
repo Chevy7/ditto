@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { fetchWatchlistQuotes, WATCHLIST_QUOTES_MAX_BATCH } from "./watchlist-quotes";
 
 describe("fetchWatchlistQuotes", () => {

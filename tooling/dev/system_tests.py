@@ -28,6 +28,18 @@ from zoneinfo import ZoneInfo
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
+from tooling.ci.system_e2e_groups import (
+    GROUPS_BY_NAME as _GROUPS_BY_NAME,
+)
+from tooling.ci.system_e2e_groups import (
+    SCHEMA as _GROUP_MANIFEST_SCHEMA,
+)
+from tooling.ci.system_e2e_groups import (
+    SYSTEM_E2E_GROUPS,
+)
+from tooling.ci.system_e2e_groups import (
+    validate_system_e2e_groups as _validate_groups,
+)
 from tooling.dev import supervisor as sup
 from tooling.dev.toolchain import node_executable, validate_toolchain
 
@@ -127,6 +139,22 @@ def _terminate_all() -> None:
                 sup.terminate_managed(p)
             except (OSError, RuntimeError):
                 pass
+
+
+def validate_system_e2e_groups() -> None:
+    """Verify SYSTEM_E2E_GROUPS partitions all 9 lanes once with safe isolation."""
+    _validate_groups({"primary", *(_LANES_BY_NAME)}, SYSTEM_E2E_GROUPS)
+
+
+def resolve_group(name: str) -> tuple[bool, list[_FixtureLane], int]:
+    """Resolve a named CI E2E group into (run_primary, fixture_lanes, workers)."""
+    validate_system_e2e_groups()
+    key = name.strip()
+    if (group := _GROUPS_BY_NAME.get(key)) is None:
+        valid = ", ".join(g.name for g in SYSTEM_E2E_GROUPS)
+        raise ValueError(f"unknown system group '{name}' (valid: {valid})")
+    run_primary, lanes = resolve_lanes(group.lanes)
+    return run_primary, lanes, group.workers
 
 
 def resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
@@ -358,6 +386,48 @@ def _run_fixture(ctx: _RunCtx, lane: _FixtureLane) -> _LaneOutcome:
     return _LaneOutcome(lane.name, time.monotonic() - t0, detail)
 
 
+def _lane_repro_command(lane_name: str, project: str) -> str:
+    proj = f" --project {project}" if project != "chromium" else ""
+    return f"task test-system -- --lane {lane_name} --workers 1{proj}"
+
+
+def _extract_error_headline(error: str | None) -> str:
+    lines = [ln.strip() for ln in (error or "").splitlines() if ln.strip()]
+    if not lines:
+        return "failed"
+    if lines[0].startswith("command failed (") and len(lines) > 1:
+        for ln in lines[1:]:
+            if any(
+                tok in ln
+                for tok in ("Error:", "Expected", "Received", "Timed out", "FAILED")
+            ):
+                return ln
+        return lines[-1]
+    return lines[0]
+
+
+def _escape_gha_data(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _emit_lane_failure(outcome: _LaneOutcome, project: str) -> None:
+    repro = _lane_repro_command(outcome.name, project)
+    msg = (
+        f"system: {outcome.name} FAILED in {outcome.seconds:.1f}s\n"
+        f"{outcome.error}\n"
+        f"repro: {repro}"
+    )
+    print(msg, file=sys.stderr, flush=True)
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        headline = _escape_gha_data(_extract_error_headline(outcome.error)[:200])
+        print(
+            f"::error title=system-e2e ({outcome.name})::"
+            f"lane {outcome.name} failed in {outcome.seconds:.1f}s "
+            f"({headline}) | repro: {repro}",
+            flush=True,
+        )
+
+
 def _execute_lanes(
     ctx: _RunCtx,
     primary_ports: tuple[int, int],
@@ -392,8 +462,7 @@ def _execute_lanes(
             if o.error is None:
                 print(f"system: {o.name} passed in {o.seconds:.1f}s", flush=True)
             else:
-                msg = f"system: {o.name} FAILED in {o.seconds:.1f}s\n{o.error}"
-                print(msg, file=sys.stderr, flush=True)
+                _emit_lane_failure(o, ctx.project)
             outcomes.append(o)
     except BaseException:
         ctx.cancel.set()
@@ -433,7 +502,17 @@ def _interrupt(_signum: int, _frame: FrameType | None) -> None:
 
 
 _WEB_SKIP_DIRS = frozenset(
-    {".cache", ".tanstack", ".vite", "coverage", "dist", "node_modules", "test-results"}
+    {
+        ".cache",
+        ".tanstack",
+        ".vite",
+        ".vitest-manifests",
+        ".vitest-reports",
+        "coverage",
+        "dist",
+        "node_modules",
+        "test-results",
+    }
 )
 _WEB_FIXED_INPUTS = (
     "package.json",
@@ -611,12 +690,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         p = argparse.ArgumentParser(description=__doc__)
         p.add_argument("--lane", action="append", default=[])
-        p.add_argument("--workers", type=int, default=_DEFAULT_WORKERS)
+        p.add_argument("--group", default=None)
+        p.add_argument("--workers", type=int, default=None)
+        p.add_argument("--commit", default=None)
         p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
         a = p.parse_args(argv)
-        if a.workers < 1:
+        if a.group is not None and a.lane:
+            raise ValueError("--group and --lane are mutually exclusive")
+        if a.group is not None:
+            run_primary, lanes, default_workers = resolve_group(a.group)
+            if default_workers == 1 and a.workers is not None and a.workers != 1:
+                raise ValueError(
+                    f"group '{a.group}' requires workers=1 isolation "
+                    f"(got --workers {a.workers})"
+                )
+        else:
+            run_primary, lanes = _resolve_lanes(a.lane)
+            default_workers = _DEFAULT_WORKERS
+        workers = default_workers if a.workers is None else a.workers
+        if workers < 1:
             raise ValueError("--workers must be >= 1")
-        run_primary, lanes = _resolve_lanes(a.lane)
         validate_toolchain(root)
         node, (ap, wp) = node_executable(root), _acquire_ports()
         cache_root, bout = root / ".cache/ditto-system", root / "build/system-e2e"
@@ -625,13 +718,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         bout.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
         with tempfile.TemporaryDirectory(dir=cache_root) as td:
-            env = _prepare_env(root, Path(td), bout, ap, wp)
-            _prepare_web_build(root, web_root, pnpm, env)
+            try:
+                env = _prepare_env(root, Path(td), bout, ap, wp)
+                _prepare_web_build(root, web_root, pnpm, env)
+            except BaseException:
+                with _reserved_ports((ap, wp)):
+                    pass
+                raise
             ctx = _RunCtx(
                 root, web_root, node, env, threading.Event(), False, a.project
             )
-            outcomes = _execute_lanes(ctx, (ap, wp), run_primary, lanes, a.workers)
+            outcomes = _execute_lanes(ctx, (ap, wp), run_primary, lanes, workers)
         failed = [o for o in outcomes if o.error is not None]
+        commit = (
+            a.commit.strip()
+            if isinstance(a.commit, str) and a.commit.strip()
+            else os.environ.get("GITHUB_SHA", "").strip()
+        )
+        manifest = {
+            "schema": _GROUP_MANIFEST_SCHEMA,
+            "commit": commit,
+            "group": a.group,
+            "project": a.project,
+            "workers": workers,
+            "lanes": [o.name for o in outcomes],
+            "passed": [o.name for o in outcomes if o.error is None],
+            "failed": [o.name for o in failed],
+        }
+        manifest_name = f"manifest-{a.group}.json" if a.group else "manifest.json"
+        atomic_bytes_write(
+            (json.dumps(manifest, sort_keys=True) + "\n").encode("utf-8"),
+            bout / manifest_name,
+        )
         dt = time.monotonic() - t0
         print(f"system: {len(outcomes)} lane(s) in {dt:.1f}s ({len(failed)} failed)")
         if failed:

@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { clampIndicatorEndDate, useIndicatorSeries } from "./use-instrument-workspace";
 
 function createWrapper() {

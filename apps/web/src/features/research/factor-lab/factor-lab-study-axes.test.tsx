@@ -9,7 +9,7 @@ import { CommandPalette } from "@/components/shell";
 import * as researchWorkspaceApi from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import * as factorLabApi from "../api/factor-lab";
 import { FactorLabPage } from "./factor-lab-page";
 

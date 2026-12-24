@@ -168,17 +168,36 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		const canvas = page.getByTestId("industry-treemap-canvas");
 		await expect(canvas).toHaveAttribute("data-node-count", "5000");
 
-		// Measure real Chromium requestAnimationFrame frame deltas during continuous 60Hz pointer hover across 5,000 tiles
+		// Measure real requestAnimationFrame frame deltas during continuous 60Hz pointer hover across 5,000 tiles.
+		// Phase 1 completes warmup hover + 6 warmup frames completely BEFORE Phase 2 begins, then Phase 2 drives
+		// continuous pointer movement across the canvas for the entire 24-frame measurement window and asserts
+		// real hover events occurred during measurement. Strict <= 33ms thresholds remain unchanged.
 		const box = await canvas.boundingBox();
 		expect(box).not.toBeNull();
-		const startMeasure = page.evaluate(() => {
+		const WARMUP_FRAMES = 6;
+		const MEASURED_FRAMES = 24;
+		const clampPoint = (step: number) => {
+			const padX = Math.min(24, box!.width * 0.1);
+			const padY = Math.min(24, box!.height * 0.1);
+			const spanX = Math.max(1, box!.width - padX * 2);
+			const spanY = Math.max(1, box!.height - padY * 2);
+			const x = box!.x + padX + ((step * 73) % 97) / 97 * spanX;
+			const y = box!.y + padY + ((step * 41) % 61) / 61 * spanY;
+			return { x, y };
+		};
+		// Phase 1: warmup hover + 6 completed rAF frames (awaited before starting steady-state measurement).
+		for (let i = 0; i < 3; i++) {
+			const pt = clampPoint(i);
+			await page.mouse.move(pt.x, pt.y);
+		}
+		const warmupDeltas = await page.evaluate((warmup) => {
 			return new Promise<number[]>((resolve) => {
 				const deltas: number[] = [];
 				let prev = performance.now();
 				function tick(now: number) {
 					deltas.push(now - prev);
 					prev = now;
-					if (deltas.length >= 25) {
+					if (deltas.length >= warmup + 1) {
 						resolve(deltas.slice(1));
 					} else {
 						requestAnimationFrame(tick);
@@ -186,18 +205,62 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 				}
 				requestAnimationFrame(tick);
 			});
-		});
-		for (let i = 0; i < 12; i++) {
-			await page.mouse.move(box!.x + 40 + i * 60, box!.y + 40 + (i % 4) * 70);
+		}, WARMUP_FRAMES);
+
+		const MIN_HOVER_MOVES = 12;
+		const MAX_MEASURED_FRAMES = MEASURED_FRAMES * 2;
+		// Phase 2: steady-state >=24-frame rAF measurement overlapped with continuous mousemove on the canvas.
+		let measuring = true;
+		const measurePromise = page
+			.evaluate(
+				({ measured, minMoves, maxFrames }) => {
+					return new Promise<{ measuredDeltas: number[]; pointerMoves: number }>((resolve) => {
+						const el = document.querySelector('[data-testid="industry-treemap-canvas"]');
+						let pointerMoves = 0;
+						const onMove = () => {
+							pointerMoves++;
+						};
+						el?.addEventListener("mousemove", onMove, { passive: true });
+						const deltas: number[] = [];
+						let prev = performance.now();
+						function tick(now: number) {
+							deltas.push(now - prev);
+							prev = now;
+							const sampleCount = deltas.length - 1;
+							if (sampleCount >= measured && (pointerMoves >= minMoves || sampleCount >= maxFrames)) {
+								el?.removeEventListener("mousemove", onMove);
+								resolve({ measuredDeltas: deltas.slice(1), pointerMoves });
+							} else {
+								requestAnimationFrame(tick);
+							}
+						}
+						requestAnimationFrame(tick);
+					});
+				},
+				{ measured: MEASURED_FRAMES, minMoves: MIN_HOVER_MOVES, maxFrames: MAX_MEASURED_FRAMES },
+			)
+			.finally(() => {
+				measuring = false;
+			});
+		for (let step = 3; measuring && step < 240; step++) {
+			const pt = clampPoint(step);
+			await page.mouse.move(pt.x, pt.y);
 		}
-		const deltas = await startMeasure;
-		const sorted = [...deltas].sort((a, b) => a - b);
+		const { measuredDeltas, pointerMoves } = await measurePromise;
+		const sorted = [...measuredDeltas].sort((a, b) => a - b);
+		const minMs = sorted[0] ?? 0;
+		const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? 0;
 		const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+		const maxMs = sorted[sorted.length - 1] ?? 0;
+		const warmupMax = warmupDeltas.length ? Math.max(...warmupDeltas) : 0;
 		const renderMs = Number((await canvas.getAttribute("data-render-ms")) ?? "999");
+		const perfSummary = `renderMs=${renderMs.toFixed(2)}ms samples=${sorted.length} pointerMoves=${pointerMoves} min=${minMs.toFixed(2)}ms p50=${p50.toFixed(2)}ms p95=${p95.toFixed(2)}ms max=${maxMs.toFixed(2)}ms warmupMax=${warmupMax.toFixed(2)}ms`;
 		test.info().annotations.push({
 			type: "treemap-5000-perf",
-			description: `renderMs=${renderMs.toFixed(2)}ms p95FrameDelta=${p95.toFixed(2)}ms`,
+			description: perfSummary,
 		});
+		console.log(`[treemap-5000-perf] ${perfSummary}`);
+		expect(pointerMoves).toBeGreaterThanOrEqual(12);
 		expect(renderMs).toBeLessThanOrEqual(33);
 		expect(p95).toBeLessThanOrEqual(33);
 

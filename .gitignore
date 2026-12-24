@@ -36,6 +36,8 @@ htmlcov/
 report.xml
 coverage.xml
 coverage.json
+.vitest-reports/
+.vitest-manifests/
 
 # Playwright 系统与浏览器测试运行产物
 test-results/

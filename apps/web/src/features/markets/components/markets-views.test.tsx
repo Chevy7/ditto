@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { marketsHandlers } from "@/mocks/handlers/markets";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";

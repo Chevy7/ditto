@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { marketsHandlers } from "@/mocks/handlers/markets";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import {
 	ETF_BUCKET_LABELS,
 	fetchEtfRotation,

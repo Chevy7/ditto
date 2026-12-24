@@ -4,8 +4,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 import routeManifest from "@/config/route-manifest.json";
-import { server } from "@/mocks/server";
 import { routeTree } from "@/routeTree.gen";
+import { server } from "@/test/setup-msw";
 
 // Charts cannot lay out in jsdom and would throw from their animation frames.
 // Every method answers with another no-op, so any call chain stays harmless.

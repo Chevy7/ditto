@@ -8,7 +8,7 @@ import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
 import { systemDataHealthKeys, useSystemDataHealth } from "@/features/system";
 import { useTodaySummary } from "@/features/today/hooks/use-today-summary";
-import { server } from "@/mocks/server";
+import { server } from "@/test/setup-msw";
 import { QueryClockPillWorkflow } from "./query-clock-pill-workflow";
 
 vi.mock("@tanstack/react-router", async () => {
