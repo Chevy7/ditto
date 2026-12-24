@@ -2,19 +2,21 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓活跃队列已清零（**`0` 张活跃 `ready-for-agent` 票据**、`0` 张 `backlog`、`0` 张 `needs-triage`）。全部 22 个原子批次（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217..219`、前端 Stage S2/S3 `local-202..203`、16 年全史回补 `local-220`、Phase G5–G8 `local-221..224`、Stage S4 `local-204`、Stage S5 `local-216` 以及 **Pre-`v0.1.0` 工程封板硬化 `local-225`（`H1 → H2 → H3`，PR #126/#127/#128 + `launchd` 加固 PR #129）**）均已完成合入、本机 Mac mini `:8100` 实盘切版（`workstation v8` / `reference v3` / `lake_catalog v2`、39/39 表与 349 Parquet 0 错、开发期试验计数审计归零）并核销退出工作树；`v0.1.0` Tag 暂按维护者规划延后至后续新增迭代完成后统一签发。
-- **编号水位**：历史与现行编号已使用至 `local-225`；新建票面从 **`local-226`** 起递增，禁止复用已退役编号。
+- **当前队列收敛状态**：全仓共 **1 张活跃 `ready-for-agent` 票据**（[local-226](tickets/local-226.md)，`0` 张 `backlog`、`0` 张 `needs-triage`）。前期全部 22 个功能与硬化原子批次（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217..219`、前端 Stage S2/S3 `local-202..203`、16 年全史回补 `local-220`、Phase G5–G8 `local-221..224`、Stage S4 `local-204`、Stage S5 `local-216` 以及 Pre-`v0.1.0` 工程封板硬化 `local-225` `H1 → H2 → H3`）均已完成合入与本机 Mac mini `:8100` 实盘切版核销；**当前唯一无阻塞研发 Frontier 为全栈深模块架构终极纯化票 [local-226](tickets/local-226.md)（`A1 → A2 → A3 → A4 → A5` 五批次净减 `1.2万–1.8万` 行冗余代码），收官后统一签发 `v0.1.0` Tag 并冻结基础架构演进**。
+- **编号水位**：历史与现行编号已使用至 `local-226`；新建票面从 **`local-227`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（Pre-`v0.1.0` 工程封板硬化）：`v0.1.0` 终局收官（0 票待办，22/22 批次全线完结）
+## 一、当前活跃主线（全栈深模块架构终极纯化）：`v0.1.0` 满分封板收官（1 票 · 5 批次）
 
-总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（全部 22 个原子交付批次均已实现、通过三轴评审与双 CI 门禁并合入 `main`，详见下表）。
+在前期 22 个功能与硬化批次全线完结（总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）基础上，结合首席全栈量化架构评审与《软件设计的哲学》（APOSD 全规则 & 16 项红旗警报）穿透审计，立项唯一终局架构纯化票 [local-226](tickets/local-226.md)，通过 5 个净减代码原子批次消除一切残余偶然复杂度后签发 `v0.1.0` Tag：
 
-> 当前无任何开放研发票据；新建后续需求请从 `local-226` 起编号。
+| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
+| --- | --- | --- | --- |
+| [local-226](tickets/local-226.md) | **全栈深模块架构终极纯化（APOSD 100 分收官）**：策略第三积木 `0..1` 量纲合流与顶层异常聚合（删 20 路由局部重抛与业务 `v3` 后缀）、拆除零 I/O 研究域 `App*` 镜像假想接缝与 v1 双轨死分支、校准机械 Lint 并解耦声明式数据湖波次/源注册表引擎、深拆盘后信号/Paper 跟跑三模块与内部 `QueryClock` 闭环、及前端 5 薄 Workflow 裁撤/Barrel 封口/声明式状态消错（`A1 → A2 → A3 → A4 → A5`） | `ready-for-agent` · **当前唯一无阻塞研发 Frontier（5 批次规格已锁定）** | 无阻塞（前置 `local-225` 已核销）；零新增依赖、零 SQLite `user_version` 破坏迁移，累计净减 `1.2万–1.8万` LOC 后执行本机终验并签发 `v0.1.0` Tag |
 
-### 1.1 直达 `v0.1.0` 的 22 批次串行执行顺序总表
+### 1.1 前期已完结的 22 批次基线记录表（`local-221..225` 全部核销）
 
 | 顺序 | 所属票号 | 批次代号 | 核心交付物与边界 | 前置解锁条件 |
 | --- | --- | --- | --- | --- |

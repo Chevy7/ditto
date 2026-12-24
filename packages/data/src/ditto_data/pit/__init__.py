@@ -8,13 +8,13 @@ PIT (Point-in-Time) 模块.
 - DataFrame API: filter_by_knowledge_date, parse_asof_date
 """
 
-from ditto_data.helpers.pit.dataframe import (
+from ditto_data.pit.dataframe import (
     PIT_QUERY_OPERATOR,
     filter_by_knowledge_date,
     get_pit_filter_expr,
     parse_asof_date,
 )
-from ditto_data.helpers.pit.policy import (
+from ditto_data.pit.policy import (
     DEFAULT_ROLLING_WINDOW_CLOSED,
     KNOWLEDGE_DATE_LAG_DAYS,
     RollingWindowClosed,

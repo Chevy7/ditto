@@ -4,19 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.commands.signals import (
     RecordSignalVetoCommand,
     SignalVetoCommandHandler,
-)
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppError,
-    AppNotFoundError,
-    AppQueryError,
 )
 from ditto_application.processes.execution.strategy_generation_diff import (
     ActiveStrategyGenerationDiffService,
@@ -32,7 +26,7 @@ from ditto_application.queries.signals import (
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query, status
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import (
@@ -48,17 +42,6 @@ from ditto_apps.models.signals import (
 )
 
 router = APIRouter(prefix="/portfolio/signals", tags=["portfolio"])
-
-
-def _raise_signals_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    code = (
-        str(exc.details.get("code", "SIGNALS_INVALID"))
-        if isinstance(exc, (AppQueryError, AppCommandError))
-        else "SIGNALS_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 @router.get(
@@ -77,16 +60,13 @@ async def get_today_signals(
 ) -> APIResponse[TodaySignalsResponse]:
     """Return Active strategy target signals vs Paper/Manual holdings & minefields."""
     effective_signal_date = clock_daily_end_bound(signal_date, phase)
-    try:
-        view = await asyncio.to_thread(
-            query.get_today_signals,
-            signal_date=effective_signal_date,
-            manual_account_id=manual_account_id,
-            paper_account_id=paper_account_id,
-            strategy_id=strategy_id,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    view = await asyncio.to_thread(
+        query.get_today_signals,
+        signal_date=effective_signal_date,
+        manual_account_id=manual_account_id,
+        paper_account_id=paper_account_id,
+        strategy_id=strategy_id,
+    )
     return APIResponse(
         data=TodaySignalsResponse.model_validate(view),
         read_semantics="pit_asof",
@@ -108,14 +88,11 @@ async def get_strategy_generation_diff(
     ] = None,
 ) -> APIResponse[StrategyGenerationDiffResponse]:
     """Read-only generation recompute diff for an Active strategy EOD snapshot."""
-    try:
-        view = await asyncio.to_thread(
-            service.compute_diff,
-            strategy_id,
-            signal_date=signal_date,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    view = await asyncio.to_thread(
+        service.compute_diff,
+        strategy_id,
+        signal_date=signal_date,
+    )
     return APIResponse(
         data=StrategyGenerationDiffResponse.model_validate(view),
         read_semantics="pit_asof",
@@ -134,24 +111,21 @@ async def diagnose_signal_basket_lots(
 ) -> APIResponse[LotDiscretizationDiagnosticsResponse]:
     """Diagnose real-account NAV lot-size truncation error & idle cash drag."""
     effective_date = clock_daily_end_bound(body.as_of_date, body.phase)
-    try:
-        result = await asyncio.to_thread(
-            service.diagnose_basket,
-            as_of_date=effective_date,
-            account_id=body.account_id,
-            account_nav_cny=body.account_nav_cny,
-            max_single_weight=body.max_single_weight,
-            items=[
-                LotBasketItemInput(
-                    instrument_id=it.instrument_id,
-                    target_weight=it.target_weight,
-                    price=it.price,
-                )
-                for it in body.items
-            ],
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    result = await asyncio.to_thread(
+        service.diagnose_basket,
+        as_of_date=effective_date,
+        account_id=body.account_id,
+        account_nav_cny=body.account_nav_cny,
+        max_single_weight=body.max_single_weight,
+        items=[
+            LotBasketItemInput(
+                instrument_id=it.instrument_id,
+                target_weight=it.target_weight,
+                price=it.price,
+            )
+            for it in body.items
+        ],
+    )
     return APIResponse(
         data=LotDiscretizationDiagnosticsResponse.model_validate(result),
         read_semantics="pit_asof",
@@ -169,26 +143,23 @@ async def size_pre_trade_1r(
     query: Annotated[SignalsQueryFacade, FromComponent()],
 ) -> APIResponse[PreTrade1RResponse]:
     """Compute pre-trade 1R position size with 100/200 lot floor & SW L1 weight."""
-    try:
-        result = await asyncio.to_thread(
-            query.size_pre_trade_1r,
-            Size1RQueryRequest(
-                total_capital=body.total_capital,
-                risk_pct=body.risk_rate,
-                entry_price=body.entry_price,
-                stop_price=body.stop_price,
-                instrument_id=body.instrument_id,
-                instrument_code=body.ticker,
-                board=body.board,
-                target_price=body.target_price,
-                available_cash=body.available_cash,
-                max_position_weight=body.max_position_weight,
-                account_id=body.account_id,
-                as_of_date=body.as_of_date,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    result = await asyncio.to_thread(
+        query.size_pre_trade_1r,
+        Size1RQueryRequest(
+            total_capital=body.total_capital,
+            risk_pct=body.risk_rate,
+            entry_price=body.entry_price,
+            stop_price=body.stop_price,
+            instrument_id=body.instrument_id,
+            instrument_code=body.ticker,
+            board=body.board,
+            target_price=body.target_price,
+            available_cash=body.available_cash,
+            max_position_weight=body.max_position_weight,
+            account_id=body.account_id,
+            as_of_date=body.as_of_date,
+        ),
+    )
     return APIResponse(data=PreTrade1RResponse.model_validate(result))
 
 
@@ -204,26 +175,23 @@ async def record_signal_veto(
     handler: Annotated[SignalVetoCommandHandler, FromComponent()],
 ) -> APIResponse[SignalVetoResponse]:
     """Persist user PA/ICT/Wyckoff signal veto for Review Cockpit Veto Alpha."""
-    try:
-        row = await asyncio.to_thread(
-            handler.record,
-            RecordSignalVetoCommand(
-                signal_id=body.signal_id,
-                strategy_id=body.strategy_id,
-                signal_date=body.signal_date,
-                instrument_id=body.instrument_id,
-                direction=body.direction,
-                signal_weight=body.signal_weight,
-                reference_price=body.reference_price,
-                veto_reason_code=body.veto_reason_code,
-                ts_code=body.ticker,
-                veto_tags=tuple(body.veto_tags),
-                note=body.note,
-                account_id=body.account_id,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    row = await asyncio.to_thread(
+        handler.record,
+        RecordSignalVetoCommand(
+            signal_id=body.signal_id,
+            strategy_id=body.strategy_id,
+            signal_date=body.signal_date,
+            instrument_id=body.instrument_id,
+            direction=body.direction,
+            signal_weight=body.signal_weight,
+            reference_price=body.reference_price,
+            veto_reason_code=body.veto_reason_code,
+            ts_code=body.ticker,
+            veto_tags=tuple(body.veto_tags),
+            note=body.note,
+            account_id=body.account_id,
+        ),
+    )
     return APIResponse(data=SignalVetoResponse.model_validate(row))
 
 
@@ -247,17 +215,14 @@ async def list_signal_vetoes(
             "end_date cannot precede start_date",
             error_code="SIGNALS_INVALID",
         )
-    try:
-        rows = await asyncio.to_thread(
-            query.list_vetoes,
-            start_date=start_date,
-            end_date=end_date,
-            strategy_id=strategy_id,
-            account_id=account_id,
-            limit=limit,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_signals_error(exc)
+    rows = await asyncio.to_thread(
+        query.list_vetoes,
+        start_date=start_date,
+        end_date=end_date,
+        strategy_id=strategy_id,
+        account_id=account_id,
+        limit=limit,
+    )
     return APIResponse(
         read_semantics="latest_available",
         data=SignalVetoListResponse(

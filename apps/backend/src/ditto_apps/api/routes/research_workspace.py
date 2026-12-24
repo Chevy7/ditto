@@ -4,17 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Annotated, Never, cast
+from typing import Annotated, cast
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.contracts.research_workspace import AppMonthlyReturnPoint
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppError,
-    AppNotFoundError,
-    AppValidationError,
-)
 from ditto_application.processes.research.workspace import (
     ConcentrationAblationRequest as AppConcentrationAblationRequest,
 )
@@ -30,8 +24,7 @@ from ditto_application.processes.research.workspace import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.api.routes._factor_common import raise_factor_validation_error
+from ditto_apps.api.errors import NotFoundError
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.research_workspace import (
     ConcentrationAblationCurvePointResponse,
@@ -61,19 +54,6 @@ from ditto_apps.models.unit_normalization import pct_to_rate, pct_to_rate_requir
 __all__ = ["router"]
 
 router = APIRouter(prefix="/research", tags=["research"])
-
-
-def _raise_research_error(exc: Exception) -> Never:
-    if isinstance(exc, AppValidationError):
-        raise_factor_validation_error(exc)
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    code = (
-        str(exc.details.get("code", "RESEARCH_WORKSPACE_INVALID"))
-        if isinstance(exc, AppCommandError)
-        else "RESEARCH_WORKSPACE_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 def _serialize_study_draft(
@@ -161,10 +141,7 @@ async def get_study_draft(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
     """Read one persisted research study draft with evaluated 3/3 vs 2/3 scope."""
-    try:
-        draft = await asyncio.to_thread(service.get_study_draft, study_id)
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    draft = await asyncio.to_thread(service.get_study_draft, study_id)
     return APIResponse(
         data=_serialize_study_draft(draft),
         read_semantics="latest_available",
@@ -183,30 +160,27 @@ async def create_study_draft(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
     """Create a research study draft persisted in workstation.sqlite."""
-    try:
-        draft = await asyncio.to_thread(
-            service.create_study_draft,
-            CreateStudyDraftCommand(
-                study_id=body.study_id,
-                preset_key=body.preset_key,
-                formula=body.formula,
-                universe_scope=body.universe_scope,
-                date_start=body.start_date,
-                date_end=body.end_date,
-                cost_bps=body.cost_bps,
-                question_type=body.question_type,
-                regime_highlight=body.regime_highlight,
-                validation_scope=body.validation_scope,
-                ablated_months=tuple(body.ablated_months),
-                observation_months=tuple(body.observation_months),
-                active_month=body.active_month,
-                trial_max_weight=body.trial_max_weight,
-                checked_at=body.checked_at,
-                origin_snapshot=body.origin_snapshot,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    draft = await asyncio.to_thread(
+        service.create_study_draft,
+        CreateStudyDraftCommand(
+            study_id=body.study_id,
+            preset_key=body.preset_key,
+            formula=body.formula,
+            universe_scope=body.universe_scope,
+            date_start=body.start_date,
+            date_end=body.end_date,
+            cost_bps=body.cost_bps,
+            question_type=body.question_type,
+            regime_highlight=body.regime_highlight,
+            validation_scope=body.validation_scope,
+            ablated_months=tuple(body.ablated_months),
+            observation_months=tuple(body.observation_months),
+            active_month=body.active_month,
+            trial_max_weight=body.trial_max_weight,
+            checked_at=body.checked_at,
+            origin_snapshot=body.origin_snapshot,
+        ),
+    )
     return APIResponse(
         data=_serialize_study_draft(draft),
         read_semantics="latest_available",
@@ -225,37 +199,32 @@ async def update_study_draft(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
     """Update a study draft (e.g. switch 3/3 vs 2/3 scope or active month)."""
-    try:
-        draft = await asyncio.to_thread(
-            service.update_study_draft,
-            study_id,
-            UpdateStudyDraftCommand(
-                formula=body.formula,
-                universe_scope=body.universe_scope,
-                date_start=body.start_date,
-                date_end=body.end_date,
-                cost_bps=body.cost_bps,
-                question_type=body.question_type,
-                regime_highlight=body.regime_highlight,
-                validation_scope=body.validation_scope,
-                ablated_months=(
-                    tuple(body.ablated_months)
-                    if body.ablated_months is not None
-                    else None
-                ),
-                observation_months=(
-                    tuple(body.observation_months)
-                    if body.observation_months is not None
-                    else None
-                ),
-                active_month=body.active_month,
-                trial_max_weight=body.trial_max_weight,
-                checked_at=body.checked_at,
-                origin_snapshot=body.origin_snapshot,
+    draft = await asyncio.to_thread(
+        service.update_study_draft,
+        study_id,
+        UpdateStudyDraftCommand(
+            formula=body.formula,
+            universe_scope=body.universe_scope,
+            date_start=body.start_date,
+            date_end=body.end_date,
+            cost_bps=body.cost_bps,
+            question_type=body.question_type,
+            regime_highlight=body.regime_highlight,
+            validation_scope=body.validation_scope,
+            ablated_months=(
+                tuple(body.ablated_months) if body.ablated_months is not None else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+            observation_months=(
+                tuple(body.observation_months)
+                if body.observation_months is not None
+                else None
+            ),
+            active_month=body.active_month,
+            trial_max_weight=body.trial_max_weight,
+            checked_at=body.checked_at,
+            origin_snapshot=body.origin_snapshot,
+        ),
+    )
     return APIResponse(
         data=_serialize_study_draft(draft),
         read_semantics="latest_available",
@@ -273,10 +242,7 @@ async def delete_study_draft(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one persisted study draft."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_study_draft, study_id)
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    deleted = await asyncio.to_thread(service.delete_study_draft, study_id)
     if not deleted:
         raise NotFoundError(f"Study draft '{study_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=study_id))
@@ -315,19 +281,16 @@ async def create_falsified_hypothesis(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[FalsifiedHypothesisResponse]:
     """Archive a falsified factor hypothesis in workstation.sqlite."""
-    try:
-        saved = await asyncio.to_thread(
-            service.create_falsified_hypothesis,
-            CreateFalsifiedHypothesisCommand(
-                hypothesis_id=body.hypothesis_id,
-                formula=body.formula,
-                universe_scope=body.universe_scope,
-                evidence_summary=body.evidence_summary,
-                archived_date=body.archived_date,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    saved = await asyncio.to_thread(
+        service.create_falsified_hypothesis,
+        CreateFalsifiedHypothesisCommand(
+            hypothesis_id=body.hypothesis_id,
+            formula=body.formula,
+            universe_scope=body.universe_scope,
+            evidence_summary=body.evidence_summary,
+            archived_date=body.archived_date,
+        ),
+    )
     return APIResponse(data=FalsifiedHypothesisResponse.model_validate(saved))
 
 
@@ -342,12 +305,9 @@ async def delete_falsified_hypothesis(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one archived falsified hypothesis."""
-    try:
-        deleted = await asyncio.to_thread(
-            service.delete_falsified_hypothesis, hypothesis_id
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    deleted = await asyncio.to_thread(
+        service.delete_falsified_hypothesis, hypothesis_id
+    )
     if not deleted:
         raise NotFoundError(f"Falsified hypothesis '{hypothesis_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=hypothesis_id))
@@ -404,23 +364,20 @@ async def create_comparison_evidence(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[SavedComparisonEvidenceResponse]:
     """Persist a multi-run backtest comparison evidence receipt."""
-    try:
-        saved = await asyncio.to_thread(
-            service.create_comparison_evidence,
-            CreateSavedComparisonEvidenceCommand(
-                evidence_id=body.evidence_id,
-                baseline_run_id=body.baseline_run_id,
-                variant_run_id=body.variant_run_id,
-                active_tab=body.active_tab,
-                cursor_date=body.cursor_date,
-                zoom_start=body.zoom_start,
-                zoom_end=body.zoom_end,
-                snapshot_readings=body.snapshot_readings,
-                user_judgment=body.user_judgment,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    saved = await asyncio.to_thread(
+        service.create_comparison_evidence,
+        CreateSavedComparisonEvidenceCommand(
+            evidence_id=body.evidence_id,
+            baseline_run_id=body.baseline_run_id,
+            variant_run_id=body.variant_run_id,
+            active_tab=body.active_tab,
+            cursor_date=body.cursor_date,
+            zoom_start=body.zoom_start,
+            zoom_end=body.zoom_end,
+            snapshot_readings=body.snapshot_readings,
+            user_judgment=body.user_judgment,
+        ),
+    )
     return APIResponse(
         data=SavedComparisonEvidenceResponse(
             evidence_id=saved.evidence_id,
@@ -448,12 +405,7 @@ async def delete_comparison_evidence(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one saved comparison evidence."""
-    try:
-        deleted = await asyncio.to_thread(
-            service.delete_comparison_evidence, evidence_id
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    deleted = await asyncio.to_thread(service.delete_comparison_evidence, evidence_id)
     if not deleted:
         raise NotFoundError(f"Comparison evidence '{evidence_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=evidence_id))
@@ -470,41 +422,38 @@ async def compute_factor_concentration_ablation(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ConcentrationAblationResponse]:
     """Compute Top-K monthly concentration ablation & Q4/Q5 inversion pairs."""
-    try:
-        out = await asyncio.to_thread(
-            service.compute_concentration_ablation,
-            AppConcentrationAblationRequest(
-                monthly_points=(
-                    tuple(
-                        AppMonthlyReturnPoint(
-                            month=p.month,
-                            q5_return=p.q5_return,
-                            q4_return=p.q4_return,
-                            benchmark_return=p.benchmark_return,
-                            rank_ic=p.rank_ic,
-                            regime=p.regime,
-                        )
-                        for p in body.monthly_points
+    out = await asyncio.to_thread(
+        service.compute_concentration_ablation,
+        AppConcentrationAblationRequest(
+            monthly_points=(
+                tuple(
+                    AppMonthlyReturnPoint(
+                        month=p.month,
+                        q5_return=p.q5_return,
+                        q4_return=p.q4_return,
+                        benchmark_return=p.benchmark_return,
+                        rank_ic=p.rank_ic,
+                        regime=p.regime,
                     )
-                    if body.monthly_points is not None
-                    else None
-                ),
-                expression=body.expression,
-                start_date=body.start_date,
-                end_date=body.end_date,
-                as_of_date=body.as_of_date,
-                asset_class=body.asset_class,
-                top_k=body.top_k,
-                explicit_ablated_months=(
-                    tuple(body.explicit_ablated_months)
-                    if body.explicit_ablated_months is not None
-                    else None
-                ),
-                min_inversion_gap=body.min_inversion_gap,
+                    for p in body.monthly_points
+                )
+                if body.monthly_points is not None
+                else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+            expression=body.expression,
+            start_date=body.start_date,
+            end_date=body.end_date,
+            as_of_date=body.as_of_date,
+            asset_class=body.asset_class,
+            top_k=body.top_k,
+            explicit_ablated_months=(
+                tuple(body.explicit_ablated_months)
+                if body.explicit_ablated_months is not None
+                else None
+            ),
+            min_inversion_gap=body.min_inversion_gap,
+        ),
+    )
     return APIResponse(
         data=ConcentrationAblationResponse(
             ablation=ConcentrationAblationResultResponse(
@@ -574,19 +523,16 @@ async def create_private_note(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[PrivateResearchNoteResponse]:
     """Create a snapshot-bound private note (writable in historical QueryClock mode)."""
-    try:
-        saved = await asyncio.to_thread(
-            service.create_private_note,
-            CreatePrivateNoteCommand(
-                note_id=body.note_id,
-                snapshot_as_of_date=body.snapshot_as_of_date,
-                subject_type=body.subject_type,
-                subject_id=body.subject_id,
-                content=body.content,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    saved = await asyncio.to_thread(
+        service.create_private_note,
+        CreatePrivateNoteCommand(
+            note_id=body.note_id,
+            snapshot_as_of_date=body.snapshot_as_of_date,
+            subject_type=body.subject_type,
+            subject_id=body.subject_id,
+            content=body.content,
+        ),
+    )
     return APIResponse(data=PrivateResearchNoteResponse.model_validate(saved))
 
 
@@ -602,17 +548,14 @@ async def update_private_note(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[PrivateResearchNoteResponse]:
     """Update a snapshot-bound private research note."""
-    try:
-        saved = await asyncio.to_thread(
-            service.update_private_note,
-            note_id,
-            UpdatePrivateNoteCommand(
-                content=body.content,
-                snapshot_as_of_date=body.snapshot_as_of_date,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    saved = await asyncio.to_thread(
+        service.update_private_note,
+        note_id,
+        UpdatePrivateNoteCommand(
+            content=body.content,
+            snapshot_as_of_date=body.snapshot_as_of_date,
+        ),
+    )
     return APIResponse(data=PrivateResearchNoteResponse.model_validate(saved))
 
 
@@ -627,10 +570,7 @@ async def delete_private_note(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one private research note."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_private_note, note_id)
-    except (AppError, ValueError) as exc:
-        _raise_research_error(exc)
+    deleted = await asyncio.to_thread(service.delete_private_note, note_id)
     if not deleted:
         raise NotFoundError(f"Private note '{note_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=note_id))

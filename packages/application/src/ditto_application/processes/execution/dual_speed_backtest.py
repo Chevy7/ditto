@@ -85,7 +85,11 @@ from ditto_application.contracts.validation import (
     WalkForwardSummaryView,
     WalkForwardVerificationStatus,
 )
-from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppErrorCategory,
+    AppValidationError,
+)
 from ditto_application.processes.execution._dual_speed_dedup import (
     CancelToken,
     CandidateFingerprintSpec,
@@ -190,10 +194,10 @@ class DualSpeedScreenConfig:
     turnover_penalty_lambda: float | None = None
     max_industry_weight: float | None = None
     macro_regime_filter: MacroRegimeFilter = "none"
-    breadth_min_pct: float | None = None
+    breadth_min_ratio: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
-    trailing_stop_pct: float | None = None
+    trailing_stop_rate: float | None = None
     trailing_stop_mode: TrailingStopMode = "none"
     trailing_stop_value: float | None = None
     target_vol_annual: float | None = None
@@ -224,10 +228,10 @@ class DualSpeedScreenConfig:
             turnover_penalty_lambda=self.turnover_penalty_lambda,
             max_industry_weight=self.max_industry_weight,
             macro_regime_filter=self.macro_regime_filter,
-            breadth_min_pct=self.breadth_min_pct,
+            breadth_min_ratio=self.breadth_min_ratio,
             april_small_cap_empty=self.april_small_cap_empty,
             benchmark_ma_window=self.benchmark_ma_window,
-            trailing_stop_pct=self.trailing_stop_pct,
+            trailing_stop_rate=self.trailing_stop_rate,
             trailing_stop_mode=self.trailing_stop_mode,
             trailing_stop_value=self.trailing_stop_value,
             target_vol_annual=self.target_vol_annual,
@@ -612,9 +616,9 @@ def _slice_panel(
         is_limit_down=np.ascontiguousarray(panel.is_limit_down[idx]),
         adv_20d=np.ascontiguousarray(panel.adv_20d[idx]),
         volatility_20d=np.ascontiguousarray(panel.volatility_20d[idx]),
-        breadth_pct=(
-            np.ascontiguousarray(panel.breadth_pct[idx])
-            if panel.breadth_pct is not None
+        breadth_ratio=(
+            np.ascontiguousarray(panel.breadth_ratio[idx])
+            if panel.breadth_ratio is not None
             else None
         ),
         pre_window_index_close=sliced_pre_idx,
@@ -670,7 +674,7 @@ _extra_filter_dependencies = extra_filter_dependencies
 
 def _config_required_lookback(cfg: DualSpeedScreenConfig) -> int:
     lb = 0
-    if cfg.breadth_min_pct is not None:
+    if cfg.breadth_min_ratio is not None:
         lb = max(lb, 20)
     if cfg.trailing_stop_mode == "atr_multiple" or cfg.target_vol_annual is not None:
         lb = max(lb, 25)
@@ -886,7 +890,7 @@ def _append_defensive_etf_column(
         volatility_20d=np.ascontiguousarray(
             np.hstack([vec_panel.volatility_20d, col_vol])
         ),
-        breadth_pct=vec_panel.breadth_pct,
+        breadth_ratio=vec_panel.breadth_ratio,
         pre_window_index_close=vec_panel.pre_window_index_close,
         high=np.ascontiguousarray(new_high) if new_high is not None else None,
         low=np.ascontiguousarray(new_low) if new_low is not None else None,
@@ -946,7 +950,7 @@ def _compute_panel_warmup_regime(
                 (pl.col(close_col) > pl.col("__ma20__")).cast(pl.Float64).alias("__up")
             )
             .group_by("trade_date")
-            .agg((pl.col("__up").mean() * 100.0).alias("__breadth"))
+            .agg(pl.col("__up").mean().alias("__breadth"))
         )
         date_idx = {d: i for i, d in enumerate(vec_panel.dates)}
         for row in grouped.iter_rows(named=True):
@@ -1485,7 +1489,7 @@ class DualSpeedBacktestService:
         ):
             vec_panel = replace(
                 vec_panel,
-                breadth_pct=breadth_arr,
+                breadth_ratio=breadth_arr,
                 pre_window_index_close=pre_idx,
                 atr_20=atr20_arr,
                 benchmark_close=bench_close_arr,
@@ -1557,38 +1561,43 @@ class DualSpeedBacktestService:
         request: FastScreenRequest,
     ) -> tuple[VectorizedMarketPanel, npt.NDArray[np.float64]]:
         """Build PIT-safe Track 1 market panel and preprocessed signal matrix."""
-        masked_panel, vec_panel, _ = self._load_evaluated_panel(
-            _PanelLoadSpec(
-                expressions=(request.expression,),
-                clock=request.clock,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                asset_class=request.asset_class,
-                instrument_ids=request.instrument_ids,
-                mask=request.mask,
-                min_market_cap=request.min_market_cap,
-                max_market_cap=request.max_market_cap,
-                filter_rules=request.filter_rules,
-                extra_lookback=_config_required_lookback(request.config),
-                defensive_asset_instrument_id=request.config.defensive_asset_instrument_id,
-                macro_regime_filter=request.config.macro_regime_filter,
+        try:
+            masked_panel, vec_panel, _ = self._load_evaluated_panel(
+                _PanelLoadSpec(
+                    expressions=(request.expression,),
+                    clock=request.clock,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    asset_class=request.asset_class,
+                    instrument_ids=request.instrument_ids,
+                    mask=request.mask,
+                    min_market_cap=request.min_market_cap,
+                    max_market_cap=request.max_market_cap,
+                    filter_rules=request.filter_rules,
+                    extra_lookback=_config_required_lookback(request.config),
+                    defensive_asset_instrument_id=(
+                        request.config.defensive_asset_instrument_id
+                    ),
+                    macro_regime_filter=request.config.macro_regime_filter,
+                )
             )
-        )
-        cutoff = min(request.end_date, request.clock.as_of_date)
-        signals = self._evaluate_signal_on_panel(
-            request.expression,
-            _SignalEvalSpec(
-                full_masked_panel=masked_panel,
-                vec_panel=vec_panel,
-                start_date=request.start_date,
-                cutoff=cutoff,
-                preprocess=request.preprocess,
-                min_market_cap=request.min_market_cap,
-                max_market_cap=request.max_market_cap,
-                filter_rules=request.filter_rules,
-            ),
-        )
-        return vec_panel, signals
+            cutoff = min(request.end_date, request.clock.as_of_date)
+            signals = self._evaluate_signal_on_panel(
+                request.expression,
+                _SignalEvalSpec(
+                    full_masked_panel=masked_panel,
+                    vec_panel=vec_panel,
+                    start_date=request.start_date,
+                    cutoff=cutoff,
+                    preprocess=request.preprocess,
+                    min_market_cap=request.min_market_cap,
+                    max_market_cap=request.max_market_cap,
+                    filter_rules=request.filter_rules,
+                ),
+            )
+            return vec_panel, signals
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
 
     def generate_pit_target_weights(
         self,
@@ -1662,6 +1671,7 @@ class DualSpeedBacktestService:
         if self._trial_counter_store is None:
             raise AppCommandError(
                 "No SQLite trial counter store configured for baseline reset",
+                category=AppErrorCategory.BAD_REQUEST,
                 code="TRIAL_COUNTER_STORE_UNAVAILABLE",
             )
         target_archive = archive_dir
@@ -1674,16 +1684,19 @@ class DualSpeedBacktestService:
 
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""
-        fingerprint = _canonical_fast_screen_fingerprint(request)
-        sf_key = (
-            f"fast_screen:{request.strategy_family.strip()}:{fingerprint}:"
-            f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
-            f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
-            f"{request.record_trial}"
-        )
-        return self._compute_gate.run(
-            sf_key, lambda _token: self._run_fast_screen_impl(request, fingerprint)
-        )
+        try:
+            fingerprint = _canonical_fast_screen_fingerprint(request)
+            sf_key = (
+                f"fast_screen:{request.strategy_family.strip()}:{fingerprint}:"
+                f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
+                f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
+                f"{request.record_trial}"
+            )
+            return self._compute_gate.run(
+                sf_key, lambda _token: self._run_fast_screen_impl(request, fingerprint)
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
 
     def _run_fast_screen_impl(
         self,
@@ -1815,11 +1828,16 @@ class DualSpeedBacktestService:
                 record_trials=request.record_trials,
             )
         )
-        return self._compute_gate.run(
-            sf_key,
-            lambda token: self._run_parameter_sweep_impl(request, cancel_token=token),
-            cancel_event=cancel_event,
-        )
+        try:
+            return self._compute_gate.run(
+                sf_key,
+                lambda token: self._run_parameter_sweep_impl(
+                    request, cancel_token=token
+                ),
+                cancel_event=cancel_event,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
 
     def _run_parameter_sweep_impl(
         self,
@@ -1988,13 +2006,16 @@ class DualSpeedBacktestService:
             f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
             f"{request.record_trials}"
         )
-        return self._compute_gate.run(
-            sf_key,
-            lambda token: self._run_walk_forward_impl(
-                request, wf_fingerprint=wf_fp, cancel_token=token
-            ),
-            cancel_event=cancel_event,
-        )
+        try:
+            return self._compute_gate.run(
+                sf_key,
+                lambda token: self._run_walk_forward_impl(
+                    request, wf_fingerprint=wf_fp, cancel_token=token
+                ),
+                cancel_event=cancel_event,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
 
     def _run_walk_forward_impl(
         self,
@@ -2252,6 +2273,15 @@ class DualSpeedBacktestService:
         request: CapacityCurveRequest,
     ) -> CapacityCurveOutput:
         """Compute 500k / 5M / 20M CNY capacity degradation curve on one panel."""
+        try:
+            return self._run_capacity_curve_impl(request)
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
+
+    def _run_capacity_curve_impl(
+        self,
+        request: CapacityCurveRequest,
+    ) -> CapacityCurveOutput:
         t0 = time.perf_counter()
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
             _PanelLoadSpec(

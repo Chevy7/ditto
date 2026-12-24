@@ -79,8 +79,8 @@ def _sample_spec(
         ),
         regime=RegimeExitBlock(
             macro_regime_filter="risk_on_only",
-            breadth_min_pct=35.0,
-            trailing_stop_pct=0.08,
+            breadth_min_ratio=0.35,
+            trailing_stop_rate=0.08,
             april_small_cap_empty=True,
             benchmark_ma_window=60,
         ),

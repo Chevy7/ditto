@@ -10,6 +10,7 @@ from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.exceptions import (
     AppCommandError,
+    AppErrorCategory,
     AppNotFoundError,
     AppValidationError,
 )
@@ -58,7 +59,15 @@ def _client_with_error(exc: Exception) -> TestClient:
     [
         (AppNotFoundError("run missing"), 404),
         (AppValidationError("bad expression"), 422),
-        (AppCommandError("business err", code="ROBUSTNESS_FAILED"), 400),
+        (AppCommandError("business err", code="ROBUSTNESS_FAILED"), 422),
+        (
+            AppCommandError(
+                "Interactive backtest queue is full; retry shortly",
+                category=AppErrorCategory.BAD_REQUEST,
+                code="COMPUTATION_QUEUE_FULL",
+            ),
+            400,
+        ),
     ],
 )
 def test_backtest_robustness_routes_map_all_exception_classes(

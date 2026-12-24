@@ -62716,7 +62716,7 @@
     },
     "/api/v1/markets/screener/run": {
       "post": {
-        "description": "Execute Block 1+2 Screener v2 under an explicit PIT QueryClock.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Execute Block 1+2 Screener under an explicit PIT QueryClock.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "markets_screener_run",
         "parameters": [
           {
@@ -62888,7 +62888,7 @@
             }
           }
         },
-        "summary": "Run Screener V2",
+        "summary": "Run Screener",
         "tags": [
           "markets"
         ],
@@ -62897,7 +62897,7 @@
     },
     "/api/v1/markets/screener/to-strategy-draft": {
       "post": {
-        "description": "Losslessly convert Screener v2 Block 1+2 into a saved StrategySpecV3 Draft.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Losslessly convert Screener Block 1+2 into a saved StrategySpec Draft.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "markets_screener_to_strategy_draft",
         "parameters": [
           {
@@ -86183,14 +86183,14 @@
             }
           }
         },
-        "summary": "List Strategies V3",
+        "summary": "List Strategies",
         "tags": [
           "strategies"
         ],
         "x-ditto-maturity": "initial-focus"
       },
       "post": {
-        "description": "Create a fresh version-1 Draft 5-block StrategySpecV3.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Create a fresh version-1 Draft 5-block StrategySpec.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_create",
         "parameters": [
           {
@@ -86362,7 +86362,7 @@
             }
           }
         },
-        "summary": "Create Strategy V3",
+        "summary": "Create Strategy",
         "tags": [
           "strategies"
         ],
@@ -86543,7 +86543,7 @@
             }
           }
         },
-        "summary": "Delete Draft Strategy V3",
+        "summary": "Delete Draft Strategy",
         "tags": [
           "strategies"
         ],
@@ -86739,14 +86739,14 @@
             }
           }
         },
-        "summary": "Get Strategy V3",
+        "summary": "Get Strategy",
         "tags": [
           "strategies"
         ],
         "x-ditto-maturity": "initial-focus"
       },
       "put": {
-        "description": "Update a Draft 5-block StrategySpecV3 in place (rejects Active/Archived).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Update a Draft 5-block StrategySpec in place (rejects Active/Archived).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_update",
         "parameters": [
           {
@@ -86928,7 +86928,7 @@
             }
           }
         },
-        "summary": "Update Strategy V3",
+        "summary": "Update Strategy",
         "tags": [
           "strategies"
         ],
@@ -87119,7 +87119,7 @@
             }
           }
         },
-        "summary": "Activate Strategy V3",
+        "summary": "Activate Strategy",
         "tags": [
           "strategies"
         ],
@@ -87300,7 +87300,7 @@
             }
           }
         },
-        "summary": "Archive Strategy V3",
+        "summary": "Archive Strategy",
         "tags": [
           "strategies"
         ],
@@ -87309,7 +87309,7 @@
     },
     "/api/v1/strategies/{strategy_id}/clone": {
       "post": {
-        "description": "Clone any StrategySpecV3 state into a fresh Draft version.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Clone any StrategySpec state into a fresh Draft version.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_clone",
         "parameters": [
           {
@@ -87491,7 +87491,7 @@
             }
           }
         },
-        "summary": "Clone Strategy V3",
+        "summary": "Clone Strategy",
         "tags": [
           "strategies"
         ],
@@ -87689,7 +87689,7 @@
             }
           }
         },
-        "summary": "Diff Strategy V3",
+        "summary": "Diff Strategy",
         "tags": [
           "strategies"
         ],
@@ -87880,7 +87880,7 @@
             }
           }
         },
-        "summary": "Fast Screen Strategy V3",
+        "summary": "Fast Screen Strategy",
         "tags": [
           "strategies"
         ],
@@ -88071,7 +88071,7 @@
             }
           }
         },
-        "summary": "Full Backtest Strategy V3",
+        "summary": "Full Backtest Strategy",
         "tags": [
           "strategies"
         ],

@@ -15,9 +15,13 @@ from ditto_application.commands.account_ledger import (
     CreateAccountHandler,
     ManualAccountCommandHandler,
 )
+from ditto_application.exceptions import (
+    AppErrorCategory,
+    AppNotFoundError,
+    AppQueryError,
+)
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.portfolio_history import GetManualHistoryQuery
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.routes.account_ledger import (
     correct_manual_event,
     create_manual_account,
@@ -355,7 +359,7 @@ def test_manual_query_maps_unknown_account_to_not_found(tmp_path) -> None:
             "ditto_apps.api.routes.account_ledger.asyncio.to_thread",
             side_effect=_inline,
         ),
-        pytest.raises(NotFoundError, match="account not found"),
+        pytest.raises(AppQueryError, match="account not found") as nf_exc,
     ):
         asyncio.run(
             _original(get_manual_account_ledger)(
@@ -364,6 +368,8 @@ def test_manual_query_maps_unknown_account_to_not_found(tmp_path) -> None:
                 query=AccountLedgerQuery(journal=journal),
             )
         )
+    assert nf_exc.value.category is AppErrorCategory.NOT_FOUND
+    assert nf_exc.value.error_code == "NOT_FOUND"
     journal.close()
 
 
@@ -451,8 +457,8 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
             )
         )
         with pytest.raises(
-            UnprocessableEntityError, match="hides events recorded after the cutoff"
-        ):
+            AppQueryError, match="hides events recorded after the cutoff"
+        ) as cutoff_exc:
             asyncio.run(
                 _original(get_manual_account_ledger)(
                     account_id="manual-main",
@@ -461,6 +467,7 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
                     recorded_through=NOW - timedelta(minutes=1),
                 )
             )
+        assert cutoff_exc.value.category is AppErrorCategory.VALIDATION
 
     assert bound.data.snapshot.cash.total == Decimal("100000")
     journal.close()
@@ -756,7 +763,7 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
         assert ok_resp.data.mismatch_count == 1
         assert len(ok_resp.data.adjustment_drafts) >= 2
 
-        with pytest.raises(NotFoundError, match="account not found"):
+        with pytest.raises(AppNotFoundError, match="account not found") as rec_nf:
             asyncio.run(
                 _original(reconcile_account_snapshot_route)(
                     account_id="missing-account",
@@ -767,4 +774,5 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
                     handler=manual_handler,
                 )
             )
+        assert rec_nf.value.category is AppErrorCategory.NOT_FOUND
     journal.close()

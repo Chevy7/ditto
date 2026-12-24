@@ -259,3 +259,193 @@ class TestDataErrorHandler:
         exc = RuntimeError("not a data error")
         response = await data_error_handler(request, exc)
         assert response.status_code == 500
+
+
+@pytest.mark.unit
+class TestAppErrorHandler:
+    """Tests for top-level ASGI AppErrorCategory exception aggregation."""
+
+    @pytest.mark.asyncio
+    async def test_app_error_categories_and_structured_details(self):
+        """AppErrorCategory maps to exact HTTP status codes and RFC 9457 fields."""
+        import json
+
+        from ditto_application.exceptions import (
+            AppCommandError,
+            AppConflictError,
+            AppErrorCategory,
+            AppNotFoundError,
+            AppQueryError,
+            AppValidationError,
+            IntradayQuotesUnavailableError,
+        )
+        from ditto_apps.middleware import app_error_handler
+
+        request = create_mock_request()
+
+        res_422 = await app_error_handler(
+            request,
+            AppValidationError(
+                "bad factor syntax",
+                error_code="FACTOR_SYNTAX_ERROR",
+                field_errors=[
+                    {
+                        "pointer": "#/expression",
+                        "code": "INVALID_FORMAT",
+                        "detail": "unclosed paren",
+                    }
+                ],
+            ),
+        )
+        assert res_422.status_code == 422
+        body_422 = json.loads(bytes(res_422.body))
+        assert body_422["error_code"] == "FACTOR_SYNTAX_ERROR"
+        assert body_422["errors"][0]["pointer"] == "#/expression"
+
+        res_404_direct = await app_error_handler(
+            request, AppNotFoundError("strategy missing")
+        )
+        assert res_404_direct.status_code == 404
+        assert json.loads(bytes(res_404_direct.body))["error_code"] == "NOT_FOUND"
+
+        res_404_query = await app_error_handler(
+            request,
+            AppQueryError("account not found", code="ACCOUNT_NOT_FOUND"),
+        )
+        assert res_404_query.status_code == 404
+        assert json.loads(bytes(res_404_query.body))["error_code"] == "NOT_FOUND"
+
+        # Command foreign-key validation error stays 422 with its exact code
+        res_cmd_fk = await app_error_handler(
+            request,
+            AppCommandError(
+                "strategy version missing",
+                code="STRATEGY_VERSION_NOT_FOUND",
+            ),
+        )
+        assert res_cmd_fk.status_code == 422
+        assert (
+            json.loads(bytes(res_cmd_fk.body))["error_code"]
+            == "STRATEGY_VERSION_NOT_FOUND"
+        )
+
+        res_409 = await app_error_handler(
+            request,
+            AppConflictError(
+                "paper bound",
+                details={
+                    "code": "PAPER_ACCOUNT_BOUND_CONFLICT",
+                    "target_paper_account_id": "paper:s1",
+                },
+            ),
+        )
+        assert res_409.status_code == 409
+        body_409 = json.loads(bytes(res_409.body))
+        assert body_409["error_code"] == "PAPER_ACCOUNT_BOUND_CONFLICT"
+        assert body_409["details"] == {"target_paper_account_id": "paper:s1"}
+
+        res_403 = await app_error_handler(
+            request,
+            AppCommandError(
+                "preset universe is read-only",
+                category=AppErrorCategory.FORBIDDEN,
+                error_code="FORBIDDEN",
+            ),
+        )
+        assert res_403.status_code == 403
+
+        res_503 = await app_error_handler(
+            request,
+            IntradayQuotesUnavailableError("live quotes unavailable"),
+        )
+        assert res_503.status_code == 503
+        assert (
+            json.loads(bytes(res_503.body))["error_code"]
+            == "INTRADAY_QUOTES_UNAVAILABLE"
+        )
+
+    @pytest.mark.asyncio
+    async def test_typed_app_field_error_and_service_value_error_translation(
+        self,
+    ) -> None:
+        """Typed AppFieldError, event log, and application ValueError translation."""
+        import json
+        from datetime import date
+        from unittest.mock import MagicMock, patch
+
+        from ditto_application.exceptions import (
+            AppErrorCategory,
+            AppFieldError,
+            AppValidationError,
+        )
+        from ditto_application.processes.research.factor_lab import (
+            FactorCustomUpsertInput,
+            FactorLabApplicationService,
+        )
+        from ditto_application.queries.review_cockpit import (
+            ReviewCockpitQueryService,
+            ReviewCockpitReaders,
+        )
+        from ditto_apps.middleware import app_error_handler
+
+        request = create_mock_request()
+        with patch("ditto_apps.middleware.logger.warning") as mock_warn:
+            res_typed = await app_error_handler(
+                request,
+                AppValidationError(
+                    "invalid weight",
+                    error_code="WEIGHT_INVALID",
+                    field_errors=(
+                        AppFieldError(
+                            pointer="#/max_single_weight",
+                            code="out_of_range",
+                            detail="must be <= 1.0",
+                        ),
+                    ),
+                ),
+            )
+            assert res_typed.status_code == 422
+            typed_body = json.loads(bytes(res_typed.body))
+            assert typed_body["errors"] == [
+                {
+                    "pointer": "#/max_single_weight",
+                    "code": "OUT_OF_RANGE",
+                    "detail": "must be <= 1.0",
+                }
+            ]
+            assert mock_warn.call_args.kwargs["event"] == "application_error"
+
+        inner_lab = MagicMock()
+        inner_lab.upsert_custom_factor.side_effect = ValueError("duplicate custom name")
+        fl_app = FactorLabApplicationService(
+            factor_lab=inner_lab,
+            factor_combiner=MagicMock(),
+        )
+        with pytest.raises(AppValidationError) as fl_exc:
+            fl_app.upsert_custom_factor(
+                FactorCustomUpsertInput(name="m", expression="eq.close")
+            )
+        assert fl_exc.value.category is AppErrorCategory.VALIDATION
+
+        math_port = MagicMock()
+        math_port.compute_tag_expectancy.side_effect = ValueError(
+            "sub-period return <= -100%"
+        )
+        rc_svc = ReviewCockpitQueryService(
+            journal=MagicMock(),
+            lake_query=MagicMock(),
+            reference_store=MagicMock(),
+            signal_store=MagicMock(),
+            math_port=math_port,
+            readers=ReviewCockpitReaders(plan_reader=MagicMock()),
+        )
+        with patch.object(
+            rc_svc, "_list_trades_impl", return_value=MagicMock(trades=())
+        ):
+            with pytest.raises(AppValidationError) as rc_exc:
+                rc_svc.get_tag_stats(
+                    account_id="acct-1",
+                    start_date=date(2026, 1, 2),
+                    end_date=date(2026, 1, 9),
+                )
+        assert rc_exc.value.error_code == "REVIEW_COCKPIT_INVALID"

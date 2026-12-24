@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppCommandError, AppQueryError
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
     RecordResearchJudgmentRequest,
@@ -17,7 +16,6 @@ from ditto_application.queries.research_judgments import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research_judgment import (
     CreateResearchJudgmentRequest,
@@ -40,26 +38,20 @@ async def record_research_judgment(
     process: Annotated[RecordResearchJudgment, FromComponent()],
 ) -> APIResponse[ResearchJudgmentResponse]:
     """Append one immutable judgment bound to explicit compared run identities."""
-    try:
-        view = await asyncio.to_thread(
-            process.record,
-            RecordResearchJudgmentRequest(
-                run_ids=body.run_ids,
-                judgment=body.judgment,
-                strategy_id=body.strategy_id,
-                strategy_version=body.strategy_version,
-                baseline_run_id=body.baseline_run_id,
-                variant_run_id=body.variant_run_id,
-                selected_start_date=body.selected_start_date,
-                selected_end_date=body.selected_end_date,
-                pinned_date=body.pinned_date,
-            ),
-        )
-    except AppCommandError as exc:
-        raise UnprocessableEntityError(
-            str(exc),
-            error_code=str(exc.details.get("code", "RESEARCH_JUDGMENT_INVALID")),
-        ) from exc
+    view = await asyncio.to_thread(
+        process.record,
+        RecordResearchJudgmentRequest(
+            run_ids=body.run_ids,
+            judgment=body.judgment,
+            strategy_id=body.strategy_id,
+            strategy_version=body.strategy_version,
+            baseline_run_id=body.baseline_run_id,
+            variant_run_id=body.variant_run_id,
+            selected_start_date=body.selected_start_date,
+            selected_end_date=body.selected_end_date,
+            pinned_date=body.pinned_date,
+        ),
+    )
     return APIResponse(
         data=ResearchJudgmentResponse.model_validate(view),
         read_semantics="frozen_snapshot",
@@ -77,10 +69,7 @@ async def list_research_judgments(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> APIResponse[list[ResearchJudgmentSummaryResponse]]:
     """Reopen saved comparison conclusions by their exact run identities."""
-    try:
-        summaries = await asyncio.to_thread(query.list_recent, limit=limit)
-    except AppQueryError as exc:
-        _raise_judgment_query_error(exc)
+    summaries = await asyncio.to_thread(query.list_recent, limit=limit)
     return APIResponse(
         data=[
             ResearchJudgmentSummaryResponse.model_validate(item) for item in summaries
@@ -100,18 +89,8 @@ async def get_research_judgment(
     query: Annotated[ResearchJudgmentQueryService, FromComponent()],
 ) -> APIResponse[ResearchJudgmentResponse]:
     """Reopen one exact judgment; newer runs never rewrite the saved conclusion."""
-    try:
-        view = await asyncio.to_thread(query.get, judgment_id)
-    except AppQueryError as exc:
-        _raise_judgment_query_error(exc)
+    view = await asyncio.to_thread(query.get, judgment_id)
     return APIResponse(
         data=ResearchJudgmentResponse.model_validate(view),
         read_semantics="frozen_snapshot",
     )
-
-
-def _raise_judgment_query_error(exc: AppQueryError) -> Never:
-    reason = str(exc.details.get("reason", "RESEARCH_JUDGMENT_INVALID"))
-    if reason == "research_judgment_not_found":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=reason) from exc

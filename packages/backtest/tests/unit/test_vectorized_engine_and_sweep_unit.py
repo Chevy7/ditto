@@ -568,14 +568,14 @@ class TestTrack1FiveBlockAlignment:
         assert res_def.macro_defensive_days > 0
         assert all(v == pytest.approx(1_000_000.0) for v in res_def.nav)
 
-        # 2) breadth_min_pct=100.0 gates out buys once MA20 has >=5 samples
+        # 2) breadth_min_ratio=1.0 gates out buys once MA20 has >=5 samples
         res_breadth = eng.run(
             panel,
             signals=signals,
             config=VectorizedBacktestConfig(
                 rebalance_freq="daily",
                 top_k=1,
-                breadth_min_pct=100.0,
+                breadth_min_ratio=1.0,
             ),
         )
         assert res_breadth.breadth_de_risk_days > 0
@@ -614,14 +614,14 @@ class TestTrack1FiveBlockAlignment:
         )
         assert res_bma.benchmark_ma_off_days > 0
 
-        # 5) trailing_stop_pct exits Stock 0 on non-rebalance day when drawdown >= 5%
+        # 5) trailing_stop_rate exits Stock 0 on non-rebalance day when drawdown >= 5%
         res_stop = eng.run(
             panel,
             signals=signals,
             config=VectorizedBacktestConfig(
                 rebalance_freq="monthly",
                 top_k=1,
-                trailing_stop_pct=0.05,
+                trailing_stop_rate=0.05,
                 commission_rate=0.0,
                 stamp_duty_rate=0.0,
                 transfer_fee_rate=0.0,
@@ -664,9 +664,9 @@ class TestTrack1FiveBlockAlignment:
             allocation_method="risk_parity",
             max_single_weight=0.25,
             cash_target=0.1,
-            breadth_min_pct=40.0,
+            breadth_min_ratio=0.40,
             benchmark_ma_window=5,
-            trailing_stop_pct=0.05,
+            trailing_stop_rate=0.05,
         )
         eng = VectorizedBacktestEngine()
         base_res = eng.run(panel, signals=signals, config=cfg)

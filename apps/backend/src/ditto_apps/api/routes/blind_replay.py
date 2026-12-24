@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.contracts.research_workspace import AppBlindReplayBar
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppConflictError,
-    AppError,
-    AppNotFoundError,
-)
 from ditto_application.processes.research.workspace import (
     BlindReplaySessionDetailView,
     CreateBlindReplaySessionCommand,
@@ -23,11 +17,6 @@ from ditto_application.processes.research.workspace import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import (
-    ConflictError,
-    NotFoundError,
-    UnprocessableEntityError,
-)
 from ditto_apps.models.blind_replay import (
     BlindReplayBarResponse,
     BlindReplayLockedDecisionResponse,
@@ -46,20 +35,6 @@ from ditto_apps.models.unit_normalization import pct_to_rate_required
 __all__ = ["router"]
 
 router = APIRouter(prefix="/portfolio/reviews/blind-replay", tags=["portfolio"])
-
-
-def _raise_blind_replay_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    if isinstance(exc, AppConflictError):
-        code = str(exc.details.get("code", "BLIND_REPLAY_CONFLICT"))
-        raise ConflictError(str(exc), error_code=code) from exc
-    code = (
-        str(exc.details.get("code", "BLIND_REPLAY_INVALID"))
-        if isinstance(exc, AppCommandError)
-        else "BLIND_REPLAY_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 def _serialize_detail(
@@ -160,38 +135,35 @@ async def create_blind_replay_session(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Create a blind replay session strictly returning bars <= entry_bar_index."""
-    try:
-        view = await asyncio.to_thread(
-            service.create_blind_replay_session,
-            CreateBlindReplaySessionCommand(
-                session_id=body.session_id,
-                account_id=body.account_id,
-                trade_ref=body.trade_ref,
-                instrument_id=body.instrument_id,
-                entry_bar_index=body.entry_bar_index,
-                bars=(
-                    tuple(
-                        AppBlindReplayBar(
-                            bar_index=b.bar_index,
-                            timestamp=b.timestamp,
-                            open=b.open,
-                            high=b.high,
-                            low=b.low,
-                            close=b.close,
-                            volume=b.volume,
-                        )
-                        for b in body.bars
+    view = await asyncio.to_thread(
+        service.create_blind_replay_session,
+        CreateBlindReplaySessionCommand(
+            session_id=body.session_id,
+            account_id=body.account_id,
+            trade_ref=body.trade_ref,
+            instrument_id=body.instrument_id,
+            entry_bar_index=body.entry_bar_index,
+            bars=(
+                tuple(
+                    AppBlindReplayBar(
+                        bar_index=b.bar_index,
+                        timestamp=b.timestamp,
+                        open=b.open,
+                        high=b.high,
+                        low=b.low,
+                        close=b.close,
+                        volume=b.volume,
                     )
-                    if body.bars is not None
-                    else None
-                ),
-                start_date=body.start_date,
-                end_date=body.end_date,
-                as_of_date=body.as_of_date,
+                    for b in body.bars
+                )
+                if body.bars is not None
+                else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_blind_replay_error(exc)
+            start_date=body.start_date,
+            end_date=body.end_date,
+            as_of_date=body.as_of_date,
+        ),
+    )
     return APIResponse(data=_serialize_detail(view))
 
 
@@ -207,19 +179,16 @@ async def step_blind_replay_session(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Step forward/rewind blind replay cursor; never leaks future bars before lock."""
-    try:
-        view = await asyncio.to_thread(
-            service.step_blind_replay_session,
-            session_id,
-            StepBlindReplayCommand(
-                requested_step=body.requested_step,
-                draft_action=body.draft_action,
-                draft_note=body.draft_note,
-                draft_step_index=body.draft_step_index,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_blind_replay_error(exc)
+    view = await asyncio.to_thread(
+        service.step_blind_replay_session,
+        session_id,
+        StepBlindReplayCommand(
+            requested_step=body.requested_step,
+            draft_action=body.draft_action,
+            draft_note=body.draft_note,
+            draft_step_index=body.draft_step_index,
+        ),
+    )
     return APIResponse(data=_serialize_detail(view))
 
 
@@ -235,18 +204,15 @@ async def lock_blind_replay_session(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Lock blind replay decision, record judgment_caliber, and reveal outcome."""
-    try:
-        view = await asyncio.to_thread(
-            service.lock_blind_replay_session,
-            session_id,
-            LockBlindReplayCommand(
-                decision_step=body.decision_step,
-                action=body.action,
-                rationale=body.rationale,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_blind_replay_error(exc)
+    view = await asyncio.to_thread(
+        service.lock_blind_replay_session,
+        session_id,
+        LockBlindReplayCommand(
+            decision_step=body.decision_step,
+            action=body.action,
+            rationale=body.rationale,
+        ),
+    )
     return APIResponse(data=_serialize_detail(view))
 
 
@@ -261,8 +227,5 @@ async def retry_blind_replay_session(
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Reset decision lock and mark subsequent attempt as retry_practice."""
-    try:
-        view = await asyncio.to_thread(service.retry_blind_replay_session, session_id)
-    except (AppError, ValueError) as exc:
-        _raise_blind_replay_error(exc)
+    view = await asyncio.to_thread(service.retry_blind_replay_session, session_id)
     return APIResponse(data=_serialize_detail(view))

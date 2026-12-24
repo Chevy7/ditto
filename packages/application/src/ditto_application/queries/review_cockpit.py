@@ -73,7 +73,7 @@ from ditto_application.contracts.review_cockpit import (
     AppTradeReplayMetrics,
     ReviewCockpitMathPort,
 )
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppQueryError, AppValidationError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries._review_cockpit_attribution import (
     BrinsonAssemblyContext,
@@ -330,6 +330,31 @@ class ReviewCockpitQueryService:
         benchmark_index_code: str | None = None,
     ) -> ReviewCockpitView:
         """Assemble Weekly Review identity, 8-step Waterfall, Carino Brinson & plans."""
+        try:
+            return self._get_cockpit_impl(
+                account_id=account_id,
+                start_date=start_date,
+                end_date=end_date,
+                paper_account_id=paper_account_id,
+                strategy_id=strategy_id,
+                benchmark_index_code=benchmark_index_code,
+            )
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="REVIEW_COCKPIT_INVALID",
+            ) from exc
+
+    def _get_cockpit_impl(
+        self,
+        *,
+        account_id: str,
+        start_date: date,
+        end_date: date,
+        paper_account_id: str | None = None,
+        strategy_id: str | None = None,
+        benchmark_index_code: str | None = None,
+    ) -> ReviewCockpitView:
         self._validate_date_range(start_date, end_date)
         account, all_events, rebuilder = self._resolve_account_stream(account_id)
         prior_day = start_date - timedelta(days=1)
@@ -557,6 +582,31 @@ class ReviewCockpitQueryService:
         include_overlays: bool = True,
     ) -> ReviewTradesView:
         """Return round-trip trades with MAE/MFE, exact 1R, & PIT overlays."""
+        try:
+            return self._list_trades_impl(
+                account_id=account_id,
+                start_date=start_date,
+                end_date=end_date,
+                instrument_id=instrument_id,
+                tag=tag,
+                include_overlays=include_overlays,
+            )
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="REVIEW_COCKPIT_INVALID",
+            ) from exc
+
+    def _list_trades_impl(
+        self,
+        *,
+        account_id: str,
+        start_date: date,
+        end_date: date,
+        instrument_id: int | None = None,
+        tag: str | None = None,
+        include_overlays: bool = True,
+    ) -> ReviewTradesView:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
         effective_visible = self._resolve_effective_for_stream(
@@ -620,7 +670,13 @@ class ReviewCockpitQueryService:
             end_date=end_date,
             include_overlays=False,
         )
-        return self._math.compute_tag_expectancy(view.trades)
+        try:
+            return self._math.compute_tag_expectancy(view.trades)
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="REVIEW_COCKPIT_INVALID",
+            ) from exc
 
     def get_calendar(
         self,
@@ -630,6 +686,25 @@ class ReviewCockpitQueryService:
         end_date: date,
     ) -> tuple[AppCalendarDayCell, ...]:
         """Build review calendar heatmap with realized PnL, discipline & notes."""
+        try:
+            return self._get_calendar_impl(
+                account_id=account_id,
+                start_date=start_date,
+                end_date=end_date,
+            )
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="REVIEW_COCKPIT_INVALID",
+            ) from exc
+
+    def _get_calendar_impl(
+        self,
+        *,
+        account_id: str,
+        start_date: date,
+        end_date: date,
+    ) -> tuple[AppCalendarDayCell, ...]:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
         effective_visible = self._resolve_effective_for_stream(

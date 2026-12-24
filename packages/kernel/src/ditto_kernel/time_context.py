@@ -14,7 +14,7 @@ class TimeContext:
     时间上下文 — PIT 语义的统一值对象.
 
     是 Synchronizer 与各包沟通「当前时间」的唯一入口。
-    替代散布在 data/helpers/pit/、backtest/data_feed.py 中的分散 PIT 模式。
+    替代散布在 data/pit/、backtest/data_feed.py 中的分散 PIT 模式。
 
     Attributes:
         decision_time: 决策时刻（Clock.now() 的语义等价物）

@@ -93,7 +93,7 @@ def etf_trend_swing_pipeline() -> Any:
     return StrategyPipeline(
         build_test_etf_trend_swing_stages(
             max_positions=3,
-            trailing_stop_pct=0.08,
+            trailing_stop_rate=0.08,
             signal_column="signal_value",
         )
     )

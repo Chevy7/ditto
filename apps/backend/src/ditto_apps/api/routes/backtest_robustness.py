@@ -7,7 +7,6 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppError, AppNotFoundError, AppValidationError
 from ditto_application.processes.execution.backtest_robustness import (
     BacktestRobustnessService,
     RebalanceTimingRequest,
@@ -27,11 +26,7 @@ from ditto_application.processes.research.factor_lab import (
 )
 from fastapi import APIRouter
 
-from ditto_apps.api.errors import NotFoundError, raise_business_error
-from ditto_apps.api.routes._factor_common import (
-    raise_factor_validation_error,
-    resolve_window_clock,
-)
+from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.backtest_robustness import (
     BlockBootstrapRequest,
     BlockBootstrapResponse,
@@ -105,14 +100,7 @@ async def run_rebalance_timing_sensitivity_route(
         config=cfg,
         slots=tuple(body.slots),
     )
-    try:
-        out = await asyncio.to_thread(service.run_rebalance_timing_sensitivity, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.run_rebalance_timing_sensitivity, req)
 
     res = out.result
     return APIResponse(
@@ -182,14 +170,7 @@ async def run_cost_sensitivity_route(
         config=cfg,
         multipliers=tuple(float(m) for m in body.multipliers),
     )
-    try:
-        out = await asyncio.to_thread(service.run_cost_sensitivity, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.run_cost_sensitivity, req)
 
     res = out.result
     return APIResponse(
@@ -231,14 +212,7 @@ async def run_block_bootstrap_route(
         seed=body.seed,
         initial_nav=body.initial_nav,
     )
-    try:
-        out = await asyncio.to_thread(service.run_block_bootstrap, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.run_block_bootstrap, req)
 
     res = out.result
     return APIResponse(

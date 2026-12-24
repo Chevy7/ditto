@@ -15,7 +15,7 @@ from ditto_strategy.alpha.spec_codec import (
 from ditto_strategy.alpha.spec_deserialization_components import (
     DEFAULT_MAX_WEIGHT,
     DEFAULT_TOP_K,
-    DEFAULT_TRAILING_STOP_PCT,
+    DEFAULT_TRAILING_STOP_RATE,
     deserialize_constraint,
     deserialize_constraints,
     deserialize_cost_model,
@@ -41,7 +41,7 @@ from ditto_strategy.models import StrategySpecRecord
 __all__ = [
     "DEFAULT_MAX_WEIGHT",
     "DEFAULT_TOP_K",
-    "DEFAULT_TRAILING_STOP_PCT",
+    "DEFAULT_TRAILING_STOP_RATE",
     "canonical_spec_hash_for_record",
     "canonical_spec_payload_for_record",
     "default_required_datasets_for_template",
@@ -89,7 +89,7 @@ _ETF_TREND_SWING_PARAM_CONSTRAINTS: tuple[ParamConstraint, ...] = (
         step=0.01,
     ),
     ParamConstraint(
-        name="trailing_stop_pct",
+        name="trailing_stop_rate",
         dtype="float",
         min_value=0.01,
         max_value=0.30,
@@ -220,15 +220,59 @@ def _normalize_parameter_numbers(
     return normalized
 
 
+def _normalize_legacy_trailing_stop_param(
+    params: dict[str, object],
+    *,
+    template: str,
+) -> dict[str, object]:
+    if template != "etf_trend_swing" or "trailing_stop_pct" not in params:
+        return params
+    normalized = dict(params)
+    legacy_val = normalized.pop("trailing_stop_pct")
+    if (
+        "trailing_stop_rate" in normalized
+        and normalized["trailing_stop_rate"] != legacy_val
+    ):
+        raise StrategySpecError(
+            "conflicting params.trailing_stop_rate and legacy params.trailing_stop_pct"
+        )
+    normalized.setdefault("trailing_stop_rate", legacy_val)
+    return normalized
+
+
+def _normalize_legacy_param_constraints(
+    constraints: tuple[ParamConstraint, ...],
+    *,
+    template: str,
+) -> tuple[ParamConstraint, ...]:
+    if template != "etf_trend_swing" or not constraints:
+        return constraints
+    legacy_path = legacy_parameter_path("trailing_stop_pct")
+    rate_path = legacy_parameter_path("trailing_stop_rate")
+    return tuple(
+        replace(c, name="trailing_stop_rate")
+        if c.name == "trailing_stop_pct"
+        else (replace(c, name=rate_path) if c.name == legacy_path else c)
+        for c in constraints
+    )
+
+
 def deserialize_persisted_legacy_strategy_spec(
     record: StrategySpecRecord,
 ) -> StrategySpec:
     """Decode a persisted StrategySpecRecord without injecting template defaults."""
     payload = as_object_dict(record.spec_json, field_name="spec_json")
     template = read_required_str(payload, "template")
-    param_constraints = deserialize_param_constraints(payload)
-    params = _normalize_parameter_numbers(
+    param_constraints = _normalize_legacy_param_constraints(
+        deserialize_param_constraints(payload),
+        template=template,
+    )
+    raw_params = _normalize_legacy_trailing_stop_param(
         as_object_dict(payload.get("params"), field_name="params"),
+        template=template,
+    )
+    params = _normalize_parameter_numbers(
+        raw_params,
         template=template,
         constraints=param_constraints,
     )
@@ -326,6 +370,10 @@ def inject_template_constraints(spec: StrategySpec) -> StrategySpec:
         )
     if spec.template == "etf_trend_swing":
         selector_k = spec.selector.params.get("k")
+        normalized_params = _normalize_legacy_trailing_stop_param(
+            dict(spec.params),
+            template="etf_trend_swing",
+        )
         return replace(
             spec,
             params={
@@ -333,9 +381,9 @@ def inject_template_constraints(spec: StrategySpec) -> StrategySpec:
                 "cash_target": 0.0,
                 "lookback_window": 20,
                 "max_positions": DEFAULT_TOP_K if selector_k is None else selector_k,
-                "trailing_stop_pct": DEFAULT_TRAILING_STOP_PCT,
+                "trailing_stop_rate": DEFAULT_TRAILING_STOP_RATE,
                 "trend_threshold": 0.0,
-                **spec.params,
+                **normalized_params,
             },
             param_constraints=_ETF_TREND_SWING_PARAM_CONSTRAINTS,
         )

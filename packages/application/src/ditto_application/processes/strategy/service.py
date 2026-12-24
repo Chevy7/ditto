@@ -346,27 +346,34 @@ class StrategyService:
     ) -> StrategySpec:
         """Edit the latest Draft version in place; reject Active/Archived edits."""
         current = self.get_strategy(strategy_id)
-        patch = StrategyDraftPatch(
-            name=data.name,
-            description=data.description,
-            universe=(
-                to_universe_block(data.universe) if data.universe is not None else None
-            ),
-            alpha=to_alpha_block(data.alpha) if data.alpha is not None else None,
-            regime=to_regime_block(data.regime) if data.regime is not None else None,
-            allocation=(
-                to_allocation_block(data.allocation)
-                if data.allocation is not None
-                else None
-            ),
-            execution=(
-                to_execution_block(data.execution)
-                if data.execution is not None
-                else None
-            ),
-            auto_follow_paper=data.auto_follow_paper,
-            paper_price_mode=data.paper_price_mode,
-        )
+        try:
+            patch = StrategyDraftPatch(
+                name=data.name,
+                description=data.description,
+                universe=(
+                    to_universe_block(data.universe)
+                    if data.universe is not None
+                    else None
+                ),
+                alpha=to_alpha_block(data.alpha) if data.alpha is not None else None,
+                regime=(
+                    to_regime_block(data.regime) if data.regime is not None else None
+                ),
+                allocation=(
+                    to_allocation_block(data.allocation)
+                    if data.allocation is not None
+                    else None
+                ),
+                execution=(
+                    to_execution_block(data.execution)
+                    if data.execution is not None
+                    else None
+                ),
+                auto_follow_paper=data.auto_follow_paper,
+                paper_price_mode=data.paper_price_mode,
+            )
+        except StrategySpecValidationError as exc:
+            raise AppCommandError(str(exc)) from exc
         try:
             updated = current.with_updates(patch, updated_at=self._clock_fn())
         except StrategySpecValidationError as exc:
@@ -871,10 +878,10 @@ class StrategyService:
             turnover_penalty_lambda=spec.allocation.turnover_penalty_lambda,
             max_industry_weight=spec.allocation.max_industry_weight,
             macro_regime_filter=spec.regime.macro_regime_filter,
-            breadth_min_pct=spec.regime.breadth_min_pct,
+            breadth_min_ratio=spec.regime.breadth_min_ratio,
             april_small_cap_empty=spec.regime.april_small_cap_empty,
             benchmark_ma_window=spec.regime.benchmark_ma_window,
-            trailing_stop_pct=spec.regime.trailing_stop_pct,
+            trailing_stop_rate=spec.regime.trailing_stop_rate,
             trailing_stop_mode=spec.regime.trailing_stop_mode,
             trailing_stop_value=spec.regime.trailing_stop_value,
             target_vol_annual=spec.regime.target_vol_annual,

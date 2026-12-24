@@ -87,9 +87,9 @@ def format_pit_weight_schedule(
                 and bool(regime.bench_below_ma[sig_idx])
             )
             or (
-                cfg.breadth_min_pct is not None
-                and np.isfinite(regime.breadth_pct[sig_idx])
-                and float(regime.breadth_pct[sig_idx]) < cfg.breadth_min_pct
+                cfg.breadth_min_ratio is not None
+                and np.isfinite(regime.breadth_ratio[sig_idx])
+                and float(regime.breadth_ratio[sig_idx]) < cfg.breadth_min_ratio
             )
         )
         if is_off:

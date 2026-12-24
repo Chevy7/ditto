@@ -1,4 +1,4 @@
-"""Strict HTTP DTOs for 5-block StrategySpec v3 and Screener v2."""
+"""Strict HTTP DTOs for 5-block StrategySpec and Screener."""
 
 from __future__ import annotations
 
@@ -216,15 +216,6 @@ class RegimeExitBlockResponse(BaseModel):
     trailing_stop_value: float | None = None
     target_vol_annual: float | None = None
     defensive_asset_instrument_id: int | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"trailing_stop_pct": "trailing_stop_rate"},
-            pct_to_rate_fields={"breadth_min_pct": "breadth_min_ratio"},
-        )
 
 
 class AllocationRebalanceBlockRequest(BaseModel):

@@ -11,7 +11,7 @@ from datetime import date
 import polars as pl
 from ditto_platform.foundation import logger
 
-from ditto_data.helpers.pit.policy import (
+from ditto_data.pit.policy import (
     PIT_QUERY_OPERATOR,
     UnsafeResearchTimePolicy,
     is_trade_date_fallback_allowed,

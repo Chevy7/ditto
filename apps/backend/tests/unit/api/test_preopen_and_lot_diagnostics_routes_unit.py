@@ -27,7 +27,7 @@ from ditto_application.queries.lot_diagnostics import (
 from ditto_apps.api.routes import (
     portfolio_intraday,
     signals_routes,
-    strategy_v3_routes,
+    strategies,
 )
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_portfolio.lot_diagnostics import (
@@ -217,7 +217,7 @@ def _make_app() -> tuple[FastAPI, _FakeLotDiagnosticsService]:
     configure_exception_handlers(app)
     app.include_router(portfolio_intraday.router, prefix="/api/v1")
     app.include_router(signals_routes.router, prefix="/api/v1")
-    app.include_router(strategy_v3_routes.router, prefix="/api/v1")
+    app.include_router(strategies.router, prefix="/api/v1")
     setup_dishka(make_async_container(_Prov()), app)
     return app, fake
 

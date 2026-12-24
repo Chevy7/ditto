@@ -31,6 +31,7 @@ from ditto_strategy.specs.store import StrategySpecStorePort
 
 from ditto_application.exceptions import (
     AppCommandError,
+    AppErrorCategory,
     AppNotFoundError,
     AppValidationError,
 )
@@ -152,10 +153,10 @@ def _spec_to_screen_config(
         turnover_penalty_lambda=spec.allocation.turnover_penalty_lambda,
         max_industry_weight=spec.allocation.max_industry_weight,
         macro_regime_filter=spec.regime.macro_regime_filter,
-        breadth_min_pct=spec.regime.breadth_min_pct,
+        breadth_min_ratio=spec.regime.breadth_min_ratio,
         april_small_cap_empty=spec.regime.april_small_cap_empty,
         benchmark_ma_window=spec.regime.benchmark_ma_window,
-        trailing_stop_pct=spec.regime.trailing_stop_pct,
+        trailing_stop_rate=spec.regime.trailing_stop_rate,
         trailing_stop_mode=spec.regime.trailing_stop_mode,
         trailing_stop_value=spec.regime.trailing_stop_value,
         target_vol_annual=spec.regime.target_vol_annual,
@@ -211,7 +212,10 @@ class BacktestRobustnessService:
     ) -> FastScreenRequest:
         if request.strategy_id is not None:
             if self._strategy_store is None:
-                raise AppCommandError("strategy store is not configured")
+                raise AppCommandError(
+                    "strategy store is not configured",
+                    category=AppErrorCategory.BAD_REQUEST,
+                )
             spec = self._strategy_store.get(request.strategy_id)
             if spec is None:
                 raise AppNotFoundError(f"strategy v3 not found: {request.strategy_id}")
@@ -273,12 +277,15 @@ class BacktestRobustnessService:
         vec_cfg = screen_req.config.to_vectorized(
             is_etf=(screen_req.asset_class == "etf")
         )
-        res = run_rebalance_timing_sensitivity(
-            panel,
-            signals=signals,
-            base_config=vec_cfg,
-            slots=request.slots,
-        )
+        try:
+            res = run_rebalance_timing_sensitivity(
+                panel,
+                signals=signals,
+                base_config=vec_cfg,
+                slots=request.slots,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
         return RebalanceTimingOutput(
             strategy_id=request.strategy_id,
             rebalance_freq=vec_cfg.rebalance_freq,
@@ -297,12 +304,15 @@ class BacktestRobustnessService:
         vec_cfg = screen_req.config.to_vectorized(
             is_etf=(screen_req.asset_class == "etf")
         )
-        res = run_cost_sensitivity(
-            panel,
-            signals=signals,
-            base_config=vec_cfg,
-            multipliers=request.multipliers,
-        )
+        try:
+            res = run_cost_sensitivity(
+                panel,
+                signals=signals,
+                base_config=vec_cfg,
+                multipliers=request.multipliers,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
         return CostSensitivityOutput(
             strategy_id=request.strategy_id,
             result=res,
@@ -322,7 +332,10 @@ class BacktestRobustnessService:
         elif request.run_id is not None and request.run_id.strip():
             run_id = request.run_id.strip()
             if self._nav_series_loader is None:
-                raise AppCommandError("backtest NAV loader is not configured")
+                raise AppCommandError(
+                    "backtest NAV loader is not configured",
+                    category=AppErrorCategory.BAD_REQUEST,
+                )
             nav_rows = self._nav_series_loader(run_id)
             if not nav_rows:
                 raise AppNotFoundError(

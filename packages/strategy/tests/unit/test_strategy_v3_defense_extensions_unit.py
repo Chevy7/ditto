@@ -56,8 +56,8 @@ def _baseline_spec(
             if regime is not None
             else RegimeExitBlock(
                 macro_regime_filter="risk_on_only",
-                breadth_min_pct=30.0,
-                trailing_stop_pct=0.08,
+                breadth_min_ratio=0.30,
+                trailing_stop_rate=0.08,
                 april_small_cap_empty=True,
                 benchmark_ma_window=20,
             )
@@ -87,8 +87,8 @@ def test_default_new_block3_and_block4_fields_preserve_exact_legacy_spec_hash() 
     explicit_defaults = _baseline_spec(
         regime=RegimeExitBlock(
             macro_regime_filter="risk_on_only",
-            breadth_min_pct=30.0,
-            trailing_stop_pct=0.08,
+            breadth_min_ratio=0.30,
+            trailing_stop_rate=0.08,
             april_small_cap_empty=True,
             benchmark_ma_window=20,
             trailing_stop_mode="none",
@@ -119,9 +119,9 @@ def test_default_new_block3_and_block4_fields_preserve_exact_legacy_spec_hash() 
     assert set(explicit_defaults.regime.to_canonical_dict()) == {
         "april_small_cap_empty",
         "benchmark_ma_window",
-        "breadth_min_pct",
+        "breadth_min_ratio",
         "macro_regime_filter",
-        "trailing_stop_pct",
+        "trailing_stop_rate",
     }
     assert set(explicit_defaults.allocation.to_canonical_dict()) == {
         "allocation_method",
@@ -258,8 +258,8 @@ def test_non_default_block3_and_block4_fields_affect_hash_diff_and_sqlite_roundt
     enhanced = _baseline_spec(
         regime=RegimeExitBlock(
             macro_regime_filter="risk_on_only",
-            breadth_min_pct=30.0,
-            trailing_stop_pct=0.08,
+            breadth_min_ratio=0.30,
+            trailing_stop_rate=0.08,
             april_small_cap_empty=True,
             benchmark_ma_window=20,
             trailing_stop_mode="atr_multiple",
@@ -329,6 +329,10 @@ def test_non_default_block3_and_block4_fields_affect_hash_diff_and_sqlite_roundt
         ({"target_vol_annual": 0.0}, "target_vol_annual"),
         ({"target_vol_annual": -0.1}, "target_vol_annual"),
         ({"defensive_asset_instrument_id": 0}, "defensive_asset_instrument_id"),
+        ({"breadth_min_ratio": -0.01}, "breadth_min_ratio"),
+        ({"breadth_min_ratio": 1.05}, "breadth_min_ratio"),
+        ({"trailing_stop_rate": 0.0}, "trailing_stop_rate"),
+        ({"trailing_stop_rate": 1.0}, "trailing_stop_rate"),
     ],
 )
 def test_regime_exit_block_validation_rejects_invalid_defense_fields(
@@ -355,3 +359,81 @@ def test_allocation_block_validation_rejects_invalid_cvxpy_fields(
     """Invalid Block 4 turnover/industry cap values raise validation error."""
     with pytest.raises(StrategySpecValidationError, match=match):
         AllocationRebalanceBlock(**cast(dict[str, Any], kwargs))
+
+
+def test_legacy_persisted_regime_pct_json_deserializes_to_ratios_with_stable_hash(
+    tmp_path: Path,
+) -> None:
+    """Persisted workstation v8 JSON with legacy *_pct keys loads losslessly."""
+    from ditto_platform.foundation import SQLiteClient, json_dumps, json_loads
+
+    spec = _baseline_spec()
+    pool = SQLitePool(str(tmp_path / "legacy_regime.sqlite"))
+    try:
+        store = SQLiteStrategySpecStore(pool)
+        store.init_schema()
+        store.create_draft(spec)
+
+        client = SQLiteClient(pool)
+        row = client.fetchone(
+            "SELECT payload_json FROM strategy_spec WHERE strategy_id = ?",
+            (spec.strategy_id,),
+        )
+        assert row is not None
+        legacy_payload = cast(dict[str, Any], json_loads(str(row["payload_json"])))
+        legacy_reg = dict(legacy_payload["regime"])
+        legacy_reg.pop("breadth_min_ratio", None)
+        legacy_reg.pop("trailing_stop_rate", None)
+        legacy_reg["breadth_min_pct"] = 30.0
+        legacy_reg["trailing_stop_pct"] = 0.08
+        legacy_payload["regime"] = legacy_reg
+        client.execute(
+            "UPDATE strategy_spec SET payload_json = ? WHERE strategy_id = ?",
+            (json_dumps(legacy_payload, sort_keys=True), spec.strategy_id),
+        )
+        client.commit()
+
+        reloaded = store.get(spec.strategy_id)
+        assert reloaded == spec
+        assert reloaded.regime.breadth_min_ratio == pytest.approx(0.30)
+        assert reloaded.regime.trailing_stop_rate == pytest.approx(0.08)
+        assert reloaded.spec_hash == _GOLDEN_BASELINE_HASH
+
+        # Verify 8-decimal legacy pct (10-decimal ratio, e.g. 1/3 -> 33.33333333)
+        # round-trips with bit-identical spec_hash and zero precision truncation.
+        from dataclasses import replace
+
+        high_prec_spec = replace(
+            _baseline_spec(
+                regime=RegimeExitBlock(
+                    macro_regime_filter="risk_on_only",
+                    breadth_min_ratio=1.0 / 3.0,
+                    trailing_stop_rate=0.08,
+                    april_small_cap_empty=True,
+                    benchmark_ma_window=20,
+                )
+            ),
+            strategy_id="high-prec-breadth-check",
+        )
+        store.create_draft(high_prec_spec)
+        hp_row = client.fetchone(
+            "SELECT payload_json FROM strategy_spec WHERE strategy_id = ?",
+            (high_prec_spec.strategy_id,),
+        )
+        assert hp_row is not None
+        hp_payload = cast(dict[str, Any], json_loads(str(hp_row["payload_json"])))
+        hp_reg = dict(hp_payload["regime"])
+        hp_reg.pop("breadth_min_ratio", None)
+        hp_reg["breadth_min_pct"] = 33.33333333
+        hp_payload["regime"] = hp_reg
+        client.execute(
+            "UPDATE strategy_spec SET payload_json = ? WHERE strategy_id = ?",
+            (json_dumps(hp_payload, sort_keys=True), high_prec_spec.strategy_id),
+        )
+        client.commit()
+        reloaded_hp = store.get(high_prec_spec.strategy_id)
+        assert reloaded_hp == high_prec_spec
+        assert reloaded_hp.regime.breadth_min_ratio == 0.3333333333
+        assert reloaded_hp.spec_hash == high_prec_spec.spec_hash
+    finally:
+        pool.close_all()

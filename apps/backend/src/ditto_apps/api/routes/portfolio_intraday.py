@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated, Never, Protocol
+from typing import Annotated, Protocol
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday import (
     IntradayTcaQueryService,
     PreOpenCheckItemInput,
@@ -18,7 +17,6 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
@@ -36,13 +34,6 @@ from ditto_apps.models.intraday import (
 __all__ = ["router"]
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
-
-
-def _raise_portfolio_intraday_error(exc: AppQueryError) -> Never:
-    code = str(exc.details.get("code", "INTRADAY_PORTFOLIO_QUERY_INVALID"))
-    if code == "ACCOUNT_NOT_FOUND":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 class _BootstrapCiLike(Protocol):
@@ -104,18 +95,15 @@ async def get_portfolio_review_intraday_tca(
     )
     bootstrap_iters = params.bootstrap_iters
     seed = params.seed
-    try:
-        view = await asyncio.to_thread(
-            service.get_period_tca,
-            account_id=account_id,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=as_of_date,
-            bootstrap_iters=bootstrap_iters,
-            seed=seed,
-        )
-    except AppQueryError as exc:
-        _raise_portfolio_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.get_period_tca,
+        account_id=account_id,
+        start_date=start_date,
+        end_date=end_date,
+        as_of_date=as_of_date,
+        bootstrap_iters=bootstrap_iters,
+        seed=seed,
+    )
 
     rep = view.report
     return APIResponse(
@@ -223,25 +211,22 @@ async def post_portfolio_signals_pre_open_check(
     service: Annotated[PreOpenCheckQueryService, FromComponent()],
 ) -> APIResponse[PreOpenCheckResponse]:
     """Run <=50 symbols pre-open auction + 5-level depth + 1R impact 4-level check."""
-    try:
-        view = await asyncio.to_thread(
-            service.run_pre_open_check,
-            as_of_date=body.as_of_date,
-            account_id=body.account_id,
-            strategy_id=body.strategy_id,
-            clock_mode=body.clock_mode,
-            items=[
-                PreOpenCheckItemInput(
-                    instrument_id=item.instrument_id,
-                    side=item.side,
-                    planned_order_cny=item.planned_order_cny,
-                    stop_loss_price=item.stop_loss_price,
-                )
-                for item in body.items
-            ],
-        )
-    except AppQueryError as exc:
-        _raise_portfolio_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.run_pre_open_check,
+        as_of_date=body.as_of_date,
+        account_id=body.account_id,
+        strategy_id=body.strategy_id,
+        clock_mode=body.clock_mode,
+        items=[
+            PreOpenCheckItemInput(
+                instrument_id=item.instrument_id,
+                side=item.side,
+                planned_order_cny=item.planned_order_cny,
+                stop_loss_price=item.stop_loss_price,
+            )
+            for item in body.items
+        ],
+    )
 
     return APIResponse(
         data=PreOpenCheckResponse(

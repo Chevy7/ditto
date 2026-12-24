@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated, Literal, Never
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday import (
     IntradayBarsQueryRequest,
     IntradayMarketQueryService,
@@ -17,7 +16,6 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
@@ -50,13 +48,6 @@ router = APIRouter(prefix="/markets", tags=["markets"])
 instruments_router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
-def _raise_intraday_error(exc: AppQueryError) -> Never:
-    code = str(exc.details.get("code", "INTRADAY_MARKET_QUERY_INVALID"))
-    if code == "INSTRUMENT_NOT_FOUND":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
-
-
 @router.post(
     "/live/quotes",
     response_model=APIResponse[LiveQuotesResponse],
@@ -68,16 +59,13 @@ async def post_market_live_quotes(
     service: Annotated[IntradayMarketQueryService, FromComponent()],
 ) -> APIResponse[LiveQuotesResponse]:
     """Fetch <=120 live quotes; zero-network short-circuit when closed or historical."""
-    try:
-        view = await asyncio.to_thread(
-            service.get_live_quotes,
-            instrument_ids=body.instrument_ids,
-            symbols=body.symbols,
-            clock_mode=body.clock_mode,
-            as_of_date=body.as_of_date,
-        )
-    except AppQueryError as exc:
-        _raise_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.get_live_quotes,
+        instrument_ids=body.instrument_ids,
+        symbols=body.symbols,
+        clock_mode=body.clock_mode,
+        as_of_date=body.as_of_date,
+    )
 
     return APIResponse(
         data=LiveQuotesResponse(
@@ -147,22 +135,19 @@ async def get_instrument_intraday_bars(
     lookback_days = params.lookback_days
     overlays = params.overlays
     refresh = params.refresh
-    try:
-        view = await asyncio.to_thread(
-            service.get_intraday_bars,
-            IntradayBarsQueryRequest(
-                instrument_id=instrument_id,
-                period=period,
-                adjustment=adjustment,
-                as_of_date=as_of_date,
-                clock_mode=clock_mode,
-                lookback_days=lookback_days,
-                overlays=tuple(overlays or ()),
-                refresh=refresh,
-            ),
-        )
-    except AppQueryError as exc:
-        _raise_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.get_intraday_bars,
+        IntradayBarsQueryRequest(
+            instrument_id=instrument_id,
+            period=period,
+            adjustment=adjustment,
+            as_of_date=as_of_date,
+            clock_mode=clock_mode,
+            lookback_days=lookback_days,
+            overlays=tuple(overlays or ()),
+            refresh=refresh,
+        ),
+    )
 
     events_resp = (
         IntradayStructureEventsResponse(
@@ -304,16 +289,13 @@ async def get_instrument_intraday_volume_profile(
     effective_as_of = (
         clock_daily_end_bound(as_of_date, phase) if as_of_date is not None else None
     )
-    try:
-        view = await asyncio.to_thread(
-            service.get_volume_profile,
-            instrument_id=instrument_id,
-            trade_date=trade_date,
-            num_bins=num_bins,
-            as_of_date=effective_as_of,
-        )
-    except AppQueryError as exc:
-        _raise_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.get_volume_profile,
+        instrument_id=instrument_id,
+        trade_date=trade_date,
+        num_bins=num_bins,
+        as_of_date=effective_as_of,
+    )
 
     prof = view.profile
     return APIResponse(
@@ -368,17 +350,14 @@ async def post_market_live_microstructure(
     """Fetch <=30 symbols' 5-level depth, spread bps, OBI_5, vol ratio & auction."""
     planned_map = {int(k): v for k, v in body.planned_order_cny_by_id.items()}
     side_map = {int(k): v for k, v in body.side_by_id.items()}
-    try:
-        view = await asyncio.to_thread(
-            service.get_live_microstructure,
-            instrument_ids=body.instrument_ids,
-            planned_order_cny_by_id=planned_map,
-            side_by_id=side_map,
-            clock_mode=body.clock_mode,
-            as_of_date=body.as_of_date,
-        )
-    except AppQueryError as exc:
-        _raise_intraday_error(exc)
+    view = await asyncio.to_thread(
+        service.get_live_microstructure,
+        instrument_ids=body.instrument_ids,
+        planned_order_cny_by_id=planned_map,
+        side_by_id=side_map,
+        clock_mode=body.clock_mode,
+        as_of_date=body.as_of_date,
+    )
 
     return APIResponse(
         data=LiveMicrostructureResponse(

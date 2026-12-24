@@ -1154,7 +1154,7 @@ class Wave2EodSignalAutomation:
     ) -> set[int]:
         """Evaluate Block 3 HWM / ATR trailing stops against bound Paper holdings."""
         mode = spec.regime.trailing_stop_mode
-        if mode == "none" and spec.regime.trailing_stop_pct is None:
+        if mode == "none" and spec.regime.trailing_stop_rate is None:
             return set()
         entry_date_by_iid = self._resolve_bound_paper_open_entries(
             spec=spec,
@@ -2839,12 +2839,12 @@ def _is_trailing_stop_breached(
             and atr_v > _EPS
             and cur_px <= peak_px - float(mult) * atr_v + _EPS
         )
-    stop_pct = (
+    stop_rate = (
         spec.regime.trailing_stop_value
         if mode == "hwm_pct" and spec.regime.trailing_stop_value is not None
-        else spec.regime.trailing_stop_pct
+        else spec.regime.trailing_stop_rate
     )
-    return stop_pct is not None and cur_px <= peak_px * (1.0 - float(stop_pct)) + _EPS
+    return stop_rate is not None and cur_px <= peak_px * (1.0 - float(stop_rate)) + _EPS
 
 
 def _apply_defensive_and_vol_target(
@@ -2924,7 +2924,7 @@ def _build_equity_signal_item(
 def _check_breadth_overlay(
     hist: pl.DataFrame,
     *,
-    breadth_min_pct: float,
+    breadth_min_ratio: float,
     signal_date: date,
 ) -> str | None:
     pcol = _adj_price_col(hist)
@@ -2945,9 +2945,9 @@ def _check_breadth_overlay(
     if day_b.is_empty():
         return None
     above = int(day_b.filter(pl.col(pcol) > pl.col("__ma20__")).height)
-    breadth_pct = (above / day_b.height) * 100.0
-    if breadth_pct < breadth_min_pct:
-        return f"breadth_below_min:{breadth_pct:.1f}<{breadth_min_pct:.1f}"
+    breadth_ratio = above / day_b.height
+    if breadth_ratio < breadth_min_ratio:
+        return f"breadth_below_min:{breadth_ratio:.3f}<{breadth_min_ratio:.3f}"
     return None
 
 
@@ -3033,7 +3033,7 @@ def _evaluate_regime_overlay(
 ) -> str | None:
     pcol = _adj_price_col(panel)
     if (
-        spec.regime.breadth_min_pct is None
+        spec.regime.breadth_min_ratio is None
         and spec.regime.benchmark_ma_window is None
         and spec.regime.macro_regime_filter != "risk_on_only"
     ) or (pcol is None and benchmark_vals is None and macro_snapshot is None):
@@ -3041,10 +3041,10 @@ def _evaluate_regime_overlay(
     hist = panel.filter(pl.col("trade_date") <= signal_date)
     if hist.is_empty() and macro_snapshot is None:
         return None
-    if spec.regime.breadth_min_pct is not None and not hist.is_empty():
+    if spec.regime.breadth_min_ratio is not None and not hist.is_empty():
         note = _check_breadth_overlay(
             hist,
-            breadth_min_pct=spec.regime.breadth_min_pct,
+            breadth_min_ratio=spec.regime.breadth_min_ratio,
             signal_date=signal_date,
         )
         if note is not None:

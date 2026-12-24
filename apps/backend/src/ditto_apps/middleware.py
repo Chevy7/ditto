@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Final
 
+from ditto_application.exceptions import AppError, AppErrorCategory
 from ditto_kernel.exceptions import DataError, DittoError, IdentifierError
 from ditto_platform.foundation import bind_request_id, logger
 from fastapi import FastAPI, Request, status
@@ -138,8 +139,19 @@ def _http_status_error_code(status_code: int) -> str:
     return _to_screaming_snake(phrase, fallback="HTTP_ERROR")
 
 
+_APP_CATEGORY_STATUS: Final[dict[AppErrorCategory, int]] = {
+    AppErrorCategory.VALIDATION: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    AppErrorCategory.NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    AppErrorCategory.CONFLICT: status.HTTP_409_CONFLICT,
+    AppErrorCategory.FORBIDDEN: status.HTTP_403_FORBIDDEN,
+    AppErrorCategory.BAD_REQUEST: status.HTTP_400_BAD_REQUEST,
+    AppErrorCategory.UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
+}
+
+
 def configure_exception_handlers(app: FastAPI) -> None:
     """Install the shared runtime and contract error-envelope boundary."""
+    app.add_exception_handler(AppError, app_error_handler)
     app.add_exception_handler(DataError, data_error_handler)
     app.add_exception_handler(DittoError, ditto_error_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
@@ -409,10 +421,68 @@ async def data_error_handler(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
+async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Aggregate application-domain errors via declarative AppErrorCategory."""
+    if not isinstance(exc, AppError):
+        return await ditto_error_handler(request, exc)
+
+    request_id = getattr(request.state, "request_id", None)
+    trace_id = _trace_id(request)
+    http_status = _APP_CATEGORY_STATUS[exc.category]
+    error_code = _to_screaming_snake(exc.error_code, fallback="DOMAIN_ERROR")
+    is_server_error = http_status >= status.HTTP_500_INTERNAL_SERVER_ERROR
+    log_level = logger.error if is_server_error else logger.warning
+    log_level(
+        "Application error occurred",
+        event="application_error",
+        error=str(exc),
+        error_type=exc.__class__.__name__,
+        category=str(exc.category),
+        error_code=error_code,
+        status_code=http_status,
+        path=request.url.path,
+        method=_bounded_http_method(request.method),
+        request_id=request_id,
+        trace_id=trace_id,
+    )
+
+    payload_details = {
+        k: v for k, v in exc.details.items() if k not in {"code", "reason"}
+    }
+    field_errors = [
+        ValidationFieldError(
+            pointer=item.pointer,
+            code=_to_screaming_snake(
+                item.code,
+                fallback="VALIDATION_ERROR",
+            ),
+            detail=item.detail,
+        )
+        for item in exc.field_errors
+    ]
+
+    return create_error_response(
+        ErrorResponse(
+            status_code=http_status,
+            error=exc.__class__.__name__,
+            error_code=error_code,
+            detail=str(exc),
+            details=_sanitize_json_details(payload_details),
+            errors=field_errors,
+            request_id=request_id,
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
+        )
+    )
+
+
 async def ditto_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    """处理 DittoError 域异常（非 APIError、非 DataError 的 DittoError 子类）."""
+    """处理 DittoError 域异常（非 APIError、非 AppError、非 DataError 的子类）."""
     if isinstance(exc, APIError):
         return await api_error_handler(request, exc)
+
+    if isinstance(exc, AppError):
+        return await app_error_handler(request, exc)
 
     if not isinstance(exc, DittoError):
         return await general_exception_handler(request, exc)

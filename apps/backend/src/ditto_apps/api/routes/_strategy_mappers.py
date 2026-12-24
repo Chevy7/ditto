@@ -1,4 +1,4 @@
-"""Shared HTTP DTO -> Application input mappers for Strategy v3 & Screener v2."""
+"""Shared HTTP DTO -> Application input mappers for Strategy & Screener."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from ditto_application.processes.strategy.inputs import (
     UniverseMaskInput,
 )
 
-from ditto_apps.models.strategy_v3 import (
+from ditto_apps.models.strategies import (
     AlphaRankingBlockRequest,
     UniverseMaskBlockRequest,
 )

@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Literal, Never
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.contracts.next_day_plan import NextDayPlanScreenerSourceInput
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppQueryError,
-)
+from ditto_application.exceptions import AppQueryError
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
     RecordNextDayPlanRequest,
@@ -511,48 +508,42 @@ async def record_next_day_plan(
     process: Annotated[RecordNextDayPlan, FromComponent()],
 ) -> APIResponse[NextDayPlanResponse]:
     """Append one immutable post-market record of candidate reasons and plan."""
-    try:
-        view = await asyncio.to_thread(
-            process.record,
-            RecordNextDayPlanRequest(
-                observation_date=body.observation_date.isoformat(),
-                candidate_notes=tuple(
-                    (note.instrument_id, note.reason) for note in body.candidate_notes
-                ),
-                next_day_plan=body.next_day_plan,
-                source_judgment_id=body.source_judgment_id,
-                source_review_id=body.source_review_id,
-                account_id=body.account_id,
-                screener_sources=tuple(
-                    NextDayPlanScreenerSourceInput(
-                        screener_id=src.screener_id,
-                        screener_name=src.screener_name,
-                        observation_date=src.observation_date.isoformat(),
-                        comparison_date=(
-                            src.comparison_date.isoformat()
-                            if src.comparison_date is not None
-                            else None
-                        ),
-                        change_kind=src.change_kind,
-                        hit_value=src.hit_value,
-                        threshold=src.threshold,
-                    )
-                    for src in (body.screener_sources or ())
-                ),
-                structured_condition=body.structured_condition,
-                planned_entry=body.planned_entry,
-                planned_stop=body.planned_stop,
-                planned_target=body.planned_target,
-                risk_1r=body.risk_1r,
-                tags=body.tags or (),
-                signal_id=body.signal_id,
+    view = await asyncio.to_thread(
+        process.record,
+        RecordNextDayPlanRequest(
+            observation_date=body.observation_date.isoformat(),
+            candidate_notes=tuple(
+                (note.instrument_id, note.reason) for note in body.candidate_notes
             ),
-        )
-    except AppCommandError as exc:
-        raise UnprocessableEntityError(
-            str(exc),
-            error_code=str(exc.details.get("code", "NEXT_DAY_PLAN_INVALID")),
-        ) from exc
+            next_day_plan=body.next_day_plan,
+            source_judgment_id=body.source_judgment_id,
+            source_review_id=body.source_review_id,
+            account_id=body.account_id,
+            screener_sources=tuple(
+                NextDayPlanScreenerSourceInput(
+                    screener_id=src.screener_id,
+                    screener_name=src.screener_name,
+                    observation_date=src.observation_date.isoformat(),
+                    comparison_date=(
+                        src.comparison_date.isoformat()
+                        if src.comparison_date is not None
+                        else None
+                    ),
+                    change_kind=src.change_kind,
+                    hit_value=src.hit_value,
+                    threshold=src.threshold,
+                )
+                for src in (body.screener_sources or ())
+            ),
+            structured_condition=body.structured_condition,
+            planned_entry=body.planned_entry,
+            planned_stop=body.planned_stop,
+            planned_target=body.planned_target,
+            risk_1r=body.risk_1r,
+            tags=body.tags or (),
+            signal_id=body.signal_id,
+        ),
+    )
     return APIResponse(data=NextDayPlanResponse.model_validate(view))
 
 
@@ -568,16 +559,13 @@ async def list_next_day_plans(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> APIResponse[list[NextDayPlanSummaryResponse]]:
     """Reopen saved post-market plans by their original observation date."""
-    try:
-        summaries = (
-            await asyncio.to_thread(
-                query.list_by_observation, observation_date, limit=limit
-            )
-            if observation_date is not None
-            else await asyncio.to_thread(query.list_recent, limit=limit)
+    summaries = (
+        await asyncio.to_thread(
+            query.list_by_observation, observation_date, limit=limit
         )
-    except AppQueryError as exc:
-        _raise_plan_query_error(exc)
+        if observation_date is not None
+        else await asyncio.to_thread(query.list_recent, limit=limit)
+    )
     return APIResponse(
         data=[NextDayPlanSummaryResponse.model_validate(item) for item in summaries],
         read_semantics="latest_available",
@@ -595,18 +583,8 @@ async def get_next_day_plan(
     query: Annotated[NextDayPlanQueryService, FromComponent()],
 ) -> APIResponse[NextDayPlanResponse]:
     """Reopen one exact plan; a fixed record never moves under a later date."""
-    try:
-        view = await asyncio.to_thread(query.get, plan_id)
-    except AppQueryError as exc:
-        _raise_plan_query_error(exc)
+    view = await asyncio.to_thread(query.get, plan_id)
     return APIResponse(
         data=NextDayPlanResponse.model_validate(view),
         read_semantics="latest_available",
     )
-
-
-def _raise_plan_query_error(exc: AppQueryError) -> Never:
-    reason = str(exc.details.get("reason", "NEXT_DAY_PLAN_INVALID"))
-    if reason == "next_day_plan_not_found":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=reason) from exc

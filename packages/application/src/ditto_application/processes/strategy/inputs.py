@@ -119,8 +119,8 @@ class RegimeExitInput:
     """Application input for Block 3 (Regime & Exit Overlay)."""
 
     macro_regime_filter: MacroRegimeFilterV3 = "none"
-    breadth_min_pct: float | None = None
-    trailing_stop_pct: float | None = None
+    breadth_min_ratio: float | None = None
+    trailing_stop_rate: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
     trailing_stop_mode: TrailingStopModeV3 = "none"
@@ -368,8 +368,8 @@ def to_regime_block(inp: RegimeExitInput) -> RegimeExitBlock:
     try:
         return RegimeExitBlock(
             macro_regime_filter=inp.macro_regime_filter,
-            breadth_min_pct=inp.breadth_min_pct,
-            trailing_stop_pct=inp.trailing_stop_pct,
+            breadth_min_ratio=inp.breadth_min_ratio,
+            trailing_stop_rate=inp.trailing_stop_rate,
             april_small_cap_empty=inp.april_small_cap_empty,
             benchmark_ma_window=inp.benchmark_ma_window,
             trailing_stop_mode=inp.trailing_stop_mode,

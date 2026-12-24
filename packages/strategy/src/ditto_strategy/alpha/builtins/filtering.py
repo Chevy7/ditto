@@ -172,10 +172,10 @@ class TrailingStopStage:
     """
     追踪止损 -- 持仓跌破止损线时权重归零.
 
-    止损线 = 持仓成本 * (1 - trailing_stop_pct)
+    止损线 = 持仓成本 * (1 - trailing_stop_rate)
     """
 
-    trailing_stop_pct: float
+    trailing_stop_rate: float
     price_column: str = "close"
 
     def process(
@@ -191,7 +191,7 @@ class TrailingStopStage:
             {
                 "instrument_id": list(context.positions.keys()),
                 "stop_price": [
-                    cost * (1 - self.trailing_stop_pct)
+                    cost * (1 - self.trailing_stop_rate)
                     for cost in context.positions.values()
                 ],
             },

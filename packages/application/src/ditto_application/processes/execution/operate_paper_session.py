@@ -205,52 +205,55 @@ class OperatePaperSession:
                 execution=to_paper_execution_info(self._ensure_ledger(existing)),
             )
 
-        resolved = _resolve_inputs(command)
         account = self._account_journal.get_account(session.account_id)
         if account is None:
             raise AppNotFoundError(f"paper account not found: {session.account_id}")
         if account.kind is not AccountKind.PAPER:
             raise AppConflictError("paper session account is not a PAPER account")
-        paper_order = _paper_order(
-            command,
-            order=resolved.order,
-            account_id=session.account_id,
-        )
-        if governed_etf:
-            facts = _declared_facts(command)
-            expected_ledger_hash = command.expected_ledger_hash
-        else:
-            facts, expected_ledger_hash = self._derived_facts(command, account)
-        position_quantity, available_quantity, cash_available = facts
-        result = self._reality.execute(
-            paper_order=paper_order,
-            lineage=resolved.lineage,
-            rules=resolved.rules,
-            assumption=resolved.assumption,
-            context=PaperRealityContext(
-                decision_at=command.decision_at,
-                execution_at=command.execution_at,
-                settlement_date=command.settlement_date,
-                position_quantity=position_quantity,
-                available_quantity=available_quantity,
-                cash_available=cash_available,
-            ),
-        )
-        execution = PaperExecutionRecord(
-            execution_id=_execution_id(command.session_id, command.idempotency_key),
-            session_id=command.session_id,
-            account_id=session.account_id,
-            idempotency_key=command.idempotency_key,
-            request_hash=request_hash,
-            result=result,
-            assumption=resolved.assumption,
-            lineage=resolved.lineage,
-            created_at=command.decision_at,
-            expected_ledger_hash=expected_ledger_hash,
-            rule_snapshot_id=command.rule_snapshot_id,
-            rule_cutoff=command.rule_cutoff,
-            batch_request_hash=command.batch_request_hash,
-        )
+        try:
+            resolved = _resolve_inputs(command)
+            paper_order = _paper_order(
+                command,
+                order=resolved.order,
+                account_id=session.account_id,
+            )
+            if governed_etf:
+                facts = _declared_facts(command)
+                expected_ledger_hash = command.expected_ledger_hash
+            else:
+                facts, expected_ledger_hash = self._derived_facts(command, account)
+            position_quantity, available_quantity, cash_available = facts
+            result = self._reality.execute(
+                paper_order=paper_order,
+                lineage=resolved.lineage,
+                rules=resolved.rules,
+                assumption=resolved.assumption,
+                context=PaperRealityContext(
+                    decision_at=command.decision_at,
+                    execution_at=command.execution_at,
+                    settlement_date=command.settlement_date,
+                    position_quantity=position_quantity,
+                    available_quantity=available_quantity,
+                    cash_available=cash_available,
+                ),
+            )
+            execution = PaperExecutionRecord(
+                execution_id=_execution_id(command.session_id, command.idempotency_key),
+                session_id=command.session_id,
+                account_id=session.account_id,
+                idempotency_key=command.idempotency_key,
+                request_hash=request_hash,
+                result=result,
+                assumption=resolved.assumption,
+                lineage=resolved.lineage,
+                created_at=command.decision_at,
+                expected_ledger_hash=expected_ledger_hash,
+                rule_snapshot_id=command.rule_snapshot_id,
+                rule_cutoff=command.rule_cutoff,
+                batch_request_hash=command.batch_request_hash,
+            )
+        except ValueError as exc:
+            raise AppProcessError(str(exc), code="PAPER_INPUT_INVALID") from exc
         try:
             persisted = self._store.append_execution(execution)
         except PaperSessionConflictError as exc:

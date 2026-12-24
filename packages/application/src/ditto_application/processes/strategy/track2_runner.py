@@ -686,7 +686,7 @@ def _extract_breadth_map(hist: pl.DataFrame, *, close_col: str) -> dict[str, flo
             (pl.col(close_col) > pl.col("__ma20__")).cast(pl.Float64).alias("__up")
         )
         .group_by("trade_date")
-        .agg((pl.col("__up").mean() * 100.0).alias("__breadth"))
+        .agg(pl.col("__up").mean().alias("__breadth"))
     )
     for row in grouped.iter_rows(named=True):
         bval = row["__breadth"]
@@ -960,12 +960,12 @@ def _evaluate_regime_gate(
     ):
         counters.april_empty_days += 1
         return True
-    if spec.regime.breadth_min_pct is not None:
+    if spec.regime.breadth_min_ratio is not None:
         bval = causal.breadth_by_date.get(decision_date)
         if (
             bval is not None
             and math.isfinite(bval)
-            and bval < spec.regime.breadth_min_pct
+            and bval < spec.regime.breadth_min_ratio
         ):
             counters.breadth_de_risk_days += 1
             return True
@@ -1028,8 +1028,11 @@ class _StrategyBundlePlanner:
             if atr_val is None or not math.isfinite(atr_val) or atr_val <= _ZERO_TOL:
                 return False
             return close_px <= (prev_peak - stop_val * atr_val) + _ZERO_TOL
-        legacy = self._spec.regime.trailing_stop_pct
-        return legacy is not None and close_px <= prev_peak * (1.0 - legacy) + _ZERO_TOL
+        stop_rate = self._spec.regime.trailing_stop_rate
+        return (
+            stop_rate is not None
+            and close_px <= prev_peak * (1.0 - stop_rate) + _ZERO_TOL
+        )
 
     def _resolve_tracking_close(
         self,

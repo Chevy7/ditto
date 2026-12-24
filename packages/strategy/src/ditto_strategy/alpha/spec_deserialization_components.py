@@ -29,7 +29,7 @@ from ditto_strategy.errors import StrategySpecError
 __all__ = [
     "DEFAULT_MAX_WEIGHT",
     "DEFAULT_TOP_K",
-    "DEFAULT_TRAILING_STOP_PCT",
+    "DEFAULT_TRAILING_STOP_RATE",
     "deserialize_constraint",
     "deserialize_constraints",
     "deserialize_cost_model",
@@ -42,7 +42,7 @@ __all__ = [
 ]
 
 _DEFAULT_SLIPPAGE_BPS = DEFAULT_SLIPPAGE_BPS
-DEFAULT_TRAILING_STOP_PCT = 0.08
+DEFAULT_TRAILING_STOP_RATE = 0.08
 DEFAULT_MAX_WEIGHT = 0.15
 DEFAULT_TOP_K = 10
 

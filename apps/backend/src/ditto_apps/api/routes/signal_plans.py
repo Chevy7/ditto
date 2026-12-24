@@ -4,17 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppConflictError,
-    AppError,
-    AppNotFoundError,
-    AppQueryError,
-)
 from ditto_application.processes.portfolio.signal_plans import (
     BatchHoldingRequest as AppBatchHoldingRequest,
 )
@@ -33,11 +26,7 @@ from ditto_application.processes.portfolio.signal_plans import (
 )
 from fastapi import APIRouter, Header, Path, Query, status
 
-from ditto_apps.api.errors import (
-    ConflictError,
-    NotFoundError,
-    UnprocessableEntityError,
-)
+from ditto_apps.api.errors import NotFoundError
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.signal_plans import (
     BatchHoldingRequest,
@@ -65,20 +54,6 @@ from ditto_apps.models.signal_plans import (
 )
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
-
-
-def _raise_plan_http_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    if isinstance(exc, AppConflictError):
-        code = str(exc.details.get("code", "SIGNAL_PLAN_CONFLICT"))
-        raise ConflictError(str(exc), error_code=code) from exc
-    code = (
-        str(exc.details.get("code", "SIGNAL_PLAN_INVALID"))
-        if isinstance(exc, (AppCommandError, AppQueryError))
-        else "SIGNAL_PLAN_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 def _serialize_plan_view(view: SignalPlanView) -> SignalPlanDetailResponse:
@@ -159,16 +134,13 @@ async def list_signal_plans(
     status_filter: Annotated[str | None, Query(alias="status", min_length=1)] = None,
 ) -> APIResponse[SignalPlanListResponse]:
     """List persisted signal execution plans with canonical progress labels."""
-    try:
-        views = await asyncio.to_thread(
-            service.list_plans,
-            account_id=account_id,
-            signal_date=signal_date.isoformat() if signal_date is not None else None,
-            instrument_id=instrument_id,
-            status=status_filter,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    views = await asyncio.to_thread(
+        service.list_plans,
+        account_id=account_id,
+        signal_date=signal_date.isoformat() if signal_date is not None else None,
+        instrument_id=instrument_id,
+        status=status_filter,
+    )
     return APIResponse(
         read_semantics="latest_available",
         data=SignalPlanListResponse(
@@ -188,27 +160,24 @@ async def upsert_signal_plan(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Create a signal execution plan or resize an unconfirmed plan."""
-    try:
-        view = await asyncio.to_thread(
-            service.upsert_plan,
-            UpsertSignalPlanCommand(
-                plan_id=body.plan_id,
-                account_id=body.account_id,
-                signal_date=body.signal_date.isoformat(),
-                basis_close_date=body.basis_close_date.isoformat(),
-                earliest_executable_date=body.earliest_executable_date.isoformat(),
-                instrument_id=body.instrument_id,
-                side=body.side,
-                planned_shares=body.planned_shares,
-                plan_price=body.plan_price,
-                stop_price=body.stop_price,
-                target_price=body.target_price,
-                risk_1r=body.risk_1r,
-                status=body.status,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    view = await asyncio.to_thread(
+        service.upsert_plan,
+        UpsertSignalPlanCommand(
+            plan_id=body.plan_id,
+            account_id=body.account_id,
+            signal_date=body.signal_date.isoformat(),
+            basis_close_date=body.basis_close_date.isoformat(),
+            earliest_executable_date=body.earliest_executable_date.isoformat(),
+            instrument_id=body.instrument_id,
+            side=body.side,
+            planned_shares=body.planned_shares,
+            plan_price=body.plan_price,
+            stop_price=body.stop_price,
+            target_price=body.target_price,
+            risk_1r=body.risk_1r,
+            status=body.status,
+        ),
+    )
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -224,18 +193,15 @@ async def confirm_signal_plan_leg(
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Confirm one leg into ``confirmed_pending`` without touching the ledger."""
-    try:
-        view = await asyncio.to_thread(
-            service.confirm_leg,
-            ConfirmLegCommand(
-                plan_id=plan_id,
-                shares=body.shares,
-                price=body.price,
-                executed_at=body.executed_at,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    view = await asyncio.to_thread(
+        service.confirm_leg,
+        ConfirmLegCommand(
+            plan_id=plan_id,
+            shares=body.shares,
+            price=body.price,
+            executed_at=body.executed_at,
+        ),
+    )
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -250,10 +216,7 @@ async def withdraw_signal_plan_confirm(
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[WithdrawSignalPlanConfirmResponse]:
     """Clear ``confirmed_pending`` only; performs zero Manual ledger writes."""
-    try:
-        result = await asyncio.to_thread(service.withdraw_confirmation, plan_id)
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    result = await asyncio.to_thread(service.withdraw_confirmation, plan_id)
     return APIResponse(
         data=WithdrawSignalPlanConfirmResponse(
             plan=_serialize_plan_view(
@@ -282,33 +245,30 @@ async def book_signal_plan_leg(
 ) -> APIResponse[BookSignalPlanLegResponse]:
     """Book ``confirmed_pending`` to the Manual ledger and append a fill leg."""
     payload = body or BookSignalPlanLegRequest()
-    try:
-        result = await asyncio.to_thread(
-            service.book_confirmed_leg,
-            BookConfirmedLegCommand(
-                plan_id=plan_id,
-                actor=payload.actor,
-                trade_date=(
-                    payload.trade_date.isoformat()
-                    if payload.trade_date is not None
-                    else None
-                ),
-                settlement_date=(
-                    payload.settlement_date.isoformat()
-                    if payload.settlement_date is not None
-                    else None
-                ),
-                fees=payload.fees,
-                tax=payload.tax,
-                note=payload.note,
-                tags=tuple(payload.tags),
-                signal_id=payload.signal_id,
-                idempotency_key=idempotency_key,
-                executed_at=payload.executed_at,
+    result = await asyncio.to_thread(
+        service.book_confirmed_leg,
+        BookConfirmedLegCommand(
+            plan_id=plan_id,
+            actor=payload.actor,
+            trade_date=(
+                payload.trade_date.isoformat()
+                if payload.trade_date is not None
+                else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+            settlement_date=(
+                payload.settlement_date.isoformat()
+                if payload.settlement_date is not None
+                else None
+            ),
+            fees=payload.fees,
+            tax=payload.tax,
+            note=payload.note,
+            tags=tuple(payload.tags),
+            signal_id=payload.signal_id,
+            idempotency_key=idempotency_key,
+            executed_at=payload.executed_at,
+        ),
+    )
     return APIResponse(
         data=BookSignalPlanLegResponse(
             plan=_serialize_plan_view(
@@ -335,28 +295,25 @@ async def undo_last_signal_plan_leg(
 ) -> APIResponse[UndoLastSignalPlanLegResponse]:
     """Append an immutable Manual ``REVERSAL`` event for the last active booked leg."""
     payload = body or UndoLastSignalPlanLegRequest()
-    try:
-        result = await asyncio.to_thread(
-            service.undo_last_booked_leg,
-            UndoLastBookedLegCommand(
-                plan_id=plan_id,
-                actor=payload.actor,
-                trade_date=(
-                    payload.trade_date.isoformat()
-                    if payload.trade_date is not None
-                    else None
-                ),
-                settlement_date=(
-                    payload.settlement_date.isoformat()
-                    if payload.settlement_date is not None
-                    else None
-                ),
-                note=payload.note,
-                idempotency_key=idempotency_key,
+    result = await asyncio.to_thread(
+        service.undo_last_booked_leg,
+        UndoLastBookedLegCommand(
+            plan_id=plan_id,
+            actor=payload.actor,
+            trade_date=(
+                payload.trade_date.isoformat()
+                if payload.trade_date is not None
+                else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+            settlement_date=(
+                payload.settlement_date.isoformat()
+                if payload.settlement_date is not None
+                else None
+            ),
+            note=payload.note,
+            idempotency_key=idempotency_key,
+        ),
+    )
     return APIResponse(
         data=UndoLastSignalPlanLegResponse(
             plan=_serialize_plan_view(
@@ -381,10 +338,7 @@ async def veto_signal_plan(
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Veto an unconfirmed, unbooked execution plan."""
-    try:
-        view = await asyncio.to_thread(service.veto_plan, plan_id)
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    view = await asyncio.to_thread(service.veto_plan, plan_id)
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -399,10 +353,7 @@ async def unveto_signal_plan(
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Restore a vetoed execution plan back to ``pending``."""
-    try:
-        view = await asyncio.to_thread(service.unveto_plan, plan_id)
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    view = await asyncio.to_thread(service.unveto_plan, plan_id)
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -417,10 +368,7 @@ async def delete_signal_plan(
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[DeleteReceipt]:
     """Delete an unbooked signal execution plan (refuses plans with booked legs)."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_plan, plan_id)
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    deleted = await asyncio.to_thread(service.delete_plan, plan_id)
     if not deleted:
         raise NotFoundError(f"Signal plan '{plan_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=plan_id))
@@ -439,15 +387,12 @@ async def list_order_draft_batches(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> APIResponse[OrderDraftBatchListResponse]:
     """List persisted non-ledger order draft batches newest first."""
-    try:
-        rows = await asyncio.to_thread(
-            service.list_draft_batches,
-            account_id=account_id,
-            signal_date=signal_date.isoformat() if signal_date is not None else None,
-            limit=limit,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    rows = await asyncio.to_thread(
+        service.list_draft_batches,
+        account_id=account_id,
+        signal_date=signal_date.isoformat() if signal_date is not None else None,
+        limit=limit,
+    )
     return APIResponse(
         read_semantics="latest_available",
         data=OrderDraftBatchListResponse(
@@ -468,24 +413,18 @@ async def save_order_draft_batch(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
 ) -> APIResponse[OrderDraftBatchResponse]:
     """Persist one non-ledger order draft batch snapshot in ``workstation.sqlite``."""
-    try:
-        saved = await asyncio.to_thread(
-            service.save_draft_batch,
-            SaveOrderDraftBatchCommand(
-                batch_id=body.batch_id,
-                account_id=body.account_id,
-                signal_date=body.signal_date.isoformat(),
-                items=tuple(
-                    item.model_dump(mode="json", exclude_none=True)
-                    for item in body.items
-                ),
-                cash_summary=body.cash_summary.model_dump(
-                    mode="json", exclude_none=True
-                ),
+    saved = await asyncio.to_thread(
+        service.save_draft_batch,
+        SaveOrderDraftBatchCommand(
+            batch_id=body.batch_id,
+            account_id=body.account_id,
+            signal_date=body.signal_date.isoformat(),
+            items=tuple(
+                item.model_dump(mode="json", exclude_none=True) for item in body.items
             ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+            cash_summary=body.cash_summary.model_dump(mode="json", exclude_none=True),
+        ),
+    )
     return APIResponse(data=OrderDraftBatchResponse.model_validate(saved))
 
 
@@ -500,25 +439,22 @@ async def batch_simulate_signals(
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[BatchSimulateResponse]:
     """Run batch what-if simulation with fixed confirmed legs & honest VaR."""
-    try:
-        result = await asyncio.to_thread(
-            service.simulate,
-            BatchSimulateAppRequest(
-                items=tuple(_to_item_request(item) for item in body.items),
-                account_id=body.account_id,
-                as_of_date=body.as_of_date,
-                starting_cash=body.starting_cash,
-                total_equity=body.total_equity,
-                holdings=_to_holdings(body.holdings),
-                focus_plan_id=body.focus_plan_id,
-                focus_instrument_id=body.focus_instrument_id,
-                single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
-                max_industry_weight=body.max_industry_weight,
-                starting_cash_includes_booked=body.starting_cash_includes_booked,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    result = await asyncio.to_thread(
+        service.simulate,
+        BatchSimulateAppRequest(
+            items=tuple(_to_item_request(item) for item in body.items),
+            account_id=body.account_id,
+            as_of_date=body.as_of_date,
+            starting_cash=body.starting_cash,
+            total_equity=body.total_equity,
+            holdings=_to_holdings(body.holdings),
+            focus_plan_id=body.focus_plan_id,
+            focus_instrument_id=body.focus_instrument_id,
+            single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
+            max_industry_weight=body.max_industry_weight,
+            starting_cash_includes_booked=body.starting_cash_includes_booked,
+        ),
+    )
     return APIResponse(data=BatchSimulateResponse.model_validate(result))
 
 
@@ -533,22 +469,19 @@ async def veto_preview_signal(
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[VetoPreviewResponse]:
     """Preview veto cash, SW L1 industry, and conflict impact across 3 modes."""
-    try:
-        result = await asyncio.to_thread(
-            service.preview_veto,
-            VetoPreviewAppRequest(
-                mode=body.mode,
-                target=_to_item_request(body.target),
-                batch_items=tuple(_to_item_request(item) for item in body.batch_items),
-                account_id=body.account_id,
-                as_of_date=body.as_of_date,
-                starting_cash=body.starting_cash,
-                total_equity=body.total_equity,
-                holdings=_to_holdings(body.holdings),
-                single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
-                max_industry_weight=body.max_industry_weight,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_plan_http_error(exc)
+    result = await asyncio.to_thread(
+        service.preview_veto,
+        VetoPreviewAppRequest(
+            mode=body.mode,
+            target=_to_item_request(body.target),
+            batch_items=tuple(_to_item_request(item) for item in body.batch_items),
+            account_id=body.account_id,
+            as_of_date=body.as_of_date,
+            starting_cash=body.starting_cash,
+            total_equity=body.total_equity,
+            holdings=_to_holdings(body.holdings),
+            single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
+            max_industry_weight=body.max_industry_weight,
+        ),
+    )
     return APIResponse(data=VetoPreviewResponse.model_validate(result))

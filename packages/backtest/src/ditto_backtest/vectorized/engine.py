@@ -691,7 +691,7 @@ class _DayContext:
 class RegimeSignals:
     """Strictly causal market regime indicators aligned to panel dates."""
 
-    breadth_pct: FloatArray1D
+    breadth_ratio: FloatArray1D
     bench_below_ma: BoolArray1D
     macro_risk_off: BoolArray1D
 
@@ -718,9 +718,9 @@ def _compute_causal_breadth(
     exclude_col: int | None = None,
 ) -> FloatArray1D:
     t_len = len(panel.dates)
-    if panel.breadth_pct is not None:
-        return panel.breadth_pct
-    if cfg.breadth_min_pct is None:
+    if panel.breadth_ratio is not None:
+        return panel.breadth_ratio
+    if cfg.breadth_min_ratio is None:
         return np.full(t_len, np.nan, dtype=np.float64)
     close = panel.close
     finite = np.isfinite(close) & (close > _ZERO_TOL)
@@ -741,7 +741,7 @@ def _compute_causal_breadth(
     above = valid_ma & (close > ma20)
     denom = np.sum(valid_ma, axis=1)
     numer = np.sum(above, axis=1)
-    return np.where(denom > 0, (numer / np.maximum(denom, 1)) * 100.0, np.nan)
+    return np.where(denom > 0, numer / np.maximum(denom, 1), np.nan)
 
 
 def _rolling_below_ma(
@@ -862,7 +862,7 @@ def _compute_causal_regime(
                 )
 
     return _RegimeSignals(
-        breadth_pct=breadth,
+        breadth_ratio=breadth,
         bench_below_ma=bench_below,
         macro_risk_off=macro_off,
     )
@@ -1166,9 +1166,9 @@ class VectorizedBacktestEngine:
         if cfg.april_small_cap_empty and _is_april_date(exec_date):
             state.april_empty_days += 1
             return True
-        if cfg.breadth_min_pct is not None:
-            bval = float(regime.breadth_pct[sig_idx])
-            if math.isfinite(bval) and bval < cfg.breadth_min_pct:
+        if cfg.breadth_min_ratio is not None:
+            bval = float(regime.breadth_ratio[sig_idx])
+            if math.isfinite(bval) and bval < cfg.breadth_min_ratio:
                 state.breadth_de_risk_days += 1
                 return True
         if cfg.benchmark_ma_window is not None and bool(regime.bench_below_ma[sig_idx]):
@@ -1211,7 +1211,7 @@ class VectorizedBacktestEngine:
         defensive_col: int | None = None,
     ) -> BoolArray1D | None:
         mode = cfg.trailing_stop_mode
-        if sig_idx < 0 or (mode == "none" and cfg.trailing_stop_pct is None):
+        if sig_idx < 0 or (mode == "none" and cfg.trailing_stop_rate is None):
             return None
         held = (state.shares > _ZERO_TOL) & (state.peak_close > _ZERO_TOL)
         if defensive_col is not None and 0 <= defensive_col < held.size:
@@ -1232,14 +1232,14 @@ class VectorizedBacktestEngine:
             valid_atr = np.isfinite(atr_row) & (atr_row > _ZERO_TOL)
             threshold = state.peak_close - float(cfg.trailing_stop_value) * atr_row
             return held & valid_sig & valid_atr & (close_sig <= threshold + _ZERO_TOL)
-        stop_pct = (
+        stop_rate = (
             cfg.trailing_stop_value
             if mode == "hwm_pct" and cfg.trailing_stop_value is not None
-            else cfg.trailing_stop_pct
+            else cfg.trailing_stop_rate
         )
-        if stop_pct is None:
+        if stop_rate is None:
             return None
-        threshold = state.peak_close * (1.0 - float(stop_pct))
+        threshold = state.peak_close * (1.0 - float(stop_rate))
         return held & valid_sig & (close_sig <= threshold + _ZERO_TOL)
 
     def _execute_stop_sells(

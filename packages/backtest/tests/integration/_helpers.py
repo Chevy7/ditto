@@ -39,7 +39,7 @@ def build_test_etf_trend_swing_stages(
     *,
     max_positions: int = 10,
     trend_threshold: float = 0.0,
-    trailing_stop_pct: float = 0.08,
+    trailing_stop_rate: float = 0.08,
     signal_column: str = "signal_value",
     scoring_method: ScoringMethod = ScoringMethod.RANK,
     scoring_ascending: bool = True,
@@ -56,8 +56,8 @@ def build_test_etf_trend_swing_stages(
         RiskLockFilter(),
         SelectionStage(top_k=max_positions),
     ]
-    if trailing_stop_pct > 0:
-        stages.append(TrailingStopStage(trailing_stop_pct=trailing_stop_pct))
+    if trailing_stop_rate > 0:
+        stages.append(TrailingStopStage(trailing_stop_rate=trailing_stop_rate))
     return stages
 
 

@@ -1322,7 +1322,7 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
             trailing_stop_mode="atr_multiple",
             trailing_stop_value=1.5,
             defensive_asset_instrument_id=511010,
-            breadth_min_pct=50.0,
+            breadth_min_ratio=0.50,
             benchmark_ma_window=5,
             macro_regime_filter="risk_on_only",
         ),
@@ -1369,13 +1369,13 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
     # Regime overlays: breadth, benchmark MA, macro risk_on_only
     assert (
         _check_breadth_overlay(
-            panel_atr, breadth_min_pct=50.0, signal_date=dates_10[-1]
+            panel_atr, breadth_min_ratio=0.50, signal_date=dates_10[-1]
         )
         is not None
     )
     assert (
         _check_breadth_overlay(
-            panel_atr, breadth_min_pct=50.0, signal_date=date(2026, 7, 1)
+            panel_atr, breadth_min_ratio=0.50, signal_date=date(2026, 7, 1)
         )
         is None
     )

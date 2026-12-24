@@ -4,16 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated, Literal, Never
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppError,
-    AppNotFoundError,
-    AppQueryError,
-)
 from ditto_application.processes.markets.market_workspace import (
     CreateObservationCommand,
     LegacyWatchlistItemInput,
@@ -49,17 +43,6 @@ router = APIRouter(prefix="/markets", tags=["markets"])
 instruments_router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
-def _raise_market_ws_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    code = (
-        str(exc.details.get("code", "MARKET_WORKSPACE_INVALID"))
-        if isinstance(exc, (AppCommandError, AppQueryError))
-        else "MARKET_WORKSPACE_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
-
-
 @router.get(
     "/watchlist/items",
     response_model=APIResponse[WatchlistItemListResponse],
@@ -91,24 +74,21 @@ async def batch_upsert_watchlist_items(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemListResponse]:
     """Batch upsert watchlist items (including drag-and-drop sort order)."""
-    try:
-        items = await asyncio.to_thread(
-            service.batch_upsert_watchlist_items,
-            tuple(
-                UpsertWatchlistItemCommand(
-                    instrument_id=it.instrument_id,
-                    sort_order=it.sort_order,
-                    planned_entry=it.planned_entry,
-                    planned_stop=it.planned_stop,
-                    planned_target=it.planned_target,
-                    thesis=it.thesis,
-                    invalidation_condition=it.invalidation_condition,
-                )
-                for it in body.items
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    items = await asyncio.to_thread(
+        service.batch_upsert_watchlist_items,
+        tuple(
+            UpsertWatchlistItemCommand(
+                instrument_id=it.instrument_id,
+                sort_order=it.sort_order,
+                planned_entry=it.planned_entry,
+                planned_stop=it.planned_stop,
+                planned_target=it.planned_target,
+                thesis=it.thesis,
+                invalidation_condition=it.invalidation_condition,
+            )
+            for it in body.items
+        ),
+    )
     return APIResponse(
         data=WatchlistItemListResponse(
             items=tuple(WatchlistItemResponse.model_validate(item) for item in items)
@@ -128,21 +108,18 @@ async def upsert_watchlist_item(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemResponse]:
     """Insert or update one watchlist item in workstation.sqlite."""
-    try:
-        item = await asyncio.to_thread(
-            service.upsert_watchlist_item,
-            UpsertWatchlistItemCommand(
-                instrument_id=instrument_id,
-                sort_order=body.sort_order,
-                planned_entry=body.planned_entry,
-                planned_stop=body.planned_stop,
-                planned_target=body.planned_target,
-                thesis=body.thesis,
-                invalidation_condition=body.invalidation_condition,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    item = await asyncio.to_thread(
+        service.upsert_watchlist_item,
+        UpsertWatchlistItemCommand(
+            instrument_id=instrument_id,
+            sort_order=body.sort_order,
+            planned_entry=body.planned_entry,
+            planned_stop=body.planned_stop,
+            planned_target=body.planned_target,
+            thesis=body.thesis,
+            invalidation_condition=body.invalidation_condition,
+        ),
+    )
     return APIResponse(data=WatchlistItemResponse.model_validate(item))
 
 
@@ -157,10 +134,7 @@ async def delete_watchlist_item(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one watchlist item from workstation.sqlite."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_watchlist_item, instrument_id)
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    deleted = await asyncio.to_thread(service.delete_watchlist_item, instrument_id)
     if not deleted:
         raise NotFoundError(f"Watchlist item '{instrument_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=str(instrument_id)))
@@ -177,24 +151,21 @@ async def import_legacy_watchlist(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[ImportLegacyWatchlistResponse]:
     """Idempotently migrate browser localStorage watchlist items into SQLite."""
-    try:
-        res = await asyncio.to_thread(
-            service.import_legacy_watchlist,
-            tuple(
-                LegacyWatchlistItemInput(
-                    instrument_id=it.instrument_id,
-                    sort_order=it.sort_order,
-                    planned_entry=it.planned_entry,
-                    planned_stop=it.planned_stop,
-                    planned_target=it.planned_target,
-                    thesis=it.thesis,
-                    invalidation_condition=it.invalidation_condition,
-                )
-                for it in body.items
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    res = await asyncio.to_thread(
+        service.import_legacy_watchlist,
+        tuple(
+            LegacyWatchlistItemInput(
+                instrument_id=it.instrument_id,
+                sort_order=it.sort_order,
+                planned_entry=it.planned_entry,
+                planned_stop=it.planned_stop,
+                planned_target=it.planned_target,
+                thesis=it.thesis,
+                invalidation_condition=it.invalidation_condition,
+            )
+            for it in body.items
+        ),
+    )
     return APIResponse(
         data=ImportLegacyWatchlistResponse(
             imported_count=res.imported_count,
@@ -245,21 +216,18 @@ async def create_instrument_observation(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[InstrumentObservationResponse]:
     """Save an independent instrument observation with explicit dual-temporal dates."""
-    try:
-        saved = await asyncio.to_thread(
-            service.create_observation,
-            CreateObservationCommand(
-                observation_id=body.observation_id,
-                instrument_id=body.instrument_id,
-                basis_close_date=body.basis_close_date,
-                earliest_executable_date=body.earliest_executable_date,
-                source_view=body.source_view,
-                thesis=body.thesis,
-                invalidation_condition=body.invalidation_condition,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    saved = await asyncio.to_thread(
+        service.create_observation,
+        CreateObservationCommand(
+            observation_id=body.observation_id,
+            instrument_id=body.instrument_id,
+            basis_close_date=body.basis_close_date,
+            earliest_executable_date=body.earliest_executable_date,
+            source_view=body.source_view,
+            thesis=body.thesis,
+            invalidation_condition=body.invalidation_condition,
+        ),
+    )
     return APIResponse(data=InstrumentObservationResponse.model_validate(saved))
 
 
@@ -274,10 +242,7 @@ async def delete_instrument_observation(
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete one saved instrument observation."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_observation, observation_id)
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    deleted = await asyncio.to_thread(service.delete_observation, observation_id)
     if not deleted:
         raise NotFoundError(f"Observation '{observation_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=observation_id))
@@ -307,15 +272,12 @@ async def get_instrument_dual_context(
         if as_of_date is not None and phase is not None
         else None
     )
-    try:
-        view = await asyncio.to_thread(
-            service.get_instrument_dual_context,
-            instrument_id,
-            clock=clock,
-            account_id=account_id,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_market_ws_error(exc)
+    view = await asyncio.to_thread(
+        service.get_instrument_dual_context,
+        instrument_id,
+        clock=clock,
+        account_id=account_id,
+    )
 
     return APIResponse(
         data=InstrumentDualContextResponse(

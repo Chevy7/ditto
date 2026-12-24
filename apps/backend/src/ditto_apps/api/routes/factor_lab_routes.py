@@ -7,7 +7,6 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppError, AppValidationError
 from ditto_application.processes.research.factor_lab import (
     FactorCombineItemInput,
     FactorCombineUseCaseInput,
@@ -20,11 +19,7 @@ from ditto_application.processes.research.factor_lab import (
 )
 from fastapi import APIRouter, HTTPException, Query
 
-from ditto_apps.api.errors import raise_business_error
-from ditto_apps.api.routes._factor_common import (
-    raise_factor_validation_error,
-    resolve_window_clock,
-)
+from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
@@ -131,12 +126,7 @@ async def evaluate_factor_expression(
         top_k=body.top_k,
         regime_dimension=body.regime_dimension,
     )
-    try:
-        out = await asyncio.to_thread(service.evaluate, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.evaluate, req)
 
     d = out.diagnostics
     return APIResponse(
@@ -238,12 +228,7 @@ async def compute_factor_correlation_matrix(
         mask=build_tradable_mask_config(body.mask),
         preprocess=build_preprocess_config(body.preprocess),
     )
-    try:
-        mat = await asyncio.to_thread(service.compute_correlation_matrix, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    mat = await asyncio.to_thread(service.compute_correlation_matrix, req)
 
     return APIResponse(
         data=FactorCorrelationMatrixResponse(
@@ -287,12 +272,7 @@ async def combine_factors(
         ridge_rebalance_step=body.ridge_rebalance_step,
         ridge_alphas=body.ridge_alphas,
     )
-    try:
-        out = await asyncio.to_thread(service.combine, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.combine, req)
 
     return APIResponse(
         data=FactorCombineResponse(
@@ -353,25 +333,20 @@ async def upsert_custom_factor(
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[CustomFactorLibraryItemResponse]:
     """Validate and persist a custom factor expression into workstation.sqlite."""
-    try:
-        row = await asyncio.to_thread(
-            service.upsert_custom_factor,
-            FactorCustomUpsertInput(
-                name=body.name,
-                expression=body.expression,
-                asset_class=body.asset_class,
-                category=body.category,
-                description=body.description,
-                tags=body.tags,
-                last_ic=body.last_ic,
-                last_icir=body.last_icir,
-                factor_id=body.factor_id,
-            ),
-        )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    row = await asyncio.to_thread(
+        service.upsert_custom_factor,
+        FactorCustomUpsertInput(
+            name=body.name,
+            expression=body.expression,
+            asset_class=body.asset_class,
+            category=body.category,
+            description=body.description,
+            tags=body.tags,
+            last_ic=body.last_ic,
+            last_icir=body.last_icir,
+            factor_id=body.factor_id,
+        ),
+    )
     return APIResponse(data=CustomFactorLibraryItemResponse.model_validate(row))
 
 
@@ -422,18 +397,13 @@ async def register_external_signal(
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[ExternalAlphaSignalResponse]:
     """Validate and register an external Parquet/CSV alpha signal file."""
-    try:
-        row = await asyncio.to_thread(
-            service.register_external_signal_file,
-            signal_name=body.signal_name,
-            file_path=body.file_path,
-            asset_class=body.asset_class,
-            description=body.description,
-        )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    row = await asyncio.to_thread(
+        service.register_external_signal_file,
+        signal_name=body.signal_name,
+        file_path=body.file_path,
+        asset_class=body.asset_class,
+        description=body.description,
+    )
     return APIResponse(data=ExternalAlphaSignalResponse.model_validate(row))
 
 

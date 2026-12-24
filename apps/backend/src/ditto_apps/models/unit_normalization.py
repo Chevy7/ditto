@@ -23,13 +23,6 @@ def pct_to_rate_required(value: float) -> float:
     return round(float(value) / 100.0, 8)
 
 
-def rate_to_pct(value: float | None) -> float | None:
-    """Convert a 0..1 decimal rate to a 0..100 percentage value for legacy domains."""
-    if value is None:
-        return None
-    return round(float(value) * 100.0, 8)
-
-
 def decimal_pct_to_rate(value: Decimal) -> Decimal:
     """Convert a 0..100 Decimal percentage to a 0..1 Decimal rate."""
     return (value / _HUNDRED).quantize(_DEC_RATE_Q)
