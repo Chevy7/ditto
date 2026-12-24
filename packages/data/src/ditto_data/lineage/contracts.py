@@ -6,15 +6,23 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from ditto_data.catalog.contracts import DataAssetRef
-
 __all__ = [
+    "DataAssetRef",
     "DataLineageReader",
     "DataLineageRecorder",
     "LineageEvent",
     "LineageInputRef",
     "LineageOutputRef",
 ]
+
+
+@dataclass(frozen=True)
+class DataAssetRef:
+    """Stable reference to a logical data asset."""
+
+    dataset_id: str
+    namespace: str
+    partition_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

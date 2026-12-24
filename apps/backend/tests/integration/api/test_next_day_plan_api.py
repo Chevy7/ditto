@@ -32,18 +32,6 @@ from ditto_apps.api.routes.research_judgment_routes import (
     router as judgment_router,
 )
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.registry.account_review import (
-    AnalysisAccountPeriodReviewFactory,
-    AnalysisAccountPeriodReviewStoreAdapter,
-)
-from ditto_apps.registry.next_day_plan import (
-    AnalysisNextDayPlanFactory,
-    AnalysisNextDayPlanStoreAdapter,
-)
-from ditto_apps.registry.research_judgment import (
-    AnalysisResearchJudgmentFactory,
-    AnalysisResearchJudgmentStoreAdapter,
-)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -76,46 +64,39 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
         @provide
         def record_process(self) -> RecordNextDayPlan:
             return RecordNextDayPlan(
-                factory=AnalysisNextDayPlanFactory(),
-                recorder=AnalysisNextDayPlanStoreAdapter(store),
+                recorder=store,
                 clock=_clock,
-                judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
-                review_reader=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                judgment_reader=judgment_store,
+                review_reader=review_store,
             )
 
         @provide
         def plan_query(self) -> NextDayPlanQueryService:
-            return NextDayPlanQueryService(AnalysisNextDayPlanStoreAdapter(store))
+            return NextDayPlanQueryService(store)
 
         @provide
         def judgment_record_process(self) -> RecordResearchJudgment:
             return RecordResearchJudgment(
-                factory=AnalysisResearchJudgmentFactory(),
-                recorder=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+                recorder=judgment_store,
                 clock=_clock,
                 strategy_version_reader=_NoStrategyVersions(),
             )
 
         @provide
         def judgment_query(self) -> ResearchJudgmentQueryService:
-            return ResearchJudgmentQueryService(
-                AnalysisResearchJudgmentStoreAdapter(judgment_store)
-            )
+            return ResearchJudgmentQueryService(judgment_store)
 
         @provide
         def review_record_process(self) -> RecordAccountPeriodReview:
             return RecordAccountPeriodReview(
-                factory=AnalysisAccountPeriodReviewFactory(),
-                recorder=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                recorder=review_store,
                 clock=_clock,
-                judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+                judgment_reader=judgment_store,
             )
 
         @provide
         def review_query(self) -> AccountPeriodReviewQueryService:
-            return AccountPeriodReviewQueryService(
-                AnalysisAccountPeriodReviewStoreAdapter(review_store)
-            )
+            return AccountPeriodReviewQueryService(review_store)
 
     app = FastAPI()
     configure_exception_handlers(app)
@@ -353,5 +334,25 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
                 json={**_body(), "source_review_id": "research-judgment:sha256:x"},
             )
             assert malformed.status_code == 422
+
+            # Tampered persisted account_period_review fails closed as 422
+            # ACCOUNT_REVIEW_INTEGRITY_INVALID instead of leaking raw AnalysisError.
+            with pool.get_connection() as conn:
+                conn.execute(
+                    "UPDATE account_period_review SET payload_json = '{\"bad\":1}' "
+                    "WHERE review_id = ?",
+                    (review_id,),
+                )
+                conn.commit()
+            tampered = web.post(
+                "/api/v1/markets/next-day-plans",
+                json={
+                    **_body(),
+                    "next_day_plan": "篡改复盘引用校验",
+                    "source_review_id": review_id,
+                },
+            )
+            assert tampered.status_code == 422, tampered.text
+            assert tampered.json()["error_code"] == "ACCOUNT_REVIEW_INTEGRITY_INVALID"
     finally:
         pool.close_all()

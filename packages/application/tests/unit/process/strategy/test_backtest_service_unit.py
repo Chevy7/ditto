@@ -39,8 +39,7 @@ from ditto_backtest.result import (
 )
 from ditto_backtest.statistics import BacktestReport
 from ditto_backtest.steps.types import StepContext
-from ditto_data.catalog import DataAssetRef
-from ditto_data.lineage import InMemoryDataLineage
+from ditto_data.lineage import DataAssetRef, InMemoryDataLineage
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.time_context import TimeContext
 from ditto_strategy.alpha.parameters import (

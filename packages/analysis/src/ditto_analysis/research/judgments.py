@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Protocol, cast
 
-__all__ = ["ResearchJudgment"]
+__all__ = ["ResearchJudgment", "ResearchJudgmentStorePort"]
 
 _SCHEMA_VERSION = 1
 
@@ -188,8 +188,14 @@ class ResearchJudgment:
 class ResearchJudgmentStorePort(Protocol):
     """Port for reading and persisting content-addressed research judgments."""
 
-    def save(self, value: ResearchJudgment, /) -> ResearchJudgment: ...
+    def save(self, value: ResearchJudgment, /) -> ResearchJudgment:
+        """Persist a content-addressed research judgment."""
+        ...
 
-    def get(self, judgment_id: str) -> ResearchJudgment | None: ...
+    def get(self, judgment_id: str) -> ResearchJudgment | None:
+        """Return a research judgment by its content-addressed ID, or None."""
+        ...
 
-    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgment, ...]: ...
+    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgment, ...]:
+        """List the most recently created research judgments."""
+        ...

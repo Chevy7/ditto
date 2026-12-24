@@ -7,18 +7,18 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final, cast
 
+from ditto_analysis.research.backtest_divergence import (
+    BacktestDivergenceAnalysis,
+    DailyHoldingImpactInput,
+    NavPointInput,
+    TradeCostInput,
+    analyze_backtest_divergence,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import logger
 
-from ditto_application.contracts.research_workspace import (
-    AppBacktestDivergenceAnalysis,
-    AppDailyHoldingImpactInput,
-    AppNavPointInput,
-    AppTradeCostInput,
-    ResearchMathPort,
-)
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
 
@@ -39,7 +39,7 @@ class BacktestDivergenceComparisonView:
     variant_run_id: str
     baseline_strategy_id: str
     variant_strategy_id: str
-    analysis: AppBacktestDivergenceAnalysis
+    analysis: BacktestDivergenceAnalysis
 
 
 def _safe_float(value: object) -> float:
@@ -60,8 +60,8 @@ def _safe_int(value: object) -> int:
     return 0
 
 
-def _extract_nav_points(rows: list[dict[str, object]]) -> tuple[AppNavPointInput, ...]:
-    out: list[AppNavPointInput] = []
+def _extract_nav_points(rows: list[dict[str, object]]) -> tuple[NavPointInput, ...]:
+    out: list[NavPointInput] = []
     for row in rows:
         dt = row.get("trade_date")
         nav = row.get("nav")
@@ -70,28 +70,28 @@ def _extract_nav_points(rows: list[dict[str, object]]) -> tuple[AppNavPointInput
             and isinstance(nav, (int, float))
             and not isinstance(nav, bool)
         ):
-            out.append(AppNavPointInput(trade_date=dt, nav=float(nav)))
+            out.append(NavPointInput(trade_date=dt, nav=float(nav)))
     return tuple(out)
 
 
 def _extract_trade_costs(
     facade: BacktestQueryFacade,
     run_id: str,
-) -> tuple[AppTradeCostInput, ...]:
+) -> tuple[TradeCostInput, ...]:
     report = facade.get_report(run_id)
     if isinstance(report, Mapping):
         fee_stmt = report.get("fee_statement")
         if isinstance(fee_stmt, Mapping):
             raw_fills = fee_stmt.get("fills")
             if isinstance(raw_fills, list) and raw_fills:
-                fills: list[AppTradeCostInput] = []
+                fills: list[TradeCostInput] = []
                 for item in cast(list[object], raw_fills):
                     if not isinstance(item, Mapping):
                         continue
                     rec = cast(Mapping[str, object], item)
                     raw_sym = rec.get("symbol")
                     fills.append(
-                        AppTradeCostInput(
+                        TradeCostInput(
                             trade_date=str(rec.get("trade_date", "")),
                             instrument_id=_safe_int(rec.get("instrument_id")),
                             symbol=str(raw_sym) if raw_sym else None,
@@ -110,7 +110,7 @@ def _extract_trade_costs(
 
     trades = facade.get_trades(run_id=run_id)
     return tuple(
-        AppTradeCostInput(
+        TradeCostInput(
             trade_date=t.trade_date,
             instrument_id=t.instrument_id,
             symbol=t.symbol,
@@ -129,7 +129,7 @@ def _extract_trade_costs(
 
 def _apply_trades_to_qty(
     qty: dict[int, float],
-    day_trades: list[AppTradeCostInput],
+    day_trades: list[TradeCostInput],
 ) -> None:
     for tr in day_trades:
         direction = tr.direction.strip().lower()
@@ -145,10 +145,10 @@ def _apply_trades_to_qty(
 
 def _reconstruct_holdings_by_date(
     dates: list[str],
-    trades: tuple[AppTradeCostInput, ...],
+    trades: tuple[TradeCostInput, ...],
 ) -> tuple[dict[str, dict[int, float]], dict[int, str | None]]:
     """Replay fill quantities chronologically to estimate start-of-day holdings."""
-    trades_by_date: dict[str, list[AppTradeCostInput]] = {}
+    trades_by_date: dict[str, list[TradeCostInput]] = {}
     symbols: dict[int, str | None] = {}
     for t in trades:
         if t.instrument_id <= 0 or t.quantity <= 0:
@@ -225,23 +225,21 @@ class BacktestDivergenceQueryService:
         self,
         *,
         backtest_query: BacktestQueryFacade,
-        math_port: ResearchMathPort,
         lake_query: LakeQueryService | None = None,
         reference_store: ReferenceReaderPort | None = None,
     ) -> None:
         self._backtest_query = backtest_query
-        self._math = math_port
         self._lake_query = lake_query
         self._reference_store = reference_store
 
     def _compute_holding_impacts(
         self,
         *,
-        baseline_nav: tuple[AppNavPointInput, ...],
-        variant_nav: tuple[AppNavPointInput, ...],
-        baseline_trades: tuple[AppTradeCostInput, ...],
-        variant_trades: tuple[AppTradeCostInput, ...],
-    ) -> tuple[AppDailyHoldingImpactInput, ...]:
+        baseline_nav: tuple[NavPointInput, ...],
+        variant_nav: tuple[NavPointInput, ...],
+        baseline_trades: tuple[TradeCostInput, ...],
+        variant_trades: tuple[TradeCostInput, ...],
+    ) -> tuple[DailyHoldingImpactInput, ...]:
         if self._lake_query is None or (not baseline_trades and not variant_trades):
             return ()
         base_nav_map = {p.trade_date: p.nav for p in baseline_nav if p.nav > 0}
@@ -275,7 +273,7 @@ class BacktestDivergenceQueryService:
             if self._reference_store is not None
             else {}
         )
-        impacts: list[AppDailyHoldingImpactInput] = []
+        impacts: list[DailyHoldingImpactInput] = []
         for idx in range(1, len(common_dates)):
             prev_dt = common_dates[idx - 1]
             cur_dt = common_dates[idx]
@@ -304,7 +302,7 @@ class BacktestDivergenceQueryService:
                     else (var_syms.get(iid) or base_syms.get(iid))
                 )
                 impacts.append(
-                    AppDailyHoldingImpactInput(
+                    DailyHoldingImpactInput(
                         trade_date=cur_dt,
                         instrument_id=iid,
                         symbol=sym,
@@ -349,7 +347,7 @@ class BacktestDivergenceQueryService:
         )
 
         try:
-            analysis = self._math.analyze_backtest_divergence(
+            analysis = analyze_backtest_divergence(
                 baseline_nav=baseline_nav,
                 variant_nav=variant_nav,
                 baseline_trades=baseline_trades,

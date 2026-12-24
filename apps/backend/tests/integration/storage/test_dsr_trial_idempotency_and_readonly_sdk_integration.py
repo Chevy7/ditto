@@ -50,7 +50,6 @@ from ditto_apps.registry.infra.workstation_storage import (
     WORKSTATION_SQLITE_MIGRATIONS,
     initialize_workstation_storage,
 )
-from ditto_apps.registry.validation import AnalysisValidationAdapter
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -189,7 +188,6 @@ def _make_dual_speed_service(
     )
     svc = DualSpeedBacktestService(
         panel_builder=panel_builder,
-        validation=AnalysisValidationAdapter(),
         trial_counter_store=store,
         state_root=root,
     )

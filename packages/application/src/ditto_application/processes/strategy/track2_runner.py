@@ -15,6 +15,14 @@ from typing import Literal, Protocol, cast
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from ditto_analysis.review_cockpit.alpha_waterfall import (
+    DriftBlockedOrder,
+    DriftTradeFill,
+)
+from ditto_analysis.validation.deflated_sharpe import (
+    DeflatedSharpeResult,
+    compute_deflated_sharpe,
+)
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
 from ditto_backtest.lake_provider import (
@@ -99,12 +107,7 @@ from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
 
 from ditto_application.contracts.core import CostConfig
-from ditto_application.contracts.review_cockpit import (
-    AppDriftBlockedOrder,
-    AppDriftTradeFill,
-    IsolatedTrack2Snapshot,
-)
-from ditto_application.contracts.validation import DeflatedSharpeView
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import (
     AppCommandError,
     AppProcessError,
@@ -1798,7 +1801,7 @@ type _PostMetrics = tuple[
     RuleTriggerSummary,
     VectorizedBacktestResult,
     int,
-    DeflatedSharpeView,
+    DeflatedSharpeResult,
     bool,
     str,
 ]
@@ -1841,7 +1844,7 @@ def _make_post_metrics_evaluator(
                 already_persisted=prior_identical,
             )
         )
-        dsr = dual_speed.validation_port.compute_deflated_sharpe(
+        dsr = compute_deflated_sharpe(
             vec_res.daily_returns,
             n_trials=trial_count,
             trial_sharpes=trial_samples,
@@ -2218,7 +2221,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         | {int(g.instrument_id) for g in (report.order_execution_gaps or ())}
     )
     fills = tuple(
-        AppDriftTradeFill(
+        DriftTradeFill(
             trade_date=f.event_time.date(),
             instrument_id=int(f.instrument_id),
             ts_code=inst_codes.get(int(f.instrument_id), f"{int(f.instrument_id):06d}"),
@@ -2230,7 +2233,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         for f in report.fill_log
     )
     blocked = tuple(
-        AppDriftBlockedOrder(
+        DriftBlockedOrder(
             trade_date=date.fromisoformat(g.trade_date[:10]),
             instrument_id=int(g.instrument_id),
             ts_code=inst_codes.get(int(g.instrument_id), f"{int(g.instrument_id):06d}"),

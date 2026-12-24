@@ -14,6 +14,18 @@ from typing import Literal, Protocol
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from ditto_analysis.validation.cscv_pbo import CscvPboResult, compute_cscv_pbo
+from ditto_analysis.validation.deflated_sharpe import (
+    DeflatedSharpeResult,
+    compute_deflated_sharpe,
+)
+from ditto_analysis.validation.walk_forward import (
+    WalkForwardFoldMetrics,
+    WalkForwardSummary,
+    WalkForwardVerificationStatus,
+    build_walk_forward_splits,
+    summarize_walk_forward,
+)
 from ditto_backtest.tearsheet_analytics import (
     DEFAULT_CAPACITY_LEVELS,
     CapacityCurvePoint,
@@ -77,14 +89,6 @@ from ditto_strategy.trial_counter import (
     TrialScope,
 )
 
-from ditto_application.contracts.validation import (
-    CscvPboView,
-    DeflatedSharpeView,
-    ValidationToolsPort,
-    WalkForwardFoldSpec,
-    WalkForwardSummaryView,
-    WalkForwardVerificationStatus,
-)
 from ditto_application.exceptions import (
     AppCommandError,
     AppErrorCategory,
@@ -379,7 +383,7 @@ class FastScreenOutput:
 
     result: VectorizedBacktestResult
     tearsheet: TearsheetAnalytics
-    dsr: DeflatedSharpeView
+    dsr: DeflatedSharpeResult
     trial_count: int
     strategy_family: str
     elapsed_ms: float
@@ -416,8 +420,8 @@ class ParameterSweepOutput:
     """Complete 2D parameter heatmap + DSR + CSCV PBO result."""
 
     sweep: ParameterSweepResult
-    dsr: DeflatedSharpeView | None
-    pbo: CscvPboView | None
+    dsr: DeflatedSharpeResult | None
+    pbo: CscvPboResult | None
     trial_count: int
     strategy_family: str
     trial_incremented: bool = False
@@ -457,8 +461,8 @@ class WalkForwardRequest:
 class WalkForwardOutput:
     """Aggregated Walk-Forward OOS verification result + DSR."""
 
-    summary: WalkForwardSummaryView
-    dsr: DeflatedSharpeView
+    summary: WalkForwardSummary
+    dsr: DeflatedSharpeResult
     elapsed_ms: float
     verification_status: WalkForwardVerificationStatus = "verified"
     required_min_days: int | None = None
@@ -1173,14 +1177,12 @@ class DualSpeedBacktestService:
         self,
         *,
         panel_builder: FactorPanelBuilder,
-        validation: ValidationToolsPort,
         trial_counter_store: StrategyTrialCounterStorePort | None = None,
         state_root: Path | None = None,
         compiler: ExpressionCompiler | None = None,
     ) -> None:
         self._panel_builder = panel_builder
         self._trial_counter_store = trial_counter_store
-        self._validation = validation
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
         self._state_root = state_root
@@ -1193,13 +1195,8 @@ class DualSpeedBacktestService:
 
     @property
     def panel_builder(self) -> FactorPanelBuilder:
-        """Expose the configured FactorPanelBuilder for StrategyV3 Track 2."""
+        """Expose the configured FactorPanelBuilder for Track 2 evaluation."""
         return self._panel_builder
-
-    @property
-    def validation_port(self) -> ValidationToolsPort:
-        """Expose the ValidationToolsPort for StrategyV3 Track 2 DSR."""
-        return self._validation
 
     def _record_entries_idempotent(
         self,
@@ -1750,7 +1747,7 @@ class DualSpeedBacktestService:
             )
         )
 
-        dsr = self._validation.compute_deflated_sharpe(
+        dsr = compute_deflated_sharpe(
             res.daily_returns,
             n_trials=trial_count,
             trial_sharpes=trial_samples,
@@ -1777,11 +1774,11 @@ class DualSpeedBacktestService:
         *,
         trial_count: int,
         trial_samples: Sequence[float],
-    ) -> tuple[DeflatedSharpeView | None, CscvPboView | None]:
+    ) -> tuple[DeflatedSharpeResult | None, CscvPboResult | None]:
         if not sweep.cells:
             return None, None
         best_cell = max(sweep.cells, key=lambda c: c.sharpe)
-        dsr = self._validation.compute_deflated_sharpe(
+        dsr = compute_deflated_sharpe(
             best_cell.daily_returns,
             n_trials=trial_count,
             trial_sharpes=trial_samples,
@@ -1791,12 +1788,12 @@ class DualSpeedBacktestService:
             for c in sweep.cells
             if len(c.daily_returns) >= _MIN_CSCV_DATES
         ]
-        pbo: CscvPboView | None = None
+        pbo: CscvPboResult | None = None
         if len(ret_cols) >= _MIN_CSCV_TRIALS:
             min_len = min(col.size for col in ret_cols)
             if min_len >= _MIN_CSCV_DATES:
                 mat = np.column_stack([col[:min_len] for col in ret_cols])
-                pbo = self._validation.compute_cscv_pbo(mat.tolist(), n_partitions=8)
+                pbo = compute_cscv_pbo(mat.tolist(), n_partitions=8)
         return dsr, pbo
 
     def run_parameter_sweep(
@@ -2067,7 +2064,7 @@ class DualSpeedBacktestService:
 
         required_min_days = request.train_days + request.test_days
         observed_days = len(vec_panel.dates)
-        splits = self._validation.build_walk_forward_splits(
+        splits = build_walk_forward_splits(
             vec_panel.dates,
             train_days=request.train_days,
             test_days=request.test_days,
@@ -2080,7 +2077,7 @@ class DualSpeedBacktestService:
             is_etf=(request.asset_class == "etf")
         )
 
-        fold_metrics: list[WalkForwardFoldSpec] = []
+        fold_metrics: list[WalkForwardFoldMetrics] = []
         stitched_oos_by_date: dict[str, float] = {}
         for split in splits:
             check_cancel(cancel_token)
@@ -2136,7 +2133,7 @@ class DualSpeedBacktestService:
             ):
                 stitched_oos_by_date.setdefault(oos_dt, oos_ret)
             fold_metrics.append(
-                WalkForwardFoldSpec(
+                WalkForwardFoldMetrics(
                     fold_index=split.fold_index,
                     train_start=split.train_start,
                     train_end=split.train_end,
@@ -2155,7 +2152,7 @@ class DualSpeedBacktestService:
         stitched_oos_rets = [
             stitched_oos_by_date[dt] for dt in sorted(stitched_oos_by_date)
         ]
-        summary = self._validation.summarize_walk_forward(
+        summary = summarize_walk_forward(
             fold_metrics,
             combined_oos_daily_returns=stitched_oos_rets,
             required_min_days=required_min_days,
@@ -2171,7 +2168,7 @@ class DualSpeedBacktestService:
                 required_min_days=required_min_days,
             )
         )
-        dsr = self._validation.compute_deflated_sharpe(
+        dsr = compute_deflated_sharpe(
             stitched_oos_rets,
             n_trials=trial_count,
             trial_sharpes=trial_samples,

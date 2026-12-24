@@ -8,6 +8,48 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
+from ditto_analysis.review_cockpit.alpha_waterfall import (
+    ExecutionAlphaWaterfall,
+    OverrideTradeInput,
+    TimingTradeInput,
+    compute_execution_alpha_waterfall,
+)
+from ditto_analysis.review_cockpit.brinson import (
+    BrinsonAttributionReport,
+    ContributionInput,
+    ContributionItem,
+    SegmentReturnInput,
+    SegmentReturnSummary,
+    StyleAttributionReport,
+    compute_brinson_attribution,
+    compute_segment_returns,
+    compute_style_attribution,
+    compute_top_contributors,
+)
+from ditto_analysis.review_cockpit.calendar_heatmap import (
+    CalendarDayCell,
+    CalendarFillInput,
+    CalendarPlanInput,
+    CalendarReviewInput,
+    compute_pnl_discipline_calendar,
+)
+from ditto_analysis.review_cockpit.tag_expectancy import (
+    TagExpectancyRow,
+    compute_tag_expectancy,
+)
+from ditto_analysis.review_cockpit.trade_replay import (
+    IctFvgZone,
+    OhlcBar,
+    RelativeVolumePoint,
+    SwingPoint,
+    TradeReplayInput,
+    TradeReplayMetrics,
+    compute_relative_volume,
+    compute_trade_replay_metrics,
+    detect_ict_fvg,
+    detect_swing_points,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
     latest_series_value_on_or_before,
@@ -50,29 +92,6 @@ from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
 
 from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.contracts.next_day_plan import NextDayPlanReader
-from ditto_application.contracts.review_cockpit import (
-    AppBrinsonReport,
-    AppCalendarDayCell,
-    AppCalendarFillInput,
-    AppCalendarPlanInput,
-    AppCalendarReviewInput,
-    AppContributionInput,
-    AppContributionItem,
-    AppExecutionAlphaWaterfall,
-    AppIctFvgZone,
-    AppOhlcBar,
-    AppOverrideTradeInput,
-    AppRelativeVolumePoint,
-    AppSegmentReturnInput,
-    AppSegmentReturnSummary,
-    AppStyleAttributionReport,
-    AppSwingPoint,
-    AppTagExpectancyRow,
-    AppTimingTradeInput,
-    AppTradeReplayInput,
-    AppTradeReplayMetrics,
-    ReviewCockpitMathPort,
-)
 from ditto_application.exceptions import AppQueryError, AppValidationError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries._review_cockpit_attribution import (
@@ -152,7 +171,7 @@ class _WaterfallInputs:
     start_prices: dict[InstrumentId, Decimal]
     end_prices: dict[InstrumentId, Decimal]
     period_events: tuple[AccountEvent, ...]
-    trades: tuple[AppTradeReplayMetrics, ...]
+    trades: tuple[TradeReplayMetrics, ...]
     cash_identity: CashIdentitySummary
     nav_basis: float
 
@@ -167,7 +186,7 @@ class _BrinsonInputs:
     opening_snap: PortfolioSnapshot
     ending_snap: PortfolioSnapshot
     period_events: tuple[AccountEvent, ...]
-    trades: tuple[AppTradeReplayMetrics, ...]
+    trades: tuple[TradeReplayMetrics, ...]
     nav_basis: float
     start_date: date
     end_date: date
@@ -209,14 +228,14 @@ class ReviewCockpitView:
     end_date: date
     cash_identity: CashIdentitySummary
     comparability: ReviewComparability
-    alpha_waterfall: AppExecutionAlphaWaterfall | None
-    brinson: AppBrinsonReport
-    top_contributors: tuple[AppContributionItem, ...]
-    segment_returns: tuple[AppSegmentReturnSummary, ...]
+    alpha_waterfall: ExecutionAlphaWaterfall | None
+    brinson: BrinsonAttributionReport
+    top_contributors: tuple[ContributionItem, ...]
+    segment_returns: tuple[SegmentReturnSummary, ...]
     plan_deviations: tuple[PlanDeviationItem, ...]
     trade_count: int
     r_sample_count: int
-    style_attribution: AppStyleAttributionReport | None = None
+    style_attribution: StyleAttributionReport | None = None
     twr_rate: float | None = None
     mwr_xirr_rate: float | None = None
     equity_conservation: SevenTermEquityConservation | None = None
@@ -227,10 +246,10 @@ class TradeOverlayBundle:
     """PIT-safe PA/ICT/Smart-Money overlays for one instrument during replay."""
 
     instrument_id: int
-    bars: tuple[AppOhlcBar, ...]
-    swing_points: tuple[AppSwingPoint, ...]
-    fvg_zones: tuple[AppIctFvgZone, ...]
-    relative_volume: tuple[AppRelativeVolumePoint, ...]
+    bars: tuple[OhlcBar, ...]
+    swing_points: tuple[SwingPoint, ...]
+    fvg_zones: tuple[IctFvgZone, ...]
+    relative_volume: tuple[RelativeVolumePoint, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +259,7 @@ class ReviewTradesView:
     account_id: str
     start_date: date
     end_date: date
-    trades: tuple[AppTradeReplayMetrics, ...]
+    trades: tuple[TradeReplayMetrics, ...]
     overlays_by_instrument: tuple[TradeOverlayBundle, ...]
 
 
@@ -304,7 +323,6 @@ class ReviewCockpitQueryService:
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
         signal_store: EodSignalStorePort,
-        math_port: ReviewCockpitMathPort,
         readers: ReviewCockpitReaders,
         strategy_store: StrategySpecStorePort | None = None,
     ) -> None:
@@ -314,7 +332,6 @@ class ReviewCockpitQueryService:
         self._veto_store: SignalVetoStorePort | None = readers.veto_store
         self._signal_store = signal_store
         self._plan_reader = readers.plan_reader
-        self._math = math_port
         self._review_reader = readers.review_reader
         self._strategy_store = strategy_store
         self._rebuilder = AccountLedgerRebuilder()
@@ -639,11 +656,9 @@ class ReviewCockpitQueryService:
                     TradeOverlayBundle(
                         instrument_id=iid,
                         bars=bars,
-                        swing_points=self._math.detect_swings(
-                            bars, as_of_date=end_date
-                        ),
-                        fvg_zones=self._math.detect_fvg(bars, as_of_date=end_date),
-                        relative_volume=self._math.compute_relative_volume(
+                        swing_points=detect_swing_points(bars, as_of_date=end_date),
+                        fvg_zones=detect_ict_fvg(bars, as_of_date=end_date),
+                        relative_volume=compute_relative_volume(
                             bars, as_of_date=end_date
                         ),
                     )
@@ -662,7 +677,7 @@ class ReviewCockpitQueryService:
         account_id: str,
         start_date: date,
         end_date: date,
-    ) -> tuple[AppTagExpectancyRow, ...]:
+    ) -> tuple[TagExpectancyRow, ...]:
         """Compute PA/ICT/Wyckoff & discipline tag expectancy strictly over 1R>0."""
         view = self.list_trades(
             account_id=account_id,
@@ -671,7 +686,7 @@ class ReviewCockpitQueryService:
             include_overlays=False,
         )
         try:
-            return self._math.compute_tag_expectancy(view.trades)
+            return compute_tag_expectancy(view.trades)
         except ValueError as exc:
             raise AppValidationError(
                 str(exc),
@@ -684,7 +699,7 @@ class ReviewCockpitQueryService:
         account_id: str,
         start_date: date,
         end_date: date,
-    ) -> tuple[AppCalendarDayCell, ...]:
+    ) -> tuple[CalendarDayCell, ...]:
         """Build review calendar heatmap with realized PnL, discipline & notes."""
         try:
             return self._get_calendar_impl(
@@ -692,6 +707,12 @@ class ReviewCockpitQueryService:
                 start_date=start_date,
                 end_date=end_date,
             )
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="ACCOUNT_REVIEW_INTEGRITY_INVALID",
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
         except ValueError as exc:
             raise AppValidationError(
                 str(exc),
@@ -704,7 +725,7 @@ class ReviewCockpitQueryService:
         account_id: str,
         start_date: date,
         end_date: date,
-    ) -> tuple[AppCalendarDayCell, ...]:
+    ) -> tuple[CalendarDayCell, ...]:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
         effective_visible = self._resolve_effective_for_stream(
@@ -719,7 +740,7 @@ class ReviewCockpitQueryService:
             end_prices=end_prices,
         )
         fills = [
-            AppCalendarFillInput(
+            CalendarFillInput(
                 trade_date=t.exit_date or t.entry_date,
                 realized_pnl=t.net_pnl if t.is_closed else 0.0,
                 total_pnl=t.net_pnl,
@@ -729,7 +750,7 @@ class ReviewCockpitQueryService:
         ]
         target_ids = self._resolve_target_account_ids(account_id)
         plans = [
-            AppCalendarPlanInput(
+            CalendarPlanInput(
                 observation_date=p.observation_date,
                 plan_id=p.plan_id,
             )
@@ -737,7 +758,7 @@ class ReviewCockpitQueryService:
             if p.account_id in target_ids
             and start_date <= p.observation_date <= end_date
         ]
-        reviews: list[AppCalendarReviewInput] = []
+        reviews: list[CalendarReviewInput] = []
         if self._review_reader is not None:
             for rev in self._review_reader.list_recent(limit=200):
                 if rev.account_id not in target_ids:
@@ -745,12 +766,12 @@ class ReviewCockpitQueryService:
                 if rev.end_date < start_date or rev.start_date > end_date:
                     continue
                 reviews.append(
-                    AppCalendarReviewInput(
+                    CalendarReviewInput(
                         review_date=min(rev.end_date, end_date),
                         has_note=True,
                     )
                 )
-        return self._math.compute_calendar(
+        return compute_pnl_discipline_calendar(
             fills=fills,
             plans=plans,
             reviews=reviews,
@@ -976,12 +997,12 @@ class ReviewCockpitQueryService:
         return self._vwap_by_key(sig_notional), self._vwap_by_key(day_notional)
 
     @staticmethod
-    def _build_override_inputs(ctx: _WaterfallInputs) -> list[AppOverrideTradeInput]:
-        override_inputs: list[AppOverrideTradeInput] = []
+    def _build_override_inputs(ctx: _WaterfallInputs) -> list[OverrideTradeInput]:
+        override_inputs: list[OverrideTradeInput] = []
         for trade in ctx.trades:
             if trade.signal_id is None:
                 override_inputs.append(
-                    AppOverrideTradeInput(
+                    OverrideTradeInput(
                         trade_id=trade.trade_id,
                         kind="discretionary",
                         estimated_return_impact=trade.net_pnl / ctx.nav_basis,
@@ -1000,7 +1021,7 @@ class ReviewCockpitQueryService:
                         / ctx.nav_basis
                     )
                     override_inputs.append(
-                        AppOverrideTradeInput(
+                        OverrideTradeInput(
                             trade_id=trade.trade_id,
                             kind="early_exit",
                             estimated_return_impact=cf_delta,
@@ -1011,13 +1032,13 @@ class ReviewCockpitQueryService:
     def _collect_timing_and_overrides(
         self,
         ctx: _WaterfallInputs,
-    ) -> tuple[list[AppTimingTradeInput], list[AppOverrideTradeInput]]:
+    ) -> tuple[list[TimingTradeInput], list[OverrideTradeInput]]:
         if ctx.nav_basis <= _EPS:
             return [], []
         paper_by_sig, paper_by_day = self._load_paper_fill_reference_map(
             ctx.paper_account_id, ctx.start_date, ctx.end_date
         )
-        timing_inputs: list[AppTimingTradeInput] = []
+        timing_inputs: list[TimingTradeInput] = []
         for ev in ctx.period_events:
             eff_type = ev.replacement_event_type or ev.event_type
             if (
@@ -1038,7 +1059,7 @@ class ReviewCockpitQueryService:
             if paper_px is None or paper_px <= _EPS:
                 continue
             timing_inputs.append(
-                AppTimingTradeInput(
+                TimingTradeInput(
                     trade_id=ev.event_id,
                     instrument_id=iid,
                     direction=direction,
@@ -1096,7 +1117,7 @@ class ReviewCockpitQueryService:
     def _build_alpha_waterfall(
         self,
         ctx: _WaterfallInputs,
-    ) -> tuple[ReviewComparability, AppExecutionAlphaWaterfall | None]:
+    ) -> tuple[ReviewComparability, ExecutionAlphaWaterfall | None]:
         missing: list[str] = []
         manual_twr = self._account_period_twr(
             account_id=ctx.account_id,
@@ -1182,7 +1203,7 @@ class ReviewCockpitQueryService:
             )
 
         timing_inputs, override_inputs = self._collect_timing_and_overrides(ctx)
-        waterfall = self._math.compute_waterfall(
+        waterfall = compute_execution_alpha_waterfall(
             model_return=model_ret,
             paper_return=paper_ret,
             manual_return=manual_ret,
@@ -1204,7 +1225,7 @@ class ReviewCockpitQueryService:
     @staticmethod
     def _period_buy_and_closed_maps(
         period_events: tuple[AccountEvent, ...],
-        trades: tuple[AppTradeReplayMetrics, ...],
+        trades: tuple[TradeReplayMetrics, ...],
     ) -> tuple[dict[int, float], dict[int, float]]:
         buy_cost_by_iid: dict[int, float] = {}
         for ev in period_events:
@@ -1233,10 +1254,10 @@ class ReviewCockpitQueryService:
         *,
         rebuilder: AccountLedgerRebuilder | None = None,
     ) -> tuple[
-        AppBrinsonReport,
-        tuple[AppContributionItem, ...],
-        tuple[AppSegmentReturnSummary, ...],
-        AppStyleAttributionReport | None,
+        BrinsonAttributionReport,
+        tuple[ContributionItem, ...],
+        tuple[SegmentReturnSummary, ...],
+        StyleAttributionReport | None,
     ]:
         ind_map = load_industry_map(self._lake_query, ctx.end_date)
         mv_map = load_market_cap_cny_map(self._lake_query, ctx.end_date)
@@ -1258,8 +1279,8 @@ class ReviewCockpitQueryService:
         all_iids = sorted(
             set(open_pos) | set(end_pos) | set(closed_pnl_by_iid) | set(buy_cost_by_iid)
         )
-        contrib_inputs: list[AppContributionInput] = []
-        segment_obs: list[AppSegmentReturnInput] = []
+        contrib_inputs: list[ContributionInput] = []
+        segment_obs: list[SegmentReturnInput] = []
 
         for iid in all_iids:
             op = open_pos.get(iid)
@@ -1275,7 +1296,7 @@ class ReviewCockpitQueryService:
             ind = ind_map.get(iid, "Unclassified")
             meta = inst_meta.get(iid)
             contrib_inputs.append(
-                AppContributionInput(
+                ContributionInput(
                     instrument_id=iid,
                     ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
                     name=meta.name if meta is not None else f"Instrument-{iid}",
@@ -1290,8 +1311,8 @@ class ReviewCockpitQueryService:
                 if cap_cny is not None
                 else "未分类市值"
             )
-            segment_obs.append(AppSegmentReturnInput(cap_label, "market_cap", pos_ret))
-            segment_obs.append(AppSegmentReturnInput(ind, "industry", pos_ret))
+            segment_obs.append(SegmentReturnInput(cap_label, "market_cap", pos_ret))
+            segment_obs.append(SegmentReturnInput(ind, "industry", pos_ret))
 
         assembly_ctx = BrinsonAssemblyContext(
             account=ctx.account,
@@ -1305,7 +1326,7 @@ class ReviewCockpitQueryService:
             benchmark_index_code=ctx.benchmark_index_code,
         )
         brinson_inputs = build_multi_period_brinson_inputs(assembly_ctx)
-        raw_brinson = self._math.compute_brinson(brinson_inputs.periods)
+        raw_brinson = compute_brinson_attribution(brinson_inputs.periods)
         brinson = replace(
             raw_brinson,
             benchmark_index_code=brinson_inputs.benchmark_index_code,
@@ -1314,14 +1335,10 @@ class ReviewCockpitQueryService:
         )
         style_periods = build_multi_period_style_attribution_inputs(assembly_ctx)
         style_attribution = (
-            self._math.compute_style_attribution(style_periods)
-            if style_periods
-            else None
+            compute_style_attribution(style_periods) if style_periods else None
         )
-        top_contributors = self._math.compute_top_contributors(contrib_inputs, top_n=10)
-        segment_returns = (
-            self._math.compute_segment_returns(segment_obs) if segment_obs else ()
-        )
+        top_contributors = compute_top_contributors(contrib_inputs, top_n=10)
+        segment_returns = compute_segment_returns(segment_obs) if segment_obs else ()
         return brinson, top_contributors, segment_returns, style_attribution
 
     def _build_plan_deviations(
@@ -1406,7 +1423,7 @@ class ReviewCockpitQueryService:
         matched_qty: Decimal,
         exit_date: date,
         meta: InstrumentMasterRow | None,
-    ) -> AppTradeReplayInput:
+    ) -> TradeReplayInput:
         entry_ev = lot.event
         entry_ratio = (
             float(matched_qty / lot.original_qty) if lot.original_qty > 0 else 1.0
@@ -1423,7 +1440,7 @@ class ReviewCockpitQueryService:
                 else None
             )
         )
-        return AppTradeReplayInput(
+        return TradeReplayInput(
             trade_id=trade_id,
             instrument_id=iid,
             ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
@@ -1466,12 +1483,12 @@ class ReviewCockpitQueryService:
         entry_date: date,
         mtm_price: float,
         meta: InstrumentMasterRow | None,
-    ) -> AppTradeReplayInput:
+    ) -> TradeReplayInput:
         entry_ev = lot.event
         rem_ratio = (
             float(lot.remaining_qty / lot.original_qty) if lot.original_qty > 0 else 1.0
         )
-        return AppTradeReplayInput(
+        return TradeReplayInput(
             trade_id=entry_ev.event_id,
             instrument_id=iid,
             ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
@@ -1518,8 +1535,8 @@ class ReviewCockpitQueryService:
         lots: list[_OpenLot],
         meta: InstrumentMasterRow | None,
         emit: bool,
-    ) -> list[AppTradeReplayInput]:
-        out: list[AppTradeReplayInput] = []
+    ) -> list[TradeReplayInput]:
+        out: list[TradeReplayInput] = []
         sell_rem = sell_ev.quantity
         leg_idx = 0
         while sell_rem > Decimal("0") and lots:
@@ -1558,8 +1575,8 @@ class ReviewCockpitQueryService:
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
-    ) -> list[AppTradeReplayInput]:
-        out: list[AppTradeReplayInput] = []
+    ) -> list[TradeReplayInput]:
+        out: list[TradeReplayInput] = []
         for (_acct_id, iid), lots in sorted(open_lots.items()):
             meta = inst_meta.get(iid)
             for lot in lots:
@@ -1587,14 +1604,14 @@ class ReviewCockpitQueryService:
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
-    ) -> tuple[AppTradeReplayMetrics, ...]:
+    ) -> tuple[TradeReplayMetrics, ...]:
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
         # Key FIFO open lots by (account_id, instrument_id) so ALL_MANUAL never
         # cross-matches sells in Manual-B against opening lots in Manual-A.
         open_lots: dict[tuple[str, int], list[_OpenLot]] = {}
-        replay_inputs: list[AppTradeReplayInput] = []
+        replay_inputs: list[TradeReplayInput] = []
 
         for ev in effective_events:
             if ev.instrument_id is None:
@@ -1658,12 +1675,12 @@ class ReviewCockpitQueryService:
                 min(prev, inp.entry_date) if prev is not None else inp.entry_date
             )
 
-        bars_cache: dict[int, tuple[AppOhlcBar, ...]] = {
+        bars_cache: dict[int, tuple[OhlcBar, ...]] = {
             iid: self._load_ohlc_bars(iid, min_d, end_date)
             for iid, min_d in min_entry_by_iid.items()
         }
         return tuple(
-            self._math.compute_trade_replay(
+            compute_trade_replay_metrics(
                 inp,
                 bars_cache[inp.instrument_id],
                 as_of_date=end_date,
@@ -1837,7 +1854,7 @@ class ReviewCockpitQueryService:
         instrument_id: int,
         start_date: date,
         end_date: date,
-    ) -> tuple[AppOhlcBar, ...]:
+    ) -> tuple[OhlcBar, ...]:
         clock = QueryClock.post_close(end_date)
         for dataset in ("eq_bar_daily", "etf_bar_daily"):
             df = self._lake_query.query(
@@ -1850,14 +1867,14 @@ class ReviewCockpitQueryService:
             if df.is_empty():
                 continue
             ordered = df.sort("trade_date")
-            bars: list[AppOhlcBar] = []
+            bars: list[OhlcBar] = []
             for r in ordered.iter_rows(named=True):
                 td = r["trade_date"]
                 parsed_d = td if isinstance(td, date) else date.fromisoformat(str(td))
                 c = float(r.get("close") or 0.0)
                 o = float(r.get("open") or c)
                 bars.append(
-                    AppOhlcBar(
+                    OhlcBar(
                         trade_date=parsed_d,
                         open=o,
                         high=float(r.get("high") or max(o, c)),

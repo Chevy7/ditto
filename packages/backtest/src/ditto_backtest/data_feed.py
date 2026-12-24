@@ -44,12 +44,10 @@ QUOTE_PRICE_COLUMNS = ("open", "high", "low", "close")
 
 _SOURCE_SNAPSHOT_ID_COLUMN = "source_snapshot_id"
 
-# 基本面快照函数类型 — backtest 只委托；PIT 查询/因子计算由 application 层闭包提供。
-# 与 ditto_application.processes.execution.fundamental_snapshot 同型（结构相等）。
+# 基本面快照函数类型 — backtest 只委托；PIT 查询/因子计算由数据湖 provider 提供。
 FundamentalSnapshotFn = Callable[[Sequence[InstrumentId], date], pl.DataFrame]
 
-# 分类快照函数类型 — backtest 只委托；PIT 行业查询由 application 层闭包提供。
-# 与 ditto_application.processes.execution.classification_snapshot 同型（结构相等）。
+# 分类快照函数类型 — backtest 只委托；PIT 行业查询由数据湖 provider 提供。
 ClassificationSnapshotFn = Callable[[Sequence[InstrumentId], date], pl.DataFrame]
 
 

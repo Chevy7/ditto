@@ -2,31 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
+from typing import Literal
 
 from ditto_data.catalog import (
-    DataCatalogReader,
     DatasetMetadata,
     default_dataset_metadata,
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.services.lake_market import LakeMarketReader
 
-from ditto_application.queries.catalog_source_health import (
-    CatalogFreshnessStatus,
-    assess_catalog_freshness,
-    latest_catalog_entry_for_dataset,
-)
-
 __all__ = [
+    "CatalogFreshnessStatus",
     "DatasetMaturitySummary",
     "DatasetStatus",
     "HistoryItem",
     "IngestionStatusQueryFacade",
     "summarize_status_by_maturity",
 ]
+
+type CatalogFreshnessStatus = Literal["fresh", "stale", "missing", "not_applicable"]
 
 _LEGACY_TO_LAKE_KEY: dict[str, str] = {
     "stock_daily": "eq_bar_daily",
@@ -181,16 +177,8 @@ def summarize_status_by_maturity(
 class IngestionStatusQueryFacade:
     """摄取状态查询编排（基于 Tier 2 ``LakeCatalogStore`` watermarks & runs）。"""
 
-    def __init__(
-        self,
-        lake_market: LakeMarketReader,
-        data_catalog_reader: DataCatalogReader | None = None,
-        *,
-        now: Callable[[], datetime] | None = None,
-    ) -> None:
+    def __init__(self, lake_market: LakeMarketReader) -> None:
         self._lake_market = lake_market
-        self._data_catalog_reader = data_catalog_reader
-        self._now = now or _utcnow
 
     def get_status(self, datasets: list[str]) -> list[DatasetStatus]:
         """获取各数据集的最新 Lake v2 水位与摄取状态."""
@@ -232,9 +220,6 @@ class IngestionStatusQueryFacade:
                 else (wm.updated_at if wm is not None else None)
             )
 
-            catalog_entry = latest_catalog_entry_for_dataset(
-                self._data_catalog_reader, dataset
-            )
             freshness_status: CatalogFreshnessStatus
             sla_hours = metadata.freshness_sla_hours if metadata is not None else None
             freshness_at: datetime | None = None
@@ -242,19 +227,7 @@ class IngestionStatusQueryFacade:
             schema_hash: str | None = None
             catalog_row_count: int | None = None
 
-            if catalog_entry is not None:
-                assessed = assess_catalog_freshness(
-                    dataset=dataset,
-                    catalog_entry=catalog_entry,
-                    now=self._now,
-                )
-                freshness_status = assessed.status
-                sla_hours = assessed.sla_hours
-                freshness_at = catalog_entry.freshness_at
-                storage_uri = catalog_entry.storage_uri
-                schema_hash = catalog_entry.schema.schema_hash
-                catalog_row_count = catalog_entry.schema.row_count
-            elif wm is not None:
+            if wm is not None:
                 freshness_status = _watermark_to_freshness(wm.status, wm.optional_skip)
                 try:
                     freshness_at = datetime.fromisoformat(
@@ -265,6 +238,8 @@ class IngestionStatusQueryFacade:
                 storage_uri = f"lake-v2://{lake_key}"
                 schema_hash = f"gen-{wm.lake_generation_id}"
                 catalog_row_count = wm.row_count
+            elif sla_hours is None and metadata is not None:
+                freshness_status = "not_applicable"
             else:
                 freshness_status = "missing"
 
@@ -332,10 +307,6 @@ def _watermark_to_freshness(status: str, optional_skip: bool) -> CatalogFreshnes
     if status in {"degraded", "empty_suspect"}:
         return "stale"
     return "missing"
-
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 def _dataset_maturity_warning(metadata: DatasetMetadata | None) -> str | None:

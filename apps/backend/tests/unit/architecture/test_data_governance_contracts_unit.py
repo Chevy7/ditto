@@ -53,12 +53,18 @@ REMOVED_GOVERNANCE_MODULES = (
     "ditto_application.source_fallback_policy_state",
     "ditto_application.source_fallback_policy_effect",
     "ditto_application.processes.materialization.r2_seed_smoke",
+    "ditto_data.catalog.contracts",
+    "ditto_data.catalog.sqlite_store",
+    "ditto_data.catalog.storage_policy",
+    "ditto_data.catalog.store",
+    "ditto_data.runtime",
+    "ditto_data.runtime.instrument_id_allocator",
+    "ditto_application.queries.catalog",
+    "ditto_application.queries.catalog_source_health",
+    "ditto_application.queries.lineage",
 )
 
-CONTRACT_MODULES = (
-    "packages/data/src/ditto_data/catalog/contracts.py",
-    "packages/data/src/ditto_data/lineage/contracts.py",
-)
+CONTRACT_MODULES = ("packages/data/src/ditto_data/lineage/contracts.py",)
 
 PRODUCTION_CODE_DIRS = (
     Path("packages/application/src"),
@@ -109,16 +115,11 @@ GOVERNANCE_CONTRACT_NAMES = {
 
 LOCAL_CONTRACT_EXPORTS = {
     "packages/data/src/ditto_data/catalog/__init__.py": {
-        "DataAssetRef",
-        "DataCatalogEntry",
-        "DataCatalogReader",
-        "DataCatalogWriter",
-        "DataSchemaFingerprint",
         "DatasetMetadata",
-        "InMemoryDataCatalog",
         "default_dataset_metadata",
     },
     "packages/data/src/ditto_data/lineage/__init__.py": {
+        "DataAssetRef",
         "DataLineageReader",
         "DataLineageRecorder",
         "InMemoryDataLineage",
@@ -130,9 +131,7 @@ LOCAL_CONTRACT_EXPORTS = {
 
 LOCAL_CONTRACT_IMPORTS = {
     "packages/data/src/ditto_data/catalog/__init__.py": {
-        "ditto_data.catalog.contracts",
         "ditto_data.catalog.metadata",
-        "ditto_data.catalog.store",
     },
     "packages/data/src/ditto_data/lineage/__init__.py": {
         "ditto_data.lineage.contracts",
@@ -269,12 +268,17 @@ def test_relative_import_from_package_records_imported_alias_module(
     assert "ditto_data.storage" in _imported_modules(contract_path)
 
 
+def _module_exists(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
 def test_removed_governance_modules_stay_deleted() -> None:
     """Issue #392: deleted governance workflows must not silently reappear."""
     present = [
-        module
-        for module in REMOVED_GOVERNANCE_MODULES
-        if importlib.util.find_spec(module) is not None
+        module for module in REMOVED_GOVERNANCE_MODULES if _module_exists(module)
     ]
 
     assert present == []

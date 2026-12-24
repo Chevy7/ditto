@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 from typing import assert_type
 
 import pytest
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
+    DataAssetRef,
     DataLineageReader,
     DataLineageRecorder,
     LineageEvent,

@@ -10,11 +10,7 @@ from typing import cast
 
 import polars as pl
 import pytest
-from ditto_application.contracts.review_cockpit import (
-    AppLiveBacktestDriftInput,
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
-)
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.live_backtest_drift import (
@@ -64,31 +60,6 @@ from ditto_strategy.specs.store import (
 )
 
 NOW = datetime(2026, 5, 1, 9, 0, tzinfo=UTC)
-
-
-class _StubDriftMath:
-    def __init__(self) -> None:
-        self.last_input: AppLiveBacktestDriftInput | None = None
-
-    def compute_live_backtest_drift(
-        self, inputs: AppLiveBacktestDriftInput
-    ) -> AppLiveBacktestDriftReport:
-        self.last_input = inputs
-        return AppLiveBacktestDriftReport(
-            aligned_days=len(inputs.daily_navs),
-            paper_cumulative_return=0.05,
-            backtest_cumulative_return=0.04,
-            total_cumulative_drift=0.01,
-            data_revision_drift=0.0,
-            fill_price_spread_drift=0.005,
-            missed_fill_drift=0.005,
-            unexplained_residual=0.0,
-            identity_error=0.0,
-            dominant_cause="fill_price_spread",
-            daily_points=(),
-            trade_mismatches=(),
-            revision_events=tuple(inputs.revision_events),
-        )
 
 
 class _StubLakeQuery:
@@ -222,14 +193,12 @@ def test_drift_account_strategy_window_and_spec_resolution_errors(
         _setup_stores(tmp_path)
     )
     try:
-        math_port = _StubDriftMath()
         svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, _StubLakeQuery(reference_store=control)),
             catalog_store=cat_store,
             strategy_store=spec_store,
-            drift_math=math_port,
             backends=DriftBacktestBackends(signal_store=sig_store),
         )
 
@@ -368,6 +337,7 @@ def test_drift_account_strategy_window_and_spec_resolution_errors(
 
 def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise persisted run, blocked orders, signal version fallback & halts."""
     control, cat_store, journal, paper_store, spec_store, sig_store, pool = (
@@ -522,14 +492,12 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
 
         # Empty persisted NAV raises BACKTEST_RUN_NOT_FOUND
         empty_bt = _StubBacktestQuery(nav_rows=[], trades=[])
-        math_port = _StubDriftMath()
         svc_empty = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
             catalog_store=cat_store,
             strategy_store=spec_store,
-            drift_math=math_port,
             backends=DriftBacktestBackends(
                 backtest_query=cast(BacktestQueryFacade, empty_bt),
                 signal_store=sig_store,
@@ -581,7 +549,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             lake_query=cast(LakeQueryService, lake),
             catalog_store=cat_store,
             strategy_store=spec_store,
-            drift_math=math_port,
             backends=DriftBacktestBackends(
                 backtest_query=cast(BacktestQueryFacade, bt_query),
                 signal_store=sig_store,
@@ -590,11 +557,10 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
         view = svc.get_drift(paper_account_id="paper-2", backtest_run_id="run-ok")
         assert view.backtest_source == "persisted_run"
         assert view.strategy_id == "s-live"
-        assert math_port.last_input is not None
-        assert len(math_port.last_input.blocked_orders) == 1
-        assert math_port.last_input.blocked_orders[0].is_halt_or_limit is True
-        assert (date(2026, 5, 4), 101) in math_port.last_input.halt_or_limit_days
-        assert (date(2026, 5, 5), 101) in math_port.last_input.halt_or_limit_days
+        assert view.report.aligned_days == 1
+        assert view.report.daily_points[0].trade_date == date(2026, 5, 5)
+        assert view.report.daily_points[0].backtest_nav == pytest.approx(101_000.0)
+        assert view.report.identity_error == pytest.approx(0.0, abs=1e-12)
 
         # Non-overlapping isolated Track 2 snapshot triggers aligned_days fallback
         paper_store.upsert_auto_follow_binding(
@@ -611,7 +577,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             lake_query=cast(LakeQueryService, lake),
             catalog_store=cat_store,
             strategy_store=spec_store,
-            drift_math=math_port,
             backends=DriftBacktestBackends(
                 isolated_track2_runner=lambda *_a, **_kw: IsolatedTrack2Snapshot(
                     run_id="iso-empty-align",

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pytest
-from ditto_application.contracts.account_review import AccountPeriodReviewView
+from ditto_analysis.research.reviews import AccountPeriodReview
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_reviews import (
     AccountPeriodReviewQueryService,
@@ -14,29 +13,8 @@ from ditto_application.queries.account_reviews import (
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
 
-
-@dataclass(frozen=True)
-class _StubView:
-    review_id: str
-    account_kind: str
-    account_id: str
-    start_date: date
-    end_date: date
-    judgment: str
-    deviation: str
-    improvement: str
-    created_at: datetime
-    evidence_ids: tuple[str, ...]
-    session_id: str | None = None
-
-    @property
-    def schema_version(self) -> int:
-        return 1
-
-
 _VIEWS = (
-    _StubView(
-        review_id="account-review:sha256:" + "1" * 64,
+    AccountPeriodReview(
         account_kind="paper",
         account_id="cmp-live-paper-main",
         start_date=date(2026, 3, 2),
@@ -48,8 +26,7 @@ _VIEWS = (
         evidence_ids=("paper-history:sha256:" + "c" * 64,),
         session_id="cmp-live-paper-main-session",
     ),
-    _StubView(
-        review_id="account-review:sha256:" + "2" * 64,
+    AccountPeriodReview(
         account_kind="manual",
         account_id="cmp-live-manual",
         start_date=date(2026, 3, 2),
@@ -64,22 +41,22 @@ _VIEWS = (
 
 
 class _Reader:
-    def get(self, review_id: str) -> AccountPeriodReviewView | None:
+    def get(self, review_id: str) -> AccountPeriodReview | None:
         for view in _VIEWS:
             if view.review_id == review_id:
                 return view
         return None
 
-    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReviewView, ...]:
+    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReview, ...]:
         return _VIEWS[:limit]
 
 
 def test_get_returns_one_exact_review() -> None:
     service = AccountPeriodReviewQueryService(_Reader())
 
-    view = service.get("account-review:sha256:" + "1" * 64)
+    view = service.get(_VIEWS[0].review_id)
 
-    assert isinstance(view, _StubView)
+    assert isinstance(view, AccountPeriodReview)
     assert view.session_id == "cmp-live-paper-main-session"
     assert view.evidence_ids == ("paper-history:sha256:" + "c" * 64,)
 

@@ -8,14 +8,14 @@ from dataclasses import dataclass
 from datetime import date
 
 from dishka import Provider, Scope, provide
+from ditto_analysis.research.blind_replay import BlindReplayBar
+from ditto_application.contracts.intraday_tca import (
+    IntradayTcaLoaderPort,
+    IntradayTcaReportLike,
+)
 from ditto_application.contracts.next_day_plan import NextDayPlanReader
 from ditto_application.contracts.pre_open_watermarks import (
     Wave4WatermarkReaderPort,
-)
-from ditto_application.contracts.research_workspace import AppBlindReplayBar
-from ditto_application.contracts.review_cockpit import (
-    IntradayTcaLoaderPort,
-    IntradayTcaReportLike,
 )
 from ditto_application.processes.alerts import (
     IntradayStopBreachCandidate,
@@ -638,7 +638,7 @@ class IntradayCompositionProvider(Provider):
             start_date: date | None,
             end_date: date | None,
             as_of_date: date,
-        ) -> tuple[AppBlindReplayBar, ...]:
+        ) -> tuple[BlindReplayBar, ...]:
             _ = ts_code
             frame = bar_store.read_cached_5m_bars(
                 instrument_id=instrument_id,
@@ -657,7 +657,7 @@ class IntradayCompositionProvider(Provider):
                         continue
                 filtered.append(row)
             return tuple(
-                AppBlindReplayBar(
+                BlindReplayBar(
                     bar_index=idx,
                     timestamp=str(row["bar_end"]),
                     open=_float_val(row.get("open")),

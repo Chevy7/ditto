@@ -1,15 +1,12 @@
-"""Post-period account review recording over isolated application ports."""
+"""Post-period account review recording over narrow persistence ports."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
-from ditto_application.contracts.account_review import (
-    AccountPeriodReviewMaterial,
-    AccountPeriodReviewView,
-)
+from ditto_analysis.research.judgments import ResearchJudgment
+from ditto_analysis.research.reviews import AccountPeriodReview
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.portfolio.record_account_review import (
     RecordAccountPeriodReview,
@@ -17,146 +14,35 @@ from ditto_application.processes.portfolio.record_account_review import (
 )
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
-_SAVED_JUDGMENT_ID = "research-judgment:sha256:" + "3" * 64
+_SAVED_JUDGMENT = ResearchJudgment(
+    run_ids=("sys-fx-nav-001",),
+    judgment="saved",
+    created_at=_CREATED,
+)
+_SAVED_JUDGMENT_ID = _SAVED_JUDGMENT.judgment_id
 _GHOST_JUDGMENT_ID = "research-judgment:sha256:" + "4" * 64
-
-
-@dataclass(frozen=True)
-class _StubView:
-    material: AccountPeriodReviewMaterial
-
-    @property
-    def review_id(self) -> str:
-        digest = f"{hash(self.material) & 0xFFFFFFFFFFFFFFFF:016x}"
-        return f"account-review:sha256:{digest}"
-
-    @property
-    def account_kind(self) -> str:
-        return self.material.account_kind
-
-    @property
-    def account_id(self) -> str:
-        return self.material.account_id
-
-    @property
-    def start_date(self) -> date:
-        return date.fromisoformat(self.material.start_date)
-
-    @property
-    def end_date(self) -> date:
-        return date.fromisoformat(self.material.end_date)
-
-    @property
-    def session_id(self) -> str | None:
-        return self.material.session_id
-
-    @property
-    def evidence_ids(self) -> tuple[str, ...]:
-        return self.material.evidence_ids
-
-    @property
-    def judgment(self) -> str:
-        return self.material.judgment
-
-    @property
-    def deviation(self) -> str:
-        return self.material.deviation
-
-    @property
-    def improvement(self) -> str:
-        return self.material.improvement
-
-    @property
-    def created_at(self) -> datetime:
-        return self.material.created_at
-
-    @property
-    def schema_version(self) -> int:
-        return 1
-
-
-class _Factory:
-    def __init__(self) -> None:
-        self.materials: list[AccountPeriodReviewMaterial] = []
-
-    def create(self, material: AccountPeriodReviewMaterial) -> AccountPeriodReviewView:
-        self.materials.append(material)
-        return _StubView(material)
 
 
 class _Recorder:
     def __init__(self) -> None:
-        self.saved: list[AccountPeriodReviewView] = []
+        self.saved: list[AccountPeriodReview] = []
 
-    def save(self, review: AccountPeriodReviewView) -> AccountPeriodReviewView:
+    def save(self, review: AccountPeriodReview) -> AccountPeriodReview:
         self.saved.append(review)
         return review
-
-
-@dataclass(frozen=True)
-class _SavedJudgment:
-    """Minimal structural view standing in for one saved judgment."""
-
-    judgment_id: str
-
-    @property
-    def run_ids(self) -> tuple[str, ...]:
-        return ()
-
-    @property
-    def judgment(self) -> str:
-        return "saved"
-
-    @property
-    def created_at(self) -> datetime:
-        return _CREATED
-
-    @property
-    def strategy_id(self) -> str | None:
-        return None
-
-    @property
-    def strategy_version(self) -> int | None:
-        return None
-
-    @property
-    def schema_version(self) -> int:
-        return 1
-
-    @property
-    def baseline_run_id(self) -> str | None:
-        return None
-
-    @property
-    def variant_run_id(self) -> str | None:
-        return None
-
-    @property
-    def selected_start_date(self) -> str | None:
-        return None
-
-    @property
-    def selected_end_date(self) -> str | None:
-        return None
-
-    @property
-    def pinned_date(self) -> str | None:
-        return None
 
 
 class _JudgmentReader:
     """Reader port stub exposing exactly the given saved judgments."""
 
-    def __init__(self, *_judgment_ids: str) -> None:
-        self._saved = {
-            judgment_id: _SavedJudgment(judgment_id) for judgment_id in _judgment_ids
-        }
+    def __init__(self, *judgments: ResearchJudgment) -> None:
+        self._saved = {j.judgment_id: j for j in judgments}
 
-    def get(self, judgment_id: str) -> _SavedJudgment | None:
+    def get(self, judgment_id: str) -> ResearchJudgment | None:
         return self._saved.get(judgment_id)
 
-    def list_recent(self, *, limit: int = 20) -> tuple[_SavedJudgment, ...]:
-        return ()
+    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgment, ...]:
+        return tuple(self._saved.values())[:limit]
 
 
 def _request(**overrides: object) -> RecordAccountPeriodReviewRequest:
@@ -175,33 +61,30 @@ def _request(**overrides: object) -> RecordAccountPeriodReviewRequest:
 
 
 def _process(
-    *_judgment_ids: str,
-) -> tuple[RecordAccountPeriodReview, _Factory, _Recorder]:
-    factory = _Factory()
+    *judgments: ResearchJudgment,
+) -> tuple[RecordAccountPeriodReview, _Recorder]:
     recorder = _Recorder()
     process = RecordAccountPeriodReview(
-        factory=factory,
         recorder=recorder,
         clock=lambda: _CREATED,
-        judgment_reader=_JudgmentReader(*_judgment_ids),
+        judgment_reader=_JudgmentReader(*judgments),
     )
-    return process, factory, recorder
+    return process, recorder
 
 
 def test_record_stamps_the_server_clock_and_appends_once() -> None:
-    process, factory, recorder = _process()
+    process, recorder = _process()
 
     view = process.record(_request())
 
-    assert len(factory.materials) == 1
-    assert factory.materials[0].created_at == _CREATED
+    assert view.created_at == _CREATED
     assert recorder.saved == [view]
     assert view.account_kind == "paper"
     assert view.evidence_ids == ("paper-history:sha256:" + "a" * 64,)
 
 
 def test_record_accepts_saved_judgment_evidence() -> None:
-    process, _, _ = _process(_SAVED_JUDGMENT_ID)
+    process, _ = _process(_SAVED_JUDGMENT)
 
     view = process.record(
         _request(evidence_ids=("paper-history:sha256:" + "b" * 64, _SAVED_JUDGMENT_ID))
@@ -215,22 +98,7 @@ def test_record_accepts_saved_judgment_evidence() -> None:
 
 def test_record_maps_domain_identity_rejection_to_a_command_error() -> None:
     """领域证据族校验失败按 422 语义透出（票 local-010），不冒充服务端故障。"""
-
-    class _DomainLikeFactory:
-        def create(
-            self, material: AccountPeriodReviewMaterial
-        ) -> AccountPeriodReviewView:
-            raise ValueError(
-                "evidence identity must match a known family: my-note:observations"
-            )
-
-    recorder = _Recorder()
-    process = RecordAccountPeriodReview(
-        factory=_DomainLikeFactory(),
-        recorder=recorder,
-        clock=lambda: _CREATED,
-        judgment_reader=_JudgmentReader(),
-    )
+    process, recorder = _process()
 
     with pytest.raises(AppCommandError) as excinfo:
         process.record(_request(evidence_ids=("my-note:observations",)))
@@ -240,7 +108,7 @@ def test_record_maps_domain_identity_rejection_to_a_command_error() -> None:
 
 
 def test_record_rejects_cited_judgment_evidence_that_was_never_saved() -> None:
-    process, _, recorder = _process(_SAVED_JUDGMENT_ID)
+    process, recorder = _process(_SAVED_JUDGMENT)
 
     with pytest.raises(AppCommandError) as excinfo:
         process.record(_request(evidence_ids=(_GHOST_JUDGMENT_ID,)))
@@ -249,7 +117,7 @@ def test_record_rejects_cited_judgment_evidence_that_was_never_saved() -> None:
 
 
 def test_record_rejects_a_session_bound_to_a_non_paper_account() -> None:
-    process, _, recorder = _process()
+    process, recorder = _process()
 
     with pytest.raises(AppCommandError) as excinfo:
         process.record(_request(account_kind="manual", session_id="some-session"))
@@ -277,9 +145,8 @@ def test_record_rejects_a_session_bound_to_a_non_paper_account() -> None:
 def test_record_rejects_invalid_requests_without_persisting(
     overrides: dict[str, object],
 ) -> None:
-    process, factory, recorder = _process()
+    process, recorder = _process()
 
     with pytest.raises(AppCommandError):
         process.record(_request(**overrides))
-    assert factory.materials == []
     assert recorder.saved == []

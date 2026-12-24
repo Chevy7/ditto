@@ -12,7 +12,6 @@ from pathlib import Path
 
 import polars as pl
 from dishka import Provider, Scope, provide
-from ditto_application.queries.source import SourceDataPort
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.quality.protocols import (
@@ -25,7 +24,6 @@ from ditto_data.quality.protocols import (
     SecondaryFundNavSourceProtocol,
     SecondaryIndexBarsSourceProtocol,
 )
-from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
@@ -268,8 +266,3 @@ class ProtocolAdapterProvider(Provider):
     ) -> InstrumentStoreProtocol:
         """证券代码补充协议 → ReferenceReaderPort."""
         return LakeInstrumentStore(reference_store)
-
-    @provide
-    def source_data_port(self, accessor: SourceAccessor) -> SourceDataPort:
-        """SourceAccessor.tushare → SourceDataPort."""
-        return accessor.tushare

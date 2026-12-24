@@ -9,6 +9,15 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
+from ditto_analysis.review_cockpit.alpha_waterfall import (
+    DataRevisionLogInput,
+    DriftBlockedOrder,
+    DriftDailyNavInput,
+    DriftTradeFill,
+    LiveBacktestDriftInput,
+    LiveBacktestDriftReport,
+    compute_live_backtest_drift,
+)
 from ditto_data.catalog.lake_catalog_store import HistoricalDriftRow, LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
@@ -35,16 +44,7 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
-from ditto_application.contracts.review_cockpit import (
-    AppDataRevisionLogInput,
-    AppDriftBlockedOrder,
-    AppDriftDailyNavInput,
-    AppDriftTradeFill,
-    AppLiveBacktestDriftInput,
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
-    LiveBacktestDriftMathPort,
-)
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import AppQueryError, AppValidationError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries.backtest import BacktestQueryFacade
@@ -116,7 +116,7 @@ class LiveBacktestDriftView:
     backtest_source: Literal["isolated_track2", "persisted_run"]
     backtest_run_id: str
     initial_nav: float
-    report: AppLiveBacktestDriftReport
+    report: LiveBacktestDriftReport
 
 
 def _is_halt_limit_reason(reason: str) -> bool:
@@ -160,7 +160,6 @@ class LiveBacktestDriftQueryService:
         lake_query: LakeQueryService,
         catalog_store: LakeCatalogStore,
         strategy_store: StrategySpecStorePort,
-        drift_math: LiveBacktestDriftMathPort,
         backends: DriftBacktestBackends | None = None,
     ) -> None:
         self._journal = journal
@@ -169,7 +168,6 @@ class LiveBacktestDriftQueryService:
         self._reference_store = lake_query.reference_store
         self._catalog_store = catalog_store
         self._strategy_store = strategy_store
-        self._drift_math = drift_math
         resolved_backends = backends or DriftBacktestBackends()
         self._isolated_track2_runner = resolved_backends.isolated_track2_runner
         self._backtest_query = resolved_backends.backtest_query
@@ -358,7 +356,7 @@ class LiveBacktestDriftQueryService:
             aligned_days = sorted(paper_nav_by_day)
             bt_nav_by_day = dict.fromkeys(aligned_days, paper_initial_nav)
 
-        aligned_navs: list[AppDriftDailyNavInput] = []
+        aligned_navs: list[DriftDailyNavInput] = []
         prev_bt_nav = paper_initial_nav
         for td in aligned_days:
             p_nav = paper_nav_by_day[td]
@@ -366,7 +364,7 @@ class LiveBacktestDriftQueryService:
             p_ret = paper_ret_by_day.get(td, 0.0)
             b_ret = (b_nav - prev_bt_nav) / prev_bt_nav if prev_bt_nav > _EPS else 0.0
             aligned_navs.append(
-                AppDriftDailyNavInput(
+                DriftDailyNavInput(
                     trade_date=td,
                     paper_nav=round(p_nav, 2),
                     backtest_nav=round(b_nav, 2),
@@ -397,8 +395,8 @@ class LiveBacktestDriftQueryService:
             win_end=win_end,
         )
 
-        report = self._drift_math.compute_live_backtest_drift(
-            AppLiveBacktestDriftInput(
+        report = compute_live_backtest_drift(
+            LiveBacktestDriftInput(
                 daily_navs=aligned_navs,
                 paper_fills=paper_fills,
                 backtest_fills=bt_fills,
@@ -430,7 +428,7 @@ class LiveBacktestDriftQueryService:
         inst_meta: Mapping[int, InstrumentMasterRow],
         win_start: date,
         win_end: date,
-    ) -> tuple[AppDataRevisionLogInput, ...]:
+    ) -> tuple[DataRevisionLogInput, ...]:
         relevant_datasets = frozenset(
             {
                 "eq_bar_daily",
@@ -458,7 +456,7 @@ class LiveBacktestDriftQueryService:
             )
 
         return tuple(
-            AppDataRevisionLogInput(
+            DataRevisionLogInput(
                 drift_id=row.drift_id,
                 dataset_key=row.dataset_key,
                 partition_key=row.partition_key,
@@ -583,9 +581,9 @@ class LiveBacktestDriftQueryService:
         win_start: date,
         win_end: date,
         inst_meta: Mapping[int, InstrumentMasterRow],
-    ) -> tuple[dict[date, float], list[AppDriftTradeFill]]:
+    ) -> tuple[dict[date, float], list[DriftTradeFill]]:
         ext_flow_by_day: dict[date, float] = {}
-        paper_fills: list[AppDriftTradeFill] = []
+        paper_fills: list[DriftTradeFill] = []
         for ev in effective_events:
             d = date.fromisoformat(ev.trade_date)
             if not (win_start <= d <= win_end):
@@ -605,7 +603,7 @@ class LiveBacktestDriftQueryService:
                 meta = inst_meta.get(iid)
                 ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
                 paper_fills.append(
-                    AppDriftTradeFill(
+                    DriftTradeFill(
                         trade_date=d,
                         instrument_id=iid,
                         ts_code=ts_code,
@@ -632,7 +630,7 @@ class LiveBacktestDriftQueryService:
         float,
         dict[date, float],
         dict[date, float],
-        list[AppDriftTradeFill],
+        list[DriftTradeFill],
     ]:
         held_iids = sorted(
             {
@@ -715,8 +713,8 @@ class LiveBacktestDriftQueryService:
         win_start: date,
         win_end: date,
         inst_meta: Mapping[int, InstrumentMasterRow],
-    ) -> list[AppDriftBlockedOrder]:
-        blocked: list[AppDriftBlockedOrder] = []
+    ) -> list[DriftBlockedOrder]:
+        blocked: list[DriftBlockedOrder] = []
         for sess in sessions:
             sess_id = getattr(sess, "session_id", None)
             if not isinstance(sess_id, str):
@@ -752,7 +750,7 @@ class LiveBacktestDriftQueryService:
                 meta = inst_meta.get(iid)
                 ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
                 blocked.append(
-                    AppDriftBlockedOrder(
+                    DriftBlockedOrder(
                         trade_date=td,
                         instrument_id=iid,
                         ts_code=ts_code,
@@ -772,8 +770,8 @@ class LiveBacktestDriftQueryService:
         win_end: date,
     ) -> tuple[
         dict[date, float],
-        list[AppDriftTradeFill],
-        list[AppDriftBlockedOrder],
+        list[DriftTradeFill],
+        list[DriftBlockedOrder],
     ]:
         nav_by_day: dict[date, float] = {}
         for td_s, nav_v in snapshot.nav_series:
@@ -816,8 +814,8 @@ class LiveBacktestDriftQueryService:
         inst_meta: Mapping[int, InstrumentMasterRow],
     ) -> tuple[
         dict[date, float],
-        list[AppDriftTradeFill],
-        list[AppDriftBlockedOrder],
+        list[DriftTradeFill],
+        list[DriftBlockedOrder],
     ]:
         if self._backtest_query is None:
             raise AppQueryError(
@@ -831,7 +829,7 @@ class LiveBacktestDriftQueryService:
                 code="BACKTEST_RUN_NOT_FOUND",
             )
         nav_by_day = self._parse_persisted_nav_rows(nav_rows, win_start, win_end)
-        bt_fills: list[AppDriftTradeFill] = []
+        bt_fills: list[DriftTradeFill] = []
         trades = self._backtest_query.get_trades(
             run_id=run_id,
             start_date=win_start.isoformat(),
@@ -852,7 +850,7 @@ class LiveBacktestDriftQueryService:
                 fill_d = date.fromisoformat(dt_s[:10])
                 if win_start <= fill_d <= win_end:
                     bt_fills.append(
-                        AppDriftTradeFill(
+                        DriftTradeFill(
                             trade_date=fill_d,
                             instrument_id=iid,
                             ts_code=ts_code,

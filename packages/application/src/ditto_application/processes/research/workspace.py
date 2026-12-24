@@ -3,14 +3,36 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Protocol, cast
+from decimal import Decimal
+from typing import Protocol, cast, runtime_checkable
 from uuid import uuid4
 
+from ditto_analysis.research.blind_replay import (
+    BlindReplayBar,
+    BlindReplayDecisionAction,
+    BlindReplayLockedDecision,
+    BlindReplayOutcome,
+    BlindReplayStepView,
+    advance_or_rewind_step,
+    lock_blind_replay_decision,
+    prepare_retry_state,
+)
+from ditto_analysis.research.concentration_ablation import (
+    ConcentrationAblationResult,
+    MonthlyReturnPoint,
+    Q4Q5InversionPair,
+    StudyMonthObservationInput,
+    StudyValidationScopeEvaluation,
+    compute_top_k_concentration_ablation,
+    detect_q4_q5_inversions,
+    evaluate_study_validation_scope,
+)
 from ditto_analysis.workspace import (
     BlindReplayCaliber,
     BlindReplaySessionRecord,
@@ -34,19 +56,6 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation import json_dumps
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.contracts.research_workspace import (
-    AppBlindReplayBar,
-    AppBlindReplayDecisionAction,
-    AppBlindReplayLockedDecision,
-    AppBlindReplayOutcome,
-    AppBlindReplayStepView,
-    AppConcentrationAblationResult,
-    AppMonthlyReturnPoint,
-    AppQ4Q5InversionPair,
-    AppStudyMonthObservationInput,
-    AppStudyValidationScopeEvaluation,
-    ResearchMathPort,
-)
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -55,6 +64,7 @@ from ditto_application.exceptions import (
 )
 
 __all__ = [
+    "BlindReplayBarLike",
     "BlindReplayIntradayBarLoader",
     "BlindReplaySessionDetailView",
     "BlindReplaySessionSummaryView",
@@ -66,6 +76,7 @@ __all__ = [
     "CreateSavedComparisonEvidenceCommand",
     "CreateStudyDraftCommand",
     "LockBlindReplayCommand",
+    "MonthlyReturnPointLike",
     "ResearchStudyDraftView",
     "ResearchWorkspaceService",
     "StepBlindReplayCommand",
@@ -98,7 +109,7 @@ class ResearchStudyDraftView:
     checked_at: str | None
     origin_snapshot: dict[str, object]
     updated_at: datetime
-    scope_evaluation: AppStudyValidationScopeEvaluation | None
+    scope_evaluation: StudyValidationScopeEvaluation | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,11 +199,89 @@ class UpdatePrivateNoteCommand:
     snapshot_as_of_date: str | None = None
 
 
+@runtime_checkable
+class MonthlyReturnPointLike(Protocol):
+    """Structural contract for monthly return points (e.g. HTTP request DTOs)."""
+
+    @property
+    def month(self) -> str:
+        """Return YYYY-MM month identifier."""
+        ...
+
+    @property
+    def q5_return(self) -> float:
+        """Return top-quantile monthly return."""
+        ...
+
+    @property
+    def q4_return(self) -> float | None:
+        """Return fourth-quantile monthly return, if available."""
+        ...
+
+    @property
+    def benchmark_return(self) -> float | None:
+        """Return benchmark monthly return, if available."""
+        ...
+
+    @property
+    def rank_ic(self) -> float | None:
+        """Return monthly Rank IC, if available."""
+        ...
+
+    @property
+    def regime(self) -> str | None:
+        """Return market regime label, if available."""
+        ...
+
+
+@runtime_checkable
+class BlindReplayBarLike(Protocol):
+    """Structural contract for blind replay OHLCV bars (e.g. HTTP request DTOs)."""
+
+    @property
+    def bar_index(self) -> int:
+        """Return 0-based sequential bar index."""
+        ...
+
+    @property
+    def timestamp(self) -> str:
+        """Return bar timestamp or ISO trade date."""
+        ...
+
+    @property
+    def open(self) -> float:
+        """Return bar open price."""
+        ...
+
+    @property
+    def high(self) -> float:
+        """Return bar high price."""
+        ...
+
+    @property
+    def low(self) -> float:
+        """Return bar low price."""
+        ...
+
+    @property
+    def close(self) -> float:
+        """Return bar close price."""
+        ...
+
+    @property
+    def volume(self) -> float:
+        """Return bar traded volume."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class ConcentrationAblationRequest:
     """Compute Top-K concentration ablation & Q4/Q5 inversions."""
 
-    monthly_points: tuple[AppMonthlyReturnPoint, ...] | None = None
+    monthly_points: (
+        Sequence[MonthlyReturnPoint | MonthlyReturnPointLike | Mapping[str, object]]
+        | None
+    ) = None
     expression: str | None = None
     start_date: date | None = None
     end_date: date | None = None
@@ -207,8 +296,8 @@ class ConcentrationAblationRequest:
 class ConcentrationAblationOutput:
     """Combined concentration ablation & Q4/Q5 inversion diagnostic response."""
 
-    ablation: AppConcentrationAblationResult
-    q4_q5_inversions: tuple[AppQ4Q5InversionPair, ...]
+    ablation: ConcentrationAblationResult
+    q4_q5_inversions: tuple[Q4Q5InversionPair, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,7 +308,9 @@ class CreateBlindReplaySessionCommand:
     trade_ref: str
     instrument_id: int
     entry_bar_index: int = 0
-    bars: tuple[AppBlindReplayBar, ...] | None = None
+    bars: (
+        Sequence[BlindReplayBar | BlindReplayBarLike | Mapping[str, object]] | None
+    ) = None
     start_date: date | None = None
     end_date: date | None = None
     as_of_date: date | None = None
@@ -231,7 +322,7 @@ class StepBlindReplayCommand:
     """Advance or rewind blind replay cursor, optionally saving per-step draft."""
 
     requested_step: int
-    draft_action: AppBlindReplayDecisionAction | None = None
+    draft_action: BlindReplayDecisionAction | None = None
     draft_note: str | None = None
     draft_step_index: int | None = None
 
@@ -241,7 +332,7 @@ class LockBlindReplayCommand:
     """Lock final blind replay decision at ``decision_step`` and reveal outcome."""
 
     decision_step: int
-    action: AppBlindReplayDecisionAction
+    action: BlindReplayDecisionAction
     rationale: str = ""
 
 
@@ -273,7 +364,7 @@ class BlindReplaySessionDetailView:
     entry_bar_index: int
     step_drafts: dict[str, dict[str, object]]
     judgment_caliber: BlindReplayCaliber | None
-    step_view: AppBlindReplayStepView
+    step_view: BlindReplayStepView
     created_at: datetime
     updated_at: datetime
 
@@ -315,11 +406,11 @@ def _normalize_month_query(query: str) -> str:
 
 def _extract_study_observations(
     origin_snapshot: Mapping[str, object],
-) -> tuple[AppStudyMonthObservationInput, ...]:
+) -> tuple[StudyMonthObservationInput, ...]:
     raw_list = origin_snapshot.get("monthly_observations")
     if not isinstance(raw_list, list):
         return ()
-    obs: list[AppStudyMonthObservationInput] = []
+    obs: list[StudyMonthObservationInput] = []
     for item in cast(list[object], raw_list):
         if not isinstance(item, Mapping):
             continue
@@ -337,7 +428,7 @@ def _extract_study_observations(
         q4_raw = rec.get("q4_return")
         q5_raw = rec.get("q5_return")
         obs.append(
-            AppStudyMonthObservationInput(
+            StudyMonthObservationInput(
                 month=month,
                 raw_ic=float(raw_ic),
                 post_filter_ic=post_ic,
@@ -357,7 +448,7 @@ def _extract_study_observations(
     return tuple(obs)
 
 
-def _serialize_bars(bars: Sequence[AppBlindReplayBar]) -> str:
+def _serialize_bars(bars: Sequence[BlindReplayBar]) -> str:
     return _dumps_json(
         [
             {
@@ -374,26 +465,156 @@ def _serialize_bars(bars: Sequence[AppBlindReplayBar]) -> str:
     )
 
 
-def _parse_bar_mapping(rec: Mapping[str, object]) -> AppBlindReplayBar:
-    return AppBlindReplayBar(
-        bar_index=int(cast(int, rec["bar_index"])),
-        timestamp=str(rec["timestamp"]),
-        open=float(cast(float | int, rec["open"])),
-        high=float(cast(float | int, rec["high"])),
-        low=float(cast(float | int, rec["low"])),
-        close=float(cast(float | int, rec["close"])),
-        volume=float(cast(float | int, rec.get("volume", 0.0))),
+def _strict_str(value: object, *, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise AppValidationError(
+            f"{field} must be a non-empty string",
+            error_code="RESEARCH_WORKSPACE_INVALID",
+        )
+    return value
+
+
+def _strict_int(value: object, *, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise AppValidationError(
+            f"{field} must be an integer",
+            error_code="RESEARCH_WORKSPACE_INVALID",
+        )
+    return value
+
+
+def _strict_float(value: object, *, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        raise AppValidationError(
+            f"{field} must be a finite number",
+            error_code="RESEARCH_WORKSPACE_INVALID",
+        )
+    out = float(value)
+    if not math.isfinite(out):
+        raise AppValidationError(
+            f"{field} must be a finite number",
+            error_code="RESEARCH_WORKSPACE_INVALID",
+        )
+    return out
+
+
+def _strict_optional_float(value: object, *, field: str) -> float | None:
+    if value is None:
+        return None
+    return _strict_float(value, field=field)
+
+
+def _strict_optional_str(value: object, *, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise AppValidationError(
+            f"{field} must be a string or None",
+            error_code="RESEARCH_WORKSPACE_INVALID",
+        )
+    return value
+
+
+def _parse_bar_mapping(rec: Mapping[str, object]) -> BlindReplayBar:
+    return BlindReplayBar(
+        bar_index=_strict_int(rec.get("bar_index"), field="bar_index"),
+        timestamp=_strict_str(rec.get("timestamp"), field="timestamp"),
+        open=_strict_float(rec.get("open"), field="open"),
+        high=_strict_float(rec.get("high"), field="high"),
+        low=_strict_float(rec.get("low"), field="low"),
+        close=_strict_float(rec.get("close"), field="close"),
+        volume=(
+            0.0
+            if "volume" not in rec or rec["volume"] is None
+            else _strict_float(rec["volume"], field="volume")
+        ),
     )
 
 
-def _deserialize_bars(raw: str) -> tuple[AppBlindReplayBar, ...]:
+def _coerce_replay_bars(
+    bars: Sequence[BlindReplayBar | BlindReplayBarLike | Mapping[str, object]],
+) -> tuple[BlindReplayBar, ...]:
+    out: list[BlindReplayBar] = []
+    for item in bars:
+        if isinstance(item, BlindReplayBar):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            out.append(_parse_bar_mapping(item))
+        elif isinstance(item, BlindReplayBarLike):
+            out.append(
+                BlindReplayBar(
+                    bar_index=_strict_int(item.bar_index, field="bar_index"),
+                    timestamp=_strict_str(item.timestamp, field="timestamp"),
+                    open=_strict_float(item.open, field="open"),
+                    high=_strict_float(item.high, field="high"),
+                    low=_strict_float(item.low, field="low"),
+                    close=_strict_float(item.close, field="close"),
+                    volume=_strict_float(item.volume, field="volume"),
+                )
+            )
+        else:
+            raise AppCommandError(
+                "unsupported blind replay bar payload",
+                code="BLIND_REPLAY_INVALID_BARS",
+            )
+    return tuple(out)
+
+
+def _coerce_monthly_points(
+    points: Sequence[
+        MonthlyReturnPoint | MonthlyReturnPointLike | Mapping[str, object]
+    ],
+) -> tuple[MonthlyReturnPoint, ...]:
+    out: list[MonthlyReturnPoint] = []
+    for item in points:
+        if isinstance(item, MonthlyReturnPoint):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            out.append(
+                MonthlyReturnPoint(
+                    month=_strict_str(item.get("month"), field="month"),
+                    q5_return=_strict_float(item.get("q5_return"), field="q5_return"),
+                    q4_return=_strict_optional_float(
+                        item.get("q4_return"), field="q4_return"
+                    ),
+                    benchmark_return=_strict_optional_float(
+                        item.get("benchmark_return"), field="benchmark_return"
+                    ),
+                    rank_ic=_strict_optional_float(
+                        item.get("rank_ic"), field="rank_ic"
+                    ),
+                    regime=_strict_optional_str(item.get("regime"), field="regime"),
+                )
+            )
+        elif isinstance(item, MonthlyReturnPointLike):
+            out.append(
+                MonthlyReturnPoint(
+                    month=_strict_str(item.month, field="month"),
+                    q5_return=_strict_float(item.q5_return, field="q5_return"),
+                    q4_return=_strict_optional_float(item.q4_return, field="q4_return"),
+                    benchmark_return=_strict_optional_float(
+                        item.benchmark_return, field="benchmark_return"
+                    ),
+                    rank_ic=_strict_optional_float(item.rank_ic, field="rank_ic"),
+                    regime=_strict_optional_str(item.regime, field="regime"),
+                )
+            )
+        else:
+            raise AppValidationError(
+                "unsupported monthly return point payload",
+                error_code="CONCENTRATION_ABLATION_INVALID",
+            )
+    return tuple(out)
+
+
+def _deserialize_bars(raw: str) -> tuple[BlindReplayBar, ...]:
     try:
         loaded: object = json.loads(raw)
     except ValueError:
         return ()
     if not isinstance(loaded, list):
         return ()
-    bars: list[AppBlindReplayBar] = []
+    bars: list[BlindReplayBar] = []
     for item in cast(list[object], loaded):
         if isinstance(item, Mapping):
             bars.append(_parse_bar_mapping(cast(Mapping[str, object], item)))
@@ -402,33 +623,33 @@ def _deserialize_bars(raw: str) -> tuple[AppBlindReplayBar, ...]:
 
 def _deserialize_locked_decision(
     raw: str | None,
-) -> AppBlindReplayLockedDecision | None:
+) -> BlindReplayLockedDecision | None:
     if raw is None:
         return None
     data = _loads_dict(raw)
     if not data:
         return None
-    return AppBlindReplayLockedDecision(
+    return BlindReplayLockedDecision(
         decision_step=int(cast(int, data["decision_step"])),
-        action=cast(AppBlindReplayDecisionAction, str(data["action"])),
+        action=cast(BlindReplayDecisionAction, str(data["action"])),
         rationale=str(data.get("rationale", "")),
         locked_at=str(data.get("locked_at", "")),
     )
 
 
-def _deserialize_outcome(raw: str | None) -> AppBlindReplayOutcome | None:
+def _deserialize_outcome(raw: str | None) -> BlindReplayOutcome | None:
     if raw is None:
         return None
     data = _loads_dict(raw)
     if not data:
         return None
     raw_future = data.get("future_bars", [])
-    future_bars: list[AppBlindReplayBar] = []
+    future_bars: list[BlindReplayBar] = []
     if isinstance(raw_future, list):
         for item in cast(list[object], raw_future):
             if isinstance(item, Mapping):
                 future_bars.append(_parse_bar_mapping(cast(Mapping[str, object], item)))
-    return AppBlindReplayOutcome(
+    return BlindReplayOutcome(
         decision_step=int(cast(int, data["decision_step"])),
         decision_price=float(cast(float | int, data["decision_price"])),
         final_price=float(cast(float | int, data["final_price"])),
@@ -440,7 +661,7 @@ def _deserialize_outcome(raw: str | None) -> AppBlindReplayOutcome | None:
     )
 
 
-def _serialize_outcome(outcome: AppBlindReplayOutcome) -> str:
+def _serialize_outcome(outcome: BlindReplayOutcome) -> str:
     return _dumps_json(
         {
             "decision_step": outcome.decision_step,
@@ -477,7 +698,7 @@ class BlindReplayIntradayBarLoader(Protocol):
         start_date: date | None,
         end_date: date | None,
         as_of_date: date,
-    ) -> tuple[AppBlindReplayBar, ...]:
+    ) -> tuple[BlindReplayBar, ...]:
         """Return cached 5m intraday bars for the requested instrument/window."""
         ...
 
@@ -489,7 +710,6 @@ class ResearchWorkspaceService:
         self,
         *,
         research_store: ResearchWorkspaceStorePort,
-        math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
         catalog_store: LakeCatalogStore,
@@ -497,7 +717,6 @@ class ResearchWorkspaceService:
         intraday_bar_loader: BlindReplayIntradayBarLoader | None = None,
     ) -> None:
         self._store = research_store
-        self._math = math_port
         self._factor_lab = factor_lab
         self._lake = lake_query
         self._reference_store = lake_query.reference_store
@@ -515,7 +734,7 @@ class ResearchWorkspaceService:
         obs_inputs = _extract_study_observations(snapshot)
         try:
             scope_eval = (
-                self._math.evaluate_study_validation_scope(
+                evaluate_study_validation_scope(
                     obs_inputs,
                     validation_scope=record.validation_scope,
                     ablated_months=ablated,
@@ -775,10 +994,10 @@ class ResearchWorkspaceService:
         self, request: ConcentrationAblationRequest
     ) -> ConcentrationAblationOutput:
         """Compute Top-K monthly concentration ablation & Q4/Q5 inversions."""
-        points: tuple[AppMonthlyReturnPoint, ...]
+        points: tuple[MonthlyReturnPoint, ...]
         try:
             if request.monthly_points is not None:
-                points = request.monthly_points
+                points = _coerce_monthly_points(request.monthly_points)
             elif (
                 request.expression is not None
                 and request.start_date is not None
@@ -803,12 +1022,12 @@ class ResearchWorkspaceService:
                     code="CONCENTRATION_ABLATION_INVALID",
                 )
 
-            ablation = self._math.compute_top_k_concentration_ablation(
+            ablation = compute_top_k_concentration_ablation(
                 points,
                 top_k=request.top_k,
                 explicit_ablated_months=request.explicit_ablated_months,
             )
-            inversions = self._math.detect_q4_q5_inversions(
+            inversions = detect_q4_q5_inversions(
                 points,
                 min_inversion_gap=request.min_inversion_gap,
             )
@@ -919,7 +1138,7 @@ class ResearchWorkspaceService:
 
     def _load_lake_bars_for_replay(
         self, command: CreateBlindReplaySessionCommand
-    ) -> tuple[AppBlindReplayBar, ...]:
+    ) -> tuple[BlindReplayBar, ...]:
         cutoff_date = (
             command.as_of_date
             or command.end_date
@@ -981,7 +1200,7 @@ class ResearchWorkspaceService:
                 continue
             rows = df.sort("trade_date").to_dicts()
             return tuple(
-                AppBlindReplayBar(
+                BlindReplayBar(
                     bar_index=idx,
                     timestamp=str(row["trade_date"]),
                     open=float(row["open"]),
@@ -997,7 +1216,7 @@ class ResearchWorkspaceService:
     @staticmethod
     def _resolve_entry_bar_index(
         *,
-        bars: Sequence[AppBlindReplayBar],
+        bars: Sequence[BlindReplayBar],
         command: CreateBlindReplaySessionCommand,
     ) -> int:
         if command.bars is not None:
@@ -1018,7 +1237,7 @@ class ResearchWorkspaceService:
         self,
         rec: BlindReplaySessionRecord,
         *,
-        step_view: AppBlindReplayStepView,
+        step_view: BlindReplayStepView,
     ) -> BlindReplaySessionDetailView:
         raw_drafts = _loads_dict(rec.step_drafts_json)
         drafts: dict[str, dict[str, object]] = {
@@ -1087,11 +1306,15 @@ class ResearchWorkspaceService:
                     f"blind replay session already exists: {session_id}",
                     code="BLIND_REPLAY_SESSION_EXISTS",
                 )
-            bars = (
-                command.bars
-                if command.bars is not None
-                else self._load_lake_bars_for_replay(command)
-            )
+            if command.bars is not None:
+                try:
+                    bars = _coerce_replay_bars(command.bars)
+                except (AppValidationError, ValueError) as exc:
+                    raise AppCommandError(
+                        str(exc), code="BLIND_REPLAY_INVALID_BARS"
+                    ) from exc
+            else:
+                bars = self._load_lake_bars_for_replay(command)
             if not bars:
                 raise AppCommandError(
                     "blind replay session requires at least one bar",
@@ -1104,7 +1327,7 @@ class ResearchWorkspaceService:
                 raise AppCommandError(msg, code="BLIND_REPLAY_INVALID_STEP")
             now = self._clock_fn()
             try:
-                step_view = self._math.advance_or_rewind_step(
+                step_view = advance_or_rewind_step(
                     bars,
                     requested_step=entry_idx,
                     current_watermark=entry_idx,
@@ -1152,7 +1375,7 @@ class ResearchWorkspaceService:
             outcome = _deserialize_outcome(rec.revealed_outcome_json)
 
             try:
-                step_view = self._math.advance_or_rewind_step(
+                step_view = advance_or_rewind_step(
                     bars,
                     requested_step=command.requested_step,
                     current_watermark=rec.replay_seen_watermark,
@@ -1207,7 +1430,7 @@ class ResearchWorkspaceService:
             )
             saved = self._store.upsert_blind_replay_session(updated)
             if saved.replay_seen_watermark != step_view.replay_seen_watermark:
-                step_view = self._math.advance_or_rewind_step(
+                step_view = advance_or_rewind_step(
                     bars,
                     requested_step=command.requested_step,
                     current_watermark=saved.replay_seen_watermark,
@@ -1236,23 +1459,21 @@ class ResearchWorkspaceService:
             bars = _deserialize_bars(rec.bars_snapshot_json)
             now = self._clock_fn()
             try:
-                decision, caliber, outcome, new_wm = (
-                    self._math.lock_blind_replay_decision(
-                        bars,
-                        decision_step=command.decision_step,
-                        current_watermark=rec.replay_seen_watermark,
-                        action=command.action,
-                        rationale=command.rationale,
-                        attempt_number=rec.attempt_number,
-                        locked_at=now.isoformat(),
-                    )
+                decision, caliber, outcome, new_wm = lock_blind_replay_decision(
+                    bars,
+                    decision_step=command.decision_step,
+                    current_watermark=rec.replay_seen_watermark,
+                    action=command.action,
+                    rationale=command.rationale,
+                    attempt_number=rec.attempt_number,
+                    locked_at=now.isoformat(),
                 )
             except ValueError as exc:
                 raise AppCommandError(
                     str(exc), code="BLIND_REPLAY_INVALID_STEP"
                 ) from exc
 
-            step_view = self._math.advance_or_rewind_step(
+            step_view = advance_or_rewind_step(
                 bars,
                 requested_step=command.decision_step,
                 current_watermark=new_wm,
@@ -1300,12 +1521,12 @@ class ResearchWorkspaceService:
                     "blind replay session has no bars", code="BLIND_REPLAY_NO_BARS"
                 )
             try:
-                retry_wm, retry_attempt = self._math.prepare_retry_state(
+                retry_wm, retry_attempt = prepare_retry_state(
                     total_bars=len(bars),
                     previous_watermark=rec.replay_seen_watermark,
                     previous_attempt=rec.attempt_number,
                 )
-                step_view = self._math.advance_or_rewind_step(
+                step_view = advance_or_rewind_step(
                     bars,
                     requested_step=rec.entry_bar_index,
                     current_watermark=retry_wm,
@@ -1339,7 +1560,7 @@ class ResearchWorkspaceService:
 
 def _derive_monthly_points_from_diagnostics(
     diagnostics: PracticalFactorDiagnostics,
-) -> tuple[AppMonthlyReturnPoint, ...]:
+) -> tuple[MonthlyReturnPoint, ...]:
     """Derive monthly Q5/Q4 returns & Rank IC from ``PracticalFactorDiagnostics``."""
     dates: Sequence[str] = diagnostics.dates
     q_nav: Mapping[int, Sequence[float | None]] = diagnostics.quantile_nav
@@ -1357,7 +1578,7 @@ def _derive_monthly_points_from_diagnostics(
         month_key = str(dt)[:7]
         month_indices.setdefault(month_key, []).append(idx)
 
-    points: list[AppMonthlyReturnPoint] = []
+    points: list[MonthlyReturnPoint] = []
     prev_q5 = 1.0
     prev_q4 = 1.0
     for month in sorted(month_indices):
@@ -1379,7 +1600,7 @@ def _derive_monthly_points_from_diagnostics(
             prev_q4 = cur_q4
 
         points.append(
-            AppMonthlyReturnPoint(
+            MonthlyReturnPoint(
                 month=month,
                 q5_return=q5_ret,
                 q4_return=q4_ret,

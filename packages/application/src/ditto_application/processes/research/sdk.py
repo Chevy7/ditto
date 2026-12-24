@@ -71,13 +71,6 @@ from ditto_strategy.di.storage import (
 )
 from ditto_strategy.specs.models import StrategySpec
 
-from ditto_application.contracts.validation import (
-    CscvPboView,
-    DeflatedSharpeView,
-    WalkForwardFoldSpec,
-    WalkForwardSplitView,
-    WalkForwardSummaryView,
-)
 from ditto_application.exceptions import AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
@@ -129,50 +122,6 @@ class SdkFactorEvalOptions:
     cost_bps_one_way: float = 15.0
     top_k: int = 20
     mask: TradableMaskConfig | None = None
-
-
-class _IsolatedValidationStub:
-    """Minimal ValidationToolsPort stub for isolated Track 2 SDK runs."""
-
-    def compute_deflated_sharpe(
-        self,
-        daily_returns: Sequence[float],
-        *,
-        n_trials: int = 1,
-        trial_sharpes: Sequence[float] = (),
-    ) -> DeflatedSharpeView:
-        raise NotImplementedError("Isolated SDK Track 2 run does not compute DSR")
-
-    def compute_cscv_pbo(
-        self,
-        trial_returns: Sequence[Sequence[float]],
-        *,
-        n_partitions: int = 8,
-    ) -> CscvPboView:
-        raise NotImplementedError("Isolated SDK Track 2 run does not compute CSCV")
-
-    def build_walk_forward_splits(
-        self,
-        dates: Sequence[str],
-        *,
-        train_days: int,
-        test_days: int,
-        step_days: int | None = None,
-        purge_days: int = 5,
-        embargo_days: int = 5,
-        expanding: bool = False,
-    ) -> tuple[WalkForwardSplitView, ...]:
-        raise NotImplementedError("Isolated SDK Track 2 run does not compute WFA")
-
-    def summarize_walk_forward(
-        self,
-        folds: Sequence[WalkForwardFoldSpec],
-        *,
-        combined_oos_daily_returns: Sequence[float],
-        required_min_days: int | None = None,
-        observed_days: int | None = None,
-    ) -> WalkForwardSummaryView:
-        raise NotImplementedError("Isolated SDK Track 2 run does not summarize WFA")
 
 
 class ResearchWorkspace:
@@ -371,7 +320,6 @@ class ResearchWorkspace:
                 None if self._read_only else self._trial_counter_store
             ),
             state_root=self._state_root,
-            validation=_IsolatedValidationStub(),
         )
         return run_strategy_track2_isolated(
             Track2RunRequest(

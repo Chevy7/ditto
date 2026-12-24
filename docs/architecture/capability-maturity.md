@@ -58,7 +58,6 @@ These namespaces exist as placeholder packages (`__all__ = []`) and must not be 
 | Surface | Package | Since | Notes |
 |---------|---------|-------|-------|
 | `LateArrivalPolicy.SHIFT_TO_NEXT_SNAPSHOT` | analysis | 2026-05-09 | Enum member exists, warns on use, no shift semantics. |
-| `Dataset.asset_class` / `Dataset.get_asset_class` | data | 2026-06-02 | Deprecated historical-compatibility helpers only; route metadata must come from `DatasetMetadata` or an application catalog boundary. |
 | `BrokerGateway` (real broker adapters) | execution | 2026-05-08 | No real broker adapter exists or is in scope; only protocol, recording, and reconciliation seams remain. |
 
 ### API Route Maturity (enforcement source of truth)

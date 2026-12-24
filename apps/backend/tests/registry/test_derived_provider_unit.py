@@ -6,12 +6,10 @@ from unittest.mock import MagicMock
 
 from dishka import Provider, Scope, make_container, provide
 from ditto_analysis.di import AnalysisStorageProvider
-from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.queries.derived import DerivedQueryFacade
-from ditto_application.queries.source import SourceDataPort
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_data.di import (
@@ -104,14 +102,6 @@ class _ProtocolAdapterProvider(Provider):
     def instrument_store_protocol(self) -> InstrumentStoreProtocol:
         return MagicMock(spec=InstrumentStoreProtocol)
 
-    @provide
-    def source_data_port(self) -> SourceDataPort:
-        return MagicMock(spec=SourceDataPort)
-
-    @provide
-    def validation_tools_port(self) -> ValidationToolsPort:
-        return MagicMock(spec=ValidationToolsPort)
-
 
 def _make_full_container():
     """构建包含 Data + App 层 Provider 的完整容器。"""
@@ -186,8 +176,6 @@ class TestStorageProviderWiring:
             "derived_catalog_reader",
             "derived_catalog_writer",
             "derived_catalog_service",
-            "factor_evaluation_run_store",
-            "factor_evaluation_run_store_port",
             "custom_factor_store",
             "custom_factor_store_port",
             "external_alpha_signal_store",
@@ -208,10 +196,6 @@ class TestStorageProviderWiring:
         }
         provide_methods = all_methods - base_methods
         expected = {
-            "research_catalog_reader",
-            "research_catalog_writer",
-            "research_catalog_service",
-            "research_artifact_service",
             "research_workspace_store",
             "next_day_plan_store",
             "next_day_plan_store_port",

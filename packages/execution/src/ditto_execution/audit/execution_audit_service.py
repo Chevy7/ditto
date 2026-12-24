@@ -36,7 +36,6 @@ from ditto_execution.audit.models import (
 from ditto_execution.audit.timeline_read_model import (
     query_account_snapshot_entries,
     query_broker_event_entries,
-    query_order_event_entries,
     query_position_entries,
     timeline_sort_key,
 )
@@ -495,15 +494,6 @@ class ExecutionAuditService:
             entries.extend(
                 self.query_timeline(
                     run_id,
-                    start_date=start_date,
-                    end_date=end_date,
-                    order_id=order_id,
-                )
-            )
-            entries.extend(
-                query_order_event_entries(
-                    conn,
-                    run_id=run_id,
                     start_date=start_date,
                     end_date=end_date,
                     order_id=order_id,

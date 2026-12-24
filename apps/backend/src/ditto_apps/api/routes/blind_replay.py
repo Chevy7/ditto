@@ -7,7 +7,6 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.contracts.research_workspace import AppBlindReplayBar
 from ditto_application.processes.research.workspace import (
     BlindReplaySessionDetailView,
     CreateBlindReplaySessionCommand,
@@ -143,22 +142,7 @@ async def create_blind_replay_session(
             trade_ref=body.trade_ref,
             instrument_id=body.instrument_id,
             entry_bar_index=body.entry_bar_index,
-            bars=(
-                tuple(
-                    AppBlindReplayBar(
-                        bar_index=b.bar_index,
-                        timestamp=b.timestamp,
-                        open=b.open,
-                        high=b.high,
-                        low=b.low,
-                        close=b.close,
-                        volume=b.volume,
-                    )
-                    for b in body.bars
-                )
-                if body.bars is not None
-                else None
-            ),
+            bars=tuple(body.bars) if body.bars is not None else None,
             start_date=body.start_date,
             end_date=body.end_date,
             as_of_date=body.as_of_date,

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.lineage.contracts import LineageEvent
+from ditto_data.lineage.contracts import DataAssetRef, LineageEvent
 
 __all__ = ["InMemoryDataLineage"]
 

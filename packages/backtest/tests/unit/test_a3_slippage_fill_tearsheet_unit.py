@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 from ditto_backtest.audit import ExecutionAuditCollector
-from ditto_backtest.report_renderer import BacktestReportRenderer
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.slippage import (
     FixedBpsSlippage,
@@ -390,11 +389,8 @@ class TestStatisticsFiveFixes:
         assert alpha.total_fees == pytest.approx(15.0)
         assert alpha.total_slippage == pytest.approx(40.0)
         assert alpha.cost_drag == pytest.approx((15.0 + 40.0) / 100_000.0 * 100.0)
-
         report = build_report(collector, run_id="r-fmt")
-        text = BacktestReportRenderer().render(report)
-        assert f"{alpha.total_turnover:.2f}x" in text
-        assert f"{alpha.total_turnover:.2f}%" not in text
+        assert report.alpha_stats.total_turnover == pytest.approx(alpha.total_turnover)
 
 
 class TestTearsheetAnalytics:

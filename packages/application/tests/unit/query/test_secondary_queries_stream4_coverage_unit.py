@@ -45,13 +45,7 @@ from ditto_application.queries.ingestion_status import (
     IngestionStatusQueryFacade,
     summarize_status_by_maturity,
 )
-from ditto_data.catalog import (
-    DataAssetRef,
-    DataCatalogEntry,
-    DataSchemaFingerprint,
-    InMemoryDataCatalog,
-    default_dataset_metadata,
-)
+from ditto_data.catalog import default_dataset_metadata
 from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     IngestionRunInput,
@@ -760,10 +754,7 @@ class TestIngestionStatusCoverage:
         )
 
         # Use a wrapper store on top of fx.store for the bad updated_at edge case
-        facade = IngestionStatusQueryFacade(
-            lake_market=fx.lake_market,
-            data_catalog_reader=None,
-        )
+        facade = IngestionStatusQueryFacade(lake_market=fx.lake_market)
         statuses = {
             item.dataset: item
             for item in facade.get_status(
@@ -804,50 +795,37 @@ class TestIngestionStatusCoverage:
             updated_at="not-an-iso-timestamp",
         )
         mock_market.catalog_store.list_ingestion_runs.return_value = []
-        wm_only_status = IngestionStatusQueryFacade(
-            lake_market=mock_market, data_catalog_reader=None
-        ).get_status(["stock_daily"])[0]
+        wm_only_status = IngestionStatusQueryFacade(lake_market=mock_market).get_status(
+            ["stock_daily"]
+        )[0]
         assert wm_only_status.latest_status == "success"
         assert wm_only_status.catalog_freshness_at is None
         assert wm_only_status.catalog_schema_hash == "gen-3"
 
-    def test_default_utcnow_used_with_catalog_entry_and_reserved_maturity_warning(
+    def test_reserved_maturity_warning_and_not_applicable_without_sla(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        catalog = InMemoryDataCatalog()
-        catalog.upsert_asset(
-            DataCatalogEntry(
-                asset=DataAssetRef(dataset_id="stock_daily", namespace="market"),
-                storage_uri="stock_daily/2026",
-                schema=DataSchemaFingerprint(
-                    schema_hash="h1",
-                    row_count=5,
-                    created_at=datetime(2026, 6, 1, tzinfo=UTC),
-                ),
-                source="tushare",
-                freshness_at=datetime(2026, 6, 1, tzinfo=UTC),
-            )
-        )
         mock_market = MagicMock()
         mock_market.catalog_store.get_watermark.return_value = None
         mock_market.catalog_store.list_ingestion_runs.return_value = []
 
-        # Default now=_utcnow exercised when catalog_entry is present
         reserved_meta = replace(
-            default_dataset_metadata()["stock_daily"], maturity="reserved"
+            default_dataset_metadata()["stock_daily"],
+            maturity="reserved",
+            freshness_sla_hours=None,
         )
         monkeypatch.setattr(
             ing_mod,
             "default_dataset_metadata",
             lambda: {"stock_daily": reserved_meta},
         )
-        status = IngestionStatusQueryFacade(
-            lake_market=mock_market,
-            data_catalog_reader=catalog,
-        ).get_status(["stock_daily"])[0]
+        status = IngestionStatusQueryFacade(lake_market=mock_market).get_status(
+            ["stock_daily"]
+        )[0]
 
         assert status.dataset_maturity == "reserved"
+        assert status.catalog_freshness_status == "not_applicable"
         assert status.dataset_maturity_warning == (
             "reserved data is not available for runtime use"
         )

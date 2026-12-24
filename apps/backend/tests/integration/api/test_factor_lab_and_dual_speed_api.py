@@ -37,11 +37,6 @@ from ditto_apps.api.routes.research_judgment_routes import (
     router as judgment_router,
 )
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.registry.research_judgment import (
-    AnalysisResearchJudgmentFactory,
-    AnalysisResearchJudgmentStoreAdapter,
-)
-from ditto_apps.registry.validation import AnalysisValidationAdapter
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -186,20 +181,17 @@ def _build_test_app(
     dual_speed = DualSpeedBacktestService(
         panel_builder=panel_builder,
         trial_counter_store=trial_counter_store,
-        validation=AnalysisValidationAdapter(),
     )
 
     client = SQLiteClient(pool)
     judgment_store = SQLiteResearchJudgmentStore(client)
     judgment_store.init_schema()
-    adapter = AnalysisResearchJudgmentStoreAdapter(judgment_store)
     record_judgment = RecordResearchJudgment(
-        factory=AnalysisResearchJudgmentFactory(),
-        recorder=adapter,
+        recorder=judgment_store,
         clock=lambda: datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
         strategy_version_reader=_NullStrategyReader(),
     )
-    judgment_query = ResearchJudgmentQueryService(adapter)
+    judgment_query = ResearchJudgmentQueryService(judgment_store)
 
     # Seed one persisted backtest artifact with fee_statement.fills for trade_date test
     artifact_writer = SQLiteStrategyArtifactWriter(pool)

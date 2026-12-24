@@ -14,7 +14,6 @@ from ditto_features.custom_factors import (
     CustomFactorStorePort,
     ExternalAlphaSignalStorePort,
 )
-from ditto_features.evaluation.run_store_port import FactorEvaluationRunStorePort
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.custom_factors import (
     SQLiteCustomFactorStore,
@@ -23,9 +22,6 @@ from ditto_features.storage.sqlite.custom_factors import (
 from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
-)
-from ditto_features.storage.sqlite.evaluation_run_store import (
-    SQLiteFactorEvaluationRunStore,
 )
 
 __all__ = [
@@ -69,16 +65,6 @@ class FeaturesStorageProvider(Provider):
         )
 
     @provide
-    def factor_evaluation_run_store(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> SQLiteFactorEvaluationRunStore:
-        """Legacy factor evaluation run store isolated from ``workstation.sqlite``."""
-        store = SQLiteFactorEvaluationRunStore(SQLiteClient(legacy_db.pool))
-        store.init_schema()
-        return store
-
-    @provide
     def custom_factor_store(
         self,
         workstation_db: WorkstationDatabase,
@@ -107,10 +93,6 @@ class FeaturesStorageProvider(Provider):
     external_alpha_signal_store_port = alias(
         source=SQLiteExternalAlphaSignalStore,
         provides=ExternalAlphaSignalStorePort,
-    )
-    factor_evaluation_run_store_port = alias(
-        source=SQLiteFactorEvaluationRunStore,
-        provides=FactorEvaluationRunStorePort,
     )
 
 

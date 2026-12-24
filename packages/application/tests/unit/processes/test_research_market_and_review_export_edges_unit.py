@@ -10,10 +10,8 @@ from typing import cast
 
 import polars as pl
 import pytest
-from ditto_application.contracts.review_cockpit import (
-    AppTagExpectancyRow,
-    IntradayTcaLoaderPort,
-)
+from ditto_analysis.review_cockpit.tag_expectancy import TagExpectancyRow
+from ditto_application.contracts.intraday_tca import IntradayTcaLoaderPort
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
@@ -599,7 +597,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
     )
     cockpit_full = cast(ReviewCockpitView, cockpit_ns)
     tags = (
-        AppTagExpectancyRow(
+        TagExpectancyRow(
             tag="chasing_high",
             is_preset=True,
             is_discipline_violation=True,
@@ -659,7 +657,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
         def get_cockpit(self, **_kw: object) -> ReviewCockpitView:
             return cockpit_clean
 
-        def get_tag_stats(self, **_kw: object) -> tuple[AppTagExpectancyRow, ...]:
+        def get_tag_stats(self, **_kw: object) -> tuple[TagExpectancyRow, ...]:
             return ()
 
     class _FailDriftSvc:
@@ -683,3 +681,98 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
         )
     )
     assert out.filename.endswith(".md")
+
+
+def test_workspace_ablation_and_blind_replay_fail_closed_on_mistyped_payloads(
+    tmp_path: Path,
+) -> None:
+    """Mapping & Protocol inputs accept Decimal, reject bool/mistyped/missing fields."""
+    from unittest.mock import MagicMock
+
+    from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
+    from ditto_application.exceptions import AppValidationError
+    from ditto_application.processes.research.workspace import (
+        ConcentrationAblationRequest,
+        CreateBlindReplaySessionCommand,
+        ResearchWorkspaceService,
+    )
+    from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+    from ditto_data.reference.store import ReferenceStore
+    from ditto_platform.foundation import SQLiteClient, SQLitePool
+
+    pool = SQLitePool(":memory:")
+    try:
+        store = SqliteResearchWorkspaceStore(SQLiteClient(pool), ensure_schema=True)
+        ref_store = ReferenceStore(tmp_path / "state")
+        cat_store = LakeCatalogStore(tmp_path / "state")
+        svc = ResearchWorkspaceService(
+            research_store=store,
+            factor_lab=MagicMock(),
+            lake_query=MagicMock(reference_store=ref_store),
+            catalog_store=cat_store,
+        )
+
+        # 1. Decimal q4_return is preserved (never dropped to None) & detects Q4 > Q5!
+        res = svc.compute_concentration_ablation(
+            ConcentrationAblationRequest(
+                monthly_points=[
+                    {
+                        "month": "2026-01",
+                        "q5_return": Decimal("0.05"),
+                        "q4_return": Decimal("0.08"),
+                    },
+                    {
+                        "month": "2026-02",
+                        "q5_return": Decimal("0.04"),
+                        "q4_return": Decimal("0.01"),
+                    },
+                ],
+                top_k=1,
+            )
+        )
+        assert len(res.q4_q5_inversions) == 1
+        assert res.q4_q5_inversions[0].month == "2026-01"
+
+        # 2. Structural Protocol objects work directly without dict conversion.
+        proto_point = SimpleNamespace(
+            month="2026-01",
+            q5_return=0.03,
+            q4_return=0.06,
+            benchmark_return=None,
+            rank_ic=None,
+            regime=None,
+        )
+        res_proto = svc.compute_concentration_ablation(
+            ConcentrationAblationRequest(monthly_points=[proto_point], top_k=0)
+        )
+        assert len(res_proto.q4_q5_inversions) == 1
+
+        # 3. Boolean q5_return, string q4_return, or missing month fails closed
+        #    with AppValidationError (never silent None erasure or raw KeyError).
+        for bad_point in (
+            {"month": "2026-01", "q5_return": True},
+            {"month": "2026-01", "q5_return": 0.05, "q4_return": "0.08"},
+            {"q5_return": 0.05},
+        ):
+            with pytest.raises(AppValidationError):
+                svc.compute_concentration_ablation(
+                    ConcentrationAblationRequest(monthly_points=[bad_point])
+                )
+
+        # 4. Blind replay rejects missing/null/bool bar fields with AppCommandError.
+        for bad_bar in (
+            {"bar_index": 0, "timestamp": "2026-01-02", "open": True},
+            {"bar_index": 0, "timestamp": "2026-01-02"},
+            {"bar_index": None, "timestamp": "2026-01-02", "open": 10.0},
+        ):
+            with pytest.raises(AppCommandError):
+                svc.create_blind_replay_session(
+                    CreateBlindReplaySessionCommand(
+                        account_id="manual-1",
+                        trade_ref="tr-1",
+                        instrument_id=1,
+                        bars=[bad_bar],
+                    )
+                )
+    finally:
+        pool.close_all()

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from ditto_backtest.manifest import InputRef, ReplayContextInputRef, RunManifest
-from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
+    DataAssetRef,
     DataLineageRecorder,
     LineageEvent,
     LineageInputRef,

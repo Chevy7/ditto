@@ -782,13 +782,8 @@ def test_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
         reference_store=ref_store,
         catalog_store=MagicMock(),
     )
-    validation = MagicMock()
-    validation.compute_deflated_sharpe.return_value = SimpleNamespace(
-        dsr=0.5, is_significant=False, observed_sharpe=0.5, expected_max_sharpe=0.0
-    )
     dual_speed = DualSpeedBacktestService(
         panel_builder=panel_builder,
-        validation=validation,
         state_root=state_root,
     )
 

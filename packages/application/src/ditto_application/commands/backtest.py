@@ -37,9 +37,6 @@ from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.services.strategy_run_service import (
-    StrategyRunCheckpointReaderProtocol,
-)
 
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts.core import CostConfig
@@ -70,8 +67,6 @@ __all__ = [
     "CancelRunCommand",
     "CancelRunHandler",
     "CostConfig",
-    "ResumeRunCommand",
-    "ResumeRunHandler",
     "RetryRunCommand",
     "RetryRunHandler",
     "parse_candidate_parameters",
@@ -631,7 +626,6 @@ def parse_candidate_parameters(
 
 _CANCEL_ALLOWED = {RunStatus.PENDING, RunStatus.RUNNING}
 _RETRY_ALLOWED = {RunStatus.FAILED, RunStatus.CANCELLED}
-_RESUME_ALLOWED = {RunStatus.FAILED, RunStatus.CANCELLED}
 
 
 @dataclass(frozen=True)
@@ -647,14 +641,6 @@ class RetryRunCommand:
 
     run_id: str
     idempotency: MutationIdempotency | None = None
-    workbench_code_version: str | None = None
-
-
-@dataclass(frozen=True)
-class ResumeRunCommand:
-    """从 checkpoint 恢复运行命令."""
-
-    run_id: str
     workbench_code_version: str | None = None
 
 
@@ -822,98 +808,6 @@ class RetryRunHandler:
 
     def mark_submission_failed(self, run_id: str, error_message: str) -> None:
         """Mark a pending retry run failed when background worker submission fails."""
-        self._run_service.mark_pending_failed(run_id, error_message)
-
-
-class ResumeRunHandler:
-    """
-    从 checkpoint 恢复运行 Command Handler — 检查状态 + 创建子运行.
-
-    当前恢复命令负责把 latest checkpoint 转换为新的 child run 配置，并从
-    ``resume_from`` 日期开始重新提交回测。完整账户/持仓状态恢复与 replay proof
-    由后续恢复链路补齐。
-    """
-
-    def __init__(
-        self,
-        *,
-        run_service: RunLifecycleService,
-        checkpoint_reader: StrategyRunCheckpointReaderProtocol,
-        workbench_only: bool = False,
-    ) -> None:
-        self._run_service = run_service
-        self._checkpoint_reader = checkpoint_reader
-        self._workbench_only = workbench_only
-
-    def handle(self, command: ResumeRunCommand) -> str:
-        """
-        处理 checkpoint 恢复命令.
-
-        Args:
-            command: checkpoint 恢复命令.
-
-        Returns:
-            新运行 ID.
-
-        Raises:
-            AppCommandError: 运行不存在、状态不允许恢复或无可恢复 checkpoint.
-
-        """
-        run_id = command.run_id
-        record = self._run_service.get_run(run_id)
-        if record is None:
-            msg = f"Run not found: {run_id}"
-            raise AppCommandError(msg)
-
-        if record.status not in _RESUME_ALLOWED:
-            msg = f"Cannot resume run in '{record.status}' status"
-            raise AppCommandError(msg)
-
-        checkpoint = self._checkpoint_reader.get_latest_checkpoint(run_id)
-        if checkpoint is None or not checkpoint.can_resume:
-            msg = f"No resumable checkpoint for run: {run_id}"
-            raise AppCommandError(msg)
-
-        config_data = _load_config_json(record.config_json)
-        if self._workbench_only and "data_catalog_identities" in config_data:
-            raise AppCommandError("Cannot resume without a saved workbench request")
-        _require_checkpoint_code_version(config_data, command.workbench_code_version)
-        config_data["start_date"] = checkpoint.resume_from
-        config_data.pop("decision_dates", None)
-        config_data.pop("effective_start_date", None)
-        config_data.pop("effective_end_date", None)
-        config_data.pop("planned_trading_days", None)
-        config_data["resume_from_run_id"] = run_id
-        config_data["resume_checkpoint_trade_date"] = checkpoint.completed_trade_date
-        config_data["resume_checkpoint_completed_days"] = checkpoint.completed_days
-        config_data["resume_checkpoint_total_days"] = checkpoint.total_days
-        config_data["resume_checkpoint_nav"] = checkpoint.nav
-        config_data["resume_checkpoint_order_count"] = checkpoint.order_count
-        config_data["resume_checkpoint_fill_count"] = checkpoint.fill_count
-        state = {
-            "resume_account_state_json": checkpoint.account_state_json,
-            "resume_account_state_hash": checkpoint.account_state_hash,
-            "resume_settlement_state_json": checkpoint.settlement_state_json,
-            "resume_settlement_state_hash": checkpoint.settlement_state_hash,
-            "resume_runtime_state_json": checkpoint.runtime_state_json,
-            "resume_runtime_state_hash": checkpoint.runtime_state_hash,
-        }
-        config_data.update({key: value for key, value in state.items() if value})
-        config_json = json_dumps(config_data)
-
-        new_run_id = uuid.uuid4().hex[:8]
-        self._run_service.create_run(
-            run_id=new_run_id,
-            strategy_id=record.strategy_id,
-            strategy_version=record.strategy_version,
-            mode=record.mode,
-            parent_run_id=run_id,
-            config_json=config_json,
-        )
-        return new_run_id
-
-    def mark_submission_failed(self, run_id: str, error_message: str) -> None:
-        """Mark a pending resumed run failed when background worker submission fails."""
         self._run_service.mark_pending_failed(run_id, error_message)
 
 

@@ -9,10 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.contracts.review_cockpit import (
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
-)
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.processes.strategy.portfolio_service import (
     StrategyPortfolioDeps,
     StrategyPortfolioService,
@@ -366,17 +363,12 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
                 blocked_orders=(),
             )
 
-        fake_math = MagicMock()
-        fake_math.compute_live_backtest_drift.return_value = MagicMock(
-            spec=AppLiveBacktestDriftReport
-        )
         drift_svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
             lake_query=MagicMock(reference_store=control),
             catalog_store=cat_store,
             strategy_store=strat_store,
-            drift_math=fake_math,
             backends=DriftBacktestBackends(
                 isolated_track2_runner=_fake_runner,
                 signal_store=sig_store,
@@ -404,7 +396,6 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
             lake_query=MagicMock(reference_store=control),
             catalog_store=cat_store,
             strategy_store=strat_store,
-            drift_math=fake_math,
             backends=DriftBacktestBackends(isolated_track2_runner=_fake_runner),
         )
         view_active = drift_no_sig.get_drift(

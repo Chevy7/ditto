@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,11 +13,6 @@ from ditto_execution.audit.models import (
     TradeFillPayload,
 )
 from ditto_execution.models import BrokerEventRecord
-from ditto_execution.orders.event import OrderEvent
-from ditto_execution.orders.ids import ClientOrderId
-from ditto_execution.orders.sqlite_journal import SqliteOrderEventJournal
-from ditto_execution.orders.status import OrderStatus
-from ditto_execution.orders.trigger import OrderTrigger
 from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
     BrokerEventWriter,
@@ -146,24 +140,6 @@ def _broker_event(
     )
 
 
-def _order_event(
-    *,
-    trigger: OrderTrigger,
-    status: OrderStatus,
-    timestamp: datetime,
-    fill_quantity: int = 0,
-) -> OrderEvent:
-    return OrderEvent(
-        client_id=ClientOrderId(value="ord-001"),
-        trigger=trigger,
-        status=status,
-        fill_price=4.123 if fill_quantity else None,
-        fill_quantity=fill_quantity,
-        fee=5.0 if fill_quantity else 0.0,
-        timestamp=timestamp,
-    )
-
-
 class TestAuditTimelineLinks:
     """Tests for top-level audit correlation columns."""
 
@@ -228,11 +204,11 @@ class TestAuditTimelineLinks:
             "trade_fill",
         ]
 
-    def test_operating_timeline_includes_order_events_positions_and_accounts(
+    def test_operating_timeline_includes_positions_accounts_and_broker_events(
         self,
         timeline_db: tuple[ExecutionAuditService, Path],
     ) -> None:
-        audit_service, db_path = timeline_db
+        audit_service, _db_path = timeline_db
         audit_service.save_pre_trade_log("run-001", (_pre_trade(),))
         audit_service.save_trade_fill_log("run-001", (_fill(),))
 
@@ -307,24 +283,6 @@ class TestAuditTimelineLinks:
             )
         )
 
-        journal = SqliteOrderEventJournal(db_path=str(db_path))
-        journal.append(
-            _order_event(
-                trigger=OrderTrigger.SUBMIT,
-                status=OrderStatus.SUBMITTED,
-                timestamp=datetime(2026, 6, 1, 9, 30, tzinfo=UTC),
-            )
-        )
-        journal.append(
-            _order_event(
-                trigger=OrderTrigger.FILL,
-                status=OrderStatus.FILLED,
-                fill_quantity=1000,
-                timestamp=datetime(2026, 6, 1, 10, 0, tzinfo=UTC),
-            )
-        )
-        journal.close()
-
         timeline = audit_service.query_operating_timeline(
             "run-001",
             strategy_id="STRAT-A",
@@ -333,16 +291,11 @@ class TestAuditTimelineLinks:
             end_date="2026-06-01",
         )
 
-        assert [entry.record_type for entry in timeline].count("order_event") == 2
         assert "pre_trade_decision" in {entry.record_type for entry in timeline}
         assert "trade_fill" in {entry.record_type for entry in timeline}
         assert "broker_event" in {entry.record_type for entry in timeline}
         assert "position_snapshot" in {entry.record_type for entry in timeline}
         assert "account_snapshot" in {entry.record_type for entry in timeline}
-
-        order_events = [e for e in timeline if e.record_type == "order_event"]
-        assert [e.order_id for e in order_events] == ["ord-001", "ord-001"]
-        assert [e.payload["trigger"] for e in order_events] == ["submit", "fill"]
 
         broker_events = [e for e in timeline if e.record_type == "broker_event"]
         assert len(broker_events) == 1

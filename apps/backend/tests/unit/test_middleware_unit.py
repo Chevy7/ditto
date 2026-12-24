@@ -427,20 +427,21 @@ class TestAppErrorHandler:
             )
         assert fl_exc.value.category is AppErrorCategory.VALIDATION
 
-        math_port = MagicMock()
-        math_port.compute_tag_expectancy.side_effect = ValueError(
-            "sub-period return <= -100%"
-        )
         rc_svc = ReviewCockpitQueryService(
             journal=MagicMock(),
             lake_query=MagicMock(),
             reference_store=MagicMock(),
             signal_store=MagicMock(),
-            math_port=math_port,
             readers=ReviewCockpitReaders(plan_reader=MagicMock()),
         )
-        with patch.object(
-            rc_svc, "_list_trades_impl", return_value=MagicMock(trades=())
+        with (
+            patch.object(
+                rc_svc, "_list_trades_impl", return_value=MagicMock(trades=())
+            ),
+            patch(
+                "ditto_application.queries.review_cockpit.compute_tag_expectancy",
+                side_effect=ValueError("sub-period return <= -100%"),
+            ),
         ):
             with pytest.raises(AppValidationError) as rc_exc:
                 rc_svc.get_tag_stats(

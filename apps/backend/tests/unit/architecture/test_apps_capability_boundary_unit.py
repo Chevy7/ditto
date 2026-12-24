@@ -61,9 +61,9 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     }
     # Catalog internal leaves are split out so data_live_gate cannot import them
     for internal_leaf in (
+        "ditto_data.catalog.dataset_spec",
+        "ditto_data.catalog.lake_catalog_store",
         "ditto_data.catalog.metadata",
-        "ditto_data.catalog.sqlite_store",
-        "ditto_data.catalog.store",
     ):
         assert internal_leaf in deps
         assert internal_leaf not in deps["ditto_apps.scripts.data_live_gate"]
@@ -87,7 +87,6 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         "ditto_data.catalog.lake_catalog_store",
         "ditto_data.lake.query_service",
         "ditto_data.quality.protocols",
-        "ditto_data.services.source_accessor",
         "ditto_data.sources.fuyao.source",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.risk_persistence"]) == {

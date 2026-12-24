@@ -11,6 +11,11 @@ from typing import Final, Literal, Protocol
 
 import numpy as np
 import polars as pl
+from ditto_analysis.review_cockpit.factor_health import (
+    FactorDailyIcPoint,
+    FactorHealthLight,
+    compute_factor_ic_health,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
     latest_series_value_on_or_before,
@@ -80,11 +85,6 @@ from ditto_risk.portfolio_risk import (
 )
 from ditto_strategy.specs.store import StrategySpecStorePort
 
-from ditto_application.contracts.review_cockpit import (
-    AppFactorDailyIcPoint,
-    AppFactorHealthLight,
-    ReviewCockpitMathPort,
-)
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 
@@ -193,7 +193,7 @@ class PortfolioRiskOverviewView:
     current_holdings_simulated_120d_risk: SimulatedHoldingsRiskView
     industry_exposures: tuple[ExposureBarItem, ...]
     market_cap_exposures: tuple[ExposureBarItem, ...]
-    factor_health: tuple[AppFactorHealthLight, ...]
+    factor_health: tuple[FactorHealthLight, ...]
     correlation_matrix_120d: HoldingsCorrelationMatrix | None = None
     liquidity_days_to_liquidate: PortfolioLiquiditySummary | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
@@ -257,7 +257,6 @@ class PortfolioRiskOverviewQueryService:
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
         strategy_store: StrategySpecStorePort,
-        math_port: ReviewCockpitMathPort,
         factor_lab: FactorEvaluatorPort | None = None,
         kill_switch_policy: KillSwitchPolicy | None = None,
     ) -> None:
@@ -265,7 +264,6 @@ class PortfolioRiskOverviewQueryService:
         self._lake_query = lake_query
         self._reference_store = reference_store
         self._strategy_store = strategy_store
-        self._math = math_port
         self._factor_lab = factor_lab
         self._kill_switch_policy = (
             kill_switch_policy
@@ -1316,8 +1314,8 @@ class PortfolioRiskOverviewQueryService:
 
     def _compute_active_factor_health(
         self, as_of_date: date
-    ) -> tuple[AppFactorHealthLight, ...]:
-        factor_health: list[AppFactorHealthLight] = []
+    ) -> tuple[FactorHealthLight, ...]:
+        factor_health: list[FactorHealthLight] = []
         for spec in self._strategy_store.list_active():
             u = spec.universe
             mask_cfg = TradableMaskConfig(
@@ -1353,7 +1351,7 @@ class PortfolioRiskOverviewQueryService:
                 else [("composite_alpha", spec.alpha.composite_expression)]
             )
             for fname, expr in factor_pairs:
-                ic_series: list[AppFactorDailyIcPoint] = []
+                ic_series: list[FactorDailyIcPoint] = []
                 if self._factor_lab is not None and expr.strip():
                     try:
                         eval_out = self._factor_lab.evaluate(
@@ -1370,7 +1368,7 @@ class PortfolioRiskOverviewQueryService:
                             )
                         )
                         ic_series = [
-                            AppFactorDailyIcPoint(
+                            FactorDailyIcPoint(
                                 trade_date=date.fromisoformat(pt.trade_date),
                                 rank_ic=float(pt.ic),
                             )
@@ -1388,7 +1386,7 @@ class PortfolioRiskOverviewQueryService:
                         )
                         ic_series = []
                 factor_health.append(
-                    self._math.compute_factor_health(
+                    compute_factor_ic_health(
                         strategy_id=spec.strategy_id,
                         factor_name=fname,
                         daily_ic=ic_series,

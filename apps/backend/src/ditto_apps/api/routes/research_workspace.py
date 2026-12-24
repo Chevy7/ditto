@@ -8,7 +8,6 @@ from typing import Annotated, cast
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.contracts.research_workspace import AppMonthlyReturnPoint
 from ditto_application.processes.research.workspace import (
     ConcentrationAblationRequest as AppConcentrationAblationRequest,
 )
@@ -426,19 +425,7 @@ async def compute_factor_concentration_ablation(
         service.compute_concentration_ablation,
         AppConcentrationAblationRequest(
             monthly_points=(
-                tuple(
-                    AppMonthlyReturnPoint(
-                        month=p.month,
-                        q5_return=p.q5_return,
-                        q4_return=p.q4_return,
-                        benchmark_return=p.benchmark_return,
-                        rank_ic=p.rank_ic,
-                        regime=p.regime,
-                    )
-                    for p in body.monthly_points
-                )
-                if body.monthly_points is not None
-                else None
+                tuple(body.monthly_points) if body.monthly_points is not None else None
             ),
             expression=body.expression,
             start_date=body.start_date,

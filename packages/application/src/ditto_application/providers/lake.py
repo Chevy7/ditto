@@ -94,9 +94,6 @@ from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.contracts.pre_open_watermarks import (
     Wave4WatermarkReaderPort,
 )
-from ditto_application.contracts.research_workspace import ResearchMathPort
-from ditto_application.contracts.review_cockpit import IsolatedTrack2Snapshot
-from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.alerts import (
     AlertChannelTransport,
     SchedulerAlertEvaluators,
@@ -161,10 +158,6 @@ from ditto_application.processes.strategy.service import (
     StrategyRuntimeDeps,
     StrategyService,
 )
-from ditto_application.processes.strategy.track2_runner import (
-    Track2IsolatedSnapshotRequest,
-    run_strategy_v3_track2_isolated_snapshot,
-)
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.backtest_divergence import (
     BacktestDivergenceQueryService,
@@ -172,7 +165,6 @@ from ditto_application.queries.backtest_divergence import (
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.live_backtest_drift import IsolatedTrack2RunnerFn
 from ditto_application.queries.lot_diagnostics import (
     LotSizeDiagnosticsQueryService,
 )
@@ -188,8 +180,6 @@ from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryServi
 
 __all__ = [
     "AppLakeProvider",
-    "LiveBacktestDriftRuntimeDeps",
-    "ReviewCockpitRuntimeDeps",
     "WaveSchedulerSources",
 ]
 
@@ -214,29 +204,6 @@ class WaveSchedulerSignalContext:
     alert_service: TieredAlertService | None = None
     account_journal: AccountEventJournalPort | None = None
     market_store: MarketWorkspaceStorePort | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ReviewCockpitRuntimeDeps:
-    """Application-plane Lake/Strategy/Ledger bundle for Review Cockpit wiring."""
-
-    journal: AccountEventJournalPort
-    lake_query: LakeQueryService
-    reference_store: ReferenceReaderPort
-    catalog_store: LakeCatalogStore
-    veto_store: SignalVetoStorePort
-    strategy_store: SQLiteStrategySpecStore
-    signal_store: SQLiteEodSignalStore
-    factor_lab: FactorLabService
-
-
-@dataclass(frozen=True, slots=True)
-class LiveBacktestDriftRuntimeDeps:
-    """Application-plane Paper/Track2/Backtest bundle for drift reconciliation."""
-
-    paper_store: PaperSessionStorePort
-    isolated_track2_runner: IsolatedTrack2RunnerFn
-    backtest_query: BacktestQueryFacade
 
 
 def _resolve_priority_audit_ts_codes(
@@ -1065,14 +1032,12 @@ class AppLakeProvider(Provider):
         panel_builder: FactorPanelBuilder,
         trial_counter_store: StrategyTrialCounterStorePort,
         data_store_settings: DataStoreSettings,
-        validation: ValidationToolsPort,
     ) -> DualSpeedBacktestService:
         """Provide Track 1 screening, 2D sweep, walk-forward, capacity & DSR service."""
         return DualSpeedBacktestService(
             panel_builder=panel_builder,
             trial_counter_store=trial_counter_store,
             state_root=data_store_settings.resolved_state_root,
-            validation=validation,
         )
 
     @provide
@@ -1318,69 +1283,6 @@ class AppLakeProvider(Provider):
         )
 
     @provide
-    def review_cockpit_runtime_deps(
-        self,
-        account_journal: AccountEventJournalPort,
-        lake_query: LakeQueryService,
-        catalog_store: LakeCatalogStore,
-        veto_store: SignalVetoStorePort,
-        strategy_store: SQLiteStrategySpecStore,
-        signal_store: SQLiteEodSignalStore,
-        factor_lab: FactorLabService,
-    ) -> ReviewCockpitRuntimeDeps:
-        """Provide non-analysis dependencies for Review Cockpit composition wiring."""
-        return ReviewCockpitRuntimeDeps(
-            journal=account_journal,
-            lake_query=lake_query,
-            reference_store=lake_query.reference_store,
-            catalog_store=catalog_store,
-            veto_store=veto_store,
-            strategy_store=strategy_store,
-            signal_store=signal_store,
-            factor_lab=factor_lab,
-        )
-
-    @provide
-    def live_backtest_drift_runtime_deps(
-        self,
-        paper_store: PaperSessionStorePort,
-        strategy_store: SQLiteStrategySpecStore,
-        lake_market: LakeMarketReader,
-        dual_speed: DualSpeedBacktestService,
-        backtest_query: BacktestQueryFacade,
-    ) -> LiveBacktestDriftRuntimeDeps:
-        """Provide isolated Track 2 + Paper deps for live-vs-backtest drift."""
-
-        def _run_isolated_track2(
-            strategy_id: str,
-            start_date: date,
-            end_date: date,
-            initial_cash: float,
-            *,
-            version: int | None = None,
-            spec_hash: str | None = None,
-        ) -> IsolatedTrack2Snapshot:
-            return run_strategy_v3_track2_isolated_snapshot(
-                Track2IsolatedSnapshotRequest(
-                    strategy_id=strategy_id,
-                    start_date=start_date,
-                    end_date=end_date,
-                    initial_cash=initial_cash,
-                    version=version,
-                    spec_hash=spec_hash,
-                ),
-                strategy_store=strategy_store,
-                lake_market=lake_market,
-                dual_speed=dual_speed,
-            )
-
-        return LiveBacktestDriftRuntimeDeps(
-            paper_store=paper_store,
-            isolated_track2_runner=_run_isolated_track2,
-            backtest_query=backtest_query,
-        )
-
-    @provide
     def signal_execution_plan_service(
         self,
         store: SignalExecutionPlanStorePort,
@@ -1399,14 +1301,12 @@ class AppLakeProvider(Provider):
     def backtest_divergence_query_service(
         self,
         backtest_query: BacktestQueryFacade,
-        math_port: ResearchMathPort,
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
     ) -> BacktestDivergenceQueryService:
         """Provide two-run backtest first-divergence-day comparison query service."""
         return BacktestDivergenceQueryService(
             backtest_query=backtest_query,
-            math_port=math_port,
             lake_query=lake_query,
             reference_store=reference_store,
         )
@@ -1478,7 +1378,6 @@ class AppLakeProvider(Provider):
     def research_workspace_service(
         self,
         research_store: ResearchWorkspaceStorePort,
-        math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
         catalog_store: LakeCatalogStore,
@@ -1487,7 +1386,6 @@ class AppLakeProvider(Provider):
         """Provide study drafts, hypotheses, notes, ablation & blind replay."""
         return ResearchWorkspaceService(
             research_store=research_store,
-            math_port=math_port,
             factor_lab=factor_lab,
             lake_query=lake_query,
             catalog_store=catalog_store,

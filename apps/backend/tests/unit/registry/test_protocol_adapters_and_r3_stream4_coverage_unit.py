@@ -19,7 +19,6 @@ from ditto_apps.registry.infra.protocol_adapters import (
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.fuyao.source import FuyaoSource
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
@@ -246,8 +245,3 @@ class TestProtocolAdapterProvider:
             provider.instrument_store_protocol(fx.reference_store),
             LakeInstrumentStore,
         )
-
-        fake_tushare = object()
-        fake_accessor = MagicMock(spec=SourceAccessor)
-        fake_accessor.tushare = fake_tushare
-        assert provider.source_data_port(fake_accessor) is fake_tushare
