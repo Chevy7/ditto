@@ -11,6 +11,9 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.descriptors.cross_market_macro import (
+    _load_prior_dominant_contracts,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.fetchers.cn_macro import (
     shape_cn_bond_yield_to_rate_daily,
@@ -50,12 +53,12 @@ from ditto_data.quality.adj_quarantine import _fetch_single_refetch, _run_batch_
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services import lake_runtime as lake_runtime_mod
 from ditto_data.services.lake_runtime import (
-    _build_fred_wave_handlers,
-    _load_open_interval_ids,
-    _load_prior_dominant_contracts,
     _SettingsBoundRefetcher,
+    build_lake_wave_handlers,
 )
 from ditto_data.sources.fred.adapters import macro as fred_macro_mod
+from ditto_data.sources.protocols import FredMacroSyncPort
+from ditto_data.sources.registry import SourceRegistry
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock
@@ -562,14 +565,20 @@ def test_fred_wave_handlers_incremental_sync_avoids_shape_error(
         fred_macro_mod.MacroFredAdapter, "fetch_alfred_vintages", _fake_fetch
     )
 
-    macro_handler, rate_handler = _build_fred_wave_handlers(
-        "dummy-key",
+    registry = SourceRegistry()
+    registry.register_factory(
+        "fred",
+        FredMacroSyncPort,
+        lambda: fred_macro_mod.MacroFredAdapter(api_key="dummy-key"),
+    )
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
+        source_registry=registry,
         lake_reader=reader,
     )
-    macro_batch = macro_handler(date(2026, 3, 12))
-    rate_batch = rate_handler(date(2026, 3, 12))
+    macro_batch = handlers["macro_us_indicator_vintages"](date(2026, 3, 12))
+    rate_batch = handlers["rate_us_yield_daily"](date(2026, 3, 12))
     assert not macro_batch.frame.is_empty()
     assert not rate_batch.frame.is_empty()
     # Shared target_date cache ensures FRED sync runs once across both handlers.
@@ -1193,9 +1202,16 @@ def test_batch_refetch_helpers_and_runtime_interval_loaders(
     )
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root)
+    ctx_reader = lake_runtime_mod._make_ingestion_context(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=None,
+        source_registry=None,
+        lake_reader=reader,
+    )
     assert (
-        _load_open_interval_ids(
-            reader, "ref_security_status_intervals", flag_col="is_st"
+        ctx_reader.load_open_interval_ids(
+            "ref_security_status_intervals", flag_col="is_st"
         )
         == set()
     )
@@ -1215,8 +1231,8 @@ def test_batch_refetch_helpers_and_runtime_interval_loaders(
         ),
         partition_key="all",
     )
-    assert _load_open_interval_ids(
-        reader, "ref_security_status_intervals", flag_col="is_st"
+    assert ctx_reader.load_open_interval_ids(
+        "ref_security_status_intervals", flag_col="is_st"
     ) == {1}
 
     writer.write_partition(

@@ -557,3 +557,83 @@ class TestSourceRegistry:
 
         result: MetadataFetcher = registry.get("tushare", MetadataFetcher)
         assert result.fetch_etf_basic().shape == (0, 0)
+
+    def test_lazy_factory_lifecycle_and_default_10_source_registry(self) -> None:
+        from typing import Any, cast
+
+        from ditto_data.config import DataSourceSettings
+        from ditto_data.di.sources import build_lake_source_registry
+        from ditto_data.intraday_cache.protocols import (
+            IntradayBarSourcePort,
+            IntradayFallbackBarSourcePort,
+        )
+        from ditto_data.sources.protocols import (
+            BinanceKlinesClientPort,
+            CnbcBatchQuoteClientPort,
+            CnBondYieldProviderPort,
+            FredMacroSyncPort,
+            FuyaoEmergencySourcePort,
+            TwelveDataClientPort,
+            YahooChartClientPort,
+        )
+
+        settings = DataSourceSettings(
+            tushare_token="tok",
+            fred_api_key="fred-key",
+            fuyao_api_key="fy-key",
+            twelvedata_api_key="td-key",
+        )
+        registry = build_lake_source_registry(
+            source_settings=settings,
+            tushare_source=cast(Any, _StubFullSource()),
+        )
+        with registry:
+            assert set(registry.registered_sources()) == {
+                "binance",
+                "cn_bond",
+                "cnbc",
+                "eltdx",
+                "fred",
+                "fuyao",
+                "tencent",
+                "tushare",
+                "twelvedata",
+                "yahoo",
+            }
+            assert registry.has("binance", BinanceKlinesClientPort)
+            assert registry.has("yahoo", YahooChartClientPort)
+            assert registry.has("twelvedata", TwelveDataClientPort)
+            assert registry.has("cnbc", CnbcBatchQuoteClientPort)
+            assert registry.has("cn_bond", CnBondYieldProviderPort)
+            assert registry.has("fred", FredMacroSyncPort)
+            assert registry.has("fuyao", FuyaoEmergencySourcePort)
+            assert registry.has("eltdx", IntradayBarSourcePort)
+            assert registry.has("tencent", IntradayFallbackBarSourcePort)
+            assert registry.try_get("missing", MetadataFetcher) is None
+
+    def test_descriptor_registry_validation_invariants(self) -> None:
+        from ditto_data.ingestion.descriptors import (
+            DEFAULT_DESCRIPTOR_REGISTRY,
+            DatasetDescriptorRegistry,
+            DatasetIngestionDescriptor,
+        )
+
+        assert len(DEFAULT_DESCRIPTOR_REGISTRY.all_descriptors()) == 39
+        eq_desc = DEFAULT_DESCRIPTOR_REGISTRY.get("eq_bar_daily")
+        assert eq_desc.wave == "wave1"
+        assert eq_desc.criticality == "C0"
+
+        with pytest.raises(ValueError, match="Duplicate"):
+            DatasetDescriptorRegistry([eq_desc, eq_desc], require_complete=False)
+        with pytest.raises(ValueError, match="Incomplete"):
+            DatasetDescriptorRegistry([eq_desc], require_complete=True)
+        bad_meta = DatasetIngestionDescriptor(
+            dataset_key="eq_bar_daily",
+            wave="wave2",
+            criticality="C0",
+            hard_dependencies=(),
+            required_sources=("tushare",),
+            extract_and_shape=eq_desc.extract_and_shape,
+        )
+        with pytest.raises(ValueError, match="metadata mismatch"):
+            DatasetDescriptorRegistry([bad_meta], require_complete=False)

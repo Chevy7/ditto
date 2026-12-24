@@ -23,8 +23,8 @@ from ditto_data.ingestion.fetchers._common import (
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
+from ditto_data.sources.protocols import YahooChartClientPort
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.yahoo import YahooChartClient
 
 __all__ = [
     "CORE_CN_FUTURES",
@@ -120,7 +120,7 @@ def _resolve_global_futures_ids(
 
 
 def _fetch_global_futures_frames(
-    active_client: YahooChartClient,
+    active_client: YahooChartClientPort,
     *,
     products: Sequence[GlobalFuturesSpec],
     id_map: dict[str, int],
@@ -172,7 +172,7 @@ def fetch_fut_global_bar_daily_range(
     start_date: date,
     end_date: date,
     reference_store: ReferenceReaderPort | None = None,
-    yahoo_client: YahooChartClient | None = None,
+    yahoo_client: YahooChartClientPort | None = None,
     products: Sequence[GlobalFuturesSpec] = CORE_GLOBAL_FUTURES,
 ) -> pl.DataFrame:
     """Fetch global continuous futures (ES/NQ/YM/GC/SI/HG/CL/BZ) via Yahoo v8."""
@@ -183,20 +183,19 @@ def fetch_fut_global_bar_daily_range(
     if not id_map:
         return empty_lake_frame("fut_global_bar_daily")
 
-    fetch_start = start_date - timedelta(days=_FUT_WARMUP_DAYS)
-    owns_client = yahoo_client is None
-    active_client = yahoo_client if yahoo_client is not None else YahooChartClient()
-    try:
-        parts, errors = _fetch_global_futures_frames(
-            active_client,
-            products=products,
-            id_map=id_map,
-            fetch_start=fetch_start,
-            end_date=end_date,
+    if yahoo_client is None:
+        raise SourceConfigurationError(
+            "Yahoo chart client must be supplied via SourceRegistry or yahoo_client"
         )
-    finally:
-        if owns_client:
-            active_client.close()
+
+    fetch_start = start_date - timedelta(days=_FUT_WARMUP_DAYS)
+    parts, errors = _fetch_global_futures_frames(
+        yahoo_client,
+        products=products,
+        id_map=id_map,
+        fetch_start=fetch_start,
+        end_date=end_date,
+    )
 
     if not parts:
         if errors:

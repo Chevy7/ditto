@@ -200,11 +200,15 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from ditto_data.sources.protocols import FredMacroSyncPort
+    from ditto_data.sources.registry import SourceRegistry
+
     monkeypatch.setattr(
         "ditto_data.services.lake_runtime.TushareClient", _StubTushareClient
     )
-    monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.MacroFredAdapter", _StubFredAdapter
+    registry = SourceRegistry()
+    registry.register_factory(
+        "fred", FredMacroSyncPort, lambda: _StubFredAdapter(api_key="fred-demo")
     )
 
     bundle = build_lake_runtime(
@@ -237,6 +241,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
+        source_registry=registry,
     )
     assert {
         "eq_bar_daily",
@@ -281,6 +286,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
+        source_registry=registry,
         year_range=(2025, 2026),
     )
     assert "rate_cn_yield_daily" in fetchers.dataset_keys
@@ -716,7 +722,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
 
     monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _ResumeClient)
     monkeypatch.setattr(
-        "ditto_data.services.lake_runtime.fetch_index_futures_basis_range",
+        "ditto_data.ingestion.descriptors.cross_market_macro.fetch_index_futures_basis_range",
         _stub_basis,
     )
 

@@ -13,13 +13,11 @@ __all__ = [
 
 class FactorOrthogonalizationService:
     """
-    Orthogonalize a target factor against control factors.
+    Orthogonalize a target factor against one or more control factors.
 
-    Loads the target and control factor artifacts via
-    :class:`DerivedArtifactReader`, joins them on
-    ``(trade_date, instrument_id)``, and delegates to the pure-function
-    :func:`~ditto_features.evaluation.metrics.orthogonalize` from
-    ``ditto_features``.
+    Joins target and control factor panels on ``(trade_date, instrument_id)``
+    over the requested inclusive date window and returns cross-sectional
+    residuals orthogonal to the specified controls.
     """
 
     def __init__(self, artifact_reader: DerivedArtifactReader) -> None:

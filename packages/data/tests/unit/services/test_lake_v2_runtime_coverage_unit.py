@@ -11,16 +11,12 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.descriptors import BootstrapRuntimeContext
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_runtime import (
     _fetch_bootstrap_instruments,
-    _fetch_fred_bootstrap_range,
-    _fetch_ttm_bootstrap,
-    _FinBootstrapState,
-    _load_bootstrap_index_spot,
-    _resolve_bootstrap_lake_reader,
     build_lake_bootstrap_fetchers,
     build_lake_wave_handlers,
 )
@@ -28,7 +24,7 @@ from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
 )
-from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.registry import SourceRegistry
 from ditto_kernel.reference import InstrumentMasterRow
 
 
@@ -227,104 +223,79 @@ class TestLakeV2RuntimeCoverage:
             _fetch_bootstrap_instruments(store, settings)
 
     def test_resolve_bootstrap_lake_reader_and_fred_without_key(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # No fred_api_key -> returns empty DataFrame immediately
-        assert _fetch_fred_bootstrap_range(
-            DataSourceSettings(tushare_token="tok", fred_api_key=""),
-            date(2025, 1, 1),
-            date(2025, 1, 31),
+        ref_store, store_no_lake = _seed_stores(tmp_path / "isolated" / "state")
+        settings = DataSourceSettings(tushare_token="tok", fred_api_key="")
+
+        class _NoopTs:
+            def __init__(self, **_kwargs: Any) -> None:
+                pass
+
+            def __enter__(self) -> _NoopTs:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def query(self, *_a: Any, **_kw: Any) -> pl.DataFrame:
+                return pl.DataFrame()
+
+        monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _NoopTs)
+        # No fred_api_key -> returns empty DataFrame immediately via bootstrap fetcher
+        fetchers = build_lake_bootstrap_fetchers(
+            reference_store=ref_store,
+            catalog_store=store_no_lake,
+            cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+            source_settings=settings,
+            year_range=(2025, 2025),
+        )
+        assert fetchers.yearly_dataset_fetcher(
+            "macro_us_indicator_vintages", 2025
         ).is_empty()
 
-        # No candidate lake dir exists -> returns None
-        store_no_lake = LakeCatalogStore(tmp_path / "isolated" / "state")
-        assert _resolve_bootstrap_lake_reader(store_no_lake, None) is None
+        # No candidate lake dir exists -> resolve_reader() returns None
+        ctx_no_lake = BootstrapRuntimeContext(
+            reference_store=ref_store,
+            catalog_store=store_no_lake,
+            source_settings=settings,
+            source_registry=SourceRegistry(),
+            start_year=2025,
+            end_year=2025,
+            lake_reader=None,
+            run_tushare=lambda _fn, _ds: pl.DataFrame(),
+            borrow_tushare_client=cast(Any, _NoopTs),
+            make_tushare_client=cast(Any, _NoopTs),
+            field_omission_context=cast(Any, _NoopTs),
+            dataset_tier_context=cast(Any, _NoopTs),
+            today_fn=lambda: date(2025, 12, 31),
+        )
+        assert ctx_no_lake.resolve_reader() is None
 
         # Second candidate (<state_parent>/data/lake) resolves LakePartitionReader
         nested_lake = tmp_path / "nested" / "data" / "lake"
         nested_lake.mkdir(parents=True)
         store_nested = LakeCatalogStore(tmp_path / "nested" / "state")
-        resolved = _resolve_bootstrap_lake_reader(store_nested, None)
+        ctx_nested = BootstrapRuntimeContext(
+            reference_store=ref_store,
+            catalog_store=store_nested,
+            source_settings=settings,
+            source_registry=SourceRegistry(),
+            start_year=2025,
+            end_year=2025,
+            lake_reader=None,
+            run_tushare=lambda _fn, _ds: pl.DataFrame(),
+            borrow_tushare_client=cast(Any, _NoopTs),
+            make_tushare_client=cast(Any, _NoopTs),
+            field_omission_context=cast(Any, _NoopTs),
+            dataset_tier_context=cast(Any, _NoopTs),
+            today_fn=lambda: date(2025, 12, 31),
+        )
+        resolved = ctx_nested.resolve_reader()
         assert resolved is not None
         assert resolved.lake_root == nested_lake
 
-    def test_load_bootstrap_index_spot_uncovered_empty_and_future_years(
-        self, tmp_path: Path
-    ) -> None:
-        ref_store, catalog_store = _seed_stores(tmp_path / "state")
-        lake_root = tmp_path / "lake"
-        writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
-        reader = LakePartitionReader(lake_root=lake_root)
-
-        # Write empty 2023 partition so `if not part.is_empty()` takes False branch
-        writer.write_partition(
-            "idx_bar_daily",
-            pl.DataFrame(
-                schema={
-                    "instrument_id": pl.Int64,
-                    "trade_date": pl.Date,
-                    "open": pl.Float64,
-                    "high": pl.Float64,
-                    "low": pl.Float64,
-                    "close": pl.Float64,
-                    "pre_close": pl.Float64,
-                    "volume": pl.Float64,
-                    "amount": pl.Float64,
-                    "change_rate": pl.Float64,
-                }
-            ),
-            partition_key="2023",
-        )
-
-        class _SpotClient:
-            def query(
-                self, api_name: str, fields: str = "", **params: Any
-            ) -> pl.DataFrame:
-                _ = (api_name, fields)
-                # Return data for 2024 only, empty for 2023
-                if params.get("ts_code") == "000300.SH" and str(
-                    params.get("start_date", "")
-                ).startswith("2024"):
-                    return pl.DataFrame(
-                        {
-                            "ts_code": ["000300.SH"],
-                            "trade_date": ["20240506"],
-                            "open": [3600.0],
-                            "high": [3620.0],
-                            "low": [3590.0],
-                            "close": [3610.0],
-                            "pre_close": [3600.0],
-                            "vol": [1000.0],
-                            "amount": [4000.0],
-                            "pct_chg": [0.28],
-                        }
-                    )
-                return pl.DataFrame()
-
-        # 2023: empty parquet -> refetch empty; 2024: refetch hit; 2099: future skipped
-        spot = _load_bootstrap_index_spot(
-            client=cast(TushareClient, _SpotClient()),
-            acc_index_by_year={},
-            fetched_index_years=set(),
-            expected_years=(2023, 2024, 2099),
-            lake_reader=reader,
-            reference_store=ref_store,
-        )
-        assert spot.height == 1
-        assert spot["trade_date"][0] == date(2024, 5, 6)
-
-        # When all uncovered years yield empty -> returns empty pl.DataFrame()
-        empty_spot = _load_bootstrap_index_spot(
-            client=cast(TushareClient, _SpotClient()),
-            acc_index_by_year={},
-            fetched_index_years=set(),
-            expected_years=(2023, 2099),
-            lake_reader=None,
-            reference_store=ref_store,
-        )
-        assert empty_spot.is_empty()
-
-    def test_fetch_ttm_bootstrap_reload_branches(
+    def test_bootstrap_basis_and_ttm_disk_resume_branches(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ref_store, catalog_store = _seed_stores(tmp_path / "state")
@@ -333,8 +304,6 @@ class TestLakeV2RuntimeCoverage:
         reader = LakePartitionReader(lake_root=lake_root)
         settings = DataSourceSettings(tushare_token="test-token")
 
-        # Stub TushareClient BEFORE calling _fetch_ttm_bootstrap so unit tests
-        # never construct a live client or hit the Tushare rate limiter.
         class _EmptyFinaClient:
             def __init__(self, **_kwargs: Any) -> None:
                 pass
@@ -356,17 +325,16 @@ class TestLakeV2RuntimeCoverage:
         )
 
         # No lake_reader & empty accumulators -> returns empty TTM frame
-        assert _fetch_ttm_bootstrap(
+        empty_fetchers = build_lake_bootstrap_fetchers(
             reference_store=ref_store,
             catalog_store=catalog_store,
+            cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
-            fin_state=_FinBootstrapState(
-                acc_fin_raw_by_year={},
-                acc_fina_ind_by_year={},
-                fetched_fin_years=set(),
-                expected_years=(2025,),
-            ),
+            year_range=(2025, 2025),
             lake_reader=None,
+        )
+        assert empty_fetchers.yearly_dataset_fetcher(
+            "fin_metric_vintages", 2025
         ).is_empty()
 
         # Write empty partition for 2024 and non-empty partition for 2025 (2023 absent)
@@ -417,19 +385,16 @@ class TestLakeV2RuntimeCoverage:
             "fin_statement_vintages", non_empty_raw, partition_key="2025"
         )
 
-        # Empty fina_indicator_vip exercises `if not fina_y.is_empty()` False branch
-        ttm = _fetch_ttm_bootstrap(
+        # Resumes TTM directly from persisted fin_statement_vintages on disk
+        resumed_fetchers = build_lake_bootstrap_fetchers(
             reference_store=ref_store,
             catalog_store=catalog_store,
+            cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
-            fin_state=_FinBootstrapState(
-                acc_fin_raw_by_year={},
-                acc_fina_ind_by_year={},
-                fetched_fin_years=set(),
-                expected_years=(2023, 2024, 2025),
-            ),
+            year_range=(2025, 2025),
             lake_reader=reader,
         )
+        ttm = resumed_fetchers.yearly_dataset_fetcher("fin_metric_vintages", 2025)
         assert ttm.height == 1
         assert ttm["revenue_q"][0] == pytest.approx(1000.0)
 

@@ -140,7 +140,7 @@ def recommend(
 
 
 @app.command("publish-signals")
-def publish_signals(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
+def publish_signals(
     strategy_id: str = typer.Argument(..., help="策略 ID"),
     trade_date: str = typer.Argument(..., help="交易日期 YYYY-MM-DD"),
     account_id: str | None = typer.Option(

@@ -49,12 +49,14 @@ from ditto_data.lake.intervals import build_sw_pit_industry_intervals
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
-from ditto_data.sources.fuyao.source import FuyaoSource
+from ditto_data.sources.protocols import (
+    FuyaoEmergencySourcePort,
+    YahooChartClientPort,
+)
 from ditto_data.sources.tushare.adapters.futures_basis import (
     FuturesBasisTushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.yahoo import YahooChartClient
 
 __all__ = [
     "CORE_CN_INDICES",
@@ -489,7 +491,7 @@ def _resolve_global_index_ids(
 
 
 def _fetch_one_yahoo_global_bar(
-    yahoo_client: YahooChartClient,
+    yahoo_client: YahooChartClientPort,
     *,
     vendor_code: str,
     yahoo_sym: str,
@@ -526,7 +528,7 @@ def _fetch_one_yahoo_global_bar(
 
 
 def _fetch_yahoo_global_index_bars(
-    yahoo_client: YahooChartClient,
+    yahoo_client: YahooChartClientPort,
     *,
     targets: Sequence[tuple[str, str]],
     start_date: date,
@@ -685,7 +687,7 @@ def fetch_index_global_range(
     end_date: date,
     index_codes: Sequence[str] = CORE_GLOBAL_INDICES,
     reference_store: ReferenceReaderPort | None = None,
-    yahoo_client: YahooChartClient | None = None,
+    yahoo_client: YahooChartClientPort | None = None,
     provenance_out: list[str] | None = None,
 ) -> pl.DataFrame:
     """
@@ -1423,12 +1425,12 @@ def fetch_index_weights_range(
 
 def fetch_index_daily_fuyao(
     *,
-    fuyao_source: FuyaoSource,
+    fuyao_source: FuyaoEmergencySourcePort,
     target_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
     reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``idx_bar_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``idx_bar_daily`` via Fuyao source port."""
     raw = fuyao_source.fetch_index_daily_bars(
         list(index_codes), target_date.isoformat()
     )

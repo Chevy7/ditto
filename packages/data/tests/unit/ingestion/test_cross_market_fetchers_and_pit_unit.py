@@ -1043,6 +1043,13 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
     writer.write_partition("fut_cn_bar_daily", cn_bar, partition_key="2026")
     reader = LakePartitionReader(lake_root=lake_root)
 
+    from ditto_data.sources.protocols import (
+        BinanceKlinesClientPort,
+        TwelveDataClientPort,
+        YahooChartClientPort,
+    )
+    from ditto_data.sources.registry import SourceRegistry
+
     class _NoopClient:
         def __init__(self, *_a: Any, **_kw: Any) -> None:
             pass
@@ -1051,6 +1058,9 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
             return self
 
         def __exit__(self, *_a: Any) -> None:
+            return None
+
+        def close(self) -> None:
             return None
 
         def query(self, *_a: Any, **_kw: Any) -> pl.DataFrame:
@@ -1063,12 +1073,13 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
             return pl.DataFrame()
 
     monkeypatch.setattr(lr, "TushareClient", _NoopClient)
-    monkeypatch.setattr(lr, "BinanceVisionClient", _NoopClient)
-    monkeypatch.setattr(lr, "YahooChartClient", _NoopClient)
-    monkeypatch.setattr(
-        lr,
-        "TwelveDataClient",
-        lambda **_kw: TwelveDataClient(api_key="", min_request_interval=0.0),
+    registry = SourceRegistry()
+    registry.register("binance", BinanceKlinesClientPort, _NoopClient())
+    registry.register("yahoo", YahooChartClientPort, _NoopClient())
+    registry.register_factory(
+        "twelvedata",
+        TwelveDataClientPort,
+        lambda: TwelveDataClient(api_key="", min_request_interval=0.0),
     )
 
     class _StubBond:
@@ -1081,6 +1092,7 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubBond()),
         source_settings=settings,
+        source_registry=registry,
         lake_reader=reader,
     )
     day = date(2026, 1, 5)
@@ -1096,6 +1108,7 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
         reference_store=ref_store,
         catalog_store=cat_store,
         source_settings=settings,
+        source_registry=registry,
         lake_reader=reader,
     )
     assert w4["idx_global_bar_daily"](day).optional_skip is True
@@ -1104,6 +1117,7 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
         reference_store=ref_store,
         catalog_store=cat_store,
         source_settings=settings,
+        source_registry=registry,
     )
     assert wk["idx_global_bar_daily"](day).optional_skip is True
 
@@ -1112,9 +1126,11 @@ def test_cross_market_runtime_wave_and_bootstrap_wiring(
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubBond()),
         source_settings=settings,
+        source_registry=registry,
         year_range=(2026, 2026),
         lake_reader=reader,
     )
+    registry.close()
     assert {
         "crypto_bar_daily",
         "fut_global_bar_daily",
@@ -1423,10 +1439,15 @@ def test_cross_market_shared_pool_basis_roll_and_resume_merge(
 ) -> None:
     """Verify pre-listing error raise, IF.CFX roll flag, client pool & disk merge."""
     from ditto_data.errors.network import SourceFetchError
-    from ditto_data.services._cross_market_runtime import (
-        SharedCrossMarketClients,
+    from ditto_data.ingestion.descriptors.cross_market_macro import (
         load_bootstrap_cn_futures,
     )
+    from ditto_data.sources.protocols import (
+        BinanceKlinesClientPort,
+        TwelveDataClientPort,
+        YahooChartClientPort,
+    )
+    from ditto_data.sources.registry import SourceRegistry
     from ditto_data.sources.tushare.adapters.futures_basis import (
         FuturesBasisTushareAdapter,
     )
@@ -1497,28 +1518,48 @@ def test_cross_market_shared_pool_basis_roll_and_resume_merge(
     assert derived.height == 1
     assert derived["is_roll_day"].to_list() == [True]
 
-    # 3. SharedCrossMarketClients reuses instances; resume loader merges disk.
+    # 3. SourceRegistry lazy factories reuse instances and close deterministically.
     created: list[str] = []
+    closed_tags: list[str] = []
 
     class _CountingClient:
         def __init__(self, tag: str) -> None:
+            self.tag = tag
             created.append(tag)
             self.closed = False
 
         def close(self) -> None:
             self.closed = True
+            closed_tags.append(self.tag)
 
-    pool = SharedCrossMarketClients(
-        twelvedata_api_key="k",
-        binance_factory=lambda: cast(BinanceVisionClient, _CountingClient("b")),
-        yahoo_factory=lambda: cast(YahooChartClient, _CountingClient("y")),
-        twelvedata_factory=lambda **_kw: cast(TwelveDataClient, _CountingClient("td")),
+    pool = SourceRegistry()
+    pool.register_factory(
+        "binance",
+        BinanceKlinesClientPort,
+        lambda: cast(BinanceKlinesClientPort, _CountingClient("b")),
     )
-    assert pool.binance() is pool.binance()
-    assert pool.yahoo() is pool.yahoo()
-    assert pool.twelvedata() is pool.twelvedata()
+    pool.register_factory(
+        "yahoo",
+        YahooChartClientPort,
+        lambda: cast(YahooChartClientPort, _CountingClient("y")),
+    )
+    pool.register_factory(
+        "twelvedata",
+        TwelveDataClientPort,
+        lambda: cast(TwelveDataClientPort, _CountingClient("td")),
+    )
+    assert pool.get("binance", BinanceKlinesClientPort) is pool.get(
+        "binance", BinanceKlinesClientPort
+    )
+    assert pool.get("yahoo", YahooChartClientPort) is pool.get(
+        "yahoo", YahooChartClientPort
+    )
+    assert pool.get("twelvedata", TwelveDataClientPort) is pool.get(
+        "twelvedata", TwelveDataClientPort
+    )
     assert created == ["b", "y", "td"]
     pool.close()
+    assert closed_tags == ["td", "y", "b"]
 
     writer = LakePartitionWriter(
         lake_root=lake_root, catalog_store=cat_store, reference_store=ref_store

@@ -27,7 +27,6 @@ from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.ingestion.fetchers.financials import fetch_equity_earnings_events_range
 from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services import lake_runtime
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.pagination import (
     resolve_page_size,
@@ -549,8 +548,12 @@ def test_share_float_multi_day_uses_single_page_limit_6000_and_bootstrap_uses_30
         boot_calls.append(dict(p))
         return pl.DataFrame()
 
+    from ditto_data.ingestion.descriptors.financials_events import (
+        fetch_share_float_bootstrap,
+    )
+
     boot_client = _make_patched_client(monkeypatch, _rec_boot)
-    lake_runtime._fetch_share_float_bootstrap(
+    fetch_share_float_bootstrap(
         client=boot_client,
         reference_store=ref_store,
         catalog_store=cat_store,

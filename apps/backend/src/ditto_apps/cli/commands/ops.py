@@ -188,7 +188,7 @@ def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
 
 
 @app.command("backup-workstation")
-def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
+def backup_workstation(
     state_root: Path | None = typer.Option(
         None,
         "--state-root",

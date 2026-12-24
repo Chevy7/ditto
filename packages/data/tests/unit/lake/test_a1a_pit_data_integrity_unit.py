@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.descriptors import DEFAULT_DESCRIPTOR_REGISTRY
 from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_corp_equity_pledge_weekly_dates,
 )
@@ -34,16 +35,12 @@ from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.layout import LAKE_DATASET_SPECS, get_lake_dataset_spec
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.lake_runtime import (
-    _build_bootstrap_dispatch,
-    _concat_or_empty,
-    _fetch_bootstrap_instruments,
-)
+from ditto_data.services.lake_runtime import _fetch_bootstrap_instruments
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
-    CnBondYieldProvider,
 )
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.lake_alignment import EvaluationSpine
@@ -516,7 +513,6 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = ReferenceStore(tmp_path / "state")
-    cat_store = LakeCatalogStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -586,17 +582,10 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
     assert by_code["000099.SZ"] == 1_000_002
     assert by_code["510999.SH"] == 2_000_002
 
-    dispatch = _build_bootstrap_dispatch(
-        reference_store=store,
-        catalog_store=cat_store,
-        cn_bond_provider=cast(CnBondYieldProvider, _StubBondProvider()),
-        source_settings=settings,
-        start_year=2025,
-        end_year=2025,
-        lake_reader=LakePartitionReader(tmp_path / "lake"),
-    )
     assert len(LAKE_DATASET_SPECS) == 39
-    assert set(dispatch.keys()) == set(LAKE_DATASET_SPECS.keys())
+    assert set(DEFAULT_DESCRIPTOR_REGISTRY.dataset_keys()) == set(
+        LAKE_DATASET_SPECS.keys()
+    )
 
 
 @pytest.mark.unit
@@ -926,7 +915,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
     assert ratios == pytest.approx([0.0085, 0.01, 0.0963])
     assert ratios[0] < ratios[1] < ratios[2]
 
-    empty_ind = _concat_or_empty("idx_sector_moneyflow_daily", [])
+    empty_ind = empty_lake_frame("idx_sector_moneyflow_daily")
     assert empty_ind.is_empty()
     assert "trade_date" in empty_ind.columns
 

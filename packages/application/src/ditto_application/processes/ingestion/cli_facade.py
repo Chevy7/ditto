@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.di.sources import build_lake_source_registry
 from ditto_data.ingestion.bootstrap import (
     BootstrapReport,
     BootstrapSources,
@@ -44,6 +45,7 @@ from ditto_data.services.lake_runtime import (
 from ditto_data.services.lake_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
+from ditto_data.sources.protocols import CnBondYieldProviderPort
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
     WorkstationBackupService,
@@ -202,10 +204,13 @@ def build_cli_services(
 ]:
     """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
+    source_registry = build_lake_source_registry(source_settings=source_settings)
+    cn_bond_provider = source_registry.get("cn_bond", CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,
         lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+        cn_bond_provider=cn_bond_provider,
     )
     resolved_ws_override = workstation_sqlite_path or trading_sqlite_path
     backup_service = _build_cli_workstation_backup(
@@ -226,12 +231,14 @@ def build_cli_services(
         catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
         fallback_guard=bundle.fallback_guard,
     )
     raw_wave3_handlers = build_lake_wave3_handlers(
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
         reference_store=bundle.reference_store,
         catalog_store=bundle.catalog_store,
@@ -240,6 +247,7 @@ def build_cli_services(
         reference_store=bundle.reference_store,
         catalog_store=bundle.catalog_store,
         source_settings=source_settings,
+        source_registry=source_registry,
         lake_reader=bundle.partition_reader,
     )
     on_refresh_master = (
@@ -316,10 +324,13 @@ def run_cli_bootstrap(
             "Live bootstrap requires TUSHARE_TOKEN (set env/keyring or pass --dry-run)"
         )
         raise AppProcessError(msg)
+    source_registry = build_lake_source_registry(source_settings=source_settings)
+    cn_bond_provider = source_registry.get("cn_bond", CnBondYieldProviderPort)
     bundle = build_lake_runtime(
         data_root=data_root,
         state_root=state_root,
         lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+        cn_bond_provider=cn_bond_provider,
     )
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
@@ -339,6 +350,7 @@ def run_cli_bootstrap(
         catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        source_registry=source_registry,
         year_range=(start_year, end_year),
         lake_reader=bundle.partition_reader,
     )
@@ -362,6 +374,7 @@ def run_cli_bootstrap(
     )
     try:
         with (
+            source_registry,
             acquire_bootstrap_lock(
                 bundle.state_root,
                 kind="cli_bootstrap",

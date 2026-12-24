@@ -457,3 +457,60 @@ def test_auxiliary_degradable_grid_datasets_are_not_c0_or_c1() -> None:
         and spec.criticality_tier in {"C0", "C1"}
     ]
     assert offenders == []
+
+
+def test_data_package_has_no_monolithic_files_over_2500_lines() -> None:
+    """local-226 A3: Data Lake modules must stay decomposed below 2,500 LOC."""
+    offenders = [
+        f"{path.as_posix()} ({len(path.read_text(encoding='utf-8').splitlines())} LOC)"
+        for path in sorted(Path("packages/data/src").rglob("*.py"))
+        if "__pycache__" not in path.parts
+        and len(path.read_text(encoding="utf-8").splitlines()) > 2500
+    ]
+    assert offenders == []
+
+
+def test_data_ingestion_and_services_decoupled_from_concrete_cross_market_vendors() -> (
+    None
+):
+    """local-226 A3: ingestion & services depend on SourceRegistry, not vendor pkgs."""
+    import tomllib
+
+    tach = tomllib.loads(Path("tach.toml").read_text(encoding="utf-8"))
+    by_path = {m["path"]: set(m.get("depends_on", ())) for m in tach["modules"]}
+    forbidden_vendors = {
+        "ditto_data.sources.binance",
+        "ditto_data.sources.bond",
+        "ditto_data.sources.cnbc",
+        "ditto_data.sources.fred",
+        "ditto_data.sources.fuyao",
+        "ditto_data.sources.fuyao.client",
+        "ditto_data.sources.fuyao.source",
+        "ditto_data.sources.twelvedata",
+        "ditto_data.sources.yahoo",
+    }
+    assert by_path["ditto_data.ingestion"].isdisjoint(forbidden_vendors)
+    assert by_path["ditto_data.services"].isdisjoint(forbidden_vendors)
+
+
+def test_declarative_descriptor_registry_covers_all_39_lake_datasets() -> None:
+    """local-226 A3: all 39 tables declaratively registered with 0 engine branches."""
+    from ditto_data.ingestion.descriptors import DEFAULT_DESCRIPTOR_REGISTRY
+
+    assert len(LAKE_DATASET_SPECS) == 39
+    assert set(DEFAULT_DESCRIPTOR_REGISTRY.dataset_keys()) == set(LAKE_DATASET_SPECS)
+
+    scheduler_src = Path(
+        "packages/data/src/ditto_data/ingestion/wave_scheduler.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(scheduler_src)
+    hardcoded_keys = sorted(
+        {
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value in LAKE_DATASET_SPECS
+        }
+    )
+    assert hardcoded_keys == []

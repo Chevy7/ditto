@@ -43,12 +43,7 @@ class _RuleYamlLoader(yaml.SafeLoader):
 
 
 class QualityProvider(Provider):
-    """
-    Engine 层 DQ 组件 Provider.
-
-    仅注册 Engine 层服务（DQSpec、QualityEngine），
-    App 层 QualityService 已迁入 ditto_application.providers.bundle。
-    """
+    """DI provider registering core data-quality specification and engine bindings."""
 
     scope = Scope.APP
 

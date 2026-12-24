@@ -192,7 +192,13 @@ class FactorCustomUpsertInput:
 
 
 class FactorLabApplicationService:
-    """Thin application-layer facade over ``ditto_features.panel`` services."""
+    """
+    Application service for PIT-safe factor evaluation, custom factors, and combination.
+
+    All cross-sectional factor computations enforce explicit ``QueryClock``
+    visibility bounds and return dimensionless factor scores, IC metrics, and
+    orthogonalized composite weights.
+    """
 
     def __init__(
         self,
