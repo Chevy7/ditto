@@ -10,3 +10,4 @@ export {
 	type TodayQuickChartSlotProps,
 	type TodayQuickChartTarget,
 } from "./components";
+export { todayQueries, todaySummaryKeys } from "./queries/today-queries";

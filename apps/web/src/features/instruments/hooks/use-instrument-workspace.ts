@@ -8,25 +8,13 @@ import {
 } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { type CapitalProfileRange, fetchCapitalProfile } from "../api/capital-profile";
-import {
-	type EtfNavRange,
-	fetchEtfNav,
-	fetchIndicatorSeries,
-	type IndicatorSeriesRange,
-} from "../api/indicator-overlays";
-import {
-	adaptFinancialIndicators,
-	type FundamentalIndicatorsRequest,
-	fetchInstrumentIndicators,
-	fetchInstrumentRiskProfile,
-} from "../api/instrument-risk";
-import {
-	fetchInstrumentBars,
-	fetchInstrumentIdentity,
-	type InstrumentBarRange,
-	parseInstrumentId,
-} from "../api/instrument-workspace";
+import type { CapitalProfileRange } from "../api/capital-profile";
+import type { EtfNavRange, IndicatorSeriesRange } from "../api/indicator-overlays";
+import { adaptFinancialIndicators, type FundamentalIndicatorsRequest } from "../api/instrument-risk";
+import { type InstrumentBarRange, parseInstrumentId } from "../api/instrument-workspace";
+import { instrumentKeys, instrumentQueries } from "../queries/instrument-queries";
+
+export { instrumentKeys };
 
 export interface FundamentalIndicatorsOptions {
 	readonly observeDate?: string | undefined;
@@ -88,49 +76,9 @@ export function clampIndicatorEndDate(requestedEnd: string, clock: QueryClockKey
 	return requestedEnd <= dailyBound ? requestedEnd : dailyBound;
 }
 
-export const instrumentKeys = {
-	all: ["instruments"] as const,
-	bars: (id: string, range: InstrumentBarRange, clock?: QueryClockKey) =>
-		clock
-			? ([...instrumentKeys.all, id, "bars", range, clock] as const)
-			: ([...instrumentKeys.all, id, "bars", range] as const),
-	detail: (id: string) => [...instrumentKeys.all, id, "identity"] as const,
-	indicators: (id: string, range: IndicatorSeriesRange, clock?: QueryClockKey) =>
-		clock
-			? ([...instrumentKeys.all, id, "indicator-series", range, clock] as const)
-			: ([...instrumentKeys.all, id, "indicator-series", range] as const),
-	nav: (id: string, range: EtfNavRange, clock?: QueryClockKey) =>
-		clock
-			? ([...instrumentKeys.all, id, "etf-nav", range, clock] as const)
-			: ([...instrumentKeys.all, id, "etf-nav", range] as const),
-	profile: (id: string, range: CapitalProfileRange) => [...instrumentKeys.all, id, "capital-profile", range] as const,
-	riskProfile: (
-		id: string,
-		windowDays: number,
-		clock: QueryClockKey,
-		effectiveClock?: { readonly asOfDate?: string; readonly phase?: QueryClockPhase },
-	) =>
-		[
-			...instrumentKeys.all,
-			id,
-			"risk-profile",
-			windowDays,
-			clock,
-			effectiveClock?.asOfDate ?? null,
-			effectiveClock?.phase ?? null,
-		] as const,
-	fundamentals: (
-		id: string,
-		range: FundamentalIndicatorsRequest,
-		clock: QueryClockKey,
-		effectivePhase?: QueryClockPhase,
-	) => [...instrumentKeys.all, id, "fundamentals", range, clock, effectivePhase ?? null] as const,
-};
-
 export function useInstrumentDetail(id: string) {
 	return useQuery({
-		queryKey: instrumentKeys.detail(id),
-		queryFn: ({ signal }) => fetchInstrumentIdentity(id, signal),
+		...instrumentQueries.detail(id),
 		enabled: hasValidId(id),
 	});
 }
@@ -147,8 +95,7 @@ export function useInstrumentChart(
 			? { ...range, asOfDate: clockParams.as_of_date, phase: clockParams.phase }
 			: range;
 	return useQuery({
-		queryKey: instrumentKeys.bars(id, effectiveRange, clock),
-		queryFn: ({ signal }) => fetchInstrumentBars(id, effectiveRange, signal),
+		...instrumentQueries.bars(id, effectiveRange, clock),
 		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 		...(options?.keepPrevious ? { placeholderData: keepPreviousData } : {}),
 	});
@@ -164,8 +111,7 @@ export function useIndicatorSeries(id: string, range: IndicatorSeriesRange) {
 		effectiveRange.endDate.length > 0 &&
 		effectiveRange.endDate >= effectiveRange.startDate;
 	return useQuery({
-		queryKey: instrumentKeys.indicators(id, effectiveRange, clock),
-		queryFn: () => fetchIndicatorSeries(id, effectiveRange),
+		...instrumentQueries.indicators(id, effectiveRange, clock),
 		enabled: hasValidId(id) && effectiveRange.indicators.length > 0 && withinBounds,
 	});
 }
@@ -178,16 +124,14 @@ export function useEtfNav(id: string, range: EtfNavRange) {
 			? { ...range, asOfDate: clockParams.as_of_date, phase: clockParams.phase }
 			: range;
 	return useQuery({
-		queryKey: instrumentKeys.nav(id, effectiveRange, clock),
-		queryFn: () => fetchEtfNav(id, effectiveRange),
+		...instrumentQueries.etfNav(id, effectiveRange, clock),
 		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 	});
 }
 
 export function useCapitalProfile(id: string, range: CapitalProfileRange) {
 	return useQuery({
-		queryKey: instrumentKeys.profile(id, range),
-		queryFn: () => fetchCapitalProfile(parseInstrumentId(id), range),
+		...instrumentQueries.capitalProfile(id, range),
 		enabled: hasValidId(id) && range.allowExperimental && range.startDate.length > 0 && range.endDate.length > 0,
 	});
 }
@@ -196,14 +140,8 @@ export function useInstrumentRiskProfile(id: string, windowDays = 30, observeDat
 	const clock = useActiveQueryClockKey();
 	const effectiveClock = resolveEffectiveRiskClock(clock, observeDate);
 	return useQuery({
-		queryKey: instrumentKeys.riskProfile(id, windowDays, clock, effectiveClock),
-		queryFn: () =>
-			fetchInstrumentRiskProfile(id, {
-				windowDays,
-				...(effectiveClock ? { asOfDate: effectiveClock.asOfDate, phase: effectiveClock.phase } : {}),
-			}),
+		...instrumentQueries.riskProfile(id, windowDays, clock, effectiveClock),
 		enabled: hasValidId(id),
-		staleTime: 60_000,
 	});
 }
 
@@ -223,10 +161,8 @@ export function useInstrumentFundamentals(id: string, options: FundamentalIndica
 		? { mode: "historical" as const, asOfDate: effectiveClock.asOfDate, phase: effectiveClock.phase }
 		: { mode: "live" as const, asOfDate: null, phase: clock.phase };
 	return useQuery({
-		queryKey: instrumentKeys.fundamentals(id, request, clock, effectiveClock?.phase),
-		queryFn: () => fetchInstrumentIndicators(id, request),
+		...instrumentQueries.fundamentals(id, request, clock, effectiveClock?.phase),
 		select: (data) => adaptFinancialIndicators(data.rows, filterClock),
 		enabled: hasValidId(id) && request.startDate.length > 0 && request.endDate.length > 0,
-		staleTime: 60_000,
 	});
 }

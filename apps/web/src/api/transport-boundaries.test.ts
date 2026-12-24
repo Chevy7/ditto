@@ -1,39 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient, mediaTypeSatisfiesContract } from "./transport";
+import { createApiClient } from "./transport";
 
 describe("untrusted transport boundary inputs", () => {
-	it.each([
-		"",
-		"application",
-		"application/json/extra",
-		"/json",
-		"application/",
-		"*/json",
-		"app lication/json",
-		"application/js on",
-		"application/json;broken",
-		"application/json;=value",
-		"application/json;bad name=x",
-		"application/json;x=a b",
-		"application/json;x=a;x=b",
-		'application/json;x="unfinished',
-		'application/json;x="escaped\\',
-		'application/json;x="a"b"',
-		'application/json;x="a\tb"',
-		"application/json;\u0001=x",
-	])("rejects malformed media declarations: %j", (value) => {
-		expect(mediaTypeSatisfiesContract("application/json", value)).toBe(false);
-		expect(mediaTypeSatisfiesContract(value, "*/*")).toBe(false);
-	});
-
-	it("handles quoted parameters, escaping, wildcards and mismatches", () => {
-		expect(mediaTypeSatisfiesContract('text/plain; profile="a;b"', 'text/plain;profile="a;b"')).toBe(true);
-		expect(mediaTypeSatisfiesContract('text/plain; profile="a\\"b"', 'text/plain;profile="a\\"b"')).toBe(true);
-		expect(mediaTypeSatisfiesContract("text/plain", "*/*")).toBe(true);
-		expect(mediaTypeSatisfiesContract("text/plain", "application/json")).toBe(false);
-		expect(mediaTypeSatisfiesContract("application/xml", "application/json")).toBe(false);
-	});
-
 	it.each([
 		null,
 		[],
@@ -44,7 +12,6 @@ describe("untrusted transport boundary inputs", () => {
 		{ signal: {} },
 		{ exactJson: {} },
 		{ params: { nowhere: {} } },
-		{ params: { cookie: {} } },
 		{ params: { query: new Map() } },
 	])("rejects malformed operation options before network access %#", async (init) => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>();

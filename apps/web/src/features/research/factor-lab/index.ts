@@ -10,6 +10,7 @@ export {
 } from "./dsl-syntax";
 export { FactorLabPage, type FactorLabPageProps } from "./factor-lab-page";
 export type { FactorQuickChartSelection } from "./factor-quadrant-diagnostics";
+export { FactorQuickChartRiskPanel } from "./factor-quick-chart-risk-panel";
 export {
 	loadScratchpadHistory,
 	MAX_SCRATCHPAD_ENTRIES,

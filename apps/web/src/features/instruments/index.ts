@@ -1,13 +1,4 @@
 export {
-	type CreateObservationRequest,
-	createInstrumentObservation,
-	dualContextKeys,
-	fetchInstrumentDualContext,
-	type InstrumentDualContextResponse,
-	type InstrumentObservationResponse,
-	listInstrumentObservations,
-} from "./api/dual-context";
-export {
 	type ETFCandidate,
 	type ETFField,
 	type ETFTracking,
@@ -25,7 +16,6 @@ export {
 } from "./api/instrument-catalog";
 export {
 	type BarAdjustment,
-	fetchInstrumentBars,
 	fetchInstrumentIdentity,
 	type InstrumentChart,
 } from "./api/instrument-workspace";
@@ -38,3 +28,4 @@ export {
 export { InstrumentTechnicalView } from "./components/instrument-technical-view";
 export { useInstrumentChart, useInstrumentDetail } from "./hooks";
 export { toCockpitBars, tradeDateToUnix } from "./lib/chart-mapping";
+export { instrumentKeys, instrumentQueries } from "./queries/instrument-queries";

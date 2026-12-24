@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { findRawColorPrimitives, hasSprintCodenameFilename, isCanonicalTokenFile, runFrontendGates } from "../frontend_gates.mjs";
+import {
+	findLeakedFeatureBarrelExports,
+	findRawColorPrimitives,
+	hasSprintCodenameFilename,
+	isCanonicalTokenFile,
+	runFrontendGates,
+} from "../frontend_gates.mjs";
 
 async function withFixtureWeb(files, fn) {
 	const root = await mkdtemp(path.join(tmpdir(), "frontend-gates-"));
@@ -85,5 +91,19 @@ describe("frontend regex gates", () => {
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-n4-sota.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/today/s2b-workbench.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
+		assert.deepEqual(
+			findLeakedFeatureBarrelExports('export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\n'),
+			["FooResponse", "BarRequest"],
+		);
+		await withFixtureWeb(
+			{
+				"src/features/demo/index.ts": 'export { type DemoItemResponse, type CreateDemoRequest, DemoPage } from "./api/demo";\n',
+			},
+			async (root) => {
+				const errs = await runFrontendGates(root);
+				assert.ok(errs.some((e) => e.includes("DemoItemResponse") && e.includes("wire DTO")));
+				assert.ok(errs.some((e) => e.includes("CreateDemoRequest") && e.includes("wire DTO")));
+			},
+		);
 	});
 });

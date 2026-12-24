@@ -1,0 +1,260 @@
+import {
+	ChartCockpit,
+	type CockpitMarker,
+	type CockpitOverlay,
+	type CockpitPriceZone,
+	type CockpitSeriesSpec,
+	type CockpitSubPane,
+	type CollisionPriceLabelSpec,
+	type OffsetBracketSpec,
+	type ReferenceLineSpec,
+	type VolumeProfileSpec,
+} from "@/components/chart";
+import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
+import type { EtfNavResponse } from "../api/indicator-overlays";
+import type { BarAdjustment, InstrumentChart } from "../api/instrument-workspace";
+import { InstrumentChartMultiLayout } from "./instrument-chart-multi-layout";
+import type { ChartBenchmarkKey, ChartLayoutMode } from "./instrument-chart-toolbar";
+
+export interface InstrumentChartCanvasProps {
+	readonly id: string;
+	readonly displayName: string;
+	readonly isEtf: boolean;
+	readonly period: BarPeriod;
+	readonly dailyQueryPeriod: "daily" | "weekly" | "monthly";
+	readonly effectiveAdjustment: BarAdjustment;
+	readonly intradayAdj: "qfq" | "none";
+	readonly usingIntraday: boolean;
+	readonly layoutMode: ChartLayoutMode;
+	readonly benchmark: ChartBenchmarkKey;
+	readonly benchmarkLabel: string | null;
+	readonly benchmarkStatusNote: string | null;
+	readonly onClearBenchmark: () => void;
+	readonly comparisonSeriesList: readonly CockpitSeriesSpec[];
+	readonly multiSync: { readonly syncTime: boolean; readonly syncSymbol: boolean; readonly syncRange: boolean };
+	readonly onToggleMultiSync: (dim: "time" | "symbol" | "range") => void;
+	readonly multiPinnedTime: number | null;
+	readonly onPinTimeChange: (time: number | null) => void;
+	readonly limitBand: { readonly prevClose: number; readonly limitRatio: number } | null;
+	readonly activeTrialEntry: number | null;
+	readonly activeTrialStop: number | null;
+	readonly onTrialLevelChange: (kind: "entry" | "stop", price: number) => void;
+	readonly visibleBars: readonly CockpitBar[];
+	readonly visibleOverlays: readonly CockpitOverlay[];
+	readonly visibleSubPanes: readonly CockpitSubPane[];
+	readonly visibleMarkers: readonly CockpitMarker[];
+	readonly visiblePriceZones: readonly CockpitPriceZone[];
+	readonly visibleVolumeProfile: VolumeProfileSpec | null;
+	readonly mergedReferenceLines: readonly ReferenceLineSpec[];
+	readonly mergedPriceLabels: readonly CollisionPriceLabelSpec[];
+	readonly dualObjectBracket: OffsetBracketSpec | null;
+	readonly drillTime: number | null;
+	readonly drillAsOf: { readonly time: number; readonly label: string } | null;
+	readonly queryData: InstrumentChart | undefined;
+	readonly intradayBars: readonly CockpitBar[] | undefined;
+	readonly intradayOverlays: readonly CockpitOverlay[] | undefined;
+	readonly intradaySource?: string | undefined;
+	readonly intradayFreshness?: string | undefined;
+	readonly intradayFetchedAt?: string | null | undefined;
+	readonly intradayIsLoading: boolean;
+	readonly chartAsOf: string | null;
+	readonly navEnabled: boolean;
+	readonly navCoverage: EtfNavResponse["data_coverage"] | null;
+	readonly overlayShown: boolean;
+}
+
+export function InstrumentChartCanvas({
+	id,
+	displayName,
+	isEtf,
+	period,
+	dailyQueryPeriod,
+	effectiveAdjustment,
+	intradayAdj,
+	usingIntraday,
+	layoutMode,
+	benchmark,
+	benchmarkLabel,
+	benchmarkStatusNote,
+	onClearBenchmark,
+	comparisonSeriesList,
+	multiSync,
+	onToggleMultiSync,
+	multiPinnedTime,
+	onPinTimeChange,
+	limitBand,
+	activeTrialEntry,
+	activeTrialStop,
+	onTrialLevelChange,
+	visibleBars,
+	visibleOverlays,
+	visibleSubPanes,
+	visibleMarkers,
+	visiblePriceZones,
+	visibleVolumeProfile,
+	mergedReferenceLines,
+	mergedPriceLabels,
+	dualObjectBracket,
+	drillTime,
+	drillAsOf,
+	queryData,
+	intradayBars,
+	intradayOverlays,
+	intradaySource,
+	intradayFreshness,
+	intradayFetchedAt,
+	intradayIsLoading,
+	chartAsOf,
+	navEnabled,
+	navCoverage,
+	overlayShown,
+}: InstrumentChartCanvasProps) {
+	const missingSessions = queryData?.missing_sessions ?? [];
+
+	const primaryChartNode = (
+		<ChartCockpit
+			chartId={`instrument-candles-${id}`}
+			rangeId={`instrument-${id}`}
+			ariaLabel={`${displayName} ${usingIntraday ? period : period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
+			series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: visibleBars }]}
+			overlays={visibleOverlays}
+			comparisonSeries={comparisonSeriesList}
+			comparisonActive={benchmark !== "none" && comparisonSeriesList.length > 0}
+			onComparisonActiveChange={(active) => {
+				if (!active) onClearBenchmark();
+			}}
+			{...(layoutMode === "1+2" && multiSync.syncTime ? { pinnedTime: multiPinnedTime, onPinTimeChange } : {})}
+			drawingPersistenceKey={`ditto.chart-drawings.v1.${id}`}
+			decisionMargin
+			limitBand={limitBand}
+			trialLevels={
+				activeTrialEntry !== null || activeTrialStop !== null
+					? {
+							entry: activeTrialEntry,
+							stop: activeTrialStop,
+							tickSize: isEtf ? 0.001 : 0.01,
+							onTrialLevelChange,
+						}
+					: null
+			}
+			subPanes={visibleSubPanes}
+			markers={visibleMarkers}
+			priceZones={visiblePriceZones}
+			referenceLines={mergedReferenceLines}
+			volumeProfile={visibleVolumeProfile}
+			priceLabels={mergedPriceLabels}
+			offsetBracket={dualObjectBracket}
+			timeVisible={usingIntraday}
+			initialFocusTime={usingIntraday ? null : drillTime}
+			asOf={
+				usingIntraday
+					? null
+					: (drillAsOf ??
+						(queryData
+							? {
+									time: Date.parse(queryData.as_of) / 1000,
+									label: `行情决策 ${queryData.as_of}`,
+								}
+							: null))
+			}
+			asOfIsDecisionClock
+			showVolumePane
+			height={layoutMode === "1+2" ? 480 : 560}
+			identity={{
+				dataSourceName: usingIntraday
+					? `分钟线 ${intradaySource ?? "eltdx"} (${intradayFreshness ?? "intraday_cached_non_pit"})`
+					: `K线 ${queryData?.sources.join(", ") ?? ""}${queryData?.data_version_id ? `；版本 ${queryData.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && navEnabled ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
+				asOfIso: usingIntraday ? (intradayFetchedAt ?? null) : (queryData?.as_of ?? null),
+				snapshotId: usingIntraday ? null : (queryData?.source_snapshot_ids.join(",") ?? null),
+				calendarSnapshotIds: usingIntraday ? null : (queryData?.calendar_snapshot_ids.join(",") ?? null),
+				missingSessions: usingIntraday ? [] : missingSessions,
+				knowledgeCutoff: usingIntraday ? null : (queryData?.knowledge_cutoff ?? null),
+				publicationCutoff: usingIntraday ? null : (queryData?.publication_cutoff ?? null),
+				adjustment: usingIntraday ? intradayAdj : effectiveAdjustment,
+				period: usingIntraday ? period : dailyQueryPeriod,
+			}}
+			exportName={`instrument-${id}-${period}`}
+		/>
+	);
+
+	if (layoutMode !== "1+2") {
+		return <div className="px-2 py-2">{primaryChartNode}</div>;
+	}
+
+	return (
+		<InstrumentChartMultiLayout
+			primaryLabel={`${displayName} · 日线结构与计划位`}
+			intradayLabel={`${displayName} · 15m 日内 VWAP`}
+			benchmarkLabel={
+				benchmarkLabel
+					? `相对走势对照 · ${benchmarkLabel}${multiSync.syncSymbol ? "（同步标的）" : ""}`
+					: "相对走势对照 · 未选择基准或自选"
+			}
+			syncState={multiSync}
+			onToggleSync={onToggleMultiSync}
+			primaryChart={primaryChartNode}
+			intradayChart={
+				intradayBars?.length ? (
+					<ChartCockpit
+						chartId={`instrument-multi-intraday-${id}`}
+						rangeId={multiSync.syncRange ? `instrument-${id}` : `instrument-${id}-intraday`}
+						ariaLabel={`${displayName} 15m 日内分时`}
+						series={[
+							{
+								id: "intraday",
+								kind: "candle",
+								color: "var(--chart-series-neutral)",
+								bars: intradayBars,
+							},
+						]}
+						overlays={intradayOverlays ?? []}
+						timeVisible
+						height={220}
+						identity={{ dataSourceName: "日内 15m VWAP", period: "15m" }}
+						exportName={`instrument-${id}-15m`}
+					/>
+				) : (
+					<div
+						data-testid="instrument-multi-intraday-unavailable"
+						className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
+					>
+						{intradayIsLoading
+							? "正在加载 15m 日内分时与 VWAP…"
+							: "当前标的暂无可用 15m 日内分时（已 fail-closed，未用日线冒充 15m）"}
+					</div>
+				)
+			}
+			benchmarkChart={
+				comparisonSeriesList.length > 0 ? (
+					<ChartCockpit
+						chartId={`instrument-multi-bench-${id}`}
+						rangeId={multiSync.syncRange ? `instrument-${id}` : `instrument-${id}-bench`}
+						ariaLabel={`${displayName} 与 ${benchmarkLabel ?? "基准"} 对比`}
+						series={[
+							{
+								id: "ohlc-line",
+								kind: "line",
+								label: displayName,
+								color: "var(--chart-run-1)",
+								bars: visibleBars,
+							},
+						]}
+						comparisonSeries={comparisonSeriesList}
+						comparisonActive
+						{...(multiSync.syncTime ? { pinnedTime: multiPinnedTime, onPinTimeChange } : {})}
+						height={220}
+						identity={{ dataSourceName: `相对走势 · ${benchmarkLabel ?? "对比"}`, period: "daily" }}
+						exportName={`instrument-${id}-bench`}
+					/>
+				) : (
+					<div
+						data-testid="instrument-multi-bench-empty"
+						className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
+					>
+						{benchmarkStatusNote ?? "请在顶部工具栏选择宽基指数或自选标的开启相对走势对照"}
+					</div>
+				)
+			}
+		/>
+	);
+}

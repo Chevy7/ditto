@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import type { TodaySignalRowResponse } from "../api/signals";
@@ -61,11 +62,18 @@ export interface SignalsPageProps {
  * - `批量` mode: queue + batch what-if simulation & basket export
  * - Empty queue: full-width centered guidance + collapsible standalone 1R calculator
  */
-export function SignalsPage({
-	initialViewMode = "verify",
-	onViewModeChange,
-	renderQuickChartSplit,
-}: SignalsPageProps = {}) {
+export function SignalsPage(props: SignalsPageProps = {}) {
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const sessionKey = `${clockMode}:${effectiveClockDate}:${clockPhase}`;
+
+	return <SignalsPageSession key={sessionKey} {...props} />;
+}
+
+function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, renderQuickChartSplit }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const calcSectionRef = useRef<HTMLDivElement | null>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange);

@@ -1,18 +1,9 @@
-import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot } from "@/components/data";
-import { MiniSparkline } from "@/components/data-viz";
-import { FilterDrawerTrigger, WorkspaceSplitLayout } from "@/components/layout";
-import { Button } from "@/components/ui/button";
-import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
-import { DittoDateInput } from "@/components/ui/ditto-date-input";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
-import { PrivateResearchNotesPanel, useQueryClockStore } from "@/entities/query-clock";
-import { useNavigationTrailStore } from "@/features/navigation";
+import { WorkspaceSplitLayout } from "@/components/layout";
+import { useSignalPlansProgress } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
@@ -20,16 +11,20 @@ import {
 	convertScreenerToStrategyDraft,
 	deleteWatchedScreener,
 	runScreener,
-	type ScreenerCandidateResponse,
 	type ScreenerChangeItemResponse,
 	type ScreenerChangeSourceResponse,
 	type ScreenerSpecRequest,
+	type ScreenerSpecResponse,
 	screenerKeys,
 	upsertWatchedScreener,
 } from "../api/screener";
+import type { ScreenerChangeFilter, ScreenerManualAccountOption, ScreenerViewTab } from "../model/screener-view-types";
 import { screenerQueries } from "../queries/screener-queries";
 import { ScreenerInspectorPane } from "./screener-inspector-pane";
+import { type PlanDraftModalState, ScreenerNextDayPlanModal } from "./screener-next-day-plan-modal";
+import { ScreenerResultsPane } from "./screener-results-pane";
 import { ScreenerRulesDrawer } from "./screener-rules-drawer";
+import { ScreenerToolbar } from "./screener-toolbar";
 
 export interface ScreenerQuickChartSlotProps {
 	readonly children: ReactNode;
@@ -44,10 +39,7 @@ export interface ScreenerQuickChartSlotProps {
 	readonly returnFocusEl: HTMLElement | null;
 }
 
-export interface ScreenerManualAccountOption {
-	readonly accountId: string;
-	readonly accountName: string;
-}
+export type { ScreenerChangeFilter, ScreenerManualAccountOption, ScreenerViewTab } from "../model/screener-view-types";
 
 export interface ScreenerNextDayPlanPayload {
 	readonly observationDate: string;
@@ -66,9 +58,6 @@ export interface ScreenerNextDayPlanPayload {
 	readonly structuredCondition: string | null;
 }
 
-export type ScreenerChangeFilter = "all" | "added" | "exited";
-export type ScreenerViewTab = "changes" | "run";
-
 export interface ScreenerPageProps {
 	readonly manualAccounts?: readonly ScreenerManualAccountOption[] | undefined;
 	readonly initialFilter?: ScreenerChangeFilter | undefined;
@@ -81,9 +70,6 @@ export interface ScreenerPageProps {
 	readonly onNavigateToStrategyDraft?: ((strategyId: string) => void) | undefined;
 	readonly renderQuickChartSplit?: ((props: ScreenerQuickChartSlotProps) => ReactNode) | undefined;
 }
-
-const INPUT_CLASS =
-	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 font-data text-sm text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
 const CHANGE_STATUS_COPY: Readonly<Record<string, { readonly label: string; readonly hint: string }>> = {
 	waiting_close: {
@@ -111,38 +97,6 @@ function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
 	return node;
 }
 
-function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
-	if (values.length < 2) return "neutral";
-	const first = values[0] ?? 0;
-	const last = values[values.length - 1] ?? 0;
-	if (last > first) return "up";
-	if (last < first) return "down";
-	return "neutral";
-}
-
-function buildStructuredRuleText(sources: readonly ScreenerChangeSourceResponse[]): string {
-	return sources
-		.map((src) => {
-			const dir = src.change_kind === "added" ? "新增" : "退出";
-			const metric = src.metric_label || "score";
-			const thr = src.threshold !== null ? `阈值 ${src.threshold}` : "TopK 入选";
-			return `${src.screener_name}(${dir}): ${metric} ${thr}`;
-		})
-		.join("；");
-}
-
-interface PlanDraftModalState {
-	readonly instrumentId: number;
-	readonly tsCode: string;
-	readonly name: string;
-	readonly allSources: readonly ScreenerChangeSourceResponse[];
-	readonly checkedScreenerIds: readonly string[];
-	readonly accountId: string;
-	readonly nextDayPlanText: string;
-	readonly structuredCondition: string | null;
-	readonly savedScrollTop: number;
-}
-
 export function ScreenerPage({
 	manualAccounts = [],
 	initialFilter = "all",
@@ -154,7 +108,6 @@ export function ScreenerPage({
 	renderQuickChartSplit,
 }: ScreenerPageProps = {}) {
 	const queryClient = useQueryClient();
-	const router = useRouter({ warn: false });
 	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
@@ -187,7 +140,6 @@ export function ScreenerPage({
 		onFilterChange?.(next);
 	};
 
-	// Block 1 (Universe & Mask) + Block 2 (Alpha / Ranking) state — identical to StrategySpecV3 Block 1+2.
 	const [screenerId, setScreenerId] = useState("screener-momentum-clean");
 	const [screenerName, setScreenerName] = useState("动量与排雷精选");
 	const [assetClass, setAssetClass] = useState<"stock" | "etf">("stock");
@@ -205,7 +157,6 @@ export function ScreenerPage({
 	const [ruleThreshold, setRuleThreshold] = useState("");
 	const [ruleOperator, setRuleOperator] = useState<"gte" | "lte">("gte");
 
-	// Interactive table & quick-chart & preservation state
 	const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
@@ -213,7 +164,6 @@ export function ScreenerPage({
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 	const [latestRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
 
-	// React immediately to global QueryClock changes (including live cross-day rollover)
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
 	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
@@ -221,7 +171,6 @@ export function ScreenerPage({
 		const nextSig = `${clockMode}|${effectiveClockDate}`;
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
-		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
 		if (prevSig === "live|" && clockMode === "live") return;
 		setLatestRun(null);
 		setPlanModal(null);
@@ -300,7 +249,6 @@ export function ScreenerPage({
 	);
 
 	const watchedQuery = useQuery(screenerQueries.watched(true));
-
 	const changesQuery = useQuery(
 		screenerQueries.dailyChanges({
 			observationDate,
@@ -308,6 +256,45 @@ export function ScreenerPage({
 			clockAsOfDate,
 		}),
 	);
+
+	const handleLoadWatched = useCallback((picked: ScreenerSpecResponse) => {
+		setScreenerId(picked.screener_id);
+		setScreenerName(picked.name);
+		setAssetClass(picked.universe.asset_class);
+		setExcludeSt(picked.universe.exclude_st);
+		setExcludeSuspended(picked.universe.exclude_suspended);
+		setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
+		setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
+		setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
+		setMinListingDays(picked.universe.min_listing_days);
+		setMinAdv20d(picked.universe.min_adv_20d);
+		setTopK(picked.alpha.top_k);
+		const f0 = picked.alpha.factors[0];
+		if (f0) {
+			setFactorName(f0.name);
+			setFactorExpression(f0.expression);
+			setFactorDirection(f0.direction);
+		}
+		const r0 = picked.alpha.filter_rules?.[0];
+		if (r0) {
+			setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
+			setRuleThreshold(String(r0.threshold));
+		} else {
+			setRuleOperator("gte");
+			setRuleThreshold("");
+		}
+	}, []);
+
+	const handleDeleteWatched = useCallback(() => {
+		void deleteWatchedScreener(screenerId)
+			.then(() => {
+				setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
+				void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
+			})
+			.catch((err: unknown) => {
+				setFeedback({ kind: "error", text: `删除跟踪筛选失败：${describeApiError(err)}` });
+			});
+	}, [queryClient, screenerId, screenerName]);
 
 	const runMutation = useMutation({
 		mutationFn: () =>
@@ -362,9 +349,7 @@ export function ScreenerPage({
 
 	const savePlanMutation = useMutation({
 		mutationFn: async (modal: PlanDraftModalState) => {
-			if (!onRecordNextDayPlan) {
-				throw new Error("未配置次日计划保存入口");
-			}
+			if (!onRecordNextDayPlan) throw new Error("未配置次日计划保存入口");
 			const pickedSources = modal.allSources.filter((src) => modal.checkedScreenerIds.includes(src.screener_id));
 			const reasonSummary = pickedSources
 				.map(
@@ -377,7 +362,6 @@ export function ScreenerPage({
 				observationDate,
 				candidateNotes: [{ instrumentId: modal.instrumentId, reason: reasonSummary || "筛选器候选" }],
 				nextDayPlan: planText,
-				// §1.4: accountId defaults to null (pure observation plan), never auto-inherited.
 				accountId: modal.accountId.trim() ? modal.accountId.trim() : null,
 				screenerSources: pickedSources.map((src) => ({
 					screenerId: src.screener_id,
@@ -388,12 +372,10 @@ export function ScreenerPage({
 					hitValue: src.hit_value,
 					threshold: src.threshold,
 				})),
-				// §1.4: freehand text is NEVER auto-parsed as a machine rule; structuredCondition is opt-in only.
 				structuredCondition: modal.structuredCondition,
 			});
 		},
 		onSuccess: (receipt, modal) => {
-			// §1.4: strictly restore original observationDate, active row, sort state, and scrollTop on real scroll container.
 			setPlanModal(null);
 			setSelectedInstrumentId(modal.instrumentId);
 			const scroller = findScrollContainer(containerRef.current);
@@ -433,11 +415,8 @@ export function ScreenerPage({
 				tsCode: item.ticker,
 				name: item.name,
 				allSources: item.sources,
-				// §1.4: default checks ONLY the currently expanded/clicked screener source.
 				checkedScreenerIds: [clickedSource.screener_id],
-				// §1.4: account defaults to empty (pure observation plan).
 				accountId: "",
-				// §1.4: verification text defaults to empty.
 				nextDayPlanText: "",
 				structuredCondition: null,
 				savedScrollTop: scroller?.scrollTop ?? 0,
@@ -459,7 +438,6 @@ export function ScreenerPage({
 	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
 
-	// Fixed K1 / K2 rank thresholds & shared maxRank across ALL rows/filters (PF-4 coordinate stability)
 	const fixedCrossingThresholds = useMemo(() => {
 		let k1 = 10;
 		let k2 = 30;
@@ -472,21 +450,13 @@ export function ScreenerPage({
 				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
 					k2 = src.exit_rank_threshold;
 				}
-				if (typeof src.rank === "number" && src.rank > observedMaxRank) {
-					observedMaxRank = src.rank;
-				}
-				if (typeof src.prev_rank === "number" && src.prev_rank > observedMaxRank) {
-					observedMaxRank = src.prev_rank;
-				}
+				if (typeof src.rank === "number" && src.rank > observedMaxRank) observedMaxRank = src.rank;
+				if (typeof src.prev_rank === "number" && src.prev_rank > observedMaxRank) observedMaxRank = src.prev_rank;
 			}
 		}
 		for (const cand of runCandidates) {
-			if (typeof cand.rank === "number" && cand.rank > observedMaxRank) {
-				observedMaxRank = cand.rank;
-			}
-			if (typeof cand.prev_rank === "number" && cand.prev_rank > observedMaxRank) {
-				observedMaxRank = cand.prev_rank;
-			}
+			if (typeof cand.rank === "number" && cand.rank > observedMaxRank) observedMaxRank = cand.rank;
+			if (typeof cand.prev_rank === "number" && cand.prev_rank > observedMaxRank) observedMaxRank = cand.prev_rank;
 		}
 		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
 			k1 = latestRun.entry_rank_threshold;
@@ -526,270 +496,7 @@ export function ScreenerPage({
 		return null;
 	}, [changeItems, observationDate, runCandidates, selectedInstrumentId]);
 
-	const changeColumns = useMemo<readonly DittoTableColumn<ScreenerChangeItemResponse>[]>(
-		() => [
-			{
-				id: "ticker",
-				header: "标的",
-				sticky: true,
-				alwaysVisible: true,
-				sortable: true,
-				accessor: (row) => row.ticker,
-				render: (row) => {
-					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
-					return (
-						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
-							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-							{syncedPlan && (
-								<span
-									data-testid={`screener-today-plan-progress-${row.instrument_id}`}
-									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
-								>
-									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
-								</span>
-							)}
-						</div>
-					);
-				},
-			},
-			{
-				id: "rank_crossing",
-				header: "排名穿越 (K₁ / K₂)",
-				alwaysVisible: true,
-				render: (row) => {
-					const src = row.sources.find((s) => s.prev_rank != null || s.rank != null) ?? row.sources[0];
-					return (
-						<RankCrossingPlot
-							prevRank={src?.prev_rank ?? null}
-							rank={src?.rank ?? null}
-							k1={fixedCrossingThresholds.k1}
-							k2={fixedCrossingThresholds.k2}
-							maxRank={fixedCrossingThresholds.maxRank}
-							instrumentName={`${row.ticker} ${row.name}`}
-						/>
-					);
-				},
-			},
-			{
-				id: "sources",
-				header: "筛选变化（按标的聚合）",
-				alwaysVisible: true,
-				render: (row) => (
-					<div className="flex flex-wrap items-center gap-1">
-						{row.sources.map((src) => (
-							<span
-								key={`${src.screener_id}:${src.change_kind}`}
-								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
-									src.change_kind === "added"
-										? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
-										: "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
-								}`}
-							>
-								{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
-							</span>
-						))}
-					</div>
-				),
-			},
-			{
-				id: "sparkline",
-				header: "近10日走势",
-				alwaysVisible: true,
-				render: (row) =>
-					row.sparkline_10d.length >= 2 ? (
-						<MiniSparkline
-							data={row.sparkline_10d}
-							width={64}
-							height={18}
-							trend={sparklineTrend(row.sparkline_10d)}
-							ariaLabel={`${row.name} 近10日收盘走势`}
-						/>
-					) : (
-						<span className="text-xs text-(--color-foreground-secondary)">—</span>
-					),
-			},
-			{
-				id: "close",
-				header: "收盘价",
-				numeric: true,
-				sortable: true,
-				accessor: (row) => row.close ?? -Infinity,
-				render: (row) => (row.close !== null ? row.close.toFixed(2) : "—"),
-			},
-			{
-				id: "hit_value",
-				header: "命中值 / 阈值",
-				alwaysVisible: true,
-				numeric: true,
-				render: (row) => {
-					const primary = row.sources[0];
-					if (!primary) return "—";
-					const hit = primary.hit_value !== null ? primary.hit_value.toFixed(3) : (primary.score?.toFixed(3) ?? "—");
-					const thr = primary.threshold !== null ? ` / 阈值 ${primary.threshold.toFixed(2)}` : "";
-					return `${hit}${thr}`;
-				},
-			},
-			{
-				id: "comparison",
-				header: "比较基准日 / 看图",
-				alwaysVisible: true,
-				render: (row) => {
-					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
-					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
-					const pushScreenerTrail = () => {
-						useNavigationTrailStore.getState().pushFrame({
-							route: "/markets/screener",
-							label: "选股器",
-							selectionKey: String(row.instrument_id),
-							focusSelector: `[data-testid="screener-open-chart-${row.instrument_id}"]`,
-						});
-					};
-					return (
-						<div className="flex flex-col items-start gap-1">
-							<span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>
-							{router ? (
-								<Link
-									to="/instruments/$id"
-									params={{ id: String(row.instrument_id) }}
-									search={{ tab: "chart", source: "screener", observeDate: observationDate }}
-									data-testid={`screener-open-chart-${row.instrument_id}`}
-									data-trail-selection-key={String(row.instrument_id)}
-									onClick={pushScreenerTrail}
-									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
-								>
-									看图（明日候选）→
-								</Link>
-							) : (
-								<a
-									href={chartHref}
-									data-testid={`screener-open-chart-${row.instrument_id}`}
-									data-trail-selection-key={String(row.instrument_id)}
-									onClick={pushScreenerTrail}
-									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
-								>
-									看图（明日候选）→
-								</a>
-							)}
-						</div>
-					);
-				},
-			},
-		],
-		[
-			fixedCrossingThresholds.k1,
-			fixedCrossingThresholds.k2,
-			fixedCrossingThresholds.maxRank,
-			observationDate,
-			router,
-			signalPlans.byInstrumentId,
-		],
-	);
-
-	const runColumns = useMemo<readonly DittoTableColumn<ScreenerCandidateResponse>[]>(
-		() => [
-			{
-				id: "rank",
-				header: "排名",
-				sticky: true,
-				alwaysVisible: true,
-				numeric: true,
-				sortable: true,
-				accessor: (row) => row.rank,
-				render: (row) => `#${row.rank}`,
-			},
-			{
-				id: "ticker",
-				header: "标的",
-				alwaysVisible: true,
-				sortable: true,
-				accessor: (row) => row.ticker,
-				render: (row) => {
-					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
-					return (
-						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
-							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-							{syncedPlan && (
-								<span
-									data-testid={`screener-run-plan-progress-${row.instrument_id}`}
-									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
-								>
-									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
-								</span>
-							)}
-						</div>
-					);
-				},
-			},
-			{
-				id: "rank_crossing",
-				header: "排名穿越 (K₁ / K₂)",
-				alwaysVisible: true,
-				render: (row) => (
-					<RankCrossingPlot
-						prevRank={row.prev_rank ?? null}
-						rank={row.rank}
-						k1={fixedCrossingThresholds.k1}
-						k2={fixedCrossingThresholds.k2}
-						maxRank={fixedCrossingThresholds.maxRank}
-						instrumentName={`${row.ticker} ${row.name}`}
-						stayDays={row.stay_days}
-					/>
-				),
-			},
-			{
-				id: "sparkline",
-				header: "近10日走势",
-				alwaysVisible: true,
-				render: (row) =>
-					row.sparkline_10d.length >= 2 ? (
-						<MiniSparkline
-							data={row.sparkline_10d}
-							width={64}
-							height={18}
-							trend={sparklineTrend(row.sparkline_10d)}
-							ariaLabel={`${row.name} 近10日收盘走势`}
-						/>
-					) : (
-						"—"
-					),
-			},
-			{
-				id: "score",
-				header: "综合得分",
-				alwaysVisible: true,
-				numeric: true,
-				sortable: true,
-				accessor: (row) => row.score,
-				render: (row) => row.score.toFixed(4),
-			},
-			{
-				id: "close",
-				header: "收盘价",
-				numeric: true,
-				sortable: true,
-				accessor: (row) => row.close ?? -Infinity,
-				render: (row) => (row.close !== null ? row.close.toFixed(2) : "—"),
-			},
-			{
-				id: "hit",
-				header: "命中值 / 阈值",
-				alwaysVisible: true,
-				numeric: true,
-				render: (row) =>
-					`${row.hit_value !== null ? row.hit_value.toFixed(3) : row.score.toFixed(3)}${row.threshold !== null ? ` / ${row.threshold.toFixed(2)}` : ""}`,
-			},
-		],
-		[
-			fixedCrossingThresholds.k1,
-			fixedCrossingThresholds.k2,
-			fixedCrossingThresholds.maxRank,
-			signalPlans.byInstrumentId,
-		],
-	);
-
-	const statusInfo = changesQuery.data ? CHANGE_STATUS_COPY[changesQuery.data.status] : null;
+	const statusInfo = changesQuery.data ? (CHANGE_STATUS_COPY[changesQuery.data.status] ?? null) : null;
 	const activeRulesCount =
 		Number(excludeSt) +
 		Number(excludeSuspended) +
@@ -810,170 +517,40 @@ export function ScreenerPage({
 	const focusedInstrumentId =
 		activeTab === "changes" ? (focusedChange?.instrument_id ?? null) : (focusedCandidate?.instrument_id ?? null);
 
+	const handleToggleQuickChart = useCallback(
+		(instrumentId: number, rowElement: HTMLElement | null, forceOpen = false) => {
+			setReturnFocusEl(rowElement);
+			setSelectedInstrumentId(instrumentId);
+			setQuickChartOpen((prev) => (forceOpen ? true : !prev || selectedInstrumentId !== instrumentId));
+		},
+		[selectedInstrumentId],
+	);
+
 	const leftPane = (
-		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
-			{/* Compact 28px Dual-Temporal & Rank Crossing Legend Strip (keeps table thead <= 145px) */}
-			<div
-				data-testid="screener-dual-temporal-banner"
-				className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-xs"
-			>
-				<div className="flex flex-wrap items-center gap-2">
-					<span className="font-medium text-(--brand-accent-stamp-fg)">观察中 · 待今日收盘确认 · 最早明日开盘</span>
-					<span className="font-tabular text-(--text-tertiary)">
-						观察日 {temporalContext?.observation_date ?? observationDate}
-						{temporalContext?.earliest_executable_date
-							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
-							: ""}
-					</span>
-					<span aria-hidden="true" className="text-(--border-default)">
-						|
-					</span>
-					<span className="text-(--text-secondary)">今日计划 · 依据昨日收盘（活跃 {activeTodayPlansCount} 笔）</span>
-				</div>
-				<div className="flex items-center gap-3">
-					{statusInfo && activeTab === "changes" && (
-						<span data-testid="screener-change-status" className="font-medium text-(--text-primary)">
-							{statusInfo.label}
-						</span>
-					)}
-					{activeTab === "changes" && (
-						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
-					)}
-				</div>
-			</div>
-
-			{feedback && (
-				<div
-					role={feedback.kind === "error" ? "alert" : "status"}
-					data-testid="screener-feedback"
-					className={`border-b px-4 py-1.5 text-xs ${
-						feedback.kind === "error"
-							? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-							: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-primary)"
-					}`}
-				>
-					{feedback.text}
-				</div>
-			)}
-
-			{activeTab === "changes" ? (
-				<section aria-label="每日新增退出变化清单" className="min-h-0 flex-1">
-					{changesQuery.isLoading ? (
-						<div className="p-6 text-center text-xs text-(--text-secondary)">正在比对每日固定筛选变化…</div>
-					) : changesQuery.isError ? (
-						<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
-							读取变化清单失败：{describeApiError(changesQuery.error)}
-						</div>
-					) : (
-						<DittoTable
-							tableId="screener-changes"
-							caption="选股器每日新增与退出变化清单"
-							tableAriaLabel="选股器每日新增与退出变化清单"
-							rows={filteredChangeItems}
-							columns={changeColumns}
-							getRowKey={(row) => String(row.instrument_id)}
-							showPresetBar={false}
-							enableGlobalKeys
-							activeRowKey={focusedChange ? String(focusedChange.instrument_id) : null}
-							onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
-							onToggleQuickChart={(row, rowElement) => {
-								setReturnFocusEl(rowElement);
-								setSelectedInstrumentId(row.instrument_id);
-								setQuickChartOpen((prev) => !prev || selectedInstrumentId !== row.instrument_id);
-							}}
-							emptyMessage={statusInfo ? `${statusInfo.label}：${statusInfo.hint}` : "暂无筛选变化记录。"}
-							renderExpandedRow={(row) => (
-								<div
-									data-testid={`screener-expanded-${row.instrument_id}`}
-									className="space-y-2 bg-(--surface-canvas) p-(--density-panel-padding) text-xs"
-								>
-									<div className="flex flex-wrap items-center justify-between gap-2">
-										<span className="font-semibold text-(--text-primary)">
-											{row.ticker} {row.name} · 多筛选器命中明细
-										</span>
-										<button
-											type="button"
-											onClick={() => {
-												setReturnFocusEl(document.activeElement as HTMLElement | null);
-												setSelectedInstrumentId(row.instrument_id);
-												setQuickChartOpen(true);
-											}}
-											className="text-(--text-link) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-										>
-											打开右侧联动 K 线（Space）
-										</button>
-									</div>
-									<div className="divide-y divide-(--border-subtle) border-y border-(--border-subtle) bg-(--surface-panel-base)">
-										{row.sources.map((src) => (
-											<div
-												key={`${src.screener_id}:${src.change_kind}`}
-												className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-											>
-												<div className="flex flex-wrap items-center gap-2">
-													<span className="font-medium text-(--text-primary)">{src.screener_name}</span>
-													<span className="font-tabular text-(--text-secondary)">
-														{src.change_kind === "added" ? "新增" : "退出"} · {src.current_date} 较{" "}
-														{src.comparison_date}
-													</span>
-													<span className="font-tabular text-(--text-secondary)">
-														{src.metric_label || "score"}:{" "}
-														{src.hit_value !== null ? src.hit_value.toFixed(3) : (src.score?.toFixed(3) ?? "—")}
-														{src.threshold !== null ? `（阈值 ${src.threshold.toFixed(2)}）` : ""}
-													</span>
-												</div>
-												<Button
-													size="xs"
-													variant="secondary"
-													disabled={isHistoricalReadOnly}
-													title={isHistoricalReadOnly ? "历史快照只读模式下不可记入次日计划" : undefined}
-													data-testid={`screener-plan-btn-${row.instrument_id}-${src.screener_id}`}
-													onClick={() => openPlanModalForSource(row, src)}
-												>
-													记入次日计划
-												</Button>
-											</div>
-										))}
-									</div>
-								</div>
-							)}
-						/>
-					)}
-				</section>
-			) : (
-				<section aria-label="即时运行候选列表" className="min-h-0 flex-1">
-					<DittoTable
-						tableId="screener-candidates"
-						caption="选股器即时筛选结果"
-						tableAriaLabel="选股器即时筛选结果"
-						rows={runCandidates}
-						columns={runColumns}
-						getRowKey={(row) => String(row.instrument_id)}
-						showPresetBar
-						enableGlobalKeys
-						activeRowKey={focusedCandidate ? String(focusedCandidate.instrument_id) : null}
-						onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
-						onToggleQuickChart={(row, rowElement) => {
-							setReturnFocusEl(rowElement);
-							setSelectedInstrumentId(row.instrument_id);
-							setQuickChartOpen(true);
-						}}
-						emptyMessage="点击右上角「运行筛选」即可按 Block 1+2 规则产出最新候选排名。"
-					/>
-				</section>
-			)}
-
-			{isHistoricalReadOnly && (
-				<div className="border-t border-(--border-subtle) p-(--density-panel-padding)">
-					<PrivateResearchNotesPanel
-						snapshotAsOfDate={clockAsOfDate ?? observationDate}
-						subjectType="screener"
-						subjectId={screenerId.trim() || "all"}
-						isHistoricalMode={isHistoricalReadOnly}
-						title="选股私人研究手记（绑定快照日）"
-					/>
-				</div>
-			)}
-		</div>
+		<ScreenerResultsPane
+			activeTab={activeTab}
+			observationDate={observationDate}
+			temporalContext={temporalContext}
+			activeTodayPlansCount={activeTodayPlansCount}
+			statusInfo={statusInfo}
+			fixedCrossingThresholds={fixedCrossingThresholds}
+			feedback={feedback}
+			changesIsLoading={changesQuery.isLoading}
+			changesIsError={changesQuery.isError}
+			changesError={changesQuery.error}
+			filteredChangeItems={filteredChangeItems}
+			runCandidates={runCandidates}
+			focusedChange={focusedChange}
+			focusedCandidate={focusedCandidate}
+			selectedInstrumentId={selectedInstrumentId}
+			plansByInstrumentId={signalPlans.byInstrumentId}
+			isHistoricalReadOnly={isHistoricalReadOnly}
+			clockAsOfDate={clockAsOfDate}
+			screenerId={screenerId}
+			onSelectInstrument={setSelectedInstrumentId}
+			onToggleQuickChart={handleToggleQuickChart}
+			onOpenPlanModal={openPlanModalForSource}
+		/>
 	);
 
 	const rightPane = !quickChartOpen ? (
@@ -998,174 +575,39 @@ export function ScreenerPage({
 			data-testid="screener-v2-page"
 			className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)"
 		>
-			{/* V15 Single 48px Hairline Top Control Bar */}
-			<header className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5">
-				<div className="flex flex-wrap items-center gap-2.5">
-					<h1 className="text-xl font-semibold text-(--text-primary)">选股器</h1>
-					<SegmentedControl<ScreenerChangeFilter>
-						ariaLabel="穿越方向筛选"
-						size="xs"
-						value={changeFilter}
-						onValueChange={(next) => {
-							setActiveTab("changes");
-							setChangeFilter(next);
-						}}
-						options={[
-							{ value: "all", label: `全部 (${changeItems.length})`, testId: "screener-filter-all" },
-							{
-								value: "added",
-								label: `新增 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "added")).length})`,
-								testId: "screener-filter-added",
-							},
-							{
-								value: "exited",
-								label: `退出 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "exited")).length})`,
-								testId: "screener-filter-exited",
-							},
-						]}
-					/>
-					<button
-						type="button"
-						aria-pressed={activeTab === "run"}
-						onClick={() => setActiveTab(activeTab === "run" ? "changes" : "run")}
-						className={`h-7 rounded-(--radius-3) border px-2 text-xs font-medium ${
-							activeTab === "run"
-								? "border-(--brand-accent) bg-(--interaction-selected-bg) text-(--text-primary)"
-								: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary)"
-						}`}
-					>
-						即时运行 ({runCandidates.length})
-					</button>
-					<FilterDrawerTrigger
-						label={`编辑筛选条件 (${activeRulesCount})`}
-						active={rulesDrawerOpen}
-						onClick={() => setRulesDrawerOpen((v) => !v)}
-						testId="screener-rules-drawer-trigger"
-					/>
-					{(watchedQuery.data?.length ?? 0) > 0 && (
-						<>
-							<select
-								aria-label="载入已关注筛选器"
-								value=""
-								onChange={(e) => {
-									const picked = watchedQuery.data?.find((item) => item.screener_id === e.currentTarget.value);
-									if (!picked) return;
-									setScreenerId(picked.screener_id);
-									setScreenerName(picked.name);
-									setAssetClass(picked.universe.asset_class);
-									setExcludeSt(picked.universe.exclude_st);
-									setExcludeSuspended(picked.universe.exclude_suspended);
-									setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
-									setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
-									setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
-									setMinListingDays(picked.universe.min_listing_days);
-									setMinAdv20d(picked.universe.min_adv_20d);
-									setTopK(picked.alpha.top_k);
-									const f0 = picked.alpha.factors[0];
-									if (f0) {
-										setFactorName(f0.name);
-										setFactorExpression(f0.expression);
-										setFactorDirection(f0.direction);
-									}
-									const r0 = picked.alpha.filter_rules?.[0];
-									if (r0) {
-										setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
-										setRuleThreshold(String(r0.threshold));
-									} else {
-										setRuleOperator("gte");
-										setRuleThreshold("");
-									}
-								}}
-								className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary)"
-							>
-								<option value="">已跟踪预设 ({watchedQuery.data?.length ?? 0})</option>
-								{(watchedQuery.data ?? []).map((spec) => (
-									<option key={spec.screener_id} value={spec.screener_id}>
-										{spec.name}
-									</option>
-								))}
-							</select>
-							{(watchedQuery.data ?? []).some((s) => s.screener_id === screenerId) && (
-								<Button
-									type="button"
-									size="xs"
-									variant="destructive"
-									data-testid="screener-delete-watched-btn"
-									onClick={() => {
-										void deleteWatchedScreener(screenerId)
-											.then(() => {
-												setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
-												void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
-											})
-											.catch((err: unknown) => {
-												setFeedback({
-													kind: "error",
-													text: `删除跟踪筛选失败：${describeApiError(err)}`,
-												});
-											});
-									}}
-								>
-									删除此跟踪筛选
-								</Button>
-							)}
-						</>
-					)}
-					{isHistoricalReadOnly && (
-						<span
-							data-testid="screener-historical-readonly-badge"
-							className="rounded-(--radius-2) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
-						>
-							历史快照只读（≤ {clockAsOfDate}）
-						</span>
-					)}
-				</div>
+			<ScreenerToolbar
+				changeFilter={changeFilter}
+				onSelectChangeFilter={(next) => {
+					setActiveTab("changes");
+					setChangeFilter(next);
+				}}
+				changeItems={changeItems}
+				activeTab={activeTab}
+				onToggleRunTab={() => setActiveTab(activeTab === "run" ? "changes" : "run")}
+				runCandidatesCount={runCandidates.length}
+				activeRulesCount={activeRulesCount}
+				rulesDrawerOpen={rulesDrawerOpen}
+				onToggleRulesDrawer={() => setRulesDrawerOpen((v) => !v)}
+				watchedScreeners={watchedQuery.data ?? []}
+				currentScreenerId={screenerId}
+				onLoadWatched={handleLoadWatched}
+				onDeleteWatched={handleDeleteWatched}
+				isHistoricalReadOnly={isHistoricalReadOnly}
+				clockAsOfDate={clockAsOfDate}
+				observationDate={observationDate}
+				onObservationDateChange={(raw) => {
+					const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+					setObservationDate(clamped);
+					setLatestRun(null);
+				}}
+				watchPending={watchMutation.isPending}
+				onWatch={() => watchMutation.mutate()}
+				draftPending={draftMutation.isPending}
+				onConvertToDraft={() => draftMutation.mutate()}
+				runPending={runMutation.isPending}
+				onRunScreener={() => runMutation.mutate()}
+			/>
 
-				<div className="flex flex-wrap items-center gap-1.5 text-xs">
-					<div className="inline-flex items-center gap-1 text-(--text-tertiary)">
-						<span>观察日</span>
-						<DittoDateInput
-							ariaLabel="选股观察日"
-							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
-							value={observationDate}
-							onChange={(raw) => {
-								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
-								setObservationDate(clamped);
-								setLatestRun(null);
-							}}
-						/>
-					</div>
-					<Button
-						variant="outline"
-						size="xs"
-						disabled={isHistoricalReadOnly || watchMutation.isPending}
-						title={isHistoricalReadOnly ? "历史快照只读模式下不可保存跟踪" : undefined}
-						onClick={() => watchMutation.mutate()}
-					>
-						加入每日跟踪
-					</Button>
-					<Button
-						variant="outline"
-						size="xs"
-						disabled={isHistoricalReadOnly || draftMutation.isPending}
-						title={isHistoricalReadOnly ? "历史快照只读模式下不可创建策略草稿" : undefined}
-						onClick={() => draftMutation.mutate()}
-						data-testid="screener-to-strategy-draft"
-					>
-						{draftMutation.isPending ? "转换中…" : "转为策略草稿"}
-					</Button>
-					<Button
-						variant="default"
-						size="xs"
-						disabled={runMutation.isPending}
-						onClick={() => runMutation.mutate()}
-						data-testid="screener-run-button"
-					>
-						{runMutation.isPending ? "运行中…" : isHistoricalReadOnly ? "运行筛选（只读）" : "运行筛选"}
-					</Button>
-				</div>
-			</header>
-
-			{/* Collapsible Block 1 + Block 2 Drawer (collapsed by default -> table thead y <= 145px) */}
 			<ScreenerRulesDrawer
 				open={rulesDrawerOpen}
 				onClose={() => setRulesDrawerOpen(false)}
@@ -1197,19 +639,7 @@ export function ScreenerPage({
 				onRuleOperatorChange={setRuleOperator}
 				ruleThreshold={ruleThreshold}
 				onRuleThresholdChange={setRuleThreshold}
-				onDeleteWatched={() => {
-					void deleteWatchedScreener(screenerId)
-						.then(() => {
-							setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
-							void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
-						})
-						.catch((err: unknown) => {
-							setFeedback({
-								kind: "error",
-								text: `删除跟踪筛选失败：${describeApiError(err)}`,
-							});
-						});
-				}}
+				onDeleteWatched={handleDeleteWatched}
 			/>
 
 			<div className="min-h-0 flex-1">
@@ -1222,147 +652,17 @@ export function ScreenerPage({
 				/>
 			</div>
 
-			{/* §1.4 Next-Day Plan Modal with Base UI Dialog focus trap & return-focus + scrollTop preservation */}
-			<BaseDialog.Root
-				open={planModal !== null}
-				onOpenChange={(open) => {
-					if (!open && planModal) {
-						closePlanModal(planModal.savedScrollTop);
-					}
-				}}
-			>
-				{planModal && (
-					<BaseDialog.Portal>
-						<BaseDialog.Backdrop className="fixed inset-0 z-50 bg-(--surface-overlay)/80" />
-						<BaseDialog.Popup
-							aria-label="记入次日计划"
-							data-testid="screener-next-day-plan-modal"
-							finalFocus={planTriggerRef}
-							className="fixed top-[50%] left-[50%] z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-(--density-panel-padding) shadow-lg focus:outline-none"
-						>
-							<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
-								<BaseDialog.Title className="text-sm font-semibold text-(--color-foreground)">
-									记入次日计划 · {planModal.tsCode} {planModal.name}
-								</BaseDialog.Title>
-								<span className="font-data text-xs text-(--color-foreground-secondary)">观察日 {observationDate}</span>
-							</div>
-
-							<div className="mt-3 space-y-3 text-xs">
-								<fieldset className="space-y-1.5">
-									<legend className="font-medium text-(--color-foreground)">
-										引用的筛选依据（默认仅勾选当前展开项）
-									</legend>
-									{planModal.allSources.map((src) => {
-										const checked = planModal.checkedScreenerIds.includes(src.screener_id);
-										return (
-											<div
-												key={src.screener_id}
-												className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5"
-											>
-												<span className="flex items-center gap-2 text-(--color-foreground)">
-													<DittoCheckbox
-														ariaLabel={`${src.screener_name} · ${src.change_kind === "added" ? "新增" : "退出"}`}
-														checked={checked}
-														onCheckedChange={(isChecked) => {
-															const next = isChecked
-																? [...planModal.checkedScreenerIds, src.screener_id]
-																: planModal.checkedScreenerIds.filter((id) => id !== src.screener_id);
-															setPlanModal({ ...planModal, checkedScreenerIds: next });
-														}}
-													/>
-													{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
-												</span>
-												<span className="font-data text-(--color-foreground-secondary)">较 {src.comparison_date}</span>
-											</div>
-										);
-									})}
-								</fieldset>
-
-								<label className="grid gap-1 text-(--color-foreground-secondary)">
-									账户归属（默认留空 = 纯观察计划，不自动归入 Paper/首页账户）
-									<select
-										aria-label="次日计划账户归属"
-										value={planModal.accountId}
-										onChange={(e) => setPlanModal({ ...planModal, accountId: e.currentTarget.value })}
-										className={INPUT_CLASS}
-									>
-										<option value="">纯观察计划（不绑定账户）</option>
-										{manualAccounts.map((acc) => (
-											<option key={acc.accountId} value={acc.accountId}>
-												Manual · {acc.accountName} ({acc.accountId})
-											</option>
-										))}
-									</select>
-								</label>
-
-								<div className="space-y-1.5">
-									<div className="flex items-center justify-between">
-										<label htmlFor="screener-plan-verify-text" className="text-(--color-foreground-secondary)">
-											明天要验证什么（手写自由文本，绝不自动解析为机器规则）
-										</label>
-										<button
-											type="button"
-											data-testid="screener-adopt-filter-rule"
-											onClick={() => {
-												const checkedSources = planModal.allSources.filter((src) =>
-													planModal.checkedScreenerIds.includes(src.screener_id),
-												);
-												const ruleText = buildStructuredRuleText(
-													checkedSources.length > 0 ? checkedSources : planModal.allSources,
-												);
-												setPlanModal({ ...planModal, structuredCondition: ruleText });
-											}}
-											className="text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-										>
-											沿用筛选条件
-										</button>
-									</div>
-									<textarea
-										id="screener-plan-verify-text"
-										rows={3}
-										placeholder="留空或手写明天开盘/盘后需要人工验证的价格结构与量价观察…"
-										value={planModal.nextDayPlanText}
-										onChange={(e) => setPlanModal({ ...planModal, nextDayPlanText: e.currentTarget.value })}
-										className={`${INPUT_CLASS} w-full`}
-									/>
-									{planModal.structuredCondition && (
-										<div
-											data-testid="screener-structured-condition"
-											className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-(--color-foreground)"
-										>
-											<span>已绑定结构化条件：{planModal.structuredCondition}</span>
-											<button
-												type="button"
-												onClick={() => setPlanModal({ ...planModal, structuredCondition: null })}
-												className="text-(--color-foreground-secondary) underline"
-											>
-												清除
-											</button>
-										</div>
-									)}
-								</div>
-							</div>
-
-							<div className="mt-4 flex items-center justify-end gap-2">
-								<Button variant="secondary" size="sm" onClick={() => closePlanModal(planModal.savedScrollTop)}>
-									取消
-								</Button>
-								<Button
-									variant="default"
-									size="sm"
-									disabled={
-										isHistoricalReadOnly || savePlanMutation.isPending || planModal.checkedScreenerIds.length === 0
-									}
-									onClick={() => savePlanMutation.mutate(planModal)}
-									data-testid="screener-save-plan-submit"
-								>
-									{savePlanMutation.isPending ? "保存中…" : "保存并返回原行"}
-								</Button>
-							</div>
-						</BaseDialog.Popup>
-					</BaseDialog.Portal>
-				)}
-			</BaseDialog.Root>
+			<ScreenerNextDayPlanModal
+				planModal={planModal}
+				observationDate={observationDate}
+				manualAccounts={manualAccounts}
+				isHistoricalReadOnly={isHistoricalReadOnly}
+				isSaving={savePlanMutation.isPending}
+				finalFocusRef={planTriggerRef}
+				onChangeModal={setPlanModal}
+				onClose={closePlanModal}
+				onSubmit={(modal) => savePlanMutation.mutate(modal)}
+			/>
 		</div>
 	);
 

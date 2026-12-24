@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -292,5 +292,42 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		fireEvent.click(screen.getByTestId("signals-generation-diff-btn"));
 		expect(await screen.findByTestId("generation-diff-body")).toBeInTheDocument();
 		expect(screen.getByTestId("generation-diff-strategy-select")).toHaveValue("strat-v3-1");
+	});
+
+	it("resets 1R capital override, veto draft, and batch selection declaratively when QueryClock switches historical date", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("signal_date") ?? "2026-10-16";
+				return HttpResponse.json({
+					data: {
+						signal_date: d,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [{ ...SAMPLE_SIGNAL, signal_date: d, intended_trade_date: d }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Mutate 1R capital override, check batch checkbox, and open veto draft mid-session
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
+		expect(screen.getByLabelText("总资金")).toHaveValue(50000);
+		fireEvent.click(screen.getByTestId("signal-batch-check-sig-12"));
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
+		expect(await screen.findByTestId("signal-veto-panel")).toBeInTheDocument();
+
+		// Switching QueryClock to a historical date remounts the session cleanly via composite key
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-10-14", "POST_CLOSE");
+		});
+
+		await waitFor(() => expect(screen.queryByTestId("signal-veto-panel")).not.toBeInTheDocument());
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-14");
+		expect(await screen.findByLabelText("总资金")).not.toHaveValue(50000);
+		expect(screen.getByTestId("signal-batch-check-sig-12")).not.toBeChecked();
 	});
 });

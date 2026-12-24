@@ -18,6 +18,7 @@ import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
 import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } from "./instrument-page-overlays";
+import { InstrumentTechnicalView } from "./instrument-technical-view";
 
 export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
 
@@ -255,9 +256,11 @@ export function InstrumentHubPage({
 											onSnapshotIdentity: setTechnicalSnapshotId,
 										})
 									) : (
-										<p className="p-6 text-sm text-(--color-foreground-tertiary)">
-											技术证据需要由页面工作流注入精确观察日与数据湖证据。
-										</p>
+										<InstrumentTechnicalView
+											id={instrumentId}
+											observeDate={search.observeDate}
+											onSnapshotIdentity={setTechnicalSnapshotId}
+										/>
 									)}
 								</div>
 							</TabsContent>

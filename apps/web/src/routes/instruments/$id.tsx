@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { InstrumentHubPage, type InstrumentHubSearch, type InstrumentHubTab } from "@/features/instruments";
 // 路由参与首包：共享纯工具从 lib 叶模块导入，不借 feature barrel 拖入重依赖。
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { InstrumentHubPage, type InstrumentHubSearch, type InstrumentHubTab } from "@/workflows/instrument-analysis";
 
 function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;

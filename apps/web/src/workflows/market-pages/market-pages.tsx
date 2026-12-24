@@ -11,11 +11,11 @@ import {
 	type MarketCatalogInstrument,
 	MarketsPage as MarketsView,
 	type MarketsViewMode,
+	useCurrentMarketContext,
 	WatchlistPage as WatchlistView,
 } from "@/features/markets";
 import { useQueryClockStore } from "@/features/shell";
 import { closeReadinessKey, fetchCloseReadiness } from "@/features/today";
-import { useCurrentMarketContext } from "@/workflows/market-context";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { ETFCandidates } from "./etf-candidates";
 

@@ -6,7 +6,7 @@ Ditto Workstation V15 的 React 单页应用。作为根 monorepo 的 pnpm works
 
 - React 19、TypeScript 7 (`tsgo`)、Vite 8、Tailwind CSS v4、TradingView Lightweight Charts 5.x。
 - TanStack Router / TanStack Query、Zustand、Vitest、Playwright、Biome。
-- `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的 `paths`，结合 `src/api/generated/operation-contracts.ts` 在运行时核验状态码与响应媒体类型；feature adapter 将 HTTP DTO 映射为 view model，UI 组件不直接消费 generated DTO。
+- `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的编译期 `paths`，结合精简后的 `src/api/generated/operation-contracts.ts` 在运行时核验声明的 2xx 成功状态与 JSON 响应边界；传输 DTO 封装在各自 feature 内部，跨 feature 公开契约与派生/聚合视图使用 `camelCase` view model。
 - `Node 24 + pnpm 10` 是唯一前端运行时与包管理器；唯一锁文件位于仓库根 `pnpm-lock.yaml`（`onlyBuiltDependencies: []` 严格隔离）。
 - 正式构建产物通过无秘密的 `ditto-runtime-config.json` 获取 API origin，严禁编译期硬编码 `VITE_API_BASE_URL` 或在生产包启用 mock。
 

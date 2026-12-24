@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { fetchMarketContext, type MarketContext } from "@/features/markets";
 import {
 	type QueryClockKey,
 	type QueryClockPhase,
@@ -7,6 +6,7 @@ import {
 	toQueryClockParams,
 	useQueryClockStore,
 } from "@/features/shell";
+import { fetchMarketContext, type MarketContext } from "../api/market-evidence";
 
 export const currentMarketContextKeys = {
 	all: ["market-evidence", "context"] as const,
@@ -18,14 +18,12 @@ export const currentMarketContextKeys = {
 
 /**
  * Bind the market-context scope with PIT cutoffs, letting the server resolve the
- * observed source-snapshot set. Cross-feature orchestration belongs here, above
- * the markets capability, so pages do not own the adapter.
+ * observed source-snapshot set.
  */
 export async function fetchCurrentMarketContext(
 	asOf = new Date().toISOString(),
 	clock?: { readonly asOfDate: string; readonly phase: QueryClockPhase },
 ): Promise<MarketContext> {
-	// 空快照集合法：服务端解析 observed 快照集。
 	return fetchMarketContext({
 		asOf,
 		sourceSnapshotIds: [],
