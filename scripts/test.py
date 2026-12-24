@@ -290,6 +290,8 @@ _PIT_MARK_RE = re.compile(r"\bmark\.pit\b")
 _PYTESTMARK_RE = re.compile(r"\bpytestmark\b")
 _SERIAL_TOKEN_RE = re.compile(r"\bserial\b")
 _SERIAL_MARK_RE = re.compile(r"\bmark\.serial\b")
+_SNAPSHOT_TOKEN_RE = re.compile(r"\bsnapshot\b")
+_SNAPSHOT_MARK_RE = re.compile(r"\bmark\.snapshot\b")
 
 
 def _is_non_target_marker_expr(node: ast.AST, target: str) -> bool:
@@ -416,6 +418,13 @@ def _file_may_have_serial_mark(path: Path) -> bool:
     )
 
 
+def _file_may_have_snapshot_mark(path: Path) -> bool:
+    """Fail-closed check whether a file can apply ``snapshot``."""
+    return _file_may_have_mark(
+        path, target="snapshot", mark_re=_SNAPSHOT_MARK_RE, token_re=_SNAPSHOT_TOKEN_RE
+    )
+
+
 def _load_pit_test_roots(repo_root: Path) -> list[Path] | None:
     """Resolve pytest testpath directories from ``pyproject.toml`` (fail-closed)."""
     pyproject_path = repo_root / "pyproject.toml"
@@ -488,6 +497,31 @@ def _discover_pit_file_groups(
     return sorted(set(pit_files)), sorted(set(serial_files))
 
 
+def _discover_snapshot_files(repo_root: Path) -> list[str] | None:
+    """Discover candidate ``snapshot`` test files without importing (fail-closed)."""
+    root_conftest = repo_root / "conftest.py"
+    if root_conftest.is_file() and _file_may_have_snapshot_mark(root_conftest):
+        return None
+    test_roots = _load_pit_test_roots(repo_root)
+    if test_roots is None:
+        return None
+    snapshot_trees = {
+        conftest.parent
+        for root in test_roots
+        for conftest in root.rglob("conftest.py")
+        if _file_may_have_snapshot_mark(conftest)
+    }
+    snapshot_files: list[str] = []
+    for root in test_roots:
+        for test_file in sorted(root.rglob("test_*.py")):
+            in_snap = any(
+                test_file.is_relative_to(tree) for tree in snapshot_trees
+            ) or _file_may_have_snapshot_mark(test_file)
+            if in_snap:
+                snapshot_files.append(test_file.relative_to(repo_root).as_posix())
+    return sorted(set(snapshot_files)) or None
+
+
 def _parallel_env(environment: dict[str, str]) -> dict[str, str]:
     return {
         "POLARS_MAX_THREADS": "1",
@@ -544,7 +578,13 @@ def _coverage_args(*, has_cov: bool, has_cov_xml: bool) -> list[str]:
     return []
 
 
-def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list[str]:
+def _lane_args(
+    *,
+    has_integration: bool,
+    has_fast: bool,
+    has_unit: bool,
+    has_explicit_cov: bool = False,
+) -> list[str]:
     if has_integration:
         return [
             "-m",
@@ -554,19 +594,23 @@ def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list
         ]
     if has_fast:
         # 快速测试：按资源/旅程成本选择，10s/用例硬顶超时兜住异常用例（#330 B1）
-        return ["-m", FAST_LANE_EXPR, "--timeout=10", "--no-cov", "-q"]
+        cov_opt = [] if has_explicit_cov else ["--no-cov"]
+        return ["-m", FAST_LANE_EXPR, "--timeout=10", *cov_opt, "-q"]
     if has_unit:
         return ["-m", _UNIT_LANE_EXPR, "-n", "auto"]
     return ["-m", _DEFAULT_LANE_EXPR, "-n", "auto"]
 
 
-def build_pytest_command() -> list[str]:
+def build_pytest_command(*, snapshot_targets: Sequence[str] | None = None) -> list[str]:
     """根据参数构建 pytest 命令"""
     args = sys.argv[1:]
     flags = set(args)
     forwarded = [arg for arg in args if arg not in _WRAPPER_FLAGS]
     has_fast = "--fast" in flags
     wants_quiet = any(arg in {"-q", "--quiet"} for arg in forwarded)
+    has_explicit_cov = any(
+        arg == "--cov" or arg.startswith("--cov=") for arg in forwarded
+    )
 
     cmd = ["pytest", "--import-mode=importlib"]
     if not has_fast and not wants_quiet:
@@ -580,6 +624,8 @@ def build_pytest_command() -> list[str]:
         )
         cmd.extend(["-n", "0", "-m", "snapshot", "--strict-markers"])
         cmd.extend(forwarded)
+        if snapshot_targets:
+            cmd.extend(snapshot_targets)
         return cmd
 
     cmd.extend(
@@ -590,6 +636,7 @@ def build_pytest_command() -> list[str]:
             has_integration="--integration" in flags,
             has_fast=has_fast,
             has_unit="--unit" in flags,
+            has_explicit_cov=has_explicit_cov,
         )
     )
     cmd.extend(forwarded)
@@ -638,7 +685,21 @@ def main() -> int:
             environment,
         )
 
-    cmd = build_pytest_command()
+    snapshot_targets: list[str] | None = None
+    if "--snapshot" in args or "--snapshot-fix" in args:
+        forwarded = [arg for arg in args if arg not in _WRAPPER_FLAGS]
+        analysis = _analyze_pit_args(forwarded)
+        if not (
+            analysis.has_explicit_target
+            or analysis.has_pyargs_or_argfile
+            or analysis.has_info_only
+            or analysis.has_last_failed
+            or analysis.has_marker
+        ):
+            repo_root = Path(__file__).resolve().parent.parent
+            snapshot_targets = _discover_snapshot_files(repo_root)
+
+    cmd = build_pytest_command(snapshot_targets=snapshot_targets)
     print(f"Running: {' '.join(cmd)}", file=sys.stderr)
     return subprocess.run(cmd, env=environment, check=False).returncode
 

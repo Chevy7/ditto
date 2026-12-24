@@ -178,6 +178,10 @@ tasks:
     cmds:
     - pnpm run test:unit {{.CLI_ARGS}}
     dir: apps/web
+  web-scripts-test:
+    cmds:
+    - pnpm run test:scripts {{.CLI_ARGS}}
+    dir: apps/web
   web-build:
     cmds:
     - pnpm run build {{.CLI_ARGS}}
@@ -192,7 +196,7 @@ tasks:
     - pnpm run audit:tokens:contrast
     - pnpm run audit:tokens:craft
     - pnpm run build:tokens:check
-    - pnpm run test:scripts -- scripts/chart-fallback-sync.test.mjs
+    - pnpm run test:scripts scripts/chart-fallback-sync.test.mjs
     dir: apps/web
   web-architecture:
     cmds:
@@ -212,20 +216,23 @@ tasks:
     - task: web-architecture
   web-static-check:
     desc: Read-only Web static checks (never regenerates routeTree.gen.ts on disk)
-    cmds:
-    - task: web-environment-check
-    - task: web-lint
-    - task: web-type-check
-    - task: web-product-check
-    - task: web-token-check
-    - task: web-architecture
+    deps:
+    - web-environment-check
+    - web-lint
+    - web-type-check
+    - web-product-check
+    - web-token-check
+    - web-architecture
+    cmds: []
   check-web:
     cmds:
     - task: web-static
+    - task: web-scripts-test
     - task: web-test
   web-quality:
     cmds:
     - task: web-static
+    - task: web-scripts-test
     - task: web-coverage
   web-ci:
     cmds:
@@ -296,21 +303,36 @@ tasks:
     - uv run --no-sync python -m tooling.dev.platform_smoke {{.CLI_ARGS}}
   backend-static:
     desc: Python lint, format, type and architecture checks without the test lane
-    cmds:
-    - task: python-environment-check
-    - task: lint
-    - task: fmt-check
-    - task: type-all
-    - task: arch-check
+    deps:
+    - python-environment-check
+    - lint
+    - fmt-check
+    - type-all
+    - arch-check
+    cmds: []
   check-backend:
     deps: [backend-static]
     cmds:
     - task: test-fast
-  check:
-    # 静态检查四组并行；测试车道随后独占 CPU，争用不会触发快车道的 10 秒硬顶。
-    deps: [toolchain-check, backend-static, check-web, check-contract, harness-check]
+  check-static:
+    desc: Phase 1 fast pure-static & metadata fail-fast barrier (zero heavy test suites)
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - task: test-fast
+    - uv run --no-sync python -m tooling.agent_harness.full_check --phase static {{.CLI_ARGS}}
+  check-tests:
+    desc: Phase 2 budget-controlled test suites (upfront serial/snapshot, fast, web, contract, harness & tooling)
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
+    cmds:
+    - uv run --no-sync python -m tooling.agent_harness.full_check --phase tests {{.CLI_ARGS}}
+  check:
+    desc: Phase 1 pure-static barrier (~10s), followed by Phase 2 budget-controlled test suites
+    cmds:
+    - task: check-static
+    - task: check-tests
   backend-ci:
     cmds:
     - task: python-environment-check

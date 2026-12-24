@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -60,6 +61,36 @@ class GateReport(NamedTuple):
     def passed(self) -> bool:
         """Return True iff every evaluated check passed."""
         return all(c.passed for c in self.checks)
+
+
+class PatchCoveragePreview(NamedTuple):
+    """Advisory local PR patch coverage summary from a partial/affected run."""
+
+    name: str
+    executable_lines: int
+    covered_lines: int
+    floor: float
+    lines_needed_for_floor: int
+    uncovered_lines: tuple[str, ...] = ()
+    uncovered_branches: tuple[str, ...] = ()
+    unmeasured_files: tuple[str, ...] = ()
+
+    @property
+    def ratio(self) -> float | None:
+        """Return covered / executable ratio, or None when 0 executable lines."""
+        return (
+            (self.covered_lines / self.executable_lines)
+            if self.executable_lines > 0
+            else None
+        )
+
+    @property
+    def below_floor(self) -> bool:
+        """Return True when ratio is below floor or changed files went unmeasured."""
+        return bool(self.unmeasured_files) or (
+            self.executable_lines > 0
+            and (self.covered_lines / self.executable_lines) < self.floor
+        )
 
 
 def _need(cond: bool, msg: str) -> None:
@@ -141,6 +172,66 @@ def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
         res.returncode == 0, f"git diff failed: {res.stderr.strip() or res.returncode}"
     )
     return parse_unified_diff(res.stdout)
+
+
+def _merge_base_or_ref(git: str, base: str | None, root: Path) -> str:
+    if base is None:
+        return "HEAD"
+    ref = base.strip()
+    _need(bool(ref) and not ref.startswith("-"), "invalid --base git ref")
+    mb = subprocess.run(  # noqa: S603 - fixed git merge-base call
+        [git, "merge-base", ref, "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else ref
+
+
+def collect_working_tree_diff_lines(
+    base: str | None, root: Path
+) -> dict[str, set[int]]:
+    """Collect added/modified line numbers across branch commits + working tree."""
+    if (git := shutil.which("git")) is None:
+        raise CoverageGateError("git executable not found on PATH")
+    ref = _merge_base_or_ref(git, base, root)
+    try:
+        res = subprocess.run(  # noqa: S603 - fixed git diff flags
+            [git, *_DIFF_FLAGS, ref],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as err:
+        raise CoverageGateError(f"failed to invoke git diff: {err}") from err
+    _need(
+        res.returncode == 0, f"git diff failed: {res.stderr.strip() or res.returncode}"
+    )
+    changed = parse_unified_diff(res.stdout)
+
+    untracked = subprocess.run(  # noqa: S603 - fixed git ls-files call
+        [git, "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if untracked.returncode == 0:
+        for raw in untracked.stdout.split(b"\0"):
+            if not raw:
+                continue
+            rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
+            if not (_is_backend_src(rel) or _is_web_src(rel)):
+                continue
+            disk = root / rel
+            if disk.is_file():
+                line_count = len(disk.read_text("utf-8", errors="ignore").splitlines())
+                if line_count > 0:
+                    changed.setdefault(rel, set()).update(range(1, line_count + 1))
+    return changed
 
 
 def _req_dict(val: object, msg: str) -> dict[str, object]:
@@ -410,6 +501,94 @@ def _eval_web(
     )
 
 
+def evaluate_local_patch_preview(
+    *,
+    root: Path,
+    backend_json: Path,
+    diff_lines: Mapping[str, set[int]],
+    floor: float = 0.90,
+) -> PatchCoveragePreview:
+    """Compute non-blocking local PR patch coverage preview from partial coverage."""
+    _need(0.0 < floor <= 1.0, f"floor must be in (0, 1], got {floor}")
+    bdata = _load_json(backend_json, "backend coverage")
+    raw_files = _req_dict(bdata.get("files"), "backend coverage missing 'files'")
+    bfiles = {
+        normalize_repo_path(k, root): _req_dict(v, "invalid backend entry")
+        for k, v in raw_files.items()
+    }
+    branch_hints = _collect_backend_branch_hints(bfiles, diff_lines)
+    ex_tot, cov_tot = 0, 0
+    uncov: list[str] = []
+    branches: list[str] = []
+    unmeasured: list[str] = []
+    for path in sorted(diff_lines):
+        if not _is_backend_src(path):
+            continue
+        entry = bfiles.get(path)
+        if entry is None:
+            unmeasured.append(path)
+            continue
+        executed = set(_req_ints(entry, "executed_lines", path))
+        missing = set(_req_ints(entry, "missing_lines", path))
+        cex = diff_lines[path] & (executed | missing)
+        if not cex:
+            continue
+        ccov = cex & executed
+        ex_tot += len(cex)
+        cov_tot += len(ccov)
+        uncov.extend(f"{path}:{ln}" for ln in sorted(cex - ccov))
+        branches.extend(branch_hints.get(path, ()))
+    required = math.ceil(round(floor * ex_tot, 12)) if ex_tot > 0 else 0
+    needed = max(0, required - cov_tot)
+    return PatchCoveragePreview(
+        name="backend-patch",
+        executable_lines=ex_tot,
+        covered_lines=cov_tot,
+        floor=floor,
+        lines_needed_for_floor=needed,
+        uncovered_lines=tuple(uncov[:_MAX_UNCOV]),
+        uncovered_branches=tuple(branches[:_MAX_UNCOV]),
+        unmeasured_files=tuple(unmeasured[:_MAX_UNCOV]),
+    )
+
+
+def format_local_patch_preview(preview: PatchCoveragePreview) -> str:
+    """Format a concise actionable warning for local affected patch coverage."""
+    if preview.executable_lines == 0 and not preview.unmeasured_files:
+        return (
+            f"[patch-coverage-preview] n/a {preview.name}: "
+            "0 executable backend lines in diff"
+        )
+    status = "WARN" if preview.below_floor else "OK"
+    ratio = preview.ratio
+    ratio_s = f"{ratio:.2%}" if ratio is not None else "n/a"
+    op = "<" if (ratio is not None and ratio < preview.floor) else ">="
+    delta = (
+        f" (need >= {preview.lines_needed_for_floor} more line(s) for "
+        f"{preview.floor:.0%} floor; local subset preview only)"
+        if preview.lines_needed_for_floor > 0
+        else " (local subset preview only)"
+    )
+    lines = [
+        f"[patch-coverage-preview] {status} {preview.name}: "
+        f"{ratio_s} ({preview.covered_lines}/{preview.executable_lines}) "
+        f"{op} {preview.floor:.2%}{delta}"
+    ]
+    if preview.uncovered_lines:
+        lines.append("[patch-coverage-preview]   uncovered lines:")
+        lines.extend(f"    {item}" for item in preview.uncovered_lines)
+    if preview.unmeasured_files:
+        lines.append(
+            "[patch-coverage-preview]   unmeasured changed files "
+            "(not touched by local test subset):"
+        )
+        lines.extend(f"    {item}" for item in preview.unmeasured_files)
+    if preview.uncovered_branches:
+        lines.append("[patch-coverage-preview]   uncovered changed branches:")
+        lines.extend(f"    {item}" for item in preview.uncovered_branches)
+    return "\n".join(lines)
+
+
 def evaluate_gate(
     *,
     root: Path,
@@ -449,10 +628,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     for f in ("--backend-json", "--web-json", "--branch-baseline"):
         p.add_argument(f, type=Path)
     p.add_argument("--base")
+    p.add_argument(
+        "--preview-patch",
+        action="store_true",
+        help="Emit non-blocking local PR patch coverage preview (always exits 0).",
+    )
     for f in ("--line-floor", "--critical-floor", "--patch-floor"):
         p.add_argument(f, type=float, default=0.90)
     p.add_argument("--root", type=Path, default=Path.cwd())
     a = p.parse_args(argv)
+    if a.preview_patch:
+        try:
+            if a.backend_json is None:
+                raise CoverageGateError("--preview-patch requires --backend-json")
+            diff = collect_working_tree_diff_lines(a.base, a.root.resolve())
+            preview = evaluate_local_patch_preview(
+                root=a.root.resolve(),
+                backend_json=a.backend_json,
+                diff_lines=diff,
+                floor=a.patch_floor,
+            )
+        except CoverageGateError as err:
+            print(f"[patch-coverage-preview] ERROR: {err}", file=sys.stderr)
+            return 1
+        print(format_local_patch_preview(preview))
+        return 0
     try:
         rep = evaluate_gate(
             root=a.root.resolve(),

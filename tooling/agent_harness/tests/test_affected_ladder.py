@@ -898,12 +898,13 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     # 2. Detached checkout + empty range + --full --dry-run lists the complete ladder.
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
     dry_full_out = capsys.readouterr().out
-    assert "pre-push dry-run (full, full): 3 step(s)" in dry_full_out
-    assert "task check" in dry_full_out
-    assert "task test-system" in dry_full_out
+    assert "pre-push dry-run (full, full): 4 step(s)" in dry_full_out
+    assert "task check-static" in dry_full_out
+    assert "task check-tests" in dry_full_out
     assert "task pit" in dry_full_out
+    assert "task test-system" in dry_full_out
 
-    # 3. Detached checkout + empty range + --full actually executes all 3 commands.
+    # 3. Detached checkout + empty range + --full actually executes all 4 commands.
     executed: list[list[str]] = []
 
     def _fake_exec(
@@ -918,23 +919,29 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
         return rm.VerificationResult(True, "", (), "full")
 
     monkeypatch.setattr(rm, "execute_commands", _fake_exec)
+    expected_full = [
+        ["task", "check-static"],
+        ["task", "check-tests"],
+        ["task", "pit"],
+        ["task", "test-system"],
+    ]
     assert rm.main(["--event", "verify-push", "--full"]) == 0
-    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+    assert executed == expected_full
 
     # 4. Detached release checkout with NO local main/origin/main ref still runs --full.
     _git(root, "branch", "-D", "main")
     executed.clear()
     assert rm.main(["--event", "verify-push", "--full"]) == 0
-    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+    assert executed == expected_full
 
-    # 5. Docs-only diff + --full also escalates to the full 3-step ladder.
+    # 5. Docs-only diff + --full also escalates to the full 4-step ladder.
     _git(root, "checkout", "-q", "-b", "main", base)
     _git(root, "checkout", "-q", "-b", "docs-only")
     (root / "README.md").write_text("# updated\n", "utf-8")
     _commit(root, "docs")
     executed.clear()
     assert rm.main(["--event", "verify-push", "--full"]) == 0
-    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+    assert executed == expected_full
 
 
 @pytest.mark.slow
@@ -1309,3 +1316,78 @@ def test_high_risk_dual_exit5_escalates_check_and_pit_and_solo_pit_fails(
     assert rc_partial == 0
     assert ["task", "check"] in executed_cmds
     assert ["task", "pit"] in executed_cmds
+
+
+def test_run_affected_emits_advisory_patch_coverage_preview_without_failing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Backend affected runs pass --cov flags and emit advisory patch coverage gap."""
+    root = _ws(tmp_path)
+    _commit(root, "base")
+    # Add 10 executable lines to _SVC; fake fast lane covers 8/10 (80% < 90%).
+    (root / _SVC).write_text(
+        "\n".join(f"X_{i} = {i}" for i in range(1, 11)) + "\n", encoding="utf-8"
+    )
+
+    cov_and_junit_script = (
+        "import json, pathlib, sys; "
+        "jp = next(a.split('=',1)[1] for a in sys.argv "
+        "if a.startswith('--junitxml=')); "
+        "cp = next(a.split(':',1)[1] for a in sys.argv "
+        "if a.startswith('--cov-report=json:')); "
+        "assert any(a.startswith('--cov=packages/app/src/ditto_app') "
+        "for a in sys.argv); "
+        "pathlib.Path(jp).write_text("
+        '\'<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        "</testsuite></testsuites>', encoding='utf-8'); "
+        "pathlib.Path(cp).write_text(json.dumps({'files': {"
+        "'packages/app/src/ditto_app/service.py': {"
+        "'executed_lines': [1, 2, 3, 4, 5, 6, 7, 8], 'missing_lines': [9, 10], "
+        "'missing_branches': []}}}), encoding='utf-8')"
+    )
+    plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("lint", "import sys; sys.exit(0)"),
+            _step("fast-tests", cov_and_junit_script, "fast"),
+        ),
+        (),
+        (f"{_PT}/test_direct.py",),
+        1,
+        cov_targets=("packages/app/src/ditto_app",),
+    )
+    rc = rm.run_affected(root, plan, {})
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[patch-coverage-preview] WARN" in out
+    assert "8/10" in out
+    assert "80.00%" in out
+    assert "need >= 1 more" in out
+    assert "packages/app/src/ditto_app/service.py:9" in out
+    assert "packages/app/src/ditto_app/service.py:10" in out
+
+
+def test_run_affected_static_fail_fast_skips_heavy_test_lanes(
+    tmp_path: Path,
+) -> None:
+    """When any Phase 1 static step fails, Phase 2 test lanes must not launch."""
+    root = _ws(tmp_path)
+    marker = root / "test-lane-ran.txt"
+    plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("types", "import sys; sys.exit(2)"),
+            _step(
+                "fast-tests",
+                f"import pathlib; pathlib.Path({str(marker)!r}).write_text('ran')",
+                "fast",
+            ),
+        ),
+        (),
+        (f"{_PT}/test_direct.py",),
+        1,
+    )
+    rc = rm.run_affected(root, plan, {})
+    assert rc == 1
+    assert not marker.exists()

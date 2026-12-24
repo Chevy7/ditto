@@ -9,6 +9,7 @@ import pytest
 from scripts.test import (
     _analyze_pit_args,
     _discover_pit_file_groups,
+    _discover_snapshot_files,
     build_pit_commands,
     build_pytest_command,
     main,
@@ -50,6 +51,13 @@ def test_pytest_forwarding_fast_snapshot_and_layer_modes(
         c = build_pytest_command()
         assert qf in c
         assert "-v" not in c
+
+    monkeypatch.setattr(
+        sys, "argv", ["test.py", "--fast", "--cov=packages/risk/src/ditto_risk"]
+    )
+    cov_fast = build_pytest_command()
+    assert "--no-cov" not in cov_fast
+    assert "--cov=packages/risk/src/ditto_risk" in cov_fast
 
 
 def test_pit_commands_overrides_info_flags_and_exit_matrix(
@@ -186,3 +194,31 @@ def test_discover_pit_file_groups_handles_opt_out_dynamic_and_ancestors(
             "packages/data/tests/unit/test_getattr_ser.py",
         ],
     )
+
+
+def test_discover_snapshot_files_narrows_candidates_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["packages/*/tests"]\n',
+        "utf-8",
+    )
+    snap_path = "packages/backtest/tests/integration/test_golden.py"
+    other_path = "packages/backtest/tests/unit/test_other.py"
+    for rel, body in (
+        (snap_path, "import pytest\n@pytest.mark.snapshot\ndef test_g(): pass\n"),
+        (other_path, "def test_o(): pass\n"),
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, "utf-8")
+
+    assert _discover_snapshot_files(tmp_path) == [snap_path]
+    monkeypatch.setattr(sys, "argv", ["test.py", "--snapshot", "-q"])
+    assert build_pytest_command(snapshot_targets=[snap_path])[-1] == snap_path
+
+    # Root conftest dynamically assigning snapshot must fail closed (None -> full scan).
+    (tmp_path / "conftest.py").write_text(
+        "def pytest_collection_modifyitems(items): pass\n", "utf-8"
+    )
+    assert _discover_snapshot_files(tmp_path) is None

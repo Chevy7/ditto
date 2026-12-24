@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,8 @@ from typing import Any, NamedTuple
 from tooling.agent_harness import impact_scope
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
+from tooling.dev.system_tests import web_build_matches_cohort
+from tooling.quality import coverage_gate as cg
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
     JUnitReport,
@@ -45,6 +48,7 @@ _ROOT_CAUSE_RE = re.compile(
     r".*(?:Error|Exception):.*)"
 )
 _PRE_PUSH_REF_FIELDS = 4
+_MIN_SRC_PARTS = 4
 _AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "web"})
 _EVIDENCE_LANES = frozenset({"fast", "pit", "contract", "tooling"})
 _OPTIONAL_LANES = frozenset({"pit", "contract", "tooling"})
@@ -85,6 +89,7 @@ class AffectedPlan(NamedTuple):
     selected: tuple[str, ...]
     total_tests: int = 0
     pit_files: tuple[str, ...] = ()
+    cov_targets: tuple[str, ...] = ()
 
 
 _Outcome = tuple[AffectedStep, int, str, float]
@@ -130,6 +135,23 @@ def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
     return AffectedPlan("web", tuple(steps), (note,), tuple(related))
 
 
+def _cov_targets_for_backend_paths(paths: Sequence[str]) -> tuple[str, ...]:
+    targets: set[str] = set()
+    for raw in paths:
+        if not impact_scope.is_production_source(raw):
+            continue
+        parts = Path(raw).parts
+        if (
+            len(parts) >= _MIN_SRC_PARTS
+            and parts[0] == "packages"
+            and parts[2] == "src"
+        ):
+            targets.add(f"packages/{parts[1]}/src/{parts[3]}")
+        elif len(parts) >= _MIN_SRC_PARTS and parts[:3] == ("apps", "backend", "src"):
+            targets.add(f"apps/backend/src/{parts[3]}")
+    return tuple(sorted(targets))
+
+
 def _backend_plan(
     level: str, paths: Sequence[str], root: Path, graph: impact_scope.ModuleGraph | None
 ) -> AffectedPlan | None:
@@ -173,8 +195,15 @@ def _backend_plan(
     notes = [f"affected: {len(all_sel)} files ({np} pit, {nt} tooling)"]
     if sel.widened_trees:
         notes.append(f"widened: {', '.join(sel.widened_trees)}")
+    cov_targets = () if t_only else _cov_targets_for_backend_paths(paths)
     return AffectedPlan(
-        level, tuple(steps), tuple(notes), all_sel, total_t, tuple(sel.pit_selected)
+        level,
+        tuple(steps),
+        tuple(notes),
+        all_sel,
+        total_t,
+        tuple(sel.pit_selected),
+        cov_targets,
     )
 
 
@@ -201,8 +230,23 @@ def verification_commands(
         "docs": [],
         "skills": [["task", "harness-validate"]],
         "web": [["task", "web-static-check"], ["task", "web-test"]],
-        "full": [["task", "check"], ["task", "test-system"], ["task", "pit"]],
+        "full": [
+            ["task", "check-static"],
+            ["task", "check-tests"],
+            ["task", "pit"],
+            ["task", "test-system"],
+        ],
     }
+    if level == "web":
+        cmds = [["task", "web-static-check"]]
+        if any(
+            p.startswith("apps/web/scripts/")
+            or p in {"apps/web/package.json", "apps/web/vitest.config.ts"}
+            for p in paths
+        ):
+            cmds.append(["task", "web-scripts-test"])
+        cmds.append(["task", "web-test"])
+        return cmds
     if level in direct:
         return direct[level]
     if level == "backend-tests":
@@ -377,6 +421,12 @@ _ACTIVE_TELEMETRY: contextvars.ContextVar[_RunTelemetry | None] = (
 )
 
 
+class _PatchCovConfig(NamedTuple):
+    targets: tuple[str, ...] = ()
+    json_path: Path | None = None
+    data_path: Path | None = None
+
+
 def _run_group(
     pool: ThreadPoolExecutor,
     root: Path,
@@ -386,11 +436,29 @@ def _run_group(
     out_s: Any,
     *,
     telemetry: _RunTelemetry | None = None,
+    patch_cov: _PatchCovConfig | None = None,
 ) -> list[_Outcome]:
     def _one(s: AffectedStep, j: Path | None) -> _Outcome:
         cmd = [*s.command, f"--junitxml={j}"] if j else list(s.command)
+        step_env = env
+        if (
+            s.lane == "fast"
+            and patch_cov is not None
+            and patch_cov.targets
+            and patch_cov.json_path is not None
+            and patch_cov.data_path is not None
+        ):
+            cov_flags = [f"--cov={t}" for t in patch_cov.targets]
+            cmd.extend(
+                [
+                    *cov_flags,
+                    "--cov-branch",
+                    f"--cov-report=json:{patch_cov.json_path}",
+                ]
+            )
+            step_env = {**env, "COVERAGE_FILE": str(patch_cov.data_path)}
         t0, cwd = time.monotonic(), root / s.directory if s.directory else root
-        code, text = _run_cmd(cmd, cwd, env, True)
+        code, text = _run_cmd(cmd, cwd, step_env, True)
         return s, code, text, time.monotonic() - t0
 
     futs = []
@@ -564,6 +632,68 @@ def _run_escalation(
     return 0
 
 
+def _emit_patch_coverage_preview(root: Path, cov_json_path: Path, log_to: Any) -> None:
+    if not cov_json_path.is_file():
+        return
+    try:
+        base_ref = default_base_ref(root)
+    except RuntimeError:
+        base_ref = None
+    try:
+        diff_lines = cg.collect_working_tree_diff_lines(base_ref, root)
+        preview = cg.evaluate_local_patch_preview(
+            root=root, backend_json=cov_json_path, diff_lines=diff_lines
+        )
+    except (cg.CoverageGateError, OSError, ValueError):
+        return
+    if preview.executable_lines > 0 or preview.unmeasured_files:
+        print(cg.format_local_patch_preview(preview), file=log_to, flush=True)
+
+
+def _make_patch_cov(
+    plan: AffectedPlan, env: dict[str, str]
+) -> tuple[Path | None, _PatchCovConfig | None]:
+    if not plan.cov_targets or env.get("DITTO_LOCAL_PATCH_COV_PREVIEW", "1") == "0":
+        return None, None
+    cov_dir = Path(tempfile.mkdtemp(prefix="ditto-patch-cov-"))
+    return cov_dir, _PatchCovConfig(
+        targets=plan.cov_targets,
+        json_path=cov_dir / "coverage.json",
+        data_path=cov_dir / ".coverage",
+    )
+
+
+def _execute_affected_phases(
+    root: Path,
+    plan: AffectedPlan,
+    env: dict[str, str],
+    junits: dict[str, Path],
+    log_to: Any,
+    tel: _RunTelemetry,
+    patch_cov: _PatchCovConfig | None,
+) -> list[_Outcome]:
+    outcomes: list[_Outcome] = []
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        for has_lane in (False, True):
+            if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
+                outcomes.extend(
+                    _run_group(
+                        pool,
+                        root,
+                        grp,
+                        env,
+                        junits,
+                        log_to,
+                        telemetry=tel,
+                        patch_cov=patch_cov if has_lane else None,
+                    )
+                )
+            if not has_lane and any(o[1] != 0 for o in outcomes):
+                # Phase 1 pure-static fail-fast: do not launch heavy test lanes.
+                break
+    return outcomes
+
+
 def run_affected(
     root: Path,
     plan: AffectedPlan,
@@ -573,28 +703,18 @@ def run_affected(
     event: str = "affected",
     failures_out: list[dict[str, Any]] | None = None,
 ) -> int:
-    t0, junits, outcomes, rc_final = time.monotonic(), {}, [], 1
+    t0, junits, rc_final = time.monotonic(), {}, 1
     candidate_frozen_at = _utc_now_iso()
     head_sha, dirty = _candidate_identity(root)
     tel = _RunTelemetry(t0)
     log_to = sys.stderr if out_format == "json" else sys.stdout
+    cov_dir, patch_cov = _make_patch_cov(plan, env)
     for line in (f"affected ladder for scope '{plan.level}'", *plan.notes):
         print(f"verify: {line}", file=log_to, flush=True)
     try:
-        with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-            for has_lane in (False, True):
-                if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
-                    outcomes.extend(
-                        _run_group(
-                            pool,
-                            root,
-                            grp,
-                            env,
-                            junits,
-                            log_to,
-                            telemetry=tel,
-                        )
-                    )
+        outcomes = _execute_affected_phases(
+            root, plan, env, junits, log_to, tel, patch_cov
+        )
         escalate, failed, evidence_errors, pit_fully_verified = _needs_escalation(
             outcomes, junits, plan
         )
@@ -619,6 +739,8 @@ def run_affected(
                 telemetry=tel,
             )
             return rc_final
+        if patch_cov is not None and patch_cov.json_path is not None:
+            _emit_patch_coverage_preview(root, patch_cov.json_path, log_to)
         top = sorted(outcomes, key=lambda o: -o[3])
         summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
         dt = time.monotonic() - t0
@@ -630,6 +752,8 @@ def run_affected(
     finally:
         for p in junits.values():
             p.unlink(missing_ok=True)
+        if cov_dir is not None:
+            shutil.rmtree(cov_dir, ignore_errors=True)
         rec: dict[str, Any] = {
             "event": event,
             "command": event,
@@ -661,7 +785,14 @@ def execute_commands(
             stage_key = _sanitize_command_label(active)
             cmd_t0 = time.monotonic()
             print(f"$ {label}", file=log_to, flush=True)
-            code, text = _run_cmd(active, root, env, cap)
+            step_env = env
+            if (
+                list(active[:2]) == ["task", "test-system"]
+                and not env.get("DITTO_REUSE_WEB_BUILD")
+                and web_build_matches_cohort(root)
+            ):
+                step_env = {**env, "DITTO_REUSE_WEB_BUILD": "1"}
+            code, text = _run_cmd(active, root, step_env, cap)
             if tel is not None:
                 tel.record_stage(stage_key, time.monotonic() - cmd_t0)
             logs.append(f"$ {label}\nexit code: {code}")

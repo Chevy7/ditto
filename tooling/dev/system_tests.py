@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -432,6 +432,31 @@ def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+def web_build_matches_cohort(
+    root: Path, cohort: Mapping[str, str] | None = None
+) -> bool:
+    """Return True iff apps/web/dist metadata matches current repository cohort."""
+    meta_path = root / "apps/web/dist/ditto-build-metadata.json"
+    if not meta_path.is_file():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text("utf-8"))
+        expected = (
+            cohort if cohort is not None else sup.development_cohort_environment(root)
+        )
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError):
+        return False
+    if not isinstance(meta, dict):
+        return False
+    checks = (
+        ("gitSha", "DITTO_GIT_SHA"),
+        ("productVersion", "DITTO_PRODUCT_VERSION"),
+        ("apiContractVersion", "DITTO_API_CONTRACT_VERSION"),
+        ("apiContractSha256", "DITTO_API_CONTRACT_SHA256"),
+    )
+    return all(meta.get(mk) == expected.get(ek) for mk, ek in checks)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _interrupt)
     root = Path(__file__).resolve().parents[2]
@@ -458,16 +483,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(dir=cache_root) as td:
             env = _prepare_env(root, Path(td), bout, ap, wp)
             if os.environ.get("DITTO_REUSE_WEB_BUILD") == "1":
-                meta = json.loads(
-                    (web_root / "dist/ditto-build-metadata.json").read_text()
-                )
-                checks = (
-                    ("gitSha", "DITTO_GIT_SHA"),
-                    ("productVersion", "DITTO_PRODUCT_VERSION"),
-                    ("apiContractVersion", "DITTO_API_CONTRACT_VERSION"),
-                    ("apiContractSha256", "DITTO_API_CONTRACT_SHA256"),
-                )
-                if any(meta.get(k) != env[ek] for k, ek in checks):
+                if not web_build_matches_cohort(root, env):
                     raise ValueError("reused Web build does not match current cohort")
             else:
                 _run([pnpm, "run", "build"], web_root, env)

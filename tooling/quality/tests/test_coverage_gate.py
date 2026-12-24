@@ -353,3 +353,119 @@ def test_patch_branch_hints_printed_on_both_pass_and_fail_and_web(
     assert "uncovered (backend-patch)" in out
     assert "patch uncovered hint (backend-patch)" in out
     assert "uncovered branch -> 5" in out
+
+
+def test_local_patch_coverage_preview_delta_unmeasured_and_working_tree_diff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """E2 worked example: 16/20 covered -> 80% < 90%, need >= 2 more lines."""
+    cov_path = tmp_path / "partial.json"
+    cov_path.write_text(
+        json.dumps(
+            {
+                "totals": {
+                    "covered_lines": 16,
+                    "num_statements": 20,
+                    "covered_branches": 8,
+                    "num_branches": 10,
+                },
+                "files": {
+                    _RISK: {
+                        "executed_lines": list(range(1, 17)),
+                        "missing_lines": [17, 18, 19, 20],
+                        "missing_branches": [[16, 17]],
+                        "summary": {"covered_lines": 16, "num_statements": 20},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    diff = {
+        _RISK: set(range(1, 21)),
+        "packages/risk/src/ditto_risk/untouched_by_subset.py": {1, 2},
+    }
+    preview = cg.evaluate_local_patch_preview(
+        root=tmp_path, backend_json=cov_path, diff_lines=diff, floor=0.90
+    )
+    assert preview.executable_lines == 20
+    assert preview.covered_lines == 16
+    assert preview.lines_needed_for_floor == 2
+    assert preview.below_floor is True
+    assert preview.uncovered_lines == (
+        f"{_RISK}:17",
+        f"{_RISK}:18",
+        f"{_RISK}:19",
+        f"{_RISK}:20",
+    )
+    assert preview.unmeasured_files == (
+        "packages/risk/src/ditto_risk/untouched_by_subset.py",
+    )
+    rendered = cg.format_local_patch_preview(preview)
+    assert "80.00% (16/20)" in rendered
+    assert "2 more line" in rendered
+    assert "untouched_by_subset.py" in rendered
+
+    # Once 18/20 lines are covered (and no unmeasured files), warning clears.
+    cov_ok = tmp_path / "partial_ok.json"
+    cov_ok.write_text(
+        json.dumps(
+            {
+                "totals": {"covered_lines": 18, "num_statements": 20},
+                "files": {
+                    _RISK: {
+                        "executed_lines": list(range(1, 19)),
+                        "missing_lines": [19, 20],
+                        "summary": {"covered_lines": 18, "num_statements": 20},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    ok_prev = cg.evaluate_local_patch_preview(
+        root=tmp_path,
+        backend_json=cov_ok,
+        diff_lines={_RISK: set(range(1, 21))},
+        floor=0.90,
+    )
+    assert ok_prev.lines_needed_for_floor == 0
+    assert ok_prev.below_floor is False
+
+    # collect_working_tree_diff_lines captures uncommitted edits and untracked files,
+    # and --preview-patch CLI exits 0 (advisory early warning, non-blocking).
+    for a in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.name", "T"),
+        ("config", "user.email", "t@e"),
+    ):
+        _git(tmp_path, *a)
+    src = tmp_path / _RISK
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    src.write_text("\n".join(f"v{i} = {i}" for i in range(1, 21)) + "\n", "utf-8")
+    untracked = tmp_path / "packages/risk/src/ditto_risk/new_file.py"
+    untracked.write_text("a = 1\nb = 2\n", encoding="utf-8")
+
+    wt_diff = cg.collect_working_tree_diff_lines("main", tmp_path)
+    assert _RISK in wt_diff
+    assert wt_diff["packages/risk/src/ditto_risk/new_file.py"] == {1, 2}
+
+    rc = cg.main(
+        [
+            "--preview-patch",
+            "--backend-json",
+            str(cov_path),
+            "--root",
+            str(tmp_path),
+            "--base",
+            "main",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[patch-coverage-preview]" in out
+    assert "WARN" in out
+    assert "new_file.py" in out
