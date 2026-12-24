@@ -51,6 +51,16 @@ def test_pytest_forwarding_fast_snapshot_and_layer_modes(
         assert qf in c
         assert "-v" not in c
 
+    for argv in (
+        ["test.py", "--fast", "--cov=packages/risk/src/ditto_risk"],
+        ["test.py", "--fast", "--cov"],
+        ["test.py", "--fast", "--cov-xml"],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        cov_fast = build_pytest_command()
+        assert "--no-cov" not in cov_fast
+        assert any(a == "--cov" or a.startswith("--cov=") for a in cov_fast)
+
 
 def test_pit_commands_overrides_info_flags_and_exit_matrix(
     monkeypatch: pytest.MonkeyPatch,

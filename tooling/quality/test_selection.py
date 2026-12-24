@@ -11,3 +11,4 @@ FAST_LANE_EXPR = (
     "not slow and not serial and not e2e"
     " and not snapshot and not sandbox_live and not capacity"
 )
+UPFRONT_SERIAL_EXPR = "not slow and not snapshot and not sandbox_live and not capacity"

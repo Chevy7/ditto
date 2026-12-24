@@ -544,7 +544,13 @@ def _coverage_args(*, has_cov: bool, has_cov_xml: bool) -> list[str]:
     return []
 
 
-def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list[str]:
+def _lane_args(
+    *,
+    has_integration: bool,
+    has_fast: bool,
+    has_unit: bool,
+    has_explicit_cov: bool = False,
+) -> list[str]:
     if has_integration:
         return [
             "-m",
@@ -554,7 +560,8 @@ def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list
         ]
     if has_fast:
         # 快速测试：按资源/旅程成本选择，10s/用例硬顶超时兜住异常用例（#330 B1）
-        return ["-m", FAST_LANE_EXPR, "--timeout=10", "--no-cov", "-q"]
+        cov_opt = [] if has_explicit_cov else ["--no-cov"]
+        return ["-m", FAST_LANE_EXPR, "--timeout=10", *cov_opt, "-q"]
     if has_unit:
         return ["-m", _UNIT_LANE_EXPR, "-n", "auto"]
     return ["-m", _DEFAULT_LANE_EXPR, "-n", "auto"]
@@ -567,6 +574,11 @@ def build_pytest_command() -> list[str]:
     forwarded = [arg for arg in args if arg not in _WRAPPER_FLAGS]
     has_fast = "--fast" in flags
     wants_quiet = any(arg in {"-q", "--quiet"} for arg in forwarded)
+    has_explicit_cov = (
+        "--cov" in flags
+        or "--cov-xml" in flags
+        or any(arg.startswith("--cov=") for arg in forwarded)
+    )
 
     cmd = ["pytest", "--import-mode=importlib"]
     if not has_fast and not wants_quiet:
@@ -590,6 +602,7 @@ def build_pytest_command() -> list[str]:
             has_integration="--integration" in flags,
             has_fast=has_fast,
             has_unit="--unit" in flags,
+            has_explicit_cov=has_explicit_cov,
         )
     )
     cmd.extend(forwarded)
