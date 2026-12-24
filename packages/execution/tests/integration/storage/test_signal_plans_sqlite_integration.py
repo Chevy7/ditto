@@ -1,8 +1,7 @@
-"""Real SQLite integration tests for trading.sqlite v2 migration & Tier-1 backup."""
+"""Real SQLite integration tests for signal execution plans & Tier-1 core backup."""
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -15,20 +14,12 @@ from ditto_execution.contracts import (
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.di.storage import (
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-    apply_execution_v1_migration,
-)
 from ditto_execution.storage.sqlite.signal_plans import (
     SqliteSignalExecutionPlanStore,
 )
 from ditto_platform.foundation import (
     SQLiteClient,
-    SQLiteMigration,
     SQLitePool,
-    read_sqlite_user_version,
-    run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupLayout,
@@ -62,152 +53,11 @@ def _backup_layout(root: Path) -> WorkstationBackupLayout:
 
 _T0 = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
 
-_EXECUTION_MIGRATIONS: tuple[SQLiteMigration, ...] = (
-    SQLiteMigration(
-        version=1,
-        name="initial_trading_ledger_v1",
-        apply=apply_execution_v1_migration,
-    ),
-    SQLiteMigration(
-        version=2,
-        name="signal_execution_plans_and_draft_batches_v2",
-        sql=EXECUTION_V2_DDL,
-    ),
-    SQLiteMigration(
-        version=3,
-        name="user_authored_market_and_research_workspace_v3",
-        sql=EXECUTION_V3_DDL,
-    ),
-)
-
-
-def _initialize_execution_schema(pool: SQLitePool) -> None:
-    run_sqlite_migrations(pool.get_connection(), _EXECUTION_MIGRATIONS)
-
 
 class _FakeUsage(NamedTuple):
     total: int
     used: int
     free: int
-
-
-def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
-    return {
-        str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-    }
-
-
-@pytest.mark.integration
-def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
-    tmp_path: Path,
-) -> None:
-    """Upgrading a real v1 trading.sqlite adds the 3 N3A tables & preserves v1 data."""
-    db_path = tmp_path / "trading.sqlite"
-    v1_only = tuple(m for m in _EXECUTION_MIGRATIONS if m.version == 1)
-    assert len(v1_only) == 1
-
-    # 1. Seed a real v1 trading.sqlite and insert v1 account & audit rows.
-    with sqlite3.connect(db_path) as conn:
-        run_sqlite_migrations(conn, v1_only)
-        assert read_sqlite_user_version(conn) == 1
-        conn.execute(
-            """
-            INSERT INTO account_journal_accounts
-                (account_id, account_kind, account_name, opened_at, currency)
-            VALUES (
-                'manual-1', 'manual', 'Real Account',
-                '2026-01-01T00:00:00+00:00', 'CNY'
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO execution_audit
-                (run_id, trade_date, record_type, instrument_id,
-                 instrument_scope, payload)
-            VALUES ('run-v1', '2026-12-14', 'risk_scan', 603501, 'instrument', '{}')
-            """
-        )
-        conn.commit()
-
-    # 2. Upgrade to latest version via initialize_execution_storage.
-    pool = SQLitePool(str(db_path))
-    try:
-        _initialize_execution_schema(pool)
-        assert pool.user_version() == 3
-
-        # Re-running migration is idempotent.
-        _initialize_execution_schema(pool)
-        assert pool.user_version() == 3
-
-        conn = pool.get_connection()
-        tables = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        assert {
-            "signal_execution_plans",
-            "signal_plan_fill_legs",
-            "order_draft_batches",
-        }.issubset(tables)
-
-        assert {
-            "plan_id",
-            "account_id",
-            "signal_date",
-            "basis_close_date",
-            "earliest_executable_date",
-            "instrument_id",
-            "side",
-            "planned_shares",
-            "plan_price",
-            "stop_price",
-            "target_price",
-            "risk_1r",
-            "plan_version",
-            "status",
-            "confirmed_pending_json",
-            "created_at",
-            "updated_at",
-        }.issubset(_table_columns(conn, "signal_execution_plans"))
-        assert {
-            "leg_id",
-            "plan_id",
-            "leg_seq",
-            "manual_entry_id",
-            "shares",
-            "price",
-            "executed_at",
-            "status",
-            "reversal_entry_id",
-            "created_at",
-        }.issubset(_table_columns(conn, "signal_plan_fill_legs"))
-        assert {
-            "batch_id",
-            "account_id",
-            "signal_date",
-            "items_json",
-            "cash_summary_json",
-            "created_at",
-            "updated_at",
-        }.issubset(_table_columns(conn, "order_draft_batches"))
-
-        # Existing v1 data untouched.
-        acc = conn.execute(
-            "SELECT account_name FROM account_journal_accounts "
-            "WHERE account_id = 'manual-1'"
-        ).fetchone()
-        assert acc is not None
-        assert tuple(acc) == ("Real Account",)
-        audit = conn.execute(
-            "SELECT run_id FROM execution_audit WHERE run_id = 'run-v1'"
-        ).fetchone()
-        assert audit is not None
-        assert tuple(audit) == ("run-v1",)
-    finally:
-        pool.close_all()
 
 
 @pytest.mark.integration

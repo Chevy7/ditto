@@ -10,10 +10,11 @@
 
 Read target versions from [workstation migrations](../../../../apps/backend/src/ditto_apps/registry/infra/workstation_storage.py), [reference storage](../../../../packages/data/src/ditto_data/reference/store.py) and [catalog storage](../../../../packages/data/src/ditto_data/catalog/lake_catalog_store.py). Verify the resulting `PRAGMA user_version` and schema on a temporary database. The installed database may be at an earlier version. All relational tables enforce ISO/IEC 11179-5 singular `snake_case` names, `STRICT` mode (`STRICT WITHOUT ROWID` for compact key/lookup tables), `PRAGMA foreign_keys = ON` with 100% FK leading indexes, UTC ISO-8601 `TEXT` timestamps, `NULL` for missing values (never `DEFAULT ''` date/time sentinels), and `*_json` columns guarded by `CHECK (json_valid(<col>))`.
 
-## Sequential SQLite migration discipline
+## Single-step baseline & sequential SQLite migration discipline
 
-- Enroll every schema change as the next numbered transactional `PRAGMA user_version` migration (`run_sqlite_migrations`), checked inside `BEGIN IMMEDIATE` and failing closed on error.
-- Keep package-local `:memory:` test `_schema.py` definitions 100% isomorphic with the authoritative migration DDL (enforced by automated schema parity tests).
+- All three databases ship a single unversioned `STRICT` singular baseline schema (`workstation_schema.sql` v8, `reference_schema.sql` v3, `catalog_schema.sql` v2). Fresh empty DBs (`PRAGMA user_version = 0`) apply the baseline in one `BEGIN IMMEDIATE` transaction; active live DBs at the current version no-op; retired historical versions (`1..7` / `1..2` / `1`) fail closed with `UnsupportedHistoricalSchemaVersionError`.
+- Enroll every future schema change as the next numbered transactional `PRAGMA user_version` migration (`run_sqlite_migrations`), checked inside `BEGIN IMMEDIATE` and failing closed on error.
+- Keep package-local `:memory:` test `_schema.py` definitions 100% isomorphic with the authoritative baseline DDL (enforced by automated schema parity tests).
 - Never store rebuildable caches or retired tables inside `workstation.sqlite`.
 
 ## `DataLakeDoctor` & hole healing
@@ -26,5 +27,4 @@ Read target versions from [workstation migrations](../../../../apps/backend/src/
 - **Daily core backup**: `ditto ops backup-workstation --profile core` backs up `workstation` + `reference` via SQLite Online Backup API + `PRAGMA integrity_check` + stdlib `gzip`.
 - **Full export**: `ditto ops backup-workstation --profile full --dest <external-path> [--include-artifacts]` includes all 3 SQLite DBs + `workstation/attachments/` (+ optional strategy artifacts).
 - **Backup safeguards**. Check the [active backup policy](../../../../packages/platform/src/ditto_platform/foundation/storage/workstation_backup.py) for skip-if-unchanged, retention, size caps and free-space checks. Verify the actual archive receipt and recoverability using isolated data. Do not run live backup, restore or cutover as a validation shortcut.
-- **Restore safety**: `ditto ops restore-workstation` verifies archive checksums + integrity, checks exclusive runtime/writer locks across all target DBs before swapping (failing closed with full multi-DB rollback on any active lock), and reports `untouched_dbs` in its receipt.
-- *(Historical offline cutover)*: `ditto ops migrate-data-architecture` handles the idempotent (`NOOP_ALREADY_MIGRATED`), journaled one-time cutover from pre-G5 27-table Parquet / `reference v2` / `lake_catalog v1` / `workstation v6` layouts with WAL-preserving rollback. Operational runbooks: [backup-restore.md](../../../../docs/runbooks/backup-restore.md) and [daily-operations.md](../../../../docs/runbooks/daily-operations.md).
+- **Restore safety**: `ditto ops restore-workstation` verifies archive checksums + integrity, checks exclusive runtime/writer locks across all target DBs before swapping (failing closed with full multi-DB rollback on any active lock), and reports `untouched_dbs` in its receipt. Operational runbooks: [backup-restore.md](../../../../docs/runbooks/backup-restore.md) and [daily-operations.md](../../../../docs/runbooks/daily-operations.md).

@@ -409,10 +409,10 @@ def test_polars_dataframe_constructors_avoid_truncated_schema_inference() -> Non
 
 
 def test_reference_v3_asset_classes_exhaustively_mapped_in_http_metadata() -> None:
-    """Every reference_v3 asset_class must be explicitly mapped or excluded."""
-    sql = Path(
-        "packages/data/src/ditto_data/reference/reference_v3_schema.sql"
-    ).read_text(encoding="utf-8")
+    """Every reference asset_class must be explicitly mapped or excluded."""
+    sql = Path("packages/data/src/ditto_data/reference/reference_schema.sql").read_text(
+        encoding="utf-8"
+    )
     match = re.search(
         r"asset_class\s+IN\s*\(([^)]+)\)",
         sql,

@@ -13,7 +13,6 @@ from ditto_data.reference.store import (
     REFERENCE_TABLE_NAMES,
     InstrumentRegistrationSpec,
     ReferenceStore,
-    reference_store_migrations,
 )
 from ditto_kernel.reference import (
     CBProfileRow,
@@ -24,8 +23,8 @@ from ditto_kernel.reference import (
     TaxonomySectorRow,
 )
 from ditto_platform.foundation.db.sqlite_migrator import (
+    UnsupportedHistoricalSchemaVersionError,
     read_sqlite_user_version,
-    run_sqlite_migrations,
 )
 
 
@@ -154,55 +153,64 @@ def test_reference_fresh_schema_strict_without_rowid_and_query_plans(
 
 
 @pytest.mark.integration
-def test_reference_migration_preserves_ids_and_extracts_etf_profile(
+def test_reference_rejects_historical_v1_v2_and_reopens_v3_idempotently(
     tmp_path: Path,
 ) -> None:
-    """v2 -> v3 keeps all IDs, extracts etf_profile, and drops instrument_master."""
-    ref_db = tmp_path / "reference" / "reference.sqlite"
-    ref_db.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(ref_db)) as conn:
-        run_sqlite_migrations(conn, reference_store_migrations()[:2])
-        assert read_sqlite_user_version(conn) == 2
-        conn.execute(
-            """
-            INSERT INTO instrument_master (
-                instrument_id, ts_code, ticker, name, asset_class, exchange, board,
-                list_date, delist_date, is_active, etf_category, settlement_cycle,
-                price_limit_rate, nav_lag_days, updated_at
-            ) VALUES
-                (100001, '600519.SH', '600519', '贵州茅台', 'stock', 'SSE', 'main',
-                 '2001-08-27', NULL, 1, NULL, NULL, NULL, NULL,
-                 '2026-06-01T08:00:00Z'),
-                (200001, '510300.SH', '510300', '沪深300ETF', 'etf', 'SSE', 'etf',
-                 '2012-05-28', NULL, 1, 'broad_equity', 1, 0.10, 0,
-                 '2026-06-01T08:00:00Z'),
-                (200002, '513100.SH', '513100', '纳指ETF', 'etf', 'SSE', 'etf',
-                 '2013-05-15', NULL, 1, 'qdii', 0, 0.10, 2,
-                 '2026-06-01T08:00:00Z')
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO instrument_alias (
-                instrument_id, source, alias_code, effective_from, effective_to
-            ) VALUES (100001, 'tushare', '600519.SH', '2001-08-27', NULL)
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO trading_calendar (
-                exchange, trade_date, is_open, session_ordinal,
-                prev_open_date, next_open_date
-            ) VALUES ('SSE', '2026-06-12', 1, 1, NULL, NULL)
-            """
-        )
-        conn.commit()
+    """Historical v1/v2 reference DBs fail closed; v3 reopens with zero data loss."""
+    for old_ver in (1, 2):
+        old_root = tmp_path / f"historical_v{old_ver}"
+        old_db = old_root / "reference" / "reference.sqlite"
+        old_db.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(old_db)) as conn:
+            conn.execute(f"PRAGMA user_version = {old_ver}")
+            conn.commit()
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_info:
+            ReferenceStore(old_root)
+        assert exc_info.value.current_version == old_ver
+        assert exc_info.value.required_version == 3
+        assert read_sqlite_user_version(old_db) == old_ver
 
-    store = ReferenceStore(tmp_path)
-    assert store.user_version() == 3
-    assert store.integrity_check() == "ok"
+    # Seed a live v3 store and verify idempotent reopen preserves all rows & profiles.
+    live_root = tmp_path / "live_v3"
+    store = ReferenceStore(live_root)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=100001,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+            ),
+            InstrumentMasterRow(
+                instrument_id=200002,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="qdii",
+                settlement_cycle=0,
+                price_limit_rate=0.10,
+                nav_lag_days=2,
+            ),
+        ]
+    )
+    store.upsert_alias(
+        instrument_id=100001,
+        source="tushare",
+        alias_code="600519.SH",
+        effective_from=date(2001, 8, 27),
+    )
+    store.upsert_trading_calendar("SSE", [(date(2026, 6, 12), True)])
 
-    stock = store.get_instrument(100001)
+    reopened = ReferenceStore(live_root)
+    assert reopened.user_version() == 3
+    assert reopened.integrity_check() == "ok"
+
+    stock = reopened.get_instrument(100001)
     assert stock is not None
     assert stock.instrument_id == 100001
     assert stock.vendor_code == "600519.SH"
@@ -210,15 +218,14 @@ def test_reference_migration_preserves_ids_and_extracts_etf_profile(
     assert stock.currency == "CNY"
     assert stock.etf_category is None
 
-    etf = store.get_instrument(200002)
+    etf = reopened.get_instrument(200002)
     assert etf is not None
-    assert etf.instrument_id == 200002
     assert etf.etf_category == "qdii"
     assert etf.settlement_cycle == 0
     assert etf.price_limit_rate == pytest.approx(0.10)
     assert etf.nav_lag_days == 2
 
-    profile = store.get_etf_profile(200002)
+    profile = reopened.get_etf_profile(200002)
     assert profile == ETFProfileRow(
         instrument_id=200002,
         etf_category="qdii",
@@ -227,11 +234,11 @@ def test_reference_migration_preserves_ids_and_extracts_etf_profile(
         nav_lag_days=2,
         underlying_index_id=None,
     )
-    assert store.get_etf_profile(100001) is None
-    assert store.resolve_instrument_id("600519.SH") == 100001
-    assert store.is_trading_day(date(2026, 6, 12)) is True
+    assert reopened.get_etf_profile(100001) is None
+    assert reopened.resolve_instrument_id("600519.SH") == 100001
+    assert reopened.is_trading_day(date(2026, 6, 12)) is True
 
-    with closing(sqlite3.connect(ref_db)) as conn:
+    with closing(sqlite3.connect(reopened.db_path)) as conn:
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

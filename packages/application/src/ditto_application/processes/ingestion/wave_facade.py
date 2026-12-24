@@ -5,16 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from ditto_data.ingestion.bootstrap_lock import is_bootstrap_lock_active
-from ditto_data.ingestion.schema_migration import (
-    LakeSchemaMigrationError,
-    LakeSchemaMigrationLockError,
-    LakeSchemaMigrationSpaceError,
-    dry_run_lake_schema_migration,
-    execute_lake_schema_migration,
-)
 from ditto_data.ingestion.wave_catchup import (
     DAILY_WAVE_SCHEDULE,
     DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
@@ -33,15 +26,10 @@ from ditto_data.ingestion.waves import (
     wave1_failure_blocks_wave2,
 )
 
-from ditto_application.exceptions import AppProcessError
-
 __all__ = [
-    "LakeSchemaMigrationAppError",
     "WaveCatchupProbePort",
     "WaveKind",
     "WaveSchedulerFacade",
-    "dry_run_lake_schema_migration_app",
-    "execute_lake_schema_migration_app",
     "get_daily_wave_schedule",
     "get_prior_day_lookback_days",
     "get_wave_label",
@@ -51,46 +39,6 @@ __all__ = [
 ]
 
 type WaveKind = Literal["wave1", "wave2", "wave3", "wave4", "weekly", "monthly"]
-
-
-class LakeSchemaMigrationAppError(AppProcessError):
-    """Application-boundary error wrapping Data Lake schema migration failures."""
-
-    def __init__(self, message: str, *, reason_code: str) -> None:
-        super().__init__(message, details={"reason_code": reason_code})
-        self.reason_code = reason_code
-
-
-def _run_lake_schema_migration(
-    state_root: Path,
-    *,
-    execute: bool,
-) -> dict[str, Any]:
-    runner = execute_lake_schema_migration if execute else dry_run_lake_schema_migration
-    try:
-        return runner(state_root).to_dict()
-    except LakeSchemaMigrationLockError as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK"
-        ) from exc
-    except LakeSchemaMigrationSpaceError as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_INSUFFICIENT_SPACE"
-        ) from exc
-    except (LakeSchemaMigrationError, OSError) as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_FAILED"
-        ) from exc
-
-
-def dry_run_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
-    """Run offline Lake schema migration dry-run via application boundary."""
-    return _run_lake_schema_migration(state_root, execute=False)
-
-
-def execute_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
-    """Execute offline atomic Lake schema migration via application boundary."""
-    return _run_lake_schema_migration(state_root, execute=True)
 
 
 class WaveCatchupProbePort(Protocol):

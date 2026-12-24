@@ -18,12 +18,21 @@ from pathlib import Path
 from typing import Final, Literal
 from xml.sax.saxutils import escape as xml_escape
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    CATALOG_BASELINE_VERSION,
+    CATALOG_SCHEMA_VERSION,
+    LakeCatalogStore,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.reference.store import ReferenceStore
+from ditto_data.reference.store import (
+    REFERENCE_BASELINE_VERSION,
+    REFERENCE_SCHEMA_VERSION,
+    ReferenceStore,
+)
 from ditto_platform.foundation import (
+    SQLiteMigrationError,
     atomic_bytes_write,
     json_dumps_bytes,
     json_loads,
@@ -36,16 +45,16 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.exceptions import AppCommandError
-from ditto_application.processes.maintenance._catalog_and_verify import (
-    TARGET_CATALOG_VERSION,
-    TARGET_REFERENCE_VERSION,
-    TARGET_WORKSTATION_VERSION,
-)
 
 __all__ = [
     "ACTIVE_RELEASE_STATE_FILENAME",
+    "BASELINE_WORKSTATION_VERSION",
     "CURRENT_SUPPORTED_SQLITE_VERSIONS",
+    "MIN_SUPPORTED_SQLITE_VERSIONS",
     "RELEASE_MANIFEST_FILENAME",
+    "TARGET_CATALOG_VERSION",
+    "TARGET_REFERENCE_VERSION",
+    "TARGET_WORKSTATION_VERSION",
     "MacOSCutoverReceipt",
     "MacOSDeployError",
     "MacOSDeployPrecheckReport",
@@ -60,6 +69,17 @@ __all__ = [
     "run_macos_deploy_precheck",
     "verify_three_manifests_and_contract",
 ]
+
+BASELINE_WORKSTATION_VERSION: Final[int] = 8
+TARGET_WORKSTATION_VERSION: Final[int] = 8
+TARGET_REFERENCE_VERSION: Final[int] = REFERENCE_SCHEMA_VERSION
+TARGET_CATALOG_VERSION: Final[int] = CATALOG_SCHEMA_VERSION
+
+MIN_SUPPORTED_SQLITE_VERSIONS: Final[dict[str, int]] = {
+    "workstation": BASELINE_WORKSTATION_VERSION,
+    "reference": REFERENCE_BASELINE_VERSION,
+    "lake_catalog": CATALOG_BASELINE_VERSION,
+}
 
 CURRENT_SUPPORTED_SQLITE_VERSIONS: Final[dict[str, int]] = {
     "workstation": TARGET_WORKSTATION_VERSION,
@@ -143,6 +163,7 @@ class MacOSReleaseManifest:
     api_contract_sha256: str
     environment_lock_hash: str
     max_supported_sqlite_versions: dict[str, int]
+    min_supported_sqlite_versions: dict[str, int] = field(default_factory=dict)
     pre_cutover_backup_path: str | None = None
     created_at: str = ""
 
@@ -154,6 +175,7 @@ class MacOSReleaseManifest:
             "api_contract_sha256": self.api_contract_sha256,
             "environment_lock_hash": self.environment_lock_hash,
             "max_supported_sqlite_versions": dict(self.max_supported_sqlite_versions),
+            "min_supported_sqlite_versions": dict(self.min_supported_sqlite_versions),
             "pre_cutover_backup_path": self.pre_cutover_backup_path,
             "created_at": self.created_at,
         }
@@ -317,12 +339,19 @@ def read_release_manifest(release_dir: Path) -> MacOSReleaseManifest:
             f"Release manifest missing max_supported_sqlite_versions: {manifest_path}",
             code="MACOS_MANIFEST_INVALID",
         )
+    raw_min_versions = raw.get("min_supported_sqlite_versions")
+    min_versions = (
+        {str(k): int(v) for k, v in raw_min_versions.items()}
+        if isinstance(raw_min_versions, dict)
+        else {}
+    )
     return MacOSReleaseManifest(
         product_version=str(raw.get("product_version", "")),
         git_sha=str(raw.get("git_sha", "")),
         api_contract_sha256=str(raw.get("api_contract_sha256", "")),
         environment_lock_hash=str(raw.get("environment_lock_hash", "")),
         max_supported_sqlite_versions={str(k): int(v) for k, v in raw_versions.items()},
+        min_supported_sqlite_versions=min_versions,
         pre_cutover_backup_path=(
             str(raw["pre_cutover_backup_path"])
             if raw.get("pre_cutover_backup_path") is not None
@@ -335,16 +364,21 @@ def read_release_manifest(release_dir: Path) -> MacOSReleaseManifest:
 def _check_catalog_watermarks(
     state_root: Path,
 ) -> tuple[int, tuple[str, ...]]:
-    cat_db = state_root / "catalog" / "lake_catalog.sqlite"
-    if not cat_db.is_file():
-        core = sorted(
+    core = tuple(
+        sorted(
             k
             for k, spec in LAKE_DATASET_SPECS.items()
             if spec.criticality_tier in _CORE_TIERS
         )
-        return 0, tuple(core)
-    cat_store = LakeCatalogStore(state_root, read_only=True)
-    watermarks = {wm.dataset_key: wm for wm in cat_store.list_watermarks()}
+    )
+    cat_db = state_root / "catalog" / "lake_catalog.sqlite"
+    if not cat_db.is_file():
+        return 0, core
+    try:
+        cat_store = LakeCatalogStore(state_root, read_only=True)
+        watermarks = {wm.dataset_key: wm for wm in cat_store.list_watermarks()}
+    except (FileNotFoundError, OSError, SQLiteMigrationError, sqlite3.Error):
+        return 0, core
     populated = sum(
         1
         for k in LAKE_DATASET_SPECS
@@ -365,6 +399,61 @@ def _check_catalog_watermarks(
     return populated, missing_core
 
 
+def _validate_sqlite_schema_versions(
+    sqlite_versions: Mapping[str, int],
+    *,
+    max_versions: Mapping[str, int],
+    min_versions: Mapping[str, int],
+) -> list[str]:
+    """Validate observed SQLite ``user_version`` values against release bounds."""
+    errors: list[str] = []
+    for db_name, current_ver in sqlite_versions.items():
+        supported_max = max_versions.get(db_name)
+        supported_min = min_versions.get(db_name)
+        if supported_max is None:
+            errors.append(
+                f"{db_name}.sqlite PRAGMA user_version={current_ver} is absent from "
+                "target release max_supported_sqlite_versions"
+            )
+        elif current_ver > supported_max:
+            errors.append(
+                f"{db_name}.sqlite PRAGMA user_version={current_ver} exceeds target "
+                f"release max supported v{supported_max}"
+            )
+        elif current_ver < 0 or (
+            supported_min is not None and current_ver < supported_min
+        ):
+            min_label = f"v{supported_min}" if supported_min is not None else "v0"
+            errors.append(
+                f"{db_name}.sqlite PRAGMA user_version={current_ver} is below target "
+                f"release minimum supported baseline {min_label}"
+            )
+    return errors
+
+
+def _run_doctor_precheck(
+    resolved_state: Path,
+    resolved_data: Path,
+    doctor_runner: DoctorRunner | None,
+) -> tuple[bool, tuple[str, ...]]:
+    """Run ``DataLakeDoctor`` or an injected runner, mapping store errors to fail."""
+    if doctor_runner is not None:
+        return doctor_runner(resolved_state)
+    try:
+        doc_report = DataLakeDoctor(
+            lake_reader=LakePartitionReader(resolved_data / "lake"),
+            catalog_store=LakeCatalogStore(resolved_state, read_only=True),
+            reference_store=ReferenceStore(resolved_state, read_only=True),
+            backup_service=WorkstationBackupService(
+                ditto_backup_layout(resolved_state)
+            ),
+        ).run()
+        failed_checks = tuple(c.name for c in doc_report.checks if c.status == "fail")
+        return doc_report.ok, failed_checks
+    except (FileNotFoundError, OSError, SQLiteMigrationError, sqlite3.Error) as exc:
+        return False, (f"doctor_init:{exc}",)
+
+
 def run_macos_deploy_precheck(
     *,
     release_dir: Path,
@@ -372,11 +461,21 @@ def run_macos_deploy_precheck(
     data_root: Path | None = None,
     git_sha: str | None = None,
     supported_sqlite_versions: Mapping[str, int] | None = None,
+    min_supported_sqlite_versions: Mapping[str, int] | None = None,
     doctor_runner: DoctorRunner | None = None,
     strict: bool = False,
 ) -> MacOSDeployPrecheckReport:
-    """Run pre-cutover checks (manifests, 39 datasets/C1, doctor, SQLite versions)."""
-    max_versions = dict(supported_sqlite_versions or CURRENT_SUPPORTED_SQLITE_VERSIONS)
+    """Run pre-cutover checks (manifests, SQLite versions, 39 datasets/C1, doctor)."""
+    max_versions = dict(
+        supported_sqlite_versions
+        if supported_sqlite_versions is not None
+        else CURRENT_SUPPORTED_SQLITE_VERSIONS
+    )
+    min_versions = dict(
+        min_supported_sqlite_versions
+        if min_supported_sqlite_versions is not None
+        else MIN_SUPPORTED_SQLITE_VERSIONS
+    )
     errors: list[str] = []
     product_version: str | None = None
     contract_sha: str | None = None
@@ -390,6 +489,15 @@ def run_macos_deploy_precheck(
     resolved_data = (
         data_root.expanduser().resolve() if data_root is not None else resolved_state
     )
+
+    sqlite_versions = read_sqlite_user_versions(resolved_state)
+    schema_version_errors = _validate_sqlite_schema_versions(
+        sqlite_versions,
+        max_versions=max_versions,
+        min_versions=min_versions,
+    )
+    errors.extend(schema_version_errors)
+
     populated_count, missing_core = _check_catalog_watermarks(resolved_state)
     if missing_core:
         errors.append(
@@ -397,43 +505,13 @@ def run_macos_deploy_precheck(
             f"{', '.join(missing_core)}"
         )
 
-    if doctor_runner is not None:
-        doctor_ok, failed_checks = doctor_runner(resolved_state)
-    else:
-        try:
-            doc_report = DataLakeDoctor(
-                lake_reader=LakePartitionReader(resolved_data / "lake"),
-                catalog_store=LakeCatalogStore(resolved_state, read_only=True),
-                reference_store=ReferenceStore(resolved_state, read_only=True),
-                backup_service=WorkstationBackupService(
-                    ditto_backup_layout(resolved_state)
-                ),
-            ).run()
-            doctor_ok = doc_report.ok
-            failed_checks = tuple(
-                c.name for c in doc_report.checks if c.status == "fail"
-            )
-        except (FileNotFoundError, OSError, sqlite3.Error) as exc:
-            doctor_ok = False
-            failed_checks = (f"doctor_init:{exc}",)
+    doctor_ok, failed_checks = _run_doctor_precheck(
+        resolved_state, resolved_data, doctor_runner
+    )
     if not doctor_ok:
         errors.append(
             f"DataLakeDoctor failed checks: {', '.join(failed_checks) or 'unknown'}"
         )
-
-    sqlite_versions = read_sqlite_user_versions(resolved_state)
-    for db_name, current_ver in sqlite_versions.items():
-        supported_max = max_versions.get(db_name)
-        if supported_max is None:
-            errors.append(
-                f"{db_name}.sqlite PRAGMA user_version={current_ver} is absent from "
-                "target release max_supported_sqlite_versions"
-            )
-        elif current_ver > supported_max:
-            errors.append(
-                f"{db_name}.sqlite PRAGMA user_version={current_ver} exceeds target "
-                f"release max supported v{supported_max}"
-            )
 
     report = MacOSDeployPrecheckReport(
         ok=not errors,
@@ -450,11 +528,14 @@ def run_macos_deploy_precheck(
         errors=tuple(errors),
     )
     if strict and not report.ok:
-        code = (
-            "MACOS_CORE_WATERMARK_MISSING"
-            if missing_core
-            else ("MACOS_DOCTOR_FAILED" if not doctor_ok else "MACOS_PRECHECK_FAILED")
-        )
+        if schema_version_errors:
+            code = "MACOS_SQLITE_VERSION_INCOMPATIBLE"
+        elif missing_core:
+            code = "MACOS_CORE_WATERMARK_MISSING"
+        elif not doctor_ok:
+            code = "MACOS_DOCTOR_FAILED"
+        else:
+            code = "MACOS_PRECHECK_FAILED"
         raise MacOSDeployError("; ".join(report.errors), code=code)
     return report
 
@@ -709,6 +790,7 @@ def execute_macos_cutover(
     git_sha: str,
     environment_lock_hash: str = "unknown",
     supported_sqlite_versions: Mapping[str, int] | None = None,
+    min_supported_sqlite_versions: Mapping[str, int] | None = None,
     runtime: MacOSDeployRuntime | None = None,
 ) -> MacOSCutoverReceipt:
     """Run strict precheck, core hot backup, manifest write, launchd switch & verify."""
@@ -722,6 +804,7 @@ def execute_macos_cutover(
         data_root=target.data_root,
         git_sha=git_sha,
         supported_sqlite_versions=supported_sqlite_versions,
+        min_supported_sqlite_versions=min_supported_sqlite_versions,
         doctor_runner=rt.doctor_runner,
         strict=True,
     )
@@ -742,12 +825,18 @@ def execute_macos_cutover(
             code="MACOS_BACKUP_FAILED",
         )
 
+    resolved_min_versions = dict(
+        min_supported_sqlite_versions
+        if min_supported_sqlite_versions is not None
+        else MIN_SUPPORTED_SQLITE_VERSIONS
+    )
     manifest = MacOSReleaseManifest(
         product_version=precheck.product_version,
         git_sha=git_sha,
         api_contract_sha256=precheck.api_contract_sha256,
         environment_lock_hash=environment_lock_hash,
         max_supported_sqlite_versions=precheck.max_supported_sqlite_versions,
+        min_supported_sqlite_versions=resolved_min_versions,
         pre_cutover_backup_path=str(bk_receipt.archive_path),
         created_at=datetime.now(UTC).isoformat(),
     )
@@ -781,6 +870,7 @@ def execute_macos_rollback(
     incompatible: list[str] = []
     for db_name, current_ver in current_versions.items():
         prev_max = prev_manifest.max_supported_sqlite_versions.get(db_name)
+        prev_min = prev_manifest.min_supported_sqlite_versions.get(db_name)
         if prev_max is None:
             incompatible.append(
                 f"{db_name}.sqlite on disk is v{current_ver} but is absent from "
@@ -790,6 +880,12 @@ def execute_macos_rollback(
             incompatible.append(
                 f"{db_name}.sqlite on disk is v{current_ver} > "
                 f"previous release max v{prev_max}"
+            )
+        elif current_ver < 0 or (prev_min is not None and current_ver < prev_min):
+            min_label = f"v{prev_min}" if prev_min is not None else "v0"
+            incompatible.append(
+                f"{db_name}.sqlite on disk is v{current_ver} < "
+                f"previous release minimum baseline {min_label}"
             )
     if incompatible:
         archive_ref = (

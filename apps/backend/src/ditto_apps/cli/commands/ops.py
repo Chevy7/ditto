@@ -21,17 +21,6 @@ from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
-from ditto_application.processes.ingestion.wave_facade import (
-    LakeSchemaMigrationAppError,
-    dry_run_lake_schema_migration_app,
-    execute_lake_schema_migration_app,
-)
-from ditto_application.processes.maintenance.data_architecture_migration import (
-    DataArchitectureMigrationError,
-    WorkstationMigrationHooks,
-    dry_run_data_architecture_migration,
-    execute_data_architecture_migration,
-)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -83,15 +72,6 @@ from ditto_apps.registry.container import Container, make_app_container
 from ditto_apps.registry.infra.config import (
     load_data_store_settings,
     resolve_workstation_sqlite_override_from_env,
-)
-from ditto_apps.registry.storage_migration_v2 import (
-    StorageMigrationError,
-    StorageMigrationLockError,
-    StorageMigrationTargetExistsError,
-    dry_run_storage_migration_v2,
-    execute_storage_migration_v2,
-    migrate_workstation_db_to_v7,
-    record_workstation_maintenance_marker_on_path,
 )
 
 app = typer.Typer(help="运维命令")
@@ -403,156 +383,6 @@ def restore_sqlite(
         _output_sqlite_failure("SQLITE_RESTORE_FAILED", error)
         return
     output_json_dict({"status": "completed", **asdict(report)})
-
-
-@app.command("migrate-storage-v2")
-def migrate_storage_v2_cmd(
-    state_root: Path | None = typer.Option(
-        None,
-        "--state-root",
-        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
-    ),
-    dry_run: bool = typer.Option(
-        False,
-        "--dry-run",
-        help="只读盘点旧三库与待迁移表行数及将跳过的 v1 退役表, 不写入目标库",
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        help=("确认执行停机迁移 (迁入 ADR 0024 五域三纯净 SQLite, 保留旧目录只读回滚)"),
-    ),
-) -> None:
-    """停机迁移旧三库至 ADR 0024 五域三纯净 SQLite (workstation/reference/catalog)."""
-    resolved_root = _resolve_workstation_state_root(state_root)
-    try:
-        if dry_run:
-            report = dry_run_storage_migration_v2(resolved_root)
-            output_json_dict({"status": "dry_run", **report.to_dict()})
-            return
-        if not yes:
-            inventory = dry_run_storage_migration_v2(resolved_root).to_dict()
-            output_json_dict({**inventory, "status": "confirmation_required"})
-            raise typer.Exit(2)
-        report = execute_storage_migration_v2(resolved_root)
-    except StorageMigrationLockError as exc:
-        _output_sqlite_failure("STORAGE_MIGRATION_ACTIVE_LOCK", exc)
-        return
-    except StorageMigrationTargetExistsError as exc:
-        _output_sqlite_failure("STORAGE_MIGRATION_TARGET_EXISTS", exc)
-        return
-    except (StorageMigrationError, OSError) as exc:
-        _output_sqlite_failure("STORAGE_MIGRATION_FAILED", exc)
-        return
-    output_json_dict({"status": "completed", **report.to_dict()})
-
-
-@app.command("migrate-lake-schema")
-def migrate_lake_schema_cmd(
-    state_root: Path | None = typer.Option(
-        None,
-        "--state-root",
-        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
-    ),
-    dry_run: bool = typer.Option(
-        False,
-        "--dry-run",
-        help="只读盘点待迁移的旧版 26 表 Parquet 分区、行数与锁/空间预检, 不写入磁盘",
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        help=(
-            "确认执行离线原子迁移 (26->27 表规范化、smart_pledge_margin 拆表、"
-            "Parquet 血缘元数据烙印、lake_catalog.sqlite 单事务切换与内联 Doctor 校验)"
-        ),
-    ),
-) -> None:
-    """离线原子迁移 Data Lake v2 至 27 表规范命名与血缘元数据 (local-217)."""
-    resolved_root = _resolve_workstation_state_root(state_root)
-    try:
-        if dry_run:
-            output_json_dict(dry_run_lake_schema_migration_app(resolved_root))
-            return
-        if not yes:
-            inventory = dry_run_lake_schema_migration_app(resolved_root)
-            output_json_dict({**inventory, "status": "confirmation_required"})
-            raise typer.Exit(2)
-        report_dict = execute_lake_schema_migration_app(resolved_root)
-    except LakeSchemaMigrationAppError as exc:
-        _output_sqlite_failure(exc.reason_code, exc)
-        return
-    output_json_dict(report_dict)
-
-
-@app.command("migrate-data-architecture")
-def migrate_data_architecture_cmd(
-    state_root: Path | None = typer.Option(
-        None,
-        "--state-root",
-        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
-    ),
-    lake_root: Path | None = typer.Option(
-        None,
-        "--lake-root",
-        help=(
-            "可选独立 Parquet 数据湖根目录 "
-            "(默认遵循 DITTO_DATA_ROOT 或 <state-root>/lake)"
-        ),
-    ),
-    dry_run: bool = typer.Option(
-        False,
-        "--dry-run",
-        help="只读盘点 27->34 表转换计划、三库版本升级与锁/空间预检, 零落盘修改",
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        help=(
-            "确认执行零网络离线原子架构迁移 (27->34 正交分品类表、"
-            "reference v3 / lake_catalog v2 / workstation v7、"
-            "断点/退役锁清理与内联 Doctor 终验)"
-        ),
-    ),
-) -> None:
-    """零网络离线原子升级 Data Lake v2 (27->34 表) 与三库至 G5 架构 (local-221)."""
-    resolved_root = _resolve_workstation_state_root(state_root)
-    resolved_lake = (
-        lake_root.expanduser().resolve(strict=False)
-        if lake_root is not None
-        else _resolve_workstation_lake_root(state_root, resolved_root)
-    )
-    hooks = WorkstationMigrationHooks(
-        migrate_to_v7=migrate_workstation_db_to_v7,
-        record_marker=record_workstation_maintenance_marker_on_path,
-    )
-    try:
-        if dry_run:
-            report = dry_run_data_architecture_migration(
-                resolved_root,
-                lake_root=resolved_lake,
-            )
-            output_json_dict(report.to_dict())
-            return
-        if not yes:
-            inventory = dry_run_data_architecture_migration(
-                resolved_root,
-                lake_root=resolved_lake,
-            ).to_dict()
-            output_json_dict({**inventory, "status": "confirmation_required"})
-            raise typer.Exit(2)
-        report = execute_data_architecture_migration(
-            resolved_root,
-            lake_root=resolved_lake,
-            workstation_hooks=hooks,
-        )
-    except DataArchitectureMigrationError as exc:
-        _output_sqlite_failure(exc.reason_code, exc)
-        return
-    except OSError as exc:
-        _output_sqlite_failure("DATA_ARCHITECTURE_MIGRATION_FAILED", exc)
-        return
-    output_json_dict(report.to_dict())
 
 
 @app.command("verify-publications")

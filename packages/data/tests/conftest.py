@@ -45,7 +45,7 @@ def sqlite_schema_path() -> Path:
     Session 级别 fixture，在整个测试会话中只计算一次。
 
     Returns:
-        Path: 指向 workstation_v5_schema.sql 文件的路径
+        Path: 指向 workstation_schema.sql 文件的路径
     """
     schema_file = (
         Path(__file__).resolve().parents[3]
@@ -55,7 +55,7 @@ def sqlite_schema_path() -> Path:
         / "ditto_apps"
         / "registry"
         / "infra"
-        / "workstation_v5_schema.sql"
+        / "workstation_schema.sql"
     )
     if not schema_file.exists():
         raise FileNotFoundError(f"Schema file not found: {schema_file}")

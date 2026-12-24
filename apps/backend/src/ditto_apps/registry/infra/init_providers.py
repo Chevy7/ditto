@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from ditto_platform.foundation import (
@@ -9,11 +10,16 @@ from ditto_platform.foundation import (
     InitScope,
     SQLitePool,
     logger,
+    read_sqlite_user_version,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
 
 from ditto_apps.registry.infra.risk_persistence import initialize_r4_risk_schema
 from ditto_apps.registry.infra.workstation_storage import (
+    WORKSTATION_SCHEMA_VERSION,
     initialize_workstation_storage,
+    workstation_sqlite_migrations,
 )
 
 _R4_RISK_TABLES = frozenset({"risk_event", "risk_state_snapshot", "daily_risk_report"})
@@ -23,8 +29,8 @@ class WorkstationDbInitProvider:
     """
     工作站主库 Schema 初始化（ADR 0024，替代已退役的 metadata.sqlite）.
 
-    职责：创建 ``workstation/workstation.sqlite``（或覆盖路径）并执行顺序迁移。
-    注意：如果数据库已存在则由启动阶段迁移逻辑接管，此处跳过重复建库。
+    职责：创建 ``workstation/workstation.sqlite``（或覆盖路径）并验证/应用基线 Schema。
+    历史不兼容版本在打开读写连接前即 fail-closed 拒绝，绝不向旧库写入。
     """
 
     def __init__(self, *, db_path: Path | None = None) -> None:
@@ -46,14 +52,23 @@ class WorkstationDbInitProvider:
         return InitScope.STARTUP
 
     def check(self, data_root: Path) -> bool:
-        """检查工作站主库是否需要初始化."""
+        """检查工作站主库是否缺失或版本未达到当前权威基线."""
         db_path = self._resolve_db_path(data_root)
-        return not db_path.exists()
+        if not db_path.exists():
+            return True
+        try:
+            return read_sqlite_user_version(db_path) != WORKSTATION_SCHEMA_VERSION
+        except sqlite3.Error:
+            return True
 
     def initialize(self, data_root: Path) -> InitResult:
-        """初始化 ``workstation/workstation.sqlite`` 完整 schema。"""
+        """初始化或校验 ``workstation/workstation.sqlite`` 完整 schema。"""
         try:
             db_path = self._resolve_db_path(data_root)
+            if db_path.is_file():
+                validate_sqlite_schema_version_for_open(
+                    db_path, workstation_sqlite_migrations()
+                )
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
             pool = SQLitePool(str(db_path), synchronous="FULL")
@@ -105,9 +120,14 @@ class R4RiskSchemaInitProvider:
         return InitScope.STARTUP
 
     def check(self, data_root: Path) -> bool:
-        """Return whether any required R4 table is absent."""
+        """Return whether any required R4 table is absent (or version is invalid)."""
         database = self._resolve_db_path(data_root)
         if not database.exists():
+            return True
+        try:
+            if read_sqlite_user_version(database) != WORKSTATION_SCHEMA_VERSION:
+                return True
+        except sqlite3.Error:
             return True
         pool = SQLitePool(str(database), read_only=True)
         try:
@@ -122,9 +142,10 @@ class R4RiskSchemaInitProvider:
         return not existing >= _R4_RISK_TABLES
 
     def initialize(self, data_root: Path) -> InitResult:
-        """Create R4 tables on ``workstation/workstation.sqlite`` when missing."""
+        """Create missing R4 tables on ``workstation/workstation.sqlite`` when valid."""
         database = self._resolve_db_path(data_root)
         try:
+            verify_sqlite_schema_version(database, workstation_sqlite_migrations())
             database.parent.mkdir(parents=True, exist_ok=True)
             pool = SQLitePool(str(database), synchronous="FULL")
             try:

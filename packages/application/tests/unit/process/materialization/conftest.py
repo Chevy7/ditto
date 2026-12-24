@@ -1,9 +1,9 @@
 """Fixtures for derived service tests."""
 
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
+from ditto_features.storage.sqlite.derived import DERIVED_COMPAT_DDL
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
@@ -14,18 +14,8 @@ def sqlite_memory_pool() -> Generator[SQLitePool]:
 
     每个测试函数使用独立的内存数据库，测试结束后自动清理。
     """
-    schema_path = (
-        Path(__file__).resolve().parents[6]
-        / "apps"
-        / "backend"
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "workstation_v5_schema.sql"
-    )
-    pool = SQLitePool(":memory:", schema_path=schema_path)
-    pool.init_schema()
+    pool = SQLitePool(":memory:")
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     yield pool
     pool.close()
 

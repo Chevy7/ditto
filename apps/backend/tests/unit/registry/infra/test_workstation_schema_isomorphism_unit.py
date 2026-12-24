@@ -1,10 +1,10 @@
-"""Architecture gate: domain :memory: _schema.py DDL == workstation v7 migration DDL.
+"""Architecture gate: domain :memory: _schema.py DDL == workstation v8 baseline DDL.
 
-Per local-221 G5C:
+Per local-221 G5C & local-228 Z2:
 1. Every domain package's :memory: DDL fragment (execution, strategy specs,
    strategy runs/artifacts/trial_counter, analysis research, features custom
    factors, application alert preferences, backend R4 risk persistence) MUST
-   produce 100% isomorphic tables with ``initialize_workstation_storage`` (v7):
+   produce 100% isomorphic tables with ``initialize_workstation_storage`` (v8):
    - exact ``PRAGMA table_xinfo`` (columns, types, NOT NULL, defaults, PKs,
      generated column hidden kinds),
    - exact ``STRICT`` and ``WITHOUT ROWID`` storage options,
@@ -201,8 +201,10 @@ def _collect_domain_memory_tables() -> dict[str, tuple[str, dict[str, Any]]]:
     return snapshots
 
 
-def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> None:
-    """Every domain :memory: _schema.py table matches workstation v7 byte-for-byte."""
+def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_baseline() -> (
+    None
+):
+    """Every domain :memory: _schema.py table matches workstation v8 byte-for-byte."""
     auth_pool = SQLitePool(":memory:")
     try:
         initialize_workstation_storage(auth_pool)
@@ -226,7 +228,7 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> No
 
         for tbl, (source_name, domain_snap) in sorted(domain_snapshots.items()):
             assert tbl in auth_tables, (
-                f"{source_name} defines table {tbl!r} absent from workstation v7"
+                f"{source_name} defines table {tbl!r} absent from workstation v8"
             )
             auth_snap = _snapshot_table_schema(auth_conn, tbl)
             assert domain_snap["strict"] == auth_snap["strict"], (
@@ -240,17 +242,17 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_v7() -> No
             assert domain_snap["columns"] == auth_snap["columns"], (
                 f"{tbl} ({source_name}) PRAGMA table_xinfo mismatch:\n"
                 f"  domain={domain_snap['columns']}\n"
-                f"  v7    ={auth_snap['columns']}"
+                f"  v8    ={auth_snap['columns']}"
             )
             assert domain_snap["foreign_keys"] == auth_snap["foreign_keys"], (
                 f"{tbl} ({source_name}) FK mismatch:\n"
                 f"  domain={domain_snap['foreign_keys']}\n"
-                f"  v7    ={auth_snap['foreign_keys']}"
+                f"  v8    ={auth_snap['foreign_keys']}"
             )
             assert domain_snap["indexes"] == auth_snap["indexes"], (
                 f"{tbl} ({source_name}) index mismatch:\n"
                 f"  domain={domain_snap['indexes']}\n"
-                f"  v7    ={auth_snap['indexes']}"
+                f"  v8    ={auth_snap['indexes']}"
             )
     finally:
         auth_pool.close_all()

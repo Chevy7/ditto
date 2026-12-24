@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
 from ditto_features.errors import MaterializationError
@@ -16,6 +15,7 @@ from ditto_features.services import (
 )
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.derived import (
+    DERIVED_COMPAT_DDL,
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
 )
@@ -25,19 +25,9 @@ from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 @pytest.fixture
 def derived_sqlite_client() -> Generator[SQLiteClient]:
-    """Provide an in-memory SQLite client with the derived schema loaded."""
-    schema_path = (
-        Path(__file__).resolve().parents[4]
-        / "apps"
-        / "backend"
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "workstation_v5_schema.sql"
-    )
-    pool = SQLitePool(":memory:", schema_path=schema_path)
-    pool.init_schema()
+    """Provide an in-memory SQLite client with the derived compat schema loaded."""
+    pool = SQLitePool(":memory:")
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     try:
         yield SQLiteClient(pool)
     finally:

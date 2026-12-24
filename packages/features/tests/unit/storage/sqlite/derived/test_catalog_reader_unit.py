@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from ditto_features.models.derived import DerivedRunRecord
 from ditto_features.storage.sqlite.derived import (
+    DERIVED_COMPAT_DDL,
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
 )
@@ -13,19 +14,9 @@ from ditto_platform.foundation import SQLiteClient, SQLitePool
 
 @pytest.fixture
 def sqlite_client(tmp_path: Path):
-    """Provide a SQLite client initialized with the production schema."""
-    schema_path = (
-        Path(__file__).resolve().parents[7]
-        / "apps"
-        / "backend"
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "workstation_v5_schema.sql"
-    )
-    pool = SQLitePool(str(tmp_path / "derived.sqlite"), schema_path=schema_path)
-    pool.init_schema()
+    """Provide a SQLite client initialized with the derived compat schema."""
+    pool = SQLitePool(str(tmp_path / "derived.sqlite"))
+    pool.get_connection().executescript(DERIVED_COMPAT_DDL)
     yield SQLiteClient(pool)
     pool.close()
 

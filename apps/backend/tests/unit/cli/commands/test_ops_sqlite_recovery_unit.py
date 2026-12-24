@@ -228,14 +228,13 @@ def test_cli_backup_commands_honor_sqlite_path_override_without_decoy_db(
     import tarfile
 
     from ditto_apps.cli.commands.data import app as data_cli_app
+    from ditto_data.reference.store import ReferenceStore
     from ditto_platform.foundation.storage.workstation_backup import (
         WorkstationBackupService,
     )
 
     state_root = tmp_path / "override_root"
-    ref_db = state_root / "reference" / "reference.sqlite"
-    ref_db.parent.mkdir(parents=True, exist_ok=True)
-    _seed_database(ref_db)
+    ReferenceStore(state_root)
 
     custom_ws = tmp_path / "live_override_workstation.sqlite"
     with sqlite3.connect(custom_ws) as conn:

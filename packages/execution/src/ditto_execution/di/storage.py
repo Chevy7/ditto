@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sqlite3
-
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
     LegacyCompatDatabase,
     SQLiteClient,
     WorkstationDatabase,
-    split_sql_statements,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
@@ -18,11 +15,6 @@ from ditto_execution.contracts import (
     BrokerEventDataPort,
     MarketWorkspaceStorePort,
     SignalExecutionPlanStorePort,
-)
-from ditto_execution.di._legacy_v1_v3_ddl import (
-    LEGACY_EXECUTION_V1_DDL,
-    LEGACY_EXECUTION_V2_DDL,
-    LEGACY_EXECUTION_V3_DDL,
 )
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
@@ -42,42 +34,9 @@ from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPla
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 
 __all__ = [
-    "EXECUTION_V1_DDL",
-    "EXECUTION_V2_DDL",
-    "EXECUTION_V3_DDL",
     "ExecutionSQLiteClient",
     "ExecutionStorageProvider",
-    "apply_execution_v1_migration",
 ]
-
-_LEGACY_AUDIT_LINK_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("correlation_id", "TEXT NULL"),
-    ("order_id", "TEXT NULL"),
-    ("fill_id", "TEXT NULL"),
-)
-
-EXECUTION_V1_DDL = LEGACY_EXECUTION_V1_DDL
-EXECUTION_V2_DDL = LEGACY_EXECUTION_V2_DDL
-EXECUTION_V3_DDL = LEGACY_EXECUTION_V3_DDL
-
-
-def apply_execution_v1_migration(conn: sqlite3.Connection) -> None:
-    """Apply v1 execution ledger baseline, upgrading legacy execution_audit first."""
-    existing_tables = {
-        str(row[0])
-        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-    }
-    if "execution_audit" in existing_tables:
-        existing_cols = {
-            str(row[1]) for row in conn.execute("PRAGMA table_info(execution_audit)")
-        }
-        for col_name, col_type in _LEGACY_AUDIT_LINK_COLUMNS:
-            if col_name not in existing_cols:
-                conn.execute(
-                    f"ALTER TABLE execution_audit ADD COLUMN {col_name} {col_type}"
-                )
-    for statement in split_sql_statements(EXECUTION_V1_DDL):
-        conn.execute(statement)
 
 
 class ExecutionSQLiteClient(SQLiteClient):

@@ -60,6 +60,7 @@ from ditto_platform.foundation import (
     SQLiteMigration,
     SQLiteMigrationError,
     SQLitePool,
+    UnsupportedHistoricalSchemaVersionError,
     read_sqlite_user_version,
     reset_for_testing,
     run_sqlite_migrations,
@@ -643,52 +644,39 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
 
 
 @pytest.mark.integration
-def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
+def test_seam2_wave_identity_backup_failure_and_baseline_v8_guard(
     tmp_path: Path,
 ) -> None:
-    """Verify real wave identity, backup failure gating, and legacy trading v1."""
-    # 1. Legacy user_version=0 trading.sqlite lacking execution_audit link columns
-    legacy_trading = tmp_path / "legacy_trading.sqlite"
-    with sqlite3.connect(legacy_trading) as conn:
-        conn.execute(
-            """
-            CREATE TABLE execution_audit (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                run_id TEXT NOT NULL,
-                trade_date TEXT NOT NULL,
-                record_type TEXT NOT NULL,
-                instrument_id INTEGER,
-                instrument_scope TEXT NOT NULL,
-                payload TEXT NOT NULL,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO execution_audit (
-                run_id, trade_date, record_type,
-                instrument_id, instrument_scope, payload
-            )
-            VALUES ('run-legacy', '2026-06-12', 'risk_scan', 1, 'instrument', '{}')
-            """
-        )
-        conn.commit()
-        assert read_sqlite_user_version(conn) == 0
-
-    legacy_pool = SQLitePool(str(legacy_trading))
+    """Verify real wave identity, backup failure gating, and v8 baseline guard."""
+    # 1. Fresh workstation.sqlite initializes in one step (0 -> 8) with link columns,
+    #    while retired historical user_version (e.g. v5) fails closed.
+    fresh_ws = tmp_path / "fresh_workstation.sqlite"
+    fresh_pool = SQLitePool(str(fresh_ws))
     try:
-        initialize_workstation_storage(legacy_pool)
-        assert legacy_pool.user_version() == 8
+        initialize_workstation_storage(fresh_pool)
+        assert fresh_pool.user_version() == 8
         cols = {
             str(row[1])
-            for row in legacy_pool.get_connection().execute(
+            for row in fresh_pool.get_connection().execute(
                 "PRAGMA table_info(execution_audit)"
             )
         }
         assert {"correlation_id", "order_id", "fill_id"}.issubset(cols)
     finally:
-        legacy_pool.close_all()
+        fresh_pool.close_all()
+
+    historical_ws = tmp_path / "historical_v5.sqlite"
+    with sqlite3.connect(historical_ws) as conn:
+        conn.execute("PRAGMA user_version = 5")
+        conn.commit()
+    historical_pool = SQLitePool(str(historical_ws))
+    try:
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as hist_exc:
+            initialize_workstation_storage(historical_pool)
+        assert hist_exc.value.current_version == 5
+        assert hist_exc.value.required_version == 8
+    finally:
+        historical_pool.close_all()
 
     # 2. Real DataLakeWaveScheduler + LakePartitionWriter for wave3:
     #    records wave="wave3" and fails completeness when backup fails.

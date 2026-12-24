@@ -30,9 +30,9 @@ from ditto_platform.foundation.db.sqlite_handle import (
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     run_sqlite_migrations,
-    split_sql_statements,
+    validate_sqlite_schema_version_for_open,
+    verify_sqlite_schema_version,
 )
-from ditto_platform.foundation.db.workstation import format_utc_iso, utc_iso_now
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_data.reference._snapshot import (
@@ -51,11 +51,16 @@ from ditto_data.reference._writers import (
 )
 
 __all__ = [
+    "REFERENCE_BASELINE_VERSION",
+    "REFERENCE_SCHEMA_VERSION",
     "REFERENCE_TABLE_NAMES",
     "InstrumentRegistrationSpec",
     "ReferenceStore",
     "reference_store_migrations",
 ]
+
+REFERENCE_BASELINE_VERSION: Final[int] = 3
+REFERENCE_SCHEMA_VERSION: Final[int] = 3
 
 REFERENCE_TABLE_NAMES: Final[tuple[str, ...]] = (
     "instrument",
@@ -83,43 +88,13 @@ def _load_reference_sql(filename: str) -> str:
     return files("ditto_data.reference").joinpath(filename).read_text(encoding="utf-8")
 
 
-def _apply_reference_v2_migration(conn: sqlite3.Connection) -> None:
-    """Apply reference.sqlite v2 STRICT migration with proper UTC normalization."""
-
-    def _to_utc_z(raw: object) -> str:
-        if raw is None:
-            return utc_iso_now()
-        return format_utc_iso(str(raw))
-
-    conn.create_function("_ref_v2_to_utc_z", 1, _to_utc_z)
-    try:
-        for statement in split_sql_statements(
-            _load_reference_sql("reference_v2_schema.sql")
-        ):
-            conn.execute(statement)
-    finally:
-        conn.create_function("_ref_v2_to_utc_z", 1, None)
-
-
 def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
-    """Return ordered PRAGMA user_version migrations for ``reference.sqlite``."""
+    """Return single-step STRICT baseline migration for ``reference.sqlite`` (v3)."""
     return (
         SQLiteMigration(
-            version=1,
-            name="initial_reference_master_v1",
+            version=REFERENCE_BASELINE_VERSION,
+            name="reference_strict_baseline_v3",
             sql=_load_reference_sql("reference_schema.sql"),
-        ),
-        SQLiteMigration(
-            version=2,
-            name="strict_reference_and_price_limit_rate_v2",
-            apply=_apply_reference_v2_migration,
-            disable_foreign_keys=True,
-        ),
-        SQLiteMigration(
-            version=3,
-            name="singular_ten_asset_reference_and_profiles_v3",
-            sql=_load_reference_sql("reference_v3_schema.sql"),
-            disable_foreign_keys=True,
         ),
     )
 
@@ -168,7 +143,9 @@ class ReferenceStore:
         self._master_local_writes = 0
         self._master_cache_sig: tuple[_FileSig, int] | None = None
         self._master_snapshot: ReferenceMasterSnapshot | None = None
-        if not read_only:
+        if read_only:
+            verify_sqlite_schema_version(self._db_path, reference_store_migrations())
+        else:
             self._ensure_initialized()
 
     @property
@@ -196,10 +173,13 @@ class ReferenceStore:
             yield conn
 
     def _ensure_initialized(self) -> None:
+        migrations = reference_store_migrations()
+        if self._db_path.is_file():
+            validate_sqlite_schema_version_for_open(self._db_path, migrations)
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = FULL")
-            run_sqlite_migrations(conn, reference_store_migrations())
+            run_sqlite_migrations(conn, migrations)
 
     def ping(self) -> bool:
         """Return whether ``reference.sqlite`` is reachable."""

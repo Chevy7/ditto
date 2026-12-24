@@ -23,6 +23,7 @@ from ditto_data.reference.store import (
 )
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db.sqlite_migrator import (
+    UnsupportedHistoricalSchemaVersionError,
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
@@ -529,61 +530,41 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
 
 
 @pytest.mark.integration
-def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
+def test_reference_v3_baseline_supports_cb_repo_and_rejects_v1_v2(
     tmp_path: Path,
 ) -> None:
-    """v1 -> v2 keeps rows, renames limit_pct, enforces STRICT, adds cb/repo."""
-    ref_path = tmp_path / "reference" / "reference.sqlite"
-    ref_path.parent.mkdir(parents=True, exist_ok=True)
-    v1_only = reference_store_migrations()[:1]
-
-    with closing(sqlite3.connect(ref_path)) as conn:
-        conn.execute("PRAGMA journal_mode = WAL")
-        run_sqlite_migrations(conn, v1_only)
-        assert read_sqlite_user_version(conn) == 1
-        conn.execute(
-            """
-            INSERT INTO instrument_master (
-                instrument_id, ts_code, ticker, name, asset_class, exchange, board,
-                list_date, delist_date, is_active, etf_category, settlement_cycle,
-                limit_pct, nav_lag_days, updated_at
-            ) VALUES (
-                1, '510300.SH', '510300', '沪深300ETF', 'etf', 'SSE', '',
-                '2012-05-28', '', 1, 'broad_equity', 1, 0.10, 0,
-                '2026-06-12T08:00:00+00:00'
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO instrument_alias (
-                instrument_id, source, alias_code, effective_from, effective_to
-            ) VALUES (1, 'tushare', '510300.SH', '2012-05-28', '')
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO trading_calendar (
-                exchange, trade_date, is_open, session_ordinal,
-                prev_open_date, next_open_date
-            ) VALUES ('SSE', '2026-06-12', 1, 1, '', '')
-            """
-        )
-        conn.commit()
+    """Fresh v3 baseline enforces STRICT, supports cb/repo, and rejects v1/v2."""
+    for old_ver in (1, 2):
+        old_root = tmp_path / f"old_ref_v{old_ver}"
+        old_path = old_root / "reference" / "reference.sqlite"
+        old_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(old_path)) as conn:
+            conn.execute(f"PRAGMA user_version = {old_ver}")
+            conn.commit()
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_info:
+            ReferenceStore(old_root)
+        assert exc_info.value.current_version == old_ver
+        assert exc_info.value.required_version == 3
 
     store = ReferenceStore(tmp_path)
     assert store.user_version() == 3
     assert store.integrity_check() == "ok"
+    ref_path = store.db_path
 
-    row = store.get_instrument(1)
-    assert row is not None
-    assert row.price_limit_rate == pytest.approx(0.10)
-    assert row.board is None
-    assert row.delist_date is None
-
-    # Supports cb and repo asset classes in v2 STRICT table.
     store.upsert_instruments(
         [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_equity",
+                settlement_cycle=1,
+                price_limit_rate=0.10,
+                nav_lag_days=0,
+            ),
             InstrumentMasterRow(
                 instrument_id=2,
                 ts_code="113050.SH",
@@ -603,6 +584,11 @@ def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
             ),
         ]
     )
+    row = store.get_instrument(1)
+    assert row is not None
+    assert row.price_limit_rate == pytest.approx(0.10)
+    assert row.board is None
+    assert row.delist_date is None
     assert store.get_instrument(2) is not None
     assert store.get_instrument(3) is not None
 

@@ -627,7 +627,7 @@ depends_on = ["ditto_analysis.research.blind_replay", "ditto_application", "ditt
 
 [[modules]]
 path = "ditto_apps.registry.infra.workstation_storage"
-depends_on = ["ditto_data.config.data_store", "ditto_execution.di", "ditto_platform"]
+depends_on = ["ditto_data.config.data_store", "ditto_platform"]
 
 [[modules]]
 path = "ditto_apps.registry.contexts.bundle"
@@ -636,10 +636,6 @@ depends_on = ["ditto_application.processes", "ditto_strategy.contracts"]
 [[modules]]
 path = "ditto_apps.registry.contexts.strategy"
 depends_on = ["ditto_application.processes", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.infra.config", "ditto_strategy.models", "ditto_strategy.alpha", "ditto_strategy.services"]
-
-[[modules]]
-path = "ditto_apps.registry.storage_migration_v2"
-depends_on = ["ditto_platform", "ditto_data.catalog.lake_catalog_store", "ditto_data.reference", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.errors"]
 
 [[modules]]
 path = "ditto_apps.registry.manual_attachments"
@@ -663,7 +659,7 @@ depends_on = ["ditto_application.queries", "ditto_apps.registry.container"]
 
 [[modules]]
 path = "ditto_apps"
-depends_on = ["ditto_apps.config", "ditto_apps.registry.container", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.observability", "ditto_apps.registry.runtime_handles", "ditto_platform", "ditto_platform.foundation.storage", "ditto_apps.api.routes", "ditto_apps.api", "ditto_apps.models", "ditto_apps.jobs", "ditto_apps.middleware"]
+depends_on = ["ditto_apps.config", "ditto_apps.registry.container", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.runtime_handles", "ditto_platform", "ditto_platform.foundation.storage", "ditto_apps.api.routes", "ditto_apps.api", "ditto_apps.models", "ditto_apps.jobs", "ditto_apps.middleware"]
 
 [[modules]]
 path = "ditto_features.storage.sqlite"
@@ -726,7 +722,7 @@ depends_on = [ "ditto_application", "ditto_apps.models", "ditto_kernel", "ditto_
 
 [[modules]]
 path = "ditto_apps.cli"
-depends_on = ["ditto_apps.config", "ditto_apps.registry.infra.protocol_adapters", "ditto_application", "ditto_application.commands", "ditto_apps.api", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra.config", "ditto_apps.registry", "ditto_apps.registry.storage_migration_v2", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.container", "ditto_platform", "ditto_platform.foundation.storage", "ditto_application.processes", "ditto_application.processes.quality", "ditto_apps.models", "ditto_kernel.exceptions", "ditto_application.queries", "ditto_apps.errors"]
+depends_on = ["ditto_apps.config", "ditto_apps.registry.infra.protocol_adapters", "ditto_application", "ditto_application.commands", "ditto_apps.api", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra.config", "ditto_apps.registry", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.container", "ditto_platform", "ditto_platform.foundation.storage", "ditto_application.processes", "ditto_application.processes.quality", "ditto_apps.models", "ditto_kernel.exceptions", "ditto_application.queries", "ditto_apps.errors"]
 
 [[modules]]
 path = "ditto_apps.jobs"
@@ -798,7 +794,7 @@ from = ["ditto_application", "ditto_application.builders", "ditto_application.co
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 [[interfaces]]
-from = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles", "ditto_apps.registry.storage_migration_v2"]
+from = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles"]
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 # ---------------------------------------------------------------------------
@@ -861,6 +857,6 @@ expose = [".*"]
 visibility = ["ditto_application", "ditto_application.builders", "ditto_application.commands", "ditto_application.processes", "ditto_application.processes.quality", "ditto_application.processes.quality.types", "ditto_application.providers", "ditto_application.queries", "ditto_application.queries.intraday", "ditto_application.queries.live_market_overview", "ditto_application.research"]
 
 [[interfaces]]
-from = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles", "ditto_apps.registry.storage_migration_v2"]
+from = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles"]
 expose = [".*"]
-visibility = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles", "ditto_apps.registry.storage_migration_v2"]
+visibility = ["ditto_apps", "ditto_apps.api", "ditto_apps.api.routes", "ditto_apps.cli", "ditto_apps.config", "ditto_apps.errors", "ditto_apps.jobs", "ditto_apps.middleware", "ditto_apps.models", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.workstation_storage", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.runtime_handles"]

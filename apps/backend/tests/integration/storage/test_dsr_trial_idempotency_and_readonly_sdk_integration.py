@@ -47,7 +47,6 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 from ditto_application.research.client import open_research_client
 from ditto_apps.cli.commands.ops import app as ops_app
 from ditto_apps.registry.infra.workstation_storage import (
-    WORKSTATION_SQLITE_MIGRATIONS,
     initialize_workstation_storage,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -61,7 +60,10 @@ from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_platform.foundation import SQLitePool, run_sqlite_migrations
+from ditto_platform.foundation import (
+    SQLitePool,
+    UnsupportedHistoricalSchemaVersionError,
+)
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -194,32 +196,17 @@ def _make_dual_speed_service(
     return svc, pool, store
 
 
-def test_workstation_v7_to_v8_migration_preserves_counters_and_adds_strict_dedup(
+def test_workstation_v8_baseline_creates_strict_dedup_and_blocks_v7(
     tmp_path: Path,
 ) -> None:
-    """v7 -> v8 adds strategy_trial_dedup (STRICT, WITHOUT ROWID) losslessly."""
+    """Single-step v8 baseline creates STRICT WITHOUT ROWID dedup & rejects v7."""
     ws_path = tmp_path / "workstation" / "workstation.sqlite"
     ws_path.parent.mkdir(parents=True, exist_ok=True)
-    v1_to_v7 = tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 7)
 
     pool = SQLitePool(str(ws_path))
     try:
-        conn = pool.get_connection()
-        run_sqlite_migrations(conn, v1_to_v7)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO strategy_trial_counter (
-                    strategy_family, trial_count, sharpe_samples_json,
-                    best_sharpe, updated_at
-                ) VALUES ('legacy_v7_fam', 4, '[0.8, 1.1, 1.2, 1.4]', 1.4,
-                          '2026-12-01T00:00:00Z')
-                """
-            )
-
         initialize_workstation_storage(pool)
-
+        conn = pool.get_connection()
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -237,24 +224,43 @@ def test_workstation_v7_to_v8_migration_preserves_counters_and_adds_strict_dedup
         ).fetchone()
         assert idx is not None
 
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO strategy_trial_counter (
+                    strategy_family, trial_count, sharpe_samples_json,
+                    best_sharpe, updated_at
+                ) VALUES ('live_v8_fam', 4, '[0.8, 1.1, 1.2, 1.4]', 1.4,
+                          '2026-12-01T00:00:00Z')
+                """
+            )
+
+        # Idempotent re-opening at v8 preserves rows and creates zero backups.
+        initialize_workstation_storage(pool)
         preserved = conn.execute(
             "SELECT trial_count, best_sharpe FROM strategy_trial_counter "
-            "WHERE strategy_family = 'legacy_v7_fam'"
+            "WHERE strategy_family = 'live_v8_fam'"
         ).fetchone()
         assert preserved is not None
         assert tuple(preserved) == (4, 1.4)
-
-        backups = sorted(
-            (ws_path.parent / "pre_migration_backups").glob(
-                "workstation_v7_to_v8_*.sqlite"
-            )
-        )
-        assert len(backups) == 1
-        with closing(sqlite3.connect(backups[0])) as bconn:
-            assert bconn.execute("PRAGMA user_version").fetchone()[0] == 7
-            assert bconn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert not (ws_path.parent / "pre_migration_backups").exists()
     finally:
         pool.close_all()
+
+    # Retired historical v7 database fails closed immediately.
+    old_v7 = tmp_path / "old_v7" / "workstation.sqlite"
+    old_v7.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(old_v7)) as conn:
+        conn.execute("PRAGMA user_version = 7")
+        conn.commit()
+    old_pool = SQLitePool(str(old_v7))
+    try:
+        with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_info:
+            initialize_workstation_storage(old_pool)
+        assert exc_info.value.current_version == 7
+        assert exc_info.value.required_version == 8
+    finally:
+        old_pool.close_all()
 
 
 def test_fast_screen_and_5x5_parameter_sweep_atomic_dedup_and_generation_invariance(

@@ -28,11 +28,17 @@ from ditto_backtest.multi_asset import (
     screen_double_low_convertible_bonds,
 )
 from ditto_backtest.statistics import BacktestReport
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    LakeCatalogStore,
+    lake_catalog_migrations,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.reference.store import ReferenceStore
+from ditto_data.reference.store import (
+    ReferenceStore,
+    reference_store_migrations,
+)
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.custom_factors import (
     CustomFactorInput,
@@ -66,6 +72,10 @@ from ditto_features.panel.pipeline import (
 )
 from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import (
+    validate_sqlite_schema_version_for_open,
+    validate_sqlite_version_bounds,
+)
 from ditto_strategy.di.storage import (
     open_strategy_trial_counter_store,
 )
@@ -74,6 +84,10 @@ from ditto_strategy.specs.models import StrategySpec
 from ditto_application.exceptions import AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+)
+from ditto_application.processes.maintenance.macos_deploy import (
+    BASELINE_WORKSTATION_VERSION,
+    TARGET_WORKSTATION_VERSION,
 )
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
@@ -91,6 +105,16 @@ __all__ = [
     "open_research_workspace",
     "register_external_signal",
 ]
+
+
+_SDK_WORKSTATION_BOOTSTRAP_TABLES: frozenset[str] = frozenset(
+    {
+        "custom_factor",
+        "external_alpha_signal",
+        "strategy_trial_counter",
+        "strategy_trial_dedup",
+    }
+)
 
 
 def _parse_date(value: date | str) -> date:
@@ -145,9 +169,30 @@ class ResearchWorkspace:
         self._state_root = resolved_state
         self._read_only = read_only
         self._external_signals_dir = resolved_state / "external_signals"
+        ws_db = self._state_root / "workstation" / "workstation.sqlite"
+        if ws_db.is_file():
+            validate_sqlite_version_bounds(
+                ws_db,
+                baseline_version=BASELINE_WORKSTATION_VERSION,
+                target_version=TARGET_WORKSTATION_VERSION,
+                mode="read_only" if read_only else "writer_no_migrate",
+                allowed_v0_tables=(
+                    frozenset() if read_only else _SDK_WORKSTATION_BOOTSTRAP_TABLES
+                ),
+            )
+        if not read_only:
+            ref_db = self._state_root / "reference" / "reference.sqlite"
+            if ref_db.is_file():
+                validate_sqlite_schema_version_for_open(
+                    ref_db, reference_store_migrations()
+                )
+            cat_db = self._state_root / "catalog" / "lake_catalog.sqlite"
+            if cat_db.is_file():
+                validate_sqlite_schema_version_for_open(
+                    cat_db, lake_catalog_migrations()
+                )
         self._reference_store = ReferenceStore(self._state_root, read_only=read_only)
         self._catalog_store = LakeCatalogStore(self._state_root, read_only=read_only)
-        ws_db = self._state_root / "workstation" / "workstation.sqlite"
         self._custom_factor_store: CustomFactorStorePort = open_custom_factor_store(
             ws_db, read_only=read_only
         )

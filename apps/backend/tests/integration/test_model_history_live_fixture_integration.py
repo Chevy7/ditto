@@ -18,6 +18,9 @@ from ditto_application.queries.model_history import (
     ModelHistoryRequest,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.services.strategy_artifact_service import (
@@ -87,6 +90,7 @@ def _seed(root: Path) -> str:
     metadata = root / "metadata" / "metadata.sqlite"
     metadata.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(metadata))
+    initialize_workstation_storage(pool)
     client = SQLiteClient(pool)
     try:
         payload = pl.DataFrame(
