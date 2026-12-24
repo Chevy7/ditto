@@ -1,4 +1,4 @@
-"""Registry composition for creating one empty current-schema runtime."""
+"""Test fixture helper for creating one isolated empty current-schema runtime."""
 
 from __future__ import annotations
 

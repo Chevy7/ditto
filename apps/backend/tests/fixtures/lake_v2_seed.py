@@ -33,7 +33,6 @@ class InstrumentRegistration:
     asset_class: str
     list_date: str
     delist_date: str | None = None
-    source: str = "tushare"
     board: str | None = None
 
 

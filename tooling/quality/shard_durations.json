@@ -289,7 +289,6 @@
   "packages/application/tests/unit/test_application_import_boundary_unit.py": 0.004,
   "packages/application/tests/unit/test_artifact_evidence_unit.py": 0.18,
   "packages/application/tests/unit/test_catalog_maturity_unit.py": 0.008,
-  "packages/application/tests/unit/test_paper_synchronizer_unit.py": 0.007,
   "packages/application/tests/unit/test_providers_unit.py": 0.106,
   "packages/application/tests/unit/test_signal_package_contract_unit.py": 0.007,
   "packages/backtest/tests/integration/test_backtest_e2e_smoke.py": 0.277,

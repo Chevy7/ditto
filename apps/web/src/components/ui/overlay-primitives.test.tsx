@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sheetVariants } from "./sheet";
+import { Drawer, DrawerContent } from "./drawer";
+import { Sheet, SheetContent, sheetVariants } from "./sheet";
 
 const UI_ROOT = join(process.cwd(), "src/components/ui");
 
@@ -33,8 +34,7 @@ describe("overlay primitives", () => {
 	});
 
 	it("keeps ui Drawer bound to Sheet's viewport-safe desktop width token", () => {
-		const source = readUiSource("drawer.tsx");
-		expect(source).toContain('from "./sheet"');
-		expect(source).toContain("SheetContent as DrawerContent");
+		expect(Drawer).toBe(Sheet);
+		expect(DrawerContent).toBe(SheetContent);
 	});
 });

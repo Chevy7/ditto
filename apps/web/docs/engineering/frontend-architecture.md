@@ -50,7 +50,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
   （openapi-fetch 只能出现在 `src/api`）、`core-api-client-surface-stays-in-transport-zones`
   （真实 `src/api/transport` 及重建的 `src/api/index` 只允许 core API、feature API adapters 和测试消费；
   组件、hooks、workflows 与 main 均无豁免）。错误统一来自无传输依赖的 `src/api/errors`，
-  启动经 `bootstrap`，配置来自 `runtime-config`；type-contract 模块如 `market-contract.ts` 保持可达。
+  启动经 `bootstrap`，配置来自 `runtime-config`；纯类型契约模块保持可达。
   其余规则为 `generated-schema-imports-stay-in-transport-zones`、
   `generated-runtime-contracts-stay-in-core-api` 与 `legacy-api-client-is-forbidden`。
 - Biome（`pnpm run lint` / `task web-lint`）：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
