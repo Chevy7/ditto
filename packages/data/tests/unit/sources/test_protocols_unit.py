@@ -1,6 +1,7 @@
 """Tests for domain-level Fetcher Protocols and SourceRegistry."""
 
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -796,3 +797,60 @@ class TestSourceRegistry:
             assert order.index(anchor) < order.index(ds_key), (
                 f"{anchor} must bootstrap before companion {ds_key}"
             )
+
+    def test_sources_provider_explicit_instances_tushare_factory_and_fred_filter(
+        self, tmp_path: Path
+    ) -> None:
+        """Cover explicit fred/fuyao/cn_bond DI registration & FRED catalog filter."""
+        from typing import Any, cast
+
+        from ditto_data.catalog.macro_indicators import list_fred_indicators
+        from ditto_data.config import DataSourceSettings
+        from ditto_data.di.sources import SourcesProvider, build_lake_source_registry
+        from ditto_data.reference.store import ReferenceStore
+        from ditto_data.sources.protocols import (
+            CnBondYieldProviderPort,
+            FuyaoEmergencySourcePort,
+            SourceId,
+        )
+
+        # list_fred_indicators filters by category & frequency
+        all_ind = list_fred_indicators()
+        assert len(all_ind) > 0
+        sample = all_ind[0]
+        by_cat = list_fred_indicators(category=sample.category)
+        assert sample in by_cat
+        by_freq = list_fred_indicators(frequency=sample.frequency)
+        assert sample in by_freq
+
+        # Explicit fred_source, fuyao_source, cn_bond_provider instances registered
+        stub_fred = _StubFullSource()
+        stub_fuyao = _StubFullSource()
+        stub_bond = cast(CnBondYieldProviderPort, object())
+        reg = build_lake_source_registry(
+            source_settings=DataSourceSettings(tushare_token="tok"),
+            fred_source=cast(Any, stub_fred),
+            fuyao_source=cast(Any, stub_fuyao),
+            cn_bond_provider=stub_bond,
+        )
+        assert reg.get(SourceId.FRED, MacroFetcher) is stub_fred
+        assert reg.get(SourceId.FUYAO, FuyaoEmergencySourcePort) is stub_fuyao
+        assert reg.get(SourceId.CN_BOND, CnBondYieldProviderPort) is stub_bond
+        reg.close()
+
+        # SourcesProvider.source_registry registers lazy TushareSource when token set
+        provider = SourcesProvider()
+        ref = ReferenceStore(tmp_path / "state")
+        gen = provider.source_registry(
+            data_source_settings=DataSourceSettings(tushare_token="tok-di"),
+            reference_store=ref,
+            fred_source=None,
+            fuyao_source=None,
+        )
+        di_reg = next(gen)
+        assert di_reg.has(SourceId.TUSHARE, MetadataFetcher)
+        assert di_reg.has(SourceId.TUSHARE, MarketFetcher)
+        try:
+            next(gen)
+        except StopIteration:
+            pass

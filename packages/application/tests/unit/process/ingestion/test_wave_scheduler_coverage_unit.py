@@ -414,3 +414,29 @@ def test_cli_services_wave_context_closes_source_registry(
             options=cli_facade.HealHolesOptions(is_dry_run=False),
         )
     assert len(close_calls) == 2
+
+    # With Tushare credentials: exercises shared_tushare_wave_client in both CLI paths.
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        cli_facade, "shared_tushare_wave_client", lambda _s: nullcontext()
+    )
+    _, _, _, sched_tok = cli_facade.build_cli_services(
+        data_root=tmp_path / "data_tok",
+        state_root=tmp_path / "state_tok",
+        credentials=cli_facade.LakeCliCredentials(tushare_token="tok-cli"),
+    )
+    tok_ctx = sched_tok._wave_context_factory
+    assert tok_ctx is not None
+    with tok_ctx():
+        pass
+    assert len(close_calls) == 3
+
+    with pytest.raises(RuntimeError, match="heal_failed"):
+        cli_facade.run_cli_heal_holes(
+            data_root=tmp_path / "data_heal_tok",
+            state_root=tmp_path / "state_heal_tok",
+            credentials=cli_facade.LakeCliCredentials(tushare_token="tok-cli"),
+            options=cli_facade.HealHolesOptions(is_dry_run=False),
+        )
+    assert len(close_calls) == 4

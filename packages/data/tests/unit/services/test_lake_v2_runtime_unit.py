@@ -1869,3 +1869,129 @@ def test_runtime_registry_cn_bond_override_and_fail_closed_missing_sources(
     )
     with pytest.raises(SourceConfigurationError, match="FRED"):
         w_missing["rate_us_yield_daily"](date(2026, 6, 5))
+
+
+@pytest.mark.unit
+def test_cross_market_descriptor_helpers_and_unregistered_source_guards(
+    tmp_path: Path,
+) -> None:
+    """Cover cross-market loaders, prior-contract fallbacks, and empty guards."""
+    from ditto_data.ingestion.descriptors.cross_market import (
+        _load_prior_dominant_contracts,
+        load_bootstrap_cn_futures,
+        load_persisted_cn_futures_range,
+        load_prior_cn_futures_dominant_contracts,
+    )
+    from ditto_data.lake.reader import LakePartitionReader
+    from ditto_data.lake.writer import LakePartitionWriter
+    from ditto_data.sources.registry import SourceRegistry
+
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    reader = LakePartitionReader(lake_root)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+
+    # Empty / None reader guards
+    assert (
+        load_prior_cn_futures_dominant_contracts(None, before_date=date(2026, 6, 5))
+        == {}
+    )
+    assert (
+        load_prior_cn_futures_dominant_contracts(reader, before_date=date(2026, 6, 5))
+        == {}
+    )
+    assert (
+        load_persisted_cn_futures_range(
+            None, start_date=date(2026, 1, 1), end_date=date(2026, 6, 5)
+        )
+        is None
+    )
+    assert (
+        load_persisted_cn_futures_range(
+            reader, start_date=date(2026, 1, 1), end_date=date(2026, 6, 5)
+        )
+        is None
+    )
+    assert (
+        load_bootstrap_cn_futures(
+            fut_cn_by_year=None,
+            expected_years=(2025, 2026),
+            lake_reader=reader,
+            date_range=(date(2025, 1, 1), date(2026, 6, 5)),
+        )
+        is None
+    )
+    assert _load_prior_dominant_contracts(None, before_date=date(2026, 6, 5)) == {}
+    assert _load_prior_dominant_contracts(reader, before_date=date(2026, 6, 5)) == {}
+
+    # Persisted fut_cn_bar_daily + in-memory merge in load_bootstrap_cn_futures
+    disk_df = pl.DataFrame(
+        {
+            "instrument_id": [9001],
+            "trade_date": [date(2025, 12, 31)],
+            "open": [4000.0],
+            "high": [4050.0],
+            "low": [3980.0],
+            "close": [4020.0],
+            "settle": [4015.0],
+            "pre_close": [4000.0],
+            "pre_settle": [4000.0],
+            "change_rate": [0.005],
+            "volume": [1000.0],
+            "amount": [4e7],
+            "open_interest": [5000.0],
+            "dominant_contract": ["IF2603.CFX"],
+            "roll_flag": [False],
+        }
+    )
+    writer.write_partition(
+        "fut_cn_bar_daily",
+        disk_df,
+        partition_key="2025",
+        source="test",
+    )
+    prior_dom = load_prior_cn_futures_dominant_contracts(
+        reader, before_date=date(2026, 1, 5)
+    )
+    assert prior_dom == {9001: "IF2603.CFX"}
+    persisted = load_persisted_cn_futures_range(
+        reader, start_date=date(2025, 1, 1), end_date=date(2025, 12, 31)
+    )
+    assert persisted is not None
+    assert persisted.height == 1
+
+    mem_df = disk_df.with_columns(
+        pl.lit(date(2026, 1, 5)).alias("trade_date"),
+        pl.lit("IF2606.CFX").alias("dominant_contract"),
+    )
+    merged = load_bootstrap_cn_futures(
+        fut_cn_by_year={2026: mem_df},
+        expected_years=(2025, 2026),
+        lake_reader=reader,
+        date_range=(date(2025, 1, 1), date(2026, 12, 31)),
+    )
+    assert merged is not None
+    assert merged.height == 2
+
+    # Unregistered BINANCE / YAHOO return empty frames in bootstrap without crashing
+    empty_reg = SourceRegistry()
+    boot = build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=DataSourceSettings(tushare_token="tok"),
+        source_registry=empty_reg,
+        year_range=(2012, 2012),
+    )
+    assert boot.yearly_dataset_fetcher("crypto_bar_daily", 2012).is_empty()
+    assert boot.yearly_dataset_fetcher("fut_global_bar_daily", 2012).is_empty()
+
+    boot_2025 = build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=DataSourceSettings(tushare_token="tok"),
+        source_registry=empty_reg,
+        year_range=(2025, 2025),
+    )
+    assert boot_2025.yearly_dataset_fetcher("crypto_bar_daily", 2025).is_empty()
