@@ -1162,3 +1162,79 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
         journal.close()
         pool.close_all()
         meta_pool.close_all()
+
+
+def test_get_calendar_fails_closed_when_persisted_review_row_is_tampered(
+    tmp_path: Path,
+) -> None:
+    """Tampered SQLite account_period_review fails closed as AppValidationError."""
+    from ditto_analysis.research.reviews import AccountPeriodReview
+    from ditto_analysis.storage.sqlite.research import (
+        SQLiteAccountPeriodReviewStore,
+        SQLiteNextDayPlanStore,
+    )
+    from ditto_application.exceptions import AppValidationError
+    from ditto_platform.foundation import SQLiteClient
+
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
+    pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    try:
+        journal.create_account(
+            AccountDefinition(
+                account_id="manual-tamper",
+                kind=AccountKind.MANUAL,
+                name="Manual Tamper",
+                opened_at=_NOW,
+            )
+        )
+        strat_store = SQLiteStrategySpecStore(pool)
+        strat_store.init_schema()
+        sig_store = SQLiteEodSignalStore(pool)
+        sig_store.init_schema()
+        veto_store = SQLiteSignalVetoStore(control.state_root / "vetoes.sqlite")
+        client = SQLiteClient(pool)
+        plan_store = SQLiteNextDayPlanStore(client)
+        plan_store.init_schema()
+        rev_store = SQLiteAccountPeriodReviewStore(client)
+        rev_store.init_schema()
+        rev_store.save(
+            AccountPeriodReview(
+                account_kind="manual",
+                account_id="manual-tamper",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 6),
+                judgment="正常复盘",
+                deviation="无偏差",
+                improvement="保持纪律",
+                created_at=_NOW,
+                evidence_ids=(f"manual-history:sha256:{'a' * 64}",),
+            )
+        )
+        with pool.get_connection() as conn:
+            conn.execute(
+                "UPDATE account_period_review SET payload_json = '{\"bad\":1}'"
+            )
+            conn.commit()
+        cockpit_svc = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            strategy_store=strat_store,
+            readers=ReviewCockpitReaders(
+                plan_reader=plan_store,
+                review_reader=rev_store,
+                veto_store=veto_store,
+            ),
+        )
+        with pytest.raises(AppValidationError) as exc_info:
+            cockpit_svc.get_calendar(
+                account_id="manual-tamper",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 10),
+            )
+        assert exc_info.value.error_code == "ACCOUNT_REVIEW_INTEGRITY_INVALID"
+    finally:
+        journal.close()
+        pool.close_all()

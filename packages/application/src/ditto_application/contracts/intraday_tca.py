@@ -1,33 +1,16 @@
-"""Narrow I/O and isolated-runner contracts for review export and drift checks."""
+"""Narrow intraday TCA read port for periodic Markdown review export."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
-
-from ditto_analysis.review_cockpit.alpha_waterfall import (
-    DriftBlockedOrder,
-    DriftTradeFill,
-)
 
 __all__ = [
     "IntradayTcaBucketLike",
     "IntradayTcaLoaderPort",
     "IntradayTcaReportLike",
-    "IsolatedTrack2Snapshot",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class IsolatedTrack2Snapshot:
-    """Zero-side-effect Track 2 backtest output used for drift reconciliation."""
-
-    run_id: str
-    nav_series: tuple[tuple[str, float], ...]
-    fills: tuple[DriftTradeFill, ...]
-    blocked_orders: tuple[DriftBlockedOrder, ...]
 
 
 class IntradayTcaBucketLike(Protocol):

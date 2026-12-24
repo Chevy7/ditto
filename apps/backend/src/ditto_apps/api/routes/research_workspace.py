@@ -425,9 +425,7 @@ async def compute_factor_concentration_ablation(
         service.compute_concentration_ablation,
         AppConcentrationAblationRequest(
             monthly_points=(
-                tuple(p.model_dump() for p in body.monthly_points)
-                if body.monthly_points is not None
-                else None
+                tuple(body.monthly_points) if body.monthly_points is not None else None
             ),
             expression=body.expression,
             start_date=body.start_date,

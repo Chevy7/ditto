@@ -1,10 +1,10 @@
-"""App Query 层 DI Provider — 组合/账本对比与复盘驾驶舱服务注册。"""
+"""App Query 层 DI Provider — 组合/账本对比与复盘驾驶舱只读查询服务注册。"""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 
-from dishka import Provider, Scope, provide
+from dishka import Provider, Scope, alias, provide
 from ditto_analysis.research.judgments import ResearchJudgmentStorePort
 from ditto_analysis.research.plans import NextDayPlanStorePort
 from ditto_analysis.research.reviews import AccountPeriodReviewStorePort
@@ -20,38 +20,17 @@ from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.specs.store import (
-    SQLiteEodSignalStore,
-    SQLiteStrategySpecStore,
+    EodSignalStorePort,
+    StrategySpecStorePort,
 )
 
-from ditto_application.contracts.account_review import (
-    AccountPeriodReviewReader,
-    AccountPeriodReviewRecorder,
-)
-from ditto_application.contracts.intraday_tca import (
-    IntradayTcaLoaderPort,
-    IsolatedTrack2Snapshot,
-)
-from ditto_application.contracts.next_day_plan import (
-    NextDayPlanReader,
-    NextDayPlanRecorder,
-)
-from ditto_application.contracts.research_judgment import (
-    ResearchJudgmentReader,
-    ResearchJudgmentRecorder,
-)
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
+from ditto_application.contracts.intraday_tca import IntradayTcaLoaderPort
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
-)
-from ditto_application.processes.markets.record_next_day_plan import (
-    RecordNextDayPlan,
-)
-from ditto_application.processes.portfolio.record_account_review import (
-    RecordAccountPeriodReview,
-)
-from ditto_application.processes.research.record_research_judgment import (
-    JudgmentStrategyVersionReader,
-    RecordResearchJudgment,
 )
 from ditto_application.processes.risk.projection_types import (
     DailyDecisionProjectionReader,
@@ -101,7 +80,6 @@ from ditto_application.queries.review_cockpit import (
 from ditto_application.queries.review_markdown_export import (
     ReviewMarkdownExportQueryService,
 )
-from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
@@ -110,9 +88,22 @@ __all__ = ["AppPortfolioQueryProvider"]
 
 
 class AppPortfolioQueryProvider(Provider):
-    """App Query 层 DI Provider — 组合/账本对比与复盘驾驶舱服务注册。"""
+    """App Query 层 DI Provider — 组合/账本对比与复盘驾驶舱只读查询服务注册。"""
 
     scope = Scope.APP
+
+    account_period_review_reader = alias(
+        source=AccountPeriodReviewStorePort,
+        provides=AccountPeriodReviewReader,
+    )
+    next_day_plan_reader = alias(
+        source=NextDayPlanStorePort,
+        provides=NextDayPlanReader,
+    )
+    research_judgment_reader = alias(
+        source=ResearchJudgmentStorePort,
+        provides=ResearchJudgmentReader,
+    )
 
     @provide
     def strategy_signal_suggestion_query(
@@ -224,20 +215,6 @@ class AppPortfolioQueryProvider(Provider):
         return NullDailyDecisionProjectionReader()
 
     @provide
-    def account_period_review_recorder(
-        self, store: AccountPeriodReviewStorePort
-    ) -> AccountPeriodReviewRecorder:
-        """Bind append-only review persistence to the application write port."""
-        return store
-
-    @provide
-    def account_period_review_reader(
-        self, store: AccountPeriodReviewStorePort
-    ) -> AccountPeriodReviewReader:
-        """Bind exact review reads to the application read port."""
-        return store
-
-    @provide
     def account_period_review_query(
         self, reader: AccountPeriodReviewReader
     ) -> AccountPeriodReviewQueryService:
@@ -245,63 +222,9 @@ class AppPortfolioQueryProvider(Provider):
         return AccountPeriodReviewQueryService(reader)
 
     @provide
-    def record_account_period_review(
-        self,
-        recorder: AccountPeriodReviewRecorder,
-        judgment_reader: ResearchJudgmentReader,
-    ) -> RecordAccountPeriodReview:
-        """Provide the review recording process with the server wall clock."""
-        return RecordAccountPeriodReview(
-            recorder=recorder,
-            clock=lambda: datetime.now(UTC),
-            judgment_reader=judgment_reader,
-        )
-
-    @provide
-    def next_day_plan_recorder(
-        self, store: NextDayPlanStorePort
-    ) -> NextDayPlanRecorder:
-        """Bind append-only plan persistence to the application write port."""
-        return store
-
-    @provide
-    def next_day_plan_reader(self, store: NextDayPlanStorePort) -> NextDayPlanReader:
-        """Bind exact plan reads to the application read port."""
-        return store
-
-    @provide
     def next_day_plan_query(self, reader: NextDayPlanReader) -> NextDayPlanQueryService:
         """Provide exact persisted-plan reads for the market routes."""
         return NextDayPlanQueryService(reader)
-
-    @provide
-    def record_next_day_plan(
-        self,
-        recorder: NextDayPlanRecorder,
-        judgment_reader: ResearchJudgmentReader,
-        review_reader: AccountPeriodReviewReader,
-    ) -> RecordNextDayPlan:
-        """Provide the plan recording process with the server wall clock."""
-        return RecordNextDayPlan(
-            recorder=recorder,
-            clock=lambda: datetime.now(UTC),
-            judgment_reader=judgment_reader,
-            review_reader=review_reader,
-        )
-
-    @provide
-    def research_judgment_recorder(
-        self, store: ResearchJudgmentStorePort
-    ) -> ResearchJudgmentRecorder:
-        """Bind append-only judgment persistence to the application write port."""
-        return store
-
-    @provide
-    def research_judgment_reader(
-        self, store: ResearchJudgmentStorePort
-    ) -> ResearchJudgmentReader:
-        """Bind exact judgment reads to the application read port."""
-        return store
 
     @provide
     def research_judgment_query(
@@ -309,26 +232,6 @@ class AppPortfolioQueryProvider(Provider):
     ) -> ResearchJudgmentQueryService:
         """Provide exact persisted-judgment reads for the research routes."""
         return ResearchJudgmentQueryService(reader)
-
-    @provide
-    def judgment_strategy_version_reader(
-        self, strategy_query: StrategyQueryFacade
-    ) -> JudgmentStrategyVersionReader:
-        """Satisfy the process read port from the strategy query facade."""
-        return strategy_query
-
-    @provide
-    def record_research_judgment(
-        self,
-        recorder: ResearchJudgmentRecorder,
-        strategy_version_reader: JudgmentStrategyVersionReader,
-    ) -> RecordResearchJudgment:
-        """Provide the judgment recording process with the server wall clock."""
-        return RecordResearchJudgment(
-            recorder=recorder,
-            clock=lambda: datetime.now(UTC),
-            strategy_version_reader=strategy_version_reader,
-        )
 
     @provide
     def review_cockpit_readers(
@@ -349,8 +252,8 @@ class AppPortfolioQueryProvider(Provider):
         self,
         journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        signal_store: SQLiteEodSignalStore,
-        strategy_store: SQLiteStrategySpecStore,
+        signal_store: EodSignalStorePort,
+        strategy_store: StrategySpecStorePort,
         readers: ReviewCockpitReaders,
     ) -> ReviewCockpitQueryService:
         """Provide quantitative x PA/ICT/Wyckoff Review Cockpit query service."""
@@ -366,11 +269,11 @@ class AppPortfolioQueryProvider(Provider):
     @provide
     def drift_backtest_backends(
         self,
-        strategy_store: SQLiteStrategySpecStore,
+        strategy_store: StrategySpecStorePort,
         lake_market: LakeMarketReader,
         dual_speed: DualSpeedBacktestService,
         backtest_query: BacktestQueryFacade,
-        signal_store: SQLiteEodSignalStore,
+        signal_store: EodSignalStorePort,
     ) -> DriftBacktestBackends:
         """Provide isolated Track 2 and persisted run backends for drift checks."""
 
@@ -410,7 +313,7 @@ class AppPortfolioQueryProvider(Provider):
         paper_store: PaperSessionStorePort,
         lake_query: LakeQueryService,
         catalog_store: LakeCatalogStore,
-        strategy_store: SQLiteStrategySpecStore,
+        strategy_store: StrategySpecStorePort,
         backends: DriftBacktestBackends,
     ) -> LiveBacktestDriftQueryService:
         """Provide Live/Paper vs Backtest daily drift reconciliation service."""
@@ -460,7 +363,7 @@ class AppPortfolioQueryProvider(Provider):
         self,
         journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        strategy_store: SQLiteStrategySpecStore,
+        strategy_store: StrategySpecStorePort,
         factor_lab: FactorLabService,
     ) -> PortfolioRiskOverviewQueryService:
         """Provide live portfolio concentration & active factor IC health service."""

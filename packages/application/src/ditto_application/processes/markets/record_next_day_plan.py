@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.research.plans import (
     NextDayPlan,
     PlanCandidateNote,
@@ -154,7 +155,17 @@ class RecordNextDayPlan:
         """Fail closed: a cited source review must already be saved."""
         if value is None:
             return None
-        if self._review_reader.get(value) is None:
+        try:
+            found = self._review_reader.get(value)
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppCommandError(
+                str(exc),
+                details={
+                    "code": "ACCOUNT_REVIEW_INTEGRITY_INVALID",
+                    "reason": "account_review_integrity_invalid",
+                },
+            ) from exc
+        if found is None:
             raise AppCommandError(
                 f"Source review has never been saved: {value}",
                 details={

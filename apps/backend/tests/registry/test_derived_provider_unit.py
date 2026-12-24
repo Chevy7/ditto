@@ -10,7 +10,6 @@ from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.queries.derived import DerivedQueryFacade
-from ditto_application.queries.source import SourceDataPort
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_data.di import (
@@ -102,10 +101,6 @@ class _ProtocolAdapterProvider(Provider):
     @provide
     def instrument_store_protocol(self) -> InstrumentStoreProtocol:
         return MagicMock(spec=InstrumentStoreProtocol)
-
-    @provide
-    def source_data_port(self) -> SourceDataPort:
-        return MagicMock(spec=SourceDataPort)
 
 
 def _make_full_container():
@@ -201,8 +196,6 @@ class TestStorageProviderWiring:
         }
         provide_methods = all_methods - base_methods
         expected = {
-            "research_catalog_reader",
-            "research_catalog_writer",
             "research_workspace_store",
             "next_day_plan_store",
             "next_day_plan_store_port",

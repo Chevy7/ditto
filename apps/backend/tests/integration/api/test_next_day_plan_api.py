@@ -334,5 +334,25 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
                 json={**_body(), "source_review_id": "research-judgment:sha256:x"},
             )
             assert malformed.status_code == 422
+
+            # Tampered persisted account_period_review fails closed as 422
+            # ACCOUNT_REVIEW_INTEGRITY_INVALID instead of leaking raw AnalysisError.
+            with pool.get_connection() as conn:
+                conn.execute(
+                    "UPDATE account_period_review SET payload_json = '{\"bad\":1}' "
+                    "WHERE review_id = ?",
+                    (review_id,),
+                )
+                conn.commit()
+            tampered = web.post(
+                "/api/v1/markets/next-day-plans",
+                json={
+                    **_body(),
+                    "next_day_plan": "篡改复盘引用校验",
+                    "source_review_id": review_id,
+                },
+            )
+            assert tampered.status_code == 422, tampered.text
+            assert tampered.json()["error_code"] == "ACCOUNT_REVIEW_INTEGRITY_INVALID"
     finally:
         pool.close_all()

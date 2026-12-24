@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.review_cockpit.alpha_waterfall import (
     ExecutionAlphaWaterfall,
     OverrideTradeInput,
@@ -706,6 +707,12 @@ class ReviewCockpitQueryService:
                 start_date=start_date,
                 end_date=end_date,
             )
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="ACCOUNT_REVIEW_INTEGRITY_INVALID",
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
         except ValueError as exc:
             raise AppValidationError(
                 str(exc),

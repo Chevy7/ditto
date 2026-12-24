@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -14,11 +13,8 @@ import numpy as np
 import polars as pl
 import pytest
 from ditto_analysis.research.backtest_divergence import (
-    BacktestDivergenceAnalysis,
-    DailyHoldingImpactInput,
     NavPointInput,
     TradeCostInput,
-    analyze_backtest_divergence,
 )
 from ditto_analysis.research.blind_replay import BlindReplayBar
 from ditto_analysis.review_cockpit.alpha_waterfall import (
@@ -646,37 +642,8 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         pool.close_all()
 
 
-def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
     """N3-8: BacktestDivergenceQueryService reconstructs real holding_impacts."""
-    captured: dict[str, Any] = {}
-
-    def _spy_analyze(
-        *,
-        baseline_nav: Sequence[NavPointInput],
-        variant_nav: Sequence[NavPointInput],
-        baseline_trades: Sequence[TradeCostInput] = (),
-        variant_trades: Sequence[TradeCostInput] = (),
-        holding_impacts: Sequence[DailyHoldingImpactInput] = (),
-        significance_threshold_pp: float = 0.15,
-        post_window_days: int = 5,
-    ) -> BacktestDivergenceAnalysis:
-        captured["holding_impacts"] = holding_impacts
-        return analyze_backtest_divergence(
-            baseline_nav=baseline_nav,
-            variant_nav=variant_nav,
-            baseline_trades=baseline_trades,
-            variant_trades=variant_trades,
-            holding_impacts=holding_impacts,
-            significance_threshold_pp=significance_threshold_pp,
-            post_window_days=post_window_days,
-        )
-
-    monkeypatch.setattr(
-        "ditto_application.queries.backtest_divergence.analyze_backtest_divergence",
-        _spy_analyze,
-    )
 
     @dataclass(frozen=True)
     class _FakeRun:
@@ -686,7 +653,8 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts(
     facade.get_run.side_effect = lambda rid: _FakeRun(strategy_id=f"s-{rid}")
     facade.get_nav_series.side_effect = lambda rid: [
         {"trade_date": "2026-06-01", "nav": 100.0},
-        {"trade_date": "2026-06-02", "nav": 100.0 if rid == "b" else 102.0},
+        {"trade_date": "2026-06-02", "nav": 100.0 if rid == "b" else 120.0},
+        {"trade_date": "2026-06-03", "nav": 100.0 if rid == "b" else 150.0},
     ]
     facade.get_report.side_effect = lambda rid: (
         {
@@ -711,9 +679,13 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts(
     lake.query.side_effect = lambda ds, **_: (
         pl.DataFrame(
             {
-                "instrument_id": [600519, 600519],
-                "trade_date": [date(2026, 6, 1), date(2026, 6, 2)],
-                "close": [10.0, 12.0],
+                "instrument_id": [600519, 600519, 600519],
+                "trade_date": [
+                    date(2026, 6, 1),
+                    date(2026, 6, 2),
+                    date(2026, 6, 3),
+                ],
+                "close": [10.0, 12.0, 15.0],
             }
         )
         if ds == "eq_bar_daily"
@@ -737,11 +709,13 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts(
         lake_query=lake,
         reference_store=ctrl,
     )
-    svc.compare_runs(baseline_run_id="b", variant_run_id="v")
-    impacts = captured["holding_impacts"]
-    assert len(impacts) == 1
-    assert impacts[0].symbol == "600519.SH"
-    assert impacts[0].return_impact_pp == pytest.approx(20.0, abs=1e-6)
+    result = svc.compare_runs(baseline_run_id="b", variant_run_id="v")
+    assert result.analysis.first_divergence_date == "2026-06-02"
+    assert len(result.analysis.post_5d_impact_contributors) == 1
+    assert result.analysis.post_5d_impact_contributors[0].symbol == "600519.SH"
+    assert result.analysis.post_5d_impact_contributors[0].impact_pp == pytest.approx(
+        25.0, abs=1e-6
+    )
 
 
 def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard() -> (

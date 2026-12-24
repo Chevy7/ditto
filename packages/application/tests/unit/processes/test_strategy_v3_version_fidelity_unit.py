@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.contracts.intraday_tca import IsolatedTrack2Snapshot
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.processes.strategy.portfolio_service import (
     StrategyPortfolioDeps,
     StrategyPortfolioService,

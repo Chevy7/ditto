@@ -20,17 +20,14 @@ from ditto_features.services import (
     DerivedQueryService,
 )
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
-from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import CapitalProfileQueryFacade
-from ditto_application.queries.commodity import CommodityQueryFacade
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.fundamental import FundamentalQueryFacade
-from ditto_application.queries.fx import FXQueryFacade
 from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
 from ditto_application.queries.macro import MacroQueryFacade
@@ -46,7 +43,6 @@ from ditto_application.queries.market_context_source import (
     PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryPort,
@@ -194,18 +190,6 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
-    def source_query_facade(
-        self,
-        source_data: SourceDataPort,
-        metadata_service: MetadataService,
-    ) -> SourceQueryFacade:
-        """数据源查询 facade — 通过 Protocol 获取 source 数据."""
-        return SourceQueryFacade(
-            source_data=source_data,
-            metadata_service=metadata_service,
-        )
-
-    @provide
     def metadata_query_facade(
         self,
         metadata_service: MetadataService,
@@ -266,28 +250,6 @@ class AppMarketQueryProvider(Provider):
     ) -> MacroQueryFacade:
         """宏观查询 facade — 隐藏 MacroQuery 和枚举类型."""
         return MacroQueryFacade(macro_service=macro_service, lake_market=lake_market)
-
-    @provide
-    def fx_query_facade(
-        self,
-        market_service: MarketService,
-        reference_store: ReferenceReaderPort,
-    ) -> FXQueryFacade:
-        """外汇查询 facade — 经 ReferenceReaderPort 解析 FX 代码与别名."""
-        return FXQueryFacade(
-            market_service=market_service, reference_store=reference_store
-        )
-
-    @provide
-    def commodity_query_facade(
-        self,
-        market_service: MarketService,
-        reference_store: ReferenceReaderPort,
-    ) -> CommodityQueryFacade:
-        """商品查询 facade — 经 ReferenceReaderPort 解析商品/贵金属代码与别名."""
-        return CommodityQueryFacade(
-            market_service=market_service, reference_store=reference_store
-        )
 
     @provide
     def universe_query_facade(

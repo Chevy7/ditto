@@ -9,8 +9,6 @@ from ditto_analysis.research.reviews import AccountPeriodReviewStorePort
 from ditto_analysis.storage.sqlite.research import (
     SQLiteAccountPeriodReviewStore,
     SQLiteNextDayPlanStore,
-    SQLiteResearchCatalogReader,
-    SQLiteResearchCatalogWriter,
     SQLiteResearchJudgmentStore,
     SqliteResearchWorkspaceStore,
 )
@@ -20,25 +18,9 @@ __all__ = ["AnalysisStorageProvider"]
 
 
 class AnalysisStorageProvider(Provider):
-    """研究存储 Provider — SQLite catalog 读写与域服务."""
+    """研究存储 Provider — workstation SQLite 持久化装配."""
 
     scope = Scope.APP
-
-    @provide
-    def research_catalog_reader(
-        self,
-        sqlite_client: SQLiteClient,
-    ) -> SQLiteResearchCatalogReader:
-        """Research 控制面读取器."""
-        return SQLiteResearchCatalogReader(sqlite_client)
-
-    @provide
-    def research_catalog_writer(
-        self,
-        sqlite_client: SQLiteClient,
-    ) -> SQLiteResearchCatalogWriter:
-        """Research 控制面写入器."""
-        return SQLiteResearchCatalogWriter(sqlite_client)
 
     @provide
     def next_day_plan_store(

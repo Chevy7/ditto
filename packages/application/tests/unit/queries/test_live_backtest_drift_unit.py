@@ -10,11 +10,7 @@ from typing import cast
 
 import polars as pl
 import pytest
-from ditto_analysis.review_cockpit.alpha_waterfall import (
-    LiveBacktestDriftInput,
-    compute_live_backtest_drift,
-)
-from ditto_application.contracts.intraday_tca import IsolatedTrack2Snapshot
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.live_backtest_drift import (
@@ -547,16 +543,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 )
             ],
         )
-        captured_inputs: list[LiveBacktestDriftInput] = []
-
-        def _spy_drift(inputs: LiveBacktestDriftInput):
-            captured_inputs.append(inputs)
-            return compute_live_backtest_drift(inputs)
-
-        monkeypatch.setattr(
-            "ditto_application.queries.live_backtest_drift.compute_live_backtest_drift",
-            _spy_drift,
-        )
         svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
@@ -571,12 +557,10 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
         view = svc.get_drift(paper_account_id="paper-2", backtest_run_id="run-ok")
         assert view.backtest_source == "persisted_run"
         assert view.strategy_id == "s-live"
-        assert len(captured_inputs) == 1
-        last_input = captured_inputs[-1]
-        assert len(last_input.blocked_orders) == 1
-        assert last_input.blocked_orders[0].is_halt_or_limit is True
-        assert (date(2026, 5, 4), 101) in last_input.halt_or_limit_days
-        assert (date(2026, 5, 5), 101) in last_input.halt_or_limit_days
+        assert view.report.aligned_days == 1
+        assert view.report.daily_points[0].trade_date == date(2026, 5, 5)
+        assert view.report.daily_points[0].backtest_nav == pytest.approx(101_000.0)
+        assert view.report.identity_error == pytest.approx(0.0, abs=1e-12)
 
         # Non-overlapping isolated Track 2 snapshot triggers aligned_days fallback
         paper_store.upsert_auto_follow_binding(

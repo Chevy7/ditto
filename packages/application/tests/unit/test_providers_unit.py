@@ -41,7 +41,6 @@ from ditto_application.providers.portfolio import AppPortfolioQueryProvider
 from ditto_application.providers.strategy import AppStrategyQueryProvider
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
-from ditto_application.queries.source import SourceDataPort
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di import (
@@ -272,10 +271,6 @@ class _ProtocolAdapterProvider(Provider):
     def instrument_store_protocol(self) -> InstrumentStoreProtocol:
         return MagicMock(spec=InstrumentStoreProtocol)
 
-    @provide
-    def source_data_port(self) -> SourceDataPort:
-        return MagicMock(spec=SourceDataPort)
-
 
 # ---------------------------------------------------------------------------
 # 结构测试:验证 Provider 类拥有正确的 provide 方法
@@ -329,13 +324,10 @@ class TestAppProviderStructure:
             "factor_evaluation_facade",
             "derived_query_facade",
             "market_query_facade",
-            "source_query_facade",
             "metadata_query_facade",
             "capital_query_facade",
             "fundamental_query_facade",
             "macro_query_facade",
-            "fx_query_facade",
-            "commodity_query_facade",
             "universe_query_facade",
             "ingestion_status_query_facade",
         }

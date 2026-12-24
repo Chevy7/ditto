@@ -107,7 +107,7 @@ from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
 
 from ditto_application.contracts.core import CostConfig
-from ditto_application.contracts.intraday_tca import IsolatedTrack2Snapshot
+from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import (
     AppCommandError,
     AppProcessError,

@@ -20,8 +20,6 @@ from ditto_application.commands.backtest import (
     CancelRunCommand,
     CancelRunHandler,
     CostConfig,
-    ResumeRunCommand,
-    ResumeRunHandler,
     RetryRunCommand,
     RetryRunHandler,
     parse_candidate_parameters,
@@ -40,7 +38,6 @@ from ditto_strategy.alpha.specs import (
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
 from ditto_strategy.services.strategy_run_service import (
-    StrategyRunCheckpointStore,
     StrategyRunLifecycleStore,
 )
 
@@ -766,159 +763,6 @@ class TestRetryRunHandler:
         assert call_kwargs["strategy_version"] == "2"
 
 
-class TestResumeRunHandler:
-    """Tests for ResumeRunHandler — checkpoint guard + resumed config."""
-
-    def test_resume_cancelled_run_from_checkpoint(self) -> None:
-        """可恢复 checkpoint 应创建 child run，并从 resume_from 继续提交。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = _make_run_record(
-            status="cancelled",
-            config_json=(
-                '{"start_date":"2025-01-01","end_date":"2025-03-31",'
-                '"initial_cash":1000000.0,"parameter_overrides":["top_k=3"],'
-                '"allow_experimental_data":true}'
-            ),
-        )
-        checkpoint_svc.get_latest_checkpoint.return_value = _make_checkpoint_record()
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        new_id = handler.handle(ResumeRunCommand(run_id="abc123"))
-
-        run_svc.create_run.assert_called_once()
-        call_kwargs = run_svc.create_run.call_args.kwargs
-        assert call_kwargs["strategy_id"] == "momentum-etf"
-        assert call_kwargs["strategy_version"] == "1"
-        assert call_kwargs["mode"] == "backtest"
-        assert call_kwargs["parent_run_id"] == "abc123"
-        assert new_id
-
-        import json
-
-        config = json.loads(call_kwargs["config_json"])
-        assert config["start_date"] == "2025-02-03"
-        assert config["end_date"] == "2025-03-31"
-        assert config["initial_cash"] == 1_000_000.0
-        assert config["parameter_overrides"] == ["top_k=3"]
-        assert config["allow_experimental_data"] is True
-        assert config["resume_from_run_id"] == "abc123"
-        assert config["resume_checkpoint_trade_date"] == "2025-01-31"
-        assert config["resume_checkpoint_completed_days"] == 21
-        assert config["resume_checkpoint_nav"] == 1_020_000.0
-        assert config["resume_account_state_json"] == (
-            '{"cash_available":920000.0,"cash_settled":900000.0,'
-            '"cash_frozen":20000.0,"positions":[]}'
-        )
-        assert config["resume_account_state_hash"] == "sha256:account-state"
-        assert config["resume_settlement_state_json"] == (
-            '{"frozen_quantities":[{"instrument_id":1,'
-            '"quantity":1000,"settle_date":"2026-03-03"}]}'
-        )
-        assert config["resume_settlement_state_hash"] == "sha256:settlement-state"
-        assert config["resume_runtime_state_json"] == (
-            '{"delayed_signals":[{"cash_target":0.5,'
-            '"positions":[{"instrument_id":1,"target_weight":0.5}],'
-            '"queue_index":0,"run_id":"abc123","strategy_id":"momentum-etf",'
-            '"trade_date":"2025-01-31"}],'
-            '"pending_orders":[{"average_fill_price":null,'
-            '"client_order_id":"order-001","direction":"buy",'
-            '"filled_price":null,"filled_quantity":0,"instrument_id":1,'
-            '"leaves_quantity":300,"order_type":"market","price":null,'
-            '"quantity":300,"status":"submitted","stop_price":null,'
-            '"trade_date":"2025-01-31"}]}'
-        )
-        assert config["resume_runtime_state_hash"] == "sha256:runtime-state"
-
-    def test_resume_failed_run_from_checkpoint(self) -> None:
-        """failed 状态也允许从 checkpoint 恢复。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = _make_run_record(
-            status="failed",
-            config_json='{"start_date":"2025-01-01","end_date":"2025-03-31"}',
-        )
-        checkpoint_svc.get_latest_checkpoint.return_value = _make_checkpoint_record()
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        new_id = handler.handle(ResumeRunCommand(run_id="abc123"))
-
-        assert new_id
-        run_svc.create_run.assert_called_once()
-
-    def test_resume_rejects_missing_checkpoint(self) -> None:
-        """没有 checkpoint 的运行不能伪装成 resume。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = _make_run_record(
-            status="cancelled",
-            config_json='{"start_date":"2025-01-01","end_date":"2025-03-31"}',
-        )
-        checkpoint_svc.get_latest_checkpoint.return_value = None
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        with pytest.raises(AppCommandError, match="No resumable checkpoint"):
-            handler.handle(ResumeRunCommand(run_id="abc123"))
-        run_svc.create_run.assert_not_called()
-
-    def test_resume_rejects_final_checkpoint(self) -> None:
-        """最终 checkpoint 没有 resume_from，不能再恢复。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = _make_run_record(
-            status="cancelled",
-            config_json='{"start_date":"2025-01-01","end_date":"2025-03-31"}',
-        )
-        checkpoint_svc.get_latest_checkpoint.return_value = _make_checkpoint_record(
-            resume_from=None,
-        )
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        with pytest.raises(AppCommandError, match="No resumable checkpoint"):
-            handler.handle(ResumeRunCommand(run_id="abc123"))
-        run_svc.create_run.assert_not_called()
-
-    def test_resume_pending_rejected(self) -> None:
-        """pending 状态不允许恢复。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = _make_run_record(status="pending")
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        with pytest.raises(AppCommandError, match="Cannot resume"):
-            handler.handle(ResumeRunCommand(run_id="abc123"))
-        checkpoint_svc.get_latest_checkpoint.assert_not_called()
-        run_svc.create_run.assert_not_called()
-
-    def test_resume_not_found(self) -> None:
-        """运行不存在抛 typed command error。"""
-        run_svc = Mock(spec=StrategyRunLifecycleStore)
-        checkpoint_svc = Mock(spec=StrategyRunCheckpointStore)
-        run_svc.get_run.return_value = None
-        handler = ResumeRunHandler(
-            run_service=run_svc,
-            checkpoint_reader=checkpoint_svc,
-        )
-
-        with pytest.raises(AppCommandError, match="Run not found"):
-            handler.handle(ResumeRunCommand(run_id="missing"))
-
-
 def test_historical_retry_keeps_original_request_and_replays_one_child(
     mock_catalog_service: Mock,
     mock_factor_bridge: Mock,
@@ -987,21 +831,6 @@ def test_historical_retry_keeps_original_request_and_replays_one_child(
         "csi_etf_broad",
     )
     assert records[first].parent_run_id == record.run_id
-
-
-def test_resume_rejects_a_mismatched_workbench_code_identity() -> None:
-    runs = Mock(spec=StrategyRunLifecycleStore)
-    checkpoints = Mock(spec=StrategyRunCheckpointStore)
-    runs.get_run.return_value = _make_run_record(
-        status="cancelled",
-        config_json='{"workbench_code_version":"original"}',
-    )
-    checkpoints.get_latest_checkpoint.return_value = _make_checkpoint_record()
-    handler = ResumeRunHandler(run_service=runs, checkpoint_reader=checkpoints)
-
-    with pytest.raises(AppCommandError, match="Checkpoint code identity differs"):
-        handler.handle(ResumeRunCommand(run_id="abc123", workbench_code_version="new"))
-    runs.create_run.assert_not_called()
 
 
 def test_parse_candidate_parameters_rejects_non_finite_json_constants() -> None:

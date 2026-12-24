@@ -31,7 +31,6 @@ from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from ditto_strategy.services.strategy_run_service import (
-    StrategyRunCheckpointStore,
     StrategyRunLifecycleStore,
 )
 
@@ -39,7 +38,6 @@ from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.commands.backtest import (
     BacktestRunHandler,
     CancelRunHandler,
-    ResumeRunHandler,
     RetryRunHandler,
 )
 from ditto_application.commands.quality_check import CheckDataQualityHandler
@@ -313,19 +311,6 @@ class AppCommandProvider(Provider):
     ) -> RetryRunHandler:
         """回测运行重试 Handler."""
         return RetryRunHandler(run_service=run_service, artifacts=artifacts)
-
-    @provide
-    def resume_run_handler(
-        self,
-        run_service: StrategyRunLifecycleStore,
-        checkpoint_store: StrategyRunCheckpointStore,
-    ) -> ResumeRunHandler:
-        """回测运行 checkpoint 恢复 Handler."""
-        return ResumeRunHandler(
-            run_service=run_service,
-            checkpoint_reader=checkpoint_store,
-            workbench_only=True,
-        )
 
     @provide
     def run_lifecycle_service(

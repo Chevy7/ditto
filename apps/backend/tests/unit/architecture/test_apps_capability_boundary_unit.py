@@ -87,7 +87,6 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         "ditto_data.catalog.lake_catalog_store",
         "ditto_data.lake.query_service",
         "ditto_data.quality.protocols",
-        "ditto_data.services.source_accessor",
         "ditto_data.sources.fuyao.source",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.risk_persistence"]) == {

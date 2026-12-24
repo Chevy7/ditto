@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from dishka import Provider, Scope, provide
+from dishka import Provider, Scope, alias, provide
+from ditto_analysis.research.judgments import ResearchJudgmentStorePort
+from ditto_analysis.research.plans import NextDayPlanStorePort
+from ditto_analysis.research.reviews import AccountPeriodReviewStorePort
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.quality import QualityEngine
@@ -29,6 +33,15 @@ from ditto_strategy.services.strategy_run_service import (
 )
 
 from ditto_application.config.settings import ResearchExecutionSettings
+from ditto_application.contracts.account_review import (
+    AccountPeriodReviewReader,
+    AccountPeriodReviewRecorder,
+)
+from ditto_application.contracts.next_day_plan import NextDayPlanRecorder
+from ditto_application.contracts.research_judgment import (
+    ResearchJudgmentReader,
+    ResearchJudgmentRecorder,
+)
 from ditto_application.processes.alerts import (
     AlertChannelTransport,
     AlertManagerTransport,
@@ -38,10 +51,14 @@ from ditto_application.processes.execution.backtest_audit import (
     recover_backtest_report,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
+from ditto_application.processes.markets.record_next_day_plan import RecordNextDayPlan
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,
     RuntimeDerivedInputProvider,
+)
+from ditto_application.processes.portfolio.record_account_review import (
+    RecordAccountPeriodReview,
 )
 from ditto_application.processes.quality import (
     PriceCoverageAuditService,
@@ -49,9 +66,14 @@ from ditto_application.processes.quality import (
     QualityCompletenessService,
     QualityPatrolService,
 )
+from ditto_application.processes.research.record_research_judgment import (
+    JudgmentStrategyVersionReader,
+    RecordResearchJudgment,
+)
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.strategy import StrategyQueryFacade
 
 __all__ = ["AppProcessProvider"]
 
@@ -60,6 +82,64 @@ class AppProcessProvider(Provider):
     """App Process 层 DI Provider — 编排/物化/质量服务注册。"""
 
     scope = Scope.APP
+
+    account_period_review_recorder = alias(
+        source=AccountPeriodReviewStorePort,
+        provides=AccountPeriodReviewRecorder,
+    )
+    next_day_plan_recorder = alias(
+        source=NextDayPlanStorePort,
+        provides=NextDayPlanRecorder,
+    )
+    research_judgment_recorder = alias(
+        source=ResearchJudgmentStorePort,
+        provides=ResearchJudgmentRecorder,
+    )
+    judgment_strategy_version_reader = alias(
+        source=StrategyQueryFacade,
+        provides=JudgmentStrategyVersionReader,
+    )
+
+    @provide
+    def record_account_period_review(
+        self,
+        recorder: AccountPeriodReviewRecorder,
+        judgment_reader: ResearchJudgmentReader,
+    ) -> RecordAccountPeriodReview:
+        """Provide the review recording process with the server wall clock."""
+        return RecordAccountPeriodReview(
+            recorder=recorder,
+            clock=lambda: datetime.now(UTC),
+            judgment_reader=judgment_reader,
+        )
+
+    @provide
+    def record_next_day_plan(
+        self,
+        recorder: NextDayPlanRecorder,
+        judgment_reader: ResearchJudgmentReader,
+        review_reader: AccountPeriodReviewReader,
+    ) -> RecordNextDayPlan:
+        """Provide the plan recording process with the server wall clock."""
+        return RecordNextDayPlan(
+            recorder=recorder,
+            clock=lambda: datetime.now(UTC),
+            judgment_reader=judgment_reader,
+            review_reader=review_reader,
+        )
+
+    @provide
+    def record_research_judgment(
+        self,
+        recorder: ResearchJudgmentRecorder,
+        strategy_version_reader: JudgmentStrategyVersionReader,
+    ) -> RecordResearchJudgment:
+        """Provide the judgment recording process with the server wall clock."""
+        return RecordResearchJudgment(
+            recorder=recorder,
+            clock=lambda: datetime.now(UTC),
+            strategy_version_reader=strategy_version_reader,
+        )
 
     @provide
     def compile_cache_service(self) -> ExpressionCompiler:

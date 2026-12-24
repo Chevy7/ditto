@@ -142,11 +142,7 @@ async def create_blind_replay_session(
             trade_ref=body.trade_ref,
             instrument_id=body.instrument_id,
             entry_bar_index=body.entry_bar_index,
-            bars=(
-                tuple(b.model_dump() for b in body.bars)
-                if body.bars is not None
-                else None
-            ),
+            bars=tuple(body.bars) if body.bars is not None else None,
             start_date=body.start_date,
             end_date=body.end_date,
             as_of_date=body.as_of_date,
