@@ -24,7 +24,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 - 跨栈方向为 FastAPI → 本地 OpenAPI snapshot → generated types/runtime metadata → typed transport → feature adapter → UI。生成物通过生成器更新，组件使用 view model。
 - 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。
 - 运行时 config/state/cache 显式定位；`workspace_root` 仅用于开发工具与测试。
-- PIT 查询 fail closed，统一以业务时间 `QueryClock(as_of_date, phase)` 与数据湖代际传播为准。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、三纯净 SQLite、Data Lake v2 四波次、嵌入式调度补跑、分级热备或三账户单事件账本时使用 `ditto-data-lake-v2`。
+- PIT 查询 fail closed，统一以业务时间 `QueryClock(as_of_date, phase)` 与数据湖代际传播为准。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、三纯净 SQLite、数据湖四波次摄取、嵌入式调度补跑、分级热备或三账户单事件账本时使用 `ditto-data-lake`。
 - 不通过 type ignore、宽泛 noqa、跳过 hooks 或 no-verify 规避有效质量门；只报告实际运行结果。
 
 ## 简洁与必要性

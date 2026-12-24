@@ -9,15 +9,25 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+)
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.calendar_fallback import (
+    next_trading_day_with_fallback,
+    offset_trading_days_with_fallback,
+)
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.financial_ttm import build_financial_ttm
+from ditto_data.lake.intervals import build_margin_eligibility_intervals
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 _OPEN_ENDED = date(9999, 12, 31)
 
@@ -251,7 +261,7 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
             {
                 "instrument_id": [1],
                 "trade_date": [fri],
-                "available_date": [mon],
+                "available_date": [tue],
                 "pledge_ratio": [0.05],
             }
         ),
@@ -264,15 +274,21 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
         "corp_equity_pledge_weekly", clock=QueryClock.post_close(fri)
     ).is_empty()
 
-    # At PRE_OPEN(Mon): both Fri margin and Fri pledge become visible!
+    # At PRE_OPEN(Mon): Fri margin (T+1) is visible; weekly pledge (T+2) stays hidden
     mon_margin = service.query("eq_margin_daily", clock=QueryClock.pre_open(mon))
     assert mon_margin.height == 1
     assert mon_margin["margin_buy_balance"][0] == pytest.approx(1e9)
-    mon_pledge = service.query(
+    assert service.query(
         "corp_equity_pledge_weekly", clock=QueryClock.pre_open(mon)
+    ).is_empty()
+    assert service.query(
+        "corp_equity_pledge_weekly", clock=QueryClock.post_close(mon)
+    ).is_empty()
+    tue_pledge = service.query(
+        "corp_equity_pledge_weekly", clock=QueryClock.pre_open(tue)
     )
-    assert mon_pledge.height == 1
-    assert mon_pledge["pledge_ratio"][0] == pytest.approx(0.05)
+    assert tue_pledge.height == 1
+    assert tue_pledge["pledge_ratio"][0] == pytest.approx(0.05)
 
     # Orthogonal ETF split:
     # - etf_bar_daily: prices visible at POST_CLOSE(Fri)
@@ -1422,3 +1438,189 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
         ).height
         == 1
     )
+
+
+@pytest.mark.pit
+def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
+    tmp_path: Path,
+) -> None:
+    """Weekly pledge fetcher derives T+2 open-session lag across holidays & horizon."""
+    reference, writer, service = _build_env(tmp_path)
+    # Mark Monday 2026-06-15 as a holiday so Fri 2026-06-12 shifts to Wed 2026-06-17.
+    reference.upsert_trading_calendar("SSE", [(date(2026, 6, 15), False)])
+    reference.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+
+    class _PledgeClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name != "pledge_stat":
+                return pl.DataFrame()
+            end_str = str(params["end_date"])
+            ratio_pct = 5.0 if end_str == "20260605" else 8.0
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "end_date": [end_str],
+                    "pledge_count": [3],
+                    "unrest_pledge": [100.0],
+                    "rest_pledge": [0.0],
+                    "pledge_ratio": [ratio_pct],
+                    "total_share": [2000.0],
+                }
+            )
+
+    fri_normal = date(2026, 6, 5)
+    fri_holiday = date(2026, 6, 12)
+    fetched = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _PledgeClient()),
+        reference_store=reference,
+        trade_dates=(fri_normal, fri_holiday),
+    )
+    writer.write_partition("corp_equity_pledge_weekly", fetched, partition_key="2026")
+
+    # 1. Normal week (Fri 2026-06-05 -> Tue 2026-06-09 PRE_OPEN).
+    for forbidden in (
+        QueryClock.post_close(fri_normal),
+        QueryClock.pre_open(date(2026, 6, 8)),
+        QueryClock.post_close(date(2026, 6, 8)),
+    ):
+        assert service.query("corp_equity_pledge_weekly", clock=forbidden).is_empty()
+    tue_rows = service.query(
+        "corp_equity_pledge_weekly",
+        clock=QueryClock.pre_open(date(2026, 6, 9)),
+    )
+    assert tue_rows["trade_date"].to_list() == [fri_normal]
+    assert tue_rows["pledge_ratio"].to_list() == pytest.approx([0.05])
+
+    # 2. Monday-holiday week (Fri 2026-06-12 -> Mon 06-15 closed -> Wed 06-17 PRE_OPEN).
+    for before_wed in (
+        QueryClock.post_close(fri_holiday),
+        QueryClock.pre_open(date(2026, 6, 15)),
+        QueryClock.pre_open(date(2026, 6, 16)),
+        QueryClock.post_close(date(2026, 6, 16)),
+    ):
+        visible = service.query("corp_equity_pledge_weekly", clock=before_wed)
+        assert visible["trade_date"].to_list() == [fri_normal]
+    wed_rows = service.query(
+        "corp_equity_pledge_weekly",
+        clock=QueryClock.pre_open(date(2026, 6, 17)),
+    )
+    assert sorted(wed_rows["trade_date"].to_list()) == [fri_normal, fri_holiday]
+
+    # 3. Partial calendar horizon: calendar seeded only through closed Monday 06-22.
+    # Fallback must still honor recorded holiday 06-22 instead of exposing on Tue 06-23.
+    partial_ref = ReferenceStore(tmp_path / "partial_state")
+    partial_ref.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 6, 19), True),
+            (date(2026, 6, 20), False),
+            (date(2026, 6, 21), False),
+            (date(2026, 6, 22), False),
+        ],
+    )
+    partial_ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    horizon_df = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _PledgeClient()),
+        reference_store=partial_ref,
+        trade_dates=(date(2026, 6, 19),),
+    )
+    assert horizon_df["available_date"].to_list() == [date(2026, 6, 24)]
+
+    # Sibling interval & event builders share the same single-authority fallback and
+    # skip recorded holiday 06-22 (deriving Tue 06-23 instead of closed Mon 06-22).
+    elig_df = build_margin_eligibility_intervals(
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [date(2026, 6, 19)],
+                "is_margin_buy_eligible": [True],
+            }
+        ),
+        reference_store=partial_ref,
+    )
+    assert elig_df["available_date"].to_list() == [date(2026, 6, 23)]
+    ev_df = enrich_event_lifecycle_columns(
+        "corp_repurchase_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "ann_date": [date(2026, 6, 19)],
+                "proc": ["预案"],
+            }
+        ),
+        reference_store=partial_ref,
+    )
+    assert ev_df["available_date"].to_list() == [date(2026, 6, 23)]
+
+    # 4. Pre-horizon dates (e.g. warmup years before min_open=06-19) and >20d unseeded
+    # holes must fall back to weekdays instead of teleporting forward to min_open.
+    assert next_trading_day_with_fallback(date(2026, 6, 5), partial_ref) == date(
+        2026, 6, 8
+    )
+    assert offset_trading_days_with_fallback(date(2026, 6, 5), 2, partial_ref) == date(
+        2026, 6, 9
+    )
+    gapped_ref = ReferenceStore(tmp_path / "gapped_state")
+    gapped_ref.upsert_trading_calendar(
+        "SSE",
+        [(date(2026, 5, 4), True), (date(2026, 6, 19), True)],
+    )
+    assert next_trading_day_with_fallback(date(2026, 5, 4), gapped_ref) == date(
+        2026, 5, 5
+    )
+    assert offset_trading_days_with_fallback(date(2026, 5, 4), 2, gapped_ref) == date(
+        2026, 5, 6
+    )
+
+    # 5. Open-only calendar fixtures omitting interior closed holidays: Fri 06-12 &
+    # Tue 06-16 open (Mon 06-15 omitted holiday, Wed 06-17 beyond right horizon) must
+    # still derive T+2 = Wed 06-17 rather than collapsing to T+1 = Tue 06-16.
+    open_only_ref = ReferenceStore(tmp_path / "open_only_state")
+    open_only_ref.upsert_trading_calendar(
+        "SSE",
+        [(date(2026, 6, 12), True), (date(2026, 6, 16), True)],
+    )
+    open_only_ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    open_only_df = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _PledgeClient()),
+        reference_store=open_only_ref,
+        trade_dates=(date(2026, 6, 12),),
+    )
+    assert open_only_df["available_date"].to_list() == [date(2026, 6, 17)]

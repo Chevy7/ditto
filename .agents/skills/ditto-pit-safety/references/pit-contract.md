@@ -1,83 +1,54 @@
-# Ditto PIT contract
+# Ditto PIT Contract
 
-## Visibility model (`QueryClock`)
+## Visibility model (`QueryClock`) & single source of truth
 
 Every PIT read requires an explicit `QueryClock(as_of_date: date, phase: Literal["PRE_OPEN", "POST_CLOSE"])` with strict total order:
 
 `PRE_OPEN(D) < POST_CLOSE(D) < PRE_OPEN(D+1)`
 
-Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed.
+Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed. Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md)).
 
-All asynchronous disclosure and cross-phase tables derive their non-null `available_date` via `ReferenceReaderPort.first_trading_day_strictly_after(day)` (strict `> day` via `bisect_right` on open sessions, fail-closed `LookupError` when calendar coverage is missing — never `ceil_to_trading_day + 1`, which drifts Friday vs Saturday announcements). Under Phase G5 (`local-221 G5B-1`), `ditto_features.panel` and `ditto_backtest` read exclusively through the narrow `AlignedLakeReader` protocol (`query_aligned`, right-clamped `query_active_events`, `query_bar_spine`) with explicit `EvaluationSpine(frame, decision_phase)` checked against `QueryClock` (`ClockBoundError` on any violation, `LakeAlignmentContractError` on contract or 1:1 parity violation; guarded by `ty` + `test_aligned_lake_reader_boundary_unit.py`), reserving `RawLakeReader.query` for Doctor, ops audit, and raw disclosure views.
+Do **not** rely on memorized dataset names or lag tables in prose. Always derive visibility behavior from two authoritative sources:
 
-See [packages/data/docs/data-manual.md](../../../../packages/data/docs/data-manual.md) for the complete Data Lake v2 table catalog, Tushare 15,000-credit endpoint rules, and two-phase PIT matrix.
+1. **Dataset contract (`LAKE_DATASET_SPECS`)**: [layout.py](../../../../packages/data/src/ditto_data/lake/layout.py) defines every canonical `<domain>_<singular_entity>_<topology>` dataset's `visibility_mode` (`POST_CLOSE`, `NEXT_PRE_OPEN`, `VINTAGE_AVAILABLE_PRE_OPEN`, `EVENT_AVAILABLE_PRE_OPEN`, `INTERVAL_KNOWN_AXIS`) and `available_date_col` (plus secondary masks such as `etf_nav_daily.share_available_date`). Upstream disclosure SLAs live in [data-manual.md](../../../../packages/data/docs/data-manual.md).
+2. **Fetcher `available_date` derivation**: For any table whose visibility depends on `available_date` (or `share_available_date`), inspect its owning fetcher under `packages/data/src/ditto_data/ingestion/fetchers/`. Two `NEXT_PRE_OPEN` datasets do **not** necessarily share the same trading-day offset:
+   - T-1 overnight disclosures such as `eq_margin_daily` derive `available_date = first_trading_day_strictly_after(trade_date)` (`T+1` `PRE_OPEN`).
+   - Weekly `corp_equity_pledge_weekly` (`pledge_stat`) derives `available_date = offset_trading_days(trade_date, 2)` (`T+2` `PRE_OPEN`, e.g. Friday record -> Tuesday `PRE_OPEN`, or Wednesday if Monday is a holiday).
+   - Cross-border QDII `etf_nav_daily`, financial `_vintages` (`eff_ann = ann_date` when `update_flag == 1 and ann_date > first_ann_date` else `coalesce(first_ann_date, ann_date)`, with same-`eff_ann` field-level non-null `coalesce`), corporate `_events`, US ALFRED `realtime_start`, and CN macro schedules each apply their own domain lag in their fetcher.
 
-All Tier 1 Parquet lake families enforce their visibility boundary inside `LakeQueryService` (aligned to live `20:15` Wave 2 availability so backtest visibility never precedes live availability):
+## Trading calendar coverage & fail-closed admission
 
-- **A-share daily OHLC / adj_factor / limit / status / `daily_basic` / moneyflow / cyq_perf / limit_list / top_list_inst / industry_flow / ETF daily prices / CN & SW L1-L3 indices / CN bond curve / CFFEX futures basis**: visible at `POST_CLOSE(D)` (never at `PRE_OPEN(D)`).
-- **Margin trading (`margin*`), ETF shares (`etf_daily` share columns), and weekly share pledge (`pledge_stat`)**: visible only at `PRE_OPEN(next_trading_day(D))` (`POST_CLOSE(D)` is strictly masked).
-- **ETF NAV (`etf_daily` `unit_nav`/`accum_nav`/`nav_premium_rate`) & broad index valuation (`index_valuation`)**: domestic ETFs and `index_valuation` at `PRE_OPEN(next_trading_day(D))` (since official `fund_nav` updates after `20:30`, past `20:15` Wave 2); cross-border QDII at `PRE_OPEN(next_trading_day(max(ann_date, offset_trading_days(nav_as_of_date, nav_lag_days))))`, preserving `nav_as_of_date` and causal `lagged_premium_rate`.
-- **Financial statements & single-quarter/TTM (`equity_financial_raw`, `equity_financial_ttm`)**: business-time anchor `eff_ann = coalesce(f_ann_date, ann_date)` visible at `PRE_OPEN(next_trading_day(eff_ann))` per [ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md). Late incomplete revisions coalesce field-by-field (`coalesce(new, previous_non_null)`) without filtering rows by `update_flag`.
-- **Event disclosures (`equity_earnings_events`, `smart_share_float`, `smart_repurchase`, `smart_holder_number`, `smart_holder_trade`, `ref_dividend`, `etf_dividend`)**: visible at `PRE_OPEN(next_trading_day(ann_date))` (using `imp_ann_date` for implemented dividends).
-- **Index weights (`index_weights`)**: `PRE_OPEN(next_trading_day(obs_date))` forward-filled.
-- **Industry membership (`ref_industry_member`)**: half-open `[effective_from, effective_to)`.
-- **Global indices, FX/commodities & ALL US FRED series (both revised ALFRED series and daily/weekly series using true ALFRED `realtime_start = R`)**: `PRE_OPEN(first_cn_trading_day > R)`, deduplicated to the latest visible `realtime_start` per `(indicator_code, obs_date)`.
-- **China macro (`macro_cn_macro`)**: official `cn_schedule.publish_date` (`PRE_OPEN(next_trading_day(publish_date))`) when available, falling back to explicit empirical lag from `period_end` (`PMI +1d`, `CPI/PPI +12d`, `M1/M2/TSF +15d`, `GDP +20d`, `LPR/SHIBOR +0d`).
+- `ReferenceStore.is_trading_day` fails closed with `LookupError` when a specific date is unrecorded, whereas `first_trading_day_strictly_after` and `offset_trading_days` search `open_days` via binary search and raise `LookupError` only when exhausting the right/left bound of `open_days` (without checking pre-horizon `day < min_open` or interior gaps).
+- `DailyWaveScheduler` skips scheduled and catch-up waves when `trading_calendar` is unseeded, and `LakeQueryService` / `AlignedLakeReader` reject invalid or uncovered clock bounds (`ClockBoundError` / `LakeAlignmentContractError`).
+- **Single-authority calendar fallback**: `next_trading_day_with_fallback` and `offset_trading_days_with_fallback` in `packages/data/src/ditto_data/lake/calendar_fallback.py` (shared across fetchers, SCD2 intervals, corporate events, and schema migrations) honor recorded open/closed rows and open-only holiday gaps (`<= 20d`) while falling back to Mon–Fri weekdays before `min_open`, after `max_open`, or across multi-week unseeded holes so historical warmup disclosures never snap forward to `min_open`. Therefore:
+  - Production ingestion and backfill must ensure `trading_calendar` covers target dates plus forward lag horizon before writing lake partitions.
+  - PIT tests verifying `available_date` derivation **must** seed `trading_calendar` (including a holiday case) rather than testing against an empty `ReferenceStore`.
 
-Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md)), and the legacy `released=True` / `released_daily_facts` exception has been retired: live evening display simply queries `QueryClock.post_close(latest_business_date)`, while pre-open decisions query `QueryClock.pre_open(decision_date)`.
+## Narrow reader protocol & quarantine
 
-## Quarantine & fail-closed boundaries
+- Factor panels (`ditto_features.panel`) and `ditto_backtest` consume exclusively `AlignedLakeReader` (`query_aligned`, right-clamped `query_active_events`, `query_bar_spine`) with an explicit `EvaluationSpine(frame, decision_phase)` checked against `QueryClock`. `RawLakeReader.query` is restricted to `DataLakeDoctor`, ops audit, and single-instrument raw views.
+- Rows flagged `adj_status == "SUSPECT_JUMP"` or quarantined in `dq_anomaly` are excluded by default (`include_quarantined=False`).
 
-- Rows flagged `adj_status == "SUSPECT_JUMP"` (unexplained non-dividend adjustment jumps) are excluded by default (`include_quarantined=False`) and disclosed on UI/risk-profile endpoints.
-- Missing cutoff, missing calendar coverage, or invalid clock parameters fail closed rather than falling back to latest rows.
+## Version intervals (`_intervals` vs in-memory)
 
-## Version intervals
+- **Persisted lake `_intervals` tables** (`ref_industry_intervals`, `ref_security_status_intervals`, `ref_margin_eligibility_intervals`) project onto the known effective axis `effective_from = max(raw_effective_from, available_date)`, seal open-ended segments with the non-null sentinel `date(9999, 12, 31)`, and strip `effective_to` from aligned outputs:
+  ```python
+  visible = frame.filter(
+      (pl.col("effective_from") <= as_of_date)
+      & (pl.col("effective_to") > as_of_date)
+  )
+  ```
+  If `effective_to == date(2026, 1, 15)`, the version is already inactive on `2026-01-15`.
+- **In-memory or non-lake interval structures** where `effective_to` is nullable use `pl.col("effective_to").is_null() | (pl.col("effective_to") > as_of_date)`.
 
-Use half-open intervals:
+## Historical windows, as-of joins & generation identity
 
-```python
-visible = frame.filter(
-    (pl.col("effective_from") <= as_of_date)
-    & (
-        pl.col("effective_to").is_null()
-        | (pl.col("effective_to") > as_of_date)
-    )
-)
-```
+- Rolling (`ts_mean`, `ts_std`, ...) and lag (`ts_delay`, `ts_pct_change`) operators evaluate symmetrically over `[T - W + 1, T]` on frames already truncated by `QueryClock`, sorted by `(instrument_id, trade_date)`. For `PRE_OPEN(D)`, bar `D` is excluded upstream so `[T - W + 1, T]` naturally spans `[D - W, D - 1]`.
+- Point-in-time joins use `join_asof(..., strategy="backward")` partitioned by the full entity key (`by="instrument_id"`) on explicitly sorted inputs; never use `forward` or `nearest`.
+- Include `(QueryClock, lake_generation_id)` in cache keys, materialization manifests, backtest inputs, and replay artifacts. Separate signal generation (`PRE_OPEN(D)` or `POST_CLOSE(D-1)`) from session-`D` execution fills.
 
-If `effective_to == 2026-01-15`, the version is not visible on that date. Boundary tests must cover the last included and first excluded instants. Under Phase G5 (`local-221`), `_intervals` lake tables project to the known effective axis `effective_from = max(raw_effective_from, available_date)` and seal open-ended segments with the non-null sentinel `date(9999, 12, 31)` so Parquet Min/Max Zone Maps apply without `COALESCE`, while stripping `effective_to` from aligned outputs to prevent right-boundary leakage.
+## Future-sentinel & end-to-end lag testing
 
-## Historical windows
-
-All expression rolling (`ts_mean`, `ts_std`, etc.) and lag (`ts_delay`, `ts_pct_change`) operators evaluate symmetrically over `[T - W + 1, T]` on input frames that `QueryClock` has already truncated to information available at decision time.
-
-- For `PRE_OPEN(D)` decisions, `LakeQueryService` excludes bar `D`, so the final visible bar is `D - 1` and rolling/lag expressions naturally consume `[D - W, D - 1]` without hidden `.shift(1)` distortion.
-- Sort by `(instrument_id, trade_date)` before rolling or shifting, and validate sparse calendars and group boundaries.
-
-## As-of joins
-
-Use a backward join from each decision to the latest record whose knowledge time is visible. Sort both inputs, partition by the complete entity key, and reject accidental forward/nearest strategies.
-
-```python
-result = decisions.join_asof(
-    publications,
-    left_on="decision_time",
-    right_on="knowledge_time",
-    by="instrument_id",
-    strategy="backward",
-)
-```
-
-## Generation propagation
-
-Include `(QueryClock, lake_generation_id)` in query cache keys, materialization manifests, backtest inputs, lineage, and replay evidence so distinct generations or clocks are never mixed.
-
-## Execution timing
-
-Separate signal generation (`PRE_OPEN(D)` or prior `POST_CLOSE(D-1)`) from execution fills on session `D`. A signal consuming session `D`'s close cannot fill at session `D`'s close.
-
-## Future-sentinel test
-
-Create a row, or a changed value for an existing record, whose business-time visibility slot is strictly after `clock`, with an extreme value. Assert the result is identical with and without that future data. Then add a nearby row just inside `clock` and assert it is consumed. Verify monotonicity `visible(PRE_OPEN(D)) <= visible(POST_CLOSE(D)) <= visible(PRE_OPEN(D+1))`.
-
-Mark the test `@pytest.mark.pit` and keep a focused regression test beside the owning package.
+1. **Query boundary test**: Insert a future row (or revised vintage) whose visibility slot is strictly after `clock` with an extreme sentinel value; assert output equality with and without that row, then step `clock` to the first allowed slot and assert consumption.
+2. **Fetcher-to-query lag test**: When adding or editing a fetcher, pass raw upstream rows through the real fetcher into a temporary lake with a seeded `trading_calendar` (covering both a standard week and a holiday), then query through `LakeQueryService` at the last forbidden phase and first allowed phase.
+3. Mark PIT regression tests `@pytest.mark.pit` beside the owning package.

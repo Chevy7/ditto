@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
+from ditto_data.lake.calendar_fallback import next_trading_day_with_fallback
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 
 __all__ = [
@@ -512,26 +513,13 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-_WEEKEND_WEEKDAY = 5
-
-
 def _next_trading_day_strict(
     day: date,
     reference_store: ReferenceReaderPort | None,
     *,
     exchange: str,
 ) -> date:
-    if reference_store is not None:
-        try:
-            return reference_store.first_trading_day_strictly_after(
-                day, exchange=exchange
-            )
-        except LookupError:
-            pass
-    cur = day + timedelta(days=1)
-    while cur.weekday() >= _WEEKEND_WEEKDAY:
-        cur += timedelta(days=1)
-    return cur
+    return next_trading_day_with_fallback(day, reference_store, exchange=exchange)
 
 
 def _default_event_key_expr(dataset_key: str, cols: set[str]) -> pl.Expr:
