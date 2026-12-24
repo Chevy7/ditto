@@ -1835,8 +1835,10 @@ def forbidden_package_manager_paths(root: Path) -> tuple[str, ...]:
 TELEMETRY_REL = ".cache/ditto-agent-harness/telemetry.jsonl"
 _TEL_K = frozenset(
     _csv(
-        "duration_ms,event,host,outcome,rule,"
-        "selected_count,selection_ratio,source,total_tests"
+        "candidate_frozen_at,command,dirty,duration_ms,event,"
+        "evidence_ready_at,failed_stage,first_actionable_at,"
+        "first_actionable_ms,head_sha,host,outcome,rule,"
+        "selected_count,selection_ratio,source,stage_durations_ms,total_tests"
     )
 )
 

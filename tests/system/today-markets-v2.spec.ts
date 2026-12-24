@@ -267,6 +267,7 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 
 		// Back button restores ?tab=chart via controlled bidirectional sync
 		await page.goBack();
+		await expect(page).toHaveURL(/\/instruments\/100001(?:\?tab=chart)?$/);
 		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
 
 		// 2. Stock C: non-blocking adj_status='SUSPECT_JUMP' quarantine disclosure banner linking to /system
@@ -277,6 +278,8 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		await expect(quarantineBanner).toContainText("BSE anchor reset to 1.0");
 		await page.getByRole("link", { name: /查看系统隔离表/ }).click();
 		await expect(page).toHaveURL(/\/system/);
+		await expect(page.getByRole("heading", { name: "数据与调度" })).toBeVisible();
+		await page.waitForLoadState("networkidle");
 
 		// 3. QDII ETF: cross-border T-2 NAV lag & premium badge
 		await page.goto(`${webOrigin}/instruments/200002?tab=chart`, { waitUntil: "networkidle" });

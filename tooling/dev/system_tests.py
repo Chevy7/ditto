@@ -129,7 +129,8 @@ def _terminate_all() -> None:
                 pass
 
 
-def _resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
+def resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
+    """Resolve requested system-test lane names into (run_primary, fixture_lanes)."""
     if not requested:
         return True, list(FIXTURE_LANES)
     run_primary, selected, seen = False, [], set()
@@ -143,6 +144,9 @@ def _resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
             seen.add(name)
             selected.append(lane)
     return run_primary, selected
+
+
+_resolve_lanes = resolve_lanes
 
 
 def _run(
