@@ -1,5 +1,5 @@
 """
-Wave 2 post-close automation coordinator composing three deep modules (local-226 A4).
+Wave 2 post-close automation coordinator composing deep modules.
 
 Delegates:
 - AST dataset readiness, lineage tagging & KillSwitch gating to ``SignalReadinessGate``;

@@ -44,7 +44,7 @@ from ditto_features.risk_estimation.covariance import (
     ShrinkageCovarianceEstimator,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
@@ -278,6 +278,27 @@ class PortfolioRiskOverviewQueryService:
         )
         self._rebuilder = AccountLedgerRebuilder()
 
+    @staticmethod
+    def _resolve_effective_clock(
+        as_of_date: date, clock: QueryClock | None
+    ) -> QueryClock:
+        if clock is None:
+            return QueryClock.post_close(as_of_date)
+        if clock.as_of_date != as_of_date:
+            raise AppQueryError(
+                f"clock.as_of_date ({clock.as_of_date}) must match "
+                f"as_of_date ({as_of_date})",
+                code="PORTFOLIO_RISK_CLOCK_MISMATCH",
+            )
+        return clock
+
+    @staticmethod
+    def _ledger_cutoff_date(clock: QueryClock) -> date:
+        """Exclude day-D fills under PRE_OPEN(D) to match bar visibility."""
+        if clock.phase == PRE_OPEN:
+            return clock.as_of_date - timedelta(days=1)
+        return clock.as_of_date
+
     def _evaluate_kill_switch_gate(
         self,
         *,
@@ -354,7 +375,11 @@ class PortfolioRiskOverviewQueryService:
             snaps: list[PortfolioSnapshot] = []
             as_of_iso = as_of_date.isoformat()
             for acct in manual_accounts:
-                evs = tuple(self._journal.list_events(acct.account_id))
+                evs = tuple(
+                    ev
+                    for ev in self._journal.list_events(acct.account_id)
+                    if ev.trade_date <= as_of_iso
+                )
                 streams.append((acct, evs))
                 snaps.append(
                     self._rebuilder.rebuild(
@@ -382,11 +407,16 @@ class PortfolioRiskOverviewQueryService:
                 f"account not found: {resolved_id}",
                 code="ACCOUNT_NOT_FOUND",
             )
-        events = tuple(self._journal.list_events(resolved_id))
+        as_of_iso = as_of_date.isoformat()
+        events = tuple(
+            ev
+            for ev in self._journal.list_events(resolved_id)
+            if ev.trade_date <= as_of_iso
+        )
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
-            as_of=as_of_date.isoformat(),
+            as_of=as_of_iso,
             valuation_prices=val_prices,
         )
         return resolved_id, snap, [(account, events)]
@@ -400,16 +430,14 @@ class PortfolioRiskOverviewQueryService:
         clock: QueryClock | None = None,
     ) -> PortfolioRiskOverviewView:
         """Compute concentration, exposures, honest tail risk & IC health."""
-        resolved_clock = (
-            clock if clock is not None else QueryClock.post_close(as_of_date)
-        )
-        effective_date = resolved_clock.as_of_date
+        resolved_clock = self._resolve_effective_clock(as_of_date, clock)
+        ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
         factor_health = self._compute_active_factor_health(resolved_clock)
         val_prices = load_close_prices_on(self._lake_query, resolved_clock)
         resolved_id, snap, account_streams = self._resolve_target_snapshot(
             account_id=account_id,
             consolidated_manual=consolidated_manual,
-            as_of_date=effective_date,
+            as_of_date=ledger_cutoff,
             val_prices=val_prices,
         )
 
@@ -495,7 +523,7 @@ class PortfolioRiskOverviewQueryService:
             load_adjusted_close_series(
                 self._lake_query,
                 instrument_ids=sorted(weights_by_iid),
-                start_date=shift_date_clamped(effective_date, -195),
+                start_date=shift_date_clamped(resolved_clock.as_of_date, -195),
                 clock=resolved_clock,
             )
             if weights_by_iid
@@ -622,14 +650,13 @@ class PortfolioRiskOverviewQueryService:
         clock: QueryClock | None = None,
     ) -> PortfolioRiskScenarioRecomputeView:
         """On-demand parametric covariance 95% VaR & 3-tier macro stress recompute."""
-        resolved_clock = (
-            clock if clock is not None else QueryClock.post_close(request.as_of_date)
-        )
+        resolved_clock = self._resolve_effective_clock(request.as_of_date, clock)
+        ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
         val_prices = load_close_prices_on(self._lake_query, resolved_clock)
         resolved_id, snap, _streams = self._resolve_target_snapshot(
             account_id=request.account_id,
             consolidated_manual=False,
-            as_of_date=request.as_of_date,
+            as_of_date=ledger_cutoff,
             val_prices=val_prices,
         )
         if snap is None:
@@ -1188,7 +1215,7 @@ class PortfolioRiskOverviewQueryService:
         events: tuple[AccountEvent, ...],
         clock: QueryClock,
     ) -> RealizedAccountDrawdownSummary:
-        as_of_date = clock.as_of_date
+        as_of_date = self._ledger_cutoff_date(clock)
         cutoff = as_of_date.isoformat()
         visible = tuple(e for e in events if e.trade_date <= cutoff)
         effective = resolve_effective_events(visible)
@@ -1256,7 +1283,7 @@ class PortfolioRiskOverviewQueryService:
         account_streams: Sequence[tuple[AccountDefinition, tuple[AccountEvent, ...]]],
         clock: QueryClock,
     ) -> RealizedAccountDrawdownSummary:
-        as_of_date = clock.as_of_date
+        as_of_date = self._ledger_cutoff_date(clock)
         cutoff = as_of_date.isoformat()
         visible_streams: list[
             tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]

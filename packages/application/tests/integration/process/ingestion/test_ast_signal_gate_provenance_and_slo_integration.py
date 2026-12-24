@@ -1096,24 +1096,27 @@ def test_partial_signal_emission_isolates_paper_autofollow_and_defers_netted_por
             rejected_count=0,
         )
 
-    def _gen_pkg(spec: StrategySpec, *, signal_date: date) -> EodSignalPackage:
-        return sig_store.save_package(
-            EodSignalPackage(
-                package_id=f"pkg-{spec.strategy_id}",
-                strategy_id=spec.strategy_id,
-                strategy_version=1,
-                strategy_name=spec.name,
-                signal_date=signal_date,
-                intended_trade_date=date(2026, 6, 10),
-                spec_hash="h",
-                created_at=now,
-                items=(),
-                degraded_datasets=("panel_extra",),
-            )
+    def _gen_pkg(
+        spec: StrategySpec,
+        *,
+        signal_date: date,
+        **_kw: object,
+    ) -> EodSignalPackage:
+        return EodSignalPackage(
+            package_id=f"pkg-{spec.strategy_id}",
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            strategy_name=spec.name,
+            signal_date=signal_date,
+            intended_trade_date=date(2026, 6, 10),
+            spec_hash="h",
+            created_at=now,
+            items=(),
+            degraded_datasets=("panel_extra",),
         )
 
     monkeypatch.setattr(auto.paper_executor, "run_account", _run_paper)
-    monkeypatch.setattr(auto.signal_generator, "generate_strategy_package", _gen_pkg)
+    monkeypatch.setattr(auto.signal_generator, "preview_strategy", _gen_pkg)
     monkeypatch.setattr(
         auto.readiness_gate, "compute_strategy_drawdown", lambda _s, **_kw: 0.0
     )

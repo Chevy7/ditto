@@ -1,5 +1,5 @@
 """
-Paper Mechanical Auto-Follow Executor deep module (local-226 A4).
+Paper Mechanical Auto-Follow Executor deep module.
 
 Encapsulates Paper auto-follow binding management, deterministic
 ``next_open`` / ``next_vwap`` execution fills using the authoritative
@@ -63,6 +63,9 @@ from ditto_application.processes.execution.operate_paper_session import (
 from ditto_application.processes.execution.paper_corporate_actions import (
     PaperCorporateActionsBooker,
 )
+from ditto_application.processes.execution.signal_readiness_gate import (
+    next_session_date,
+)
 
 __all__ = [
     "PaperAutoFollowExecutor",
@@ -70,7 +73,6 @@ __all__ = [
 ]
 
 _SHANGHAI: Final = ZoneInfo("Asia/Shanghai")
-_WEEKEND_WEEKDAY: Final[int] = 5
 _AUTO_FOLLOW_COMPLETED_REASON: Final[str] = "auto_follow_completed"
 _STOCK_COMMISSION_RATE: Final[float] = 0.0003
 _STOCK_MIN_COMMISSION: Final[float] = 5.0
@@ -540,7 +542,9 @@ class PaperAutoFollowExecutor:
         trade_date = clock.as_of_date
         journal = self._account_journal
         account = journal.get_account(binding.account_id)
-        settlement_date = self._next_session_date(trade_date).isoformat()
+        settlement_date = next_session_date(
+            self._reference_store, trade_date
+        ).isoformat()
         ref_field = "vwap" if binding.price_mode == "next_vwap" else "open"
         decision_at = datetime(
             pkg_signal_date.year,
@@ -697,7 +701,7 @@ class PaperAutoFollowExecutor:
                 limit_up, limit_down = resolve_bar_price_limits(
                     dataset,
                     row,
-                    master_limit_pct=(
+                    master_limit_rate=(
                         prof.price_limit_rate if prof is not None else None
                     ),
                 )
@@ -724,12 +728,3 @@ class PaperAutoFollowExecutor:
                 instrument_ids=without_limits[:20],
             )
         return bars
-
-    def _next_session_date(self, day: date) -> date:
-        try:
-            return self._reference_store.next_trading_day(day)
-        except LookupError:
-            nxt = day + timedelta(days=1)
-            while nxt.weekday() >= _WEEKEND_WEEKDAY:
-                nxt += timedelta(days=1)
-            return nxt

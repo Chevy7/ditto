@@ -1,5 +1,5 @@
 """
-Multi-strategy joint-pool netting engine & pure helpers (local-226 A4).
+Multi-strategy joint-pool netting engine & pure helpers.
 
 Owns rebalance-frequency carry-forward, cross-strategy weight netting,
 bound-Paper capital resolution, and HFQ proxy return estimation for active
@@ -35,11 +35,12 @@ from ditto_strategy.specs.portfolio_store import StrategyPortfolio
 from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
 from ditto_application.processes.execution.eod_signal_overlays import (
-    _package_id,
-    _signal_id,
+    package_id,
+    signal_id,
 )
 from ditto_application.processes.execution.signal_readiness_gate import (
     Wave2AutomationStores,
+    next_session_date,
 )
 
 __all__ = [
@@ -51,7 +52,6 @@ __all__ = [
 ]
 
 _BIWEEKLY_DAYS: Final[int] = 10
-_WEEKEND_WEEKDAY: Final[int] = 5
 _EPS: Final[float] = 1e-12
 _WEIGHT_DELTA_TOL: Final[float] = 1e-6
 
@@ -178,7 +178,7 @@ def carry_forward_signal_package(
     held_items = tuple(
         replace(
             item,
-            signal_id=_signal_id(
+            signal_id=signal_id(
                 prior_pkg.strategy_id,
                 prior_pkg.strategy_version,
                 signal_date,
@@ -191,7 +191,7 @@ def carry_forward_signal_package(
         if item.target_weight > _EPS
     )
     return EodSignalPackage(
-        package_id=_package_id(
+        package_id=package_id(
             prior_pkg.strategy_id, prior_pkg.strategy_version, signal_date
         ),
         strategy_id=prior_pkg.strategy_id,
@@ -253,7 +253,7 @@ def build_netted_portfolio_package(
         )
         items.append(
             EodSignalItem(
-                signal_id=_signal_id(synthetic_sid, 1, req.signal_date, iid, direction),
+                signal_id=signal_id(synthetic_sid, 1, req.signal_date, iid, direction),
                 instrument_id=iid,
                 ts_code=ts_code,
                 name=name,
@@ -276,7 +276,7 @@ def build_netted_portfolio_package(
         )
 
     pkg = EodSignalPackage(
-        package_id=_package_id(synthetic_sid, 1, req.signal_date),
+        package_id=package_id(synthetic_sid, 1, req.signal_date),
         strategy_id=synthetic_sid,
         strategy_version=1,
         strategy_name=req.portfolio.name,
@@ -337,7 +337,7 @@ class PortfolioNettingCoordinator:
         if is_partial_emission:
             for existing_pkg in self._signal_store.list_by_date(target_date):
                 hydrated_pkgs.setdefault(existing_pkg.strategy_id, existing_pkg)
-        intended_date = self._next_session_date(target_date)
+        intended_date = next_session_date(self._reference_store, target_date)
         now = self._clock_fn()
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
@@ -585,12 +585,3 @@ class PortfolioNettingCoordinator:
             .sort("trade_date")
             .tail(lookback_days)
         )
-
-    def _next_session_date(self, day: date) -> date:
-        try:
-            return self._reference_store.next_trading_day(day)
-        except LookupError:
-            nxt = day + timedelta(days=1)
-            while nxt.weekday() >= _WEEKEND_WEEKDAY:
-                nxt += timedelta(days=1)
-            return nxt

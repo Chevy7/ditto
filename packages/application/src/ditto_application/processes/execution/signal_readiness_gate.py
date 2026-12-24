@@ -1,5 +1,5 @@
 """
-AST Signal Readiness Gate & KillSwitch Precheck deep module (local-226 A4).
+AST Signal Readiness Gate & KillSwitch Precheck deep module.
 
 Encapsulates:
 - Strategy expression AST dataset dependency extraction and ``C0-C3`` watermark
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Final
@@ -37,7 +37,7 @@ from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
@@ -79,9 +79,22 @@ __all__ = [
     "evaluate_signal_precheck",
     "extract_active_strategy_datasets",
     "extract_active_strategy_requirements",
+    "next_session_date",
 ]
 
 _EPS: Final[float] = 1e-12
+_WEEKEND_WEEKDAY: Final[int] = 5
+
+
+def next_session_date(reference_store: ReferenceReaderPort, day: date) -> date:
+    """Resolve the next trading session after ``day`` (weekday fallback)."""
+    try:
+        return reference_store.next_trading_day(day)
+    except LookupError:
+        nxt = day + timedelta(days=1)
+        while nxt.weekday() >= _WEEKEND_WEEKDAY:
+            nxt += timedelta(days=1)
+        return nxt
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,7 +513,11 @@ class SignalReadinessGate:
         clock: QueryClock,
     ) -> float:
         """Compute flow-adjusted mark-to-market drawdown ratio for bound Paper."""
-        as_of_date = clock.as_of_date
+        ledger_cutoff = (
+            clock.as_of_date - timedelta(days=1)
+            if clock.phase == PRE_OPEN
+            else clock.as_of_date
+        )
         bindings = self._paper_store.list_auto_follow_bindings(
             enabled_only=True,
             strategy_id=strategy_id,
@@ -514,7 +531,7 @@ class SignalReadinessGate:
         raw_events = tuple(
             ev
             for ev in self._account_journal.list_events(acct_id)
-            if ev.trade_date <= as_of_date.isoformat()
+            if ev.trade_date <= ledger_cutoff.isoformat()
         )
         effective_events = resolve_effective_events(raw_events) if raw_events else ()
         if not effective_events:
@@ -537,7 +554,7 @@ class SignalReadinessGate:
         all_dates = sorted(
             {ev.trade_date for ev in effective_events}
             | set(prices_by_date)
-            | {as_of_date.isoformat()}
+            | {ledger_cutoff.isoformat()}
         )
         external_flows = _accumulate_external_flows(effective_events)
 

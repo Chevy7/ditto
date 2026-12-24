@@ -212,7 +212,9 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
                 _operate_paper=OperatePaperSession(
                     store=store, account_journal=journal
                 ),
-                _next_session_date=lambda day: day + timedelta(days=1),
+                _reference_store=SimpleNamespace(
+                    next_trading_day=lambda day: day + timedelta(days=1)
+                ),
             ),
         )
         counts = PaperAutoFollowExecutor._execute_planned_orders(

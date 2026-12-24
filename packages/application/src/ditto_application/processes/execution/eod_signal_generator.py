@@ -1,5 +1,5 @@
 """
-Post-Close EOD Signal & Joint-Pool Netting Generator deep module (local-226 A4).
+Post-Close EOD Signal & Joint-Pool Netting Generator deep module.
 
 Encapsulates 5-block ``StrategyDecisionCore`` evaluation, bound-Paper trailing
 stops, defensive asset overlays, multi-strategy joint-cash netting, KillSwitch /
@@ -50,19 +50,18 @@ from ditto_strategy.specs.store import (
 )
 
 from ditto_application.processes.execution.eod_signal_overlays import (
-    _apply_defensive_and_vol_target,
-    _build_equity_signal_item,
-    _compute_atr20_by_iid,
-    _compute_target_weights,
-    _empty_package,
-    _EquitySignalRowInput,
-    _evaluate_regime_overlay,
-    _extract_open_entry_dates,
-    _is_trailing_stop_breached,
-    _load_peak_and_latest_closes,
-    _package_id,
-    _resolve_signal_lookback_and_deps,
-    _signal_id,
+    EquitySignalRowInput,
+    apply_defensive_and_vol_target,
+    build_equity_signal_item,
+    compute_atr20_by_iid,
+    compute_target_weights,
+    empty_package,
+    evaluate_regime_overlay,
+    extract_open_entry_dates,
+    is_trailing_stop_breached,
+    package_id,
+    resolve_signal_lookback_and_deps,
+    signal_id,
     spec_to_mask_config,
     spec_to_preprocess_config,
 )
@@ -74,13 +73,86 @@ from ditto_application.processes.execution.signal_readiness_gate import (
     SignalReadinessGate,
     Wave2AutomationStores,
     apply_kill_switch_to_package,
+    next_session_date,
 )
 
 __all__ = ["EodSignalGenerator"]
 
 _APRIL_MONTH: Final[int] = 4
-_WEEKEND_WEEKDAY: Final[int] = 5
 _EPS: Final[float] = 1e-12
+
+
+def _load_peak_and_latest_closes(
+    lake_query: LakeQueryService,
+    *,
+    entry_date_by_iid: dict[int, date],
+    clock: QueryClock,
+) -> tuple[dict[int, float], dict[int, float]]:
+    """Load split-adjusted peak and latest closes from Lake v2 for trailing stops."""
+    min_entry = min(entry_date_by_iid.values())
+    signal_date = clock.as_of_date
+    peak_by_iid: dict[int, float] = {}
+    latest_by_iid: dict[int, float] = {}
+    for ds in ("eq_bar_daily", "etf_bar_daily"):
+        try:
+            hist_df = lake_query.query(
+                ds,
+                clock=clock,
+                start_date=min_entry,
+                end_date=signal_date,
+                instrument_ids=sorted(entry_date_by_iid),
+            )
+        except Exception as exc:
+            logger.debug(
+                "Skipping close lookup in trailing stop",
+                event="wave2_trailing_stop_close_lookup_skipped",
+                dataset=ds,
+                error=str(exc),
+            )
+            continue
+        if hist_df.is_empty() or "close" not in hist_df.columns:
+            continue
+        adj_col = "adj_factor"
+        if adj_col in hist_df.columns:
+            px_expr = (
+                pl.when(
+                    pl.col(adj_col).cast(pl.Float64, strict=False).is_not_null()
+                    & (pl.col(adj_col).cast(pl.Float64, strict=False) > 0.0)
+                )
+                .then(
+                    pl.col("close").cast(pl.Float64, strict=False)
+                    * pl.col(adj_col).cast(pl.Float64, strict=False)
+                )
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .alias("_adj_px")
+            )
+        else:
+            px_expr = pl.col("close").cast(pl.Float64, strict=False).alias("_adj_px")
+        for row in (
+            hist_df.select("instrument_id", "trade_date", px_expr)
+            .sort("trade_date")
+            .iter_rows(named=True)
+        ):
+            iid = int(row["instrument_id"])
+            ed = entry_date_by_iid.get(iid)
+            td_raw = row["trade_date"]
+            td_d = (
+                td_raw if isinstance(td_raw, date) else date.fromisoformat(str(td_raw))
+            )
+            px = row.get("_adj_px")
+            if (
+                ed is None
+                or td_d < ed
+                or not isinstance(px, (int, float))
+                or isinstance(px, bool)
+                or px <= 0.0
+            ):
+                continue
+            px_f = float(px)
+            peak_by_iid[iid] = max(peak_by_iid.get(iid, 0.0), px_f)
+            if td_d == signal_date:
+                latest_by_iid[iid] = px_f
+    return peak_by_iid, latest_by_iid
 
 
 class EodSignalGenerator:
@@ -152,16 +224,18 @@ class EodSignalGenerator:
             ):
                 continue
             pre_read_wms = self._readiness_gate.snapshot_watermarks()
-            pkg = self.generate_strategy_package(spec, signal_date=target_date)
-            updated_pkg = self._readiness_gate.apply_metadata(
+            pkg = self.preview_strategy(
+                spec,
+                signal_date=target_date,
+                watermarks_override=pre_read_wms,
+            )
+            pkg = self._readiness_gate.apply_metadata(
                 pkg,
                 spec=spec,
                 normalized_degraded=degraded_datasets,
                 normalized_provenance=data_provenance,
                 watermarks=pre_read_wms,
             )
-            if updated_pkg != pkg:
-                pkg = self._signal_store.save_package(updated_pkg)
             current_dd = self._readiness_gate.compute_strategy_drawdown(
                 spec.strategy_id,
                 clock=clock,
@@ -190,7 +264,7 @@ class EodSignalGenerator:
                     normalized_provenance=data_provenance,
                     watermarks=pre_read_wms,
                 )
-                pkg = self._signal_store.save_package(pkg)
+            pkg = self._signal_store.save_package(pkg)
             packages.append(pkg)
             pkg_by_strategy[spec.strategy_id] = pkg
 
@@ -256,7 +330,7 @@ class EodSignalGenerator:
         """Pure in-memory Wave 2 evaluation at ``clock``."""
         signal_date = clock.as_of_date
         now = self._clock_fn()
-        intended_trade_date = self._next_session_date(signal_date)
+        intended_trade_date = next_session_date(self._reference_store, signal_date)
         prior_pkg = self._signal_store.latest_for_strategy(
             spec.strategy_id,
             on_or_before=signal_date - timedelta(days=1),
@@ -310,7 +384,7 @@ class EodSignalGenerator:
             membership_column=TRADABLE_MASK_COL,
         )
         mask_cfg = spec_to_mask_config(spec)
-        lookback, deps = _resolve_signal_lookback_and_deps(
+        lookback, deps = resolve_signal_lookback_and_deps(
             spec,
             expr_lookback=compiled.analysis.lookback,
             expr_deps=compiled.analysis.dependencies,
@@ -330,7 +404,7 @@ class EodSignalGenerator:
             )
         )
         if panel.is_empty():
-            return _empty_package(
+            return empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -355,7 +429,7 @@ class EodSignalGenerator:
                 lake_reader=self._panel_builder.aligned_lake_reader,
                 reference_store=self._reference_store,
             ).evaluate_date(trade_date=signal_date, clock=clock)
-        regime_off_note = _evaluate_regime_overlay(
+        regime_off_note = evaluate_regime_overlay(
             masked,
             spec=spec,
             signal_date=signal_date,
@@ -380,7 +454,7 @@ class EodSignalGenerator:
         )
         day_df = preprocessed.filter(pl.col("trade_date") == signal_date)
         if day_df.is_empty():
-            return _empty_package(
+            return empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -404,7 +478,7 @@ class EodSignalGenerator:
             stopped_ids=stopped_ids,
         )
         return EodSignalPackage(
-            package_id=_package_id(spec.strategy_id, spec.version, signal_date),
+            package_id=package_id(spec.strategy_id, spec.version, signal_date),
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
             strategy_name=spec.name,
@@ -444,7 +518,7 @@ class EodSignalGenerator:
             clock=clock,
         )
         atr_by_iid = (
-            _compute_atr20_by_iid(
+            compute_atr20_by_iid(
                 masked_panel,
                 instrument_ids=sorted(entry_date_by_iid),
                 signal_date=signal_date,
@@ -455,7 +529,7 @@ class EodSignalGenerator:
         return {
             iid
             for iid in entry_date_by_iid
-            if _is_trailing_stop_breached(
+            if is_trailing_stop_breached(
                 spec=spec,
                 peak_px=peak_close_by_iid.get(iid, 0.0),
                 cur_px=latest_close_by_iid.get(iid, 0.0),
@@ -496,7 +570,7 @@ class EodSignalGenerator:
         }
         if not open_iids:
             return {}
-        return _extract_open_entry_dates(raw_events, open_iids)
+        return extract_open_entry_dates(raw_events, open_iids)
 
     def _load_latest_close(self, instrument_id: int, clock: QueryClock) -> float:
         """Load strictly PIT-visible close price at ``clock``."""
@@ -540,7 +614,7 @@ class EodSignalGenerator:
             "hold" if def_id in prior_holdings else "buy"
         )
         return EodSignalItem(
-            signal_id=_signal_id(
+            signal_id=signal_id(
                 spec.strategy_id, spec.version, signal_date, def_id, direction
             ),
             instrument_id=def_id,
@@ -574,7 +648,7 @@ class EodSignalGenerator:
         signal_date = clock.as_of_date
         def_id = spec.regime.defensive_asset_instrument_id
         if def_id is None:
-            return _empty_package(
+            return empty_package(
                 spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
@@ -606,7 +680,7 @@ class EodSignalGenerator:
             ref_price = self._load_latest_close(iid, clock)
             items.append(
                 EodSignalItem(
-                    signal_id=_signal_id(
+                    signal_id=signal_id(
                         spec.strategy_id, spec.version, signal_date, iid, "sell"
                     ),
                     instrument_id=iid,
@@ -624,7 +698,7 @@ class EodSignalGenerator:
                 )
             )
         return EodSignalPackage(
-            package_id=_package_id(spec.strategy_id, spec.version, signal_date),
+            package_id=package_id(spec.strategy_id, spec.version, signal_date),
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
             strategy_name=spec.name,
@@ -693,7 +767,7 @@ class EodSignalGenerator:
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, clock)
-        weights_by_id = _compute_target_weights(
+        weights_by_id = compute_target_weights(
             selected=selected,
             scores=scores,
             panel=masked_panel,
@@ -702,7 +776,7 @@ class EodSignalGenerator:
             prior_weights=prior_weights,
             industry_map=ind_map,
         )
-        weights_by_id, defensive_alloc = _apply_defensive_and_vol_target(
+        weights_by_id, defensive_alloc = apply_defensive_and_vol_target(
             weights_by_id=weights_by_id,
             spec=spec,
             masked_panel=masked_panel,
@@ -720,10 +794,10 @@ class EodSignalGenerator:
             if weights_by_id.get(iid, 0.0) <= _EPS and iid in prior_holdings
         )
         items: list[EodSignalItem] = [
-            _build_equity_signal_item(
+            build_equity_signal_item(
                 spec=spec,
                 signal_date=signal_date,
-                data=_EquitySignalRowInput(
+                data=EquitySignalRowInput(
                     iid=iid,
                     direction="hold" if iid in prior_holdings else "buy",
                     target_weight=weights_by_id.get(iid, 0.0),
@@ -760,10 +834,10 @@ class EodSignalGenerator:
             dict.fromkeys((*buffer_res.exited, *dropped_holdings, *sorted(stopped_set)))
         )
         items.extend(
-            _build_equity_signal_item(
+            build_equity_signal_item(
                 spec=spec,
                 signal_date=signal_date,
-                data=_EquitySignalRowInput(
+                data=EquitySignalRowInput(
                     iid=iid,
                     direction="sell",
                     target_weight=0.0,
@@ -790,7 +864,7 @@ class EodSignalGenerator:
         meta = inst_meta.get(def_id)
         ref_price = self._load_latest_close(def_id, clock)
         return EodSignalItem(
-            signal_id=_signal_id(
+            signal_id=signal_id(
                 spec.strategy_id, spec.version, signal_date, def_id, "sell"
             ),
             instrument_id=def_id,
@@ -846,12 +920,3 @@ class EodSignalGenerator:
             if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0.0
         ]
         return tuple(vals) if vals else None
-
-    def _next_session_date(self, day: date) -> date:
-        try:
-            return self._reference_store.next_trading_day(day)
-        except LookupError:
-            nxt = day + timedelta(days=1)
-            while nxt.weekday() >= _WEEKEND_WEEKDAY:
-                nxt += timedelta(days=1)
-            return nxt

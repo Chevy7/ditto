@@ -21,7 +21,7 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     _slice_panel,
 )
-from ditto_application.processes.execution.eod_signal_overlays import (
+from ditto_application.processes.execution.eod_signal_generator import (
     _load_peak_and_latest_closes,
 )
 from ditto_application.processes.strategy.portfolio_service import (

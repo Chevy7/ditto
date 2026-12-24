@@ -11,7 +11,9 @@ from ditto_application.processes.execution.eod_signal_overlays import (
     _compute_inverse_vol_weights,
     _compute_realized_portfolio_vol_annual,
     _compute_risk_parity_weights,
-    _evaluate_regime_overlay,
+)
+from ditto_application.processes.execution.eod_signal_overlays import (
+    evaluate_regime_overlay as _evaluate_regime_overlay,
 )
 from ditto_application.processes.execution.fee_override import OverrideFeeModel
 from ditto_backtest.vectorized.engine import (

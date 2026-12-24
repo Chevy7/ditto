@@ -1,8 +1,9 @@
 """
-Pure strategy overlays, weight solvers, and cross-strategy netting helpers.
+Pure strategy overlays, weight solvers, and EOD signal item builders.
 
-Shared by ``EodSignalGenerator``, ``StrategyService``, ``StrategyPortfolioService``,
-``BacktestRobustnessService``, and ``track2_runner`` with zero store mutations.
+Zero store or lake I/O: shared by ``EodSignalGenerator``,
+``PortfolioNettingCoordinator``, ``StrategyService``,
+``BacktestRobustnessService``, and ``track2_runner``.
 """
 
 from __future__ import annotations
@@ -17,13 +18,10 @@ from typing import Final, Literal, cast
 import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
-from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.panel.pipeline import PreprocessConfig
 from ditto_features.panel.tradable_mask import TRADABLE_MASK_COL, TradableMaskConfig
-from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import AccountEvent, AccountEventType
 from ditto_portfolio.account_projection import resolve_effective_events
 from ditto_portfolio.rebalancing.turnover_optimizer import (
@@ -44,6 +42,18 @@ from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
 __all__ = [
+    "EquitySignalRowInput",
+    "apply_defensive_and_vol_target",
+    "build_equity_signal_item",
+    "compute_atr20_by_iid",
+    "compute_target_weights",
+    "empty_package",
+    "evaluate_regime_overlay",
+    "extract_open_entry_dates",
+    "is_trailing_stop_breached",
+    "package_id",
+    "resolve_signal_lookback_and_deps",
+    "signal_id",
     "spec_to_mask_config",
     "spec_to_preprocess_config",
 ]
@@ -82,20 +92,22 @@ def spec_to_preprocess_config(spec: StrategySpec) -> PreprocessConfig:
     )
 
 
-def _package_id(strategy_id: str, version: int, signal_date: date) -> str:
+def package_id(strategy_id: str, version: int, signal_date: date) -> str:
+    """Deterministic EOD signal package identifier."""
     digest = sha256(
         f"{strategy_id}\x00{version}\x00{signal_date.isoformat()}".encode()
     ).hexdigest()[:16]
     return f"eod-sig-v3:{signal_date.isoformat()}:{digest}"
 
 
-def _signal_id(
+def signal_id(
     strategy_id: str,
     strategy_version: int,
     signal_date: date,
     instrument_id: int,
     direction: str,
 ) -> str:
+    """Deterministic EOD signal item identifier."""
     digest = sha256(
         f"{strategy_id}\x00{strategy_version}\x00{signal_date.isoformat()}\x00{instrument_id}\x00{direction}".encode()
     ).hexdigest()[:16]
@@ -109,7 +121,7 @@ def _row_float(row: dict[str, object], key: str, default: float) -> float:
     return float(cast(float | int | str, raw))
 
 
-def _empty_package(
+def empty_package(
     *,
     spec: StrategySpec,
     signal_date: date,
@@ -118,8 +130,9 @@ def _empty_package(
     regime_active: bool,
     regime_note: str,
 ) -> EodSignalPackage:
+    """Build an empty EOD signal package with deterministic metadata."""
     return EodSignalPackage(
-        package_id=_package_id(spec.strategy_id, spec.version, signal_date),
+        package_id=package_id(spec.strategy_id, spec.version, signal_date),
         strategy_id=spec.strategy_id,
         strategy_version=spec.version,
         strategy_name=spec.name,
@@ -133,10 +146,11 @@ def _empty_package(
     )
 
 
-def _extract_open_entry_dates(
+def extract_open_entry_dates(
     raw_events: tuple[AccountEvent, ...],
     open_iids: set[int],
 ) -> dict[int, date]:
+    """Derive earliest open lot entry dates per held instrument from ledger events."""
     entry_date_by_iid: dict[int, date] = {}
     qty_by_iid: dict[int, float] = {}
     for ev in resolve_effective_events(raw_events):
@@ -167,84 +181,13 @@ def _adj_price_col(frame: pl.DataFrame) -> str | None:
     return None
 
 
-def _load_peak_and_latest_closes(
-    lake_query: LakeQueryService,
-    *,
-    entry_date_by_iid: dict[int, date],
-    clock: QueryClock,
-) -> tuple[dict[int, float], dict[int, float]]:
-    min_entry = min(entry_date_by_iid.values())
-    signal_date = clock.as_of_date
-    peak_by_iid: dict[int, float] = {}
-    latest_by_iid: dict[int, float] = {}
-    for ds in ("eq_bar_daily", "etf_bar_daily"):
-        try:
-            hist_df = lake_query.query(
-                ds,
-                clock=clock,
-                start_date=min_entry,
-                end_date=signal_date,
-                instrument_ids=sorted(entry_date_by_iid),
-            )
-        except Exception as exc:
-            logger.debug(
-                "Skipping close lookup in trailing stop",
-                event="wave2_trailing_stop_close_lookup_skipped",
-                dataset=ds,
-                error=str(exc),
-            )
-            continue
-        if hist_df.is_empty() or "close" not in hist_df.columns:
-            continue
-        adj_col = "adj_factor"
-        if adj_col in hist_df.columns:
-            px_expr = (
-                pl.when(
-                    pl.col(adj_col).cast(pl.Float64, strict=False).is_not_null()
-                    & (pl.col(adj_col).cast(pl.Float64, strict=False) > 0.0)
-                )
-                .then(
-                    pl.col("close").cast(pl.Float64, strict=False)
-                    * pl.col(adj_col).cast(pl.Float64, strict=False)
-                )
-                .otherwise(pl.lit(None, dtype=pl.Float64))
-                .alias("_adj_px")
-            )
-        else:
-            px_expr = pl.col("close").cast(pl.Float64, strict=False).alias("_adj_px")
-        for row in (
-            hist_df.select("instrument_id", "trade_date", px_expr)
-            .sort("trade_date")
-            .iter_rows(named=True)
-        ):
-            iid = int(row["instrument_id"])
-            ed = entry_date_by_iid.get(iid)
-            td_raw = row["trade_date"]
-            td_d = (
-                td_raw if isinstance(td_raw, date) else date.fromisoformat(str(td_raw))
-            )
-            px = row.get("_adj_px")
-            if (
-                ed is None
-                or td_d < ed
-                or not isinstance(px, (int, float))
-                or isinstance(px, bool)
-                or px <= 0.0
-            ):
-                continue
-            px_f = float(px)
-            peak_by_iid[iid] = max(peak_by_iid.get(iid, 0.0), px_f)
-            if td_d == signal_date:
-                latest_by_iid[iid] = px_f
-    return peak_by_iid, latest_by_iid
-
-
-def _compute_atr20_by_iid(
+def compute_atr20_by_iid(
     masked_panel: pl.DataFrame,
     *,
     instrument_ids: list[int],
     signal_date: date,
 ) -> dict[int, float]:
+    """Compute causal 20-session ATR per instrument on ``signal_date``."""
     cols = set(masked_panel.columns)
     close_c = _adj_price_col(masked_panel)
     high_c = next(
@@ -287,13 +230,14 @@ def _compute_atr20_by_iid(
     return atr_by_iid
 
 
-def _is_trailing_stop_breached(
+def is_trailing_stop_breached(
     *,
     spec: StrategySpec,
     peak_px: float,
     cur_px: float,
     atr_v: float,
 ) -> bool:
+    """Return True when HWM percentage or ATR-multiple trailing stop is breached."""
     if peak_px <= _EPS or cur_px <= _EPS:
         return False
     mode = spec.regime.trailing_stop_mode
@@ -313,7 +257,7 @@ def _is_trailing_stop_breached(
     return stop_rate is not None and cur_px <= peak_px * (1.0 - float(stop_rate)) + _EPS
 
 
-def _apply_defensive_and_vol_target(
+def apply_defensive_and_vol_target(
     *,
     weights_by_id: dict[int, float],
     spec: StrategySpec,
@@ -322,6 +266,7 @@ def _apply_defensive_and_vol_target(
     stopped_set: set[int],
     prior_weights: dict[int, float] | None,
 ) -> tuple[dict[int, float], float]:
+    """Scale equity weights for target volatility and route freed weight to defense."""
     out = dict(weights_by_id)
     def_id = spec.regime.defensive_asset_instrument_id
     defensive_alloc = 0.0
@@ -350,7 +295,9 @@ def _apply_defensive_and_vol_target(
 
 
 @dataclass(frozen=True, slots=True)
-class _EquitySignalRowInput:
+class EquitySignalRowInput:
+    """Bundled per-instrument attributes for constructing an EOD signal item."""
+
     iid: int
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -361,15 +308,16 @@ class _EquitySignalRowInput:
     industry: str
 
 
-def _build_equity_signal_item(
+def build_equity_signal_item(
     *,
     spec: StrategySpec,
     signal_date: date,
-    data: _EquitySignalRowInput,
+    data: EquitySignalRowInput,
 ) -> EodSignalItem:
+    """Construct a normalized ``EodSignalItem`` from evaluated panel row data."""
     ref_price = _row_float(data.row, "close", _row_float(data.row, "adj_close", 1.0))
     return EodSignalItem(
-        signal_id=_signal_id(
+        signal_id=signal_id(
             spec.strategy_id, spec.version, signal_date, data.iid, data.direction
         ),
         instrument_id=data.iid,
@@ -489,7 +437,7 @@ def _evaluate_macro_risk_on(
     )
 
 
-def _evaluate_regime_overlay(
+def evaluate_regime_overlay(
     panel: pl.DataFrame,
     *,
     spec: StrategySpec,
@@ -497,6 +445,7 @@ def _evaluate_regime_overlay(
     benchmark_vals: Sequence[float] | None = None,
     macro_snapshot: MacroRegimeSnapshot | None = None,
 ) -> str | None:
+    """Return a non-empty reason note if Block 3 regime overlays force risk-off."""
     pcol = _adj_price_col(panel)
     if (
         spec.regime.breadth_min_ratio is None
@@ -562,7 +511,7 @@ def _apply_industry_weight_cap(
     return out
 
 
-def _compute_target_weights(
+def compute_target_weights(
     *,
     selected: tuple[int, ...],
     scores: dict[int, float],
@@ -572,6 +521,7 @@ def _compute_target_weights(
     prior_weights: dict[int, float] | None = None,
     industry_map: dict[int, str] | None = None,
 ) -> dict[int, float]:
+    """Solve Block 4 target portfolio weights with single-name and industry caps."""
     if not selected:
         return {}
     method = spec.allocation.allocation_method
@@ -900,12 +850,13 @@ def _compute_inverse_vol_weights(
     }
 
 
-def _resolve_signal_lookback_and_deps(
+def resolve_signal_lookback_and_deps(
     spec: StrategySpec,
     *,
     expr_lookback: int,
     expr_deps: tuple[str, ...],
 ) -> tuple[int, tuple[str, ...]]:
+    """Compute required panel lookback days and factor column dependencies."""
     min_lookback = (
         60
         if spec.allocation.allocation_method

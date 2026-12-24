@@ -1111,15 +1111,27 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
     from datetime import timedelta
 
     from ditto_application.processes.execution.eod_signal_overlays import (
-        _apply_defensive_and_vol_target,
         _apply_industry_weight_cap,
         _check_breadth_overlay,
         _check_index_below_ma,
-        _compute_atr20_by_iid,
-        _evaluate_regime_overlay,
-        _extract_open_entry_dates,
-        _is_trailing_stop_breached,
-        _resolve_signal_lookback_and_deps,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        apply_defensive_and_vol_target as _apply_defensive_and_vol_target,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        compute_atr20_by_iid as _compute_atr20_by_iid,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        evaluate_regime_overlay as _evaluate_regime_overlay,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        extract_open_entry_dates as _extract_open_entry_dates,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        is_trailing_stop_breached as _is_trailing_stop_breached,
+    )
+    from ditto_application.processes.execution.eod_signal_overlays import (
+        resolve_signal_lookback_and_deps as _resolve_signal_lookback_and_deps,
     )
     from ditto_application.processes.execution.signal_readiness_gate import (
         _accumulate_external_flows,
@@ -1404,7 +1416,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
     tmp_path: Path,
 ) -> None:
     """Cover Wave2 rebalance frequency, peak-close lookup & bound Paper capital."""
-    from ditto_application.processes.execution.eod_signal_overlays import (
+    from ditto_application.processes.execution.eod_signal_generator import (
         _load_peak_and_latest_closes,
     )
     from ditto_strategy.specs.portfolio_store import (
