@@ -249,18 +249,44 @@ def _ingest_cn_macro_day(
     return WaveFetchBatch(frame=frame, partition_key="all", source=SourceId.TUSHARE)
 
 
+_FRED_PAIR_SIZE: Final[int] = 2
+
+
+def _read_fred_wave_cache(
+    ctx: IngestionRuntimeContext,
+    target_date: date,
+    pair_index: int,
+) -> tuple[pl.DataFrame, pl.DataFrame] | None:
+    cached = ctx.fred_wave_cache.get(target_date)
+    if cached is None:
+        return None
+    macro_df, rate_df, consumed = cached
+    if pair_index not in consumed:
+        consumed.add(pair_index)
+        if len(consumed) >= _FRED_PAIR_SIZE:
+            ctx.fred_wave_cache.pop(target_date, None)
+        return macro_df, rate_df
+    # Same pair_index requested again -> retry or new wave; evict stale entry.
+    ctx.fred_wave_cache.pop(target_date, None)
+    return None
+
+
 def _sync_fred_wave_pair(
-    ctx: IngestionRuntimeContext, target_date: date
+    ctx: IngestionRuntimeContext,
+    target_date: date,
+    *,
+    pair_index: int,
 ) -> tuple[pl.DataFrame, pl.DataFrame] | None:
     """
-    Fetch paired ``(macro_us, rate_us)`` frames once per ``target_date``.
+    Fetch paired ``(macro_us, rate_us)`` frames once per ``target_date`` wave.
 
     Serialized by ``ctx.fred_wave_lock`` so concurrent Wave 4 / Weekly threads
     share a single upstream ALFRED sync without closing the registry-owned
-    ``FredMacroSyncPort`` singleton.
+    ``FredMacroSyncPort`` singleton. Tracks consumed pair indices so retries,
+    Wave 2/3 recovery, and ``force=True`` re-runs always re-fetch fresh data.
     """
     with ctx.fred_wave_lock:
-        cached = ctx.fred_wave_cache.get(target_date)
+        cached = _read_fred_wave_cache(ctx, target_date, pair_index)
         if cached is not None:
             return cached
         adapter = ctx.try_source(SourceId.FRED, FredMacroSyncPort)
@@ -296,14 +322,14 @@ def _sync_fred_wave_pair(
             existing_frame=existing,
             last_sync_date=last_sync,
         )
-        result = split_us_macro_and_rate_yields(
+        macro_df, rate_df = split_us_macro_and_rate_yields(
             raw, reference_store=ctx.reference_store
         )
         if len(ctx.fred_wave_cache) >= _MAX_FRED_CACHE_DATES:
             oldest = min(ctx.fred_wave_cache)
             ctx.fred_wave_cache.pop(oldest, None)
-        ctx.fred_wave_cache[target_date] = result
-        return result
+        ctx.fred_wave_cache[target_date] = (macro_df, rate_df, {pair_index})
+        return macro_df, rate_df
 
 
 def _is_fred_handler_available(ctx: IngestionRuntimeContext) -> bool:
@@ -323,7 +349,7 @@ def _ingest_us_fred_dataset(
     dataset_key: str,
     pair_index: int,
 ) -> WaveFetchBatch:
-    pair = _sync_fred_wave_pair(ctx, target_date)
+    pair = _sync_fred_wave_pair(ctx, target_date, pair_index=pair_index)
     if pair is None:
         return WaveFetchBatch(
             frame=empty_lake_frame(dataset_key),

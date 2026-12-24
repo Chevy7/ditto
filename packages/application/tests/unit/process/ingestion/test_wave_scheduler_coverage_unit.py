@@ -391,3 +391,26 @@ def test_cli_services_wave_context_closes_source_registry(
     with pytest.raises(RuntimeError, match="boom"), ctx_factory():
         raise RuntimeError("boom")
     assert len(close_calls) == 2
+
+    # Finding #4: run_cli_heal_holes closes SourceRegistry on both success and failure.
+    from ditto_data.ingestion.hole_healer import DataLakeHoleHealer
+
+    close_calls.clear()
+    cli_facade.run_cli_heal_holes(
+        data_root=tmp_path / "data_heal",
+        state_root=tmp_path / "state_heal",
+        options=cli_facade.HealHolesOptions(is_dry_run=False),
+    )
+    assert len(close_calls) == 1
+
+    def _boom_heal(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("heal_failed")
+
+    monkeypatch.setattr(DataLakeHoleHealer, "heal", _boom_heal)
+    with pytest.raises(RuntimeError, match="heal_failed"):
+        cli_facade.run_cli_heal_holes(
+            data_root=tmp_path / "data_heal_err",
+            state_root=tmp_path / "state_heal_err",
+            options=cli_facade.HealHolesOptions(is_dry_run=False),
+        )
+    assert len(close_calls) == 2

@@ -166,15 +166,35 @@ class _OverrideSourceRegistry:
             name, protocol
         )
 
+    def registered_sources(self) -> tuple[str, ...]:
+        base_fn = getattr(self._base, "registered_sources", None)
+        base_names: tuple[str, ...] = tuple(base_fn()) if callable(base_fn) else ()
+        override_names = [name for name, _ in self._overrides]
+        return tuple(sorted(set(base_names) | set(override_names)))
+
     def get_all(self, protocol: type[_TSource]) -> list[_TSource]:
+        overridden_names = {
+            name for name, proto in self._overrides if proto is protocol
+        }
         results: list[_TSource] = [
             val for (_n, proto), val in self._overrides.items() if proto is protocol
         ]
         seen = {id(item) for item in results}
-        for item in self._base.get_all(protocol):
-            if id(item) not in seen:
-                results.append(item)
-                seen.add(id(item))
+        base_names_fn = getattr(self._base, "registered_sources", None)
+        if callable(base_names_fn):
+            for name in base_names_fn():
+                if name in overridden_names:
+                    continue
+                item = self._base.try_get(name, protocol)
+                if item is not None and id(item) not in seen:
+                    results.append(item)
+                    seen.add(id(item))
+            return results
+        if not overridden_names:
+            for item in self._base.get_all(protocol):
+                if id(item) not in seen:
+                    results.append(item)
+                    seen.add(id(item))
         return results
 
     def close(self) -> None:

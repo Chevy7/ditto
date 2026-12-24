@@ -1702,6 +1702,26 @@ def test_fred_wave_cache_is_thread_safe_under_concurrent_wave4(
     assert report.failed_datasets == ()
     assert call_count == 1
 
+    # Finding #2: subsequent retry / force re-run for the same date MUST re-fetch.
+    retry_report = scheduler.run_wave(
+        "wave4",
+        target_date=date(2026, 6, 5),
+        only_datasets=("rate_us_yield_daily",),
+        force=True,
+    )
+    assert retry_report.failed_datasets == ()
+    assert call_count == 2
+
+    # Second single-dataset retry on the same date also evicts & re-fetches.
+    retry_report_2 = scheduler.run_wave(
+        "wave4",
+        target_date=date(2026, 6, 5),
+        only_datasets=("rate_us_yield_daily",),
+        force=True,
+    )
+    assert retry_report_2.failed_datasets == ()
+    assert call_count == 3
+
 
 @pytest.mark.unit
 def test_runtime_registry_cn_bond_override_and_fail_closed_missing_sources(
@@ -1772,7 +1792,28 @@ def test_runtime_registry_cn_bond_override_and_fail_closed_missing_sources(
             return None
 
     override = _OverrideCnBond()
-    # (a) Overrides real build_lake_source_registry() without mutating it.
+    # (a) Overrides real build_lake_source_registry() without mutating it, and
+    #     get_all() shadows base lazy factory without instantiating it (Finding #5).
+    lazy_base = SourceRegistry()
+    base_factory_calls = 0
+
+    def _base_cn_bond_factory() -> CnBondYieldProviderPort:
+        nonlocal base_factory_calls
+        base_factory_calls += 1
+        return CnBondYieldProvider(provider_mode="auto")
+
+    lazy_base.register_factory(
+        SourceId.CN_BOND,
+        CnBondYieldProviderPort,
+        _base_cn_bond_factory,
+        owned=False,
+    )
+    overlaid = lake_runtime._resolve_runtime_registry(
+        lazy_base, cn_bond_provider=override
+    )
+    assert overlaid.get_all(CnBondYieldProviderPort) == [override]
+    assert base_factory_calls == 0
+
     base_reg = build_lake_source_registry()
     before_provider = base_reg.get(SourceId.CN_BOND, CnBondYieldProviderPort)
     w3 = build_lake_wave3_handlers(

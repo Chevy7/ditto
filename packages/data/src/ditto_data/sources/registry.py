@@ -28,14 +28,25 @@ class SourceRegistry:
         self._shared_groups: dict[tuple[str, type[Any]], tuple[type[Any], ...]] = {}
         self._owned_instances: list[Any] = []
 
+    def _detach_from_shared_group(self, name: str, protocol: type[Any]) -> None:
+        old_group = self._shared_groups.pop((name, protocol), None)
+        if old_group is None:
+            return
+        remaining = tuple(p for p in old_group if p is not protocol)
+        for sibling in remaining:
+            if len(remaining) > 1:
+                self._shared_groups[(name, sibling)] = remaining
+            else:
+                self._shared_groups.pop((name, sibling), None)
+
     def register(self, name: str, protocol: type[T], source: T) -> None:
         """Register an existing ``source`` instance for ``(name, protocol)``."""
         with self._lock:
+            self._detach_from_shared_group(name, protocol)
             self._entries.setdefault(name, {})[protocol] = source
             name_factories = self._factories.get(name)
             if name_factories is not None:
                 name_factories.pop(protocol, None)
-            self._shared_groups.pop((name, protocol), None)
 
     def register_factory(
         self,
@@ -47,11 +58,11 @@ class SourceRegistry:
     ) -> None:
         """Register a lazy factory materialized on first ``(name, protocol)`` access."""
         with self._lock:
+            self._detach_from_shared_group(name, protocol)
             self._factories.setdefault(name, {})[protocol] = (factory, owned)
             name_entries = self._entries.get(name)
             if name_entries is not None:
                 name_entries.pop(protocol, None)
-            self._shared_groups.pop((name, protocol), None)
 
     def register_shared_factory(
         self,
@@ -69,10 +80,13 @@ class SourceRegistry:
             name_factories = self._factories.setdefault(name, {})
             name_entries = self._entries.get(name)
             for proto in group:
+                self._detach_from_shared_group(name, proto)
                 name_factories[proto] = (factory, owned)
                 if name_entries is not None:
                     name_entries.pop(proto, None)
-                self._shared_groups[(name, proto)] = group
+            if len(group) > 1:
+                for proto in group:
+                    self._shared_groups[(name, proto)] = group
 
     def has(self, name: str, protocol: type[Any]) -> bool:
         """Return whether an instance or factory exists for ``(name, protocol)``."""
@@ -100,7 +114,8 @@ class SourceRegistry:
             target_entries = self._entries.setdefault(name, {})
             shared_group = self._shared_groups.get((name, protocol), (protocol,))
             for proto in shared_group:
-                target_entries[proto] = instance
+                if name_factories.get(proto) == (factory, owned):
+                    target_entries[proto] = instance
             if owned:
                 self._owned_instances.append(instance)
             return instance

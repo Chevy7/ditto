@@ -713,3 +713,86 @@ class TestSourceRegistry:
         assert tencent_after is not tencent_bar
         assert not tencent_after._client.is_closed
         lake_reg.close()
+
+    def test_shared_factory_partial_override_decouples_group_and_close_safe(
+        self,
+    ) -> None:
+        """Finding #1: overriding one protocol in a shared group decouples siblings."""
+        from typing import Any, cast
+
+        class _ClosableStub:
+            def __init__(self, tag: str) -> None:
+                self.tag = tag
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        # (a) register() overrides one protocol in a shared group.
+        reg = SourceRegistry()
+        reg.register_shared_factory(
+            "svc",
+            (MetadataFetcher, MarketFetcher),
+            lambda: _ClosableStub("shared"),
+        )
+        custom_p1 = _ClosableStub("custom_p1")
+        reg.register("svc", MetadataFetcher, cast(Any, custom_p1))
+        p2 = cast(Any, reg.get("svc", MarketFetcher))
+        assert p2.tag == "shared"
+        assert reg.get("svc", MetadataFetcher) is custom_p1
+        reg.close()
+        assert p2.closed is True
+        resolved_p1 = cast(Any, reg.get("svc", MetadataFetcher))
+        assert resolved_p1 is custom_p1
+        assert resolved_p1.closed is False
+
+        # (b) register_factory() overrides one protocol in a shared group.
+        reg2 = SourceRegistry()
+        reg2.register_shared_factory(
+            "svc",
+            (MetadataFetcher, MarketFetcher),
+            lambda: _ClosableStub("shared"),
+        )
+        reg2.register_factory(
+            "svc", MetadataFetcher, lambda: cast(Any, _ClosableStub("f2"))
+        )
+        assert cast(Any, reg2.get("svc", MarketFetcher)).tag == "shared"
+        assert cast(Any, reg2.get("svc", MetadataFetcher)).tag == "f2"
+        reg2.close()
+
+        # (c) second register_shared_factory() re-groups one protocol cleanly.
+        reg3 = SourceRegistry()
+        reg3.register_shared_factory(
+            "svc",
+            (MetadataFetcher, MarketFetcher),
+            lambda: _ClosableStub("g1"),
+        )
+        reg3.register_shared_factory(
+            "svc",
+            (MetadataFetcher, CapitalFetcher),
+            lambda: _ClosableStub("g2"),
+        )
+        m = cast(Any, reg3.get("svc", MarketFetcher))
+        meta = cast(Any, reg3.get("svc", MetadataFetcher))
+        cap = cast(Any, reg3.get("svc", CapitalFetcher))
+        assert m.tag == "g1"
+        assert meta.tag == "g2"
+        assert cap is meta
+        reg3.close()
+
+    def test_canonical_bootstrap_order_respects_companion_coverage_anchors(
+        self,
+    ) -> None:
+        """Finding #3: companion datasets bootstrap strictly after their bar anchors."""
+        from ditto_data.lake.layout import LAKE_DATASET_SPECS
+        from ditto_data.services.lake_runtime import CANONICAL_BOOTSTRAP_DATASETS
+
+        order = CANONICAL_BOOTSTRAP_DATASETS
+        for ds_key, spec in LAKE_DATASET_SPECS.items():
+            if spec.companion_coverage_anchor is None or ds_key not in order:
+                continue
+            anchor = spec.companion_coverage_anchor[0]
+            assert anchor in order
+            assert order.index(anchor) < order.index(ds_key), (
+                f"{anchor} must bootstrap before companion {ds_key}"
+            )

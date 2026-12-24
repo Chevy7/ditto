@@ -118,7 +118,7 @@ class IngestionRuntimeContext:
     field_omission_context: Callable[..., AbstractContextManager[None]]
     dataset_tier_context: Callable[[str], AbstractContextManager[None]]
     today_fn: Callable[[], date]
-    fred_wave_cache: dict[date, tuple[pl.DataFrame, pl.DataFrame]] = field(
+    fred_wave_cache: dict[date, tuple[pl.DataFrame, pl.DataFrame, set[int]]] = field(
         default_factory=dict
     )
     fred_wave_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -574,8 +574,15 @@ class DatasetDescriptorRegistry:
             next_remaining: list[str] = []
             for key in remaining:
                 spec = LAKE_DATASET_SPECS[key]
+                anchor_deps = (
+                    {spec.companion_coverage_anchor[0]}
+                    if spec.companion_coverage_anchor is not None
+                    else set()
+                )
                 boot_deps = (
-                    set(spec.hard_dependencies) | set(spec.soft_ordering_dependencies)
+                    set(spec.hard_dependencies)
+                    | set(spec.soft_ordering_dependencies)
+                    | anchor_deps
                 ) & selected_set
                 if boot_deps <= resolved_set:
                     resolved.append(key)
