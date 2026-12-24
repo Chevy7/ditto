@@ -469,3 +469,53 @@ def test_local_patch_coverage_preview_delta_unmeasured_and_working_tree_diff(
     assert "[patch-coverage-preview]" in out
     assert "WARN" in out
     assert "new_file.py" in out
+
+    # 1. diff.mnemonicPrefix=true must NOT drop tracked edits.
+    _git(tmp_path, "config", "diff.mnemonicPrefix", "true")
+    mn_diff = cg.collect_working_tree_diff_lines("main", tmp_path)
+    assert _RISK in mn_diff
+    assert mn_diff["packages/risk/src/ditto_risk/new_file.py"] == {1, 2}
+
+    # 2. Subdirectory --root resolves repo-root-relative tracked & untracked paths.
+    subdir = tmp_path / "packages/risk"
+    rc_sub = cg.main(
+        [
+            "--preview-patch",
+            "--backend-json",
+            str(cov_path),
+            "--root",
+            str(subdir),
+            "--base",
+            "main",
+        ]
+    )
+    assert rc_sub == 0
+    sub_out = capsys.readouterr().out
+    assert "80.00% (16/20)" in sub_out
+    assert "new_file.py" in sub_out
+
+    # 3. Unmeasured-only preview (0/0 executable lines) must NOT render '>= 90.00%'.
+    only_unm = cg.evaluate_local_patch_preview(
+        root=tmp_path,
+        backend_json=cov_path,
+        diff_lines={"packages/risk/src/ditto_risk/untouched.py": {1, 2}},
+    )
+    unm_text = cg.format_local_patch_preview(only_unm)
+    assert "unmeasured (0/0 executable lines measured" in unm_text
+    assert ">=" not in unm_text
+
+    # 4. Invalid --base fails closed with exit 1.
+    assert (
+        cg.main(
+            [
+                "--preview-patch",
+                "--backend-json",
+                str(cov_path),
+                "--root",
+                str(tmp_path),
+                "--base",
+                "nonexistent-ref-xyz",
+            ]
+        )
+        == 1
+    )

@@ -281,3 +281,89 @@ def test_primary_cohort_terminates_blackhole_on_listen_timeout(
     with pytest.raises(TimeoutError, match="blackhole timeout"):
         st._run_primary_cohort(_ctx(fr), fr, (18501, 18502), copy=False)
     assert bh_proc in bh_killed
+
+
+def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Auto-reuse passes only when cohort, policy SHA, and build inputs match."""
+    root = tmp_path / "repo"
+    (root / "apps/web/src").mkdir(parents=True)
+    (root / "apps/web/dist").mkdir(parents=True)
+    (root / "contracts/openapi").mkdir(parents=True)
+    (root / "contracts/cohorts").mkdir(parents=True)
+
+    (root / "package.json").write_text('{"version":"1.0.0"}\n', "utf-8")
+    (root / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", "utf-8")
+    (root / "contracts/openapi/v1.json").write_text('{"openapi":"3.1.0"}\n', "utf-8")
+    policy_bytes = b'{"minVersion":"1.0.0"}\n'
+    policy_sha = sha256(policy_bytes).hexdigest()
+    (root / "contracts/cohorts/compatibility-policy.json").write_bytes(policy_bytes)
+    (root / "contracts/cohorts/compatibility-policy.sha256").write_text(
+        f"{policy_sha}  compatibility-policy.json\n", "utf-8"
+    )
+    src_file = root / "apps/web/src/index.tsx"
+    src_file.write_text("export const v = 1;\n", "utf-8")
+
+    cohort = {
+        "DITTO_GIT_SHA": "a" * 40,
+        "DITTO_PRODUCT_VERSION": "1.0.0",
+        "DITTO_API_CONTRACT_VERSION": "v1",
+        "DITTO_API_CONTRACT_SHA256": "b" * 64,
+    }
+    meta = {
+        "gitSha": cohort["DITTO_GIT_SHA"],
+        "productVersion": cohort["DITTO_PRODUCT_VERSION"],
+        "apiContractVersion": cohort["DITTO_API_CONTRACT_VERSION"],
+        "apiContractSha256": cohort["DITTO_API_CONTRACT_SHA256"],
+        "compatibilityPolicy": {"policySha256": policy_sha},
+    }
+
+    build_calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], _cwd: Path, _env: object) -> None:
+        build_calls.append(cmd)
+        (root / "apps/web/dist/ditto-build-metadata.json").write_text(
+            json.dumps(meta), "utf-8"
+        )
+        (root / "apps/web/dist/index.html").write_text("<html>ok</html>", "utf-8")
+
+    monkeypatch.setattr(st, "_run", fake_run)
+
+    # First run with DITTO_REUSE_WEB_BUILD=auto builds and records fingerprint.
+    monkeypatch.setenv("DITTO_REUSE_WEB_BUILD", "auto")
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == 1
+    assert st.web_build_matches_cohort(root, cohort) is True
+    assert st.web_build_reusable(root, cohort) is True
+
+    # Second run with identical inputs reuses without calling pnpm build.
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == 1
+
+    # Uncommitted edit to apps/web/src invalidates auto-reuse even with same HEAD SHA.
+    src_file.write_text("export const v = 2;\n", "utf-8")
+    assert st.web_build_reusable(root, cohort) is False
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == 2
+
+    # Reverting apps/web/src back after a dirty build also invalidates auto-reuse.
+    src_file.write_text("export const v = 1;\n", "utf-8")
+    assert st.web_build_reusable(root, cohort) is False
+
+    # Explicit DITTO_REUSE_WEB_BUILD=0 forces rebuild even when reusable.
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == 3
+    assert st.web_build_reusable(root, cohort) is True
+    monkeypatch.setenv("DITTO_REUSE_WEB_BUILD", "0")
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == 4
+
+    # Policy file drift fails cohort check even when 4 base keys match.
+    (root / "contracts/cohorts/compatibility-policy.json").write_text(
+        '{"minVersion":"2.0.0"}\n', "utf-8"
+    )
+    assert st.web_build_matches_cohort(root, cohort) is False
+
+    # Missing/empty keys never falsely match None == None.
+    assert st.web_build_matches_cohort(root, {"DITTO_GIT_SHA": ""}) is False

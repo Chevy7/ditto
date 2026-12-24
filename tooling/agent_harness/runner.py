@@ -24,7 +24,6 @@ from typing import Any, NamedTuple
 from tooling.agent_harness import impact_scope
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
-from tooling.dev.system_tests import web_build_matches_cohort
 from tooling.quality import coverage_gate as cg
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
@@ -47,6 +46,7 @@ _ROOT_CAUSE_RE = re.compile(
     r"^(?:E\s{2,}\S.*|error\[[^\]]+\]:.*|Found \d+ diagnostic.*|"
     r".*(?:Error|Exception):.*)"
 )
+_NESTED_FAIL_RE = re.compile(r"^verify:\s+FAILURE\s+\[([^\]]+)\]\s+\(exit\s+(-?\d+)\)$")
 _PRE_PUSH_REF_FIELDS = 4
 _MIN_SRC_PARTS = 4
 _AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "web"})
@@ -146,9 +146,15 @@ def _cov_targets_for_backend_paths(paths: Sequence[str]) -> tuple[str, ...]:
             and parts[0] == "packages"
             and parts[2] == "src"
         ):
-            targets.add(f"packages/{parts[1]}/src/{parts[3]}")
+            if len(parts) == _MIN_SRC_PARTS and parts[3].endswith(".py"):
+                targets.add(f"packages/{parts[1]}/src")
+            else:
+                targets.add(f"packages/{parts[1]}/src/{parts[3]}")
         elif len(parts) >= _MIN_SRC_PARTS and parts[:3] == ("apps", "backend", "src"):
-            targets.add(f"apps/backend/src/{parts[3]}")
+            if len(parts) == _MIN_SRC_PARTS and parts[3].endswith(".py"):
+                targets.add("apps/backend/src")
+            else:
+                targets.add(f"apps/backend/src/{parts[3]}")
     return tuple(sorted(targets))
 
 
@@ -229,7 +235,6 @@ def verification_commands(
         "none": [],
         "docs": [],
         "skills": [["task", "harness-validate"]],
-        "web": [["task", "web-static-check"], ["task", "web-test"]],
         "full": [
             ["task", "check-static"],
             ["task", "check-tests"],
@@ -242,6 +247,8 @@ def verification_commands(
         if any(
             p.startswith("apps/web/scripts/")
             or p in {"apps/web/package.json", "apps/web/vitest.config.ts"}
+            or (p.startswith("apps/web/tsconfig") and p.endswith(".json"))
+            or p.startswith("apps/web/dependency-cruiser.config.")
             for p in paths
         ):
             cmds.append(["task", "web-scripts-test"])
@@ -287,9 +294,51 @@ def verification_commands(
     return cmds
 
 
+def _extract_nested_block(
+    lines: Sequence[str], start: int, inner_step: str, inner_code: int
+) -> dict[str, Any] | None:
+    targets: list[str] = []
+    cause, repro = "", ""
+    excerpt: list[str] = []
+    for nxt in lines[start:]:
+        stripped = nxt.strip()
+        if _NESTED_FAIL_RE.match(stripped) or stripped.startswith("verify: "):
+            break
+        if stripped.startswith("targets: "):
+            targets = [t.strip() for t in stripped[9:].split(",") if t.strip()]
+        elif stripped.startswith("cause: "):
+            cause = stripped[7:].strip()[:240]
+        elif stripped.startswith("repro: "):
+            repro = stripped[7:].strip()
+        elif stripped.startswith("| "):
+            excerpt.append(stripped[2:])
+    if not repro:
+        return None
+    return {
+        "step": inner_step,
+        "exit_code": inner_code,
+        "targets": targets[:12],
+        "root_cause": cause,
+        "repro_cmd": repro,
+        "excerpt": excerpt or list(lines[start - 1 : start + 5]),
+    }
+
+
+def _parse_nested_failure(lines: Sequence[str]) -> dict[str, Any] | None:
+    """Recover structured failure details emitted by a nested full_check phase."""
+    for idx, raw in enumerate(lines):
+        if m := _NESTED_FAIL_RE.match(raw.strip()):
+            parsed = _extract_nested_block(lines, idx + 1, m.group(1), int(m.group(2)))
+            if parsed is not None:
+                return parsed
+    return None
+
+
 def summarize_failure(step: AffectedStep, code: int, text: str) -> dict[str, Any]:
     """Extract failure targets, root cause, and minimal repro command."""
     lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    if nested := _parse_nested_failure(lines):
+        return nested
     py_ids, locs, cause = [], [], ""
     for line in (ln.strip() for ln in lines):
         if (m := _PYTEST_FAIL_RE.match(line)) and m.group(1) not in py_ids:
@@ -632,19 +681,24 @@ def _run_escalation(
     return 0
 
 
-def _emit_patch_coverage_preview(root: Path, cov_json_path: Path, log_to: Any) -> None:
+def _emit_patch_coverage_preview(
+    root: Path, cov_json_path: Path, log_to: Any, *, base_ref: str | None = None
+) -> None:
     if not cov_json_path.is_file():
         return
+    resolved_base = base_ref
+    if resolved_base is None:
+        try:
+            resolved_base = default_base_ref(root)
+        except RuntimeError:
+            resolved_base = None
     try:
-        base_ref = default_base_ref(root)
-    except RuntimeError:
-        base_ref = None
-    try:
-        diff_lines = cg.collect_working_tree_diff_lines(base_ref, root)
+        diff_lines = cg.collect_working_tree_diff_lines(resolved_base, root)
         preview = cg.evaluate_local_patch_preview(
             root=root, backend_json=cov_json_path, diff_lines=diff_lines
         )
-    except (cg.CoverageGateError, OSError, ValueError):
+    except (cg.CoverageGateError, OSError, ValueError) as err:
+        print(f"[patch-coverage-preview] skipped: {err}", file=log_to, flush=True)
         return
     if preview.executable_lines > 0 or preview.unmeasured_files:
         print(cg.format_local_patch_preview(preview), file=log_to, flush=True)
@@ -702,6 +756,7 @@ def run_affected(
     out_format: str = "text",
     event: str = "affected",
     failures_out: list[dict[str, Any]] | None = None,
+    base_ref: str | None = None,
 ) -> int:
     t0, junits, rc_final = time.monotonic(), {}, 1
     candidate_frozen_at = _utc_now_iso()
@@ -740,7 +795,9 @@ def run_affected(
             )
             return rc_final
         if patch_cov is not None and patch_cov.json_path is not None:
-            _emit_patch_coverage_preview(root, patch_cov.json_path, log_to)
+            _emit_patch_coverage_preview(
+                root, patch_cov.json_path, log_to, base_ref=base_ref
+            )
         top = sorted(outcomes, key=lambda o: -o[3])
         summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
         dt = time.monotonic() - t0
@@ -788,10 +845,9 @@ def execute_commands(
             step_env = env
             if (
                 list(active[:2]) == ["task", "test-system"]
-                and not env.get("DITTO_REUSE_WEB_BUILD")
-                and web_build_matches_cohort(root)
+                and "DITTO_REUSE_WEB_BUILD" not in env
             ):
-                step_env = {**env, "DITTO_REUSE_WEB_BUILD": "1"}
+                step_env = {**env, "DITTO_REUSE_WEB_BUILD": "auto"}
             code, text = _run_cmd(active, root, step_env, cap)
             if tel is not None:
                 tel.record_stage(stage_key, time.monotonic() - cmd_t0)
@@ -860,12 +916,24 @@ def run_affected_verification(
     *,
     out_format: str = "text",
     event: str = "check-changed",
+    base_ref: str | None = None,
 ) -> VerificationResult:
     if (plan := affected_plan(level, paths, root=root)) is None:
         return run_verification(root, level, paths, out_format=out_format, event=event)
     fails, t0, env = [], time.monotonic(), sanitized_environment(root)
+    eff_base = (
+        base_ref
+        if base_ref is not None
+        else ("HEAD" if event == "check-changed" else None)
+    )
     code = run_affected(
-        root, plan, env, out_format=out_format, event=event, failures_out=fails
+        root,
+        plan,
+        env,
+        out_format=out_format,
+        event=event,
+        failures_out=fails,
+        base_ref=eff_base,
     )
     err = "\n".join(format_failure_summary(f) for f in fails)
     msg = (
@@ -1045,6 +1113,7 @@ def verify_paths(
     full: bool = False,
     dry_run: bool = False,
     out_format: str = "text",
+    base_ref: str | None = None,
 ) -> int:
     if not paths and not full:
         msg = (
@@ -1083,8 +1152,24 @@ def verify_paths(
         hdr = f"pre-push dry-run ({scope}, {mode}): {len(lines)} step(s)"
         _emit(out_format, payload, "\n".join([hdr, *lines]))
         return 0
-    fn = run_verification if full else run_affected_verification
-    res = fn(root, run_level, paths, out_format=out_format, event="verify-push")
+    if full:
+        res = run_verification(
+            root,
+            run_level,
+            paths,
+            out_format=out_format,
+            event="verify-push",
+            full=True,
+        )
+    else:
+        res = run_affected_verification(
+            root,
+            run_level,
+            paths,
+            out_format=out_format,
+            event="verify-push",
+            base_ref=base_ref,
+        )
     msg = "" if res.ok else res.summary
     _emit_res(out_format, "verify-push", res, msg, stderr=not res.ok)
     return int(not res.ok)
@@ -1113,7 +1198,12 @@ def _main_push(root: Path, args: argparse.Namespace) -> int:
         return _run_pre_push(root, "" if sys.stdin.isatty() else sys.stdin.read(), base)
     paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(
-        root, paths, full=args.full, dry_run=args.dry_run, out_format=args.format
+        root,
+        paths,
+        full=args.full,
+        dry_run=args.dry_run,
+        out_format=args.format,
+        base_ref=args.base,
     )
 
 

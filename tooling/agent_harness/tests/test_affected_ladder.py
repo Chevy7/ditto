@@ -1391,3 +1391,79 @@ def test_run_affected_static_fail_fast_skips_heavy_test_lanes(
     rc = rm.run_affected(root, plan, {})
     assert rc == 1
     assert not marker.exists()
+
+
+def test_runner_import_isolation_nested_json_repro_and_web_scripts_routing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runner stays decoupled from ditto_* packages and propagates inner failures."""
+    # 1. Importing runner must NOT load ditto_* runtime packages.
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, tooling.agent_harness.runner; "
+            "bad = sorted(m for m in sys.modules if m.startswith('ditto_')); "
+            "assert not bad, bad",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+    # 2. Nested full_check failure block is recovered verbatim for JSON consumers.
+    nested_output = (
+        "verify: start type-all: task type-all\n"
+        "verify: type-all: FAILED (1) in 4.2s\n"
+        "verify: FAILURE [type-all] (exit 1)\n"
+        "  targets: packages/risk/src/ditto_risk/limits.py:12:4\n"
+        "  cause: error[invalid-assignment]: bad type\n"
+        "  repro: task type-all\n"
+    )
+    recovered = rm.summarize_failure(
+        rm.AffectedStep("task check-static", ["task", "check-static"]), 1, nested_output
+    )
+    assert recovered["step"] == "type-all"
+    assert recovered["targets"] == ["packages/risk/src/ditto_risk/limits.py:12:4"]
+    assert recovered["repro_cmd"] == "task type-all"
+    assert "invalid-assignment" in recovered["root_cause"]
+
+    # 3. Web script/config edits include web-scripts-test; plain src edits do not.
+    for p in (
+        "apps/web/scripts/related-unit-tests.mjs",
+        "apps/web/package.json",
+        "apps/web/tsconfig.json",
+        "apps/web/dependency-cruiser.config.mjs",
+    ):
+        assert ["task", "web-scripts-test"] in rm.verification_commands(
+            "web", [p], root=REPO_ROOT
+        )
+    assert ["task", "web-scripts-test"] not in rm.verification_commands(
+        "web", ["apps/web/src/app.tsx"], root=REPO_ROOT
+    )
+
+    # 4. execute_commands sets DITTO_REUSE_WEB_BUILD=auto without overriding '0'.
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_run_cmd(
+        _cmd: Any, _root: Path, env: dict[str, str], _cap: bool
+    ) -> tuple[int, str]:
+        seen_envs.append(dict(env))
+        return 0, "ok"
+
+    monkeypatch.setattr(rm, "_run_cmd", fake_run_cmd)
+    rm.execute_commands([["task", "test-system"]], tmp_path, {})
+    rm.execute_commands(
+        [["task", "test-system"]], tmp_path, {"DITTO_REUSE_WEB_BUILD": "0"}
+    )
+    assert seen_envs[0]["DITTO_REUSE_WEB_BUILD"] == "auto"
+    assert seen_envs[1]["DITTO_REUSE_WEB_BUILD"] == "0"
+
+    # 5. DITTO_LOCAL_PATCH_COV_PREVIEW=0 disables --cov instrumentation.
+    _, cfg_off = rm._make_patch_cov(
+        rm.AffectedPlan("backend", (), (), (), cov_targets=("packages/app/src/a",)),
+        {"DITTO_LOCAL_PATCH_COV_PREVIEW": "0"},
+    )
+    assert cfg_off is None

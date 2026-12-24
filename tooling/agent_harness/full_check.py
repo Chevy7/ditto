@@ -12,29 +12,35 @@ import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from types import FrameType
 from typing import Any, NamedTuple
 
-from tooling.agent_harness import impact_scope
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
-from tooling.dev.system_tests import web_build_matches_cohort
+from tooling.quality.test_selection import UPFRONT_SERIAL_EXPR
 
 _MIN_PARALLEL_CPUS = 2
+_SMALL_CPU_CEILING = 2
 _LOW_MEM_GIB = 12.0
 _DEFAULT_MEM_BYTES = 16 * 1024**3
+_PYTEST_NO_TESTS = 5
+_PGROUP_TERM_GRACE_S = 2.0
+_PGROUP_POLL_STEP_S = 0.05
 _THREAD_CAP_KEYS = (
     "POLARS_MAX_THREADS",
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
     "MKL_NUM_THREADS",
 )
-_SERIAL_TRIGGER_PREFIXES = (
+_SERIAL_TRIGGER_FILES: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/main.py",
+    "apps/backend/src/ditto_apps/registry/container.py",
+    "apps/backend/tests/conftest.py",
+    "apps/backend/tests/integration/conftest.py",
+)
+_SERIAL_TRIGGER_DIRS: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/registry/infra/",
     "apps/backend/tests/fixtures/",
-    "apps/backend/tests/conftest.py",
-    "packages/data/src/ditto_data/catalog/catalog_schema.sql",
-    "packages/data/src/ditto_data/reference/reference_schema.sql",
 )
 _PHASE1_STATIC_STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("toolchain-check", ("task", "toolchain-check")),
@@ -61,15 +67,6 @@ class LocalConcurrencyBudget(NamedTuple):
     vitest_workers: int
     system_workers: int
     thread_cap_env: dict[str, str]
-
-
-class PhaseStep(NamedTuple):
-    """One executable step inside a staged verification phase."""
-
-    label: str
-    command: Sequence[str]
-    lane: str = ""
-    directory: str = ""
 
 
 def _detect_memory_bytes() -> int:
@@ -111,12 +108,16 @@ def compute_concurrency_budget(
     mem_gib = round(mem_b / (1024**3), 2)
     src_env = os.environ if env is None else env
 
-    py_default = min(4, max(2, cpus // 2)) if cpus >= _MIN_PARALLEL_CPUS else 1
-    if mem_gib < _LOW_MEM_GIB:
-        py_default = min(py_default, 2)
-    web_default = min(2, max(1, cpus // 4))
-    if py_default + web_default > max(2, cpus - 1):
-        web_default = max(1, max(2, cpus - 1) - py_default)
+    if cpus <= _SMALL_CPU_CEILING:
+        py_default = 1
+        web_default = 1
+    else:
+        py_default = min(4, max(2, cpus // 2))
+        if mem_gib < _LOW_MEM_GIB:
+            py_default = min(py_default, 2)
+        web_default = min(2, max(1, cpus // 4))
+        if py_default + web_default > max(_MIN_PARALLEL_CPUS, cpus - 1):
+            web_default = max(1, max(_MIN_PARALLEL_CPUS, cpus - 1) - py_default)
     sys_default = min(2, max(1, cpus // 4))
 
     py_w = _env_positive_int(src_env, "DITTO_LOCAL_PYTEST_WORKERS") or py_default
@@ -134,10 +135,7 @@ def compute_concurrency_budget(
 
 
 def discover_upfront_serial_integration_tests(
-    root: Path,
-    changed_paths: Sequence[str],
-    *,
-    graph: impact_scope.ModuleGraph | None = None,
+    root: Path, changed_paths: Sequence[str]
 ) -> tuple[str, ...]:
     """Identify serial backend integration tests affected by changed files."""
     if not changed_paths:
@@ -154,40 +152,53 @@ def discover_upfront_serial_integration_tests(
             and (root / norm).is_file()
         ):
             selected.add(norm)
-        triggers_serial = norm.endswith(".sql") or any(
-            norm == pref or norm.startswith(pref) for pref in _SERIAL_TRIGGER_PREFIXES
+        triggers_serial = (
+            norm.endswith(".sql")
+            or norm in _SERIAL_TRIGGER_FILES
+            or any(norm.startswith(prefix) for prefix in _SERIAL_TRIGGER_DIRS)
         )
         if triggers_serial and int_root.is_dir():
             selected.update(
                 p.relative_to(root).as_posix()
                 for p in sorted(int_root.rglob("test_*.py"))
             )
-    if graph is not None and not graph.incomplete:
-        sel = impact_scope.select_affected_tests(graph, changed_paths)
-        if not sel.incomplete:
-            selected.update(
-                p
-                for p in sel.selected
-                if p.startswith("apps/backend/tests/integration/")
-            )
     return tuple(sorted(selected))
 
 
+def _pgroup_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _terminate_proc_group(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
+    """Terminate the entire process group (leader + grandchildren) without hanging."""
+    pgid = proc.pid
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        os.killpg(pgid, signal.SIGTERM)
     except (OSError, ProcessLookupError):
-        proc.terminate()
+        if proc.poll() is None:
+            proc.terminate()
+    deadline = time.monotonic() + _PGROUP_TERM_GRACE_S
+    while time.monotonic() < deadline:
+        if proc.poll() is not None and not _pgroup_alive(pgid):
+            return
+        time.sleep(_PGROUP_POLL_STEP_S)
     try:
-        proc.wait(timeout=3.0)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (OSError, ProcessLookupError):
+        os.killpg(pgid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        if proc.poll() is None:
             proc.kill()
+    try:
         proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 class _PhaseCancellation:
@@ -203,7 +214,6 @@ class _PhaseCancellation:
         with self._lock:
             if self.event.is_set():
                 self._cancelled.add(label)
-                _terminate_proc_group(proc)
                 return False
             self._active[label] = proc
             return True
@@ -221,8 +231,6 @@ class _PhaseCancellation:
             return label in self._cancelled
 
     def cancel_all(self) -> None:
-        if self.event.is_set():
-            return
         self.event.set()
         with self._lock:
             victims = list(self._active.items())
@@ -234,11 +242,11 @@ class _PhaseCancellation:
 
 def _execute_step(
     root: Path,
-    step: PhaseStep,
+    step: rm.AffectedStep,
     env: Mapping[str, str],
     gate: _PhaseCancellation,
     log_out: Any,
-) -> tuple[PhaseStep, int, str, float]:
+) -> tuple[rm.AffectedStep, int, str, float]:
     if gate.event.is_set():
         gate.mark_skipped(step.label)
         return step, -1, "", 0.0
@@ -259,17 +267,22 @@ def _execute_step(
         start_new_session=True,
     )
     if not gate.register(step.label, proc):
+        _terminate_proc_group(proc)
+        if proc.stdout is not None:
+            proc.stdout.close()
         return step, -1, "", 0.0
     try:
         out, _ = proc.communicate()
     finally:
         gate.unregister(step.label)
+        if proc.stdout is not None:
+            proc.stdout.close()
     return step, proc.returncode, (out or "").strip(), time.monotonic() - t0
 
 
 def run_phase_steps(
     root: Path,
-    steps: Sequence[PhaseStep],
+    steps: Sequence[rm.AffectedStep],
     env: Mapping[str, str],
     *,
     max_workers: int,
@@ -292,26 +305,32 @@ def run_phase_steps(
             pool.submit(_execute_step, root, step, full_env, gate, log_out)
             for step in steps
         ]
-        for fut in as_completed(futs):
-            step, code, text, sec = fut.result()
-            if gate.is_cancelled(step.label):
-                continue
-            durations[step.label] = round(sec * 1000)
-            status = "passed" if code == 0 else f"FAILED ({code})"
-            print(
-                f"verify: {step.label}: {status} in {sec:.1f}s",
-                file=log_out,
-                flush=True,
-            )
-            if code != 0:
-                aff = rm.AffectedStep(
-                    step.label, step.command, step.lane, step.directory
+        try:
+            for fut in as_completed(futs):
+                step, code, text, sec = fut.result()
+                if gate.is_cancelled(step.label):
+                    continue
+                durations[step.label] = round(sec * 1000)
+                is_opt_empty = (
+                    step.lane == "serial-optional" and code == _PYTEST_NO_TESTS
                 )
-                summary = rm.summarize_failure(aff, code, text)
-                failures.append(summary)
-                print(rm.format_failure_summary(summary), file=log_err, flush=True)
-                if fail_fast:
-                    gate.cancel_all()
+                status = "passed" if (code == 0 or is_opt_empty) else f"FAILED ({code})"
+                print(
+                    f"verify: {step.label}: {status} in {sec:.1f}s",
+                    file=log_out,
+                    flush=True,
+                )
+                if code != 0 and not is_opt_empty:
+                    summary = rm.summarize_failure(step, code, text)
+                    failures.append(summary)
+                    print(rm.format_failure_summary(summary), file=log_err, flush=True)
+                    if fail_fast:
+                        gate.cancel_all()
+        except BaseException:
+            for fut in futs:
+                fut.cancel()
+            gate.cancel_all()
+            raise
     return not failures, failures, durations
 
 
@@ -319,46 +338,42 @@ def _resolve_changed_paths(root: Path, base_ref: str | None) -> list[str]:
     paths: set[str] = set()
     try:
         paths.update(pm.changed_paths(root))
-    except RuntimeError:
+    except (RuntimeError, subprocess.SubprocessError):
         pass
-    try:
-        base = base_ref or rm.default_base_ref(root)
-        paths.update(rm.branch_changed_paths(root, base))
-    except RuntimeError:
-        pass
+    if base_ref is not None:
+        paths.update(rm.branch_changed_paths(root, base_ref))
+    else:
+        try:
+            paths.update(rm.branch_changed_paths(root, rm.default_base_ref(root)))
+        except RuntimeError:
+            pass
     return sorted(paths)
 
 
 def run_static_phase(
     root: Path, env: Mapping[str, str], budget: LocalConcurrencyBudget
 ) -> bool:
-    """Phase 1 (~10s): pure static, contract snapshot, and manifest checks."""
-    steps = tuple(PhaseStep(lbl, cmd) for lbl, cmd in _PHASE1_STATIC_STEPS)
+    """Phase 1: pure static, contract snapshot, and manifest fail-fast barrier."""
+    steps = tuple(rm.AffectedStep(lbl, cmd) for lbl, cmd in _PHASE1_STATIC_STEPS)
     ok, _, _ = run_phase_steps(
         root,
         steps,
         env,
-        max_workers=min(6, max(2, budget.cpu_count)),
+        max_workers=min(6, max(_MIN_PARALLEL_CPUS, budget.cpu_count)),
         fail_fast=True,
     )
     return ok
 
 
-def run_tests_phase(
-    root: Path,
-    env: Mapping[str, str],
-    budget: LocalConcurrencyBudget,
-    *,
-    changed_paths: Sequence[str],
-    include_pit: bool = False,
-) -> bool:
-    """Phase 2: upfront serial integration & snapshot, then budgeted test pool."""
-    budget_env = {**env, **budget.thread_cap_env}
-    upfront: list[PhaseStep] = []
+def build_tests_phase_steps(
+    root: Path, budget: LocalConcurrencyBudget, changed_paths: Sequence[str]
+) -> tuple[list[rm.AffectedStep], list[rm.AffectedStep]]:
+    """Build upfront serial and concurrency-budgeted Phase 2 test steps."""
+    upfront: list[rm.AffectedStep] = []
     serial_targets = discover_upfront_serial_integration_tests(root, changed_paths)
     if serial_targets:
         upfront.append(
-            PhaseStep(
+            rm.AffectedStep(
                 "upfront-serial-integration",
                 [
                     "uv",
@@ -369,30 +384,17 @@ def run_tests_phase(
                     "-n",
                     "0",
                     "--no-cov",
+                    "-p",
+                    "no:cacheprovider",
+                    "-m",
+                    UPFRONT_SERIAL_EXPR,
                     *serial_targets,
                 ],
-                "serial",
+                "serial-optional",
             )
         )
-    upfront.append(
-        PhaseStep(
-            "golden-snapshot", ["task", "test", "--", "--snapshot", "-q", "--no-cov"]
-        )
-    )
-    ok_upfront, _, _ = run_phase_steps(
-        root, upfront, budget_env, max_workers=1, fail_fast=True
-    )
-    if not ok_upfront:
-        return False
-
-    print(
-        f"verify: local concurrency budget: cpus={budget.cpu_count} "
-        f"ram={budget.memory_gib:.1f}GiB pytest=-n{budget.pytest_workers} "
-        f"vitest=--maxWorkers={budget.vitest_workers}",
-        flush=True,
-    )
     pool_steps = [
-        PhaseStep(
+        rm.AffectedStep(
             "test-fast",
             [
                 "task",
@@ -402,15 +404,17 @@ def run_tests_phase(
                 "-n",
                 str(budget.pytest_workers),
                 "--dist=worksteal",
+                "-p",
+                "no:cacheprovider",
             ],
             "fast",
         ),
-        PhaseStep(
+        rm.AffectedStep(
             "web-test",
             ["task", "web-test", "--", f"--maxWorkers={budget.vitest_workers}"],
             "web-test",
         ),
-        PhaseStep(
+        rm.AffectedStep(
             "web-scripts-test",
             [
                 "task",
@@ -420,43 +424,71 @@ def run_tests_phase(
             ],
             "web-test",
         ),
-        PhaseStep("contract-conformance", ["task", "contract-conformance"], "contract"),
-        PhaseStep("harness-test", ["task", "harness-test"], "tooling"),
-        PhaseStep("tooling-test", ["task", "tooling-test"], "tooling"),
+        rm.AffectedStep(
+            "golden-snapshot",
+            [
+                "task",
+                "test",
+                "--",
+                "--snapshot",
+                "-q",
+                "--no-cov",
+                "-p",
+                "no:cacheprovider",
+            ],
+            "snapshot",
+        ),
+        rm.AffectedStep(
+            "contract-conformance",
+            ["task", "contract-conformance", "--", "-p", "no:cacheprovider"],
+            "contract",
+        ),
+        rm.AffectedStep(
+            "harness-test",
+            ["task", "harness-test", "--", "-p", "no:cacheprovider"],
+            "tooling",
+        ),
+        rm.AffectedStep(
+            "tooling-test",
+            ["task", "tooling-test", "--", "-p", "no:cacheprovider"],
+            "tooling",
+        ),
     ]
-    if include_pit:
-        pool_steps.append(
-            PhaseStep(
-                "pit",
-                ["task", "pit", "--", f"--maxprocesses={budget.pytest_workers}"],
-                "pit",
-            )
+    return upfront, pool_steps
+
+
+def run_tests_phase(
+    root: Path,
+    env: Mapping[str, str],
+    budget: LocalConcurrencyBudget,
+    *,
+    changed_paths: Sequence[str],
+) -> bool:
+    """Phase 2: upfront affected serial integration, then budgeted test pool."""
+    budget_env = {**env, **budget.thread_cap_env}
+    upfront, pool_steps = build_tests_phase_steps(root, budget, changed_paths)
+    if upfront:
+        ok_upfront, _, _ = run_phase_steps(
+            root, upfront, budget_env, max_workers=1, fail_fast=True
         )
+        if not ok_upfront:
+            return False
+
+    print(
+        f"verify: local concurrency budget: cpus={budget.cpu_count} "
+        f"ram={budget.memory_gib:.1f}GiB pytest=-n{budget.pytest_workers} "
+        f"vitest=--maxWorkers={budget.vitest_workers}",
+        flush=True,
+    )
+    pool_workers = 1 if budget.cpu_count <= _SMALL_CPU_CEILING else 2
     ok_pool, _, _ = run_phase_steps(
-        root, pool_steps, budget_env, max_workers=2, fail_fast=True
+        root, pool_steps, budget_env, max_workers=pool_workers, fail_fast=True
     )
     return ok_pool
 
 
-def run_system_phase(
-    root: Path, env: Mapping[str, str], budget: LocalConcurrencyBudget
-) -> bool:
-    """Phase 3: full-stack system E2E with cohort-verified Web build reuse."""
-    sys_env = {**env, **budget.thread_cap_env}
-    if web_build_matches_cohort(root):
-        sys_env["DITTO_REUSE_WEB_BUILD"] = "1"
-        print(
-            "verify: reusing cohort-verified apps/web/dist for system tests",
-            flush=True,
-        )
-    steps = (
-        PhaseStep(
-            "test-system",
-            ["task", "test-system", "--", "--workers", str(budget.system_workers)],
-        ),
-    )
-    ok, _, _ = run_phase_steps(root, steps, sys_env, max_workers=1, fail_fast=True)
-    return ok
+def _sigterm_to_interrupt(_signum: int, _frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -464,25 +496,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--phase",
-        choices=("static", "tests", "full"),
+        choices=("static", "tests"),
         default="tests",
     )
     parser.add_argument("--base", default=None)
     args = parser.parse_args(argv)
-    root = pm.git_root(Path.cwd())
-    env = rm.sanitized_environment(root)
-    budget = compute_concurrency_budget(env=env)
-    changed = _resolve_changed_paths(root, args.base)
-
-    if args.phase in {"static", "full"} and not run_static_phase(root, env, budget):
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, _sigterm_to_interrupt)
+    try:
+        root = pm.git_root(Path.cwd())
+        env = rm.sanitized_environment(root)
+        budget = compute_concurrency_budget(env=env)
+        if args.phase == "static":
+            return 0 if run_static_phase(root, env, budget) else 1
+        changed = _resolve_changed_paths(root, args.base)
+        return 0 if run_tests_phase(root, env, budget, changed_paths=changed) else 1
+    except KeyboardInterrupt:
+        print("verify: interrupted.", file=sys.stderr, flush=True)
+        return 130
+    except RuntimeError as err:
+        print(f"verify: error: {err}", file=sys.stderr, flush=True)
         return 1
-    if args.phase in {"tests", "full"} and not run_tests_phase(
-        root, env, budget, changed_paths=changed, include_pit=(args.phase == "full")
-    ):
-        return 1
-    if args.phase == "full" and not run_system_phase(root, env, budget):
-        return 1
-    return 0
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
 
 
 if __name__ == "__main__":

@@ -432,10 +432,37 @@ def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+_WEB_SKIP_DIRS = frozenset(
+    {".cache", ".tanstack", ".vite", "coverage", "dist", "node_modules", "test-results"}
+)
+_WEB_FIXED_INPUTS = (
+    "package.json",
+    "pnpm-lock.yaml",
+    "contracts/openapi/v1.json",
+    "contracts/cohorts/compatibility-policy.json",
+    "contracts/cohorts/compatibility-policy.sha256",
+)
+_WEB_FINGERPRINT_REL = Path(".cache/ditto-system/web-build-fingerprint.json")
+
+
+def _non_empty_str(val: object) -> str | None:
+    return val if isinstance(val, str) and bool(val.strip()) else None
+
+
+def _policy_sha256(root: Path) -> str | None:
+    policy_path = root / "contracts/cohorts/compatibility-policy.json"
+    if not policy_path.is_file():
+        return None
+    try:
+        return hashlib.sha256(policy_path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def web_build_matches_cohort(
     root: Path, cohort: Mapping[str, str] | None = None
 ) -> bool:
-    """Return True iff apps/web/dist metadata matches current repository cohort."""
+    """Return True iff apps/web/dist metadata matches current cohort and policy."""
     meta_path = root / "apps/web/dist/ditto-build-metadata.json"
     if not meta_path.is_file():
         return False
@@ -454,7 +481,124 @@ def web_build_matches_cohort(
         ("apiContractVersion", "DITTO_API_CONTRACT_VERSION"),
         ("apiContractSha256", "DITTO_API_CONTRACT_SHA256"),
     )
-    return all(meta.get(mk) == expected.get(ek) for mk, ek in checks)
+    for mk, ek in checks:
+        mv, ev = _non_empty_str(meta.get(mk)), _non_empty_str(expected.get(ek))
+        if mv is None or ev is None or mv != ev:
+            return False
+    expected_policy = _policy_sha256(root)
+    policy_obj = meta.get("compatibilityPolicy")
+    if expected_policy is None or not isinstance(policy_obj, dict):
+        return False
+    actual_policy = _non_empty_str(policy_obj.get("policySha256"))
+    return actual_policy == expected_policy
+
+
+def web_build_inputs_digest(root: Path) -> str:
+    """Compute a deterministic SHA-256 digest of all Web production build inputs."""
+    hasher = hashlib.sha256()
+
+    def _feed_file(rel: str, path: Path) -> None:
+        hasher.update(rel.encode("utf-8") + b"\0")
+        if path.is_symlink():
+            hasher.update(b"L\0" + str(path.readlink()).encode("utf-8") + b"\0")
+            return
+        if not path.is_file():
+            hasher.update(b"M\0")
+            return
+        hasher.update(b"F\0")
+        hasher.update(path.read_bytes())
+        hasher.update(b"\0")
+
+    for rel in _WEB_FIXED_INPUTS:
+        _feed_file(rel, root / rel)
+
+    web_root = root / "apps/web"
+    if web_root.is_dir():
+        collected: list[tuple[str, Path]] = []
+        for dirpath, dirnames, filenames in os.walk(web_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in _WEB_SKIP_DIRS)
+            base = Path(dirpath)
+            for fname in sorted(filenames):
+                full = base / fname
+                rel = full.relative_to(root).as_posix()
+                if rel == "apps/web/src/routeTree.gen.ts":
+                    continue
+                collected.append((rel, full))
+        for rel, full in sorted(collected, key=lambda item: item[0]):
+            _feed_file(rel, full)
+    return hasher.hexdigest()
+
+
+def _dist_artifact_digests(root: Path) -> tuple[str, str] | None:
+    meta_path = root / "apps/web/dist/ditto-build-metadata.json"
+    index_path = root / "apps/web/dist/index.html"
+    if not (meta_path.is_file() and index_path.is_file()):
+        return None
+    try:
+        return (
+            hashlib.sha256(meta_path.read_bytes()).hexdigest(),
+            hashlib.sha256(index_path.read_bytes()).hexdigest(),
+        )
+    except OSError:
+        return None
+
+
+def _record_web_build_fingerprint(root: Path, input_sha256: str) -> None:
+    fp_path = root / _WEB_FINGERPRINT_REL
+    digests = _dist_artifact_digests(root)
+    if digests is None:
+        fp_path.unlink(missing_ok=True)
+        return
+    meta_sha, index_sha = digests
+    payload = {
+        "input_sha256": input_sha256,
+        "metadata_sha256": meta_sha,
+        "index_sha256": index_sha,
+    }
+    atomic_bytes_write((json.dumps(payload, sort_keys=True) + "\n").encode(), fp_path)
+
+
+def web_build_reusable(root: Path, cohort: Mapping[str, str] | None = None) -> bool:
+    """Return True iff apps/web/dist matches cohort, policy, and build inputs."""
+    if not web_build_matches_cohort(root, cohort):
+        return False
+    fp_path = root / _WEB_FINGERPRINT_REL
+    digests = _dist_artifact_digests(root)
+    if not fp_path.is_file() or digests is None:
+        return False
+    try:
+        fp = json.loads(fp_path.read_text("utf-8"))
+        cur_input = web_build_inputs_digest(root)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+    if not isinstance(fp, dict):
+        return False
+    meta_sha, index_sha = digests
+    return (
+        fp.get("input_sha256") == cur_input
+        and fp.get("metadata_sha256") == meta_sha
+        and fp.get("index_sha256") == index_sha
+    )
+
+
+def _prepare_web_build(
+    root: Path, web_root: Path, pnpm: str, env: dict[str, str]
+) -> None:
+    reuse_mode = os.environ.get("DITTO_REUSE_WEB_BUILD", "").strip().lower()
+    if reuse_mode == "1":
+        if not web_build_matches_cohort(root, env):
+            raise ValueError("reused Web build does not match current cohort")
+        return
+    if reuse_mode == "auto" and web_build_reusable(root, env):
+        print("system: reusing cohort- and input-verified apps/web/dist", flush=True)
+        return
+    pre_digest = web_build_inputs_digest(root)
+    _run([pnpm, "run", "build"], web_root, env)
+    post_digest = web_build_inputs_digest(root)
+    if pre_digest == post_digest:
+        _record_web_build_fingerprint(root, post_digest)
+    else:
+        (root / _WEB_FINGERPRINT_REL).unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -482,11 +626,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         t0 = time.monotonic()
         with tempfile.TemporaryDirectory(dir=cache_root) as td:
             env = _prepare_env(root, Path(td), bout, ap, wp)
-            if os.environ.get("DITTO_REUSE_WEB_BUILD") == "1":
-                if not web_build_matches_cohort(root, env):
-                    raise ValueError("reused Web build does not match current cohort")
-            else:
-                _run([pnpm, "run", "build"], web_root, env)
+            _prepare_web_build(root, web_root, pnpm, env)
             ctx = _RunCtx(
                 root, web_root, node, env, threading.Event(), False, a.project
             )

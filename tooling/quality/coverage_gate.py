@@ -25,7 +25,10 @@ _IGN_PREF = ("tests/", "apps/web/src/api/generated/", "apps/web/src/test/")
 _IGN_EXACT = {"conftest.py", "apps/web/src/routeTree.gen.ts", "apps/web/src/main.tsx"}
 _IGN_SFX_S = "/conftest.py,.type-test.ts,.d.ts,.test.ts,.test.tsx,.spec.ts,.spec.tsx"
 _IGN_SFX = tuple(_IGN_SFX_S.split(","))
-_DIFF_S = "-c core.quotepath=false diff --unified=0 --no-renames"
+_DIFF_S = (
+    "-c core.quotepath=false -c diff.mnemonicPrefix=false "
+    "-c diff.noprefix=false diff --no-ext-diff --unified=0 --no-renames"
+)
 _DIFF_FLAGS = _DIFF_S.split()
 _MAX_UNCOV, _MIN_PKG_PARTS, _PCT_MAX, _BRANCH_PAIR_LEN = 50, 4, 100.0, 2
 
@@ -174,20 +177,48 @@ def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
     return parse_unified_diff(res.stdout)
 
 
+def _git_toplevel(git: str, root: Path) -> Path:
+    try:
+        res = subprocess.run(  # noqa: S603 - fixed git rev-parse call
+            [git, "rev-parse", "--show-toplevel"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as err:
+        raise CoverageGateError(f"failed to invoke git rev-parse: {err}") from err
+    _need(
+        res.returncode == 0 and bool(res.stdout.strip()),
+        f"git rev-parse --show-toplevel failed: {res.stderr.strip() or res.returncode}",
+    )
+    return Path(res.stdout.strip()).resolve()
+
+
 def _merge_base_or_ref(git: str, base: str | None, root: Path) -> str:
     if base is None:
         return "HEAD"
     ref = base.strip()
     _need(bool(ref) and not ref.startswith("-"), "invalid --base git ref")
-    mb = subprocess.run(  # noqa: S603 - fixed git merge-base call
-        [git, "merge-base", ref, "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+    if ref == "HEAD":
+        return "HEAD"
+    try:
+        mb = subprocess.run(  # noqa: S603 - fixed git merge-base call
+            [git, "merge-base", ref, "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as err:
+        raise CoverageGateError(f"failed to invoke git merge-base: {err}") from err
+    _need(
+        mb.returncode == 0 and bool(mb.stdout.strip()),
+        f"git merge-base {ref} HEAD failed: {mb.stderr.strip() or mb.returncode}",
     )
-    return mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else ref
+    return mb.stdout.strip()
 
 
 def collect_working_tree_diff_lines(
@@ -196,11 +227,12 @@ def collect_working_tree_diff_lines(
     """Collect added/modified line numbers across branch commits + working tree."""
     if (git := shutil.which("git")) is None:
         raise CoverageGateError("git executable not found on PATH")
-    ref = _merge_base_or_ref(git, base, root)
+    repo_root = _git_toplevel(git, root)
+    ref = _merge_base_or_ref(git, base, repo_root)
     try:
         res = subprocess.run(  # noqa: S603 - fixed git diff flags
-            [git, *_DIFF_FLAGS, ref],
-            cwd=root,
+            [git, *_DIFF_FLAGS, ref, "--"],
+            cwd=repo_root,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -213,24 +245,38 @@ def collect_working_tree_diff_lines(
     )
     changed = parse_unified_diff(res.stdout)
 
-    untracked = subprocess.run(  # noqa: S603 - fixed git ls-files call
-        [git, "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=root,
-        capture_output=True,
-        check=False,
+    try:
+        untracked = subprocess.run(  # noqa: S603 - fixed git ls-files call
+            [git, "ls-files", "--others", "--exclude-standard", "--full-name", "-z"],
+            cwd=repo_root,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as err:
+        raise CoverageGateError(f"failed to invoke git ls-files: {err}") from err
+    ls_err = untracked.stderr.decode("utf-8", errors="replace").strip()
+    _need(
+        untracked.returncode == 0,
+        f"git ls-files failed: {ls_err or untracked.returncode}",
     )
-    if untracked.returncode == 0:
-        for raw in untracked.stdout.split(b"\0"):
-            if not raw:
-                continue
-            rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
-            if not (_is_backend_src(rel) or _is_web_src(rel)):
-                continue
-            disk = root / rel
-            if disk.is_file():
-                line_count = len(disk.read_text("utf-8", errors="ignore").splitlines())
-                if line_count > 0:
-                    changed.setdefault(rel, set()).update(range(1, line_count + 1))
+    for raw in untracked.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
+        if not (_is_backend_src(rel) or _is_web_src(rel)):
+            continue
+        disk = repo_root / rel
+        if disk.is_symlink() or not disk.is_file():
+            continue
+        try:
+            text = disk.read_text("utf-8", errors="ignore")
+        except OSError as err:
+            raise CoverageGateError(
+                f"failed to read untracked file {rel}: {err}"
+            ) from err
+        line_count = len(text.splitlines())
+        if line_count > 0:
+            changed.setdefault(rel, set()).update(range(1, line_count + 1))
     return changed
 
 
@@ -287,15 +333,26 @@ def _ratio(
     )
 
 
-def _patch(
-    name: str,
+class _PatchStats(NamedTuple):
+    executable_lines: int
+    covered_lines: int
+    uncovered: list[str]
+    unmeasured: list[str]
+    hints: list[str]
+    branches: list[str]
+
+
+def _collect_patch_stats(
     states: Mapping[str, tuple[set[int], set[int]]],
     diff: Mapping[str, set[int]],
     is_target: Callable[[str], bool],
-    floor: float,
     branch_hints: Mapping[str, Sequence[str]] | None = None,
-) -> GateCheck:
-    ex_tot, cov_tot, uncov, unm, hints = 0, 0, [], [], []
+) -> _PatchStats:
+    ex_tot, cov_tot = 0, 0
+    uncov: list[str] = []
+    unm: list[str] = []
+    hints: list[str] = []
+    branches: list[str] = []
     for path in sorted(diff):
         if not is_target(path):
             continue
@@ -312,12 +369,36 @@ def _patch(
         hints.extend(missing_here)
         if branch_hints and (bh := branch_hints.get(path)):
             hints.extend(bh)
-    if unm:
-        miss = tuple(f"{p} (missing from coverage report)" for p in unm[:_MAX_UNCOV])
-        return GateCheck(name, False, f"{name}: FAIL ({len(unm)} missing)", miss)
-    if ex_tot == 0:
+            branches.extend(bh)
+    return _PatchStats(ex_tot, cov_tot, uncov, unm, hints, branches)
+
+
+def _patch(
+    name: str,
+    states: Mapping[str, tuple[set[int], set[int]]],
+    diff: Mapping[str, set[int]],
+    is_target: Callable[[str], bool],
+    floor: float,
+    branch_hints: Mapping[str, Sequence[str]] | None = None,
+) -> GateCheck:
+    stats = _collect_patch_stats(states, diff, is_target, branch_hints)
+    if stats.unmeasured:
+        miss = tuple(
+            f"{p} (missing from coverage report)" for p in stats.unmeasured[:_MAX_UNCOV]
+        )
+        return GateCheck(
+            name, False, f"{name}: FAIL ({len(stats.unmeasured)} missing)", miss
+        )
+    if stats.executable_lines == 0:
         return GateCheck(name, True, f"{name}: n/a (0 executable lines)")
-    return _ratio(name, cov_tot, ex_tot, floor, uncov, hints)
+    return _ratio(
+        name,
+        stats.covered_lines,
+        stats.executable_lines,
+        floor,
+        stats.uncovered,
+        stats.hints,
+    )
 
 
 def _is_backend_src(p: str) -> bool:
@@ -516,39 +597,36 @@ def evaluate_local_patch_preview(
         normalize_repo_path(k, root): _req_dict(v, "invalid backend entry")
         for k, v in raw_files.items()
     }
-    branch_hints = _collect_backend_branch_hints(bfiles, diff_lines)
-    ex_tot, cov_tot = 0, 0
-    uncov: list[str] = []
-    branches: list[str] = []
-    unmeasured: list[str] = []
-    for path in sorted(diff_lines):
-        if not _is_backend_src(path):
-            continue
-        entry = bfiles.get(path)
-        if entry is None:
-            unmeasured.append(path)
-            continue
-        executed = set(_req_ints(entry, "executed_lines", path))
-        missing = set(_req_ints(entry, "missing_lines", path))
-        cex = diff_lines[path] & (executed | missing)
-        if not cex:
-            continue
-        ccov = cex & executed
-        ex_tot += len(cex)
-        cov_tot += len(ccov)
-        uncov.extend(f"{path}:{ln}" for ln in sorted(cex - ccov))
-        branches.extend(branch_hints.get(path, ()))
-    required = math.ceil(round(floor * ex_tot, 12)) if ex_tot > 0 else 0
-    needed = max(0, required - cov_tot)
+    bstates = {
+        p: (
+            set(ex := _req_ints(bfiles[p], "executed_lines", p))
+            | set(_req_ints(bfiles[p], "missing_lines", p)),
+            set(ex),
+        )
+        for p in diff_lines
+        if p in bfiles
+    }
+    stats = _collect_patch_stats(
+        bstates,
+        diff_lines,
+        _is_backend_src,
+        branch_hints=_collect_backend_branch_hints(bfiles, diff_lines),
+    )
+    required = (
+        math.ceil(round(floor * stats.executable_lines, 12))
+        if stats.executable_lines > 0
+        else 0
+    )
+    needed = max(0, required - stats.covered_lines)
     return PatchCoveragePreview(
         name="backend-patch",
-        executable_lines=ex_tot,
-        covered_lines=cov_tot,
+        executable_lines=stats.executable_lines,
+        covered_lines=stats.covered_lines,
         floor=floor,
         lines_needed_for_floor=needed,
-        uncovered_lines=tuple(uncov[:_MAX_UNCOV]),
-        uncovered_branches=tuple(branches[:_MAX_UNCOV]),
-        unmeasured_files=tuple(unmeasured[:_MAX_UNCOV]),
+        uncovered_lines=tuple(stats.uncovered[:_MAX_UNCOV]),
+        uncovered_branches=tuple(stats.branches[:_MAX_UNCOV]),
+        unmeasured_files=tuple(stats.unmeasured[:_MAX_UNCOV]),
     )
 
 
@@ -561,19 +639,25 @@ def format_local_patch_preview(preview: PatchCoveragePreview) -> str:
         )
     status = "WARN" if preview.below_floor else "OK"
     ratio = preview.ratio
-    ratio_s = f"{ratio:.2%}" if ratio is not None else "n/a"
-    op = "<" if (ratio is not None and ratio < preview.floor) else ">="
-    delta = (
-        f" (need >= {preview.lines_needed_for_floor} more line(s) for "
-        f"{preview.floor:.0%} floor; local subset preview only)"
-        if preview.lines_needed_for_floor > 0
-        else " (local subset preview only)"
-    )
-    lines = [
-        f"[patch-coverage-preview] {status} {preview.name}: "
-        f"{ratio_s} ({preview.covered_lines}/{preview.executable_lines}) "
-        f"{op} {preview.floor:.2%}{delta}"
-    ]
+    if ratio is None:
+        header = (
+            f"[patch-coverage-preview] {status} {preview.name}: "
+            "unmeasured (0/0 executable lines measured; local subset preview only)"
+        )
+    else:
+        op = "<" if ratio < preview.floor else ">="
+        delta = (
+            f" (need >= {preview.lines_needed_for_floor} more line(s) for "
+            f"{preview.floor:.2%} floor; local subset preview only)"
+            if preview.lines_needed_for_floor > 0
+            else " (local subset preview only)"
+        )
+        header = (
+            f"[patch-coverage-preview] {status} {preview.name}: "
+            f"{ratio:.2%} ({preview.covered_lines}/{preview.executable_lines}) "
+            f"{op} {preview.floor:.2%}{delta}"
+        )
+    lines = [header]
     if preview.uncovered_lines:
         lines.append("[patch-coverage-preview]   uncovered lines:")
         lines.extend(f"    {item}" for item in preview.uncovered_lines)
@@ -631,7 +715,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument(
         "--preview-patch",
         action="store_true",
-        help="Emit non-blocking local PR patch coverage preview (always exits 0).",
+        help=(
+            "Emit non-blocking local PR patch coverage preview "
+            "(exits 0 even below floor; exits 1 on invalid inputs)."
+        ),
     )
     for f in ("--line-floor", "--critical-floor", "--patch-floor"):
         p.add_argument(f, type=float, default=0.90)
@@ -641,9 +728,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             if a.backend_json is None:
                 raise CoverageGateError("--preview-patch requires --backend-json")
-            diff = collect_working_tree_diff_lines(a.base, a.root.resolve())
+            git = shutil.which("git")
+            _need(git is not None, "git executable not found on PATH")
+            repo_root = _git_toplevel(str(git), a.root.resolve())
+            diff = collect_working_tree_diff_lines(a.base, repo_root)
             preview = evaluate_local_patch_preview(
-                root=a.root.resolve(),
+                root=repo_root,
                 backend_json=a.backend_json,
                 diff_lines=diff,
                 floor=a.patch_floor,
