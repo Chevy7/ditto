@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 
 from ditto_strategy.alpha._canonical_values import canonical_json_value
 from ditto_strategy.alpha._parameter_paths import legacy_parameter_path
@@ -310,10 +311,43 @@ def legacy_v2_spec_hash(spec: StrategySpec) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _to_legacy_trailing_stop_pct_spec(spec: StrategySpec) -> StrategySpec | None:
+    if spec.template != "etf_trend_swing":
+        return None
+    rate_path = legacy_parameter_path("trailing_stop_rate")
+    pct_path = legacy_parameter_path("trailing_stop_pct")
+    has_rate_param = "trailing_stop_rate" in spec.params
+    has_rate_constraint = any(
+        c.name in {"trailing_stop_rate", rate_path} for c in spec.param_constraints
+    )
+    if not has_rate_param and not has_rate_constraint:
+        return None
+    legacy_params = dict(spec.params)
+    if has_rate_param and "trailing_stop_pct" not in legacy_params:
+        legacy_params["trailing_stop_pct"] = legacy_params.pop("trailing_stop_rate")
+    legacy_constraints = tuple(
+        replace(c, name="trailing_stop_pct")
+        if c.name == "trailing_stop_rate"
+        else (replace(c, name=pct_path) if c.name == rate_path else c)
+        for c in spec.param_constraints
+    )
+    return replace(
+        spec,
+        params=legacy_params,
+        param_constraints=legacy_constraints,
+    )
+
+
 def matches_canonical_spec_hash(spec: StrategySpec, stored_hash: str) -> bool:
     """Return True if ``stored_hash`` matches current or pre-3C canonical digest."""
     if not stored_hash:
         return False
-    if stored_hash == canonical_spec_hash(spec):
+    if stored_hash in (canonical_spec_hash(spec), legacy_v2_spec_hash(spec)):
         return True
-    return stored_hash == legacy_v2_spec_hash(spec)
+    legacy_pct_spec = _to_legacy_trailing_stop_pct_spec(spec)
+    if legacy_pct_spec is None:
+        return False
+    return stored_hash in (
+        canonical_spec_hash(legacy_pct_spec),
+        legacy_v2_spec_hash(legacy_pct_spec),
+    )

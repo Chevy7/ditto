@@ -34,6 +34,6 @@ def test_public_facade_reexports_the_exact_leaf_function_objects() -> None:
 
 def test_public_facade_preserves_exported_default_values() -> None:
     assert public.DEFAULT_TOP_K == components.DEFAULT_TOP_K
-    assert public.DEFAULT_TRAILING_STOP_PCT == 0.08
+    assert public.DEFAULT_TRAILING_STOP_RATE == 0.08
     assert public.DEFAULT_MAX_WEIGHT == 0.15
     assert public.DEFAULT_TOP_K == 10

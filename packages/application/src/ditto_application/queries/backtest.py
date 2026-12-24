@@ -35,7 +35,7 @@ from ditto_application.contracts.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
 )
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppErrorCategory, AppQueryError
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
     BacktestTradeQueryFacade,
@@ -335,7 +335,10 @@ class BacktestHistoricalCoverageQuery:
         if self._qualify_publication is not None:
             return self._qualify_publication(request)
         if self._lake_market is None:
-            raise AppQueryError("backtest historical coverage source is not configured")
+            raise AppQueryError(
+                "backtest historical coverage source is not configured",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         return self._qualify_from_lake(request)
 
     def _qualify_from_lake(
@@ -343,7 +346,10 @@ class BacktestHistoricalCoverageQuery:
     ) -> BacktestPublicationCoverage:
         lake_market = self._lake_market
         if lake_market is None:
-            raise AppQueryError("backtest historical coverage source is not configured")
+            raise AppQueryError(
+                "backtest historical coverage source is not configured",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         dataset_key = "eq_bar_daily"
         wm = lake_market.catalog_store.get_watermark(dataset_key)
         min_cal, max_cal = lake_market.reference_store.calendar_bounds()
@@ -355,7 +361,10 @@ class BacktestHistoricalCoverageQuery:
             or min_cal is None
             or max_cal is None
         ):
-            raise AppQueryError("no completed canonical data; prepare data first")
+            raise AppQueryError(
+                "no completed canonical data; prepare data first",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         end_date = request.end_date or wm.latest_business_date
         missing: list[str] = []
         reason: str | None = None
@@ -619,9 +628,15 @@ class BacktestQueryFacade:
         try:
             decoded: object = json.loads(record.config_json or "{}")
         except json.JSONDecodeError as exc:
-            raise AppQueryError("invalid saved backtest request") from exc
+            raise AppQueryError(
+                "invalid saved backtest request",
+                category=AppErrorCategory.BAD_REQUEST,
+            ) from exc
         if not isinstance(decoded, dict):
-            raise AppQueryError("invalid saved backtest request")
+            raise AppQueryError(
+                "invalid saved backtest request",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         config = cast("dict[str, object]", decoded)
         historical = config.get("historical_reconstruction") is True
         evidence, limitations = self._request_inputs(record)
@@ -696,7 +711,10 @@ class BacktestQueryFacade:
             or record.strategy_id != run.strategy_id
             or record.artifact_type is not kind
         ):
-            raise AppQueryError(f"saved {kind.value} evidence identity is invalid")
+            raise AppQueryError(
+                f"saved {kind.value} evidence identity is invalid",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         return record
 
     def _request_inputs(
@@ -753,7 +771,10 @@ class BacktestQueryFacade:
         ) or self._saved_run_artifact(run, ArtifactKind.HISTORICAL_INPUTS)
         record = resolve_artifact(indexed, self._evidence_layout)
         if record is None:
-            raise AppQueryError("participation evidence is unavailable")
+            raise AppQueryError(
+                "participation evidence is unavailable",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         return participation_page(
             record,
             identity=identity,
@@ -998,7 +1019,10 @@ class BacktestQueryFacade:
             and indexed is not None
             and "report_files" in indexed.metadata
         ):
-            raise AppQueryError("stored backtest NAV location is invalid")
+            raise AppQueryError(
+                "stored backtest NAV location is invalid",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         return record
 
     def _read_nav(
@@ -1018,16 +1042,25 @@ class BacktestQueryFacade:
                     and report["nav_series"] in (None, [])
                 ):
                     return []
-            raise AppQueryError("stored backtest NAV is missing or has changed")
+            raise AppQueryError(
+                "stored backtest NAV is missing or has changed",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         if source is None:
             return []
         try:
             frame = self._artifact_reader.read_parquet(source)
         except (OSError, PolarsError) as exc:
-            raise AppQueryError("stored backtest NAV cannot be read") from exc
+            raise AppQueryError(
+                "stored backtest NAV cannot be read",
+                category=AppErrorCategory.BAD_REQUEST,
+            ) from exc
         if frame is None:
             if indexed:
-                raise AppQueryError("stored backtest NAV is missing")
+                raise AppQueryError(
+                    "stored backtest NAV is missing",
+                    category=AppErrorCategory.BAD_REQUEST,
+                )
             return []
         rows = frame.to_dicts()
         if indexed and (
@@ -1040,7 +1073,10 @@ class BacktestQueryFacade:
                 for row in rows
             )
         ):
-            raise AppQueryError("stored backtest NAV is invalid")
+            raise AppQueryError(
+                "stored backtest NAV is invalid",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         return rows
 
     # ------------------------------------------------------------------
@@ -1134,7 +1170,8 @@ class BacktestQueryFacade:
                 report = self._read_report(record)
                 if report is None:
                     raise AppQueryError(
-                        "stored backtest report is missing or has changed"
+                        "stored backtest report is missing or has changed",
+                        category=AppErrorCategory.BAD_REQUEST,
                     )
                 if (
                     _archived_benchmark_status(report, rows, run, captured)
@@ -1248,7 +1285,10 @@ def _archived_benchmark_status(
     if captured:
         return "complete"
     if run is not None and _benchmark_request(run) is not None:
-        raise AppQueryError("stored backtest benchmark is missing")
+        raise AppQueryError(
+            "stored backtest benchmark is missing",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
     return "not_configured"
 
 
@@ -1262,14 +1302,20 @@ def _has_archived_benchmark_gap(
     if gap is None:
         return False
     if not isinstance(gap, dict):
-        raise AppQueryError("stored backtest benchmark gap is invalid")
+        raise AppQueryError(
+            "stored backtest benchmark gap is invalid",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
     config = _saved_run_config(run) if run is not None else {}
     fields = cast("dict[str, object]", gap)
     iid = fields.get("benchmark_id")
     ticker = fields.get("benchmark_ticker")
     missing = fields.get("missing_dates")
     if not isinstance(missing, list):
-        raise AppQueryError("stored backtest benchmark gap is invalid")
+        raise AppQueryError(
+            "stored backtest benchmark gap is invalid",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
     dates = cast("list[object]", missing)
     sessions = {row["trade_date"] for row in rows}
     if (
@@ -1288,7 +1334,10 @@ def _has_archived_benchmark_gap(
         != sorted({day for day in dates if isinstance(day, str) and day in sessions})
         or any("benchmark_nav" in row for row in rows)
     ):
-        raise AppQueryError("stored backtest benchmark gap is invalid")
+        raise AppQueryError(
+            "stored backtest benchmark gap is invalid",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
     return True
 
 
@@ -1307,7 +1356,10 @@ def _captured_benchmark_levels(
             or not math.isfinite(value)
             or value <= 0
         ):
-            raise AppQueryError("captured benchmark is incomplete or invalid")
+            raise AppQueryError(
+                "captured benchmark is incomplete or invalid",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         result.append((str(row["trade_date"]), float(value)))
     return result
 

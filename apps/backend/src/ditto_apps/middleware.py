@@ -434,6 +434,7 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     log_level = logger.error if is_server_error else logger.warning
     log_level(
         "Application error occurred",
+        event="application_error",
         error=str(exc),
         error_type=exc.__class__.__name__,
         category=str(exc.category),
@@ -448,21 +449,17 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     payload_details = {
         k: v for k, v in exc.details.items() if k not in {"code", "reason"}
     }
-    field_errors = (
-        [
-            ValidationFieldError(
-                pointer=str(item.get("pointer", "#")),
-                code=_to_screaming_snake(
-                    str(item.get("code", "VALIDATION_ERROR")),
-                    fallback="VALIDATION_ERROR",
-                ),
-                detail=str(item.get("detail", "Invalid value")),
-            )
-            for item in exc.field_errors
-        ]
-        if exc.field_errors
-        else []
-    )
+    field_errors = [
+        ValidationFieldError(
+            pointer=item.pointer,
+            code=_to_screaming_snake(
+                item.code,
+                fallback="VALIDATION_ERROR",
+            ),
+            detail=item.detail,
+        )
+        for item in exc.field_errors
+    ]
 
     return create_error_response(
         ErrorResponse(

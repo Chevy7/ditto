@@ -24,6 +24,7 @@ from ditto_analysis.workspace import (
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_features.errors import FactorValidationError
 from ditto_features.evaluation.practical_diagnostics import PracticalFactorDiagnostics
 from ditto_features.panel.pipeline import (
     FactorEvaluationRequest,
@@ -50,6 +51,7 @@ from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
     AppNotFoundError,
+    AppValidationError,
 )
 
 __all__ = [
@@ -511,15 +513,21 @@ class ResearchWorkspaceService:
         obs_months = _loads_str_tuple(record.observation_months_json)
         snapshot = _loads_dict(record.origin_snapshot_json)
         obs_inputs = _extract_study_observations(snapshot)
-        scope_eval = (
-            self._math.evaluate_study_validation_scope(
-                obs_inputs,
-                validation_scope=record.validation_scope,
-                ablated_months=ablated,
+        try:
+            scope_eval = (
+                self._math.evaluate_study_validation_scope(
+                    obs_inputs,
+                    validation_scope=record.validation_scope,
+                    ablated_months=ablated,
+                )
+                if obs_inputs
+                else None
             )
-            if obs_inputs
-            else None
-        )
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="STUDY_DRAFT_INVALID",
+            ) from exc
         return ResearchStudyDraftView(
             study_id=record.study_id,
             preset_key=record.preset_key,
@@ -768,40 +776,53 @@ class ResearchWorkspaceService:
     ) -> ConcentrationAblationOutput:
         """Compute Top-K monthly concentration ablation & Q4/Q5 inversions."""
         points: tuple[AppMonthlyReturnPoint, ...]
-        if request.monthly_points is not None:
-            points = request.monthly_points
-        elif (
-            request.expression is not None
-            and request.start_date is not None
-            and request.end_date is not None
-        ):
-            clock = QueryClock.post_close(request.as_of_date or request.end_date)
-            asset_cls = "etf" if request.asset_class == "etf" else "stock"
-            evaluated = self._factor_lab.evaluate(
-                FactorEvaluationRequest(
-                    expression=request.expression,
-                    clock=clock,
-                    start_date=request.start_date,
-                    end_date=request.end_date,
-                    asset_class=asset_cls,
+        try:
+            if request.monthly_points is not None:
+                points = request.monthly_points
+            elif (
+                request.expression is not None
+                and request.start_date is not None
+                and request.end_date is not None
+            ):
+                clock = QueryClock.post_close(request.as_of_date or request.end_date)
+                asset_cls = "etf" if request.asset_class == "etf" else "stock"
+                evaluated = self._factor_lab.evaluate(
+                    FactorEvaluationRequest(
+                        expression=request.expression,
+                        clock=clock,
+                        start_date=request.start_date,
+                        end_date=request.end_date,
+                        asset_class=asset_cls,
+                    )
                 )
-            )
-            points = _derive_monthly_points_from_diagnostics(evaluated.diagnostics)
-        else:
-            raise AppCommandError(
-                "provide either monthly_points or (expression, start_date, end_date)",
-                code="CONCENTRATION_ABLATION_INVALID",
-            )
+                points = _derive_monthly_points_from_diagnostics(evaluated.diagnostics)
+            else:
+                raise AppCommandError(
+                    "provide either monthly_points or "
+                    "(expression, start_date, end_date)",
+                    code="CONCENTRATION_ABLATION_INVALID",
+                )
 
-        ablation = self._math.compute_top_k_concentration_ablation(
-            points,
-            top_k=request.top_k,
-            explicit_ablated_months=request.explicit_ablated_months,
-        )
-        inversions = self._math.detect_q4_q5_inversions(
-            points,
-            min_inversion_gap=request.min_inversion_gap,
-        )
+            ablation = self._math.compute_top_k_concentration_ablation(
+                points,
+                top_k=request.top_k,
+                explicit_ablated_months=request.explicit_ablated_months,
+            )
+            inversions = self._math.detect_q4_q5_inversions(
+                points,
+                min_inversion_gap=request.min_inversion_gap,
+            )
+        except FactorValidationError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code=exc.error_code,
+                details=dict(exc.details) if exc.details else None,
+            ) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="CONCENTRATION_ABLATION_INVALID",
+            ) from exc
         return ConcentrationAblationOutput(
             ablation=ablation,
             q4_q5_inversions=inversions,
@@ -1082,14 +1103,19 @@ class ResearchWorkspaceService:
                 msg = f"entry_bar_index {entry_idx} out of range 0..{max_idx}"
                 raise AppCommandError(msg, code="BLIND_REPLAY_INVALID_STEP")
             now = self._clock_fn()
-            step_view = self._math.advance_or_rewind_step(
-                bars,
-                requested_step=entry_idx,
-                current_watermark=entry_idx,
-                attempt_number=1,
-                locked_decision=None,
-                revealed_outcome=None,
-            )
+            try:
+                step_view = self._math.advance_or_rewind_step(
+                    bars,
+                    requested_step=entry_idx,
+                    current_watermark=entry_idx,
+                    attempt_number=1,
+                    locked_decision=None,
+                    revealed_outcome=None,
+                )
+            except ValueError as exc:
+                raise AppCommandError(
+                    str(exc), code="BLIND_REPLAY_INVALID_STEP"
+                ) from exc
             meta = self._reference_store.get_instrument(command.instrument_id)
             rec = BlindReplaySessionRecord(
                 session_id=session_id,
@@ -1273,19 +1299,24 @@ class ResearchWorkspaceService:
                 raise AppCommandError(
                     "blind replay session has no bars", code="BLIND_REPLAY_NO_BARS"
                 )
-            retry_wm, retry_attempt = self._math.prepare_retry_state(
-                total_bars=len(bars),
-                previous_watermark=rec.replay_seen_watermark,
-                previous_attempt=rec.attempt_number,
-            )
-            step_view = self._math.advance_or_rewind_step(
-                bars,
-                requested_step=rec.entry_bar_index,
-                current_watermark=retry_wm,
-                attempt_number=retry_attempt,
-                locked_decision=None,
-                revealed_outcome=None,
-            )
+            try:
+                retry_wm, retry_attempt = self._math.prepare_retry_state(
+                    total_bars=len(bars),
+                    previous_watermark=rec.replay_seen_watermark,
+                    previous_attempt=rec.attempt_number,
+                )
+                step_view = self._math.advance_or_rewind_step(
+                    bars,
+                    requested_step=rec.entry_bar_index,
+                    current_watermark=retry_wm,
+                    attempt_number=retry_attempt,
+                    locked_decision=None,
+                    revealed_outcome=None,
+                )
+            except ValueError as exc:
+                raise AppCommandError(
+                    str(exc), code="BLIND_REPLAY_INVALID_STEP"
+                ) from exc
             updated = BlindReplaySessionRecord(
                 session_id=rec.session_id,
                 account_id=rec.account_id,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -58,9 +59,17 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
     }
 )
 _LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
+_VERSIONED_STEM_RE: Final = re.compile(r"_v[23](?:_|$)")
 _LEGACY_VERSIONED_MODULES: Final = frozenset(
     {
         "apps/backend/src/ditto_apps/registry/storage_migration_v2.py",
+        "packages/execution/src/ditto_execution/di/_legacy_v1_v3_ddl.py",
+    }
+)
+_LEGACY_BUSINESS_ERROR_ROUTES: Final = frozenset(
+    {
+        "apps/backend/src/ditto_apps/api/routes/backtest_query_routes.py",
+        "apps/backend/src/ditto_apps/api/routes/backtest_run_routes.py",
     }
 )
 _VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
@@ -339,17 +348,17 @@ def check_exception_hierarchy(root: Path = ROOT) -> list[str]:
 
 
 def check_versioned_module_names(root: Path = ROOT) -> list[str]:
-    """Fail if any new *_v2.py or *_v3.py module is added outside legacy baseline."""
+    """Fail if any new *_v2* or *_v3* module is added outside legacy baseline."""
     errs: list[str] = []
     for rel, _own, _tree in _src_trees(root):
         stem = Path(rel).stem
-        if stem.endswith(("_v2", "_v3")) and rel not in _LEGACY_VERSIONED_MODULES:
-            errs.append(f"{rel}: new version-suffixed module (*_v2/*_v3) is forbidden")
+        if _VERSIONED_STEM_RE.search(stem) and rel not in _LEGACY_VERSIONED_MODULES:
+            errs.append(f"{rel}: new versioned module (*_v2*/*_v3*) is forbidden")
     return sorted(errs)
 
 
 def check_route_error_reraisers(root: Path = ROOT) -> list[str]:
-    """Fail if HTTP route modules define local _raise_* / raise_*_error helpers."""
+    """Fail if HTTP route modules define local _raise_* or use raise_business_error."""
     errs: list[str] = []
     for rel, _own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module):
@@ -366,6 +375,16 @@ def check_route_error_reraisers(root: Path = ROOT) -> list[str]:
                 errs.append(
                     f"{rel}:{node.lineno}: local route error translation helper "
                     f"{node.name!r} is forbidden (use AppErrorCategory + ASGI "
+                    "app_error_handler)"
+                )
+            elif (
+                rel not in _LEGACY_BUSINESS_ERROR_ROUTES
+                and isinstance(node, ast.ImportFrom)
+                and any(alias.name == "raise_business_error" for alias in node.names)
+            ):
+                errs.append(
+                    f"{rel}:{node.lineno}: raise_business_error is retired outside "
+                    "legacy v1 backtest routes (use AppErrorCategory + ASGI "
                     "app_error_handler)"
                 )
     return sorted(errs)

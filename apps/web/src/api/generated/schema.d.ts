@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: bf0e834dc6b6f4dae08dcfde293a4472a4146a9d1011457443ce700847d144ba
+ * Schema SHA-256: ba8b6ada0064e492edeee720f3e80f3119d1b21e40c7e6687fb17fde84a1efee
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1241,7 +1241,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run Screener V2
+         * Run Screener
          * @description Execute Block 1+2 Screener under an explicit PIT QueryClock.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3483,7 +3483,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Strategies V3
+         * List Strategies
          * @description List latest StrategySpec records optionally filtered by lifecycle state.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3491,7 +3491,7 @@ export interface paths {
         get: operations["strategies_list"];
         put?: never;
         /**
-         * Create Strategy V3
+         * Create Strategy
          * @description Create a fresh version-1 Draft 5-block StrategySpec.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3511,14 +3511,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Strategy V3
+         * Get Strategy
          * @description Read one exact 5-block StrategySpec (latest or specific version).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["strategies_get"];
         /**
-         * Update Strategy V3
+         * Update Strategy
          * @description Update a Draft 5-block StrategySpec in place (rejects Active/Archived).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3526,7 +3526,7 @@ export interface paths {
         put: operations["strategies_update"];
         post?: never;
         /**
-         * Delete Draft Strategy V3
+         * Delete Draft Strategy
          * @description Delete a draft-only StrategySpec (refuses active or archived strategies).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3547,7 +3547,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Activate Strategy V3
+         * Activate Strategy
          * @description Transition Draft -> Active (idempotent on Active; rejects Archived).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3569,7 +3569,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Archive Strategy V3
+         * Archive Strategy
          * @description Transition Draft or Active -> Archived.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3591,7 +3591,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Clone Strategy V3
+         * Clone Strategy
          * @description Clone any StrategySpec state into a fresh Draft version.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3611,7 +3611,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Diff Strategy V3
+         * Diff Strategy
          * @description Compute field-level diff of a StrategySpec relative to its parent version.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3635,7 +3635,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Fast Screen Strategy V3
+         * Fast Screen Strategy
          * @description Run Track 1 vectorized fast-screen directly from a saved StrategySpec.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3657,7 +3657,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Full Backtest Strategy V3
+         * Full Backtest Strategy
          * @description Run Track-2 full backtest validation (impact + ADV + Buffer + WF + Capacity).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.

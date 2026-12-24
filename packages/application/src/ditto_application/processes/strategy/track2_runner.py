@@ -1028,8 +1028,11 @@ class _StrategyBundlePlanner:
             if atr_val is None or not math.isfinite(atr_val) or atr_val <= _ZERO_TOL:
                 return False
             return close_px <= (prev_peak - stop_val * atr_val) + _ZERO_TOL
-        legacy = self._spec.regime.trailing_stop_rate
-        return legacy is not None and close_px <= prev_peak * (1.0 - legacy) + _ZERO_TOL
+        stop_rate = self._spec.regime.trailing_stop_rate
+        return (
+            stop_rate is not None
+            and close_px <= prev_peak * (1.0 - stop_rate) + _ZERO_TOL
+        )
 
     def _resolve_tracking_close(
         self,

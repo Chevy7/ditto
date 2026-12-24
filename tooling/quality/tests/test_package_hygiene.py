@@ -48,7 +48,22 @@ def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:
     bad_helper.parent.mkdir(parents=True)
     bad_helper.write_text("Y = 1\n", encoding="utf-8")
 
-    assert any("strategy_v3.py" in e for e in check_versioned_module_names(tmp_path))
+    bad_infix_v3 = (
+        tmp_path
+        / "apps"
+        / "backend"
+        / "src"
+        / "ditto_apps"
+        / "api"
+        / "routes"
+        / "strategy_v3_routes.py"
+    )
+    bad_infix_v3.parent.mkdir(parents=True)
+    bad_infix_v3.write_text("Z = 1\n", encoding="utf-8")
+
+    v_errs = check_versioned_module_names(tmp_path)
+    assert any("strategy_v3.py" in e for e in v_errs)
+    assert any("strategy_v3_routes.py" in e for e in v_errs)
     assert any(
         "helpers/pit/dataframe.py" in e for e in check_vague_helper_modules(tmp_path)
     )
@@ -67,12 +82,14 @@ def test_catches_route_local_error_reraiser_helper(tmp_path: Path) -> None:
     )
     bad_route.parent.mkdir(parents=True)
     bad_route.write_text(
+        "from ditto_apps.api.errors import raise_business_error\n"
         "def _raise_demo_error(exc: Exception) -> None:\n    raise exc\n",
         encoding="utf-8",
     )
     errs = check_route_error_reraisers(tmp_path)
-    assert len(errs) == 1
-    assert "_raise_demo_error" in errs[0]
+    assert len(errs) == 2
+    assert any("_raise_demo_error" in e for e in errs)
+    assert any("raise_business_error" in e for e in errs)
 
 
 def test_catches_kernel_third_party_import_and_cvxpy_escape(tmp_path: Path) -> None:

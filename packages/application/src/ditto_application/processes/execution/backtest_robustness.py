@@ -273,12 +273,15 @@ class BacktestRobustnessService:
         vec_cfg = screen_req.config.to_vectorized(
             is_etf=(screen_req.asset_class == "etf")
         )
-        res = run_rebalance_timing_sensitivity(
-            panel,
-            signals=signals,
-            base_config=vec_cfg,
-            slots=request.slots,
-        )
+        try:
+            res = run_rebalance_timing_sensitivity(
+                panel,
+                signals=signals,
+                base_config=vec_cfg,
+                slots=request.slots,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
         return RebalanceTimingOutput(
             strategy_id=request.strategy_id,
             rebalance_freq=vec_cfg.rebalance_freq,
@@ -297,12 +300,15 @@ class BacktestRobustnessService:
         vec_cfg = screen_req.config.to_vectorized(
             is_etf=(screen_req.asset_class == "etf")
         )
-        res = run_cost_sensitivity(
-            panel,
-            signals=signals,
-            base_config=vec_cfg,
-            multipliers=request.multipliers,
-        )
+        try:
+            res = run_cost_sensitivity(
+                panel,
+                signals=signals,
+                base_config=vec_cfg,
+                multipliers=request.multipliers,
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
         return CostSensitivityOutput(
             strategy_id=request.strategy_id,
             result=res,

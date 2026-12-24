@@ -237,6 +237,10 @@ class FactorLabApplicationService:
             )
         except FactorValidationError as exc:
             raise _to_app_validation_error(exc) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc), error_code="FACTOR_VALIDATION_ERROR"
+            ) from exc
 
     def compute_correlation_matrix(
         self,
@@ -259,6 +263,10 @@ class FactorLabApplicationService:
             )
         except FactorValidationError as exc:
             raise _to_app_validation_error(exc) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc), error_code="FACTOR_VALIDATION_ERROR"
+            ) from exc
 
     def combine(self, request: FactorCombineUseCaseInput) -> FactorCombineOutput:
         """Combine multiple factors with Drop-One attribution and Block 2 handoff."""
@@ -286,6 +294,10 @@ class FactorLabApplicationService:
             )
         except FactorValidationError as exc:
             raise _to_app_validation_error(exc) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc), error_code="FACTOR_VALIDATION_ERROR"
+            ) from exc
 
     def list_custom_factors(
         self, *, asset_class: AssetClass | None = None
@@ -311,6 +323,10 @@ class FactorLabApplicationService:
             )
         except FactorValidationError as exc:
             raise _to_app_validation_error(exc) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc), error_code="FACTOR_VALIDATION_ERROR"
+            ) from exc
 
     def delete_custom_factor(self, factor_id: str) -> bool:
         """Delete one custom factor by id."""
@@ -338,6 +354,10 @@ class FactorLabApplicationService:
             )
         except FactorValidationError as exc:
             raise _to_app_validation_error(exc) from exc
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc), error_code="FACTOR_VALIDATION_ERROR"
+            ) from exc
 
     def delete_external_signal(self, signal_name: str) -> bool:
         """Unregister an external alpha signal by name."""

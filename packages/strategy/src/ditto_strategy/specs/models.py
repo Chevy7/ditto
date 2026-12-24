@@ -372,6 +372,11 @@ class RegimeExitBlock:
             _require_finite(self.breadth_min_ratio, "breadth_min_ratio")
             if not (0.0 <= self.breadth_min_ratio <= _MAX_BREADTH_RATIO):
                 raise StrategySpecValidationError("breadth_min_ratio must be in [0, 1]")
+            object.__setattr__(
+                self,
+                "breadth_min_ratio",
+                round(float(self.breadth_min_ratio), 10),
+            )
         if self.trailing_stop_rate is not None:
             _require_finite(self.trailing_stop_rate, "trailing_stop_rate")
             if not (0.0 < self.trailing_stop_rate < 1.0):

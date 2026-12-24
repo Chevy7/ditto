@@ -35,7 +35,7 @@ from ditto_apps.api.routes.factor_lab_routes import (
 )
 from ditto_apps.api.routes.screener_routes import delete_watched_screener
 from ditto_apps.api.routes.signal_plans import delete_signal_plan
-from ditto_apps.api.routes.strategies import delete_draft_strategy_v3
+from ditto_apps.api.routes.strategies import delete_draft_strategy
 from ditto_apps.api.routes.strategy_portfolios import (
     simulate_strategy_portfolio_joint_cash,
 )
@@ -253,7 +253,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
             service=fl_svc,
         )
 
-    fl_svc.upsert_custom_factor.side_effect = ValueError("dup")
+    fl_svc.upsert_custom_factor.side_effect = AppCommandError("dup")
     with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(upsert_custom_factor)(
             body=CustomFactorUpsertRequest(name="m", expression="eq.close"),
@@ -306,7 +306,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
             service=fl_svc,
         )
 
-    fl_svc.register_external_signal_file.side_effect = ValueError("io err")
+    fl_svc.register_external_signal_file.side_effect = AppCommandError("io err")
     with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(register_external_signal)(
             body=ExternalAlphaSignalRegisterRequest(
@@ -381,11 +381,11 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     s3_svc = MagicMock()
     s3_svc.delete_draft.return_value = True
     assert (
-        await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)
+        await _unwrap(delete_draft_strategy)(strategy_id="s1", service=s3_svc)
     ).data.deleted is True
     s3_svc.delete_draft.side_effect = AppCommandError("not draft")
     with pytest.raises((HTTPException, APIError, AppError)):
-        await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)
+        await _unwrap(delete_draft_strategy)(strategy_id="s1", service=s3_svc)
 
     # 3) Strategy portfolio joint simulation route
     pf_svc = MagicMock()

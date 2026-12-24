@@ -61,7 +61,7 @@ def _to_screener_input(body: ScreenerSpecRequest) -> ScreenerSpecInput:
     operation_id="markets_screener_run",
 )
 @inject
-async def run_screener_v2(
+async def run_screener(
     body: RunScreenerRequest,
     service: Annotated[ScreenerService, FromComponent()],
 ) -> APIResponse[ScreenerRunSnapshotResponse]:

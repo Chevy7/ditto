@@ -45,7 +45,7 @@ from ditto_application.contracts.review_cockpit import (
     IsolatedTrack2Snapshot,
     LiveBacktestDriftMathPort,
 )
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppQueryError, AppValidationError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries.backtest import BacktestQueryFacade
 
@@ -237,6 +237,29 @@ class LiveBacktestDriftQueryService:
         backtest_run_id: str | None = None,
     ) -> LiveBacktestDriftView:
         """Align Paper daily NAV vs same-window Track 2 backtest and decompose drift."""
+        try:
+            return self._get_drift_impl(
+                paper_account_id=paper_account_id,
+                strategy_id=strategy_id,
+                start_date=start_date,
+                end_date=end_date,
+                backtest_run_id=backtest_run_id,
+            )
+        except ValueError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code="LIVE_BACKTEST_DRIFT_INVALID",
+            ) from exc
+
+    def _get_drift_impl(
+        self,
+        *,
+        paper_account_id: str,
+        strategy_id: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        backtest_run_id: str | None = None,
+    ) -> LiveBacktestDriftView:
         account = self._require_paper_account(paper_account_id)
         all_events = tuple(self._journal.list_events(paper_account_id))
         sessions = self._paper_store.list_sessions(paper_account_id)

@@ -256,7 +256,7 @@ def _deserialize_regime_ratios(
     else:
         legacy_breadth = reg.get("breadth_min_pct")
         breadth_min_ratio = (
-            round(float(cast(float | int, legacy_breadth)) / 100.0, 8)
+            round(float(cast(float | int, legacy_breadth)) / 100.0, 10)
             if legacy_breadth is not None
             else None
         )

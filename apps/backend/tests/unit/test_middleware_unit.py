@@ -363,3 +363,89 @@ class TestAppErrorHandler:
             json.loads(bytes(res_503.body))["error_code"]
             == "INTRADAY_QUOTES_UNAVAILABLE"
         )
+
+    @pytest.mark.asyncio
+    async def test_typed_app_field_error_and_service_value_error_translation(
+        self,
+    ) -> None:
+        """Typed AppFieldError, event log, and application ValueError translation."""
+        import json
+        from datetime import date
+        from unittest.mock import MagicMock, patch
+
+        from ditto_application.exceptions import (
+            AppErrorCategory,
+            AppFieldError,
+            AppValidationError,
+        )
+        from ditto_application.processes.research.factor_lab import (
+            FactorCustomUpsertInput,
+            FactorLabApplicationService,
+        )
+        from ditto_application.queries.review_cockpit import (
+            ReviewCockpitQueryService,
+            ReviewCockpitReaders,
+        )
+        from ditto_apps.middleware import app_error_handler
+
+        request = create_mock_request()
+        with patch("ditto_apps.middleware.logger.warning") as mock_warn:
+            res_typed = await app_error_handler(
+                request,
+                AppValidationError(
+                    "invalid weight",
+                    error_code="WEIGHT_INVALID",
+                    field_errors=(
+                        AppFieldError(
+                            pointer="#/max_single_weight",
+                            code="out_of_range",
+                            detail="must be <= 1.0",
+                        ),
+                    ),
+                ),
+            )
+            assert res_typed.status_code == 422
+            typed_body = json.loads(bytes(res_typed.body))
+            assert typed_body["errors"] == [
+                {
+                    "pointer": "#/max_single_weight",
+                    "code": "OUT_OF_RANGE",
+                    "detail": "must be <= 1.0",
+                }
+            ]
+            assert mock_warn.call_args.kwargs["event"] == "application_error"
+
+        inner_lab = MagicMock()
+        inner_lab.upsert_custom_factor.side_effect = ValueError("duplicate custom name")
+        fl_app = FactorLabApplicationService(
+            factor_lab=inner_lab,
+            factor_combiner=MagicMock(),
+        )
+        with pytest.raises(AppValidationError) as fl_exc:
+            fl_app.upsert_custom_factor(
+                FactorCustomUpsertInput(name="m", expression="eq.close")
+            )
+        assert fl_exc.value.category is AppErrorCategory.VALIDATION
+
+        math_port = MagicMock()
+        math_port.compute_tag_expectancy.side_effect = ValueError(
+            "sub-period return <= -100%"
+        )
+        rc_svc = ReviewCockpitQueryService(
+            journal=MagicMock(),
+            lake_query=MagicMock(),
+            reference_store=MagicMock(),
+            signal_store=MagicMock(),
+            math_port=math_port,
+            readers=ReviewCockpitReaders(plan_reader=MagicMock()),
+        )
+        with patch.object(
+            rc_svc, "_list_trades_impl", return_value=MagicMock(trades=())
+        ):
+            with pytest.raises(AppValidationError) as rc_exc:
+                rc_svc.get_tag_stats(
+                    account_id="acct-1",
+                    start_date=date(2026, 1, 2),
+                    end_date=date(2026, 1, 9),
+                )
+        assert rc_exc.value.error_code == "REVIEW_COCKPIT_INVALID"

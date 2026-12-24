@@ -79,7 +79,7 @@ from ditto_apps.models.unit_normalization import (
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
 
-def _to_strategy_v3_response(
+def _to_strategy_response(
     spec: object,
     binding: StrategyPaperBindingReceipt | None = None,
 ) -> StrategySpecResponse:
@@ -239,7 +239,7 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
     operation_id="strategies_list",
 )
 @inject
-async def list_strategies_v3(
+async def list_strategies(
     service: Annotated[StrategyService, FromComponent()],
     state: Annotated[Literal["draft", "active", "archived"] | None, Query()] = None,
 ) -> APIResponse[StrategySpecListResponse]:
@@ -250,7 +250,7 @@ async def list_strategies_v3(
         read_semantics="latest_available",
         data=StrategySpecListResponse(
             strategies=tuple(
-                _to_strategy_v3_response(s, bindings.get(s.strategy_id)) for s in items
+                _to_strategy_response(s, bindings.get(s.strategy_id)) for s in items
             )
         ),
     )
@@ -263,7 +263,7 @@ async def list_strategies_v3(
     operation_id="strategies_create",
 )
 @inject
-async def create_strategy_v3(
+async def create_strategy(
     body: CreateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategySpecResponse]:
@@ -297,7 +297,7 @@ async def create_strategy_v3(
     operation_id="strategies_get",
 )
 @inject
-async def get_strategy_v3(
+async def get_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
@@ -306,7 +306,7 @@ async def get_strategy_v3(
     spec = await asyncio.to_thread(service.get_strategy, strategy_id, version=version)
     binding = await asyncio.to_thread(service.get_paper_binding, strategy_id)
     return APIResponse(
-        data=_to_strategy_v3_response(spec, binding),
+        data=_to_strategy_response(spec, binding),
         read_semantics="latest_available",
     )
 
@@ -317,7 +317,7 @@ async def get_strategy_v3(
     operation_id="strategies_update",
 )
 @inject
-async def update_strategy_v3(
+async def update_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: UpdateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
@@ -353,7 +353,7 @@ async def update_strategy_v3(
     operation_id="strategies_get_diff",
 )
 @inject
-async def diff_strategy_v3(
+async def diff_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
@@ -410,7 +410,7 @@ async def get_strategy_promotion_precheck(
     operation_id="strategies_activate",
 )
 @inject
-async def activate_strategy_v3(
+async def activate_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: ActivateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
@@ -426,9 +426,7 @@ async def activate_strategy_v3(
         initial_cash=body.initial_cash,
         confirm_rebind=body.confirm_rebind,
     )
-    return APIResponse(
-        data=_to_strategy_v3_response(outcome.spec, outcome.paper_binding)
-    )
+    return APIResponse(data=_to_strategy_response(outcome.spec, outcome.paper_binding))
 
 
 @router.post(
@@ -437,7 +435,7 @@ async def activate_strategy_v3(
     operation_id="strategies_archive",
 )
 @inject
-async def archive_strategy_v3(
+async def archive_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategySpecResponse]:
@@ -452,7 +450,7 @@ async def archive_strategy_v3(
     operation_id="strategies_delete_draft",
 )
 @inject
-async def delete_draft_strategy_v3(
+async def delete_draft_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
@@ -470,7 +468,7 @@ async def delete_draft_strategy_v3(
     operation_id="strategies_clone",
 )
 @inject
-async def clone_strategy_v3(
+async def clone_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: CloneStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
@@ -491,7 +489,7 @@ async def clone_strategy_v3(
     operation_id="strategies_run_fast_screen",
 )
 @inject
-async def fast_screen_strategy_v3(
+async def fast_screen_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: RunStrategyFastScreenRequest,
     service: Annotated[StrategyService, FromComponent()],
@@ -520,7 +518,7 @@ async def fast_screen_strategy_v3(
     operation_id="strategies_run_full_backtest",
 )
 @inject
-async def full_backtest_strategy_v3(
+async def full_backtest_strategy(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: RunStrategyFullBacktestRequest,
     service: Annotated[StrategyService, FromComponent()],

@@ -265,6 +265,108 @@ class TestBuildPortfolioStagesLaunchConstraints:
             RegimeAwareAllocationStage
         )
 
+    def test_etf_trend_swing_candidate_override_and_dual_key_conflict_guard(
+        self,
+    ) -> None:
+        from ditto_application.exceptions import AppBuilderError
+        from ditto_strategy.alpha.parameters import (
+            CandidateParameter,
+            legacy_parameter_path,
+        )
+        from ditto_strategy.alpha.spec_deserialization import (
+            matches_spec_hash_for_record,
+        )
+        from ditto_strategy.errors import StrategySpecError
+
+        legacy_record = StrategySpecRecord(
+            strategy_id="s_swing_override",
+            name="Swing Override",
+            version=1,
+            spec_json={
+                "strategy_id": "s_swing_override",
+                "name": "Swing Override",
+                "template": "etf_trend_swing",
+                "universe": "etf_core",
+                "asset_class": "etf",
+                "required_datasets": ["etf_daily"],
+                "params": {"trailing_stop_pct": 0.08, "trend_threshold": 0.0},
+            },
+        )
+        runtime = build_typed_legacy_runtime(
+            record=legacy_record,
+            candidate_parameters=(
+                CandidateParameter(
+                    path=legacy_parameter_path("trailing_stop_rate"),
+                    value=0.15,
+                ),
+            ),
+        )
+        stop_stages = [
+            s for s in runtime.pipeline.stages if isinstance(s, TrailingStopStage)
+        ]
+        assert len(stop_stages) == 1
+        assert stop_stages[0].trailing_stop_rate == pytest.approx(0.15)
+
+        # Pre-local-226 digest computed when param & constraint used trailing_stop_pct
+        from dataclasses import replace
+
+        from ditto_strategy.alpha.spec_codec import canonical_spec_hash
+        from ditto_strategy.alpha.spec_deserialization import deserialize_strategy_spec
+
+        deserialized = deserialize_strategy_spec(legacy_record)
+        old_pct_spec = replace(
+            deserialized,
+            params={
+                k if k != "trailing_stop_rate" else "trailing_stop_pct": v
+                for k, v in deserialized.params.items()
+            },
+            param_constraints=tuple(
+                replace(c, name="trailing_stop_pct")
+                if c.name == "trailing_stop_rate"
+                else c
+                for c in deserialized.param_constraints
+            ),
+        )
+        assert matches_spec_hash_for_record(
+            legacy_record, canonical_spec_hash(old_pct_spec)
+        )
+
+        # Dual conflicting keys rejected both at deserialization and direct builder
+        conflict_record = StrategySpecRecord(
+            strategy_id="s_conflict",
+            name="Conflict",
+            version=1,
+            spec_json={
+                "strategy_id": "s_conflict",
+                "name": "Conflict",
+                "template": "etf_trend_swing",
+                "universe": "etf_core",
+                "asset_class": "etf",
+                "required_datasets": ["etf_daily"],
+                "params": {"trailing_stop_rate": 0.12, "trailing_stop_pct": 0.08},
+            },
+        )
+        with pytest.raises(StrategySpecError, match="conflicting"):
+            deserialize_strategy_spec(conflict_record)
+
+        with pytest.raises(AppBuilderError, match="conflicting"):
+            build_portfolio_stages(
+                _make_spec(
+                    template="etf_trend_swing",
+                    asset_class="etf",
+                    trailing_stop_rate=0.12,
+                    trailing_stop_pct=0.08,
+                )
+            )
+        with pytest.raises(AppBuilderError, match="trailing_stop_rate"):
+            build_portfolio_stages(
+                _make_spec(
+                    template="etf_trend_swing",
+                    asset_class="etf",
+                    trailing_stop_rate=-0.5,
+                )
+            )
+
 
 def _run_portfolio_stages(spec: StrategySpec, frame: pl.DataFrame) -> pl.DataFrame:
     result = frame

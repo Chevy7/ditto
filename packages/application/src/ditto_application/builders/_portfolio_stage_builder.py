@@ -77,15 +77,7 @@ def build_portfolio_stages(spec: StrategySpec) -> list[DecisionStage]:
         stages.append(RegimeAwareAllocationStage())
 
     if spec.template == "etf_trend_swing":
-        raw_stop = (
-            params["trailing_stop_rate"]
-            if "trailing_stop_rate" in params
-            else params.get("trailing_stop_pct", DEFAULT_TRAILING_STOP_RATE)
-        )
-        trailing_stop_rate = read_float(
-            raw_stop,
-            field_name="params.trailing_stop_rate",
-        )
+        trailing_stop_rate = _resolve_trailing_stop_rate(params)
         if trailing_stop_rate > 0:
             stages.append(TrailingStopStage(trailing_stop_rate=trailing_stop_rate))
 
@@ -106,6 +98,29 @@ def build_portfolio_stages(spec: StrategySpec) -> list[DecisionStage]:
         stages.append(ConstraintStage(checker=ConstraintChecker(constraint_list)))
 
     return stages
+
+
+def _resolve_trailing_stop_rate(params: Mapping[str, object]) -> float:
+    if (
+        "trailing_stop_rate" in params
+        and "trailing_stop_pct" in params
+        and params["trailing_stop_rate"] != params["trailing_stop_pct"]
+    ):
+        raise AppBuilderError(
+            "conflicting params.trailing_stop_rate and legacy params.trailing_stop_pct"
+        )
+    raw_stop = (
+        params["trailing_stop_rate"]
+        if "trailing_stop_rate" in params
+        else params.get("trailing_stop_pct", DEFAULT_TRAILING_STOP_RATE)
+    )
+    trailing_stop_rate = read_float(
+        raw_stop,
+        field_name="params.trailing_stop_rate",
+    )
+    if not (0.0 <= trailing_stop_rate < 1.0):
+        raise AppBuilderError("params.trailing_stop_rate must be in [0, 1)")
+    return trailing_stop_rate
 
 
 def _portfolio_constraints_from_params(

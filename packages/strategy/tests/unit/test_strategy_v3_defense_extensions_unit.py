@@ -398,5 +398,42 @@ def test_legacy_persisted_regime_pct_json_deserializes_to_ratios_with_stable_has
         assert reloaded.regime.breadth_min_ratio == pytest.approx(0.30)
         assert reloaded.regime.trailing_stop_rate == pytest.approx(0.08)
         assert reloaded.spec_hash == _GOLDEN_BASELINE_HASH
+
+        # Verify 8-decimal legacy pct (10-decimal ratio, e.g. 1/3 -> 33.33333333)
+        # round-trips with bit-identical spec_hash and zero precision truncation.
+        from dataclasses import replace
+
+        high_prec_spec = replace(
+            _baseline_spec(
+                regime=RegimeExitBlock(
+                    macro_regime_filter="risk_on_only",
+                    breadth_min_ratio=1.0 / 3.0,
+                    trailing_stop_rate=0.08,
+                    april_small_cap_empty=True,
+                    benchmark_ma_window=20,
+                )
+            ),
+            strategy_id="high-prec-breadth-check",
+        )
+        store.create_draft(high_prec_spec)
+        hp_row = client.fetchone(
+            "SELECT payload_json FROM strategy_spec WHERE strategy_id = ?",
+            (high_prec_spec.strategy_id,),
+        )
+        assert hp_row is not None
+        hp_payload = cast(dict[str, Any], json_loads(str(hp_row["payload_json"])))
+        hp_reg = dict(hp_payload["regime"])
+        hp_reg.pop("breadth_min_ratio", None)
+        hp_reg["breadth_min_pct"] = 33.33333333
+        hp_payload["regime"] = hp_reg
+        client.execute(
+            "UPDATE strategy_spec SET payload_json = ? WHERE strategy_id = ?",
+            (json_dumps(hp_payload, sort_keys=True), high_prec_spec.strategy_id),
+        )
+        client.commit()
+        reloaded_hp = store.get(high_prec_spec.strategy_id)
+        assert reloaded_hp == high_prec_spec
+        assert reloaded_hp.regime.breadth_min_ratio == 0.3333333333
+        assert reloaded_hp.spec_hash == high_prec_spec.spec_hash
     finally:
         pool.close_all()

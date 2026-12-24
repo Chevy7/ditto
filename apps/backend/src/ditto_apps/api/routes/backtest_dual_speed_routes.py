@@ -10,7 +10,6 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppError, AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
     CapacityCurveRequest as AppCapacityCurveRequest,
 )
@@ -34,7 +33,6 @@ from ditto_application.processes.research.factor_lab import (
 )
 from fastapi import APIRouter, Request
 
-from ditto_apps.api.errors import raise_business_error
 from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
@@ -149,12 +147,7 @@ async def run_fast_screen(
         config=cfg,
         record_trial=body.record_trial,
     )
-    try:
-        out = await asyncio.to_thread(service.run_fast_screen, req)
-    except AppValidationError:
-        raise
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.run_fast_screen, req)
 
     res = out.result
     return APIResponse(
@@ -256,15 +249,10 @@ async def run_parameter_sweep(
         base_config=cfg,
         record_trials=body.record_trials,
     )
-    try:
-        out = await _run_cancellable_in_thread(
-            http_request,
-            lambda cancel_ev: service.run_parameter_sweep(req, cancel_event=cancel_ev),
-        )
-    except AppValidationError:
-        raise
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await _run_cancellable_in_thread(
+        http_request,
+        lambda cancel_ev: service.run_parameter_sweep(req, cancel_event=cancel_ev),
+    )
 
     sw = out.sweep
     nx = len(sw.x_axis.values)
@@ -356,15 +344,10 @@ async def run_walk_forward(
         preprocess=build_preprocess_config(body.preprocess),
         base_config=cfg,
     )
-    try:
-        out = await _run_cancellable_in_thread(
-            http_request,
-            lambda cancel_ev: service.run_walk_forward(req, cancel_event=cancel_ev),
-        )
-    except AppValidationError:
-        raise
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await _run_cancellable_in_thread(
+        http_request,
+        lambda cancel_ev: service.run_walk_forward(req, cancel_event=cancel_ev),
+    )
 
     s = out.summary
     return APIResponse(
@@ -442,12 +425,7 @@ async def compute_capacity_curve_route(
         preprocess=build_preprocess_config(body.preprocess),
         base_config=cfg,
     )
-    try:
-        out = await asyncio.to_thread(service.run_capacity_curve, req)
-    except AppValidationError:
-        raise
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
+    out = await asyncio.to_thread(service.run_capacity_curve, req)
 
     return APIResponse(
         data=CapacityCurveResponse(

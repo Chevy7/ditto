@@ -62888,7 +62888,7 @@
             }
           }
         },
-        "summary": "Run Screener V2",
+        "summary": "Run Screener",
         "tags": [
           "markets"
         ],
@@ -86183,7 +86183,7 @@
             }
           }
         },
-        "summary": "List Strategies V3",
+        "summary": "List Strategies",
         "tags": [
           "strategies"
         ],
@@ -86362,7 +86362,7 @@
             }
           }
         },
-        "summary": "Create Strategy V3",
+        "summary": "Create Strategy",
         "tags": [
           "strategies"
         ],
@@ -86543,7 +86543,7 @@
             }
           }
         },
-        "summary": "Delete Draft Strategy V3",
+        "summary": "Delete Draft Strategy",
         "tags": [
           "strategies"
         ],
@@ -86739,7 +86739,7 @@
             }
           }
         },
-        "summary": "Get Strategy V3",
+        "summary": "Get Strategy",
         "tags": [
           "strategies"
         ],
@@ -86928,7 +86928,7 @@
             }
           }
         },
-        "summary": "Update Strategy V3",
+        "summary": "Update Strategy",
         "tags": [
           "strategies"
         ],
@@ -87119,7 +87119,7 @@
             }
           }
         },
-        "summary": "Activate Strategy V3",
+        "summary": "Activate Strategy",
         "tags": [
           "strategies"
         ],
@@ -87300,7 +87300,7 @@
             }
           }
         },
-        "summary": "Archive Strategy V3",
+        "summary": "Archive Strategy",
         "tags": [
           "strategies"
         ],
@@ -87491,7 +87491,7 @@
             }
           }
         },
-        "summary": "Clone Strategy V3",
+        "summary": "Clone Strategy",
         "tags": [
           "strategies"
         ],
@@ -87689,7 +87689,7 @@
             }
           }
         },
-        "summary": "Diff Strategy V3",
+        "summary": "Diff Strategy",
         "tags": [
           "strategies"
         ],
@@ -87880,7 +87880,7 @@
             }
           }
         },
-        "summary": "Fast Screen Strategy V3",
+        "summary": "Fast Screen Strategy",
         "tags": [
           "strategies"
         ],
@@ -88071,7 +88071,7 @@
             }
           }
         },
-        "summary": "Full Backtest Strategy V3",
+        "summary": "Full Backtest Strategy",
         "tags": [
           "strategies"
         ],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar, Final
 
@@ -39,6 +40,27 @@ class AppErrorCategory(StrEnum):
     UNAVAILABLE = "unavailable"  # HTTP 503
 
 
+@dataclass(frozen=True, slots=True)
+class AppFieldError:
+    """Typed RFC 9457 field-level validation diagnostic."""
+
+    pointer: str
+    code: str = "VALIDATION_ERROR"
+    detail: str = "Invalid value"
+
+
+def _normalize_field_error(
+    item: AppFieldError | Mapping[str, str],
+) -> AppFieldError:
+    if isinstance(item, AppFieldError):
+        return item
+    return AppFieldError(
+        pointer=str(item.get("pointer", "#")),
+        code=str(item.get("code", "VALIDATION_ERROR")),
+        detail=str(item.get("detail", "Invalid value")),
+    )
+
+
 class AppError(DittoError):
     """应用域基础异常，自带声明式传输分类与业务错误码。"""
 
@@ -52,15 +74,17 @@ class AppError(DittoError):
         *,
         category: AppErrorCategory | None = None,
         error_code: str | None = None,
-        field_errors: Sequence[Mapping[str, str]] | None = None,
+        field_errors: Sequence[AppFieldError | Mapping[str, str]] | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(message, details=details, **kwargs)
         resolved_category = category if category is not None else self._infer_category()
         self.category: AppErrorCategory = resolved_category
         self.error_code: str = self._resolve_error_code(error_code, resolved_category)
-        self.field_errors: tuple[dict[str, str], ...] = (
-            tuple(dict(item) for item in field_errors) if field_errors else ()
+        self.field_errors: tuple[AppFieldError, ...] = (
+            tuple(_normalize_field_error(item) for item in field_errors)
+            if field_errors
+            else ()
         )
 
     def _infer_category(self) -> AppErrorCategory:
@@ -151,6 +175,7 @@ __all__ = [
     "AppConflictError",
     "AppError",
     "AppErrorCategory",
+    "AppFieldError",
     "AppNotFoundError",
     "AppProcessError",
     "AppQueryError",
