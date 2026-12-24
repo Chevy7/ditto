@@ -14,6 +14,7 @@ from pathlib import Path
 from tooling.agent_harness.policy import (
     CONTRACT_PROVIDER_PATHS,
     classify_diff,
+    compute_obligations,
     path_categories,
 )
 
@@ -59,8 +60,8 @@ def is_backend_source_path(path: str) -> bool:
     )
 
 
-def _is_doc_path(path: str) -> bool:
-    return path_categories(path) == {"docs"}
+def _is_doc_or_skill_path(path: str) -> bool:
+    return path_categories(path) in ({"docs"}, {"skills"})
 
 
 def _tiers(
@@ -69,28 +70,40 @@ def _tiers(
     full_deep: set[str] = set(_PR_FULL_DEEP if event == "pull_request" else DEEP_JOBS)
     if full:
         return set(FAST_JOBS), full_deep, True
+    ob = compute_obligations(paths)
     level = classify_diff(paths)
+    skill_job = {"skill-validation"} if ob.harness_validate else set()
     if level == "skills":
         return _ALWAYS | {"skill-validation"}, set(), False
     if level in {"docs", "none"}:
         return set(_ALWAYS), set(), False
-    if level == "web" and all(is_web_source_path(p) or _is_doc_path(p) for p in paths):
-        return _ALWAYS | _FAST_WEB, set(_DEEP_WEB), False
+    if (
+        not ob.full_check_escalation
+        and level == "web"
+        and all(is_web_source_path(p) or _is_doc_or_skill_path(p) for p in paths)
+    ):
+        return _ALWAYS | _FAST_WEB | skill_job, set(_DEEP_WEB), False
     # Split backend-high-risk & pure backend routes/models from fullstack changes:
     # run full backend + PIT + api-contract + system-e2e + capacity, skipping
-    # web/skills/container-smoke. Keep ASGI/middleware/static-web entrypoints on full.
-    if level in {
-        "backend",
-        "backend-tests",
-        "high-risk",
-        "contract",
-        "contract-high-risk",
-    } and all(
-        (is_backend_source_path(p) and p not in _BACKEND_CONTAINER_ENTRYPOINTS)
-        or _is_doc_path(p)
-        for p in paths
+    # web/container-smoke (adding skill-validation only if AGENTS.md/skills changed).
+    # Keep ASGI/middleware/static-web entrypoints on full.
+    if (
+        not ob.full_check_escalation
+        and level
+        in {
+            "backend",
+            "backend-tests",
+            "high-risk",
+            "contract",
+            "contract-high-risk",
+        }
+        and all(
+            (is_backend_source_path(p) and p not in _BACKEND_CONTAINER_ENTRYPOINTS)
+            or _is_doc_or_skill_path(p)
+            for p in paths
+        )
     ):
-        return _ALWAYS | _FAST_BACKEND, set(_DEEP_BACKEND), True
+        return _ALWAYS | _FAST_BACKEND | skill_job, set(_DEEP_BACKEND), True
     return set(FAST_JOBS), full_deep, True
 
 

@@ -1,12 +1,14 @@
-"""Staged local full-verification runner with concurrency budget and fail-fast."""
+"""Staged local full-verification runner with concurrency budget and nodeid dedup."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -17,6 +19,15 @@ from typing import Any, NamedTuple
 
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
+from tooling.quality.required_suite_evidence import (
+    EvidenceError,
+    JUnitReport,
+    compute_remaining_required_nodes,
+    load_marker_dump,
+    required_from_dump,
+    verify_combined_required_suite_evidence,
+    verify_junit_report,
+)
 from tooling.quality.test_selection import UPFRONT_SERIAL_EXPR
 
 _MIN_PARALLEL_CPUS = 2
@@ -24,6 +35,7 @@ _SMALL_CPU_CEILING = 2
 _LOW_MEM_GIB = 12.0
 _DEFAULT_MEM_BYTES = 16 * 1024**3
 _PYTEST_NO_TESTS = 5
+_MIN_PORCELAIN_REC_LEN = 4
 _PGROUP_TERM_GRACE_S = 2.0
 _PGROUP_POLL_STEP_S = 0.05
 _THREAD_CAP_KEYS = (
@@ -41,6 +53,11 @@ _SERIAL_TRIGGER_FILES: tuple[str, ...] = (
 _SERIAL_TRIGGER_DIRS: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/registry/infra/",
     "apps/backend/tests/fixtures/",
+)
+CONTRACT_CONFORMANCE_FILES: tuple[str, ...] = (
+    "apps/backend/tests/contract/test_openapi_conformance.py",
+    "apps/backend/tests/contract/test_validation_error_compatibility.py",
+    "apps/backend/tests/contract/test_openapi_naming_and_aip140_standards.py",
 )
 _PHASE1_STATIC_STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("toolchain-check", ("task", "toolchain-check")),
@@ -334,6 +351,44 @@ def run_phase_steps(
     return not failures, failures, durations
 
 
+def _worktree_signature(root: Path) -> str | None:
+    """Hash HEAD + porcelain status + dirty file bytes to detect mid-run mutations."""
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    status = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=root,
+        env=clean_env,
+        capture_output=True,
+        check=False,
+    )
+    if head.returncode != 0 or status.returncode != 0:
+        return None
+    hasher = hashlib.sha256()
+    hasher.update(head.stdout.strip().encode("utf-8") + b"\0")
+    hasher.update(status.stdout + b"\0")
+    for rec in status.stdout.split(b"\0"):
+        if len(rec) < _MIN_PORCELAIN_REC_LEN:
+            continue
+        rel = os.fsdecode(rec[3:])
+        disk = root / rel
+        if disk.is_symlink():
+            hasher.update(b"L\0" + str(disk.readlink()).encode("utf-8") + b"\0")
+        elif disk.is_file():
+            try:
+                hasher.update(b"F\0" + disk.read_bytes() + b"\0")
+            except OSError:
+                return None
+    return hasher.hexdigest()
+
+
 def _resolve_changed_paths(root: Path, base_ref: str | None) -> list[str]:
     paths: set[str] = set()
     try:
@@ -366,7 +421,12 @@ def run_static_phase(
 
 
 def build_tests_phase_steps(
-    root: Path, budget: LocalConcurrencyBudget, changed_paths: Sequence[str]
+    root: Path,
+    budget: LocalConcurrencyBudget,
+    changed_paths: Sequence[str],
+    *,
+    fast_junit: Path | None = None,
+    markers_json: Path | None = None,
 ) -> tuple[list[rm.AffectedStep], list[rm.AffectedStep]]:
     """Build upfront serial and concurrency-budgeted Phase 2 test steps."""
     upfront: list[rm.AffectedStep] = []
@@ -393,22 +453,21 @@ def build_tests_phase_steps(
                 "serial-optional",
             )
         )
+    fast_cmd = [
+        "task",
+        "test",
+        "--",
+        "--fast",
+        "-n",
+        str(budget.pytest_workers),
+        "--dist=worksteal",
+        "-p",
+        "no:cacheprovider",
+    ]
+    if fast_junit is not None:
+        fast_cmd.append(f"--junitxml={fast_junit}")
     pool_steps = [
-        rm.AffectedStep(
-            "test-fast",
-            [
-                "task",
-                "test",
-                "--",
-                "--fast",
-                "-n",
-                str(budget.pytest_workers),
-                "--dist=worksteal",
-                "-p",
-                "no:cacheprovider",
-            ],
-            "fast",
-        ),
+        rm.AffectedStep("test-fast", fast_cmd, "fast"),
         rm.AffectedStep(
             "web-test",
             ["task", "web-test", "--", f"--maxWorkers={budget.vitest_workers}"],
@@ -439,11 +498,6 @@ def build_tests_phase_steps(
             "snapshot",
         ),
         rm.AffectedStep(
-            "contract-conformance",
-            ["task", "contract-conformance", "--", "-p", "no:cacheprovider"],
-            "contract",
-        ),
-        rm.AffectedStep(
             "harness-test",
             ["task", "harness-test", "--", "-p", "no:cacheprovider"],
             "tooling",
@@ -454,7 +508,173 @@ def build_tests_phase_steps(
             "tooling",
         ),
     ]
+    if markers_json is not None:
+        pool_steps.append(
+            rm.AffectedStep(
+                "marker-dump",
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "python",
+                    "-m",
+                    "tooling.quality.required_suite_evidence",
+                    "--dump-to",
+                    str(markers_json),
+                ],
+                "evidence",
+            )
+        )
+    else:
+        pool_steps.append(
+            rm.AffectedStep(
+                "contract-conformance",
+                ["task", "contract-conformance", "--", "-p", "no:cacheprovider"],
+                "contract",
+            )
+        )
     return upfront, pool_steps
+
+
+def _run_remainder_suite(
+    root: Path,
+    env: Mapping[str, str],
+    *,
+    label: str,
+    required_nodes: Sequence[str],
+    fast_report: JUnitReport,
+    scratch: Path,
+) -> bool:
+    """Run exact remaining required nodeids and verify combined JUnit fail-closed."""
+    remaining = compute_remaining_required_nodes(required_nodes, [fast_report])
+    reports: list[JUnitReport] = [fast_report]
+    if remaining:
+        sel_file = scratch / f"{label}-selection.txt"
+        rem_junit = scratch / f"{label}-junit.xml"
+        sel_file.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+        target_files = sorted({n.split("::", 1)[0] for n in remaining})
+        step = rm.AffectedStep(
+            f"{label}-remainder",
+            [
+                "uv",
+                "run",
+                "--no-sync",
+                "pytest",
+                "-o",
+                "addopts=",
+                "--import-mode=importlib",
+                "-q",
+                "-n",
+                "0",
+                "--no-cov",
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "tooling.quality.pytest_inventory",
+                f"--selection-input={sel_file}",
+                f"--junitxml={rem_junit}",
+                *target_files,
+            ],
+            label,
+        )
+        print(
+            f"verify: {label}: {len(required_nodes) - len(remaining)}/"
+            f"{len(required_nodes)} verified in test-fast; "
+            f"running {len(remaining)} remaining node(s)",
+            flush=True,
+        )
+        ok_rem, _, _ = run_phase_steps(
+            root, (step,), env, max_workers=1, fail_fast=True
+        )
+        if not ok_rem:
+            return False
+        rem_report = verify_junit_report(
+            rem_junit,
+            label=f"{label}-remainder",
+            expected_tests=len(remaining),
+            allow_skips=False,
+            disallow_duplicate_cases=True,
+        )
+        reports.append(rem_report)
+    else:
+        print(
+            f"verify: {label}: all {len(required_nodes)} required node(s) "
+            "verified in test-fast",
+            flush=True,
+        )
+    verify_combined_required_suite_evidence(required_nodes, reports)
+    return True
+
+
+def _run_required_suites_with_dedup(
+    root: Path,
+    env: Mapping[str, str],
+    *,
+    fast_junit: Path,
+    markers_json: Path,
+    scratch: Path,
+    include_pit: bool,
+    candidate_stable: bool,
+) -> bool:
+    """Verify contract (and optional PIT) suites via exact nodeid diff or fallback."""
+    if not candidate_stable or not fast_junit.is_file() or not markers_json.is_file():
+        print(
+            "verify: candidate changed or evidence missing; running full suites",
+            file=sys.stderr,
+            flush=True,
+        )
+        fb_steps = [
+            rm.AffectedStep(
+                "contract-conformance",
+                ["task", "contract-conformance", "--", "-p", "no:cacheprovider"],
+                "contract",
+            )
+        ]
+        if include_pit:
+            fb_steps.append(rm.AffectedStep("pit", ["task", "pit"], "pit"))
+        ok_fb, _, _ = run_phase_steps(
+            root, fb_steps, env, max_workers=1, fail_fast=True
+        )
+        return ok_fb
+
+    try:
+        dump = load_marker_dump(markers_json)
+        contract_nodes = required_from_dump(
+            dump, pit_marker=False, paths=CONTRACT_CONFORMANCE_FILES
+        )
+        pit_nodes = required_from_dump(dump, pit_marker=True) if include_pit else []
+        fast_report = verify_junit_report(
+            fast_junit,
+            label="test-fast",
+            allow_skips=True,
+            disallow_duplicate_cases=True,
+        )
+        if not _run_remainder_suite(
+            root,
+            env,
+            label="contract",
+            required_nodes=contract_nodes,
+            fast_report=fast_report,
+            scratch=scratch,
+        ):
+            return False
+        if include_pit and not _run_remainder_suite(
+            root,
+            env,
+            label="pit",
+            required_nodes=pit_nodes,
+            fast_report=fast_report,
+            scratch=scratch,
+        ):
+            return False
+    except EvidenceError as err:
+        print(
+            f"verify: required-suite evidence failed: {err}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+    return True
 
 
 def run_tests_phase(
@@ -463,28 +683,52 @@ def run_tests_phase(
     budget: LocalConcurrencyBudget,
     *,
     changed_paths: Sequence[str],
+    include_pit: bool = False,
 ) -> bool:
-    """Phase 2: upfront affected serial integration, then budgeted test pool."""
+    """Phase 2: upfront serial integration, budgeted pool, and exact nodeid dedup."""
     budget_env = {**env, **budget.thread_cap_env}
-    upfront, pool_steps = build_tests_phase_steps(root, budget, changed_paths)
-    if upfront:
-        ok_upfront, _, _ = run_phase_steps(
-            root, upfront, budget_env, max_workers=1, fail_fast=True
+    with tempfile.TemporaryDirectory(prefix="ditto-full-check-") as td:
+        scratch = Path(td)
+        fast_junit = scratch / "fast-junit.xml"
+        markers_json = scratch / "markers.json"
+        upfront, pool_steps = build_tests_phase_steps(
+            root,
+            budget,
+            changed_paths,
+            fast_junit=fast_junit,
+            markers_json=markers_json,
         )
-        if not ok_upfront:
-            return False
+        if upfront:
+            ok_upfront, _, _ = run_phase_steps(
+                root, upfront, budget_env, max_workers=1, fail_fast=True
+            )
+            if not ok_upfront:
+                return False
 
-    print(
-        f"verify: local concurrency budget: cpus={budget.cpu_count} "
-        f"ram={budget.memory_gib:.1f}GiB pytest=-n{budget.pytest_workers} "
-        f"vitest=--maxWorkers={budget.vitest_workers}",
-        flush=True,
-    )
-    pool_workers = 1 if budget.cpu_count <= _SMALL_CPU_CEILING else 2
-    ok_pool, _, _ = run_phase_steps(
-        root, pool_steps, budget_env, max_workers=pool_workers, fail_fast=True
-    )
-    return ok_pool
+        print(
+            f"verify: local concurrency budget: cpus={budget.cpu_count} "
+            f"ram={budget.memory_gib:.1f}GiB pytest=-n{budget.pytest_workers} "
+            f"vitest=--maxWorkers={budget.vitest_workers}",
+            flush=True,
+        )
+        pre_sig = _worktree_signature(root)
+        pool_workers = 1 if budget.cpu_count <= _SMALL_CPU_CEILING else 2
+        ok_pool, _, _ = run_phase_steps(
+            root, pool_steps, budget_env, max_workers=pool_workers, fail_fast=True
+        )
+        if not ok_pool:
+            return False
+        post_sig = _worktree_signature(root)
+        stable = pre_sig is not None and pre_sig == post_sig
+        return _run_required_suites_with_dedup(
+            root,
+            budget_env,
+            fast_junit=fast_junit,
+            markers_json=markers_json,
+            scratch=scratch,
+            include_pit=include_pit,
+            candidate_stable=stable,
+        )
 
 
 def _sigterm_to_interrupt(_signum: int, _frame: FrameType | None) -> None:
@@ -500,6 +744,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="tests",
     )
     parser.add_argument("--base", default=None)
+    parser.add_argument(
+        "--include-pit",
+        action="store_true",
+        help="Include exact nodeid-deduped PIT verification in Phase 2.",
+    )
     args = parser.parse_args(argv)
     prev_sigterm = signal.getsignal(signal.SIGTERM)
     signal.signal(signal.SIGTERM, _sigterm_to_interrupt)
@@ -510,7 +759,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.phase == "static":
             return 0 if run_static_phase(root, env, budget) else 1
         changed = _resolve_changed_paths(root, args.base)
-        return 0 if run_tests_phase(root, env, budget, changed_paths=changed) else 1
+        return (
+            0
+            if run_tests_phase(
+                root,
+                env,
+                budget,
+                changed_paths=changed,
+                include_pit=args.include_pit,
+            )
+            else 1
+        )
     except KeyboardInterrupt:
         print("verify: interrupted.", file=sys.stderr, flush=True)
         return 130

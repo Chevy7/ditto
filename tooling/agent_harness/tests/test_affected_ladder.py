@@ -898,13 +898,12 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     # 2. Detached checkout + empty range + --full --dry-run lists the complete ladder.
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
     dry_full_out = capsys.readouterr().out
-    assert "pre-push dry-run (full, full): 4 step(s)" in dry_full_out
+    assert "pre-push dry-run (full, full): 3 step(s)" in dry_full_out
     assert "task check-static" in dry_full_out
-    assert "task check-tests" in dry_full_out
-    assert "task pit" in dry_full_out
+    assert "task check-tests -- --include-pit" in dry_full_out
     assert "task test-system" in dry_full_out
 
-    # 3. Detached checkout + empty range + --full actually executes all 4 commands.
+    # 3. Detached checkout + empty range + --full actually executes all 3 commands.
     executed: list[list[str]] = []
 
     def _fake_exec(
@@ -921,8 +920,7 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     monkeypatch.setattr(rm, "execute_commands", _fake_exec)
     expected_full = [
         ["task", "check-static"],
-        ["task", "check-tests"],
-        ["task", "pit"],
+        ["task", "check-tests", "--", "--include-pit"],
         ["task", "test-system"],
     ]
     assert rm.main(["--event", "verify-push", "--full"]) == 0

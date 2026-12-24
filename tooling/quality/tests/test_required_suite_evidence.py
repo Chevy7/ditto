@@ -10,6 +10,7 @@ import pytest
 
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
+    compute_remaining_required_nodes,
     load_marker_dump,
     main,
     missing_class_prefixes,
@@ -17,6 +18,8 @@ from tooling.quality.required_suite_evidence import (
     required_from_dump,
     run_checks,
     run_junit_file_checks,
+    verified_passed_nodeids,
+    verify_combined_required_suite_evidence,
     verify_junit_report,
 )
 
@@ -360,3 +363,60 @@ def test_missing_required_files_and_class_prefixes(tmp_path: Path) -> None:
     assert missing_required_files(
         (report,), ("pkg/tests/test_a.py", "pkg/tests/test_b.py")
     ) == ["pkg/tests/test_b.py"]
+
+
+def test_exact_nodeid_diff_dedup_preserves_e2e_serial_slow_and_rejects_skips(
+    tmp_path: Path,
+) -> None:
+    """E5: Required \\ VerifiedPassed keeps PIT+E2E, serial PIT, and slow contract."""
+    pit_fast = [f"packages/data/tests/test_p.py::test_fast_{i}" for i in range(4)]
+    pit_serial = [f"packages/data/tests/test_ps.py::test_serial_{i}" for i in range(2)]
+    pit_e2e = [f"packages/data/tests/test_pe.py::test_e2e_{i}" for i in range(3)]
+    all_pit = [*pit_fast, *pit_serial, *pit_e2e]
+
+    def _mk_xml(name: str, cases: list[tuple[str, str]]) -> Path:
+        root = ET.Element("testsuites")
+        sk = sum(1 for _, st in cases if st == "skipped")
+        ts = ET.SubElement(
+            root,
+            "testsuite",
+            {
+                "tests": str(len(cases)),
+                "errors": "0",
+                "failures": "0",
+                "skipped": str(sk),
+            },
+        )
+        for nid, st in cases:
+            cn, nm = _to_junit(nid)
+            tc = ET.SubElement(ts, "testcase", {"classname": cn, "name": nm})
+            if st != "passed":
+                ET.SubElement(tc, st, {"message": st})
+        p = tmp_path / name
+        p.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
+        return p
+
+    fast_rep = verify_junit_report(
+        _mk_xml("fast.xml", [(n, "passed") for n in pit_fast])
+    )
+    assert verified_passed_nodeids(fast_rep, all_pit) == set(pit_fast)
+    rem = compute_remaining_required_nodes(all_pit, [fast_rep])
+    assert rem == [*pit_serial, *pit_e2e]
+
+    rem_rep = verify_junit_report(
+        _mk_xml("rem.xml", [(n, "passed") for n in rem]), allow_skips=False
+    )
+    res = verify_combined_required_suite_evidence(all_pit, [fast_rep, rem_rep])
+    assert res["required"] == len(all_pit)
+
+    # Skipped required node in fast_rep is NOT subtracted and fails combined proof.
+    skip_fast = verify_junit_report(
+        _mk_xml(
+            "skip_fast.xml",
+            [(pit_fast[0], "skipped"), *((n, "passed") for n in pit_fast[1:])],
+        ),
+        allow_skips=True,
+    )
+    assert pit_fast[0] in compute_remaining_required_nodes(all_pit, [skip_fast])
+    with pytest.raises(EvidenceError, match="skipped"):
+        verify_combined_required_suite_evidence(all_pit, [skip_fast, rem_rep])

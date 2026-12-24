@@ -106,6 +106,27 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         assert d_jobs == {"system-e2e", "security-full"}, paths
         assert (bool(d_jobs & FAST_JOBS), bool(f_jobs & DEEP_JOBS)) == (False, False)
 
+    # Compositional monotonic union: backend/web code + plain AGENTS.md adds
+    # skill-validation without exploding to full-stack container/web jobs.
+    be_plus_agents = [
+        "packages/data/src/ditto_data/lake/adapter.py",
+        "packages/data/AGENTS.md",
+    ]
+    assert "skill-validation" in required_jobs(be_plus_agents)
+    assert "backend-shards" in required_jobs(be_plus_agents)
+    assert "web-quality" not in required_jobs(be_plus_agents)
+    assert deep_jobs(be_plus_agents) == {"system-e2e", "security-full"}
+
+    web_plus_agents = [
+        "apps/web/src/features/watchlist/card.tsx",
+        "AGENTS.md",
+    ]
+    assert {"skill-validation", "web-quality", "web-build"} <= required_jobs(
+        web_plus_agents
+    )
+    assert "backend-shards" not in required_jobs(web_plus_agents)
+    assert deep_jobs(web_plus_agents) == {"system-e2e", "security-full"}
+
     pr_deep_full = DEEP_JOBS - {"platform-smoke"}
     full_s = (
         "apps/web/package.json apps/web/vite.config.ts uv.lock tach.toml "

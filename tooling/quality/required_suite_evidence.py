@@ -382,6 +382,57 @@ def run_checks(
     }
 
 
+def verified_passed_nodeids(
+    report: JUnitReport, candidate_nodeids: Sequence[str]
+) -> set[str]:
+    """Return nodeids proven passed exactly once (never skipped/failed/duplicated)."""
+    passed: set[str] = set()
+    for nodeid in candidate_nodeids:
+        statuses = report.outcomes.get(_jkey(nodeid))
+        if statuses == ["passed"]:
+            passed.add(nodeid)
+    return passed
+
+
+def compute_remaining_required_nodes(
+    required_nodeids: Sequence[str],
+    passed_reports: Sequence[JUnitReport],
+) -> list[str]:
+    r"""Compute Required \ VerifiedPassedInCurrentRun without dropping skips/dups."""
+    combined: dict[tuple[str, str], list[str]] = {}
+    for report in passed_reports:
+        for key, statuses in report.outcomes.items():
+            combined.setdefault(key, []).extend(statuses)
+    remaining: list[str] = []
+    for nodeid in required_nodeids:
+        statuses = combined.get(_jkey(nodeid))
+        # Deduct ONLY when proven passed exactly once with zero skips/failures/dups.
+        if statuses != ["passed"]:
+            remaining.append(nodeid)
+    return remaining
+
+
+def verify_combined_required_suite_evidence(
+    required_nodeids: Sequence[str],
+    reports: Sequence[JUnitReport],
+) -> dict[str, object]:
+    """Verify every required nodeid passed exactly once across combined reports."""
+    if not required_nodeids:
+        raise EvidenceError("required nodeid set is empty")
+    if not reports:
+        raise EvidenceError("no junit reports provided for required suite verification")
+    combined: dict[tuple[str, str], list[str]] = {}
+    for report in reports:
+        for key, statuses in report.outcomes.items():
+            combined.setdefault(key, []).extend(statuses)
+    _check_required_outcomes(list(required_nodeids), combined)
+    return {
+        "required": len(required_nodeids),
+        "selection": "combined-junit",
+        "junit": "passed-zero-skips",
+    }
+
+
 def run_junit_file_checks(
     required: list[str], *, junit_file: Path
 ) -> dict[str, object]:
