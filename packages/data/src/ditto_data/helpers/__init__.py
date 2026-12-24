@@ -1,15 +1,8 @@
-"""
-Helpers - 纯函数工具模块。
-
-提供无副作用的纯函数工具，用于复权计算和 PIT 查询支持。
-"""
+"""Helpers — 无副作用的复权纯函数模块（PIT 原语已正式归位至 ``ditto_data.pit``）。"""
 
 from ditto_data.helpers.adjustment import apply_hfq_adj, apply_qfq_adj
-from ditto_data.helpers.pit import filter_by_knowledge_date, parse_asof_date
 
 __all__ = [
     "apply_hfq_adj",
     "apply_qfq_adj",
-    "filter_by_knowledge_date",
-    "parse_asof_date",
 ]

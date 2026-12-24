@@ -245,11 +245,38 @@ def _deserialize_alpha(data: dict[str, object]) -> AlphaRankingBlock:
     )
 
 
+def _deserialize_regime_ratios(
+    reg: dict[str, object],
+) -> tuple[float | None, float | None]:
+    if "breadth_min_ratio" in reg:
+        raw_breadth = reg.get("breadth_min_ratio")
+        breadth_min_ratio = (
+            float(cast(float | int, raw_breadth)) if raw_breadth is not None else None
+        )
+    else:
+        legacy_breadth = reg.get("breadth_min_pct")
+        breadth_min_ratio = (
+            round(float(cast(float | int, legacy_breadth)) / 100.0, 8)
+            if legacy_breadth is not None
+            else None
+        )
+    raw_stop = (
+        reg.get("trailing_stop_rate")
+        if "trailing_stop_rate" in reg
+        else reg.get("trailing_stop_pct")
+    )
+    trailing_stop_rate = (
+        float(cast(float | int, raw_stop)) if raw_stop is not None else None
+    )
+    return breadth_min_ratio, trailing_stop_rate
+
+
 def _deserialize_spec(payload_json: str) -> StrategySpec:
     data = cast(dict[str, object], json_loads(payload_json))
     reg = cast(dict[str, object], data.get("regime", {}))
     alloc = cast(dict[str, object], data.get("allocation", {}))
     exe = cast(dict[str, object], data.get("execution", {}))
+    breadth_min_ratio, trailing_stop_rate = _deserialize_regime_ratios(reg)
     spec = StrategySpec(
         strategy_id=str(data["strategy_id"]),
         version=int(cast(int, data["version"])),
@@ -261,16 +288,8 @@ def _deserialize_spec(payload_json: str) -> StrategySpec:
             macro_regime_filter=cast(
                 MacroRegimeFilterV3, str(reg.get("macro_regime_filter", "none"))
             ),
-            breadth_min_pct=(
-                float(cast(float | int, reg["breadth_min_pct"]))
-                if reg.get("breadth_min_pct") is not None
-                else None
-            ),
-            trailing_stop_pct=(
-                float(cast(float | int, reg["trailing_stop_pct"]))
-                if reg.get("trailing_stop_pct") is not None
-                else None
-            ),
+            breadth_min_ratio=breadth_min_ratio,
+            trailing_stop_rate=trailing_stop_rate,
             april_small_cap_empty=bool(reg.get("april_small_cap_empty", False)),
             benchmark_ma_window=(
                 int(cast(int, reg["benchmark_ma_window"]))

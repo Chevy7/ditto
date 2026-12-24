@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppError,
-    AppNotFoundError,
-    AppQueryError,
-)
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
     MarketsCalendarService,
@@ -20,7 +14,7 @@ from ditto_application.processes.markets.calendar_workspace import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.errors import NotFoundError
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,
@@ -38,17 +32,6 @@ __all__ = ["router"]
 router = APIRouter(prefix="/markets/calendar", tags=["markets"])
 
 
-def _raise_calendar_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    code = (
-        str(exc.details.get("code", "MARKETS_CALENDAR_INVALID"))
-        if isinstance(exc, (AppCommandError, AppQueryError))
-        else "MARKETS_CALENDAR_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
-
-
 @router.get(
     "",
     response_model=APIResponse[MarketsCalendarResponse],
@@ -60,18 +43,15 @@ async def get_markets_calendar(
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[MarketsCalendarResponse]:
     """Aggregate PIT Lake v2 corporate, annual macro & personal calendar events."""
-    try:
-        view = await asyncio.to_thread(
-            service.get_calendar,
-            start_date=query.start_date,
-            end_date=query.end_date,
-            clock=query.to_query_clock(),
-            account_id=query.account_id,
-            categories=tuple(query.category) if query.category is not None else None,
-            holdings_only=query.holdings_only,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_calendar_error(exc)
+    view = await asyncio.to_thread(
+        service.get_calendar,
+        start_date=query.start_date,
+        end_date=query.end_date,
+        clock=query.to_query_clock(),
+        account_id=query.account_id,
+        categories=tuple(query.category) if query.category is not None else None,
+        holdings_only=query.holdings_only,
+    )
 
     return APIResponse(
         data=MarketsCalendarResponse(
@@ -133,20 +113,17 @@ async def create_calendar_custom_event(
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Create a user-authored personal calendar event in workstation.sqlite."""
-    try:
-        saved = await asyncio.to_thread(
-            service.create_custom_event,
-            CreateCalendarCustomEventCommand(
-                event_id=body.event_id,
-                event_date=body.event_date,
-                title=body.title,
-                category=body.category,
-                instrument_id=body.instrument_id,
-                notes=body.notes,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_calendar_error(exc)
+    saved = await asyncio.to_thread(
+        service.create_custom_event,
+        CreateCalendarCustomEventCommand(
+            event_id=body.event_id,
+            event_date=body.event_date,
+            title=body.title,
+            category=body.category,
+            instrument_id=body.instrument_id,
+            notes=body.notes,
+        ),
+    )
     return APIResponse(data=CalendarCustomEventResponse.model_validate(saved))
 
 
@@ -162,21 +139,18 @@ async def update_calendar_custom_event(
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Update an existing personal calendar event."""
-    try:
-        saved = await asyncio.to_thread(
-            service.update_custom_event,
-            event_id,
-            UpdateCalendarCustomEventCommand(
-                event_date=body.event_date,
-                title=body.title,
-                category=body.category,
-                instrument_id=body.instrument_id,
-                clear_instrument_id=body.clear_instrument_id,
-                notes=body.notes,
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        _raise_calendar_error(exc)
+    saved = await asyncio.to_thread(
+        service.update_custom_event,
+        event_id,
+        UpdateCalendarCustomEventCommand(
+            event_date=body.event_date,
+            title=body.title,
+            category=body.category,
+            instrument_id=body.instrument_id,
+            clear_instrument_id=body.clear_instrument_id,
+            notes=body.notes,
+        ),
+    )
     return APIResponse(data=CalendarCustomEventResponse.model_validate(saved))
 
 
@@ -191,10 +165,7 @@ async def delete_calendar_custom_event(
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """Delete a personal calendar event."""
-    try:
-        deleted = await asyncio.to_thread(service.delete_custom_event, event_id)
-    except (AppError, ValueError) as exc:
-        _raise_calendar_error(exc)
+    deleted = await asyncio.to_thread(service.delete_custom_event, event_id)
     if not deleted:
         raise NotFoundError(f"Calendar event '{event_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=event_id))

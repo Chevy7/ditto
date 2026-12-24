@@ -14,7 +14,11 @@ from unittest.mock import patch
 import pytest
 from ditto_application.commands.paper_account import CreatePaperAccountHandler
 from ditto_application.commands.paper_session import PaperSessionCommandHandler
-from ditto_application.exceptions import AppConflictError, AppQueryError
+from ditto_application.exceptions import (
+    AppConflictError,
+    AppErrorCategory,
+    AppQueryError,
+)
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -29,7 +33,6 @@ from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestions,
     SuggestionReason,
 )
-from ditto_apps.api.errors import ConflictError, UnprocessableEntityError
 from ditto_apps.api.routes.paper import (
     create_paper_account,
     create_paper_session,
@@ -45,7 +48,6 @@ from ditto_apps.api.routes.paper import (
 from ditto_apps.api.routes.paper import (
     router as paper_router,
 )
-from ditto_apps.errors import NotFoundError
 from ditto_apps.models.paper import (
     CreatePaperAccountRequest,
     CreatePaperSessionRequest,
@@ -273,7 +275,9 @@ def test_paper_routes_complete_local_workflow(
         assert replay.data.status == "replayed"
         changed = body.model_dump(mode="json")
         changed["rules"]["max_market_order_quantity"] = 1000
-        with pytest.raises(ConflictError, match="idempotency payload conflict"):
+        with pytest.raises(
+            AppConflictError, match="idempotency payload conflict"
+        ) as conflict_exc:
             asyncio.run(
                 _original(operate_paper_order)(
                     session_id="paper-session-1",
@@ -282,6 +286,7 @@ def test_paper_routes_complete_local_workflow(
                     idempotency_key="operate-1",
                 )
             )
+        assert conflict_exc.value.category is AppErrorCategory.CONFLICT
         ledger = asyncio.run(
             _original(get_paper_account_ledger)(
                 account_id="paper-account-1",
@@ -374,8 +379,8 @@ def test_paper_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path: Path) -
             )
         )
         with pytest.raises(
-            UnprocessableEntityError, match="hides events recorded after the cutoff"
-        ):
+            AppQueryError, match="hides events recorded after the cutoff"
+        ) as cutoff_exc:
             asyncio.run(
                 _original(get_paper_account_ledger)(
                     account_id="paper-account-1",
@@ -384,6 +389,7 @@ def test_paper_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path: Path) -
                     recorded_through=NOW - timedelta(minutes=1),
                 )
             )
+        assert cutoff_exc.value.category is AppErrorCategory.VALIDATION
 
     assert bound.data.snapshot.cash.total == Decimal("100000")
     journal.close()
@@ -593,7 +599,7 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                 )
             )
         events = journal.list_events("paper-history-2")
-        with pytest.raises(UnprocessableEntityError) as raised:
+        with pytest.raises(AppQueryError) as raised:
             asyncio.run(
                 _original(get_paper_account_history)(
                     account_id="paper-history-2",
@@ -612,6 +618,7 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                     query=history_query,
                 )
             )
+        assert raised.value.category is AppErrorCategory.VALIDATION
         assert raised.value.error_code == "PAPER_HISTORY_SESSION_ACCOUNT_MISMATCH"
     store.close()
     journal.close()
@@ -645,7 +652,7 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
             )
         )
         events = journal.list_events("paper-history-4")
-        with pytest.raises(NotFoundError) as raised:
+        with pytest.raises(AppQueryError) as raised:
             asyncio.run(
                 _original(get_paper_account_history)(
                     account_id="paper-history-4",
@@ -662,6 +669,8 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
                     query=history_query,
                 )
             )
+        assert raised.value.category is AppErrorCategory.NOT_FOUND
+        assert raised.value.error_code == "NOT_FOUND"
         assert "paper history query failed closed" in str(raised.value)
     store.close()
     journal.close()
@@ -897,7 +906,7 @@ def test_signal_suggestions_route_maps_read_model_and_honest_empty() -> None:
 
 def test_signal_suggestions_route_maps_identity_errors() -> None:
     with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
-        with pytest.raises(ConflictError):
+        with pytest.raises(AppConflictError) as conflict_exc:
             asyncio.run(
                 _original(get_paper_session_signal_suggestions)(
                     session_id="free-session",
@@ -910,7 +919,10 @@ def test_signal_suggestions_route_maps_identity_errors() -> None:
                     ),
                 )
             )
-        with pytest.raises(NotFoundError):
+        assert conflict_exc.value.category is AppErrorCategory.CONFLICT
+        assert conflict_exc.value.error_code == "PAPER_SESSION_NOT_STRATEGY_BOUND"
+
+        with pytest.raises(AppQueryError) as nf_exc:
             asyncio.run(
                 _original(get_paper_session_signal_suggestions)(
                     session_id="missing",
@@ -923,7 +935,10 @@ def test_signal_suggestions_route_maps_identity_errors() -> None:
                     ),
                 )
             )
-        with pytest.raises(UnprocessableEntityError):
+        assert nf_exc.value.category is AppErrorCategory.NOT_FOUND
+        assert nf_exc.value.error_code == "NOT_FOUND"
+
+        with pytest.raises(AppQueryError) as invalid_exc:
             asyncio.run(
                 _original(get_paper_session_signal_suggestions)(
                     session_id="strategy-session-1",
@@ -935,3 +950,5 @@ def test_signal_suggestions_route_maps_identity_errors() -> None:
                     ),
                 )
             )
+        assert invalid_exc.value.category is AppErrorCategory.VALIDATION
+        assert invalid_exc.value.error_code == "SIGNAL_DATE_INVALID"

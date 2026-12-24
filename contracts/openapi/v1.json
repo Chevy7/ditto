@@ -62716,7 +62716,7 @@
     },
     "/api/v1/markets/screener/run": {
       "post": {
-        "description": "Execute Block 1+2 Screener v2 under an explicit PIT QueryClock.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Execute Block 1+2 Screener under an explicit PIT QueryClock.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "markets_screener_run",
         "parameters": [
           {
@@ -62897,7 +62897,7 @@
     },
     "/api/v1/markets/screener/to-strategy-draft": {
       "post": {
-        "description": "Losslessly convert Screener v2 Block 1+2 into a saved StrategySpecV3 Draft.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Losslessly convert Screener Block 1+2 into a saved StrategySpec Draft.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "markets_screener_to_strategy_draft",
         "parameters": [
           {
@@ -86190,7 +86190,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "post": {
-        "description": "Create a fresh version-1 Draft 5-block StrategySpecV3.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Create a fresh version-1 Draft 5-block StrategySpec.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_create",
         "parameters": [
           {
@@ -86746,7 +86746,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "put": {
-        "description": "Update a Draft 5-block StrategySpecV3 in place (rejects Active/Archived).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Update a Draft 5-block StrategySpec in place (rejects Active/Archived).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_update",
         "parameters": [
           {
@@ -87309,7 +87309,7 @@
     },
     "/api/v1/strategies/{strategy_id}/clone": {
       "post": {
-        "description": "Clone any StrategySpecV3 state into a fresh Draft version.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Clone any StrategySpec state into a fresh Draft version.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_clone",
         "parameters": [
           {

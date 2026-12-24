@@ -6,7 +6,7 @@ import asyncio
 import base64
 import binascii
 from datetime import date, datetime
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -26,12 +26,6 @@ from ditto_application.commands.manual_attachments import (
     ManualAttachmentCommandHandler,
     UploadManualAttachmentCommand,
 )
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppConflictError,
-    AppNotFoundError,
-    AppQueryError,
-)
 from ditto_application.queries.account_catalog import ListManualAccountsQuery
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.dividend_actions import AccountTrustQueryService
@@ -42,11 +36,7 @@ from ditto_application.queries.portfolio_history import (
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import (
-    ConflictError,
-    NotFoundError,
-    UnprocessableEntityError,
-)
+from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import (
     IdempotencyKeyHeader,
     OptionalIdempotencyKeyHeader,
@@ -106,24 +96,6 @@ def _decode_statement_payload(
     return csv_text, None
 
 
-def _raise_command_error(exc: AppCommandError) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    if isinstance(exc, AppConflictError):
-        raise ConflictError(str(exc), error_code="ACCOUNT_LEDGER_CONFLICT") from exc
-    raise UnprocessableEntityError(
-        str(exc),
-        error_code=str(exc.details.get("code", "ACCOUNT_LEDGER_COMMAND_INVALID")),
-    ) from exc
-
-
-def _raise_query_error(exc: AppQueryError) -> Never:
-    code = str(exc.details.get("code", "ACCOUNT_LEDGER_QUERY_INVALID"))
-    if code == "ACCOUNT_NOT_FOUND":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
-
-
 def _event_input(
     body: ManualEventRequest,
     *,
@@ -172,18 +144,15 @@ async def create_manual_account(
     handler: Annotated[CreateAccountHandler, FromComponent()],
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Create or exactly replay one permanently MANUAL account identity."""
-    try:
-        receipt = await asyncio.to_thread(
-            handler.handle,
-            CreateAccountCommand.manual(
-                account_id=body.account_id,
-                name=body.name,
-                opened_at=body.opened_at,
-                currency=body.currency,
-            ),
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    receipt = await asyncio.to_thread(
+        handler.handle,
+        CreateAccountCommand.manual(
+            account_id=body.account_id,
+            name=body.name,
+            opened_at=body.opened_at,
+            currency=body.currency,
+        ),
+    )
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
 
 
@@ -199,14 +168,11 @@ async def rename_manual_account(
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountResponse]:
     """Rename display name of an existing MANUAL account without altering events."""
-    try:
-        updated = await asyncio.to_thread(
-            handler.rename_account,
-            account_id=account_id,
-            name=body.name,
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    updated = await asyncio.to_thread(
+        handler.rename_account,
+        account_id=account_id,
+        name=body.name,
+    )
     return APIResponse(data=AccountResponse.model_validate(updated))
 
 
@@ -245,16 +211,13 @@ async def record_manual_event(
     idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append one immutable MANUAL account business event."""
-    try:
-        receipt = await asyncio.to_thread(
-            handler.record,
-            RecordManualEventCommand(
-                account_id=account_id,
-                event=_event_input(body, idempotency_key=idempotency_key),
-            ),
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    receipt = await asyncio.to_thread(
+        handler.record,
+        RecordManualEventCommand(
+            account_id=account_id,
+            event=_event_input(body, idempotency_key=idempotency_key),
+        ),
+    )
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
 
 
@@ -272,19 +235,14 @@ async def correct_manual_event(
     idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a correction while retaining the original event."""
-    try:
-        receipt = await asyncio.to_thread(
-            handler.correct,
-            CorrectManualEventCommand(
-                account_id=account_id,
-                corrects_event_id=body.corrects_event_id,
-                replacement=_event_input(
-                    body.replacement, idempotency_key=idempotency_key
-                ),
-            ),
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    receipt = await asyncio.to_thread(
+        handler.correct,
+        CorrectManualEventCommand(
+            account_id=account_id,
+            corrects_event_id=body.corrects_event_id,
+            replacement=_event_input(body.replacement, idempotency_key=idempotency_key),
+        ),
+    )
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
 
 
@@ -302,21 +260,18 @@ async def reverse_manual_event(
     idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a reversal while retaining the referenced event."""
-    try:
-        receipt = await asyncio.to_thread(
-            handler.reverse,
-            ReverseManualEventCommand(
-                account_id=account_id,
-                reverses_event_id=body.reverses_event_id,
-                trade_date=body.trade_date.isoformat(),
-                settlement_date=body.settlement_date.isoformat(),
-                idempotency_key=idempotency_key,
-                actor=body.actor,
-                note=body.note,
-            ),
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    receipt = await asyncio.to_thread(
+        handler.reverse,
+        ReverseManualEventCommand(
+            account_id=account_id,
+            reverses_event_id=body.reverses_event_id,
+            trade_date=body.trade_date.isoformat(),
+            settlement_date=body.settlement_date.isoformat(),
+            idempotency_key=idempotency_key,
+            actor=body.actor,
+            note=body.note,
+        ),
+    )
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
 
 
@@ -333,18 +288,13 @@ async def preview_manual_reversal(
 ) -> APIResponse[ReversalPreviewResponse]:
     """Dry-run reversing one manual event and show before/after cash & holdings diff."""
     effective_date = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
-    try:
-        preview = await asyncio.to_thread(
-            query.preview_reversal,
-            account_id=account_id,
-            reverses_event_id=body.reverses_event_id,
-            trade_date=effective_date,
-            settlement_date=effective_date,
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
-    except AppQueryError as exc:
-        _raise_query_error(exc)
+    preview = await asyncio.to_thread(
+        query.preview_reversal,
+        account_id=account_id,
+        reverses_event_id=body.reverses_event_id,
+        trade_date=effective_date,
+        settlement_date=effective_date,
+    )
     return APIResponse(
         data=ReversalPreviewResponse.model_validate(preview),
         read_semantics="pit_asof",
@@ -369,19 +319,16 @@ async def import_manual_csv(
         csv_text=body.csv_text,
         content_base64=body.content_base64,
     )
-    try:
-        result = await asyncio.to_thread(
-            handler.import_csv,
-            account_id=account_id,
-            csv_text=csv_text,
-            actor=body.actor,
-            batch_idempotency_key=idempotency_key or body.batch_id,
-            parser_format=body.parser_format,
-            merge_same_order=body.merge_same_order,
-            raw_bytes=raw_bytes,
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    result = await asyncio.to_thread(
+        handler.import_csv,
+        account_id=account_id,
+        csv_text=csv_text,
+        actor=body.actor,
+        batch_idempotency_key=idempotency_key or body.batch_id,
+        parser_format=body.parser_format,
+        merge_same_order=body.merge_same_order,
+        raw_bytes=raw_bytes,
+    )
     return APIResponse(data=CsvImportResponse.model_validate(result))
 
 
@@ -402,18 +349,15 @@ async def preview_manual_statement_import(
         content_base64=body.content_base64,
     )
     raw_content: bytes | str = raw_bytes if raw_bytes is not None else csv_text
-    try:
-        preview = await asyncio.to_thread(
-            handler.preview_statement_import,
-            account_id=account_id,
-            raw_content=raw_content,
-            actor=body.actor,
-            batch_idempotency_key=body.batch_id,
-            parser_format=body.parser_format,
-            merge_same_order=body.merge_same_order,
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    preview = await asyncio.to_thread(
+        handler.preview_statement_import,
+        account_id=account_id,
+        raw_content=raw_content,
+        actor=body.actor,
+        batch_idempotency_key=body.batch_id,
+        parser_format=body.parser_format,
+        merge_same_order=body.merge_same_order,
+    )
     return APIResponse(data=StatementImportPreviewResponse.model_validate(preview))
 
 
@@ -439,17 +383,14 @@ async def reconcile_account_snapshot_route(
         for item in body.broker_positions
     )
     effective_as_of = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
-    try:
-        result = await asyncio.to_thread(
-            handler.reconcile_snapshot,
-            account_id=account_id,
-            as_of=effective_as_of,
-            broker_cash=body.broker_cash,
-            broker_positions=positions,
-            snapshot_text=body.snapshot_text,
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    result = await asyncio.to_thread(
+        handler.reconcile_snapshot,
+        account_id=account_id,
+        as_of=effective_as_of,
+        broker_cash=body.broker_cash,
+        broker_positions=positions,
+        snapshot_text=body.snapshot_text,
+    )
     return APIResponse(
         data=AccountSnapshotReconciliationResponse.model_validate(result),
         read_semantics="pit_asof",
@@ -469,18 +410,15 @@ async def upload_manual_attachment(
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ManualAttachmentResponse]:
     """Store one safe local lightweight snapshot/note under <state_root>/attachments."""
-    try:
-        receipt = await asyncio.to_thread(
-            handler.upload,
-            UploadManualAttachmentCommand(
-                account_id=account_id,
-                filename=body.filename,
-                content_base64=body.content_base64,
-                existing_refs=body.existing_refs,
-            ),
-        )
-    except AppCommandError as exc:
-        _raise_command_error(exc)
+    receipt = await asyncio.to_thread(
+        handler.upload,
+        UploadManualAttachmentCommand(
+            account_id=account_id,
+            filename=body.filename,
+            content_base64=body.content_base64,
+            existing_refs=body.existing_refs,
+        ),
+    )
     return APIResponse(data=ManualAttachmentResponse.model_validate(receipt))
 
 
@@ -501,15 +439,12 @@ async def get_manual_account_ledger(
     """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
     effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
-    try:
-        result = await asyncio.to_thread(
-            query.get_manual,
-            account_id=target_account_id,
-            as_of=effective_as_of,
-            recorded_through=recorded_through,
-        )
-    except AppQueryError as exc:
-        _raise_query_error(exc)
+    result = await asyncio.to_thread(
+        query.get_manual,
+        account_id=target_account_id,
+        as_of=effective_as_of,
+        recorded_through=recorded_through,
+    )
     return APIResponse(
         data=AccountLedgerResponse.model_validate(result),
         read_semantics="pit_asof",
@@ -533,27 +468,19 @@ async def get_manual_account_history(
     cutoff = clock_to_shanghai_cutoff(
         params.as_of_date or params.end_date, params.phase
     )
-    try:
-        result = await asyncio.to_thread(
-            query.history,
-            AccountHistoryRequest(
-                account_id=target_account_id,
-                start_date=params.start_date.isoformat(),
-                end_date=params.end_date.isoformat(),
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                data_version_ids=tuple(params.data_version_ids),
-                ledger_event_count=params.ledger_event_count,
-                ledger_hash=params.ledger_hash,
-            ),
-        )
-    except (AppQueryError, ValueError) as exc:
-        raise UnprocessableEntityError(
-            str(exc),
-            error_code=str(exc.details.get("code", "MANUAL_HISTORY_INVALID"))
-            if isinstance(exc, AppQueryError)
-            else "MANUAL_HISTORY_INVALID",
-        ) from exc
+    result = await asyncio.to_thread(
+        query.history,
+        AccountHistoryRequest(
+            account_id=target_account_id,
+            start_date=params.start_date.isoformat(),
+            end_date=params.end_date.isoformat(),
+            knowledge_cutoff=cutoff,
+            publication_cutoff=cutoff,
+            data_version_ids=tuple(params.data_version_ids),
+            ledger_event_count=params.ledger_event_count,
+            ledger_hash=params.ledger_hash,
+        ),
+    )
     return APIResponse(
         data=ManualHistoryResponse.model_validate(result),
         read_semantics="pit_asof",
@@ -575,17 +502,12 @@ async def get_account_performance_summary(
 ) -> APIResponse[AccountPerformanceSummaryResponse]:
     """Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation."""
     effective_end = clock_daily_end_bound(end_date, phase)
-    try:
-        summary = await asyncio.to_thread(
-            query.get_performance_summary,
-            account_id=account_id,
-            start_date=start_date,
-            end_date=effective_end,
-        )
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppQueryError as exc:
-        _raise_query_error(exc)
+    summary = await asyncio.to_thread(
+        query.get_performance_summary,
+        account_id=account_id,
+        start_date=start_date,
+        end_date=effective_end,
+    )
     return APIResponse(
         data=AccountPerformanceSummaryResponse.model_validate(summary),
         read_semantics="pit_asof",
@@ -606,16 +528,11 @@ async def list_pending_corporate_actions(
 ) -> APIResponse[PendingCorporateActionListResponse]:
     """List unbooked Manual ex-date dividends/splits and sell-date FIFO dividend tax."""
     effective_as_of = clock_daily_end_bound(as_of_date, phase)
-    try:
-        items = await asyncio.to_thread(
-            query.list_pending_corporate_actions,
-            account_id=account_id,
-            as_of_date=effective_as_of,
-        )
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppQueryError as exc:
-        _raise_query_error(exc)
+    items = await asyncio.to_thread(
+        query.list_pending_corporate_actions,
+        account_id=account_id,
+        as_of_date=effective_as_of,
+    )
     return APIResponse(
         data=PendingCorporateActionListResponse(
             as_of_date=effective_as_of,

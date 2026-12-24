@@ -17,7 +17,7 @@ from datetime import date
 import polars as pl
 
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
-from ditto_data.helpers.pit import (
+from ditto_data.pit import (
     filter_by_knowledge_date,
     parse_asof_date,
 )

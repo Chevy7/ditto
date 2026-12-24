@@ -259,3 +259,107 @@ class TestDataErrorHandler:
         exc = RuntimeError("not a data error")
         response = await data_error_handler(request, exc)
         assert response.status_code == 500
+
+
+@pytest.mark.unit
+class TestAppErrorHandler:
+    """Tests for top-level ASGI AppErrorCategory exception aggregation."""
+
+    @pytest.mark.asyncio
+    async def test_app_error_categories_and_structured_details(self):
+        """AppErrorCategory maps to exact HTTP status codes and RFC 9457 fields."""
+        import json
+
+        from ditto_application.exceptions import (
+            AppCommandError,
+            AppConflictError,
+            AppErrorCategory,
+            AppNotFoundError,
+            AppQueryError,
+            AppValidationError,
+            IntradayQuotesUnavailableError,
+        )
+        from ditto_apps.middleware import app_error_handler
+
+        request = create_mock_request()
+
+        res_422 = await app_error_handler(
+            request,
+            AppValidationError(
+                "bad factor syntax",
+                error_code="FACTOR_SYNTAX_ERROR",
+                field_errors=[
+                    {
+                        "pointer": "#/expression",
+                        "code": "INVALID_FORMAT",
+                        "detail": "unclosed paren",
+                    }
+                ],
+            ),
+        )
+        assert res_422.status_code == 422
+        body_422 = json.loads(bytes(res_422.body))
+        assert body_422["error_code"] == "FACTOR_SYNTAX_ERROR"
+        assert body_422["errors"][0]["pointer"] == "#/expression"
+
+        res_404_direct = await app_error_handler(
+            request, AppNotFoundError("strategy missing")
+        )
+        assert res_404_direct.status_code == 404
+        assert json.loads(bytes(res_404_direct.body))["error_code"] == "NOT_FOUND"
+
+        res_404_query = await app_error_handler(
+            request,
+            AppQueryError("account not found", code="ACCOUNT_NOT_FOUND"),
+        )
+        assert res_404_query.status_code == 404
+        assert json.loads(bytes(res_404_query.body))["error_code"] == "NOT_FOUND"
+
+        # Command foreign-key validation error stays 422 with its exact code
+        res_cmd_fk = await app_error_handler(
+            request,
+            AppCommandError(
+                "strategy version missing",
+                code="STRATEGY_VERSION_NOT_FOUND",
+            ),
+        )
+        assert res_cmd_fk.status_code == 422
+        assert (
+            json.loads(bytes(res_cmd_fk.body))["error_code"]
+            == "STRATEGY_VERSION_NOT_FOUND"
+        )
+
+        res_409 = await app_error_handler(
+            request,
+            AppConflictError(
+                "paper bound",
+                details={
+                    "code": "PAPER_ACCOUNT_BOUND_CONFLICT",
+                    "target_paper_account_id": "paper:s1",
+                },
+            ),
+        )
+        assert res_409.status_code == 409
+        body_409 = json.loads(bytes(res_409.body))
+        assert body_409["error_code"] == "PAPER_ACCOUNT_BOUND_CONFLICT"
+        assert body_409["details"] == {"target_paper_account_id": "paper:s1"}
+
+        res_403 = await app_error_handler(
+            request,
+            AppCommandError(
+                "preset universe is read-only",
+                category=AppErrorCategory.FORBIDDEN,
+                error_code="FORBIDDEN",
+            ),
+        )
+        assert res_403.status_code == 403
+
+        res_503 = await app_error_handler(
+            request,
+            IntradayQuotesUnavailableError("live quotes unavailable"),
+        )
+        assert res_503.status_code == 503
+        assert (
+            json.loads(bytes(res_503.body))["error_code"]
+            == "INTRADAY_QUOTES_UNAVAILABLE"
+        )

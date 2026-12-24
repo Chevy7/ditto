@@ -62,7 +62,7 @@ type ImpactModelV3 = Literal["none", "square_root"]
 type FilterOperator = Literal["gt", "gte", "lt", "lte"]
 
 DEFAULT_ALLOWED_BOARDS_V3: tuple[str, ...] = ("MAIN", "CHINEXT", "STAR", "BSE")
-_MAX_BREADTH_PCT = 100.0
+_MAX_BREADTH_RATIO = 1.0
 _MIN_MA_WINDOW = 2
 
 
@@ -353,8 +353,8 @@ class RegimeExitBlock:
     """Block 3 · Regime & Exit Overlay."""
 
     macro_regime_filter: MacroRegimeFilterV3 = "none"
-    breadth_min_pct: float | None = None
-    trailing_stop_pct: float | None = None
+    breadth_min_ratio: float | None = None
+    trailing_stop_rate: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
     trailing_stop_mode: TrailingStopModeV3 = "none"
@@ -368,14 +368,16 @@ class RegimeExitBlock:
             raise StrategySpecValidationError(
                 f"unsupported macro_regime_filter: {self.macro_regime_filter!r}"
             )
-        if self.breadth_min_pct is not None:
-            _require_finite(self.breadth_min_pct, "breadth_min_pct")
-            if not (0.0 <= self.breadth_min_pct <= _MAX_BREADTH_PCT):
-                raise StrategySpecValidationError("breadth_min_pct must be in [0, 100]")
-        if self.trailing_stop_pct is not None:
-            _require_finite(self.trailing_stop_pct, "trailing_stop_pct")
-            if not (0.0 < self.trailing_stop_pct < 1.0):
-                raise StrategySpecValidationError("trailing_stop_pct must be in (0, 1)")
+        if self.breadth_min_ratio is not None:
+            _require_finite(self.breadth_min_ratio, "breadth_min_ratio")
+            if not (0.0 <= self.breadth_min_ratio <= _MAX_BREADTH_RATIO):
+                raise StrategySpecValidationError("breadth_min_ratio must be in [0, 1]")
+        if self.trailing_stop_rate is not None:
+            _require_finite(self.trailing_stop_rate, "trailing_stop_rate")
+            if not (0.0 < self.trailing_stop_rate < 1.0):
+                raise StrategySpecValidationError(
+                    "trailing_stop_rate must be in (0, 1)"
+                )
         if (
             self.benchmark_ma_window is not None
             and self.benchmark_ma_window < _MIN_MA_WINDOW
@@ -431,11 +433,34 @@ class RegimeExitBlock:
             )
 
     def to_canonical_dict(self) -> dict[str, object]:
-        """Serialize deterministically, omitting new optional fields at default."""
+        """Serialize deterministically in 0..1 ratio/rate units."""
         out: dict[str, object] = {
             "macro_regime_filter": self.macro_regime_filter,
-            "breadth_min_pct": self.breadth_min_pct,
-            "trailing_stop_pct": self.trailing_stop_pct,
+            "breadth_min_ratio": self.breadth_min_ratio,
+            "trailing_stop_rate": self.trailing_stop_rate,
+            "april_small_cap_empty": self.april_small_cap_empty,
+            "benchmark_ma_window": self.benchmark_ma_window,
+        }
+        if self.trailing_stop_mode != "none":
+            out["trailing_stop_mode"] = self.trailing_stop_mode
+        if self.trailing_stop_value is not None:
+            out["trailing_stop_value"] = self.trailing_stop_value
+        if self.target_vol_annual is not None:
+            out["target_vol_annual"] = self.target_vol_annual
+        if self.defensive_asset_instrument_id is not None:
+            out["defensive_asset_instrument_id"] = self.defensive_asset_instrument_id
+        return out
+
+    def _to_v3_hash_dict(self) -> dict[str, object]:
+        """Project into schema_version=3 digest keys for stable spec_hash."""
+        out: dict[str, object] = {
+            "macro_regime_filter": self.macro_regime_filter,
+            "breadth_min_pct": (
+                None
+                if self.breadth_min_ratio is None
+                else round(self.breadth_min_ratio * 100.0, 8)
+            ),
+            "trailing_stop_pct": self.trailing_stop_rate,
             "april_small_cap_empty": self.april_small_cap_empty,
             "benchmark_ma_window": self.benchmark_ma_window,
         }
@@ -609,7 +634,7 @@ def _canonical_spec_payload(
         "description": description.strip(),
         "universe": universe.to_canonical_dict(),
         "alpha": alpha.to_canonical_dict(),
-        "regime": regime.to_canonical_dict(),
+        "regime": regime._to_v3_hash_dict(),
         "allocation": allocation.to_canonical_dict(),
         "execution": execution.to_canonical_dict(),
     }

@@ -189,14 +189,14 @@ _HR_PREFIXES = (
     *_csv("backtest,data,execution,features,portfolio,risk,strategy", "packages/", "/"),
     *_csv("builders,processes,queries", _D_APP, "/"),
     *_csv(
-        "_strategy_v3_mappers,account_ledger,account_review,backtest,factor_lab,"
+        "_strategy_mappers,account_ledger,account_review,backtest,factor_lab,"
         "instrument_risk,markets,paper,portfolio_,review_cockpit,risk,"
-        "screener,signals,strategy,today",
+        "screener,signals,strategies,strategy,today",
         f"{_D_API}api/routes/",
     ),
     *_csv(
         "account_ledger,account_review,backtest,factor_lab,markets,paper,"
-        "portfolio_,review_cockpit,signals,strategy,today",
+        "portfolio_,review_cockpit,signals,strategies,strategy,today",
         f"{_D_API}models/",
     ),
 )

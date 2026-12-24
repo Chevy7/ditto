@@ -22,7 +22,7 @@ from ditto_platform.foundation import (
     utc_iso_now,
 )
 
-from ditto_data.helpers.pit.membership import membership_disclosure
+from ditto_data.pit.membership import membership_disclosure
 
 __all__ = [
     "RebalanceReader",

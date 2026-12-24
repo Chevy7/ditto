@@ -27,11 +27,8 @@ from ditto_application.processes.research.factor_lab import (
 )
 from fastapi import APIRouter
 
-from ditto_apps.api.errors import NotFoundError, raise_business_error
-from ditto_apps.api.routes._factor_common import (
-    raise_factor_validation_error,
-    resolve_window_clock,
-)
+from ditto_apps.api.errors import raise_business_error
+from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.backtest_robustness import (
     BlockBootstrapRequest,
     BlockBootstrapResponse,
@@ -107,10 +104,8 @@ async def run_rebalance_timing_sensitivity_route(
     )
     try:
         out = await asyncio.to_thread(service.run_rebalance_timing_sensitivity, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except (AppNotFoundError, AppValidationError):
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -184,10 +179,8 @@ async def run_cost_sensitivity_route(
     )
     try:
         out = await asyncio.to_thread(service.run_cost_sensitivity, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except (AppNotFoundError, AppValidationError):
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -233,10 +226,8 @@ async def run_block_bootstrap_route(
     )
     try:
         out = await asyncio.to_thread(service.run_block_bootstrap, req)
-    except AppNotFoundError as exc:
-        raise NotFoundError(str(exc)) from exc
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except (AppNotFoundError, AppValidationError):
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 

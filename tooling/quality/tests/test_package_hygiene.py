@@ -8,12 +8,71 @@ from tooling.quality.package_hygiene import (
     ROOT,
     check_cross_package_exports,
     check_dependency_isolation,
+    check_route_error_reraisers,
+    check_vague_helper_modules,
+    check_versioned_module_names,
 )
 
 
 def test_real_repository_passes_package_hygiene() -> None:
     assert check_dependency_isolation(ROOT) == []
     assert check_cross_package_exports(ROOT) == []
+    assert check_route_error_reraisers(ROOT) == []
+    assert check_versioned_module_names(ROOT) == []
+    assert check_vague_helper_modules(ROOT) == []
+
+
+def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:
+    bad_v3 = (
+        tmp_path
+        / "apps"
+        / "backend"
+        / "src"
+        / "ditto_apps"
+        / "models"
+        / "strategy_v3.py"
+    )
+    bad_v3.parent.mkdir(parents=True)
+    bad_v3.write_text("X = 1\n", encoding="utf-8")
+
+    bad_helper = (
+        tmp_path
+        / "packages"
+        / "data"
+        / "src"
+        / "ditto_data"
+        / "helpers"
+        / "pit"
+        / "dataframe.py"
+    )
+    bad_helper.parent.mkdir(parents=True)
+    bad_helper.write_text("Y = 1\n", encoding="utf-8")
+
+    assert any("strategy_v3.py" in e for e in check_versioned_module_names(tmp_path))
+    assert any(
+        "helpers/pit/dataframe.py" in e for e in check_vague_helper_modules(tmp_path)
+    )
+
+
+def test_catches_route_local_error_reraiser_helper(tmp_path: Path) -> None:
+    bad_route = (
+        tmp_path
+        / "apps"
+        / "backend"
+        / "src"
+        / "ditto_apps"
+        / "api"
+        / "routes"
+        / "demo.py"
+    )
+    bad_route.parent.mkdir(parents=True)
+    bad_route.write_text(
+        "def _raise_demo_error(exc: Exception) -> None:\n    raise exc\n",
+        encoding="utf-8",
+    )
+    errs = check_route_error_reraisers(tmp_path)
+    assert len(errs) == 1
+    assert "_raise_demo_error" in errs[0]
 
 
 def test_catches_kernel_third_party_import_and_cvxpy_escape(tmp_path: Path) -> None:

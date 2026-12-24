@@ -9,7 +9,7 @@ import polars as pl
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppErrorCategory, AppQueryError
 
 __all__ = ["financial_indicators_as_of"]
 
@@ -37,7 +37,8 @@ def financial_indicators_as_of(
     )
     if rows.is_empty():
         raise AppQueryError(
-            "financial indicators have no disclosure known at this cutoff"
+            "financial indicators have no disclosure known at this cutoff",
+            category=AppErrorCategory.BAD_REQUEST,
         )
     anchor_expr = pl.coalesce(["available_date", "first_ann_date", "ann_date"])
     version_id = lake_market.version_id("fin_metric_vintages")

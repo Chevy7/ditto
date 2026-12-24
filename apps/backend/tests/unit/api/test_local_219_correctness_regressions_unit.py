@@ -14,6 +14,7 @@ import polars as pl
 import pytest
 from ditto_application.commands.paper_account import CreatePaperAccountHandler
 from ditto_application.commands.paper_session import PaperSessionCommandHandler
+from ditto_application.exceptions import AppError, AppErrorCategory
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -195,7 +196,7 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
             "ditto_apps.api.routes.risk_routes.asyncio.to_thread",
             side_effect=_inline,
         ),
-        pytest.raises(UnprocessableEntityError),
+        pytest.raises(ValueError, match="probe"),
     ):
         asyncio.run(
             _orig(get_portfolio_risk_overview)(
@@ -213,7 +214,7 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
             "ditto_apps.api.routes.signals_routes.asyncio.to_thread",
             side_effect=_inline,
         ),
-        pytest.raises(UnprocessableEntityError),
+        pytest.raises(ValueError, match="probe"),
     ):
         asyncio.run(
             _orig(get_today_signals)(
@@ -402,7 +403,7 @@ def test_paper_order_accepts_1500_cst_post_close_and_rejects_145959(
                 )
             )
             assert ok.data.status == "created"
-            with pytest.raises(UnprocessableEntityError, match="publication_cutoff"):
+            with pytest.raises(AppError, match="publication_cutoff") as cutoff_err:
                 asyncio.run(
                     _orig(operate_paper_order)(
                         session_id="p-close-sess",
@@ -411,6 +412,7 @@ def test_paper_order_accepts_1500_cst_post_close_and_rejects_145959(
                         idempotency_key="idem-1459",
                     )
                 )
+            assert cutoff_err.value.category is AppErrorCategory.VALIDATION
     finally:
         store.close()
         journal.close()
@@ -454,7 +456,7 @@ def test_paper_history_honors_pre_open_phase_when_as_of_date_omitted() -> None:
     query.resolve_and_history.side_effect = ValueError("probe")
     with (
         patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline),
-        pytest.raises(UnprocessableEntityError),
+        pytest.raises(ValueError, match="probe"),
     ):
         asyncio.run(
             _orig(get_paper_account_history)(

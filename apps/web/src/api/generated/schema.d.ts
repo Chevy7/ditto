@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 91b2329bb8dbc9c8e440ac58a2a2157519508a096a1545d4a5dce23d59c4d900
+ * Schema SHA-256: bf0e834dc6b6f4dae08dcfde293a4472a4146a9d1011457443ce700847d144ba
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1242,7 +1242,7 @@ export interface paths {
         put?: never;
         /**
          * Run Screener V2
-         * @description Execute Block 1+2 Screener v2 under an explicit PIT QueryClock.
+         * @description Execute Block 1+2 Screener under an explicit PIT QueryClock.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -1264,7 +1264,7 @@ export interface paths {
         put?: never;
         /**
          * Screener To Strategy Draft
-         * @description Losslessly convert Screener v2 Block 1+2 into a saved StrategySpecV3 Draft.
+         * @description Losslessly convert Screener Block 1+2 into a saved StrategySpec Draft.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -3492,7 +3492,7 @@ export interface paths {
         put?: never;
         /**
          * Create Strategy V3
-         * @description Create a fresh version-1 Draft 5-block StrategySpecV3.
+         * @description Create a fresh version-1 Draft 5-block StrategySpec.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -3519,7 +3519,7 @@ export interface paths {
         get: operations["strategies_get"];
         /**
          * Update Strategy V3
-         * @description Update a Draft 5-block StrategySpecV3 in place (rejects Active/Archived).
+         * @description Update a Draft 5-block StrategySpec in place (rejects Active/Archived).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -3592,7 +3592,7 @@ export interface paths {
         put?: never;
         /**
          * Clone Strategy V3
-         * @description Clone any StrategySpecV3 state into a fresh Draft version.
+         * @description Clone any StrategySpec state into a fresh Draft version.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */

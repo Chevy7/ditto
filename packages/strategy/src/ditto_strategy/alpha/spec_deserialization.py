@@ -15,7 +15,7 @@ from ditto_strategy.alpha.spec_codec import (
 from ditto_strategy.alpha.spec_deserialization_components import (
     DEFAULT_MAX_WEIGHT,
     DEFAULT_TOP_K,
-    DEFAULT_TRAILING_STOP_PCT,
+    DEFAULT_TRAILING_STOP_RATE,
     deserialize_constraint,
     deserialize_constraints,
     deserialize_cost_model,
@@ -41,7 +41,7 @@ from ditto_strategy.models import StrategySpecRecord
 __all__ = [
     "DEFAULT_MAX_WEIGHT",
     "DEFAULT_TOP_K",
-    "DEFAULT_TRAILING_STOP_PCT",
+    "DEFAULT_TRAILING_STOP_RATE",
     "canonical_spec_hash_for_record",
     "canonical_spec_payload_for_record",
     "default_required_datasets_for_template",
@@ -326,6 +326,14 @@ def inject_template_constraints(spec: StrategySpec) -> StrategySpec:
         )
     if spec.template == "etf_trend_swing":
         selector_k = spec.selector.params.get("k")
+        normalized_params = dict(spec.params)
+        if (
+            "trailing_stop_rate" in normalized_params
+            and "trailing_stop_pct" not in normalized_params
+        ):
+            normalized_params["trailing_stop_pct"] = normalized_params.pop(
+                "trailing_stop_rate"
+            )
         return replace(
             spec,
             params={
@@ -333,9 +341,9 @@ def inject_template_constraints(spec: StrategySpec) -> StrategySpec:
                 "cash_target": 0.0,
                 "lookback_window": 20,
                 "max_positions": DEFAULT_TOP_K if selector_k is None else selector_k,
-                "trailing_stop_pct": DEFAULT_TRAILING_STOP_PCT,
+                "trailing_stop_pct": DEFAULT_TRAILING_STOP_RATE,
                 "trend_threshold": 0.0,
-                **spec.params,
+                **normalized_params,
             },
             param_constraints=_ETF_TREND_SWING_PARAM_CONSTRAINTS,
         )

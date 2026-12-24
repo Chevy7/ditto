@@ -60,7 +60,7 @@ class VectorizedMarketPanel:
     is_limit_down: BoolArray2D
     adv_20d: FloatArray2D
     volatility_20d: FloatArray2D
-    breadth_pct: FloatArray1D | None = None
+    breadth_ratio: FloatArray1D | None = None
     pre_window_index_close: FloatArray1D | None = None
     high: FloatArray2D | None = None
     low: FloatArray2D | None = None
@@ -103,9 +103,9 @@ class VectorizedMarketPanel:
                     f"does not match expected {expected}"
                 )
                 raise ValueError(msg)
-        if self.breadth_pct is not None and self.breadth_pct.shape != (t_len,):
+        if self.breadth_ratio is not None and self.breadth_ratio.shape != (t_len,):
             msg = (
-                f"VectorizedMarketPanel.breadth_pct shape {self.breadth_pct.shape} "
+                f"VectorizedMarketPanel.breadth_ratio shape {self.breadth_ratio.shape} "
                 f"does not match expected {(t_len,)}"
             )
             raise ValueError(msg)
@@ -180,10 +180,10 @@ class VectorizedBacktestConfig:
     turnover_penalty_lambda: float | None = None
     max_industry_weight: float | None = None
     macro_regime_filter: MacroRegimeFilter = "none"
-    breadth_min_pct: float | None = None
+    breadth_min_ratio: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
-    trailing_stop_pct: float | None = None
+    trailing_stop_rate: float | None = None
     trailing_stop_mode: TrailingStopMode = "none"
     trailing_stop_value: float | None = None
     target_vol_annual: float | None = None

@@ -35,10 +35,10 @@ from ditto_apps.api.routes.factor_lab_routes import (
 )
 from ditto_apps.api.routes.screener_routes import delete_watched_screener
 from ditto_apps.api.routes.signal_plans import delete_signal_plan
+from ditto_apps.api.routes.strategies import delete_draft_strategy_v3
 from ditto_apps.api.routes.strategy_portfolios import (
     simulate_strategy_portfolio_joint_cash,
 )
-from ditto_apps.api.routes.strategy_v3_routes import delete_draft_strategy_v3
 from ditto_apps.api.routes.system_ops import (
     action_start_bootstrap,
     get_bootstrap_status,
@@ -247,14 +247,14 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     assert res_up.data.factor_id == "cf_1"
 
     fl_svc.upsert_custom_factor.side_effect = AppValidationError("bad expr")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(upsert_custom_factor)(
             body=CustomFactorUpsertRequest(name="m", expression="bad("),
             service=fl_svc,
         )
 
     fl_svc.upsert_custom_factor.side_effect = ValueError("dup")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(upsert_custom_factor)(
             body=CustomFactorUpsertRequest(name="m", expression="eq.close"),
             service=fl_svc,
@@ -298,7 +298,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     ).data.signal_name == "lgbm_v1"
 
     fl_svc.register_external_signal_file.side_effect = AppValidationError("no col")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(register_external_signal)(
             body=ExternalAlphaSignalRegisterRequest(
                 signal_name="lgbm_v1", file_path="/tmp/lgbm.parquet"
@@ -307,7 +307,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
         )
 
     fl_svc.register_external_signal_file.side_effect = ValueError("io err")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(register_external_signal)(
             body=ExternalAlphaSignalRegisterRequest(
                 signal_name="lgbm_v1", file_path="/tmp/lgbm.parquet"
@@ -344,7 +344,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     )
     assert renamed.data.name == "重命名账户"
     manual_handler.rename_account.side_effect = AppCommandError("missing")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(rename_manual_account)(
             body=RenameManualAccountRequest(name="x"),
             handler=manual_handler,
@@ -357,7 +357,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
     ).data.deleted is True
     bt_handler.delete_terminal.side_effect = ValueError("running")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
 
     sc_svc = MagicMock()
@@ -366,7 +366,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         await _unwrap(delete_watched_screener)(screener_id="sc1", service=sc_svc)
     ).data.deleted is True
     sc_svc.delete_watched_filter.side_effect = AppError("missing")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(delete_watched_screener)(screener_id="sc1", service=sc_svc)
 
     sp_svc = MagicMock()
@@ -375,7 +375,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         await _unwrap(delete_signal_plan)(service=sp_svc, plan_id="p1")
     ).data.deleted is True
     sp_svc.delete_plan.side_effect = AppError("booked")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(delete_signal_plan)(service=sp_svc, plan_id="p1")
 
     s3_svc = MagicMock()
@@ -384,7 +384,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)
     ).data.deleted is True
     s3_svc.delete_draft.side_effect = AppCommandError("not draft")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)
 
     # 3) Strategy portfolio joint simulation route
@@ -425,7 +425,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     )
     assert sim_res.data.realized_netting_savings_cny == 80.0
     pf_svc.simulate_joint_cash_backtest.side_effect = AppValidationError("bad range")
-    with pytest.raises((HTTPException, APIError)):
+    with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(simulate_strategy_portfolio_joint_cash)(
             portfolio_id="pf-1",
             body=SimulateJointCashRequest(

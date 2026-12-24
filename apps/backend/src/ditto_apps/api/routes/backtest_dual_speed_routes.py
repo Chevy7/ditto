@@ -35,10 +35,7 @@ from ditto_application.processes.research.factor_lab import (
 from fastapi import APIRouter, Request
 
 from ditto_apps.api.errors import raise_business_error
-from ditto_apps.api.routes._factor_common import (
-    raise_factor_validation_error,
-    resolve_window_clock,
-)
+from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveRequest,
@@ -154,8 +151,8 @@ async def run_fast_screen(
     )
     try:
         out = await asyncio.to_thread(service.run_fast_screen, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -264,8 +261,8 @@ async def run_parameter_sweep(
             http_request,
             lambda cancel_ev: service.run_parameter_sweep(req, cancel_event=cancel_ev),
         )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -364,8 +361,8 @@ async def run_walk_forward(
             http_request,
             lambda cancel_ev: service.run_walk_forward(req, cancel_event=cancel_ev),
         )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -447,8 +444,8 @@ async def compute_capacity_curve_route(
     )
     try:
         out = await asyncio.to_thread(service.run_capacity_curve, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 

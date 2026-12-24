@@ -60,8 +60,33 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
 _LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
 _LEGACY_VERSIONED_MODULES: Final = frozenset(
     {
-        "apps/backend/src/ditto_apps/models/strategy_v3.py",
         "apps/backend/src/ditto_apps/registry/storage_migration_v2.py",
+    }
+)
+_VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
+_LEGACY_VAGUE_HELPER_MODULES: Final = frozenset(
+    {
+        "apps/backend/src/ditto_apps/api/utils/__init__.py",
+        "apps/backend/src/ditto_apps/api/utils/identifier.py",
+        "apps/backend/src/ditto_apps/cli/utils/__init__.py",
+        "apps/backend/src/ditto_apps/cli/utils/identifier.py",
+        "apps/backend/src/ditto_apps/cli/utils/output.py",
+        "apps/backend/src/ditto_apps/cli/utils/validation.py",
+        "apps/backend/src/ditto_apps/models/common.py",
+        "packages/application/src/ditto_application/config/helpers.py",
+        "packages/data/src/ditto_data/helpers/__init__.py",
+        "packages/data/src/ditto_data/helpers/adjustment.py",
+        "packages/data/src/ditto_data/lake/_align/common.py",
+        "packages/data/src/ditto_data/models/common.py",
+        "packages/data/src/ditto_data/sources/tushare/processors/mappings/common.py",
+        "packages/data/src/ditto_data/sources/tushare/utils/__init__.py",
+        "packages/data/src/ditto_data/sources/tushare/utils/aimd_limiter.py",
+        "packages/data/src/ditto_data/sources/tushare/utils/http_utils.py",
+        "packages/data/src/ditto_data/sources/tushare/utils/pagination.py",
+        "packages/data/src/ditto_data/sources/tushare/utils/rate_limiter.py",
+        "packages/data/src/ditto_data/utils/__init__.py",
+        "packages/data/src/ditto_data/utils/ticker_utils.py",
+        "packages/data/src/ditto_data/utils/timezone_utils.py",
     }
 )
 
@@ -323,6 +348,46 @@ def check_versioned_module_names(root: Path = ROOT) -> list[str]:
     return sorted(errs)
 
 
+def check_route_error_reraisers(root: Path = ROOT) -> list[str]:
+    """Fail if HTTP route modules define local _raise_* / raise_*_error helpers."""
+    errs: list[str] = []
+    for rel, _own, tree in _src_trees(root):
+        if not isinstance(tree, ast.Module):
+            continue
+        if not (
+            rel.startswith("apps/backend/src/ditto_apps/api/routes/")
+            or rel == "apps/backend/src/ditto_apps/api/mutation_idempotency.py"
+        ):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                node.name.startswith(("_raise_", "raise_"))
+            ):
+                errs.append(
+                    f"{rel}:{node.lineno}: local route error translation helper "
+                    f"{node.name!r} is forbidden (use AppErrorCategory + ASGI "
+                    "app_error_handler)"
+                )
+    return sorted(errs)
+
+
+def check_vague_helper_modules(root: Path = ROOT) -> list[str]:
+    """Fail if any new helpers/utils/common module is added outside ratchet baseline."""
+    errs: list[str] = []
+    for rel, _own, _tree in _src_trees(root):
+        path_obj = Path(rel)
+        tokens = (*path_obj.parts[:-1], path_obj.stem)
+        if (
+            any(tok in _VAGUE_NAMESPACE_TOKENS for tok in tokens)
+            and rel not in _LEGACY_VAGUE_HELPER_MODULES
+        ):
+            errs.append(
+                f"{rel}: new vague namespace module (helpers/utils/common) "
+                "is forbidden; promote to an explicit domain module"
+            )
+    return sorted(errs)
+
+
 def main() -> int:
     """CLI entrypoint for dependency, re-export, and G0 ratchet hygiene."""
     errs = [
@@ -330,6 +395,8 @@ def main() -> int:
         *check_cross_package_exports(ROOT),
         *check_exception_hierarchy(ROOT),
         *check_versioned_module_names(ROOT),
+        *check_route_error_reraisers(ROOT),
+        *check_vague_helper_modules(ROOT),
     ]
     print(
         "\n".join(errs) or "Package hygiene passed.",

@@ -21,10 +21,7 @@ from ditto_application.processes.research.factor_lab import (
 from fastapi import APIRouter, HTTPException, Query
 
 from ditto_apps.api.errors import raise_business_error
-from ditto_apps.api.routes._factor_common import (
-    raise_factor_validation_error,
-    resolve_window_clock,
-)
+from ditto_apps.api.routes._factor_common import resolve_window_clock
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
@@ -133,8 +130,8 @@ async def evaluate_factor_expression(
     )
     try:
         out = await asyncio.to_thread(service.evaluate, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -240,8 +237,8 @@ async def compute_factor_correlation_matrix(
     )
     try:
         mat = await asyncio.to_thread(service.compute_correlation_matrix, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -289,8 +286,8 @@ async def combine_factors(
     )
     try:
         out = await asyncio.to_thread(service.combine, req)
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -368,8 +365,8 @@ async def upsert_custom_factor(
                 factor_id=body.factor_id,
             ),
         )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
     return APIResponse(data=CustomFactorLibraryItemResponse.model_validate(row))
@@ -430,8 +427,8 @@ async def register_external_signal(
             asset_class=body.asset_class,
             description=body.description,
         )
-    except AppValidationError as exc:
-        raise_factor_validation_error(exc)
+    except AppValidationError:
+        raise
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
     return APIResponse(data=ExternalAlphaSignalResponse.model_validate(row))

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppCommandError, AppQueryError
 from ditto_application.processes.portfolio.record_account_review import (
     RecordAccountPeriodReview,
     RecordAccountPeriodReviewRequest,
@@ -17,7 +16,6 @@ from ditto_application.queries.account_reviews import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.account_review import (
     AccountReviewResponse,
     AccountReviewSummaryResponse,
@@ -40,26 +38,20 @@ async def record_account_review(
     process: Annotated[RecordAccountPeriodReview, FromComponent()],
 ) -> APIResponse[AccountReviewResponse]:
     """Append one immutable review bound to an exact account window."""
-    try:
-        view = await asyncio.to_thread(
-            process.record,
-            RecordAccountPeriodReviewRequest(
-                account_kind=body.account_kind,
-                account_id=body.account_id,
-                start_date=body.start_date.isoformat(),
-                end_date=body.end_date.isoformat(),
-                judgment=body.judgment,
-                deviation=body.deviation,
-                improvement=body.improvement,
-                evidence_ids=body.evidence_ids,
-                session_id=body.session_id,
-            ),
-        )
-    except AppCommandError as exc:
-        raise UnprocessableEntityError(
-            str(exc),
-            error_code=str(exc.details.get("code", "ACCOUNT_REVIEW_INVALID")),
-        ) from exc
+    view = await asyncio.to_thread(
+        process.record,
+        RecordAccountPeriodReviewRequest(
+            account_kind=body.account_kind,
+            account_id=body.account_id,
+            start_date=body.start_date.isoformat(),
+            end_date=body.end_date.isoformat(),
+            judgment=body.judgment,
+            deviation=body.deviation,
+            improvement=body.improvement,
+            evidence_ids=body.evidence_ids,
+            session_id=body.session_id,
+        ),
+    )
     return APIResponse(
         data=AccountReviewResponse.model_validate(view),
         read_semantics="frozen_snapshot",
@@ -77,10 +69,7 @@ async def list_account_reviews(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> APIResponse[list[AccountReviewSummaryResponse]]:
     """Reopen saved reviews by their exact account window identities."""
-    try:
-        summaries = await asyncio.to_thread(query.list_recent, limit=limit)
-    except AppQueryError as exc:
-        _raise_review_query_error(exc)
+    summaries = await asyncio.to_thread(query.list_recent, limit=limit)
     return APIResponse(
         data=[AccountReviewSummaryResponse.model_validate(item) for item in summaries],
         read_semantics="latest_available",
@@ -98,18 +87,8 @@ async def get_account_review(
     query: Annotated[AccountPeriodReviewQueryService, FromComponent()],
 ) -> APIResponse[AccountReviewResponse]:
     """Reopen one exact review; current data never rewrites the saved texts."""
-    try:
-        view = await asyncio.to_thread(query.get, review_id)
-    except AppQueryError as exc:
-        _raise_review_query_error(exc)
+    view = await asyncio.to_thread(query.get, review_id)
     return APIResponse(
         data=AccountReviewResponse.model_validate(view),
         read_semantics="frozen_snapshot",
     )
-
-
-def _raise_review_query_error(exc: AppQueryError) -> Never:
-    reason = str(exc.details.get("reason", "ACCOUNT_REVIEW_INVALID"))
-    if reason == "account_review_not_found":
-        raise NotFoundError(str(exc)) from exc
-    raise UnprocessableEntityError(str(exc), error_code=reason) from exc

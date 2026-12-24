@@ -85,8 +85,8 @@ describe("screener-v2 API adapter", () => {
 							alpha: SAMPLE_SPEC.alpha,
 							regime: {
 								macro_regime_filter: "none",
-								breadth_min_pct: null,
-								trailing_stop_pct: null,
+								breadth_min_ratio: null,
+								trailing_stop_rate: null,
 								april_small_cap_empty: false,
 								benchmark_ma_window: null,
 							},

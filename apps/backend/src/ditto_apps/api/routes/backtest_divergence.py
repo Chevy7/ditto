@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.exceptions import AppError, AppNotFoundError, AppQueryError
 from ditto_application.queries.backtest_divergence import (
     BacktestDivergenceQueryService,
 )
 from fastapi import APIRouter, Query
 
-from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.backtest_divergence import (
     BacktestCostBreakdownResponse,
     BacktestCostComparisonResponse,
@@ -27,17 +25,6 @@ from ditto_apps.models.common import APIResponse
 __all__ = ["router"]
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
-
-
-def _raise_divergence_error(exc: Exception) -> Never:
-    if isinstance(exc, AppNotFoundError):
-        raise NotFoundError(str(exc)) from exc
-    code = (
-        str(exc.details.get("code", "BACKTEST_DIVERGENCE_INVALID"))
-        if isinstance(exc, AppQueryError)
-        else "BACKTEST_DIVERGENCE_INVALID"
-    )
-    raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
 @router.get(
@@ -54,16 +41,13 @@ async def compare_backtest_divergence(
     post_window_days: Annotated[int, Query(ge=1, le=30)] = 5,
 ) -> APIResponse[BacktestDivergenceComparisonResponse]:
     """Compare two backtest runs for first divergence, post-5d & 4-item costs."""
-    try:
-        view = await asyncio.to_thread(
-            service.compare_runs,
-            baseline_run_id=baseline_run_id,
-            variant_run_id=variant_run_id,
-            significance_threshold_pp=significance_threshold_pp,
-            post_window_days=post_window_days,
-        )
-    except (AppError, ValueError) as exc:
-        _raise_divergence_error(exc)
+    view = await asyncio.to_thread(
+        service.compare_runs,
+        baseline_run_id=baseline_run_id,
+        variant_run_id=variant_run_id,
+        significance_threshold_pp=significance_threshold_pp,
+        post_window_days=post_window_days,
+    )
 
     a = view.analysis
     return APIResponse(
