@@ -36,7 +36,18 @@ CI 失败先读取失败 job 日志，记录 SHA、命令和失败原因；确�
 
 `task check-web` 的普通测试不证明 CI 的覆盖率门通过；涉及 Web 生产代码的送审批次
 或修复 Web 覆盖率失败时，使用现有 `task web-quality` 复核，阈值以配置为准。
+本地 `task web-test` 与 `task web-scripts-test` 支持按需透传位置文件或名称过滤参数
+（如 `task web-test -- src/lib/quant-decimal.test.ts` 仅运行指定文件，无参调用仍完整
+运行全部前端单测或脚本测试）。
 测试通过、覆盖率通过、系统旅程通过分别报告，不能互相替代。
+
+**跨平台测试清单 PR 预检（local-229 V0）**：`tooling/quality/platform_manifest.py` 统一解析
+`Taskfile.yml` 与 `.github/workflows/deep-ci.yml` 中声明的跨平台 `macos-15` 冒烟目标
+（覆盖 pytest 目标与 Playwright WebKit `--list` 收集），由 `task platform-manifest-check`
+在 Linux PR 的 `architecture-harness` 作业（`task harness-check`）与本地 `task check-static`
+实时校验所有声明目标存活且非空收集，避免删除/重命名测试后合并到主干才在 `macos-15` 失败。
+主干 `deep-gate` 与 `notify.yml` 同时严格区分 `INFRA_RUNNER_UNAVAILABLE`（`macos-15` 排队
+超 900s 未分配运行器、0 步骤取消）与 `TEST_OR_ENV_FAILURE`（已启动步骤后真实断言/导航失败）。
 
 同一未变化内容上，若送审前的 `task verify-push` 将执行所需完整验证，专项通过后交由该
 入口完成，避免先手动重复运行同套全量检查。明确所需范围仍须执行，hooks 不跳过；内容变化
@@ -95,21 +106,38 @@ CPU/内存容量型慢测试与串行策略分开：它们打 `slow`/`capacity` 
 再决定是否撤登记表条目；若故障证明的是跨 runner 作用域问题，不得以恢复旧 blanket
 标记宣称解决——互斥必须在正确作用域实现。
 
-**CI 汇总 fail-closed 链条（#342 验收口径）**：CI gate 以 `if: always()`
+**CI 汇总 fail-closed 链条（#342 / local-229 V3–V4 验收口径）**：CI gate 以 `if: always()`
 依赖全部生产者 job（钉死 `needs == 全 jobs`），按 repository-policy 的
 required 选择逐名比对结果——必要 job 缺席/跳过/取消/失败、非必要 job
 失败、非法选择集均失败（`tooling/ci/tests/test_ci.py` 直跑
-内联脚本覆盖失败分类学）。产物级完回性分层把关：必要产物（分片×6、
-`deep-ci.yml` `system-e2e`/`container-smoke` 的 `deep-web-dist`）下载后以显式存在性校验步点名失败
+内联脚本覆盖失败分类学）。产物级完回性分层把关：必要产物（后端分片×6、
+`golden-snapshot` 独立并行快照、`web-shards`×3、
+`deep-ci.yml` `system-e2e` 4 组清单与 `deep-web-dist`）下载后以显式存在性校验步点名失败
 （download-artifact 无 `if-no-files-found` 输入——那是 upload-artifact
 的，写了也是 no-op）；`backend-coverage-combine` 校验 manifest 的
 commit/SHA/片数/inventory 分区唯一性（`test_shards` 损坏矩阵）；
-`required_suite_evidence` 核验 pit/conformance 恰一次执行（#350）。
+`required_suite_evidence` 核验 PIT、OpenAPI conformance、独立并行 `golden-snapshot`
+与深度门独立并行 `backend-capacity` 恰一次执行（#350 / local-229 V3）；
+`apps/web/scripts/verify-web-shards.mjs` 独立目录校验 `.vitest-reports` 与 `.vitest-manifests`
+的 commit/SHA-256 完整性，并在 Vitest 原生 `--merge-reports=.vitest-reports` 原始 V8 计数
+合并后强验全部未触及源文件仍留在覆盖率分母内；`tooling/ci/system_e2e_groups.py`
+在 `system-e2e-verify` 中按 `$GITHUB_SHA` 核验 `primary` / `decision-factors` / `visual-backtest`
+/ `markets-perf` 4 组清单恰一次覆盖全部 9 条隔离车道（`markets-perf` 保持 `workers=1` 独占
+资源运行 5,000 股 `<= 33ms` 热图帧率断言）。
 "生产者延迟完成"竞态由 needs 全量依赖结构性消除——gate 不先于任何
 生产者结束。恢复路径：重跑失败 job——产物陈旧/混杂由 manifest 的 commit
 匹配与 coverage SHA 校验兜底拒绝（本会话 run 36523025487 实证：shard
 基础设施失败 → gate 红 → rerun 后全绿），不回退 capacity 依赖或降低
 coverage 阈值。
+
+**前端测试初始化分层与 opt-in MSW（local-229 V4）**：`apps/web/vitest.config.ts`
+将非浏览器单测精确划分为互斥的两个项目——纯逻辑/模型/契约类型单测运行于轻量 `unit-node`
+（`environment: "node"`，仅加载 `src/test/setup-base.ts`），需要 DOM 的组件/交互测试运行于
+`unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`）；MSW 拦截服务器剥离至按需
+引入的 `src/test/setup-msw.ts`（由 `dependency-cruiser` 规则 `msw-node-server-only-through-setup-msw`
+封禁直接绕过导入 `src/mocks/server.ts`），消除非网络测试的全局 MSW 启动与夹具加载开销。
+覆盖率范围单源定义于 `apps/web/vitest-coverage-scope.mjs`，由 `vitest.config.ts` 与
+`verify-web-shards.mjs` 共同消费。
 
 **时长感知分片（#326）**：分片分配从排序轮询改为**文件级时长加权 LPT**——
 `tooling/quality/shard_durations.json`（文件→实测秒，`test_shards
@@ -270,7 +298,9 @@ CI。选测规则改动后回放最近 30 个改了后端源码的已合并提�
 1. **后端总行覆盖率**：≥ 90%（消费 `coverage.json`）；
 2. **后端分支覆盖率棘轮**：不低于 [tooling/quality/coverage_baseline.json](../../tooling/quality/coverage_baseline.json) 登记的基线（只升不降）；
 3. **高危金融包地板（`backend-critical`）**：`packages/{backtest,execution,portfolio,risk}/src/` 聚合行覆盖率 ≥ 90%；
-4. **双栈 PR Patch 覆盖率**：PR diff 命中的新增/修改可执行语句行（后端 `coverage.json` + Web `apps/web/coverage/coverage-final.json`）≥ 90%，忽略规则与 [.github/codecov.yml](../../.github/codecov.yml) 及 [vitest.config.ts](../../apps/web/vitest.config.ts) 保持同源。
+4. **双栈 PR Patch 覆盖率**：PR diff 命中的新增/修改可执行语句行（后端 `coverage.json` + Web `apps/web/coverage/coverage-final.json`）≥ 90%，忽略规则与 [.github/codecov.yml](../../.github/codecov.yml) 及 [vitest-coverage-scope.mjs](../../apps/web/vitest-coverage-scope.mjs) 保持同源。
+
+**本地 PR 补丁覆盖率早报预览（local-229 V1）**：本地受影响阶梯（`task check-changed` / `task verify-push`）在触及后端生产源码时自动为本次选中的快车道测试开启定向 `--cov`，并复用 `coverage_gate.evaluate_local_patch_preview` 输出本次改动可执行行的局部覆盖率预览、具体未覆盖行号及距 `90%` 红线最少还差几行（可通过 `DITTO_LOCAL_PATCH_COV_PREVIEW=0` 关闭）。该预览仅作早报导航，不替代远端全分片合并后的权威 4 条红线门禁。
 
 Web 侧全量阈值仍以 [vitest.config.ts](../../apps/web/vitest.config.ts) 为准；废弃的 Codecov 云端上传已从 CI 移除。覆盖率不是新增无意义断言的目标，优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
 

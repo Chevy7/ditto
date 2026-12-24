@@ -47,6 +47,7 @@ _VALIDATED_DOC_PATHS = frozenset(
         "docs/engineering/testing.md",
     }
 )
+VALIDATED_DOC_PATHS = _VALIDATED_DOC_PATHS
 _MAX_WRAPPER_DEPTH = 3
 _COREPACK_RUNNERS = frozenset({"pnpm", "yarn", "npm", "npx", "pnpx", "bun", "bunx"})
 _DIRECT_GEN_SCRIPTS = frozenset(
@@ -186,6 +187,7 @@ _ROOT_GATE_PATHS = frozenset(
         ".node-version,.python-version,.task-version,uv.lock,pyproject.toml"
     )
 )
+ROOT_GATE_PATHS = _ROOT_GATE_PATHS
 _HR_PREFIXES = (
     *_csv("backtest,data,execution,features,portfolio,risk,strategy", "packages/", "/"),
     *_csv("builders,processes,queries", _D_APP, "/"),

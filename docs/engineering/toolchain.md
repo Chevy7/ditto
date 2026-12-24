@@ -33,16 +33,19 @@ task test -- --fast            # 快车道测试
 
 ## CI 时长基线
 
-经过 2026-12 原生工具链切换与工程封板（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)），macOS ARM64 开发机现行核心验证实测基线如下：
+经过 2026-12 原生工具链切换、工程封板（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）与全栈验证/双层 CI 提效（`local-229` `V0 → V5`），macOS ARM64 开发机与 GitHub Actions 远端双门实测基线如下：
 
-| 检查阶段 | 命令 | 实测量级（热缓存） | 关键机制 |
+| 检查阶段 | 命令 / 远端路径 | 实测量级（热缓存） | 关键机制 |
 | --- | --- | ---: | --- |
 | Python 全仓静态门 | `task lint` + `task fmt-check` + `task type-all` + `task arch-check` | `~3.9s`（串行）/ `~2.0s`（并行） | Ruff + Astral `ty`（`~1.7s`）+ 原生 Rust `tach`（`~1.9s`） |
 | Web 全仓静态门 | `task web-lint` + `task web-type` + `task web-architecture` + Token/路由审计 | `~6.0s`（核心）/ `~10.3s`（含 4 向对比度与 17 路由审计） | Biome + TypeScript 7.0 (`tsgo`, `~3.1s`) + 原生 `dependency-cruiser` |
-| PIT 全量哨兵套件 | `task pit` | `~32.5s` | 单次收集后安全套件 `-n auto` 并行 + 少量串行用例 `-n 0` |
-| 常规增量门禁 | `task check-changed` / `task verify-push` | `~29s`（叶子改动）– `~43s`（高危改动） | 原生 `tach.extension.DependentMap` 模块级闭包（中位选测 `< 10%`），`tooling/` 独立串行车道 |
+| 影响图选测规划 | `impact_scope.load_module_graph` | `~0.14s–0.20s`（原冷建 `10.43s`） | 全文件内容/模式/未跟踪 SHA-256 校验本地图缓存（52–72× 提速） |
+| Web 定向/全量单测 | `task web-test [-- <files>]` | `~2s`（`unit-node` 纯逻辑）/ `~93.7s`（全量，原 `130.3s`） | 剥离全局 MSW 税至 opt-in `setup-msw.ts` + `unit-node` / `unit` 互斥分流 + 位置参数透传 |
+| PIT 全量哨兵套件 | `task pit` | `~32.5s` | 单次收集后安全套件 `-n auto` 并行 + 少量串行用例 `-n 0`；完整阶梯内按 JUnit `nodeid` 差集零重复 |
+| 常规增量门禁 | `task check-changed` / `task verify-push` | `~29s`（叶子改动）– `~43s`（高危改动） | 原生 `tach.extension.DependentMap` 模块级闭包 + 组合式义务单调并集 + 补丁覆盖率早报 |
+| 远端全栈 PR 双门 | `CI gate` + `Deep CI gate`（PR #145 实测） | **`~4m29s`**（原全栈 PR `~11m00s`） | Web 3 分片合并 `3m34s`（原 `7m05s`）、System E2E 4 组并行 `2m49s`（原 `9m18s`，缓存浏览器准备 `~3.3s`）、CodeQL Python `2m37s`（原 `4m51s`）、Backend 合并 `37s`（原 `1m36s`） |
 
-远端 CI 采用 PR 并行触发 `ci.yml`（6 个按 `shard_durations.json` LPT 均衡分配的后端分片 + 本地权威 `coverage_gate` + 契约 + Web 质量 + 快速安全门）与适用 `deep-ci.yml`（共享单次 `deep-web-build` 的 11 旅程 Playwright `system-e2e` + `container-smoke` + CodeQL），由服务端 `ditto-main` Ruleset 统一守门。
+远端 CI 采用 PR 并行触发 `ci.yml`（6 个按 `shard_durations.json` LPT 均衡分配的后端分片 + 并行 `golden-snapshot` + 独立 `marker-dump` + 本地权威 `coverage_gate` + 契约 + 3 分片 `web-shards` / `web-quality` 原生 V8 合并 + 快速安全门）与适用 `deep-ci.yml`（共享单次 `deep-web-build` 的 4 组并行 `system-e2e` + `system-e2e-verify` + 独立并行 `backend-capacity` + `container-smoke` + 按变更栈收敛生产范围的 CodeQL），由服务端 `ditto-main` Ruleset 统一守门。
 
 ## 本地工具的独立路径
 

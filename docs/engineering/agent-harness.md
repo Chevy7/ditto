@@ -9,12 +9,14 @@ AGENTS.md                    跨宿主共享根指令
 packages/*/AGENTS.md         包级约束
 .agents/skills/              Skills 唯一编辑源
 tooling/agent_harness/       验证、hooks 和测试
-  policy.py                  共享命令/路径策略与本地 JSONL 遥测（Py3.9+ stdlib）
+  policy.py                  共享命令/路径策略、组合义务并集与本地 JSONL 遥测（Py3.9+ stdlib）
   interactive.py             Codex/ZCode 同步 hook 入口（Py3.9+ stdlib）
-  impact_scope.py            原生 tach Python 影响图与 Web depcruise 影响范围
-  runner.py                  check-changed 与 affected 阶梯执行器
+  impact_scope.py            原生 tach Python 影响图（含 __init__.py 子模块闭包与内容校验图缓存）与 Web depcruise 影响范围
+  full_check.py              三阶段本地全量编排（十秒纯静态屏障、统一并发预算测试池与精确 nodeid 差集去重）
+  runner.py                  check-changed、pre-push 与 verify-push 阶梯执行器
+  shadow_receipt.py          闭合输入影子验证收据记录器（只记录不跳步）
   lease.py                   common-dir 单写者 lease
-tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（main_evidence.py）
+tooling/ci/                  双层 CI 选择器（ci.py）、主干证据（main_evidence.py）、Linux 浏览器依赖校验（playwright_linux_deps.py）与系统 E2E 分组校验（system_e2e_groups.py）
 .codex/hooks.json            Codex 薄适配
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
@@ -52,7 +54,7 @@ validator 按 [Agent Skills 开放规范](https://agentskills.io/specification)�
 
 **跨宿主使用**。从仓库根打开项目时，显式核对根目录和改动路径上的 `AGENTS.md`，按任务读取 `.agents/skills/` 中的相关技能。宿主可能只加载根指令。未加载 Codex 或 ZCode hooks 的宿主按同一流程显式运行 `task check-changed` 和送审前的 `task verify-push`。加 `-- --format json` 可获取失败摘要和定向复现命令。Git hooks 与远端适用的 `CI gate`、`Deep CI gate` 继续生效。
 
-`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
+`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，记录时间戳、候选短 `HEAD` SHA/脏标记、事件类型、宿主/命中规则、分阶段耗时、首错阶段与 `first_actionable_ms`、选测比例与总耗时，零敏感信息与零外传）。
 
 同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
 PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
@@ -75,8 +77,9 @@ task check-changed
 
 - 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
-- `skills` 包括项目技能文本和元数据、各级 `AGENTS.md` 及指定工程文档。普通文件仅运行 `task harness-validate`，检查结构、仓内链接与锚点。
-- `root`、`harness` 和 `unknown` 默认运行 `task check`，其中包含 `task harness-check`。例如同时改动 `apps/web/src/api/transport.ts` 和 `AGENTS.md` 会归入 `root`。
+- `skills` 包括项目技能文本和元数据、各级 `AGENTS.md` 及指定工程文档。普通 `100644` 文件仅累加 `harness_validate`（运行 `task harness-validate`，检查结构、仓内链接与锚点）。
+- **组合式验证义务单调并集（local-229 V2）**：`policy.compute_obligations` 按路径逐项累加原子义务集合（`backend_affected` / `web_affected` / `harness_validate` / `tooling_tests` / `contract_gate` / `pit_gate` / `system_e2e` / `full_check_escalation`），满足 $\text{Obligations}(A \cup B) \supseteq \text{Obligations}(A) \cup \text{Obligations}(B)$。代码改动同时更新普通 `AGENTS.md` 或技能文本时仅正交追加 `harness-validate` 而不再引爆 `root` 全栈检查；若同时触及契约/高危路径与未知/根级路径，既触发 `full_check_escalation` 也绝不丢失 `contract_gate`、`pit_gate` 或 `system_e2e`。`--dry-run` 同步展示 `obligations`、`trigger_paths` 与 `escalation_reasons`。
+- `root`、`harness` 和 `unknown` 默认运行 `task check`（拆分为十秒级纯静态 Fail-Fast 阶段 `task check-static` 与受控并发预算的 `task check-tests`），其中包含 `task harness-check`。
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
 - Web `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 是产品/设计权威源，改动时归入 `web` 范围触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
@@ -85,30 +88,39 @@ task check-changed
   触及 `apps/web/src/routes/`、文件不在依赖图里或巡航失败时回退至只读 `task web-static-check`（内含 `web-type-check` → `routes:check && tsc -b`，绝不暗改 `routeTree.gen.ts`）+ `task web-test`。
 - 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach.extension.DependentMap`）——
   改动模块的全部（传递）导入方（含测试树内经 `conftest.py` `sys.path` 导入的辅助模块）、
+  CPython 父包初始化语义下 `pkg/__init__.py` 对应的全部子模块消费者并集（零入度叶模块精确收敛而不误炸整包，已删/改名路径自动计算基线+候选双侧图闭包）、
   改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
   `conftest.py`）所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
   import 的模块；非代码输入
-  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。选中文件做**单次合并**的
-  `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
+  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。模块依赖图结果经全量文件内容/模式/未跟踪文件与配置 SHA-256 校验缓存于 `.cache/ditto-agent-harness/impact_graph_cache.json`（命中规划 `~0.14s–0.20s`，单字节篡改或新增未跟踪文件即刻失效重建）。选中文件做**单次合并**的
+  `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`，触及生产源码时同步输出本地 PR 改动行覆盖率预览），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
   会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format、
-  全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s）与 `task arch-check`（仅测文件改动跳过 `arch-check`）。先并发完成静态检查阶段，再并发执行测试车道（快车道、PIT 与工具链车道）；结尾汇总各步耗时。执行完整性与统一 JUnit 证据证明：所有通过的测试车道均调用与远端 CI 共用的 `tooling.quality.required_suite_evidence.verify_junit_report`，严格拒绝空测试报告、必测项（PIT 与契约）被跳过以及重复必测掩盖缺项；快车道一个用例都没选中（退出码 5）时升级 `task check`（PIT/tooling 车道退出码 5 不屏蔽快车道核验）。
+  全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s）与 `task arch-check`（仅测文件改动跳过 `arch-check`）。先并发完成静态检查阶段（任一静态失败立即 fail-fast，不启动测试车道），再并发执行测试车道（快车道、PIT 与工具链车道）；结尾汇总各步耗时。执行完整性与统一 JUnit 证据证明：所有通过的测试车道均调用与远端 CI 共用的 `tooling.quality.required_suite_evidence.verify_junit_report`，严格拒绝空测试报告、必测项（PIT 与契约）被跳过以及重复必测掩盖缺项；快车道一个用例都没选中（退出码 5）时升级 `task check`（PIT/tooling 车道退出码 5 不屏蔽快车道核验）。
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
   工作区任意 Python 文件不可读或不可解析时同样 fail closed。
 - `contract`、`contract-high-risk` 和 `cross-stack` 在 `task check` 之外运行 `task test-system`。默认走 `task check` 的范围若含根目录 `tests/` 下的文件，也会追加系统测试。高危路径还会触发 `task pit`。
 - `task check` 与 `task web-quality` 都会调用路由生成器。只读核对路由用 `pnpm --dir apps/web run routes:check`。新工作树可能缺少被 Git 忽略的路由树，按[路由检查指引](../../.agents/skills/ditto-contract-pipeline/references/pipeline-checklist.md#route-freshness)处理。
-- 根配置、Harness 实现、契约和跨栈改动开 PR 前显式运行 `task verify-push -- --full`，依次执行 `task check`、`task test-system` 和 `task pit`。
+- 根配置、Harness 实现、契约和跨栈改动开 PR 前显式运行 `task verify-push -- --full`，按三阶段顺序执行 `task check-static`（十秒纯静态屏障）、`task check-tests -- --include-pit`（受控总并发预算 + 同候选精确 `nodeid` 证据差集去重，仅补跑未在快车道通过的 PIT/契约/串行节点并经 `required_suite_evidence` 核验零遗漏）与 `task test-system`（自动安全复用同候选输入校验一致的 `apps/web/dist`）。
   回放验收：`python -m tooling.agent_harness.replay --since <sha>`，只凭源码改动的导入关系
   去够作者同提交改过的测试文件，够不到的逐个报告并以非零退出。
 
 显式验证失败返回非零退出码。最终答复必须报告实际执行的检查和失败；
 不能以 Stop 没有阻断作为通过证据。普通讨论和只读任务不应因已有改动自动运行全库门禁。
 
-字节级 change manifest 与成功 receipt 机制已随 2026-09 harness 分层退役
-（#156）：`check-changed` 每次直接对完整 changed set 跑 scope 阶梯，不再写入或
-复用 `<git-dir>/ditto-agent-harness/receipts/`；CI 本来就全量复验。回加条件：
-agent 循环重复验证延迟真实可感时，先加 mtime/hash 级缓存。
+**影子模式闭合输入验证收据（只读观察阶段）**：`tooling/agent_harness/shadow_receipt.py`
+在本地验证运行前后按实际执行步骤推导闭合输入集（全量受管/未跟踪源码、测试、`routeTree.gen.ts`、
+跨目录系统测试夹具种子、监督脚本、契约/配置/工作流/文档/锁文件、行为环境变量白名单、
+平台/已安装工具版本与本地/UTC/上海三时区业务日历日）执行双重内容摘要核验，向
+`.cache/ditto-agent-harness/shadow_receipts.jsonl` 仅记录逐步命中归因、扣除哈希开销后的
+净关键路径省时与假阳性审计事件（可通过 `python -m tooling.agent_harness.shadow_receipt summary`
+查看，`DITTO_HARNESS_SHADOW_RECEIPTS=0` 可关闭；远端 CI 存在任意非空 `CI`/`GITHUB_ACTIONS`
+时自动禁用；起始/结束双哈希本身不覆盖运行中途篡改后又还原的 ABA 窗口）。当前阶段
+`EXECUTION_SKIP_ENABLED = False`，**绝不跳过任何实际测试执行**；正常终止但出现任何一次
+“启动前预测命中而实跑失败”或持久化状态/日志损坏时，立即落盘独立不可压缩哨兵文件并永久标记
+`scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在满足连续 ≥30 个通过的
+不同代码候选、零假阳性、存在真实净省时后经维护者二次明确授权。
 
 hooks 定义或 timeout 修改后，Codex 会要求重新审阅相应定义。代码更新不改写用户的
 enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语义和设计依据见
