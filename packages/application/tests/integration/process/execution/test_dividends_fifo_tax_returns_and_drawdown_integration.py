@@ -18,8 +18,10 @@ import pytest
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.signal_readiness_gate import (
     Wave2AutomationStores,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
 from ditto_application.queries.dividend_actions import AccountTrustQueryService
@@ -35,6 +37,7 @@ from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
@@ -324,7 +327,9 @@ def test_paper_10_for_10_split_50pct_cash_drawdown_replay_exact_local206_b2(
 
     # Peak equity: 2026-05-04 = 40,000; 2026-05-05 = 2000*10 + 20000 = 40,000;
     # 2026-05-06 = 2000*8 + 20000 = 36,000 => drawdown = 4000 / 40000 = 0.10.
-    dd = auto._compute_strategy_drawdown("strat-b2", as_of_date=date(2026, 5, 6))
+    dd = auto.readiness_gate.compute_strategy_drawdown(
+        "strat-b2", clock=QueryClock.post_close(date(2026, 5, 6))
+    )
     assert abs(dd - 0.10) < 1e-9
 
 

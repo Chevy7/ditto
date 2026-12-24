@@ -514,3 +514,51 @@ def test_declarative_descriptor_registry_covers_all_39_lake_datasets() -> None:
         }
     )
     assert hardcoded_keys == []
+
+
+def test_application_package_has_no_monolithic_files_over_2500_lines() -> None:
+    """local-226 A4: Application modules must stay decomposed below 2,500 LOC."""
+    offenders = [
+        f"{path.as_posix()} ({len(path.read_text(encoding='utf-8').splitlines())} LOC)"
+        for path in sorted(Path("packages/application/src").rglob("*.py"))
+        if "__pycache__" not in path.parts
+        and len(path.read_text(encoding="utf-8").splitlines()) > 2500
+    ]
+    assert offenders == []
+
+
+def test_price_limit_fallback_rules_have_single_authority_in_execution() -> None:
+    """local-226 A4: price-limit fallback math lives solely in ditto_execution."""
+    from ditto_execution.reality.price_limits import (
+        compute_price_limit_bounds,
+        resolve_bar_price_limits,
+    )
+
+    assert callable(compute_price_limit_bounds)
+    assert callable(resolve_bar_price_limits)
+
+    forbidden_defs = {"_bar_price_limits", "_compute_etf_price_bounds"}
+    offenders: list[str] = []
+    for file_path in _iter_all_production_python_files():
+        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in forbidden_defs:
+                offenders.append(f"{file_path}:{node.lineno}:{node.name}")
+    assert offenders == []
+
+
+def test_lake_market_lookup_requires_explicit_query_clock() -> None:
+    """local-226 A4: lake_market_lookup never hardcodes QueryClock.post_close."""
+    lookup_path = Path("packages/data/src/ditto_data/services/lake_market_lookup.py")
+    tree = ast.parse(lookup_path.read_text(encoding="utf-8"), filename=str(lookup_path))
+    hardcoded_calls: list[int] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "post_close"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "QueryClock"
+        ):
+            hardcoded_calls.append(node.lineno)
+    assert hardcoded_calls == []

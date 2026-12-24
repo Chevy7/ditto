@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ditto_application.builders.service_factory import StrategyServiceFactory
+from ditto_application.builders.strategy_service_factory import StrategyServiceFactory
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )

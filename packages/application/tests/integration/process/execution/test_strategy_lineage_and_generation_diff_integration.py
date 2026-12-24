@@ -12,14 +12,16 @@ from ditto_application.exceptions import AppNotFoundError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
+from ditto_application.processes.execution.signal_readiness_gate import (
+    Wave2AutomationStores,
+    default_wave2_kill_switch_policy,
+)
 from ditto_application.processes.execution.strategy_generation_diff import (
     RECOMPUTE_SEMANTICS_NOTE,
     ActiveStrategyGenerationDiffService,
 )
 from ditto_application.processes.execution.wave2_signal_automation import (
-    Wave2AutomationStores,
     Wave2EodSignalAutomation,
-    default_wave2_kill_switch_policy,
 )
 from ditto_application.queries.signals import SignalsQueryFacade
 from ditto_application.queries.today_summary import (
@@ -638,14 +640,14 @@ def test_generation_diff_respects_kill_switch_tz_fallback_and_fail_closed_spec(
         stores=Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            reference_store=wave2._reference_store,
-            paper_store=wave2._paper_store,
-            account_journal=wave2._account_journal,
+            reference_store=wave2.paper_executor._reference_store,
+            paper_store=wave2.paper_executor._paper_store,
+            account_journal=wave2.paper_executor._account_journal,
             catalog_store=cat_store,
         ),
-        panel_builder=wave2._panel_builder,
-        lake_query=wave2._lake_query,
-        operate_paper=wave2._operate_paper,
+        panel_builder=wave2.signal_generator._panel_builder,
+        lake_query=wave2.signal_generator._lake_query,
+        operate_paper=wave2.paper_executor._operate_paper,
         kill_switch_policy=default_wave2_kill_switch_policy(),
         clock_fn=lambda: datetime(2026, 3, 20, 12, 30, tzinfo=UTC),
     )

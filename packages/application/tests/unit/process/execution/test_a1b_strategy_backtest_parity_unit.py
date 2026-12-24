@@ -7,13 +7,13 @@ from datetime import UTC, date, datetime, timedelta
 import numpy as np
 import polars as pl
 import pytest
-from ditto_application.processes.execution.fee_override import OverrideFeeModel
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.eod_signal_overlays import (
     _compute_inverse_vol_weights,
     _compute_realized_portfolio_vol_annual,
     _compute_risk_parity_weights,
     _evaluate_regime_overlay,
 )
+from ditto_application.processes.execution.fee_override import OverrideFeeModel
 from ditto_backtest.vectorized.engine import (
     VectorizedBacktestEngine,
     build_panel_from_dataframe,

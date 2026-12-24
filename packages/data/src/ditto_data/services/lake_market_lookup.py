@@ -49,12 +49,12 @@ def latest_series_value_on_or_before[T](
 
 def load_close_prices_on(
     lake_query: LakeQueryService,
-    as_of_date: date,
+    clock: QueryClock,
     *,
     lookback_days: int = 10,
 ) -> dict[InstrumentId, Decimal]:
-    """Read latest PIT-visible close prices on or before ``as_of_date``."""
-    clock = QueryClock.post_close(as_of_date)
+    """Read latest PIT-visible close prices strictly visible at ``clock``."""
+    as_of_date = clock.as_of_date
     start = _clamp_sub_days(as_of_date, lookback_days)
     prices: dict[InstrumentId, Decimal] = {}
     for dataset in ("eq_bar_daily", "etf_bar_daily"):
@@ -113,12 +113,12 @@ def _resolve_industry_label_expr(
 
 def load_industry_map(
     lake_query: LakeQueryService,
-    as_of_date: date,
+    clock: QueryClock,
 ) -> dict[int, str]:
-    """Read PIT-visible Shenwan L1 industry labels as of ``as_of_date``."""
+    """Read PIT-visible Shenwan L1 industry labels at ``clock``."""
     df = lake_query.query(
         "ref_industry_intervals",
-        clock=QueryClock.post_close(as_of_date),
+        clock=clock,
     )
     if df.is_empty() or "instrument_id" not in df.columns:
         return {}
@@ -141,12 +141,12 @@ def load_industry_map(
 def load_industry_history_intervals(
     lake_query: LakeQueryService,
     *,
-    end_date: date,
+    clock: QueryClock,
     instrument_ids: Sequence[int] | None = None,
 ) -> dict[int, list[tuple[date, date | None, str]]]:
-    """Read PIT-visible half-open SW L1 industry intervals up to ``end_date``."""
+    """Read PIT-visible half-open SW L1 industry intervals visible at ``clock``."""
     df = lake_query.query_industry_history(
-        clock=QueryClock.post_close(end_date),
+        clock=clock,
         instrument_ids=instrument_ids,
     )
     if df.is_empty() or "instrument_id" not in df.columns:
@@ -204,10 +204,10 @@ def load_index_weights_history(
     lake_query: LakeQueryService,
     *,
     index_code: str,
-    end_date: date,
+    clock: QueryClock,
 ) -> dict[date, dict[int, float]]:
     """
-    Read PIT-visible ``idx_constituent_weight_monthly`` baskets up to ``end_date``.
+    Read PIT-visible ``idx_constituent_weight_monthly`` baskets at ``clock``.
 
     Intentionally passes ``start_date=None`` so prior-month and prior-year baskets
     (e.g. Dec 31 carried into Jan) are never truncated by year-partition filtering.
@@ -217,7 +217,7 @@ def load_index_weights_history(
         return {}
     df = lake_query.query(
         "idx_constituent_weight_monthly",
-        clock=QueryClock.post_close(end_date),
+        clock=clock,
         start_date=None,
         end_date=None,
     )
@@ -265,14 +265,15 @@ def load_index_weights_history(
 
 def load_market_cap_cny_map(
     lake_query: LakeQueryService,
-    as_of_date: date,
+    clock: QueryClock,
     *,
     lookback_days: int = 10,
 ) -> dict[int, float]:
     """Read PIT-visible total market cap in RMB yuan (Lake v2 native unit)."""
+    as_of_date = clock.as_of_date
     df = lake_query.query(
         "eq_valuation_daily",
-        clock=QueryClock.post_close(as_of_date),
+        clock=clock,
         start_date=_clamp_sub_days(as_of_date, lookback_days),
         end_date=as_of_date,
     )
@@ -299,12 +300,12 @@ def load_raw_close_series(
     *,
     instrument_ids: Sequence[int] | None,
     start_date: date,
-    end_date: date,
+    clock: QueryClock,
 ) -> dict[int, list[tuple[date, Decimal]]]:
-    """Read raw daily close series strictly ``<= end_date`` for ledger valuation."""
+    """Read raw daily close series strictly visible at ``clock``."""
     if instrument_ids is not None and not instrument_ids:
         return {}
-    clock = QueryClock.post_close(end_date)
+    end_date = clock.as_of_date
     out: dict[int, list[tuple[date, Decimal]]] = {}
     for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
@@ -378,10 +379,10 @@ def load_adjusted_close_series(
     *,
     instrument_ids: Sequence[int] | None,
     start_date: date,
-    end_date: date,
+    clock: QueryClock,
 ) -> dict[int, list[tuple[date, float]]]:
     """
-    Read split-adjusted daily close series strictly ``<= end_date``.
+    Read split-adjusted daily close series strictly visible at ``clock``.
 
     Uses ``close * adj_factor`` whenever positive
     adjustment factors are present so splits do not fabricate spurious
@@ -390,7 +391,7 @@ def load_adjusted_close_series(
     """
     if instrument_ids is not None and not instrument_ids:
         return {}
-    clock = QueryClock.post_close(end_date)
+    end_date = clock.as_of_date
     out: dict[int, list[tuple[date, float]]] = {}
     for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
@@ -406,7 +407,7 @@ def load_adjusted_close_series(
 
 def load_adv_20_cny_map(
     lake_query: LakeQueryService,
-    as_of_date: date,
+    clock: QueryClock,
     *,
     instrument_ids: Sequence[int] | None = None,
     window_sessions: int = 20,
@@ -415,7 +416,7 @@ def load_adv_20_cny_map(
     """Read PIT-visible trailing 20-session average daily traded amount (CNY)."""
     if instrument_ids is not None and not instrument_ids:
         return {}
-    clock = QueryClock.post_close(as_of_date)
+    as_of_date = clock.as_of_date
     start = _clamp_sub_days(as_of_date, lookback_calendar_days)
     out: dict[int, float] = {}
     for dataset in ("eq_bar_daily", "etf_bar_daily"):
@@ -510,16 +511,16 @@ def load_cne6_lite_market_panel(
     lake_query: LakeQueryService,
     *,
     start_date: date,
-    end_date: date,
+    clock: QueryClock,
     benchmark_code: str = "000300.SH",
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """
     Assemble a PIT-safe equity panel & benchmark return series for CNE6-Lite.
 
-    Strictly bounded by ``QueryClock.post_close(end_date)`` with backward as-of
-    half-open industry intervals ``[effective_from, effective_to)``.
+    Strictly bounded by ``clock`` with backward as-of half-open industry
+    intervals ``[effective_from, effective_to)``.
     """
-    clock = QueryClock.post_close(end_date)
+    end_date = clock.as_of_date
     eq = lake_query.query(
         "eq_bar_daily",
         clock=clock,

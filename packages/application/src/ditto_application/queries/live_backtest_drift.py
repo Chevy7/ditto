@@ -644,7 +644,7 @@ class LiveBacktestDriftQueryService:
                 self._lake_query,
                 instrument_ids=held_iids,
                 start_date=shift_date_clamped(win_start, -15),
-                end_date=win_end,
+                clock=QueryClock.post_close(win_end),
             )
             if held_iids
             else {}

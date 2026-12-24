@@ -8,6 +8,8 @@ from ditto_application.builders.runtime_builder import (
 from ditto_application.builders.service_factory import (
     BacktestRuntimeBuilder,
     PublishedBacktestRuntime,
+)
+from ditto_application.builders.strategy_service_factory import (
     StrategyServiceFactory,
 )
 

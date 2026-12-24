@@ -65,10 +65,6 @@ from ditto_features.custom_factors import (
 from ditto_features.panel.combiner import FactorCombinerService
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_features.panel.pipeline import FactorLabService
-from ditto_features.panel.strategy_dependencies import (
-    extract_strategies_ast_datasets,
-    extract_strategy_ast_datasets,
-)
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import WorkstationDatabase
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -121,13 +117,17 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
+from ditto_application.processes.execution.signal_readiness_gate import (
+    Wave2AutomationStores,
+    default_wave2_kill_switch_policy,
+    extract_active_strategy_datasets,
+    extract_active_strategy_requirements,
+)
 from ditto_application.processes.execution.strategy_generation_diff import (
     ActiveStrategyGenerationDiffService,
 )
 from ditto_application.processes.execution.wave2_signal_automation import (
-    Wave2AutomationStores,
     Wave2EodSignalAutomation,
-    default_wave2_kill_switch_policy,
 )
 from ditto_application.processes.ingestion.system_actions import (
     BootstrapExecutionConfig,
@@ -383,20 +383,10 @@ def _build_scheduler_signal_callbacks(
         )
 
     def _active_strategy_datasets() -> frozenset[str]:
-        return extract_strategies_ast_datasets(
-            signal_context.strategy_store.list_active()
-        )
+        return extract_active_strategy_datasets(signal_context.strategy_store)
 
     def _active_strategy_requirements() -> tuple[StrategyDatasetRequirement, ...]:
-        return tuple(
-            StrategyDatasetRequirement(
-                strategy_id=spec.strategy_id,
-                strategy_name=spec.name,
-                asset_class=spec.universe.asset_class,
-                required_datasets=extract_strategy_ast_datasets(spec),
-            )
-            for spec in signal_context.strategy_store.list_active()
-        )
+        return extract_active_strategy_requirements(signal_context.strategy_store)
 
     def _emitted_strategy_ids(target_date: date) -> frozenset[str]:
         return frozenset(

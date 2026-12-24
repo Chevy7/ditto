@@ -14,6 +14,8 @@ from ditto_application.builders import service_factory as mod
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.builders.service_factory import (
     BacktestRuntimeBuilder,
+)
+from ditto_application.builders.strategy_service_factory import (
     StrategyServiceFactory,
 )
 from ditto_application.contracts.published_history import (

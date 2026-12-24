@@ -818,8 +818,10 @@ def test_ordinary_rule_descriptions_variants() -> None:
 
 
 def test_etf_price_bounds_and_market_transform_edges() -> None:
+    from ditto_execution.reality.price_limits import compute_price_limit_bounds
+
     # Tiny price where rounded percentage equals previous triggers 1-tick offset.
-    bounds = mod._compute_etf_price_bounds(0.001, 0.05, 0.001)
+    bounds = compute_price_limit_bounds(0.001, 0.05, tick_size=0.001)
     assert bounds["limit_up"] == pytest.approx(0.002)
     assert bounds["limit_down"] == pytest.approx(0.001)
 

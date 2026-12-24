@@ -26,6 +26,7 @@ from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -382,7 +383,9 @@ class SignalsQueryFacade:
         board = request.board
         industry = "Unclassified"
         ind_map = (
-            load_industry_map(self._lake_query, request.as_of_date)
+            load_industry_map(
+                self._lake_query, QueryClock.post_close(request.as_of_date)
+            )
             if request.as_of_date is not None
             else {}
         )
@@ -405,7 +408,9 @@ class SignalsQueryFacade:
             account = self._journal.get_account(request.account_id)
             if account is not None:
                 events = self._journal.list_events(account.account_id)
-                val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
+                val_prices = load_close_prices_on(
+                    self._lake_query, QueryClock.post_close(request.as_of_date)
+                )
                 snap = self._rebuilder.rebuild(
                     account=account,
                     events=events,
@@ -479,7 +484,9 @@ class SignalsQueryFacade:
         events = self._journal.list_events(account_id)
         if not events:
             return {}
-        val_prices = load_close_prices_on(self._lake_query, as_of)
+        val_prices = load_close_prices_on(
+            self._lake_query, QueryClock.post_close(as_of)
+        )
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,

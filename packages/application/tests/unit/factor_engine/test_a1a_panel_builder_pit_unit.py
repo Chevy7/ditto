@@ -165,7 +165,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
 
     # Also verify CNE6-Lite panel lookup fails closed on missing adj_factor
     cne6_panel, _bench = load_cne6_lite_market_panel(
-        lake_query=lake, start_date=d1, end_date=d2
+        lake_query=lake, start_date=d1, clock=QueryClock.post_close(d2)
     )
     cne6_sorted = cne6_panel.sort("trade_date")
     assert cne6_sorted["adj_close"][0] == pytest.approx(100.0)

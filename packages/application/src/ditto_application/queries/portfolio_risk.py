@@ -299,11 +299,12 @@ class PortfolioRiskOverviewQueryService:
         self,
         *,
         scenario_w: Mapping[int, float],
-        as_of_date: date,
+        clock: QueryClock,
         base_note: str | None,
     ) -> str | None:
+        as_of_date = clock.as_of_date
         scen_max_single = max(scenario_w.values(), default=0.0)
-        scen_ind_map = load_industry_map(self._lake_query, as_of_date)
+        scen_ind_map = load_industry_map(self._lake_query, clock)
         scen_ind_weights: dict[str, float] = {}
         for iid, w in scenario_w.items():
             if w <= 0.0:
@@ -396,14 +397,19 @@ class PortfolioRiskOverviewQueryService:
         account_id: str | None,
         as_of_date: date,
         consolidated_manual: bool = False,
+        clock: QueryClock | None = None,
     ) -> PortfolioRiskOverviewView:
         """Compute concentration, exposures, honest tail risk & IC health."""
-        factor_health = self._compute_active_factor_health(as_of_date)
-        val_prices = load_close_prices_on(self._lake_query, as_of_date)
+        resolved_clock = (
+            clock if clock is not None else QueryClock.post_close(as_of_date)
+        )
+        effective_date = resolved_clock.as_of_date
+        factor_health = self._compute_active_factor_health(resolved_clock)
+        val_prices = load_close_prices_on(self._lake_query, resolved_clock)
         resolved_id, snap, account_streams = self._resolve_target_snapshot(
             account_id=account_id,
             consolidated_manual=consolidated_manual,
-            as_of_date=as_of_date,
+            as_of_date=effective_date,
             val_prices=val_prices,
         )
 
@@ -442,8 +448,8 @@ class PortfolioRiskOverviewQueryService:
         risk_positions: list[PositionRiskInput] = []
         weights_by_iid: dict[int, float] = {}
 
-        ind_map = load_industry_map(self._lake_query, as_of_date)
-        mv_map = load_market_cap_cny_map(self._lake_query, as_of_date)
+        ind_map = load_industry_map(self._lake_query, resolved_clock)
+        mv_map = load_market_cap_cny_map(self._lake_query, resolved_clock)
         if total_equity > _EPS:
             cash_weight_pct = round(
                 (float(snap.cash.available) / total_equity) * 100.0, 2
@@ -476,21 +482,21 @@ class PortfolioRiskOverviewQueryService:
         realized_dd = (
             self._compute_consolidated_realized_drawdown(
                 account_streams=account_streams,
-                as_of_date=as_of_date,
+                clock=resolved_clock,
             )
             if len(account_streams) > 1
             else self._compute_realized_account_drawdown(
                 account=account_streams[0][0],
                 events=account_streams[0][1],
-                as_of_date=as_of_date,
+                clock=resolved_clock,
             )
         )
         adj_series = (
             load_adjusted_close_series(
                 self._lake_query,
                 instrument_ids=sorted(weights_by_iid),
-                start_date=shift_date_clamped(as_of_date, -195),
-                end_date=as_of_date,
+                start_date=shift_date_clamped(effective_date, -195),
+                clock=resolved_clock,
             )
             if weights_by_iid
             else {}
@@ -503,7 +509,7 @@ class PortfolioRiskOverviewQueryService:
 
         corr_matrix, liquidity_summary = self._build_overview_corr_and_liquidity(
             risk_positions=risk_positions,
-            as_of_date=as_of_date,
+            clock=resolved_clock,
         )
 
         account_state: RiskAccountState
@@ -612,9 +618,14 @@ class PortfolioRiskOverviewQueryService:
     def recompute_scenario_risk(
         self,
         request: PortfolioRiskScenarioRecomputeInput,
+        *,
+        clock: QueryClock | None = None,
     ) -> PortfolioRiskScenarioRecomputeView:
         """On-demand parametric covariance 95% VaR & 3-tier macro stress recompute."""
-        val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
+        resolved_clock = (
+            clock if clock is not None else QueryClock.post_close(request.as_of_date)
+        )
+        val_prices = load_close_prices_on(self._lake_query, resolved_clock)
         resolved_id, snap, _streams = self._resolve_target_snapshot(
             account_id=request.account_id,
             consolidated_manual=False,
@@ -645,7 +656,7 @@ class PortfolioRiskOverviewQueryService:
         scenario_liq = self._compute_scenario_liquidity(
             scenario_w=scenario_w,
             total_equity=total_equity,
-            as_of_date=request.as_of_date,
+            clock=resolved_clock,
         )
 
         if not ordered_iids:
@@ -677,7 +688,7 @@ class PortfolioRiskOverviewQueryService:
         cov_mat, method_used, sample_days, shrinkage, min_eig, betas, note = (
             self._estimate_scenario_covariance_and_betas(
                 instrument_ids=ordered_iids,
-                as_of_date=request.as_of_date,
+                clock=resolved_clock,
                 window_days=request.window_days,
                 method=request.covariance_method,
             )
@@ -720,7 +731,7 @@ class PortfolioRiskOverviewQueryService:
         )
         final_note = self._build_scenario_kill_switch_note(
             scenario_w=scenario_w,
-            as_of_date=request.as_of_date,
+            clock=resolved_clock,
             base_note=note,
         )
         return PortfolioRiskScenarioRecomputeView(
@@ -754,10 +765,11 @@ class PortfolioRiskOverviewQueryService:
         self,
         *,
         risk_positions: Sequence[PositionRiskInput],
-        as_of_date: date,
+        clock: QueryClock,
     ) -> tuple[HoldingsCorrelationMatrix | None, PortfolioLiquiditySummary | None]:
         if not risk_positions:
             return None, None
+        as_of_date = clock.as_of_date
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
@@ -784,7 +796,7 @@ class PortfolioRiskOverviewQueryService:
             self._lake_query,
             instrument_ids=[p.instrument_id for p in ordered_pos],
             start_date=shift_date_clamped(as_of_date, -190),
-            end_date=as_of_date,
+            clock=clock,
         )
         corr_matrix = compute_holdings_correlation_matrix(
             instruments=instruments_spec,
@@ -794,7 +806,7 @@ class PortfolioRiskOverviewQueryService:
         )
         adv_map = load_adv_20_cny_map(
             self._lake_query,
-            as_of_date,
+            clock,
             instrument_ids=[p.instrument_id for p in ordered_pos],
         )
         liq_inputs = tuple(
@@ -909,7 +921,7 @@ class PortfolioRiskOverviewQueryService:
         *,
         scenario_w: Mapping[int, float],
         total_equity: float,
-        as_of_date: date,
+        clock: QueryClock,
     ) -> PortfolioLiquiditySummary | None:
         if not scenario_w or total_equity <= _EPS:
             return None
@@ -917,8 +929,8 @@ class PortfolioRiskOverviewQueryService:
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
-        ind_map = load_industry_map(self._lake_query, as_of_date)
-        adv_map = load_adv_20_cny_map(self._lake_query, as_of_date, instrument_ids=iids)
+        ind_map = load_industry_map(self._lake_query, clock)
+        adv_map = load_adv_20_cny_map(self._lake_query, clock, instrument_ids=iids)
         liq_inputs = tuple(
             PositionLiquidityInput(
                 instrument_id=iid,
@@ -938,14 +950,15 @@ class PortfolioRiskOverviewQueryService:
         self,
         *,
         instrument_ids: Sequence[int],
-        as_of_date: date,
+        clock: QueryClock,
         window_days: int,
         cal_pad: int,
     ) -> tuple[np.ndarray, int, float | None, float] | None:
+        as_of_date = clock.as_of_date
         panel, bench_df = load_cne6_lite_market_panel(
             self._lake_query,
             start_date=shift_date_clamped(as_of_date, -max(cal_pad, 380)),
-            end_date=as_of_date,
+            clock=clock,
         )
         if panel.is_empty():
             return None
@@ -1016,7 +1029,7 @@ class PortfolioRiskOverviewQueryService:
         self,
         *,
         instrument_ids: Sequence[int],
-        as_of_date: date,
+        clock: QueryClock,
         window_days: int,
         method: Literal["cne6_lite", "ledoit_wolf"],
     ) -> tuple[
@@ -1028,25 +1041,26 @@ class PortfolioRiskOverviewQueryService:
         tuple[float, ...],
         str | None,
     ]:
+        as_of_date = clock.as_of_date
         note: str | None = None
         cal_pad = max(window_days * 2, 200)
         adj_series = load_adjusted_close_series(
             self._lake_query,
             instrument_ids=instrument_ids,
             start_date=shift_date_clamped(as_of_date, -cal_pad),
-            end_date=as_of_date,
+            clock=clock,
         )
         betas = self._estimate_asset_betas(
             instrument_ids=instrument_ids,
             adj_series=adj_series,
-            as_of_date=as_of_date,
+            clock=clock,
             lookback_cal_days=cal_pad,
         )
 
         if method == "cne6_lite":
             cne6_res = self._try_cne6_lite_covariance(
                 instrument_ids=instrument_ids,
-                as_of_date=as_of_date,
+                clock=clock,
                 window_days=window_days,
                 cal_pad=cal_pad,
             )
@@ -1096,14 +1110,14 @@ class PortfolioRiskOverviewQueryService:
     def _load_csi300_returns(
         self,
         *,
-        as_of_date: date,
+        clock: QueryClock,
         lookback_cal_days: int,
     ) -> dict[date, float]:
+        as_of_date = clock.as_of_date
         mkt_rets: dict[date, float] = {}
         csi_iid = self._lake_query.reference_store.resolve_instrument_id("000300.SH")
         if csi_iid is None:
             return mkt_rets
-        clock = QueryClock.post_close(as_of_date)
         idx_df = self._lake_query.query(
             "idx_bar_daily",
             clock=clock,
@@ -1135,11 +1149,11 @@ class PortfolioRiskOverviewQueryService:
         *,
         instrument_ids: Sequence[int],
         adj_series: Mapping[int, Sequence[tuple[date, float]]],
-        as_of_date: date,
+        clock: QueryClock,
         lookback_cal_days: int,
     ) -> tuple[float, ...]:
         mkt_rets = self._load_csi300_returns(
-            as_of_date=as_of_date, lookback_cal_days=lookback_cal_days
+            clock=clock, lookback_cal_days=lookback_cal_days
         )
         out_betas: list[float] = []
         for iid in instrument_ids:
@@ -1172,8 +1186,9 @@ class PortfolioRiskOverviewQueryService:
         *,
         account: AccountDefinition,
         events: tuple[AccountEvent, ...],
-        as_of_date: date,
+        clock: QueryClock,
     ) -> RealizedAccountDrawdownSummary:
+        as_of_date = clock.as_of_date
         cutoff = as_of_date.isoformat()
         visible = tuple(e for e in events if e.trade_date <= cutoff)
         effective = resolve_effective_events(visible)
@@ -1206,7 +1221,7 @@ class PortfolioRiskOverviewQueryService:
                 self._lake_query,
                 instrument_ids=held_iids,
                 start_date=shift_date_clamped(inception, -10),
-                end_date=as_of_date,
+                clock=clock,
             )
             if held_iids
             else {}
@@ -1239,8 +1254,9 @@ class PortfolioRiskOverviewQueryService:
         self,
         *,
         account_streams: Sequence[tuple[AccountDefinition, tuple[AccountEvent, ...]]],
-        as_of_date: date,
+        clock: QueryClock,
     ) -> RealizedAccountDrawdownSummary:
+        as_of_date = clock.as_of_date
         cutoff = as_of_date.isoformat()
         visible_streams: list[
             tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
@@ -1279,7 +1295,7 @@ class PortfolioRiskOverviewQueryService:
                 self._lake_query,
                 instrument_ids=held_iids,
                 start_date=shift_date_clamped(inception, -10),
-                end_date=as_of_date,
+                clock=clock,
             )
             if held_iids
             else {}
@@ -1313,8 +1329,9 @@ class PortfolioRiskOverviewQueryService:
         return compute_realized_account_max_drawdown(points)
 
     def _compute_active_factor_health(
-        self, as_of_date: date
+        self, clock: QueryClock
     ) -> tuple[FactorHealthLight, ...]:
+        as_of_date = clock.as_of_date
         factor_health: list[FactorHealthLight] = []
         for spec in self._strategy_store.list_active():
             u = spec.universe
@@ -1357,7 +1374,7 @@ class PortfolioRiskOverviewQueryService:
                         eval_out = self._factor_lab.evaluate(
                             FactorEvaluationRequest(
                                 expression=expr,
-                                clock=QueryClock.post_close(as_of_date),
+                                clock=clock,
                                 start_date=shift_date_clamped(as_of_date, -430),
                                 end_date=as_of_date,
                                 asset_class=u.asset_class,

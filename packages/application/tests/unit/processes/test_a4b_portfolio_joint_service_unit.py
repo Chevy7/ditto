@@ -21,7 +21,7 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     _slice_panel,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.eod_signal_overlays import (
     _load_peak_and_latest_closes,
 )
 from ditto_application.processes.strategy.portfolio_service import (
@@ -41,6 +41,7 @@ from ditto_data.ingestion.wave_scheduler import (
 )
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.specs.lifecycle import StrategyLifecycleError
 from ditto_strategy.specs.portfolio_store import (
     StrategyPortfolio,
@@ -512,7 +513,7 @@ def test_wave2_trailing_stop_fails_closed_on_missing_adj_factor() -> None:
     peaks, latest = _load_peak_and_latest_closes(
         lake_query,
         entry_date_by_iid={101: date(2026, 6, 1), 102: date(2026, 6, 1)},
-        signal_date=date(2026, 6, 2),
+        clock=QueryClock.post_close(date(2026, 6, 2)),
     )
     assert peaks[101] == pytest.approx(20.0)
     # Missing/zero adj_factor on 2026-06-02 fails closed (never falls back to raw).

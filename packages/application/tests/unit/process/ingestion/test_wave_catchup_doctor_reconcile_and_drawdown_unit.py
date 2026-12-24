@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.signal_readiness_gate import (
     _load_daily_closes_by_date,
 )
 from ditto_apps.jobs.scheduler import (
@@ -304,7 +304,7 @@ def test_t22_b3_load_daily_closes_fails_closed_on_lake_query_exception() -> None
             cast(LakeQueryService, _BrokenLake()),
             instrument_ids=[101],
             start_date=date(2026, 6, 1),
-            end_date=date(2026, 6, 12),
+            clock=QueryClock.post_close(date(2026, 6, 12)),
         )
 
 

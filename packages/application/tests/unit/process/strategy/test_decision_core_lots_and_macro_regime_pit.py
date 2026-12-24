@@ -19,7 +19,7 @@ import pytest
 from ditto_application.processes.execution.dual_speed_backtest import (
     _append_defensive_etf_column,
 )
-from ditto_application.processes.execution.wave2_signal_automation import (
+from ditto_application.processes.execution.eod_signal_overlays import (
     _compute_target_weights as wave2_compute_target_weights,
 )
 from ditto_application.processes.strategy.track2_runner import (

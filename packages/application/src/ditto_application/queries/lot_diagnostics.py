@@ -109,7 +109,8 @@ class LotSizeDiagnosticsQueryService:
             ]
             if not accounts:
                 return _DEFAULT_PROMOTION_NAV_CNY
-            snaps = [self._rebuild_snapshot(a.account_id, as_of_date) for a in accounts]
+            clock = QueryClock.post_close(as_of_date)
+            snaps = [self._rebuild_snapshot(a.account_id, clock) for a in accounts]
             total = float(
                 consolidate_portfolio_snapshots(
                     snaps,
@@ -122,17 +123,19 @@ class LotSizeDiagnosticsQueryService:
         acct = self._account_journal.get_account(account_id)
         if acct is None:
             raise AppNotFoundError(f"account not found: {account_id}")
-        snap = self._rebuild_snapshot(account_id, as_of_date)
+        snap = self._rebuild_snapshot(account_id, QueryClock.post_close(as_of_date))
         total = float(snap.total_value)
         return total if total > 0.0 else _DEFAULT_PROMOTION_NAV_CNY
 
-    def _rebuild_snapshot(self, account_id: str, as_of_date: date) -> PortfolioSnapshot:
+    def _rebuild_snapshot(
+        self, account_id: str, clock: QueryClock
+    ) -> PortfolioSnapshot:
         if self._account_journal is None:
             raise AppNotFoundError(f"account journal unavailable: {account_id}")
         acct = self._account_journal.get_account(account_id)
         if acct is None:
             raise AppNotFoundError(f"account not found: {account_id}")
-        cutoff = as_of_date.isoformat()
+        cutoff = clock.as_of_date.isoformat()
         events = tuple(
             ev
             for ev in self._account_journal.list_events(account_id)
@@ -141,7 +144,7 @@ class LotSizeDiagnosticsQueryService:
         iids = sorted(
             {int(ev.instrument_id) for ev in events if ev.instrument_id is not None}
         )
-        prices = self._load_latest_raw_closes(iids, as_of_date)
+        prices = self._load_latest_raw_closes(iids, clock)
         return self._rebuilder.rebuild(
             account=acct,
             events=events,
@@ -152,17 +155,18 @@ class LotSizeDiagnosticsQueryService:
     def _load_latest_raw_closes(
         self,
         instrument_ids: Sequence[int],
-        as_of_date: date,
+        clock: QueryClock,
     ) -> dict[InstrumentId, Decimal]:
         if not instrument_ids:
             return {}
+        as_of_date = clock.as_of_date
         unique_ids = list(dict.fromkeys(instrument_ids))
         start_d = as_of_date - timedelta(days=20)
         series = load_raw_close_series(
             self._lake_query,
             instrument_ids=unique_ids,
             start_date=start_d,
-            end_date=as_of_date,
+            clock=clock,
         )
         out: dict[InstrumentId, Decimal] = {}
         for iid, pts in series.items():
@@ -184,7 +188,7 @@ class LotSizeDiagnosticsQueryService:
             try:
                 cb_df = self._lake_query.query(
                     "cb_bar_daily",
-                    clock=QueryClock.post_close(as_of_date),
+                    clock=clock,
                     start_date=start_d,
                     end_date=as_of_date,
                     instrument_ids=missing_cb_ids,
@@ -222,7 +226,9 @@ class LotSizeDiagnosticsQueryService:
         missing_price_ids = [
             it.instrument_id for it in items if it.price is None or it.price <= 0.0
         ]
-        lake_prices = self._load_latest_raw_closes(missing_price_ids, as_of_date)
+        lake_prices = self._load_latest_raw_closes(
+            missing_price_ids, QueryClock.post_close(as_of_date)
+        )
 
         targets: list[LotDiscretizationTarget] = []
         for it in items:
@@ -326,7 +332,9 @@ class LotSizeDiagnosticsQueryService:
             ]
             # Deterministic sample: pick up to top_n instruments with valid raw closes
             sample_ids = [row.instrument_id for row in candidates[: max(top_n * 3, 40)]]
-            sample_prices = self._load_latest_raw_closes(sample_ids, as_of_date)
+            sample_prices = self._load_latest_raw_closes(
+                sample_ids, QueryClock.post_close(as_of_date)
+            )
             priced = [
                 (iid, float(sample_prices[InstrumentId(iid)]))
                 for iid in sample_ids

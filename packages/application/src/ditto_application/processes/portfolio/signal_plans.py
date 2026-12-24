@@ -24,6 +24,7 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.errors import SignalPlanConflictError
 from ditto_execution.signal_vetoes import SignalVetoStorePort
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import (
@@ -907,7 +908,7 @@ class SignalBatchSimulationService:
             else max(evt.trade_date for evt in events)
         )
         val_prices = (
-            load_close_prices_on(self._lake_query, as_of_date)
+            load_close_prices_on(self._lake_query, QueryClock.post_close(as_of_date))
             if as_of_date is not None
             else {}
         )
@@ -937,7 +938,7 @@ class SignalBatchSimulationService:
         holdings: tuple[BatchHoldingRequest, ...] | None,
     ) -> tuple[float, float, tuple[BatchHoldingInput, ...], dict[int, str]]:
         ind_map = (
-            load_industry_map(self._lake_query, as_of_date)
+            load_industry_map(self._lake_query, QueryClock.post_close(as_of_date))
             if as_of_date is not None
             else {}
         )
