@@ -79,7 +79,7 @@ export function SignalsPage(props: SignalsPageProps = {}) {
 			? `historical:${clockAsOfDate ?? ""}:${clockPhase}`
 			: clockLiveDate === initialLiveDateRef.current
 				? "live:initial"
-				: `live:${clockLiveDate ?? "init"}:${clockPhase}`;
+				: `live:${clockLiveDate ?? "init"}`;
 
 	return <SignalsPageSession key={sessionKey} {...props} />;
 }
@@ -713,7 +713,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 					isHistoricalReadOnly={isHistoricalReadOnly}
 					isSubmitting={wb.vetoMutation.isPending}
 					onUpdateDraft={wb.setVetoDraft}
-					onClose={() => wb.setVetoDraft(null)}
+					onClose={wb.clearVetoDraft}
 					onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
 				/>
 			)}
@@ -821,7 +821,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 						isHistoricalReadOnly={isHistoricalReadOnly}
 						isSubmitting={wb.vetoMutation.isPending}
 						onUpdateDraft={wb.setVetoDraft}
-						onClose={() => wb.setVetoDraft(null)}
+						onClose={wb.clearVetoDraft}
 						onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
 					/>
 				)}

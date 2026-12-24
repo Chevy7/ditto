@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
 import {
 	type BatchSignalItemRequest,
@@ -55,10 +55,24 @@ export function useSignalsBatchBasket({
 	onFeedback,
 }: UseSignalsBatchBasketOptions) {
 	const batchSimSeqRef = useRef(0);
+	const effectiveManualIdRef = useRef(effectiveManualId);
+	effectiveManualIdRef.current = effectiveManualId;
+	const signalDateRef = useRef(signalDate);
+	signalDateRef.current = signalDate;
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
 	const [batchRevision, setBatchRevision] = useState(0);
+	const batchRevisionRef = useRef(batchRevision);
+	batchRevisionRef.current = batchRevision;
 	const [batchSimResult, setBatchSimResult] = useState<BatchSimulateResponse | null>(null);
+
+	// Invalidate stale batch simulation whenever active Manual account hydrates/switches or date changes
+	useEffect(() => {
+		void effectiveManualId;
+		void signalDate;
+		batchSimSeqRef.current += 1;
+		setBatchSimResult(null);
+	}, [effectiveManualId, signalDate]);
 
 	const buildBatchItemForRow = useCallback(
 		(row: TodaySignalRowResponse): BatchSignalItemRequest => {
@@ -115,6 +129,8 @@ export function useSignalsBatchBasket({
 	);
 
 	const toggleBatchSelection = useCallback((signalId: string) => {
+		batchSimSeqRef.current += 1;
+		setBatchSimResult(null);
 		setBatchRevision((rev) => rev + 1);
 		setBatchSelectedIds((prev) =>
 			prev.includes(signalId) ? prev.filter((id) => id !== signalId) : [...prev, signalId],
@@ -122,17 +138,26 @@ export function useSignalsBatchBasket({
 	}, []);
 
 	const removeFromBatch = useCallback((signalId: string) => {
+		batchSimSeqRef.current += 1;
+		setBatchSimResult(null);
 		setBatchSelectedIds((prev) => prev.filter((id) => id !== signalId));
 	}, []);
 
 	const restoreToBatch = useCallback((signalId: string) => {
+		batchSimSeqRef.current += 1;
+		setBatchSimResult(null);
 		setBatchSelectedIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
 	}, []);
 
 	const batchSimulateMutation = useMutation({
-		mutationFn: async (items: readonly BatchSignalItemRequest[]) => {
-			const reqSeq = ++batchSimSeqRef.current;
-			const res = await batchSimulateSignals({
+		onMutate: () => ({
+			reqSeq: ++batchSimSeqRef.current,
+			reqAccountId: effectiveManualId,
+			reqSignalDate: signalDate,
+			reqRevision: batchRevision,
+		}),
+		mutationFn: async (items: readonly BatchSignalItemRequest[]) =>
+			batchSimulateSignals({
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
 				starting_cash: effectiveStartingCash,
@@ -140,14 +165,28 @@ export function useSignalsBatchBasket({
 				items: [...items],
 				focus_plan_id: selectedPlan?.plan_id ?? null,
 				focus_instrument_id: selectedSignal?.instrument_id ?? null,
-			});
-			return { reqSeq, res };
-		},
-		onSuccess: ({ reqSeq, res }) => {
-			if (reqSeq !== batchSimSeqRef.current) return;
+			}),
+		onSuccess: (res, _items, context) => {
+			if (
+				!context ||
+				context.reqSeq !== batchSimSeqRef.current ||
+				context.reqAccountId !== effectiveManualIdRef.current ||
+				context.reqSignalDate !== signalDateRef.current ||
+				context.reqRevision !== batchRevisionRef.current
+			) {
+				return;
+			}
 			setBatchSimResult(res);
 		},
-		onError: (err) => {
+		onError: (err, _items, context) => {
+			if (
+				!context ||
+				context.reqSeq !== batchSimSeqRef.current ||
+				context.reqAccountId !== effectiveManualIdRef.current ||
+				context.reqSignalDate !== signalDateRef.current
+			) {
+				return;
+			}
 			onFeedback({ kind: "error", text: `批量试算失败：${describeApiError(err)}` });
 		},
 	});

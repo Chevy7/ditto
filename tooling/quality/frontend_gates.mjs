@@ -55,6 +55,25 @@ export function hasSprintCodenameFilename(relativeWebPath) {
 	return SPRINT_CODENAME_FILENAME.test(base);
 }
 
+function collectBindingNames(pattern, out) {
+	if (!pattern || typeof pattern !== "object") return;
+	if (pattern.type === "Identifier" && typeof pattern.value === "string") {
+		out.push(pattern.value);
+	} else if (pattern.type === "ObjectPattern") {
+		for (const prop of pattern.properties ?? []) {
+			if (prop.type === "KeyValuePatternProperty") collectBindingNames(prop.value, out);
+			else if (prop.type === "AssignmentPatternProperty") collectBindingNames(prop.key, out);
+			else if (prop.type === "RestElement") collectBindingNames(prop.argument, out);
+		}
+	} else if (pattern.type === "ArrayPattern") {
+		for (const elem of pattern.elements ?? []) collectBindingNames(elem, out);
+	} else if (pattern.type === "AssignmentPattern") {
+		collectBindingNames(pattern.left, out);
+	} else if (pattern.type === "RestElement") {
+		collectBindingNames(pattern.argument, out);
+	}
+}
+
 export function findLeakedFeatureBarrelExports(source, ext = ".ts") {
 	if (!TS_EXTS.has(ext)) return [];
 	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
@@ -64,15 +83,20 @@ export function findLeakedFeatureBarrelExports(source, ext = ".ts") {
 			leaked.push(`* from ${stmt.source?.value ?? "unknown"}`);
 		} else if (stmt.type === "ExportNamedDeclaration") {
 			for (const spec of stmt.specifiers ?? []) {
+				if (spec.type === "ExportNamespaceSpecifier") {
+					leaked.push(`* as ${spec.name?.value ?? "unknown"} from ${stmt.source?.value ?? "unknown"}`);
+					continue;
+				}
 				const name = spec.exported?.value ?? spec.orig?.value;
 				if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
 			}
 		} else if (stmt.type === "ExportDeclaration") {
 			const decl = stmt.declaration;
 			if (decl?.type === "VariableDeclaration") {
-				for (const item of decl.declarations ?? []) {
-					const name = item.id?.value;
-					if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+				const names = [];
+				for (const item of decl.declarations ?? []) collectBindingNames(item.id, names);
+				for (const name of names) {
+					if (LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
 				}
 			} else {
 				const name = decl?.identifier?.value ?? decl?.id?.value;

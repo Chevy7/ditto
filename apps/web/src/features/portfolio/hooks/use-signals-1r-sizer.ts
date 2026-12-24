@@ -193,11 +193,13 @@ export function useSignals1RSizer({
 	);
 
 	const sizeMutation = useMutation({
+		onMutate: () => ({
+			reqSeq: ++sizeRequestSeqRef.current,
+			reqSignalId: selectedSignal?.signal_id ?? null,
+			reqAccountId: effectiveManualId,
+			reqSignalDate: signalDate,
+		}),
 		mutationFn: async (input: PreTrade1RCalcInput) => {
-			const reqSeq = ++sizeRequestSeqRef.current;
-			const reqSignalId = selectedSignal?.signal_id ?? null;
-			const reqAccountId = effectiveManualId;
-			const reqSignalDate = signalDate;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
 				total_capital: input.totalCapital,
 				risk_rate: input.riskPct,
@@ -205,11 +207,11 @@ export function useSignals1RSizer({
 				stop_price: input.stopPrice,
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
-				as_of_date: reqSignalDate,
+				as_of_date: signalDate,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;
-			if (reqAccountId) payload.account_id = reqAccountId;
+			if (effectiveManualId) payload.account_id = effectiveManualId;
 			const res = await sizePreTrade1R(payload);
 			const mapped: PreTrade1RServerResult = {
 				lotStep: res.lot_step,
@@ -229,14 +231,15 @@ export function useSignals1RSizer({
 					postBuyWeightPct: Number(b.post_buy_weight) * 100,
 				})),
 			};
-			return { reqSeq, reqSignalId, reqAccountId, reqSignalDate, mapped };
+			return mapped;
 		},
-		onSuccess: ({ reqSeq, reqSignalId, reqAccountId, reqSignalDate, mapped }) => {
+		onSuccess: (mapped, _input, context) => {
 			if (
-				reqSeq !== sizeRequestSeqRef.current ||
-				reqSignalId !== selectedSignalIdRef.current ||
-				reqAccountId !== effectiveManualIdRef.current ||
-				reqSignalDate !== signalDateRef.current
+				!context ||
+				context.reqSeq !== sizeRequestSeqRef.current ||
+				context.reqSignalId !== selectedSignalIdRef.current ||
+				context.reqAccountId !== effectiveManualIdRef.current ||
+				context.reqSignalDate !== signalDateRef.current
 			) {
 				return;
 			}
@@ -246,7 +249,16 @@ export function useSignals1RSizer({
 				text: `1R 服务端试算完成：建议 ${mapped.suggestedShares} 股，${mapped.instrumentIndustry} 买入后占比 ${mapped.postBuyIndustryWeightPct.toFixed(1)}%。`,
 			});
 		},
-		onError: (err) => {
+		onError: (err, _input, context) => {
+			if (
+				!context ||
+				context.reqSeq !== sizeRequestSeqRef.current ||
+				context.reqSignalId !== selectedSignalIdRef.current ||
+				context.reqAccountId !== effectiveManualIdRef.current ||
+				context.reqSignalDate !== signalDateRef.current
+			) {
+				return;
+			}
 			onFeedback({ kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
 		},
 	});

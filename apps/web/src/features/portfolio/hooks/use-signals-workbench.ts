@@ -443,6 +443,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		recordFillMutation: sizer.recordFillMutation,
 		vetoDraft: veto.vetoDraft,
 		setVetoDraft: veto.setVetoDraft,
+		clearVetoDraft: veto.clearVetoDraft,
 		vetoPreviewResult: veto.vetoPreviewResult,
 		openVetoForRow: veto.openVetoForRow,
 		vetoMutation: veto.vetoMutation,

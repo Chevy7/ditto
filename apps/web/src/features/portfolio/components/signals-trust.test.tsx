@@ -366,10 +366,82 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 
 		// Real cross-day rollover (2026-10-16 -> 2026-10-17) DOES declaratively reset stale drafts
 		act(() => {
-			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "POST_CLOSE");
+			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "PRE_OPEN");
 		});
 		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
 		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-17");
+
+		// Advancing same-day live phase (PRE_OPEN -> POST_CLOSE) on the rolled-over day preserves active drafts consistently
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "POST_CLOSE");
+		});
+		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+	});
+
+	it("ignores stale rejected veto preview so a slower Row A error cannot clear Row B's veto block", async () => {
+		const rowB = {
+			...SAMPLE_SIGNAL,
+			signal_id: "sig-13",
+			instrument_id: 1000013,
+			ticker: "600519.SH",
+			name: "贵州茅台",
+		};
+		let rejectRowA: (() => void) | null = null;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL, rowB],
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/signals/veto/preview", async ({ request }) => {
+				const body = (await request.json()) as { target?: { instrument_id?: number } };
+				if (body.target?.instrument_id === SAMPLE_SIGNAL.instrument_id) {
+					await new Promise<void>((resolve) => {
+						rejectRowA = resolve;
+					});
+					return HttpResponse.json({ detail: "upstream timeout" }, { status: 503 });
+				}
+				return HttpResponse.json({
+					data: {
+						mode: "single_view",
+						can_veto: false,
+						block_reason: "已有待登记成交腿，禁止整笔否决",
+						released_cash: "0.00",
+						remaining_batch_count: 0,
+						before_cash_after: "100000.00",
+						after_cash_after: "100000.00",
+						before_industry_weight: 0.1,
+						after_industry_weight: 0.1,
+						target_industry: "食品饮料",
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600519\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Open veto on Row A (slow failing preview), then switch to Row B (fast blocked preview)
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
+		await waitFor(() => expect(rejectRowA).not.toBeNull());
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-13"));
+		expect(await screen.findByText(/已有待登记成交腿，禁止整笔否决/)).toBeInTheDocument();
+		expect(screen.getByTestId("signal-veto-submit")).toBeDisabled();
+
+		// Stale Row A rejection arrives late -> Row B's block reason and disabled submit MUST stay intact
+		act(() => {
+			rejectRowA?.();
+		});
+		await waitFor(() => expect(screen.getByText(/已有待登记成交腿，禁止整笔否决/)).toBeInTheDocument());
+		expect(screen.getByTestId("signal-veto-submit")).toBeDisabled();
 	});
 
 	it("discards stale in-flight 1R server sizing response after switching Manual account", async () => {

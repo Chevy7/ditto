@@ -70,15 +70,15 @@ export function useSignalsVetoController({
 	}, [effectiveManualId, signalDate, vetoDraft]);
 
 	const vetoPreviewMutation = useMutation({
+		onMutate: () => ({ reqSeq: ++vetoPreviewSeqRef.current }),
 		mutationFn: async ({
 			row,
 			mode,
 		}: {
 			readonly row: TodaySignalRowResponse;
 			readonly mode: VetoPreviewModeLiteral;
-		}) => {
-			const reqSeq = ++vetoPreviewSeqRef.current;
-			const res = await previewSignalVeto({
+		}) =>
+			previewSignalVeto({
 				mode,
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
@@ -86,14 +86,15 @@ export function useSignalsVetoController({
 				total_equity: effectiveCapitalNum,
 				target: buildBatchItemForRow(row),
 				batch_items: selectedBatchItems.map((it) => ({ ...it })),
-			});
-			return { reqSeq, res };
-		},
-		onSuccess: ({ reqSeq, res }) => {
-			if (reqSeq !== vetoPreviewSeqRef.current) return;
+			}),
+		onSuccess: (res, _vars, context) => {
+			if (!context || context.reqSeq !== vetoPreviewSeqRef.current) return;
 			setVetoPreviewResult(res);
 		},
-		onError: () => setVetoPreviewResult(null),
+		onError: (_err, _vars, context) => {
+			if (!context || context.reqSeq !== vetoPreviewSeqRef.current) return;
+			setVetoPreviewResult(null);
+		},
 	});
 
 	const openVetoForRow = useCallback(
@@ -150,6 +151,7 @@ export function useSignalsVetoController({
 			setVetoRestoreMap((prev) => ({ ...prev, [signalId]: { wasInBatch, revision: batchRevision } }));
 			if (wasInBatch) onRemoveFromBatch(signalId);
 			setLocallyVetoedSignalIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
+			vetoPreviewSeqRef.current += 1;
 			setVetoDraft(null);
 			setVetoPreviewResult(null);
 			onFeedback({

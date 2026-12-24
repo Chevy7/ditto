@@ -93,9 +93,18 @@ describe("frontend regex gates", () => {
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
 		assert.deepEqual(
 			findLeakedFeatureBarrelExports(
-				'export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\nexport const BazResponse = 1;\nexport * from "./api/baz";\n',
+				'export { type FooResponse, type BarRequest, FooPage } from "./api/foo";\nexport const BazResponse = 1;\nexport const { ObjResponse, a: AliasRequest } = x;\nexport const [ArrResponse] = y;\nexport * from "./api/baz";\nexport * as RawApi from "./api/raw";\n',
 			),
-			["FooResponse", "BarRequest", "BazResponse", "* from ./api/baz"],
+			[
+				"FooResponse",
+				"BarRequest",
+				"BazResponse",
+				"ObjResponse",
+				"AliasRequest",
+				"ArrResponse",
+				"* from ./api/baz",
+				"* as RawApi from ./api/raw",
+			],
 		);
 		await withFixtureWeb(
 			{

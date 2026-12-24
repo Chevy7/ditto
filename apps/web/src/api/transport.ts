@@ -240,12 +240,62 @@ type ParsedMediaType = {
 	readonly parameters: ReadonlyMap<string, string>;
 };
 
+function splitMediaSections(value: string): readonly string[] | undefined {
+	const sections: string[] = [];
+	let start = 0;
+	let quoted = false;
+	let escaped = false;
+	for (let i = 0; i < value.length; i += 1) {
+		const ch = value[i];
+		if (ch === undefined || (ch.charCodeAt(0) < 32 && ch !== "\t")) return undefined;
+		if (escaped) {
+			escaped = false;
+			continue;
+		}
+		if (quoted && ch === "\\") {
+			escaped = true;
+			continue;
+		}
+		if (ch === '"') {
+			quoted = !quoted;
+			continue;
+		}
+		if (ch === ";" && !quoted) {
+			sections.push(value.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	if (quoted || escaped) return undefined;
+	sections.push(value.slice(start).trim());
+	return sections;
+}
+
+function decodeMediaParamValue(value: string): string | undefined {
+	if (!value.startsWith('"')) return MEDIA_TOKEN.test(value) ? value : undefined;
+	if (value.length < 2 || !value.endsWith('"')) return undefined;
+	let decoded = "";
+	let escaped = false;
+	for (const ch of value.slice(1, -1)) {
+		if (escaped) {
+			decoded += ch;
+			escaped = false;
+		} else if (ch === "\\") {
+			escaped = true;
+		} else if (ch === '"' || ch.charCodeAt(0) < 32) {
+			return undefined;
+		} else {
+			decoded += ch;
+		}
+	}
+	return escaped ? undefined : decoded;
+}
+
 function parseMediaType(headerValue: string | null): ParsedMediaType | undefined {
 	if (!headerValue) return undefined;
-	const parts = headerValue.split(";");
-	const rawEssence = parts[0]?.trim() ?? "";
+	const parts = splitMediaSections(headerValue.trim());
+	const rawEssence = parts?.[0] ?? "";
 	const slash = rawEssence.indexOf("/");
-	if (slash <= 0 || rawEssence.indexOf("/", slash + 1) !== -1) return undefined;
+	if (!parts || slash <= 0 || rawEssence.indexOf("/", slash + 1) !== -1) return undefined;
 	const rawType = rawEssence.slice(0, slash).trim();
 	const rawSubtype = rawEssence.slice(slash + 1).trim();
 	if (
@@ -257,18 +307,11 @@ function parseMediaType(headerValue: string | null): ParsedMediaType | undefined
 	}
 	const parameters = new Map<string, string>();
 	for (const seg of parts.slice(1)) {
-		const trimmed = seg.trim();
-		if (!trimmed) return undefined;
-		const eq = trimmed.indexOf("=");
+		const eq = seg.indexOf("=");
 		if (eq <= 0) return undefined;
-		const name = trimmed.slice(0, eq).trim().toLowerCase();
-		let val = trimmed.slice(eq + 1).trim();
-		if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-			val = val.slice(1, -1);
-		} else if (!MEDIA_TOKEN.test(val)) {
-			return undefined;
-		}
-		if (!MEDIA_TOKEN.test(name) || parameters.has(name)) return undefined;
+		const name = seg.slice(0, eq).trim().toLowerCase();
+		const val = decodeMediaParamValue(seg.slice(eq + 1).trim());
+		if (!MEDIA_TOKEN.test(name) || val === undefined || parameters.has(name)) return undefined;
 		parameters.set(name, name === "charset" ? val.toLowerCase() : val);
 	}
 	const type = rawType.toLowerCase();
