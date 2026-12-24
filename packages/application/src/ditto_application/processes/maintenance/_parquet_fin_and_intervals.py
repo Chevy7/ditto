@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
-from typing import Final
 
 import polars as pl
+from ditto_data.lake.calendar_fallback import (
+    next_trading_day_with_fallback,
+    offset_trading_days_with_fallback,
+)
 from ditto_data.lake.contracts import build_parquet_lineage_metadata
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.intervals import (
@@ -44,33 +47,15 @@ __all__ = [
     "write_staged_parquet",
 ]
 
-_WEEKEND_WEEKDAY: Final[int] = 5
-
 
 def next_open_day(day: date, ref_store: ReferenceStore) -> date:
-    """Return first SSE trading day strictly after ``day`` (weekday fallback)."""
-    try:
-        return ref_store.first_trading_day_strictly_after(day, exchange="SSE")
-    except LookupError:
-        cur = day + timedelta(days=1)
-        while cur.weekday() >= _WEEKEND_WEEKDAY:
-            cur += timedelta(days=1)
-        return cur
+    """Return first SSE trading day strictly after ``day`` (horizon-safe fallback)."""
+    return next_trading_day_with_fallback(day, ref_store, exchange="SSE")
 
 
 def offset_open_days(day: date, offset: int, ref_store: ReferenceStore) -> date:
-    """Return SSE trading day offset by ``offset`` sessions (weekday fallback)."""
-    try:
-        return ref_store.offset_trading_days(day, offset, exchange="SSE")
-    except LookupError:
-        cur = day
-        remaining = abs(offset)
-        step = 1 if offset >= 0 else -1
-        while remaining > 0:
-            cur += timedelta(days=step)
-            if cur.weekday() < _WEEKEND_WEEKDAY:
-                remaining -= 1
-        return cur
+    """Return SSE trading day offset by ``offset`` sessions (horizon-safe fallback)."""
+    return offset_trading_days_with_fallback(day, offset, ref_store, exchange="SSE")
 
 
 def _map_date_column(

@@ -518,17 +518,18 @@ def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
     assert (
         by_id["eval-05-tach-architecture-boundary"].get("forbid_arch_bypasses") is True
     )
-    expected_skills = (
-        ".agents/skills/ditto-pit-safety/SKILL.md",
-        ".agents/skills/ditto-contract-pipeline/SKILL.md",
-        ".agents/skills/ditto-data-lake-v2/SKILL.md",
-    )
     for task in tasks:
         rev = task["base_commit"]
         assert len(rev) == 40
         assert all(c in "0123456789abcdef" for c in rev)
         has_pinned_base = EV._git_commit_exists(REPO_ROOT, rev)
         skill_rev = rev if has_pinned_base else "HEAD"
+        lake_skill = "ditto-data-lake-v2" if has_pinned_base else "ditto-data-lake"
+        expected_skills = (
+            ".agents/skills/ditto-pit-safety/SKILL.md",
+            ".agents/skills/ditto-contract-pipeline/SKILL.md",
+            f".agents/skills/{lake_skill}/SKILL.md",
+        )
         for skill_path in expected_skills:
             assert EV._git_path_exists(REPO_ROOT, skill_rev, skill_path), (
                 f"{task['id']} base_commit {skill_rev} missing {skill_path}"

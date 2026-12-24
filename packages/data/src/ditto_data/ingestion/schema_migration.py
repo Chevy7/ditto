@@ -45,6 +45,7 @@ from ditto_data.ingestion.fetchers.cn_macro import (
     shape_cn_bond_yield_to_rate_daily,
     split_us_macro_and_rate_yields,
 )
+from ditto_data.lake.calendar_fallback import next_trading_day_with_fallback
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
@@ -766,17 +767,8 @@ def _cast_float_to_int64(col_name: str) -> pl.Expr:
     )
 
 
-_WEEKEND_WEEKDAY = 5
-
-
 def _next_open_day(day: date, ref_store: ReferenceStore) -> date:
-    try:
-        return ref_store.first_trading_day_strictly_after(day, exchange="SSE")
-    except LookupError:
-        cur = date.fromordinal(day.toordinal() + 1)
-        while cur.weekday() >= _WEEKEND_WEEKDAY:
-            cur = date.fromordinal(cur.toordinal() + 1)
-        return cur
+    return next_trading_day_with_fallback(day, ref_store, exchange="SSE")
 
 
 def _attach_available_date(

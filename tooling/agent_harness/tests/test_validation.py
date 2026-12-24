@@ -80,7 +80,7 @@ def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
     assert reg == {
         "ditto-pit-safety": "backend",
         "ditto-contract-pipeline": "cross-stack",
-        "ditto-data-lake-v2": "backend",
+        "ditto-data-lake": "backend",
     }
     pit_fm = vm.parse_frontmatter(skills_dir / "ditto-pit-safety/SKILL.md")
     assert pit_fm["name"] == "ditto-pit-safety"
