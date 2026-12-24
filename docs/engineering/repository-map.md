@@ -55,7 +55,7 @@
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
 | `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
-| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
+| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
 | `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
@@ -65,7 +65,6 @@
 ## `scripts/` 内的活跃与辅助工具
 
 - `scripts/analyze_slow_tests.py`、`scripts/type.py`、`scripts/test.py`、`scripts/architecture/`：Taskfile 活跃引用，纳入 `[tool.ty.src].include`，保留。
-- `scripts/ops/`：本地运维辅助脚本，保留（Prefect 启停脚本已随 Batch 3 嵌入式 APScheduler 3.11 退役）。
 - `scripts/evals/`：6 条真实历史任务本地轨迹级 Agent Eval 回归集（非阻断、不入 CI，仅本地按需运行）。
 - `scripts/benchmarks/`：手动性能基准入口，无 Taskfile/CI 自动执行；仅在需要实测时使用。
 

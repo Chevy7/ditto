@@ -20,7 +20,9 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     default_etf_reference_rows,
     publish_staged_history,
     register_fixture_instrument,
@@ -38,10 +40,8 @@ from ditto_apps.openapi_contract import (
 )
 from ditto_apps.registry.container import _get_base_providers
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.live import EldtxExQuote, LiveMarketOverviewService
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.services.universe_store import UniverseWriter
 from ditto_data.sources.binance import BinanceTicker24hr
 from ditto_data.sources.cnbc import CnbcQuoteItem

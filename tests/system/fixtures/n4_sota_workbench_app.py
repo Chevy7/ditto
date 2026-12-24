@@ -22,7 +22,7 @@ from typing import Literal
 
 import numpy as np
 import polars as pl
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
 )

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { singleSegmentRiskPayload } from "@/test/fixtures/account-risk.fixture";
 import { capturedRequest } from "@/test/request";
-import { singleSegmentRiskPayload } from "../account-risk.fixture";
 import { fetchPaperAccountHistory, type PaperHistoryQueryIdentity } from "../paper-accounts";
 
 const identity: PaperHistoryQueryIdentity = {

@@ -34,7 +34,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
    ```python
    from ditto_platform.foundation import logger
    ```
-   禁止在业务模块新建 `logging.getLogger(__name__)`，也不跨过 `ditto_platform.foundation` 直接散写 `from loguru import logger`（`tooling/quality/package_hygiene.py` AST 门禁强制执行；仅豁免 `ditto_platform.foundation.observability.logging` 桥接器、`ditto_platform.foundation._loguru_facade`、`ditto_data.sources.fred.client` 的 `httpx` URL 脱敏过滤器、`ditto_apps.scripts.bounded_output` 离线脚本包装器，以及受 Bridge #2 禁止依赖 `ditto_platform` 约束的 `ditto_backtest`）。
+   禁止在业务模块新建 `logging.getLogger(__name__)`，也不跨过 `ditto_platform.foundation` 直接散写 `from loguru import logger`（`tooling/quality/package_hygiene.py` AST 门禁强制执行；仅豁免 `ditto_platform.foundation.observability.logging` 桥接器、`ditto_platform.foundation._loguru_facade`、`ditto_data.sources.fred.client` 的 `httpx` URL 脱敏过滤器，以及受 Bridge #2 禁止依赖 `ditto_platform` 约束的 `ditto_backtest`）。
 3. **标准库 `logging` 强制桥接（`InterceptHandler`）**：`configure_logging()` 初始化时必须在标准库 `logging.root` 安装向 Loguru 转发的 `InterceptHandler`（保持调用栈深度 `depth` 穿透还原真实模块与行号），将 `apscheduler`、`granian`、`httpx` 等第三方库日志统一收口至同一结构化管道与轮转策略。
 
 ### 2.2 Loguru 调用语法与字段量纲契约
@@ -136,7 +136,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 
 ### 3.3 性能与延迟预算指标（离线确定性基准）
 
-- 核心读路径与计算内核的延迟分位数（Median / P95 / Max）统一由 [`workstation_performance.py`](../../apps/backend/src/ditto_apps/operations/workstation_performance.py) 与 `scripts/benchmarks/` 基于 `time.perf_counter_ns` 在受控预热与迭代下测量并校验硬预算。
+- 核心读路径与计算内核的延迟分位数（Median / P95 / Max）统一由 [`workstation_performance.py`](../../apps/backend/tests/fixtures/workstation_performance.py) 与 `scripts/benchmarks/` 基于 `time.perf_counter_ns` 在受控预热与迭代下测量并校验硬预算。
 - **禁止**在生产态高频函数（如 `PydanticJSONResponse.render`、`SQLitePool.execute`、缓存 `get`）中逐次调用时钟采样写内存直方图。
 
 ---

@@ -13,6 +13,7 @@ from typing import Any
 import polars as pl
 import pytest
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     lake_version_id,
     write_fixture_dataset,
 )
@@ -23,7 +24,6 @@ from apps.backend.tests.integration.backtest._harness import (
     seed_fees_fixture,
 )
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.models.metadata import InstrumentRegistration
 
 # ---------------------------------------------------------------------------
 # Mainboard IPO + historical request

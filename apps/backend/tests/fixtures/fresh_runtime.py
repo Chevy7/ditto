@@ -1,4 +1,4 @@
-"""Registry composition for creating one empty current-schema runtime."""
+"""Test fixture helper for creating one isolated empty current-schema runtime."""
 
 from __future__ import annotations
 
@@ -8,6 +8,14 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from ditto_apps.errors import AppsError
+from ditto_apps.registry.infra.config import (
+    data_root_init_directories_from_data_store,
+)
+from ditto_apps.registry.infra.init_providers import (
+    R4RiskSchemaInitProvider,
+    WorkstationDbInitProvider,
+)
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.reference.store import ReferenceStore
@@ -16,15 +24,6 @@ from ditto_platform.foundation import (
     DataRootInitProvider,
     InitScope,
     json_dumps_bytes,
-)
-
-from ditto_apps.errors import AppsError
-from ditto_apps.registry.infra.config import (
-    data_root_init_directories_from_data_store,
-)
-from ditto_apps.registry.infra.init_providers import (
-    R4RiskSchemaInitProvider,
-    WorkstationDbInitProvider,
 )
 
 

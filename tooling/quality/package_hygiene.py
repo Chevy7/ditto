@@ -108,8 +108,6 @@ _STDLIB_LOGGING_ALLOWED: Final = frozenset(
         "packages/platform/src/ditto_platform/foundation/observability/logging.py",
         # Extra URL-token redaction filter attached to httpx's stdlib logger.
         "packages/data/src/ditto_data/sources/fred/client.py",
-        # Standalone offline CLI subprocess output wrapper (RotatingFileHandler).
-        "apps/backend/src/ditto_apps/scripts/bounded_output.py",
     }
 )
 _DIRECT_LOGURU_ALLOWED: Final = frozenset(

@@ -13,12 +13,14 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from apps.backend.tests.fixtures.lake_v2_seed import default_etf_reference_rows
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
+    default_etf_reference_rows,
+)
 from apps.backend.tests.integration.backtest._harness import (
     BacktestAsgiEnv,
     HistoryPreparation,
 )
-from ditto_data.models.metadata import InstrumentRegistration
 
 
 def _trading_days(start: date, end: date) -> list[date]:

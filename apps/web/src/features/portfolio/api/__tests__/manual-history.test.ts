@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { accountRiskPayload } from "@/test/fixtures/account-risk.fixture";
 import { capturedRequest } from "@/test/request";
-import { accountRiskPayload } from "../account-risk.fixture";
 import { fetchManualAccountHistory, type ManualHistoryQueryIdentity } from "../manual-accounts";
 
 const identity: ManualHistoryQueryIdentity = {

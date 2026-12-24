@@ -128,8 +128,8 @@ test(
 		expect(buttonResult.status, buttonResult.stderr).toBe(0);
 		const related = buttonResult.stdout.trim().split("\n").filter(Boolean);
 		expect(related).toContain("src/components/ui/button.test.tsx");
-		// decision-banner.tsx imports "@/components/ui/button" via the @/* alias, proving alias traversal.
-		expect(related).toContain("src/components/domain/decision-banner/decision-banner.test.tsx");
+		// page-action-overlay.tsx imports "@/components/ui/button" via the @/* alias, proving alias traversal.
+		expect(related).toContain("src/components/domain/page-action-overlay.test.tsx");
 		for (const testFile of related) {
 			expect(testFile).toMatch(/\.(?:test\.tsx?|type-test\.ts)$/);
 		}

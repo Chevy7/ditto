@@ -336,7 +336,6 @@ exclude = [
     "dist",
     "tests",
     "**/tests",
-    "scripts/ops",
     "scripts/benchmarks",
 ]
 

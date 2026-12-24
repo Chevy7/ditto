@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL

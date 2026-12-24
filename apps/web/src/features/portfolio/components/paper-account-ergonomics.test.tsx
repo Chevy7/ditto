@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
-import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
+import { singleSegmentRiskPayload } from "@/test/fixtures/account-risk.fixture";
 import type { PaperAccountLedger, PaperSessionRead } from "../api/paper-accounts";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 

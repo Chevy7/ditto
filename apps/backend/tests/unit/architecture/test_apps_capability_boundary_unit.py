@@ -48,7 +48,7 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     # Non-registry umbrella ditto_apps has ZERO direct capability dependencies
     assert _capability_deps(deps["ditto_apps"]) == set()
 
-    # Only the explicit host composition exception carries non-registry capability deps
+    # Non-registry modules under ditto_apps have ZERO direct capability dependencies
     host_cap_mods = {
         mod: _capability_deps(mod_deps)
         for mod, mod_deps in deps.items()
@@ -56,25 +56,17 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         and not mod.startswith("ditto_apps.registry")
         and _capability_deps(mod_deps)
     }
-    assert host_cap_mods == {
-        "ditto_apps.scripts.data_live_gate": {"ditto_data.catalog"},
-    }
-    # Catalog internal leaves are split out so data_live_gate cannot import them
+    assert host_cap_mods == {}
+    # Catalog internal leaves remain split out from ditto_data.catalog
     for internal_leaf in (
         "ditto_data.catalog.dataset_spec",
         "ditto_data.catalog.lake_catalog_store",
         "ditto_data.catalog.metadata",
     ):
         assert internal_leaf in deps
-        assert internal_leaf not in deps["ditto_apps.scripts.data_live_gate"]
 
     # Umbrella registry has ZERO direct capability deps; adapters own exact leaves
     assert _capability_deps(deps["ditto_apps.registry"]) == set()
-    assert _capability_deps(deps["ditto_apps.registry.fresh_runtime"]) == {
-        "ditto_data.catalog.lake_catalog_store",
-        "ditto_data.config.data_store",
-        "ditto_data.reference",
-    }
     assert _capability_deps(deps["ditto_apps.registry.infra.config"]) == {
         "ditto_data.config",
         "ditto_data.config.data_source_validation",

@@ -14,7 +14,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     register_fixture_instrument,
     write_fixture_dataset,
 )
@@ -24,8 +26,6 @@ from apps.backend.tests.fixtures.retained_payload import (
     publish_fixture_market,
     retain_fixture_payload,
 )
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
 from tests.system.fixtures.intraday_stub_provider import (

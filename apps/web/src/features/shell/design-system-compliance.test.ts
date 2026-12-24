@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -25,7 +25,6 @@ const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	"components/data/contribution-bar/contribution-bar.tsx",
 	// DittoTable 长列表虚拟滚动占位高度由可视窗口驱动
 	"components/data/ditto-table/ditto-table.tsx",
-	"components/data/flow-bar.tsx",
 	// 申万行业热力图 Canvas 容器高度由布局参数驱动
 	"components/data/treemap/industry-treemap.tsx",
 	// 联动 K 线分屏宽度由拖拽状态驱动
@@ -126,6 +125,13 @@ describe("Inline style compliance", () => {
 	const featureFiles = readAllFiles(join(SRC_ROOT, "features"), [".tsx"], ["node_modules", ".test."]);
 
 	const componentFiles = readAllFiles(join(SRC_ROOT, "components"), [".tsx"], ["node_modules", ".test."]);
+
+	it("keeps inline-style allowlists free of deleted or nonexistent files", () => {
+		const stale = [...FEATURE_INLINE_STYLE_ALLOWLIST, ...COMPONENT_INLINE_STYLE_ALLOWLIST].filter(
+			(relPath) => !existsSync(join(SRC_ROOT, relPath)),
+		);
+		expect(stale).toEqual([]);
+	});
 
 	it("keeps feature source files free of local inline styles", () => {
 		const violations: string[] = [];

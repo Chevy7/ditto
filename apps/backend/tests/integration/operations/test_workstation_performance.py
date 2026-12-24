@@ -7,14 +7,14 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from ditto_apps.operations.workstation_performance import (
+from apps.backend.tests.fixtures.performance_probes import (
+    default_workstation_performance_cases,
+)
+from apps.backend.tests.fixtures.workstation_performance import (
     PerformanceBudgetError,
     PerformanceCase,
     benchmark_workstation,
     write_performance_report,
-)
-from ditto_apps.registry.performance_probes import (
-    default_workstation_performance_cases,
 )
 
 

@@ -15,13 +15,13 @@ from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from ditto_analysis.research.plans import (
     NextDayPlan,
     PlanCandidateNote,
     PlanScreenerSource,
 )
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.intraday_cache.protocols import (
     LiveAuctionData,

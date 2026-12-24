@@ -15,7 +15,6 @@ export {
 	type WatchlistQuotesMode,
 	type WatchlistQuotesResult,
 } from "./api/watchlist-quotes";
-export { H10RatesPanel } from "./components/h10-rates-panel";
 export type {
 	MarketAssetLatestDates,
 	MarketCatalog,
@@ -32,7 +31,6 @@ export { MarketsCalendarPage, type MarketsCalendarPageProps } from "./components
 export { MarketsPage, type MarketsQuickChartSlotProps, type MarketsViewMode } from "./components/markets-page";
 export { NextDayPlanPanel } from "./components/next-day-plan-panel";
 export { WatchlistPage } from "./components/watchlist-page";
-export { useMacroEvidence } from "./hooks";
 export {
 	currentMarketContextKeys,
 	fetchCurrentMarketContext,

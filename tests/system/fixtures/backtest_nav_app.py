@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import cast
 
 import polars as pl
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     record_fixture_watermark,
     register_fixture_instrument,
 )
@@ -40,7 +42,6 @@ from ditto_application.processes.execution.strategy_input import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed
@@ -54,7 +55,6 @@ from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.orders.book import OrderBook

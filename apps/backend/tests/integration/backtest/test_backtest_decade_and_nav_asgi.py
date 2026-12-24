@@ -16,7 +16,10 @@ from typing import Any
 
 import polars as pl
 import pytest
-from apps.backend.tests.fixtures.lake_v2_seed import default_etf_share_conversions
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
+    default_etf_share_conversions,
+)
 from apps.backend.tests.fixtures.retained_payload import (
     publish_fixture_market,
     retain_fixture_payload,
@@ -48,7 +51,6 @@ from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.orders.book import OrderBook

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -17,9 +18,23 @@ from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.reference import InstrumentMasterRow
+
+
+@dataclass(frozen=True)
+class InstrumentRegistration:
+    """Test-fixture instrument seed specification for Lake v2 reference seeding."""
+
+    source_ticker: str
+    ticker: str
+    name: str
+    exchange: str
+    asset_class: str
+    list_date: str
+    delist_date: str | None = None
+    board: str | None = None
+
 
 _AssetLiteral = Literal["stock", "etf", "index", "futures"]
 
