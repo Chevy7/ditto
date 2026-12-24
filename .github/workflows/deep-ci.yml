@@ -97,6 +97,8 @@ jobs:
     name: Platform smoke (macos-arm64)
     runs-on: macos-15
     timeout-minutes: 45
+    outputs:
+      runner_started: ${{ steps.started.outputs.started }}
     env:
       OMP_NUM_THREADS: '1'
       OPENBLAS_NUM_THREADS: '1'
@@ -104,6 +106,9 @@ jobs:
       POLARS_MAX_THREADS: '1'
       PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
     steps:
+      - name: Record macOS runner acquisition
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -275,6 +280,7 @@ jobs:
         env:
           DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
           NEEDS_DEEP_WEB_BUILD: ${{ needs.repository-policy.outputs.needs-deep-web-build }}
+          PLATFORM_SMOKE_RUNNER_STARTED: ${{ needs.platform-smoke.outputs.runner_started }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PYTHON'
@@ -297,5 +303,30 @@ jobs:
               and not (name not in expected and needs.get(name, {}).get("result") == "skipped")
           }
           if failures:
-              raise SystemExit(f"Deep CI fail-closed: {failures}")
+              classification = ""
+              if "platform-smoke" in failures:
+                  started = os.environ.get("PLATFORM_SMOKE_RUNNER_STARTED", "").strip().lower() == "true"
+                  classification = (
+                      "INFRA_RUNNER_UNAVAILABLE"
+                      if failures["platform-smoke"] == "cancelled" and not started
+                      else "TEST_OR_ENV_FAILURE"
+                  )
+                  diag = {
+                      "job": "platform-smoke",
+                      "result": failures["platform-smoke"],
+                      "runner_started": started,
+                      "classification": classification,
+                      "eligible_for_redispatch": classification == "INFRA_RUNNER_UNAVAILABLE",
+                  }
+                  print(f"platform_smoke_diagnosis={json.dumps(diag, sort_keys=True)}")
+                  summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+                  if summary_path:
+                      with open(summary_path, "a", encoding="utf-8") as sink:
+                          sink.write(
+                              f"### Platform smoke diagnosis\n"
+                              f"- classification: `{classification}`\n"
+                              f"- result: `{failures['platform-smoke']}` (`runner_started={started}`)\n"
+                          )
+              suffix = f" [platform-smoke={classification}]" if classification else ""
+              raise SystemExit(f"Deep CI fail-closed: {failures}{suffix}")
           PYTHON

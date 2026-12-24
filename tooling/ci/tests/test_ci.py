@@ -342,3 +342,107 @@ def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
             conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
         )
         assert "github.run_id" in conc["group"]
+
+
+def test_deep_gate_classifies_macos_starvation_vs_real_failure(
+    tmp_path: Path,
+) -> None:
+    loaded = yaml.safe_load((ROOT / ".github/workflows/deep-ci.yml").read_text("utf-8"))
+    script = loaded["jobs"]["deep-gate"]["steps"][0]["run"]
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    def _run_dg(
+        plat_result: str, runner_started: str, summary_file: Path
+    ) -> subprocess.CompletedProcess[str]:
+        needs = {
+            "repository-policy": {"result": "success"},
+            "platform-smoke": {"result": plat_result},
+            "deep-web-build": {"result": "skipped"},
+            "system-e2e": {"result": "skipped"},
+            "container-smoke": {"result": "skipped"},
+            "security-full": {"result": "skipped"},
+        }
+        env = {
+            **os.environ,
+            "DEEP_JOBS": '["platform-smoke"]',
+            "NEEDS_DEEP_WEB_BUILD": "false",
+            "PLATFORM_SMOKE_RUNNER_STARTED": runner_started,
+            "NEEDS_JSON": json.dumps(needs),
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+        }
+        return subprocess.run(  # noqa: S603 - checked-in workflow gate script
+            [bash, "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    s_starved = tmp_path / "starved.md"
+    res_starved = _run_dg("cancelled", "", s_starved)
+    assert res_starved.returncode != 0
+    assert "INFRA_RUNNER_UNAVAILABLE" in res_starved.stdout
+    assert "INFRA_RUNNER_UNAVAILABLE" in res_starved.stderr
+    assert "INFRA_RUNNER_UNAVAILABLE" in s_starved.read_text("utf-8")
+
+    s_real = tmp_path / "real.md"
+    res_real = _run_dg("failure", "true", s_real)
+    assert res_real.returncode != 0
+    assert "TEST_OR_ENV_FAILURE" in res_real.stdout
+    assert "TEST_OR_ENV_FAILURE" in res_real.stderr
+    assert "TEST_OR_ENV_FAILURE" in s_real.read_text("utf-8")
+
+    s_mid = tmp_path / "mid.md"
+    res_mid = _run_dg("cancelled", "true", s_mid)
+    assert res_mid.returncode != 0
+    assert "TEST_OR_ENV_FAILURE" in res_mid.stdout
+    assert "INFRA_RUNNER_UNAVAILABLE" not in res_mid.stdout
+
+
+def test_notify_workflow_emits_platform_smoke_classification_gracefully(
+    tmp_path: Path,
+) -> None:
+    loaded = yaml.safe_load((ROOT / ".github/workflows/notify.yml").read_text("utf-8"))
+    script = loaded["jobs"]["notify"]["steps"][0]["run"]
+    assert loaded["jobs"]["notify"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+    }
+    bash = shutil.which("bash")
+    assert bash is not None
+    ev_path = tmp_path / "event.json"
+    ev_path.write_text(
+        json.dumps(
+            {
+                "workflow_run": {
+                    "id": 999,
+                    "name": "Deep CI",
+                    "conclusion": "failure",
+                    "head_sha": "a" * 40,
+                    "pull_requests": [],
+                    "html_url": "https://example.invalid/runs/999",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_path = tmp_path / "summary.md"
+    res = subprocess.run(  # noqa: S603 - checked-in workflow script
+        [bash, "-c", script],
+        env={
+            **os.environ,
+            "GITHUB_EVENT_NAME": "workflow_run",
+            "GITHUB_EVENT_PATH": str(ev_path),
+            "GITHUB_STEP_SUMMARY": str(summary_path),
+            "GITHUB_REPOSITORY": "Chevy7/ditto",
+            "GH_TOKEN": "",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    out_doc = json.loads(res.stdout.strip())
+    assert out_doc["workflow"] == "Deep CI"
+    assert out_doc["conclusion"] == "failure"

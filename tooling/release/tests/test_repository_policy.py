@@ -139,8 +139,14 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
     assert ("backend-capacity-" in be_s, "slow_test_gate" in be_s) == (False, False)
     assert "--dump-to" in str(jobs["marker-dump"]["steps"])
     bt = {s.get("run") for s in jobs["backend-types"]["steps"]}
-    assert {"task fmt-check", "task lint", "task type -- --all --clean"} <= bt
+    assert {
+        "task fmt-check",
+        "task lint",
+        "task type -- --all --clean",
+        "task platform-manifest-check",
+    } <= bt
     assert "task harness-check" in str(jobs["architecture-harness"]["steps"])
+    assert "platform-manifest-check" in _deps(tasks["harness-check"])
     assert "tooling-test" in _deps(tasks["harness-check"])
     assert "tooling/release/tests" in _cmd(tasks["tooling-test"])
     ac_s = str(jobs["api-contract"]["steps"])
@@ -185,6 +191,9 @@ def test_deep_ci_platform_smoke_macos_only() -> None:
     )
     assert not any(x in plat_s for x in ("task check-web", "task check-backend"))
     assert "libomp" not in plat_s.lower()
+    assert plat.get("outputs", {}).get("runner_started") == (
+        "${{ steps.started.outputs.started }}"
+    )
     assert "tooling.dev.platform_smoke" in _cmd(tasks["platform-api-smoke"])
 
 

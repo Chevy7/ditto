@@ -121,6 +121,7 @@ tasks:
     cmds:
     - task: python-environment-check
     - task: harness-validate
+    - task: platform-manifest-check
     - task: harness-test
     - task: tooling-test
     - task: harness-type
@@ -269,6 +270,13 @@ tasks:
     cmds:
     - task: web-ci
     - uv run --no-sync python -m tooling.release.artifact_gate {{.CLI_ARGS}}
+  platform-manifest-check:
+    desc: Precheck platform-smoke test paths exist and collect non-empty items
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
+    cmds:
+    - uv run --no-sync python -m tooling.quality.platform_manifest --collect {{.CLI_ARGS}}
   platform-backend-unit:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
@@ -277,7 +285,8 @@ tasks:
     - uv run --no-sync pytest packages/kernel/tests/unit/test_identity.py apps/backend/tests/unit/test_main_unit.py
       apps/backend/tests/unit/test_loopback_binding_unit.py apps/backend/tests/unit/api/test_static_web_unit.py
       apps/backend/tests/unit/cli/commands/test_serve_unit.py apps/backend/tests/unit/cli/commands/test_init_unit.py
-      packages/analysis/tests/unit/test_artifact_file_primitives_unit.py packages/analysis/tests/unit/test_artifact_service_unit.py
+      packages/platform/tests/unit/util/test_io_unit.py packages/platform/tests/unit/util/test_io_bytes_edges_unit.py
+      packages/platform/tests/unit/storage/test_parquet_write_unit.py packages/platform/tests/unit/storage/test_workstation_backup_unit.py
       -q -n0 --no-cov {{.CLI_ARGS}}
   platform-api-smoke:
     preconditions:
@@ -293,6 +302,7 @@ tasks:
     - task: fmt-check
     - task: type-all
     - task: arch-check
+    - task: platform-manifest-check
   check-backend:
     deps: [backend-static]
     cmds:

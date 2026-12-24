@@ -614,7 +614,9 @@ def test_impact_scope_pit_detection_ignores_comments_and_substring_capital(
     assert dyn_pit in g.pit_tests
 
 
-def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:
+def test_structured_failure_summary_json_and_runner_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, env = _ws(tmp_path), dict(os.environ)
     rglob_src = (
         "from pathlib import Path\n"
@@ -658,13 +660,40 @@ def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) ->
         rm.run_affected(root, miss, env, out_format="json", event="abort-test")
     tel = (root / ".cache/ditto-agent-harness/telemetry.jsonl").read_text("utf-8")
     rows = [json.loads(ln) for ln in tel.splitlines()]
-    assert any(
-        r.get("event") == "verify-push" and r.get("selection_ratio") == 0.1
-        for r in rows
-    )
+    vp_row = next(r for r in rows if r.get("event") == "verify-push")
+    assert vp_row.get("selection_ratio") == 0.1
+    assert vp_row.get("failed_stage") == "fast-tests"
+    assert isinstance(vp_row.get("first_actionable_ms"), int)
+    assert isinstance(vp_row.get("first_actionable_at"), str)
+    assert isinstance(vp_row.get("candidate_frozen_at"), str)
+    assert isinstance(vp_row.get("evidence_ready_at"), str)
+    assert isinstance(vp_row.get("stage_durations_ms"), dict)
+    assert "fast-tests" in vp_row["stage_durations_ms"]
     assert any(
         r.get("event") == "abort-test" and r.get("outcome") == "fail" for r in rows
     )
+
+    # Passing git-backed verification captures head_sha, dirty flag, and stage timings.
+    _commit(root, "tel-base")
+    (root / _SVC).write_text("VALUE = 7\n", "utf-8")
+    monkeypatch.setattr(
+        rm,
+        "verification_commands",
+        lambda *_a, **_kw: [[sys.executable, "-c", "print('ok')"]],
+    )
+    ok_res = rm.run_verification(root, "full", [_SVC], event="verify-push")
+    assert ok_res.ok is True
+    tel2 = (root / ".cache/ditto-agent-harness/telemetry.jsonl").read_text("utf-8")
+    last = json.loads(tel2.splitlines()[-1])
+    assert last["command"] == "verify-push --full"
+    assert isinstance(last.get("head_sha"), str)
+    assert len(last["head_sha"]) >= 7
+    assert last.get("dirty") is True
+    assert isinstance(last.get("candidate_frozen_at"), str)
+    assert isinstance(last.get("evidence_ready_at"), str)
+    assert isinstance(last.get("stage_durations_ms"), dict)
+    assert len(last["stage_durations_ms"]) == 1
+    assert "failed_stage" not in last
 
 
 def test_runner_json_contract_all_modes_escalation_and_large_payload(

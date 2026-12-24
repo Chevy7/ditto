@@ -68,6 +68,10 @@ class VerificationResult(NamedTuple):
     duration_s: float = 0.0
     selected_count: int = 0
     total_tests: int = 0
+    stage_durations_ms: dict[str, int] | None = None
+    failed_stage: str | None = None
+    first_actionable_ms: int | None = None
+    first_actionable_at: str | None = None
 
 
 class AffectedStep(NamedTuple):
@@ -291,18 +295,42 @@ def _emit(
 def _emit_res(
     fmt: str, event: str, res: VerificationResult, text: str = "", **kw: Any
 ) -> None:
-    data = {k: v for k, v in res._asdict().items() if k != "summary"}
+    skip = {
+        "summary",
+        "stage_durations_ms",
+        "failed_stage",
+        "first_actionable_ms",
+        "first_actionable_at",
+    }
+    data = {k: v for k, v in res._asdict().items() if k not in skip}
     data.update(event=event, scope=res.scope or "none", failures=list(res.failures))
     if kw.get("reason") and not res.ok:
         data["reason"] = str(kw["reason"])[:MAX_FEEDBACK]
     _emit(fmt, data, text, bool(kw.get("stderr")))
 
 
+def _utc_now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _candidate_identity(root: Path) -> tuple[str | None, bool | None]:
+    sha_res = _git_run(root, "rev-parse", "--short=12", "HEAD")
+    head_sha = sha_res.stdout.strip() if sha_res.returncode == 0 else ""
+    st_res = _git_run(root, "status", "--porcelain")
+    dirty: bool | None = bool(st_res.stdout.strip()) if st_res.returncode == 0 else None
+    return (head_sha or None), dirty
+
+
 def _log_telemetry(
     root: Path, entry: dict[str, Any], t0: float, plan: AffectedPlan | None = None
 ) -> None:
     ms = round((time.monotonic() - t0) * 1000)
-    rec = {"source": "runner", "duration_ms": ms, **entry}
+    rec = {
+        "source": "runner",
+        "duration_ms": ms,
+        "evidence_ready_at": _utc_now_iso(),
+        **entry,
+    }
     if plan is not None:
         sel, tot = len(plan.selected), plan.total_tests
         ratio = round(sel / tot, 4) if tot else None
@@ -319,6 +347,12 @@ def _run_cmd(
     return p.returncode, f"{p.stdout or ''}\n{p.stderr or ''}".strip()
 
 
+class _RunTelemetry(NamedTuple):
+    run_t0: float
+    stage_durations_ms: dict[str, int]
+    first_failure: dict[str, Any]
+
+
 def _run_group(
     pool: ThreadPoolExecutor,
     root: Path,
@@ -326,6 +360,8 @@ def _run_group(
     env: dict[str, str],
     junits: dict[str, Path],
     out_s: Any,
+    *,
+    telemetry: _RunTelemetry | None = None,
 ) -> list[_Outcome]:
     def _one(s: AffectedStep, j: Path | None) -> _Outcome:
         cmd = [*s.command, f"--junitxml={j}"] if j else list(s.command)
@@ -345,11 +381,20 @@ def _run_group(
     out = []
     for fut in as_completed(futs):
         step, code, text, sec = fut.result()
+        if telemetry is not None:
+            telemetry.stage_durations_ms[step.label] = round(sec * 1000)
         st = "passed" if code == 0 else f"FAILED ({code})"
         print(f"verify: {step.label}: {st} in {sec:.1f}s", file=out_s, flush=True)
         if code and not (step.lane in _OPTIONAL_LANES and code == _PYTEST_NO_TESTS):
             msg = format_failure_summary(summarize_failure(step, code, text))
             print(msg, file=out_s, flush=True)
+            if telemetry is not None and not telemetry.first_failure:
+                elapsed_ms = round((time.monotonic() - telemetry.run_t0) * 1000)
+                telemetry.first_failure.update(
+                    failed_stage=step.label,
+                    first_actionable_ms=elapsed_ms,
+                    first_actionable_at=_utc_now_iso(),
+                )
         out.append((step, code, text, sec))
     return out
 
@@ -474,6 +519,7 @@ def _run_escalation(
     out_format: str,
     log_to: Any,
     failures_out: list[dict[str, Any]] | None,
+    telemetry: _RunTelemetry | None = None,
 ) -> int:
     escalation_steps = [AffectedStep("check", ["task", "check"])]
     if (plan.level == "high-risk" or plan.pit_files) and not pit_fully_verified:
@@ -484,8 +530,21 @@ def _run_escalation(
             file=log_to,
             flush=True,
         )
+        esc_t0 = time.monotonic()
         rc, text = _run_cmd(esc.command, root, env, out_format == "json")
+        if telemetry is not None:
+            telemetry.stage_durations_ms[f"escalate:{esc.label}"] = round(
+                (time.monotonic() - esc_t0) * 1000
+            )
         if rc != 0:
+            if telemetry is not None and not telemetry.first_failure:
+                telemetry.first_failure.update(
+                    failed_stage=f"escalate:{esc.label}",
+                    first_actionable_ms=round(
+                        (time.monotonic() - telemetry.run_t0) * 1000
+                    ),
+                    first_actionable_at=_utc_now_iso(),
+                )
             if failures_out is not None:
                 failures_out.append(summarize_failure(esc, rc, text))
             return rc
@@ -502,6 +561,9 @@ def run_affected(
     failures_out: list[dict[str, Any]] | None = None,
 ) -> int:
     t0, junits, outcomes, rc_final = time.monotonic(), {}, [], 1
+    candidate_frozen_at = _utc_now_iso()
+    head_sha, dirty = _candidate_identity(root)
+    tel = _RunTelemetry(t0, {}, {})
     log_to = sys.stderr if out_format == "json" else sys.stdout
     for line in (f"affected ladder for scope '{plan.level}'", *plan.notes):
         print(f"verify: {line}", file=log_to, flush=True)
@@ -509,11 +571,27 @@ def run_affected(
         with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
             for has_lane in (False, True):
                 if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
-                    outcomes.extend(_run_group(pool, root, grp, env, junits, log_to))
+                    outcomes.extend(
+                        _run_group(
+                            pool,
+                            root,
+                            grp,
+                            env,
+                            junits,
+                            log_to,
+                            telemetry=tel,
+                        )
+                    )
         escalate, failed, evidence_errors, pit_fully_verified = _needs_escalation(
             outcomes, junits, plan
         )
         if evidence_errors:
+            if not tel.first_failure:
+                tel.first_failure.update(
+                    failed_stage="junit-evidence",
+                    first_actionable_ms=round((time.monotonic() - t0) * 1000),
+                    first_actionable_at=_utc_now_iso(),
+                )
             _record_evidence_failure(evidence_errors, log_to, failures_out)
             return 1
         if failed and not escalate:
@@ -529,6 +607,7 @@ def run_affected(
                 out_format=out_format,
                 log_to=log_to,
                 failures_out=failures_out,
+                telemetry=tel,
             )
             return rc_final
         top = sorted(outcomes, key=lambda o: -o[3])
@@ -542,10 +621,16 @@ def run_affected(
     finally:
         for p in junits.values():
             p.unlink(missing_ok=True)
-        rec = {
+        rec: dict[str, Any] = {
             "event": event,
+            "command": event,
             "rule": plan.level,
             "outcome": "ok" if rc_final == 0 else "fail",
+            "head_sha": head_sha,
+            "dirty": dirty,
+            "candidate_frozen_at": candidate_frozen_at,
+            "stage_durations_ms": tel.stage_durations_ms or None,
+            **tel.first_failure,
         }
         _log_telemetry(root, rec, t0, plan)
 
@@ -558,9 +643,11 @@ def execute_commands(
     out_format: str = "text",
 ) -> VerificationResult:
     logs, t0, cap = [], time.monotonic(), out_format == "json"
+    stage_durations_ms: dict[str, int] = {}
     log_to = sys.stderr if cap else sys.stdout
     for cmd in commands:
         active = cmd
+        cmd_t0 = time.monotonic()
         for _ in range(2):
             label = shlex.join(active)
             print(f"$ {label}", file=log_to, flush=True)
@@ -569,13 +656,30 @@ def execute_commands(
             if not (code == _PYTEST_NO_TESTS and list(active[:2]) == ["task", "test"]):
                 break
             active = ["task", "check"]
+        stage_durations_ms[label] = round((time.monotonic() - cmd_t0) * 1000)
         if code != 0:
+            first_ms = round((time.monotonic() - t0) * 1000)
+            first_at = _utc_now_iso()
             fail = summarize_failure(AffectedStep(label, active), code, text)
             msg = format_failure_summary(fail) if cap else "\n\n".join(logs)
             dur = round(time.monotonic() - t0, 2)
-            return VerificationResult(False, msg[-MAX_FEEDBACK:], (fail,), "", dur)
+            return VerificationResult(
+                False,
+                msg[-MAX_FEEDBACK:],
+                (fail,),
+                "",
+                dur,
+                0,
+                0,
+                stage_durations_ms,
+                label,
+                first_ms,
+                first_at,
+            )
     dur = round(time.monotonic() - t0, 2)
-    return VerificationResult(True, "\n\n".join(logs)[-MAX_FEEDBACK:], (), "", dur)
+    return VerificationResult(
+        True, "\n\n".join(logs)[-MAX_FEEDBACK:], (), "", dur, 0, 0, stage_durations_ms
+    )
 
 
 def run_verification(
@@ -587,6 +691,12 @@ def run_verification(
     event: str = "verify",
 ) -> VerificationResult:
     t0, ok = time.monotonic(), False
+    candidate_frozen_at = _utc_now_iso()
+    head_sha, dirty = _candidate_identity(root)
+    stage_durations_ms: dict[str, int] | None = None
+    failed_stage: str | None = None
+    first_actionable_ms: int | None = None
+    first_actionable_at: str | None = None
     try:
         if not (cmds := verification_commands(level, paths, root=root)):
             ok = True
@@ -594,10 +704,31 @@ def run_verification(
         env = sanitized_environment(root)
         res = execute_commands(cmds, root, env, out_format=out_format)
         ok = res.ok
+        stage_durations_ms = res.stage_durations_ms
+        failed_stage = res.failed_stage
+        first_actionable_ms = res.first_actionable_ms
+        first_actionable_at = res.first_actionable_at
         return res._replace(scope=level)
     finally:
         outcome = "ok" if ok else "fail"
-        _log_telemetry(root, {"event": event, "rule": level, "outcome": outcome}, t0)
+        cmd_name = f"{event} --full" if level == "full" else event
+        _log_telemetry(
+            root,
+            {
+                "event": event,
+                "command": cmd_name,
+                "rule": level,
+                "outcome": outcome,
+                "head_sha": head_sha,
+                "dirty": dirty,
+                "candidate_frozen_at": candidate_frozen_at,
+                "stage_durations_ms": stage_durations_ms or None,
+                "failed_stage": failed_stage,
+                "first_actionable_ms": first_actionable_ms,
+                "first_actionable_at": first_actionable_at,
+            },
+            t0,
+        )
 
 
 def run_affected_verification(
