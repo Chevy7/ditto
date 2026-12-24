@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
+import { singleSegmentRiskPayload } from "@/test/fixtures/account-risk.fixture";
 import { ManualHistoryPanel } from "./manual-history-panel";
 
 vi.mock("@/components/chart", () => ({

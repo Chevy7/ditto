@@ -18,9 +18,9 @@ from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_analysis.workspace import ResearchStudyDraftRecord
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
 )

@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { sheetVariants } from "./sheet";
 
 const UI_ROOT = join(process.cwd(), "src/components/ui");
-const DRAWER_PATH = join(process.cwd(), "src/components/indicator/overlay/drawer.tsx");
 
 function readUiSource(fileName: string): string {
 	return readFileSync(join(UI_ROOT, fileName), "utf-8");
@@ -33,9 +32,9 @@ describe("overlay primitives", () => {
 		expect(classes).toContain("sm:max-w-(--width-drawer)");
 	});
 
-	it("keeps Drawer viewport-safe and bound to the shared desktop width token", () => {
-		const source = readFileSync(DRAWER_PATH, "utf-8");
-		expect(source).toContain("w-full max-w-full");
-		expect(source).toContain("sm:w-(--width-drawer) sm:max-w-(--width-drawer)");
+	it("keeps ui Drawer bound to Sheet's viewport-safe desktop width token", () => {
+		const source = readUiSource("drawer.tsx");
+		expect(source).toContain('from "./sheet"');
+		expect(source).toContain("SheetContent as DrawerContent");
 	});
 });

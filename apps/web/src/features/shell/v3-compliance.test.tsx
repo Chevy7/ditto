@@ -94,10 +94,15 @@ describe("v3 Interaction Framework Compliance", () => {
 
 	describe("Drawer width token", () => {
 		it("drawer component uses --width-drawer (440px) token", async () => {
-			const { Drawer } = await import("@/components/indicator/overlay/drawer");
+			const { Drawer, DrawerContent, DrawerHeader, DrawerTitle } = await import("@/components/ui/drawer");
 			render(
-				<Drawer open={true} onClose={() => {}} title="Test">
-					Content
+				<Drawer open={true} onOpenChange={() => {}}>
+					<DrawerContent>
+						<DrawerHeader>
+							<DrawerTitle>Test</DrawerTitle>
+						</DrawerHeader>
+						Content
+					</DrawerContent>
 				</Drawer>,
 			);
 			await waitFor(() => {

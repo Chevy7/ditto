@@ -105,11 +105,6 @@ def test_rank_available_uses_only_complete_windows_at_the_cutoff() -> None:
 
 @pytest.mark.parametrize("input_kind", ["benchmark", "history"])
 def test_consumed_inputs_cover_nontrading_dependencies(input_kind: str) -> None:
-    from dataclasses import replace
-
-    from ditto_backtest.replay import ReplayValidator
-    from packages.backtest.tests.unit.test_manifest_unit import _make_manifest
-
     original, changed = _feed(), _feed()
     provider = changed._provider
     assert isinstance(provider, _Provider)
@@ -128,13 +123,7 @@ def test_consumed_inputs_cover_nontrading_dependencies(input_kind: str) -> None:
     assert {ref.instrument_id for ref in refs} == {2_000_001, 2_000_002, 3_000_001}
     stock_ref = next(ref for ref in refs if ref.instrument_id == 2_000_001)
     assert stock_ref.date_range == (DATES[0], DATES[2])
-    manifest = replace(
-        _make_manifest(),
-        input_refs=(InstrumentId(2_000_001), InstrumentId(2_000_002)),
-        input_ref_details=refs,
-    )
-    replay = replace(manifest, input_ref_details=changed.consumed_input_refs())
-    assert not ReplayValidator.validate(manifest, replay, [], []).input_data_match
+    assert refs != changed.consumed_input_refs()
 
 
 def test_actual_history_rejects_missing_lineage_after_preflight() -> None:

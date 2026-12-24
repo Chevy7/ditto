@@ -14,7 +14,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     register_fixture_instrument,
     write_fixture_dataset,
 )
@@ -22,8 +24,6 @@ from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,

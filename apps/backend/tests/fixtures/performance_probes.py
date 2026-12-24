@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import polars as pl
+from apps.backend.tests.fixtures.workstation_performance import PerformanceCase
 from ditto_application.queries.ingestion_status import (
     DatasetStatus,
     summarize_status_by_maturity,
@@ -33,8 +34,6 @@ from ditto_strategy.specs.models import (
     UniverseMaskBlock,
 )
 from ditto_strategy.specs.screener import ScreenerBlockRunner, ScreenerSpec
-
-from ditto_apps.operations.workstation_performance import PerformanceCase
 
 
 def default_workstation_performance_cases() -> tuple[PerformanceCase, ...]:

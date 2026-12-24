@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from ditto_apps.registry.fresh_runtime import (
+from apps.backend.tests.fixtures.fresh_runtime import (
     FreshRuntimeNotEmptyError,
     create_fresh_runtime,
 )

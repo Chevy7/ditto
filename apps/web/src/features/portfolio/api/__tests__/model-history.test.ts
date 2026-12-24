@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { emptyAccountRiskPayload, singleSegmentRiskPayload } from "@/test/fixtures/account-risk.fixture";
 import { capturedRequest } from "@/test/request";
-import { emptyAccountRiskPayload, singleSegmentRiskPayload } from "../account-risk.fixture";
 import { fetchModelHistory, type ModelHistoryIdentity } from "../portfolio-comparison";
 
 const identity: ModelHistoryIdentity = {

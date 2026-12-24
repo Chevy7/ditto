@@ -18,16 +18,11 @@ export { DomainSubNav } from "./components/domain-sub-nav";
 export { GlobalCommandButton } from "./components/global-command-button";
 export { ShellHeader } from "./components/header";
 export { HeaderUtilityBar } from "./components/header-utility-bar";
-export { OverlayProvider, useOverlayController } from "./components/overlay-provider";
-export { PageTitleBlock } from "./components/page-title-block";
 export { Panel, PanelBody, PanelHeader } from "./components/panel";
 export { ShellHeaderExtension } from "./components/shell-header-extension";
-export { SidebarToggle } from "./components/sidebar-toggle";
 export { StatusBar } from "./components/status-bar";
 export { WorkspaceShell } from "./components/workspace-shell";
-export { CatalogLayout } from "./layouts/catalog.layout";
 export { ObjectHubLayout } from "./layouts/object-hub.layout";
-export { OpsConsoleLayout } from "./layouts/ops-console.layout";
 export {
 	type BlindReplayCanvasState,
 	useBlindReplayCanvasStore,

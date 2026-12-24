@@ -1,13 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { badgeVariants } from "./badge";
 import { buttonVariants } from "./button";
 import { tabsListVariants } from "./tabs";
 
 const UI_ROOT = join(process.cwd(), "src/components/ui");
 
-const PRIMITIVE_FILES = ["button.tsx", "badge.tsx", "tabs.tsx", "dialog.tsx", "sheet.tsx"] as const;
+const PRIMITIVE_FILES = ["button.tsx", "tabs.tsx", "dialog.tsx", "sheet.tsx"] as const;
 
 const SHADCN_DEFAULT_TOKENS = [
 	"bg-primary",
@@ -35,7 +34,7 @@ function readUiSource(fileName: string): string {
 }
 
 describe("core UI primitive token compliance", () => {
-	it("keeps Button, Badge, Tabs, Dialog, and Sheet off shadcn default tokens", () => {
+	it("keeps Button, Tabs, Dialog, and Sheet off shadcn default tokens", () => {
 		const violations: string[] = [];
 
 		for (const fileName of PRIMITIVE_FILES) {
@@ -59,7 +58,6 @@ describe("core UI primitive token compliance", () => {
 		expect(primary).not.toContain("bg-(--color-accent)");
 		expect(primary).not.toContain("bg-(--brand-accent)");
 		expect(buttonVariants({ variant: "outline" })).toContain("border-(--color-border-default)");
-		expect(badgeVariants()).toContain("bg-(--color-accent)");
 		expect(tabsListVariants()).toContain("bg-(--color-surface-muted)");
 	});
 });

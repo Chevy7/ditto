@@ -22,7 +22,9 @@ from typing import Any, Literal
 import httpx
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
     apply_fixture_overlays,
     default_etf_reference_rows,
     publish_staged_history,
@@ -47,8 +49,6 @@ from ditto_apps.registry.container import (
     make_async_app_container,
 )
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
-from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.universe_store import UniverseReader, UniverseWriter
 from ditto_kernel.reference import InstrumentMasterRow

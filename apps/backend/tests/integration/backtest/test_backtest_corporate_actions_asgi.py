@@ -13,7 +13,10 @@ from typing import Any
 
 import polars as pl
 import pytest
-from apps.backend.tests.fixtures.lake_v2_seed import default_etf_share_conversions
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    InstrumentRegistration,
+    default_etf_share_conversions,
+)
 from apps.backend.tests.integration.backtest._harness import (
     BacktestAsgiEnv,
     HistoryPreparation,
@@ -23,7 +26,6 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
-from ditto_data.models.metadata import InstrumentRegistration
 
 _PERIOD = ("2014-01-01", "2014-02-28")
 _RECORD = date(2014, 1, 21)

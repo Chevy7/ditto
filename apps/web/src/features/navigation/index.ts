@@ -1,5 +1,4 @@
 export { DomainIcon } from "./components/domain-icon";
-export { useNavigationStore } from "./stores/navigation-store";
 export {
 	captureScrollTopByPane,
 	type PushTrailFrameInput,

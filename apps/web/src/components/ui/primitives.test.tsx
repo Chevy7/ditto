@@ -1,14 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Badge } from "./badge";
-import { Combobox } from "./combobox";
 import { DittoCheckbox } from "./ditto-checkbox";
 import { DittoIcon, type QuantGlyphName } from "./ditto-icon";
 import { IdentityText } from "./identity-text";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./menu";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./popover";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 
 const ALL_QUANT_GLYPHS: readonly QuantGlyphName[] = [
 	"decision-plan",
@@ -44,27 +41,6 @@ describe("V15 Base UI & Icon Primitives", () => {
 		expect(screen.getByRole("img", { name: "搜索" })).toBeInTheDocument();
 	});
 
-	it("renders Badge variants including asChild composition", () => {
-		render(
-			<div>
-				<Badge variant="default">默认</Badge>
-				<Badge variant="secondary">次要</Badge>
-				<Badge variant="destructive">告警</Badge>
-				<Badge variant="outline">描边</Badge>
-				<Badge variant="ghost">幽灵</Badge>
-				<Badge variant="link" asChild>
-					<a href="#badge-link" className="custom-badge-link">
-						链接徽章
-					</a>
-				</Badge>
-			</div>,
-		);
-		const link = screen.getByRole("link", { name: "链接徽章" });
-		expect(link).toHaveAttribute("data-slot", "badge");
-		expect(link).toHaveAttribute("data-variant", "link");
-		expect(link).toHaveClass("custom-badge-link");
-	});
-
 	it("handles DittoCheckbox standalone, labeled, indeterminate, and disabled modes", () => {
 		const onStandalone = vi.fn();
 		const onLabeled = vi.fn();
@@ -82,36 +58,10 @@ describe("V15 Base UI & Icon Primitives", () => {
 		expect(onLabeled).toHaveBeenCalledWith(false);
 	});
 
-	it("renders Combobox options, handles input changes, and selects items", () => {
-		const onValueChange = vi.fn();
-		const onInputValueChange = vi.fn();
-		render(
-			<Combobox
-				ariaLabel="策略选择器"
-				testId="test-combobox"
-				value="mom"
-				onValueChange={onValueChange}
-				onInputValueChange={onInputValueChange}
-				options={[
-					{ value: "mom", label: "动量轮动", meta: "MOM" },
-					{ value: "val", label: "低波红利", meta: "VAL" },
-				]}
-			/>,
-		);
-		const input = screen.getByTestId("test-combobox");
-		fireEvent.change(input, { target: { value: "低波" } });
-		expect(onInputValueChange).toHaveBeenCalled();
-
-		fireEvent.click(screen.getByRole("button", { name: "展开 策略选择器" }));
-		expect(screen.getByText("低波红利")).toBeInTheDocument();
-		fireEvent.click(screen.getByText("低波红利"));
-		expect(onValueChange).toHaveBeenCalledWith("val");
-	});
-
-	it("opens Popover, Tooltip, Menu, and Sheet cleanly", () => {
+	it("opens Popover, Menu, and Sheet cleanly", () => {
 		const onMenuAction = vi.fn();
 		render(
-			<TooltipProvider delay={0}>
+			<div>
 				<Popover defaultOpen>
 					<PopoverTrigger>打开弹层</PopoverTrigger>
 					<PopoverContent>
@@ -119,10 +69,6 @@ describe("V15 Base UI & Icon Primitives", () => {
 						<PopoverClose>关闭弹层</PopoverClose>
 					</PopoverContent>
 				</Popover>
-				<Tooltip defaultOpen>
-					<TooltipTrigger>悬停提示</TooltipTrigger>
-					<TooltipContent>提示说明文案</TooltipContent>
-				</Tooltip>
 				<Menu defaultOpen>
 					<MenuTrigger>操作菜单</MenuTrigger>
 					<MenuContent>
@@ -140,11 +86,10 @@ describe("V15 Base UI & Icon Primitives", () => {
 						<IdentityText value="sha256:abcdef0123456789abcdef0123456789" label="sha256:abcd…6789" />
 					</SheetContent>
 				</Sheet>
-			</TooltipProvider>,
+			</div>,
 		);
 
 		expect(screen.getByText("弹层内容")).toBeInTheDocument();
-		expect(screen.getByText("提示说明文案")).toBeInTheDocument();
 		fireEvent.click(screen.getByText("导出 CSV"));
 		expect(onMenuAction).toHaveBeenCalledTimes(1);
 		expect(screen.getByText("侧栏标题")).toBeInTheDocument();

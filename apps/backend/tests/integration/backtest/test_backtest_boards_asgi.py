@@ -13,11 +13,11 @@ from typing import Any
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.lake_v2_seed import InstrumentRegistration
 from apps.backend.tests.integration.backtest._harness import (
     BacktestAsgiEnv,
     HistoryPreparation,
 )
-from ditto_data.models.metadata import InstrumentRegistration
 
 # ---------------------------------------------------------------------------
 # ChiNext seeding
