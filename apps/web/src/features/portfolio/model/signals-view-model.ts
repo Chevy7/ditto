@@ -84,6 +84,15 @@ export function mintFillIdempotencyKey(signalId: string): string {
 	return `signal-fill:${signalId}:${crypto.randomUUID()}`;
 }
 
+export function resolveSignalSide(row: {
+	readonly direction?: string | null;
+	readonly weight_delta_vs_manual?: number | null;
+}): "buy" | "sell" {
+	if (row.direction === "sell") return "sell";
+	if (row.direction === "buy") return "buy";
+	return (row.weight_delta_vs_manual ?? 0) < 0 ? "sell" : "buy";
+}
+
 export function fmtSignalPct(fraction: number): string {
 	const val = fraction * 100;
 	return `${val >= 0 ? "+" : "−"}${Math.abs(val).toFixed(1)}%`;

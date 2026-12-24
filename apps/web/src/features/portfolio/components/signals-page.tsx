@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import type { TodaySignalRowResponse } from "../api/signals";
@@ -61,11 +62,29 @@ export interface SignalsPageProps {
  * - `批量` mode: queue + batch what-if simulation & basket export
  * - Empty queue: full-width centered guidance + collapsible standalone 1R calculator
  */
-export function SignalsPage({
-	initialViewMode = "verify",
-	onViewModeChange,
-	renderQuickChartSplit,
-}: SignalsPageProps = {}) {
+export function SignalsPage(props: SignalsPageProps = {}) {
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	// Absorb cold-load liveDate hydration (null -> D) into the initial live epoch so resolving
+	// /api/v1/system/data-health never clobbers user edits, while still remounting cleanly on
+	// every live<->historical switch, historical date/phase change, or real live cross-day rollover.
+	const initialLiveDateRef = useRef<string | null>(clockLiveDate);
+	if (clockMode === "live" && initialLiveDateRef.current === null && clockLiveDate !== null) {
+		initialLiveDateRef.current = clockLiveDate;
+	}
+	const sessionKey =
+		clockMode === "historical"
+			? `historical:${clockAsOfDate ?? ""}:${clockPhase}`
+			: clockLiveDate === initialLiveDateRef.current
+				? "live:initial"
+				: `live:${clockLiveDate ?? "init"}`;
+
+	return <SignalsPageSession key={sessionKey} {...props} />;
+}
+
+function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, renderQuickChartSplit }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const calcSectionRef = useRef<HTMLDivElement | null>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange);
@@ -660,14 +679,14 @@ export function SignalsPage({
 						activeRowKey={selectedSignal?.signal_id ?? null}
 						onActiveRowChange={(row) => {
 							wb.setSelectedSignalId(row.signal_id);
-							wb.setServerSizeResult(null);
+							wb.clearServerSizeResult();
 							if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) {
 								wb.setFillDraft(null);
 							}
 						}}
 						onToggleQuickChart={(row, rowEl) => {
 							wb.setReturnFocusEl(rowEl);
-							if (selectedSignalId !== row.signal_id) wb.setServerSizeResult(null);
+							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
 							wb.setSelectedSignalId(row.signal_id);
 							wb.setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
 						}}
@@ -694,7 +713,7 @@ export function SignalsPage({
 					isHistoricalReadOnly={isHistoricalReadOnly}
 					isSubmitting={wb.vetoMutation.isPending}
 					onUpdateDraft={wb.setVetoDraft}
-					onClose={() => wb.setVetoDraft(null)}
+					onClose={wb.clearVetoDraft}
 					onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
 				/>
 			)}
@@ -802,7 +821,7 @@ export function SignalsPage({
 						isHistoricalReadOnly={isHistoricalReadOnly}
 						isSubmitting={wb.vetoMutation.isPending}
 						onUpdateDraft={wb.setVetoDraft}
-						onClose={() => wb.setVetoDraft(null)}
+						onClose={wb.clearVetoDraft}
 						onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
 					/>
 				)}

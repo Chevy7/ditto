@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PortfolioSignalsWorkflow } from "@/workflows/portfolio-signals";
+import { SignalsPage, type SignalsViewMode } from "@/features/portfolio";
+import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
 export interface SignalsRouteSearch {
-	readonly mode?: "browse" | "verify" | "batch";
+	readonly mode?: SignalsViewMode;
 }
 
-function parseMode(val: unknown): "browse" | "verify" | "batch" | undefined {
+function parseMode(val: unknown): SignalsViewMode | undefined {
 	return val === "browse" || val === "verify" || val === "batch" ? val : undefined;
 }
 
@@ -21,7 +22,7 @@ function SignalsRouteComponent() {
 	const search = Route.useSearch();
 	const navigate = Route.useNavigate();
 	return (
-		<PortfolioSignalsWorkflow
+		<SignalsPage
 			initialViewMode={search.mode ?? "verify"}
 			onViewModeChange={(mode) => {
 				void navigate({
@@ -29,6 +30,11 @@ function SignalsRouteComponent() {
 					replace: true,
 				});
 			}}
+			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (
+				<LinkedQuickChartWorkflow open={open} target={target} onClose={onClose} returnFocusEl={returnFocusEl}>
+					{children}
+				</LinkedQuickChartWorkflow>
+			)}
 		/>
 	);
 }

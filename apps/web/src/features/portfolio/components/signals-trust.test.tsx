@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -292,5 +292,233 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		fireEvent.click(screen.getByTestId("signals-generation-diff-btn"));
 		expect(await screen.findByTestId("generation-diff-body")).toBeInTheDocument();
 		expect(screen.getByTestId("generation-diff-strategy-select")).toHaveValue("strat-v3-1");
+	});
+
+	it("resets 1R capital override, veto draft, and batch selection declaratively when QueryClock switches historical date", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("signal_date") ?? "2026-10-16";
+				return HttpResponse.json({
+					data: {
+						signal_date: d,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [{ ...SAMPLE_SIGNAL, signal_date: d, intended_trade_date: d }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Mutate 1R capital override, check batch checkbox, and open veto draft mid-session
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
+		expect(screen.getByLabelText("总资金")).toHaveValue(50000);
+		fireEvent.click(screen.getByTestId("signal-batch-check-sig-12"));
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
+		expect(await screen.findByTestId("signal-veto-panel")).toBeInTheDocument();
+
+		// Switching QueryClock to a historical date remounts the session cleanly via composite key
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-10-14", "POST_CLOSE");
+		});
+
+		await waitFor(() => expect(screen.queryByTestId("signal-veto-panel")).not.toBeInTheDocument());
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-14");
+		expect(await screen.findByLabelText("总资金")).not.toHaveValue(50000);
+		expect(screen.getByTestId("signal-batch-check-sig-12")).not.toBeChecked();
+	});
+
+	it("preserves user signalDate, 1R override, and open fillDraft across cold-load liveDate hydration", async () => {
+		useQueryClockStore.setState({ mode: "live", asOfDate: null, phase: "POST_CLOSE", liveDate: null });
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("signal_date") ?? "2026-10-15";
+				return HttpResponse.json({
+					data: {
+						signal_date: d,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [{ ...SAMPLE_SIGNAL, signal_date: d, intended_trade_date: d }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// User edits signalDate, capital, and opens fill draft before /system/data-health resolves
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-15" } });
+		fireEvent.change(await screen.findByLabelText("总资金"), { target: { value: "60000" } });
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+
+		// Cold-load live boundary hydration (null -> 2026-10-16 PRE_OPEN) must NOT clobber active work
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-16", "PRE_OPEN");
+		});
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-15");
+		expect(screen.getByLabelText("总资金")).toHaveValue(60000);
+		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+
+		// Real cross-day rollover (2026-10-16 -> 2026-10-17) DOES declaratively reset stale drafts
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "PRE_OPEN");
+		});
+		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-17");
+
+		// Advancing same-day live phase (PRE_OPEN -> POST_CLOSE) on the rolled-over day preserves active drafts consistently
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "POST_CLOSE");
+		});
+		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+	});
+
+	it("ignores stale rejected veto preview so a slower Row A error cannot clear Row B's veto block", async () => {
+		const rowB = {
+			...SAMPLE_SIGNAL,
+			signal_id: "sig-13",
+			instrument_id: 1000013,
+			ticker: "600519.SH",
+			name: "贵州茅台",
+		};
+		let rejectRowA: (() => void) | null = null;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL, rowB],
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/signals/veto/preview", async ({ request }) => {
+				const body = (await request.json()) as { target?: { instrument_id?: number } };
+				if (body.target?.instrument_id === SAMPLE_SIGNAL.instrument_id) {
+					await new Promise<void>((resolve) => {
+						rejectRowA = resolve;
+					});
+					return HttpResponse.json({ detail: "upstream timeout" }, { status: 503 });
+				}
+				return HttpResponse.json({
+					data: {
+						mode: "single_view",
+						can_veto: false,
+						block_reason: "已有待登记成交腿，禁止整笔否决",
+						released_cash: "0.00",
+						remaining_batch_count: 0,
+						before_cash_after: "100000.00",
+						after_cash_after: "100000.00",
+						before_industry_weight: 0.1,
+						after_industry_weight: 0.1,
+						target_industry: "食品饮料",
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600519\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Open veto on Row A (slow failing preview), then switch to Row B (fast blocked preview)
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
+		await waitFor(() => expect(rejectRowA).not.toBeNull());
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-13"));
+		expect(await screen.findByText(/已有待登记成交腿，禁止整笔否决/)).toBeInTheDocument();
+		expect(screen.getByTestId("signal-veto-submit")).toBeDisabled();
+
+		// Stale Row A rejection arrives late -> Row B's block reason and disabled submit MUST stay intact
+		act(() => {
+			rejectRowA?.();
+		});
+		await waitFor(() => expect(screen.getByText(/已有待登记成交腿，禁止整笔否决/)).toBeInTheDocument());
+		expect(screen.getByTestId("signal-veto-submit")).toBeDisabled();
+	});
+
+	it("discards stale in-flight 1R server sizing response after switching Manual account", async () => {
+		let resolveSizing: (() => void) | null = null;
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "manual-a",
+								account_name: "主实盘账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 1,
+								latest_trade_date: "2026-10-15",
+							},
+							{
+								account_id: "manual-b",
+								account_name: "实验账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 0,
+								latest_trade_date: null,
+							},
+						],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL],
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/signals/size-1r", async () => {
+				await new Promise<void>((resolve) => {
+					resolveSizing = resolve;
+				});
+				return HttpResponse.json({
+					data: {
+						lot_step: 100,
+						is_star_board: false,
+						suggested_shares: 9900,
+						notional_amount: "118800.00",
+						position_weight: 0.24,
+						risk_1r: "9504.00",
+						actual_risk_rate: 0.01,
+						reward_risk_ratio: 2.25,
+						instrument_industry: "银行",
+						pre_buy_industry_weight: 0.1,
+						post_buy_industry_weight: 0.34,
+						post_buy_industry_breakdown: [{ industry: "银行", pre_buy_weight: 0.1, post_buy_weight: 0.34 }],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// Start server 1R sizing while on manual-a, then switch to manual-b before it resolves
+		fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
+		await waitFor(() => expect(resolveSizing).not.toBeNull());
+		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+
+		// Resolve stale manual-a sizing response -> MUST be ignored under manual-b
+		act(() => {
+			resolveSizing?.();
+		});
+		await waitFor(() => expect(screen.queryByText(/9900 股/)).not.toBeInTheDocument());
+		expect(screen.queryByTestId("signals-feedback")).not.toBeInTheDocument();
 	});
 });

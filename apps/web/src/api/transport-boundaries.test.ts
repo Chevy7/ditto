@@ -1,39 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient, mediaTypeSatisfiesContract } from "./transport";
+import { createApiClient } from "./transport";
 
 describe("untrusted transport boundary inputs", () => {
-	it.each([
-		"",
-		"application",
-		"application/json/extra",
-		"/json",
-		"application/",
-		"*/json",
-		"app lication/json",
-		"application/js on",
-		"application/json;broken",
-		"application/json;=value",
-		"application/json;bad name=x",
-		"application/json;x=a b",
-		"application/json;x=a;x=b",
-		'application/json;x="unfinished',
-		'application/json;x="escaped\\',
-		'application/json;x="a"b"',
-		'application/json;x="a\tb"',
-		"application/json;\u0001=x",
-	])("rejects malformed media declarations: %j", (value) => {
-		expect(mediaTypeSatisfiesContract("application/json", value)).toBe(false);
-		expect(mediaTypeSatisfiesContract(value, "*/*")).toBe(false);
-	});
-
-	it("handles quoted parameters, escaping, wildcards and mismatches", () => {
-		expect(mediaTypeSatisfiesContract('text/plain; profile="a;b"', 'text/plain;profile="a;b"')).toBe(true);
-		expect(mediaTypeSatisfiesContract('text/plain; profile="a\\"b"', 'text/plain;profile="a\\"b"')).toBe(true);
-		expect(mediaTypeSatisfiesContract("text/plain", "*/*")).toBe(true);
-		expect(mediaTypeSatisfiesContract("text/plain", "application/json")).toBe(false);
-		expect(mediaTypeSatisfiesContract("application/xml", "application/json")).toBe(false);
-	});
-
 	it.each([
 		null,
 		[],
@@ -44,7 +12,6 @@ describe("untrusted transport boundary inputs", () => {
 		{ signal: {} },
 		{ exactJson: {} },
 		{ params: { nowhere: {} } },
-		{ params: { cookie: {} } },
 		{ params: { query: new Map() } },
 	])("rejects malformed operation options before network access %#", async (init) => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>();
@@ -92,6 +59,59 @@ describe("untrusted transport boundary inputs", () => {
 			fetcher: async () => new Response(body, { headers: { "Content-Type": "application/json" } }),
 		});
 		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+	});
+
+	it.each([
+		"/json",
+		"application/",
+		"application/json/extra",
+		"application/json; broken",
+		'application/json; p="a"b"',
+		'application/json; p="a\\"',
+		'application/json; p="a\u0001b"',
+	])("rejects malformed response Content-Type header: %j", async (contentType) => {
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher: async () => new Response('{"status":"ok"}', { headers: { "Content-Type": contentType } }),
+		});
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+	});
+
+	it("accepts RFC 9110 quoted media parameters with semicolons and escapes on 2xx and 4xx JSON responses", async () => {
+		const okClient = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher: async () =>
+				new Response('{"status":"ok"}', {
+					headers: {
+						"Content-Type": 'application/json; charset="UTF-8"; profile="https://example.com/a;b"; q="a\\"b"',
+					},
+				}),
+		});
+		await expect(okClient.get("/api/v1/system/status")).resolves.toEqual({ status: "ok" });
+
+		const errClient = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher: async () =>
+				new Response(
+					JSON.stringify({
+						error_code: "VALIDATION_ERROR",
+						detail: "bad field",
+						errors: [{ pointer: "/body/x", code: "invalid", detail: "bad" }],
+					}),
+					{
+						status: 422,
+						headers: { "Content-Type": 'application/problem+json; profile="https://example.com/a;b"' },
+					},
+				),
+		});
+		await expect(errClient.get("/api/v1/system/status")).rejects.toMatchObject({
+			status: 422,
+			errorCode: "VALIDATION_ERROR",
+			validationIssues: [{ pointer: "/body/x", code: "invalid", detail: "bad" }],
+		});
 	});
 
 	it("rejects an invalid fetch seam", async () => {

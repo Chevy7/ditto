@@ -1,26 +1,8 @@
-export {
-	type CalendarCustomEventResponse,
-	type CalendarEventItemResponse,
-	type CalendarPlanProgressResponse,
-	type CreateCalendarCustomEventRequest,
-	createCalendarCustomEvent,
-	type DeleteReceipt,
-	deleteCalendarCustomEvent,
-	type FetchMarketsCalendarParams,
-	fetchMarketsCalendar,
-	type MarketsCalendarResponse,
-	marketsCalendarKeys,
-	type UpdateCalendarCustomEventRequest,
-	updateCalendarCustomEvent,
-} from "./api/calendar";
-export {
-	fetchMarketContext,
-	type MarketContext,
-	type MarketContextScope,
+export type {
+	MarketContext,
+	MarketContextScope,
 } from "./api/market-evidence";
 export {
-	fetchNextDayPlan,
-	listNextDayPlans,
 	type NextDayPlan,
 	type NextDayPlanCandidateNote,
 	type NextDayPlanScreenerSource,
@@ -51,3 +33,8 @@ export { MarketsPage, type MarketsQuickChartSlotProps, type MarketsViewMode } fr
 export { NextDayPlanPanel } from "./components/next-day-plan-panel";
 export { WatchlistPage } from "./components/watchlist-page";
 export { useMacroEvidence } from "./hooks";
+export {
+	currentMarketContextKeys,
+	fetchCurrentMarketContext,
+	useCurrentMarketContext,
+} from "./hooks/use-current-market-context";

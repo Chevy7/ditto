@@ -47,10 +47,64 @@ const COLOR_ZONE = /^src\/lib\/oklch\.ts$/u;
 const QUAL_NET = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
 const COMP_NET = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
 const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|a3[a-c]|s\d+[a-z])(?:[-_.]|$)/iu;
+const FEATURE_BARREL_PATH = /^src\/features\/[^/]+\/index\.tsx?$/u;
+const LEAKED_WIRE_DTO_EXPORT = /(?:Request|Response)$/u;
 
 export function hasSprintCodenameFilename(relativeWebPath) {
 	const base = path.basename(relativeWebPath);
 	return SPRINT_CODENAME_FILENAME.test(base);
+}
+
+function collectBindingNames(pattern, out) {
+	if (!pattern || typeof pattern !== "object") return;
+	if (pattern.type === "Identifier" && typeof pattern.value === "string") {
+		out.push(pattern.value);
+	} else if (pattern.type === "ObjectPattern") {
+		for (const prop of pattern.properties ?? []) {
+			if (prop.type === "KeyValuePatternProperty") collectBindingNames(prop.value, out);
+			else if (prop.type === "AssignmentPatternProperty") collectBindingNames(prop.key, out);
+			else if (prop.type === "RestElement") collectBindingNames(prop.argument, out);
+		}
+	} else if (pattern.type === "ArrayPattern") {
+		for (const elem of pattern.elements ?? []) collectBindingNames(elem, out);
+	} else if (pattern.type === "AssignmentPattern") {
+		collectBindingNames(pattern.left, out);
+	} else if (pattern.type === "RestElement") {
+		collectBindingNames(pattern.argument, out);
+	}
+}
+
+export function findLeakedFeatureBarrelExports(source, ext = ".ts") {
+	if (!TS_EXTS.has(ext)) return [];
+	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
+	const leaked = [];
+	for (const stmt of ast.body ?? []) {
+		if (stmt.type === "ExportAllDeclaration") {
+			leaked.push(`* from ${stmt.source?.value ?? "unknown"}`);
+		} else if (stmt.type === "ExportNamedDeclaration") {
+			for (const spec of stmt.specifiers ?? []) {
+				if (spec.type === "ExportNamespaceSpecifier") {
+					leaked.push(`* as ${spec.name?.value ?? "unknown"} from ${stmt.source?.value ?? "unknown"}`);
+					continue;
+				}
+				const name = spec.exported?.value ?? spec.orig?.value;
+				if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+			}
+		} else if (stmt.type === "ExportDeclaration") {
+			const decl = stmt.declaration;
+			if (decl?.type === "VariableDeclaration") {
+				const names = [];
+				for (const item of decl.declarations ?? []) collectBindingNames(item.id, names);
+				for (const name of names) {
+					if (LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+				}
+			} else {
+				const name = decl?.identifier?.value ?? decl?.id?.value;
+				if (typeof name === "string" && LEAKED_WIRE_DTO_EXPORT.test(name)) leaked.push(name);
+			}
+		}
+	}
+	return leaked;
 }
 
 function hasTsImportType(source, ext) {
@@ -106,6 +160,11 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 		if (SUPPRESSION.test(text)) errors.push(`${loc}: TypeScript suppression is forbidden`);
 		try {
 			if (hasTsImportType(text, path.extname(file))) errors.push(`${loc}: inline import() type queries are forbidden; use top-level import type`);
+			if (FEATURE_BARREL_PATH.test(rel)) {
+				for (const name of findLeakedFeatureBarrelExports(text, path.extname(file))) {
+					errors.push(`${loc}: feature public barrel must not re-export wire DTO type '${name}'`);
+				}
+			}
 		} catch (e) {
 			errors.push(`${loc}: failed to parse TypeScript AST for inline import() check: ${e instanceof Error ? e.message : String(e)}`);
 		}

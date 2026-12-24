@@ -132,7 +132,7 @@
    - **严禁将业务域 API 放入 `src/api/`** 充当跨 feature 后门；**严禁在 `src/components/**` 通用 UI 组件内直接调用 `useQuery` / `useMutation`**。
    - `src/features/` 目录名与产品路由域严格同构：`today`、`markets`、`screener`、`instruments`、`research`、`strategies`、`backtests`、`portfolio`、`system`、`shell`、`navigation`。
    - Zustand 状态库仅承载全局持久偏好与工作台瞬态选择，统一放置于 `<feature>/stores/*-store.ts` 并导出 `use*Store`；可深链视图上下文一律托管于 TanStack Router `validateSearch`。
-2. **TanStack Query v5 `queryOptions()` 工厂 + `select` ViewModel 转换规范**：
-   - 每个业务域在 `features/<domain>/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；
-   - 在 `features/<domain>/model/*.ts` 编写纯函数 `map*DtoToViewModel`（独立单测），通过 `useQuery({ ...domainQueries.detail(params), select: mapDtoToViewModel })` 输出 `camelCase` ViewModel；
-   - **视图组件（`.tsx`）只消费 `camelCase` ViewModel，严禁在 JSX 组件树中直接散读后端 `snake_case` Wire DTO 属性**；单个 `.tsx` 组件文件目标 `<= 400` 行。
+2. **TanStack Query v5 `queryOptions()` 工厂、Barrel 封口与务实 ViewModel 准则**：
+   - 每个涉及服务端取数的业务域在 `features/<domain>/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；
+   - **业务域公共出口（`features/<domain>/index.ts`）严禁向外重导出 `*Request / *Response` 后端传输 DTO 类型**（由 `tooling/quality/frontend_gates.mjs` 静态门禁强制拦截），确保后端字段微调的影响半径严格封装在单一业务域内部；
+   - **务实 ViewModel 分层**：传输层 DTO 严格私有封装在所属业务域内部；域内无派生逻辑的只读叶子表格与指标卡可直接消费编译期强类型 DTO（免除零增值的 1:1 字段改名拷贝），凡涉及多接口聚合、单位或空态派生计算、乐观更新及跨业务域公开契约，必须经 `features/<domain>/model/*.ts` 纯函数映射为 `camelCase` ViewModel；单个 `.tsx` 组件文件目标 `<= 400` 行。

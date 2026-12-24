@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { BacktestPage, buildBacktestTradeQuickChartTarget } from "@/features/backtest";
 import { parseBacktestRouteSearch } from "@/lib/recent-research";
-import { BacktestDetailWorkflow } from "@/workflows/backtest-detail";
+import { LinkedQuickChartWorkflow, useLinkedQuickChartState } from "@/workflows/quick-chart";
 
 export const Route = createFileRoute("/research/backtests/$id")({
 	validateSearch: parseBacktestRouteSearch,
@@ -9,5 +10,18 @@ export const Route = createFileRoute("/research/backtests/$id")({
 
 function BacktestDetailRouteComponent() {
 	const routeSearch = Route.useSearch();
-	return <BacktestDetailWorkflow routeSearch={routeSearch} />;
+	const quickChart = useLinkedQuickChartState();
+	return (
+		<LinkedQuickChartWorkflow
+			open={quickChart.open}
+			target={quickChart.target}
+			onClose={quickChart.close}
+			returnFocusEl={quickChart.returnFocusEl}
+		>
+			<BacktestPage
+				routeSearch={routeSearch}
+				onOpenTradeQuickChart={(trade) => quickChart.openTarget(buildBacktestTradeQuickChartTarget(trade))}
+			/>
+		</LinkedQuickChartWorkflow>
+	);
 }
