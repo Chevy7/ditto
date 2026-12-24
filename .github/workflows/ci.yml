@@ -132,11 +132,43 @@ jobs:
           path: build/marker-dump
           if-no-files-found: error
           retention-days: 14
+  golden-snapshot:
+    needs: repository-policy
+    if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'golden-snapshot') }}
+    name: Golden snapshot baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      POLARS_MAX_THREADS: '1'
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: python
+      - name: Run golden snapshot baseline
+        run: |-
+          mkdir -p build/golden-snapshot
+          task test -- --snapshot --junitxml=build/golden-snapshot/junit-snapshot.xml
+      - name: Upload golden snapshot evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: golden-snapshot-${{ github.run_id }}
+          path: build/golden-snapshot
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   backend-tests:
     needs:
       - repository-policy
       - backend-shards
       - marker-dump
+      - golden-snapshot
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-tests') }}
     name: Backend tests and coverage
     runs-on: ubuntu-latest
@@ -158,6 +190,10 @@ jobs:
         with:
           name: marker-dump-${{ github.run_id }}
           path: build/marker-dump
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: golden-snapshot-${{ github.run_id }}
+          path: build/golden-snapshot
       # download-artifact 无 if-no-files-found 输入（那是 upload-artifact 的）：
       # 必要产物缺失在此点名失败（#342），不等下游合并才以 ShardError 暴露。
       - name: Verify required artifacts present
@@ -170,6 +206,10 @@ jobs:
           fi
           test -f build/marker-dump/markers.json || {
             echo "CI fail-closed: marker-dump artifact missing" >&2
+            exit 1
+          }
+          test -f build/golden-snapshot/junit-snapshot.xml || {
+            echo "CI fail-closed: golden-snapshot JUnit artifact missing" >&2
             exit 1
           }
       - name: Verify shard completeness and coverage floor
@@ -202,8 +242,12 @@ jobs:
             --pit-marker \
             --path apps/backend/tests/contract/test_openapi_conformance.py \
             --path apps/backend/tests/contract/test_validation_error_compatibility.py
-      - name: Golden snapshot baseline
-        run: task test -- --snapshot
+      - name: Required suite evidence for golden snapshot baseline
+        run: |-
+          uv run --no-sync python -m tooling.quality.required_suite_evidence \
+            --junit-file build/golden-snapshot/junit-snapshot.xml \
+            --markers build/marker-dump/markers.json \
+            --marker snapshot
       - name: Upload coverage evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -365,6 +409,7 @@ jobs:
       - security-quick
       - backend-shards
       - marker-dump
+      - golden-snapshot
       - web-build
     permissions: {}
     runs-on: ubuntu-latest

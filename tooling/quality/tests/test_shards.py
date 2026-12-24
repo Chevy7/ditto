@@ -276,3 +276,30 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     assert parse_junit([j1, j2], tmp_path) == {
         "packages/app/tests/unit/test_m.py": {"Cls.test_a[0]": 0.8}
     }
+
+
+def test_run_shard_clamps_parallel_workers_to_host_cpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tooling.quality.test_shards as ts
+
+    seen_nw: list[str] = []
+
+    def _fake_run(*args: str) -> None:
+        if "--inventory-output" in args:
+            out_idx = args.index("--inventory-output") + 1
+            Path(args[out_idx]).write_text(
+                json.dumps([["a.py::test_par", False]]), encoding="utf-8"
+            )
+            return
+        n_idx = args.index("-n") + 1
+        seen_nw.append(args[n_idx])
+        cov_file = Path(os.environ["COVERAGE_FILE"])
+        cov_file.write_bytes(b"cov")
+
+    monkeypatch.setattr(ts, "_run", _fake_run)
+    for cpu_val, expected in ((1, "1"), (2, "2"), (16, "4"), (None, "4")):
+        seen_nw.clear()
+        monkeypatch.setattr(os, "cpu_count", lambda v=cpu_val: v)
+        ts.run_shard(tmp_path / f"s-{cpu_val}", "abc", 0, 1)
+        assert seen_nw == [expected]

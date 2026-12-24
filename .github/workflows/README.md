@@ -6,17 +6,18 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
 
 - **`ci.yml` 快速门（稳定必需检查：`CI gate`）**：
   - `repository-policy`（`fetch-depth: 0`）：路径选择（`tooling/ci/ci.py` 区分纯后端路由/模型/高危与全栈改动，纯后端非容器入口改动跳过 `web-build`/`web-quality`/`skill-validation`/`container-smoke`）、`MAIN_EVIDENCE` 同树核验、PR 阶段全史提交级+树级 `.gitleaksignore` 存活校验（`python3 -m tooling.ci.gitleaksignore --require-full-history`）与 diff hygiene；
-  - `backend-types`（单 job 内依次执行 format/lint/type-all）、无过滤 marker 收集（`marker-dump`）、**6 个均衡后端分片**（`backend-shards` `0..5`）、coverage 合并与本地权威覆盖率 4 条红线（`tooling.quality.coverage_gate`，PR 场景下 `web-quality` 使用 `fetch-depth: 0` 确保 Patch 覆盖率 diff 完整）、`@pytest.mark.snapshot` 黄金快照回归、PIT marker 与 OpenAPI conformance 红线证据；
+  - `backend-types`（单 job 内依次执行 format/lint/type-all）、无过滤 marker 收集（`marker-dump`）、独立并行 `@pytest.mark.snapshot` 黄金快照回归（`golden-snapshot`，上传 `junit-snapshot.xml`）、**6 个均衡后端分片**（`backend-shards` `0..5`）、coverage 合并与本地权威覆盖率 4 条红线（`tooling.quality.coverage_gate`，PR 场景下 `web-quality` 使用 `fetch-depth: 0` 确保 Patch 覆盖率 diff 完整）、PIT marker + OpenAPI conformance + 黄金快照（`--marker snapshot` 对齐 `marker-dump`）红线证据；
   - `api-contract`：OpenAPI 导出/Redocly/`oasdiff`/Web schema 零漂移检查 + cohort 兼容性校验；Web-only PR 未运行 `backend-shards` 时直跑 `task contract-conformance -- --junitxml=...` 并经 `tooling.quality.required_suite_evidence --junit-file` 证明非空且 `skipped == 0`；
   - `architecture-harness`（`task arch-check` + `task harness-check`）、`skill-validation`（改动 `.agents/skills/**` 或 `AGENTS.md`/`**/AGENTS.md` 时执行 `task harness-validate`）、`web-quality` / `web-build`、`security-quick`（调用无写权限 `security-quick.yml`，执行 PR 增量 `ghcr.io/gitleaks/gitleaks` + OSV）。
   - `ci-gate` 权限为 `{}`，`timeout-minutes: 5`；不依赖任何 `DITTO_AGENT_PAT` 或仓库变量。
 - **`deep-ci.yml` 深度层（稳定必需检查：`Deep CI gate`）**：
-  - PR 阶段与 `ci.yml` 并行触发；纯文档与纯技能/`AGENTS.md` PR 无适用深度车道，`deep-gate` 快速放行（不跳过、不悬挂），后端/Web/全栈 PR 按适用范围并行运行 `system-e2e` / `container-smoke` / `security-full`；
+  - PR 阶段与 `ci.yml` 并行触发；纯文档与纯技能/`AGENTS.md` PR 无适用深度车道，`deep-gate` 快速放行（不跳过、不悬挂），后端/Web/全栈 PR 按适用范围并行运行 `system-e2e` / `backend-capacity` / `container-smoke` / `security-full`；
   - `platform-smoke`（仅 `macos-15`；仅在非纯文档/非纯技能的 `main` push、周度 schedule 或 `workflow_dispatch` 运行，纯文档/纯技能主干推送直接跳过 macOS 巡检；按 Playwright 版本钉死 WebKit 缓存，执行 `task platform-native-test` + `task platform-backend-unit` + `task platform-api-smoke` + macOS WebKit 烟测；已移除无消费者的废弃 `libomp` 安装步骤；Windows 一路已于 2026-12-10 移除）；
   - 共享 `deep-web-build`（单次构建 `apps/web/dist` 供 `system-e2e` 与 `container-smoke` 复用）；
-  - `system-e2e`（11 条全栈 Playwright 旅程，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`；当 `needs-backend-capacity == 'true'` 时在同一 job 内运行 `@pytest.mark.capacity` 慢测试）；
+  - `system-e2e`（11 条全栈 Playwright 旅程，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`；通过 `tooling.ci.playwright_linux_deps` 缓存并校验 Chromium、headless-shell、`ldd` 共享库、CJK 字体清单与实机无头启动探针，命中时免 `apt` 安装）；
+  - `backend-capacity`（独立并行 job，保持 `OMP/OPENBLAS/MKL/POLARS=1` 与 `-n 0 --no-cov` 执行 `@pytest.mark.capacity` 慢测试，并经 `required_suite_evidence --marker capacity` fail-closed 核验）；
   - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并复用 `ditto-ci` BuildKit GHA 缓存，仅 `main` push 写回缓存、PR/定时/非主干 dispatch 走 `--buildx-cache-read-only`；经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与内嵌静态 Web 的 distroless 镜像，完成非 root Trivy `:ro` 扫描/SBOM/`/readyz` + 静态 Web 烟测）；
-  - `security-full`（调用 `security.yml` 执行 CodeQL）。
+  - `security-full`（调用 `security.yml` 按变更栈语言矩阵 `codeql_languages` 执行 CodeQL；PR/push 使用 `.github/codeql/codeql-config.yml` 聚焦生产与工具链源码，周度 schedule 与手动 `workflow_dispatch` 保留全树无排除扫描）。
   - 周度 schedule（周一 01:11 UTC）强制全量，深度层不会被路径选择永久跳过；`deep-gate` 权限为 `{}`，`timeout-minutes: 5`。
 
 **本地权威覆盖率门禁（2026-12-11 local-179 / 2026-12-15 local-185）**：`backend-tests` 与 `web-quality` 使用无云端 SaaS 依赖的 `tooling.quality.coverage_gate` 强制阻断全部 4 条红线（后端总行 ≥90%、分支棘轮基线 `tooling/quality/coverage_baseline.json`、`backend-critical` ≥90%、双栈 PR Patch ≥90%）。废弃的 `codecov/codecov-action` 与 `id-token: write` 已从 `ci.yml` 移除；`.github/codecov.yml` 仅作为覆盖率忽略规则同源配置保留。
@@ -51,7 +52,7 @@ GitHub 服务端 `ditto-main` Ruleset（单人仓库硬约束，未启用 merge 
   - `Deep CI gate`
 - `bypass_actors: []`（零常驻豁免，杜绝误直推或带红合并）。紧急生产故障通道：仓库管理员可在 GitHub 管理面临时调整 `ditto-main` ruleset，所有变更均由 GitHub Ruleset History 不可篡改审计留痕，故障恢复后立即还原。
 
-选择层在 `tooling/ci/ci.py`（代码单一权威），输出 `required`（快速门 job）、`deep`（深度层 job）与 `needs_deep_web_build`。主分支 push 时：
+选择层在 `tooling/ci/ci.py`（代码单一权威），输出 `required`（快速门 job）、`deep`（深度层 job）、`needs_deep_web_build` 与 `codeql_languages`。主分支 push 时：
 - 快速门仍核验 PR 同树证据（`MAIN_EVIDENCE`，#351），命中后收窄为常驻门，未命中则回退全量快速门；
 - 深度层：若 `MAIN_EVIDENCE == verified` 且 diff 为纯常规文件模式的 `docs` 或 `skills`（含 `AGENTS.md`），直接跳过 `macos-15` `platform-smoke` 与其余深度车道；否则仅当同树已有绿灯 `deep-ci.yml` 证据（`DEEP_EVIDENCE`，经 `tested-commit-deep-*` 工件核验）时收窄为 `platform-smoke`，未命中时按 `CHECK_BASE_SHA..GITHUB_SHA` 执行适用深度车道 + `platform-smoke`（基线缺失或出现非常规文件模式时 fail-closed 到全量深度层）。
 
@@ -60,8 +61,8 @@ GitHub 服务端 `ditto-main` Ruleset（单人仓库硬约束，未启用 merge 
 安全扫描按权限最小化拆为两份可复用工作流：
 - `security-quick.yml`（由 `ci.yml` 通过 `workflow_call` 调用，仅需 `contents: read`，零 `security-events: write`）：gitleaks（`ghcr.io/gitleaks/gitleaks` digest-pinned，PR 增量 `base..head` + shallow fail-closed）+ OSV 递归锁文件扫描（全史 `.gitleaksignore` 存活校验同时前置到 `ci.yml` 的 `repository-policy`）；
 - `security.yml`（由 `deep-ci.yml` 与周度 schedule 调用，仅 CodeQL job 局部持有 `security-events: write`）：
-  - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
-  - 周度：`skip-quick=false` 全量强制（gitleaks `--all` 全史 + OSV），另含文档链接检查（`docs-links`）。
+  - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（按 `codeql_languages` 动态选择 Python / JavaScript-TypeScript / Actions 矩阵，PR/push 启用 `.github/codeql/codeql-config.yml` 排除测试树，本地分析+证据工件+Code Scanning 上传）；
+  - 周度：`skip-quick=false, use-production-config=false` 全量强制（全三语言全树 CodeQL + gitleaks `--all` 全史 + OSV），另含文档链接检查（`docs-links`）。
 
 ## 构建与范围控制面（ADR 0022）
 

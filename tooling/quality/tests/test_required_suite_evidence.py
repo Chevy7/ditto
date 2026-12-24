@@ -420,3 +420,105 @@ def test_exact_nodeid_diff_dedup_preserves_e2e_serial_slow_and_rejects_skips(
     assert pit_fast[0] in compute_remaining_required_nodes(all_pit, [skip_fast])
     with pytest.raises(EvidenceError, match="skipped"):
         verify_combined_required_suite_evidence(all_pit, [skip_fast, rem_rep])
+
+
+def test_generic_marker_selector_snapshot_capacity_and_cli_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tooling.quality.required_suite_evidence as rse
+
+    dump = {
+        **_DUMP,
+        "packages/backtest/tests/integration/test_golden_baseline.py::test_snap": [
+            "integration",
+            "snapshot",
+        ],
+    }
+    assert required_from_dump(dump, markers=("snapshot",)) == [
+        "packages/backtest/tests/integration/test_golden_baseline.py::test_snap"
+    ]
+    assert required_from_dump(dump, markers=("capacity",)) == [
+        "a/test_pit_capacity.py::test_capacity_pit"
+    ]
+    assert required_from_dump(dump, pit_marker=True, markers=("snapshot",)) == [
+        "a/test_pit.py::test_pit_edge",
+        "a/test_pit_capacity.py::test_capacity_pit",
+        "packages/backtest/tests/integration/test_golden_baseline.py::test_snap",
+    ]
+    with pytest.raises(EvidenceError, match="snapshot selector matched no"):
+        required_from_dump(_DUMP, markers=("snapshot",))
+    with pytest.raises(EvidenceError, match="non-empty"):
+        required_from_dump(dump, markers=("",))
+
+    # Corrupt marker dump with empty marker name fails closed.
+    bad_markers = tmp_path / "bad_markers.json"
+    bad_markers.write_text('{"a/t.py::t": [""]}', encoding="utf-8")
+    with pytest.raises(EvidenceError, match="mapping"):
+        load_marker_dump(bad_markers)
+
+    markers_file = tmp_path / "markers.json"
+    markers_file.write_text(json.dumps(dump), encoding="utf-8")
+    snap_xml = tmp_path / "junit-snapshot.xml"
+    cn, nm = _to_junit(
+        "packages/backtest/tests/integration/test_golden_baseline.py::test_snap"
+    )
+    snap_xml.write_text(
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        f'<testcase classname="{cn}" name="{nm}"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "--junit-file",
+                str(snap_xml),
+                "--markers",
+                str(markers_file),
+                "--marker",
+                "snapshot",
+            ]
+        )
+        == 0
+    )
+    with pytest.raises(EvidenceError, match="missing from junit"):
+        main(
+            [
+                "--junit-file",
+                str(snap_xml),
+                "--markers",
+                str(markers_file),
+                "--marker",
+                "capacity",
+            ]
+        )
+
+    # CLI guards: --dump-to rejects selectors, blank --marker / --path rejected.
+    for bad_argv in (
+        ["--dump-to", str(tmp_path / "m.json"), "--marker", "snapshot"],
+        ["--dump-to", str(tmp_path / "m.json"), "--pit-marker"],
+        ["--dump-to", str(tmp_path / "m.json"), "--path", _CONF],
+        ["--junit-file", str(snap_xml), "--marker", ""],
+        ["--junit-file", str(snap_xml), "--path", "  "],
+    ):
+        with pytest.raises(SystemExit):
+            main(bad_argv)
+
+    # Live collection path used by deep-ci backend-capacity (no --markers file).
+    seen_targets: list[tuple[str, ...]] = []
+
+    def _fake_collect(
+        _dp: Path, *, target_paths: tuple[str, ...] = ()
+    ) -> dict[str, list[str]]:
+        seen_targets.append(tuple(target_paths))
+        return dump
+
+    monkeypatch.setattr(rse, "collect_marker_dump", _fake_collect)
+    cap_xml = tmp_path / "junit-cap.xml"
+    cap_cn, cap_nm = _to_junit("a/test_pit_capacity.py::test_capacity_pit")
+    cap_xml.write_text(
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        f'<testcase classname="{cap_cn}" name="{cap_nm}"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    assert main(["--junit-file", str(cap_xml), "--marker", "capacity"]) == 0
+    assert seen_targets == [()]
