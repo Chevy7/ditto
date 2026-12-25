@@ -818,10 +818,12 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     assert new_buy.event.ticker == "600519.SH"
 
     # 3. CSV import embeds ts_code on new trade rows & replays legacy CSV rows cleanly.
+    # Use distinct price (100.50) so C1 ambiguous_match cross-channel dedup does not
+    # flag it against the manual buy at 100.00 lacking external_reference.
     ths_csv = "\n".join(
         [
             "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
-            "20260831\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t100.00\t10000.00\t-10005.00\t5.00\t0",
+            "20260831\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t100.50\t10050.00\t-10055.00\t5.00\t0",
         ]
     )
     legacy_csv = ManualAccountCommandHandler(
