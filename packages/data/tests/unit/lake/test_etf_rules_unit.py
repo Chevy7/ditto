@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import polars as pl
 import pytest
-from ditto_data.lake.etf_rules import (
+from ditto_data.lake.etf_rules import classify_etf_rules
+from ditto_kernel.etf_taxonomy import (
     ETFCategory,
     ETFRuleClassification,
     classify_etf_record,
-    classify_etf_rules,
 )
 
 

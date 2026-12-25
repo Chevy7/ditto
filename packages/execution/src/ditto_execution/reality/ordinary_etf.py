@@ -5,6 +5,9 @@ from dataclasses import replace
 from datetime import date
 from math import isfinite
 
+from ditto_kernel.etf_taxonomy import (
+    ETF_TRADING_CATEGORIES as _CATEGORIES,
+)
 from ditto_kernel.trading import (
     FeeSchedule as _FeeSchedule,
 )
@@ -20,7 +23,6 @@ from ditto_kernel.trading import (
 
 from ditto_execution.reality.ordinary_equity import CashEquityListing
 
-_CATEGORIES = {"equity", "bond", "gold", "cross_border", "money", "commodity_futures"}
 _UNITS = {
     "trading_category": "text",
     "trading_currency": "text",

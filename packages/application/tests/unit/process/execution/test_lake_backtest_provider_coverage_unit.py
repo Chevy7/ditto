@@ -9,9 +9,7 @@ from typing import Literal
 
 import polars as pl
 import pytest
-from ditto_backtest import lake_provider as mod
-from ditto_backtest.errors import BacktestError
-from ditto_backtest.lake_provider import (
+from ditto_application.processes.backtest_lake import (
     LakeBacktestDataProvider,
     assert_lake_version_usable,
     build_lake_etf_instrument_rules,
@@ -27,7 +25,10 @@ from ditto_backtest.lake_provider import (
     resolve_lake_benchmark,
     resolve_lake_roster,
 )
-from ditto_data.provider import BarQuery, InstrumentQuery
+from ditto_application.processes.backtest_lake import lake_market_adapter as adapter_mod
+from ditto_application.processes.backtest_lake import lake_rules_and_actions as mod
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.market_port import BarQuery, InstrumentQuery
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -1019,7 +1020,10 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
         == ()
     )
     no_ann_df = pl.DataFrame({"instrument_id": [100001]})
-    assert mod._filter_effective_ann_cutoff(no_ann_df, date(2026, 5, 9)).height == 1
+    assert (
+        adapter_mod._filter_effective_ann_cutoff(no_ann_df, date(2026, 5, 9)).height
+        == 1
+    )
 
     provider = LakeBacktestDataProvider(
         lake_market=fx.lake_market,

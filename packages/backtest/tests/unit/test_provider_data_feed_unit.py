@@ -9,7 +9,7 @@ from typing import Any
 import polars as pl
 import pytest
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
-from ditto_data.provider import BarQuery
+from ditto_backtest.market_port import BarQuery
 from ditto_kernel.identity import InstrumentId
 
 # ---------------------------------------------------------------------------

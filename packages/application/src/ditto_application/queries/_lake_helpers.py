@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Final
 
@@ -19,18 +19,12 @@ from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 __all__ = [
-    "count_limit_list_on_date",
-    "extract_fred_series",
     "get_instrument_master",
     "latest_visible_date",
-    "latest_visible_etf_nav",
     "list_visible_instrument_dq_anomalies",
     "load_instrument_master",
-    "normalize_usd_billions",
-    "normalize_yield_decimal",
     "query_recent_with_fallback",
     "resolve_default_clock",
-    "resolve_lagged_etf_premium",
     "resolve_latest_watermark_clock",
     "safe_float",
     "safe_int",
@@ -39,14 +33,6 @@ __all__ = [
 ]
 
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
-_LIMIT_UP_TOKENS: Final[frozenset[str]] = frozenset({"U", "UP", "LIMIT_UP"})
-_LIMIT_DOWN_TOKENS: Final[frozenset[str]] = frozenset({"D", "DOWN", "LIMIT_DOWN"})
-_LIMIT_BROKEN_TOKENS: Final[frozenset[str]] = frozenset({"Z", "BROKEN", "ZHA"})
-_MILLION_SERIES_IDS: Final[frozenset[str]] = frozenset({"WALCL", "WTREGEN"})
-_PERCENT_FALLBACK_THRESHOLD: Final[float] = 0.25
-_PERCENT_DIVISOR: Final[float] = 100.0
-_MILLIONS_PER_BILLION: Final[float] = 1000.0
-_BILLIONS_PER_TRILLION: Final[float] = 1000.0
 _LEAP_MONTH: Final[int] = 2
 _LEAP_DAY: Final[int] = 29
 
@@ -235,135 +221,6 @@ def list_visible_instrument_dq_anomalies(
         key=lambda row: (row.detected_at, row.anomaly_id),
         reverse=True,
     )
-
-
-def latest_visible_etf_nav(
-    history: Sequence[Mapping[str, object]],
-    *,
-    clock: QueryClock | None = None,
-) -> tuple[date | None, float | None]:
-    """Reverse-scan ETF NAV/bar rows for latest visible ``(nav_date, nav)``."""
-    for row in reversed(history):
-        nav_d = row.get("nav_as_of_date") or row.get("trade_date")
-        unit_nav = safe_float(row.get("unit_nav"))
-        if clock is not None:
-            avail_d = row.get("available_date")
-            nav_avail = row.get("nav_available_date")
-            if isinstance(avail_d, date) and avail_d > clock.as_of_date:
-                continue
-            if (
-                avail_d is None
-                and isinstance(nav_avail, date)
-                and nav_avail >= clock.as_of_date
-            ):
-                continue
-        if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
-            return nav_d, unit_nav
-    return None, None
-
-
-def resolve_lagged_etf_premium(
-    history: Sequence[Mapping[str, object]],
-    *,
-    latest_close: float | None,
-    latest_trade_date: date | None,
-    existing_lagged_premium: float | None,
-    clock: QueryClock | None = None,
-) -> tuple[date | None, float | None]:
-    """Resolve ``(nav_as_of_date, lagged_premium_rate)`` from PIT-visible ETF bars."""
-    nav_as_of, latest_unit_nav = latest_visible_etf_nav(history, clock=clock)
-    lagged_prem = existing_lagged_premium
-    if (
-        lagged_prem is None
-        and latest_close is not None
-        and latest_unit_nav is not None
-        and latest_unit_nav > 0.0
-        and nav_as_of is not None
-        and latest_trade_date is not None
-        and nav_as_of < latest_trade_date
-    ):
-        lagged_prem = (latest_close - latest_unit_nav) / latest_unit_nav
-    return nav_as_of, lagged_prem
-
-
-def normalize_yield_decimal(value: float, unit: str | None = None) -> float:
-    """Normalize a bond/real yield observation into decimal fraction (0.04 = 4%)."""
-    if unit is not None:
-        lower = unit.strip().lower()
-        if "%" in lower or "percent" in lower or "pct" in lower:
-            return value / _PERCENT_DIVISOR
-        if "decimal" in lower or "ratio" in lower:
-            return value
-    if abs(value) >= _PERCENT_FALLBACK_THRESHOLD:
-        return value / _PERCENT_DIVISOR
-    return value
-
-
-def normalize_usd_billions(
-    value: float,
-    *,
-    series_id: str | None = None,
-    unit: str | None = None,
-) -> float:
-    """Normalize Fed liquidity series (WALCL/WTREGEN/RRPONTSYD) into billions USD."""
-    if unit is not None:
-        lower = unit.strip().lower()
-        if "百万" in lower or "million" in lower:
-            return value / _MILLIONS_PER_BILLION
-        if "十亿" in lower or "billion" in lower:
-            return value
-        if "万亿" in lower or "trillion" in lower:
-            return value * _BILLIONS_PER_TRILLION
-    if series_id is not None and series_id.upper() in _MILLION_SERIES_IDS:
-        return value / _MILLIONS_PER_BILLION
-    return value
-
-
-def extract_fred_series(
-    fred_frame: pl.DataFrame,
-    *,
-    series_id: str,
-    indicator_codes: Sequence[str] = (),
-) -> pl.DataFrame:
-    """Extract one deduplicated ascending ``obs_date`` series from FRED."""
-    if fred_frame.is_empty():
-        return fred_frame.head(0)
-    code_candidates = [series_id, *indicator_codes]
-    filtered = fred_frame.filter(
-        (pl.col("series_id") == series_id)
-        | pl.col("indicator_code").is_in(code_candidates)
-    ).filter(pl.col("obs_date").is_not_null() & pl.col("value").is_not_null())
-    if filtered.is_empty():
-        return filtered
-    return (
-        filtered.sort(["obs_date", "realtime_start"])
-        .unique(subset=["obs_date"], keep="last")
-        .sort("obs_date")
-    )
-
-
-def count_limit_list_on_date(
-    limit_frame: pl.DataFrame,
-    target_date: date | None,
-) -> tuple[int, int, int]:
-    """Return ``(limit_up, limit_down, broken_limit)`` counts for one date."""
-    if limit_frame.is_empty() or target_date is None:
-        return 0, 0, 0
-    day_df = limit_frame.filter(pl.col("trade_date") == target_date)
-    if day_df.is_empty():
-        return 0, 0, 0
-    up_cnt = 0
-    down_cnt = 0
-    broken_cnt = 0
-    for raw_type in day_df.get_column("limit_type").drop_nulls().to_list():
-        token = str(raw_type).strip().upper()
-        if token in _LIMIT_UP_TOKENS:
-            up_cnt += 1
-        elif token in _LIMIT_DOWN_TOKENS:
-            down_cnt += 1
-        elif token in _LIMIT_BROKEN_TOKENS:
-            broken_cnt += 1
-    return up_cnt, down_cnt, broken_cnt
 
 
 def latest_visible_date(frame: pl.DataFrame, date_col: str) -> date | None:

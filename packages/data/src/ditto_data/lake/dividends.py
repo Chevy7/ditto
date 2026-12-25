@@ -1224,6 +1224,7 @@ class ImplementedDividendRecord:
     cash_div_per_share_pretax: float
     bonus_share_ratio: float
     transfer_share_ratio: float
+    par_value: float = 1.0
 
 
 def _load_active_events_safe(
@@ -1290,14 +1291,22 @@ def _extract_stock_dividend_records(
         if bonus == 0.0 and transfer == 0.0 and stk_div > 0.0:
             transfer = stk_div
         if cash > 0.0 or bonus > 0.0 or transfer > 0.0:
+            iid_int = int(iid_raw)
+            inst_row = (
+                reference_store.get_instrument(iid_int)
+                if reference_store is not None
+                else None
+            )
+            par_val = inst_row.par_value if inst_row is not None else 1.0
             records.append(
                 ImplementedDividendRecord(
-                    instrument_id=int(iid_raw),
+                    instrument_id=iid_int,
                     asset_class="stock",
                     ex_date=ex_d,
                     cash_div_per_share_pretax=cash,
                     bonus_share_ratio=bonus,
                     transfer_share_ratio=transfer,
+                    par_value=par_val,
                 )
             )
     return records

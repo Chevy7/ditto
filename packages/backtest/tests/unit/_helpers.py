@@ -19,7 +19,7 @@ from ditto_kernel.clock import Clock
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.strategy import RiskScope
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import TimeContext
 from ditto_kernel.trading import MarketSnapshot
 from ditto_portfolio.accounting import (
     AccountView,

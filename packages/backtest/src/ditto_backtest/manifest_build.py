@@ -15,11 +15,11 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.logger_port import NOOP_LOGGER, LoggerPort
 from ditto_kernel.trading import (
     InstrumentDefinition,
     InstrumentRules,
 )
-from loguru import logger
 
 from ditto_backtest.config import EngineConfig, validate_spec_hash
 from ditto_backtest.manifest_types import (
@@ -96,8 +96,9 @@ class RuleRefCollector:
     策略: first_observed — 保留首次出现, 不去重覆盖 (F3).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, logger: LoggerPort = NOOP_LOGGER) -> None:
         self._refs: dict[tuple[InstrumentId, str, str, str], RuleRef] = {}
+        self._logger = logger
 
     @property
     def rule_refs(self) -> tuple[RuleRef, ...]:
@@ -130,7 +131,7 @@ class RuleRefCollector:
                     fee_schedule.as_of_date,
                 )
             except (TypeError, ValueError, AttributeError):
-                logger.debug(
+                self._logger.debug(
                     "RuleRefCollector.observe: 跳过格式不匹配的规则元组: {t}",
                     t=rule_tuple,
                 )

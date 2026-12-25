@@ -47,11 +47,11 @@ from ditto_backtest.engine import (
     EngineMode,
     EngineOptions,
 )
+from ditto_backtest.market_port import BarQuery, InstrumentQuery
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal

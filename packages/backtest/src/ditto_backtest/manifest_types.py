@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.time_semantics import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
+from ditto_kernel.query_clock import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
 from ditto_strategy.alpha.parameters import EffectiveParameter
 
 from ditto_backtest.config import (

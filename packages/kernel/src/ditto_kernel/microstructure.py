@@ -12,15 +12,18 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, Literal
 
+from ditto_kernel.etf_taxonomy import is_t0_etf_category
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import InstrumentDefinition, TradingRuleSet
 
 __all__ = [
+    "BSE_EXCHANGE_OPEN_DATE",
     "DEFAULT_ETF_LIMIT_PCT",
     "AssetClassKind",
     "BoardKind",
     "InstrumentMicrostructure",
     "classify_a_share_board",
+    "effective_list_bound",
     "etf_limit_pct",
     "etf_price_limits",
     "is_valid_order_quantity",
@@ -33,24 +36,10 @@ __all__ = [
 type AssetClassKind = Literal["stock", "etf", "cb", "index", "futures", "repo"]
 type BoardKind = Literal["main", "chinext", "star", "bse", "na"]
 
+BSE_EXCHANGE_OPEN_DATE: Final[str] = "2021-11-15"
+"""北交所开市日: 此前精选层/新三板行不是交易所挂牌事实."""
+
 _A_SHARE_CODE_LEN: Final[int] = 6
-_T0_ETF_CATEGORIES: Final[frozenset[str]] = frozenset(
-    {
-        "qdii",
-        "cross_border",
-        "cross_border_etf",
-        "gold",
-        "gold_etf",
-        "bond",
-        "bond_etf",
-        "money",
-        "money_etf",
-        "commodity",
-        "commodity_etf",
-        "commodity_futures",
-        "commodity_futures_etf",
-    }
-)
 _BOARD_ALIASES: Final[dict[str, BoardKind]] = {
     "main": "main",
     "sme": "main",
@@ -122,12 +111,19 @@ _EXCHANGE_ALIASES: Final[dict[str, str]] = {
 }
 
 
+def effective_list_bound(list_date: str, exchange: str) -> str:
+    """Clamp BSE listing lower bound to BSE exchange opening date (2021-11-15)."""
+    if exchange == "BSE":
+        return max(list_date, BSE_EXCHANGE_OPEN_DATE)
+    return list_date
+
+
 def classify_a_share_board(
     code: str,
     *,
     exchange: str | None = None,
 ) -> BoardKind | None:
-    """Classify a 6-digit A-share stock code/ts_code into canonical ``BoardKind``."""
+    """Classify a 6-digit A-share stock ticker into canonical ``BoardKind``."""
     raw = code.strip().upper()
     digits, _, suffix = raw.partition(".")
     if len(digits) != _A_SHARE_CODE_LEN or not digits.isascii() or not digits.isdigit():
@@ -166,11 +162,10 @@ def resolve_instrument_microstructure(
     """Resolve canonical A-share ``InstrumentMicrostructure`` for an instrument."""
     norm_asset = asset_class.strip().lower()
     if norm_asset == "etf":
-        cat = (etf_category or "").strip().lower()
         t_days = (
             settlement_days
             if settlement_days is not None
-            else (0 if cat in _T0_ETF_CATEGORIES else 1)
+            else (0 if is_t0_etf_category(etf_category) else 1)
         )
         return InstrumentMicrostructure(
             asset_class="etf",

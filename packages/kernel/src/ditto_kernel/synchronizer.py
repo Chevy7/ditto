@@ -4,14 +4,36 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date, datetime, time
 from typing import Protocol
 
 from ditto_kernel.clock import Clock
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.time_context import TimeContext
 from ditto_kernel.trading import MarketSnapshot
 
-__all__ = ["Synchronizer", "TimeSlice"]
+__all__ = ["Synchronizer", "TimeContext", "TimeSlice"]
+
+
+@dataclass(frozen=True)
+class TimeContext:
+    """
+    时间上下文 — 仿真/实盘步进链的 PIT 语义值对象.
+
+    Attributes:
+        decision_time: 决策时刻（Clock.now() 的语义等价物）
+        knowledge_date: 数据可见边界（knowledge_date 之前的行才可见）
+        trade_date: 当前交易日（YYYY-MM-DD）
+
+    """
+
+    decision_time: datetime
+    knowledge_date: date
+    trade_date: str
+
+    @property
+    def pit_cutoff(self) -> datetime:
+        """PIT 查询的严格上界（不含 knowledge_date 当日数据）."""
+        return datetime.combine(self.knowledge_date, time.min)
 
 
 @dataclass(frozen=True)

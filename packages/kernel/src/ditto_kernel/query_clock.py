@@ -14,12 +14,17 @@ from enum import IntEnum
 from typing import Final, Literal
 
 __all__ = [
+    "DEFAULT_PIT_TIME_COLUMN",
+    "PIT_POLICY_FAIL_CLOSED",
     "POST_CLOSE",
     "PRE_OPEN",
     "ClockPhase",
     "QueryClock",
     "QueryPhase",
 ]
+
+DEFAULT_PIT_TIME_COLUMN: Final[str] = "knowledge_date"
+PIT_POLICY_FAIL_CLOSED: Final[str] = "knowledge_date_fail_closed"
 
 type QueryPhase = Literal["PRE_OPEN", "POST_CLOSE"]
 

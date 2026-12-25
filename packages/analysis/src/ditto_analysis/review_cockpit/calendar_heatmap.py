@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_kernel.trade_tags import is_discipline_violation_tag
+
 __all__ = [
     "CalendarDayCell",
     "CalendarFillInput",
@@ -67,7 +69,7 @@ def _summarize_day_tags(
             tag = raw.strip()
             if not tag:
                 continue
-            if tag.startswith("违纪_"):
+            if is_discipline_violation_tag(tag):
                 viol_cnt += 1
             else:
                 struct_cnt += 1

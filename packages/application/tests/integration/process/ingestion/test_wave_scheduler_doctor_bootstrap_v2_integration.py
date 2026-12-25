@@ -675,6 +675,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         DataSourceSettings(),
         reader,
         cast(Any, object()),
+        backup,
     )
     _ = app_provider.watchlist_quotes_query(
         lake_market,

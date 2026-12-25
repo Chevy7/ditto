@@ -789,6 +789,33 @@ class LakeQueryService:
         """Classify ``corp_insider_trade_events`` rows into plan/plan_summary/actual."""
         return classify_holder_trade_stage(frame)
 
+    def query_us_macro_vintage_revisions(
+        self,
+        *,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        """Read PIT-visible revised ALFRED vintage rows up to ``clock``."""
+        validated_clock = _require_clock(clock)
+        frame = self._cache.get_dataset("macro_us_indicator_vintages")
+        if frame.is_empty():
+            return frame
+        pit_df = frame.filter(
+            pl.col("is_pit_revised").fill_null(False)
+            & pl.col("obs_date").is_not_null()
+            & pl.col("realtime_start").is_not_null()
+        )
+        if pit_df.is_empty():
+            return pit_df
+        visible_rt = [
+            rt
+            for rt in pit_df.get_column("realtime_start").unique().to_list()
+            if isinstance(rt, date)
+            and self._is_next_pre_open_visible(rt, validated_clock)
+        ]
+        if not visible_rt:
+            return pit_df.head(0)
+        return pit_df.filter(pl.col("realtime_start").is_in(visible_rt))
+
     @staticmethod
     def _apply_us_fred_alfred_visibility(
         frame: pl.DataFrame,

@@ -101,6 +101,7 @@ def to_statutory_dividend_events(
             cash_div_per_share_pretax=Decimal(str(r.cash_div_per_share_pretax)),
             bonus_share_ratio=Decimal(str(r.bonus_share_ratio)),
             transfer_share_ratio=Decimal(str(r.transfer_share_ratio)),
+            par_value_cny=Decimal(str(r.par_value)),
         )
         for r in records
     )
@@ -331,7 +332,7 @@ def _accrue_tax_base_without_adding_shares(
     """Accrue ex-date taxable dividend base without modifying share counts."""
     if asset_cls != "stock":
         return lots
-    per_old = div.cash_div_per_share_pretax + div.bonus_share_ratio * Decimal("1.00")
+    per_old = div.cash_div_per_share_pretax + div.bonus_share_ratio * div.par_value_cny
     if per_old <= _ZERO:
         return lots
     return tuple(
@@ -417,6 +418,11 @@ def _process_day_dividends(
                 cash_div_per_share_pretax=div.cash_div_per_share_pretax,
                 bonus_share_ratio=div.bonus_share_ratio,
                 transfer_share_ratio=div.transfer_share_ratio,
+                par_value_cny=(
+                    Decimal(str(meta.par_value))
+                    if meta is not None
+                    else div.par_value_cny
+                ),
             ),
         )
         if dist.eligible_shares <= _ZERO:

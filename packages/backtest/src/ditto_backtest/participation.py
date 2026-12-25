@@ -3,8 +3,8 @@
 from datetime import timedelta
 
 import polars as pl
-from ditto_data.services.market_status import effective_list_bound
 from ditto_execution.reality.ordinary_equity import MIN_ORDINARY_LISTED_DAYS
+from ditto_kernel.microstructure import effective_list_bound
 
 
 def daily_participation(

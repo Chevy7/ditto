@@ -2,13 +2,12 @@
 
 from collections.abc import Iterator
 from dataclasses import FrozenInstanceError
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import pytest
 from ditto_kernel.clock import Clock, SimulatedClock
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.synchronizer import Synchronizer, TimeSlice
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import Synchronizer, TimeContext, TimeSlice
 from ditto_kernel.trading import MarketSnapshot
 
 
@@ -189,3 +188,21 @@ class TestSynchronizerProtocol:
         slices = list(sync.stream())
         assert len(slices) == 1
         assert isinstance(slices[0], TimeSlice)
+
+
+class TestTimeContext:
+    """TimeContext construction, immutability, equality, and pit_cutoff tests."""
+
+    def test_construction_immutability_and_pit_cutoff(self) -> None:
+        tc = TimeContext(
+            decision_time=datetime(2024, 6, 15, 15, 0),
+            knowledge_date=date(2024, 6, 14),
+            trade_date="2024-06-15",
+        )
+        assert tc.decision_time == datetime(2024, 6, 15, 15, 0)
+        assert tc.knowledge_date == date(2024, 6, 14)
+        assert tc.trade_date == "2024-06-15"
+        assert tc.pit_cutoff == datetime.combine(date(2024, 6, 14), time.min)
+        assert len({tc, tc}) == 1
+        with pytest.raises(FrozenInstanceError):
+            tc.trade_date = "2024-12-31"  # ty: ignore[invalid-assignment]

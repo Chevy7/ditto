@@ -875,6 +875,7 @@ class AppLakeProvider(Provider):
         source_settings: DataSourceSettings,
         lake_reader: LakePartitionReader,
         strategy_store: SQLiteStrategySpecStore,
+        backup: WorkstationBackupService,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
         return SystemDataHealthQueryService(
@@ -885,6 +886,7 @@ class AppLakeProvider(Provider):
             fred_configured=bool(source_settings.fred_api_key),
             lake_reader=lake_reader,
             strategy_store=strategy_store,
+            backup_service=backup,
         )
 
     @provide
@@ -939,14 +941,12 @@ class AppLakeProvider(Provider):
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
-        lake_reader: LakePartitionReader,
     ) -> MarketsQueryFacade:
         """Provide Markets v2 macro quadrants, industry heatmap, and ETF rotation."""
         return MarketsQueryFacade(
             lake_query=lake_query,
             reference_store=reference_store,
             catalog_store=catalog_store,
-            lake_reader=lake_reader,
         )
 
     @provide

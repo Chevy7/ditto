@@ -44,7 +44,6 @@ from ditto_data.lake.corporate_events import (
     enrich_event_lifecycle_columns,
     filter_implemented_etf_dividends,
 )
-from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -67,6 +66,7 @@ from ditto_data.sources.tushare.client import (
     observe_tushare_field_omissions,
 )
 from ditto_data.sources.tushare.utils.rate_limiter import TushareRateLimitConfig
+from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow

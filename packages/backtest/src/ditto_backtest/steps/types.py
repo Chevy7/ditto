@@ -16,7 +16,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.planner import ExecutionPlan
 from ditto_execution.targets import TargetPortfolioLike
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import TimeContext
 from ditto_kernel.trading import InstrumentRules, MarketSnapshot
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_strategy.alpha.context import SelectionCounts

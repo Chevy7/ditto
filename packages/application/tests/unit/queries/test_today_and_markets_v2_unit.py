@@ -13,10 +13,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.markets import (
-    CANONICAL_ETF_ASSET_CLASSES,
-    MarketsQueryFacade,
-)
+from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.today_summary import (
     TodayStrategyDeps,
     TodaySummaryQueryService,
@@ -30,6 +27,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.etf_taxonomy import CANONICAL_ETF_ASSET_CLASSES
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow

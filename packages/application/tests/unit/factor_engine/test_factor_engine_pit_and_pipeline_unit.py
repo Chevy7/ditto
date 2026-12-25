@@ -811,11 +811,11 @@ def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
     from datetime import datetime
     from types import MappingProxyType
 
-    from ditto_application.processes.execution.fee_statement import build_fee_statement
-    from ditto_backtest.audit import ExecutionAuditCollector
-    from ditto_backtest.lake_provider import (
+    from ditto_application.processes.backtest_lake.lake_market_adapter import (
         _enrich_bar_frame,
     )
+    from ditto_application.processes.execution.fee_statement import build_fee_statement
+    from ditto_backtest.audit import ExecutionAuditCollector
     from ditto_backtest.serialization import (
         serialize_report,
     )

@@ -180,6 +180,44 @@ class ReferenceStore:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = FULL")
             run_sqlite_migrations(conn, migrations)
+            self._ensure_v3_par_value_column_and_backfill(conn)
+
+    def _ensure_v3_par_value_column_and_backfill(
+        self,
+        conn: sqlite3.Connection,
+    ) -> None:
+        cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
+        }
+        with conn:
+            if "par_value" not in cols:
+                conn.execute(
+                    "ALTER TABLE instrument ADD COLUMN par_value REAL "
+                    "NOT NULL DEFAULT 1.0 CHECK (par_value > 0.0)"
+                )
+            conn.execute(
+                """
+                UPDATE instrument SET par_value = 0.1
+                WHERE asset_class = 'stock'
+                  AND (
+                      vendor_code = '601899.SH'
+                      OR (exchange = 'SSE' AND ticker = '601899')
+                  )
+                  AND par_value != 0.1
+                """
+            )
+            conn.execute(
+                """
+                UPDATE instrument SET par_value = 0.2
+                WHERE asset_class = 'stock'
+                  AND (
+                      vendor_code = '603993.SH'
+                      OR (exchange = 'SSE' AND ticker = '603993')
+                  )
+                  AND par_value != 0.2
+                """
+            )
 
     def ping(self) -> bool:
         """Return whether ``reference.sqlite`` is reachable."""
@@ -786,30 +824,6 @@ class ReferenceStore:
             ids_json = json.dumps(id_list)
         active_flag = None if is_active is None else (1 if is_active else 0)
         like_val = f"%{search}%" if search else None
-        sql = """
-            SELECT i.instrument_id, i.vendor_code, i.ticker, i.name, i.asset_class,
-                   i.exchange, i.board, i.market_region, i.currency, i.list_date,
-                   i.delist_date, i.is_active,
-                   e.etf_category, e.settlement_days, e.price_limit_rate, e.nav_lag_days
-            FROM instrument AS i
-            LEFT JOIN etf_profile AS e
-                ON e.instrument_id = i.instrument_id
-            WHERE (? IS NULL OR i.asset_class = ?)
-              AND (? IS NULL OR i.exchange = ?)
-              AND (? IS NULL OR i.is_active = ?)
-              AND (
-                  ? IS NULL
-                  OR i.ticker LIKE ?
-                  OR i.name LIKE ?
-                  OR i.vendor_code LIKE ?
-              )
-              AND (
-                  ? IS NULL
-                  OR i.instrument_id IN (SELECT value FROM json_each(?))
-              )
-            ORDER BY i.instrument_id ASC
-            LIMIT ? OFFSET ?
-        """
         params: tuple[object, ...] = (
             asset_class,
             asset_class,
@@ -827,6 +841,63 @@ class ReferenceStore:
             offset_val,
         )
         with self._connect(readonly=True) as conn:
+            inst_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
+            }
+            sql = (
+                """
+                SELECT i.instrument_id, i.vendor_code, i.ticker, i.name,
+                       i.asset_class, i.exchange, i.board, i.market_region,
+                       i.currency, i.par_value, i.list_date, i.delist_date,
+                       i.is_active, e.etf_category, e.settlement_days,
+                       e.price_limit_rate, e.nav_lag_days
+                FROM instrument AS i
+                LEFT JOIN etf_profile AS e
+                    ON e.instrument_id = i.instrument_id
+                WHERE (? IS NULL OR i.asset_class = ?)
+                  AND (? IS NULL OR i.exchange = ?)
+                  AND (? IS NULL OR i.is_active = ?)
+                  AND (
+                      ? IS NULL
+                      OR i.ticker LIKE ?
+                      OR i.name LIKE ?
+                      OR i.vendor_code LIKE ?
+                  )
+                  AND (
+                      ? IS NULL
+                      OR i.instrument_id IN (SELECT value FROM json_each(?))
+                  )
+                ORDER BY i.instrument_id ASC
+                LIMIT ? OFFSET ?
+                """
+                if "par_value" in inst_cols
+                else """
+                SELECT i.instrument_id, i.vendor_code, i.ticker, i.name,
+                       i.asset_class, i.exchange, i.board, i.market_region,
+                       i.currency, NULL AS par_value, i.list_date, i.delist_date,
+                       i.is_active, e.etf_category, e.settlement_days,
+                       e.price_limit_rate, e.nav_lag_days
+                FROM instrument AS i
+                LEFT JOIN etf_profile AS e
+                    ON e.instrument_id = i.instrument_id
+                WHERE (? IS NULL OR i.asset_class = ?)
+                  AND (? IS NULL OR i.exchange = ?)
+                  AND (? IS NULL OR i.is_active = ?)
+                  AND (
+                      ? IS NULL
+                      OR i.ticker LIKE ?
+                      OR i.name LIKE ?
+                      OR i.vendor_code LIKE ?
+                  )
+                  AND (
+                      ? IS NULL
+                      OR i.instrument_id IN (SELECT value FROM json_each(?))
+                  )
+                ORDER BY i.instrument_id ASC
+                LIMIT ? OFFSET ?
+                """
+            )
             rows = conn.execute(sql, params).fetchall()
         return [row_to_instrument(row) for row in rows]
 

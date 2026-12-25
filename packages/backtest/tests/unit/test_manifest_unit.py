@@ -26,7 +26,7 @@ from ditto_backtest.manifest import (
     serialize_manifest,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.time_semantics import (
+from ditto_kernel.query_clock import (
     DEFAULT_PIT_TIME_COLUMN,
     PIT_POLICY_FAIL_CLOSED,
 )

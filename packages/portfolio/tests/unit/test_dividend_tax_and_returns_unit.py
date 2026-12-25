@@ -862,3 +862,51 @@ def test_seven_term_conservation_correction_reversal_and_out_of_order_append() -
     )
     assert tax_res.total_taxable_dividend_base_cny == Decimal("400.00")
     assert tax_res.total_tax_cny == Decimal("80.00")
+
+
+@pytest.mark.unit
+def test_non_unit_par_value_stock_bonus_shares_accrue_exact_statutory_tax_base() -> (
+    None
+):
+    """Z5: 601899.SH (par_value = 0.10 CNY) bonus shares accrue 0.10 CNY tax base."""
+    lot = PositionLot(
+        lot_id="lot-zijin",
+        instrument_id=601899,
+        ticker="601899.SH",
+        acquired_date=date(2026, 3, 2),
+        shares=Decimal("1000"),
+        total_cost_cny=Decimal("10000.00"),
+    )
+    dist = apply_ex_date_distribution_to_lots(
+        (lot,),
+        ExDateDistributionInput(
+            instrument_id=601899,
+            asset_class="stock",
+            ex_date=date(2026, 3, 5),
+            cash_div_per_share_pretax=Decimal("0.20"),
+            bonus_share_ratio=Decimal("0.50"),
+            transfer_share_ratio=Decimal("0"),
+            par_value_cny=Decimal("0.10"),
+        ),
+    )
+    assert dist.bonus_shares_credited == 500
+    # 1000 * (0.20 + 0.50 * 0.10) = 250.00 CNY (NOT 700.00 CNY!)
+    assert dist.taxable_base_accrued_cny == Decimal("250.00")
+
+    sell_tax = compute_fifo_sell_dividend_tax(
+        dist.updated_lots,
+        instrument_id=601899,
+        asset_class="stock",
+        shares_to_sell=Decimal("1500"),
+        sell_date=date(2026, 3, 9),
+    )
+    assert sell_tax.total_taxable_dividend_base_cny == Decimal("250.00")
+    assert sell_tax.total_tax_cny == Decimal("50.00")
+
+    with pytest.raises(ValueError, match="par_value_cny"):
+        ExDateDistributionInput(
+            instrument_id=601899,
+            asset_class="stock",
+            ex_date=date(2026, 3, 5),
+            par_value_cny=Decimal("0"),
+        )

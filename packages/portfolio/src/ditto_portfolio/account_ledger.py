@@ -24,11 +24,11 @@ from hashlib import sha256
 from typing import Final, Protocol, cast, runtime_checkable
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.trade_tags import normalize_trade_tags
 
 from ditto_portfolio.errors import PortfolioError
 
 __all__ = [
-    "PRESET_TRADE_TAGS",
     "AccountDefinition",
     "AccountEvent",
     "AccountEventDraft",
@@ -55,16 +55,6 @@ _MONEY_QUANTUM = Decimal("0.01")
 _PRICE_QUANTUM = Decimal("0.0001")
 _QUANTITY_QUANTUM = Decimal("0.0001")
 _ZERO = Decimal("0")
-_MAX_TAGS_PER_EVENT = 20
-
-PRESET_TRADE_TAGS: tuple[str, ...] = (
-    "ICT_FVG",
-    "ICT_LiquiditySweep",
-    "Wyckoff_Spring",
-    "Wyckoff_UTAD",
-    "PA_BOS_Retest",
-    "违纪_追高",
-)
 
 
 class AccountLedgerError(PortfolioError):
@@ -886,26 +876,11 @@ def _parse_date(value: str, field_name: str) -> date:
         raise AccountLedgerError(f"{field_name} must be YYYY-MM-DD") from exc
 
 
-_MAX_TAG_LENGTH: Final[int] = 64
-
-
 def _normalize_tags(raw: Iterable[str]) -> tuple[str, ...]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in raw:
-        cleaned = str(item).strip()
-        if not cleaned:
-            raise AccountLedgerError("trade tags must be non-empty strings")
-        if len(cleaned) > _MAX_TAG_LENGTH:
-            raise AccountLedgerError("trade tag length cannot exceed 64 characters")
-        if cleaned not in seen:
-            seen.add(cleaned)
-            out.append(cleaned)
-    if len(out) > _MAX_TAGS_PER_EVENT:
-        raise AccountLedgerError(
-            f"event cannot carry more than {_MAX_TAGS_PER_EVENT} tags"
-        )
-    return tuple(out)
+    try:
+        return normalize_trade_tags(raw)
+    except ValueError as exc:
+        raise AccountLedgerError(str(exc)) from exc
 
 
 _EXECUTED_AT_RE: Final = re.compile(r"^\d{2}:\d{2}:\d{2}$")

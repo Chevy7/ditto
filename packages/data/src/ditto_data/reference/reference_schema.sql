@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS instrument (
         market_region IN ('CN', 'HK', 'US', 'GLOBAL')
     ),
     currency TEXT NOT NULL DEFAULT 'CNY',
+    par_value REAL NOT NULL DEFAULT 1.0 CHECK (par_value > 0.0),
     list_date TEXT,
     delist_date TEXT,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),

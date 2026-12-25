@@ -70,3 +70,14 @@ def test_query_clock_fails_closed_on_missing_or_invalid_inputs() -> None:
     assert QueryClock.__gt__(parsed, "other") is NotImplemented
     assert QueryClock.__ge__(parsed, "other") is NotImplemented
     assert parsed > QueryClock.pre_open(date(2026, 6, 1))
+
+
+def test_pit_policy_constants_are_stable_manifest_values() -> None:
+    """PIT manifest fields should use stable cross-package string values."""
+    from ditto_kernel.query_clock import (
+        DEFAULT_PIT_TIME_COLUMN,
+        PIT_POLICY_FAIL_CLOSED,
+    )
+
+    assert DEFAULT_PIT_TIME_COLUMN == "knowledge_date"
+    assert PIT_POLICY_FAIL_CLOSED == "knowledge_date_fail_closed"

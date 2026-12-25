@@ -39,7 +39,6 @@ from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk.post_trade import CheckpointablePostTradeGuard
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
-from loguru import logger
 
 from ditto_backtest._checkpoint_codec import payload_mapping
 from ditto_backtest.audit.records import DecisionCoverageRecord
@@ -229,6 +228,7 @@ class EngineLoop:
         self._checkpoint_interval_days = options.checkpoint_interval_days
         self._restore_runtime_state = options.restore_runtime_state
         self._on_step_complete = options.on_step_complete
+        self._logger = options.logger
 
     def _init_state(self, config: EngineConfig) -> None:
         """初始化跨日可变状态。"""
@@ -242,7 +242,7 @@ class EngineLoop:
         self._signal_queue: deque[tuple[TargetPortfolioLike, str | None]] = deque()
         self._execution_calendar: tuple[str, ...] = ()
         self._execution_day_index: dict[str, int] = {}
-        self._rule_ref_collector = RuleRefCollector()
+        self._rule_ref_collector = RuleRefCollector(logger=self._logger)
         self._trading_days: tuple[str, ...] = ()
         self._trading_day_index: dict[str, int] = {}
         self._input_instruments: set[InstrumentId] = set()
@@ -394,6 +394,7 @@ class EngineLoop:
                 trade_builder=self._trade_builder,
                 recorded_trade_ids=self._recorded_trade_ids,
                 build_input_bundle_fn=self._build_input_bundle,
+                logger=self._logger,
             ),
         )
 
@@ -623,11 +624,7 @@ class EngineLoop:
                     self._on_progress(completed_days, total_days)
 
         if skipped:
-            logger.warning(
-                "StepChain skipped {} date(s): {}",
-                len(skipped),
-                skipped,
-            )
+            self._logger.warning(f"StepChain skipped {len(skipped)} date(s): {skipped}")
         return skipped, cancelled
 
     def _record_checkpoint(
@@ -904,13 +901,14 @@ class EngineLoop:
             slice_=slice_,
         )
 
-    @staticmethod
-    def _log_step_failure(step: TradingStep, result: object, trade_date: str) -> None:
+    def _log_step_failure(
+        self, step: TradingStep, result: object, trade_date: str
+    ) -> None:
         """记录 step 失败日志。"""
         step_name = type(step).__name__
         errors = getattr(result, "errors", None)
         msg = "; ".join(errors) if errors else "unknown"
-        logger.warning("Step {} failed on {}: {}", step_name, trade_date, msg)
+        self._logger.warning(f"Step {step_name} failed on {trade_date}: {msg}")
 
     def _record_failure_artifact(
         self,
@@ -985,4 +983,5 @@ class EngineLoop:
             self._config.rebalance_freq,
             self._trading_days,
             self._trading_day_index,
+            logger=self._logger,
         )

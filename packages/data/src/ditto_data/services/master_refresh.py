@@ -328,14 +328,16 @@ def fetch_bootstrap_instruments(
 
     for row in stocks.iter_rows(named=True):
         ts_code = str(row["ts_code"])
+        ticker_val = str(row.get("symbol") or ts_code.split(".", maxsplit=1)[0])
+        exch_val = str(row.get("exchange") or _exchange_from_ts_code(ts_code))
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("stock", ts_code),
                 vendor_code=ts_code,
-                ticker=str(row.get("symbol") or ts_code.split(".", maxsplit=1)[0]),
+                ticker=ticker_val,
                 name=str(row.get("name") or ts_code),
                 asset_class="stock",
-                exchange=str(row.get("exchange") or _exchange_from_ts_code(ts_code)),
+                exchange=exch_val,
                 board=normalize_cn_equity_board(
                     str(row["market"]) if row.get("market") else None,
                     ts_code,

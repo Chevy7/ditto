@@ -435,3 +435,61 @@ def test_catches_kernel_forbidden_stdlib_io_imports_and_builtin_calls(
             for err in errors
         ), f"expected {filename} ({call_name}) to be rejected, got {errors!r}"
     assert not any("pure_ok.py" in err for err in errors)
+
+
+def test_catches_z5_backtest_and_route_layer_isolation_violations(
+    tmp_path: Path,
+) -> None:
+    """E5 Adjacent Boundary: ditto_backtest and ditto_apps.api.routes isolation."""
+    bt_dir = tmp_path / "packages" / "backtest" / "src" / "ditto_backtest"
+    bt_dir.mkdir(parents=True)
+    (bt_dir / "bad_data_dep.py").write_text(
+        "from ditto_data.lake.query_service import LakeQueryService\n",
+        encoding="utf-8",
+    )
+    (bt_dir / "bad_loguru_dep.py").write_text(
+        "from loguru import logger\n",
+        encoding="utf-8",
+    )
+    (bt_dir / "clean_port.py").write_text(
+        "from ditto_kernel.logger_port import LoggerPort\n",
+        encoding="utf-8",
+    )
+
+    routes_dir = tmp_path / "apps" / "backend" / "src" / "ditto_apps" / "api" / "routes"
+    routes_dir.mkdir(parents=True)
+    (routes_dir / "bad_route_data.py").write_text(
+        "import ditto_data.services.lake_market\n",
+        encoding="utf-8",
+    )
+    (routes_dir / "bad_route_storage.py").write_text(
+        "from ditto_platform.foundation.storage.workstation_backup "
+        "import WorkstationBackupService\n",
+        encoding="utf-8",
+    )
+    (routes_dir / "clean_route.py").write_text(
+        "from ditto_application.queries.markets import MarketsQueryFacade\n",
+        encoding="utf-8",
+    )
+
+    errors = check_dependency_isolation(tmp_path)
+    assert any(
+        "bad_data_dep.py" in e and "ditto_backtest must not import ditto_data" in e
+        for e in errors
+    ), errors
+    assert any(
+        "bad_loguru_dep.py" in e and "direct loguru import is forbidden" in e
+        for e in errors
+    ), errors
+    assert any(
+        "bad_route_data.py" in e
+        and "ditto_apps.api.routes must not import ditto_data" in e
+        for e in errors
+    ), errors
+    assert any(
+        "bad_route_storage.py" in e
+        and "ditto_apps.api.routes must not import physical storage" in e
+        for e in errors
+    ), errors
+    assert not any("clean_port.py" in e for e in errors)
+    assert not any("clean_route.py" in e for e in errors)

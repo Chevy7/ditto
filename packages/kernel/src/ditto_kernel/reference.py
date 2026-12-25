@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal, Protocol, runtime_checkable
+from typing import Final, Literal, Protocol, runtime_checkable
 
 __all__ = [
+    "CN_NON_UNIT_STOCK_PAR_VALUES",
     "CBProfileRow",
     "ETFProfileRow",
     "FuturesProductRow",
@@ -17,6 +19,7 @@ __all__ = [
     "ReferenceAssetClass",
     "ReferenceReaderPort",
     "TaxonomySectorRow",
+    "default_cn_equity_par_value",
 ]
 
 type ReferenceAssetClass = Literal[
@@ -33,6 +36,48 @@ type ReferenceAssetClass = Literal[
 ]
 
 type MarketRegion = Literal["CN", "HK", "US", "GLOBAL"]
+
+CN_NON_UNIT_STOCK_PAR_VALUES: Final[dict[tuple[str, str], float]] = {
+    ("SSE", "601899"): 0.1,
+    ("SSE", "603993"): 0.2,
+}
+
+_PAR_EXCHANGE_ALIASES: Final[dict[str, str]] = {
+    "SSE": "SSE",
+    "SH": "SSE",
+    "XSHG": "SSE",
+    "SZSE": "SZSE",
+    "SZ": "SZSE",
+    "XSHE": "SZSE",
+    "BSE": "BSE",
+    "BJ": "BSE",
+    "XBSE": "BSE",
+}
+
+
+def default_cn_equity_par_value(
+    *,
+    ticker: str,
+    exchange: str = "SSE",
+    asset_class: str = "stock",
+) -> float:
+    """Resolve statutory A-share stock par value (CNY), defaulting to 1.0."""
+    if asset_class.strip().lower() != "stock":
+        return 1.0
+    raw_ticker = ticker.strip().upper()
+    code, _, suffix = raw_ticker.partition(".")
+    raw_exch = exchange.strip().upper()
+    norm_exch = _PAR_EXCHANGE_ALIASES.get(raw_exch) or _PAR_EXCHANGE_ALIASES.get(
+        suffix, raw_exch
+    )
+    return CN_NON_UNIT_STOCK_PAR_VALUES.get((norm_exch, code), 1.0)
+
+
+class _DefaultParValue(float):
+    """Sentinel float distinguishing omitted ``par_value`` from explicit ``1.0``."""
+
+
+_DEFAULT_PAR_VALUE: Final[float] = _DefaultParValue(1.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +100,25 @@ class InstrumentMasterRow:
     nav_lag_days: int | None = None
     market_region: MarketRegion = "CN"
     currency: str = "CNY"
+    par_value: float = _DEFAULT_PAR_VALUE
+
+    def __post_init__(self) -> None:
+        """Resolve statutory par value when omitted and enforce positive value."""
+        if type(self.par_value) is _DefaultParValue:
+            resolved = default_cn_equity_par_value(
+                ticker=self.ticker or self.vendor_code,
+                exchange=self.exchange,
+                asset_class=self.asset_class,
+            )
+            object.__setattr__(self, "par_value", resolved)
+        else:
+            numeric = float(self.par_value)
+            if not math.isfinite(numeric) or numeric <= 0.0:
+                msg = (
+                    f"par_value must be a positive finite float, got {self.par_value!r}"
+                )
+                raise ValueError(msg)
+            object.__setattr__(self, "par_value", numeric)
 
 
 @dataclass(frozen=True, slots=True)

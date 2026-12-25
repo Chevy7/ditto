@@ -6,7 +6,7 @@ from pathlib import Path
 
 import polars as pl
 from ditto_backtest.data_feed import ProviderBackedDataFeed
-from ditto_data.provider import BarQuery, InstrumentQuery
+from ditto_backtest.market_port import BarQuery, InstrumentQuery
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.builtins.filtering import (
     RiskLockFilter,

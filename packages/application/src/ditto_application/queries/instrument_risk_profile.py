@@ -13,13 +13,14 @@ from ditto_data.lake.corporate_events import (
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
 )
-from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.holder_trade import (
     HolderTradeStage,
     classify_holder_trade_stage,
     filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_features.market_context.etf_rotation import resolve_lagged_etf_premium
+from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
@@ -29,7 +30,6 @@ from ditto_application.queries._lake_helpers import (
     list_visible_instrument_dq_anomalies,
     query_recent_with_fallback,
     resolve_default_clock,
-    resolve_lagged_etf_premium,
     safe_float,
     shift_date_clamped,
 )
