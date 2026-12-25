@@ -41,6 +41,13 @@ describe("runtime boundary validation", () => {
 		expect(() => integerValue({ count: value }, "count", "boundary", 0)).toThrow(/integer >= 0/u);
 	});
 
+	it("accepts valid integers and arrays", () => {
+		expect(recordValue({ count: 7 }, "boundary", "meta")).toEqual({ count: 7 });
+		expect(integerValue({ count: 7 }, "count", "boundary")).toBe(7);
+		expect(integerValue({ count: 0 }, "count", "boundary", 0)).toBe(0);
+		expect(arrayValue({ items: ["a", "b"] }, "items", "boundary")).toEqual(["a", "b"]);
+	});
+
 	it("rejects non-array collection fields instead of accepting iterable lookalikes", () => {
 		expect(() => arrayValue({ items: { 0: "value" } }, "items", "boundary")).toThrow(/expected an array/u);
 	});

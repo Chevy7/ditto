@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getLatestCompatibilityResult, resetCompatibilityStateForTests, verifyBackendCompatibility } from "./bootstrap";
+import {
+	getLatestCompatibilityResult,
+	resetCompatibilityStateForTests,
+	subscribeCompatibilityResult,
+	verifyBackendCompatibility,
+} from "./bootstrap";
 import type { WebBuildMetadata } from "./build-metadata";
 import { CONTRACT_MISMATCH_BANNER_MESSAGE } from "./compatibility";
 import { installRuntimeConfig, resetRuntimeConfigForTests } from "./runtime-config";
@@ -48,15 +53,33 @@ describe("compatibility bootstrap", () => {
 		expect(getLatestCompatibilityResult().versionMismatch).toBe(false);
 	});
 
-	it("records mismatch banner state when backend api_contract_sha256 differs", async () => {
+	it("records mismatch banner state, notifies subscribers on transitions, and forwards warnings", async () => {
 		const get = vi.fn().mockResolvedValue({ ...status, api_contract_sha256: "c".repeat(64) });
+		const listener = vi.fn();
+		const warnings: string[] = [];
+		const unsubscribe = subscribeCompatibilityResult(listener);
+
 		const result = await verifyBackendCompatibility({
 			build,
 			client: { get: get as ApiClient["get"] },
+			onWarning: (msg) => warnings.push(msg),
 		});
 		expect(result.versionMismatch).toBe(true);
 		expect(result.bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
 		expect(getLatestCompatibilityResult().bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
+		expect(listener).toHaveBeenCalledTimes(1);
+		expect(warnings.length).toBeGreaterThan(0);
+
+		// Repeat verification with identical mismatch does not re-notify listeners
+		await verifyBackendCompatibility({
+			build,
+			client: { get: get as ApiClient["get"] },
+		});
+		expect(listener).toHaveBeenCalledTimes(1);
+
+		unsubscribe();
+		resetCompatibilityStateForTests();
+		expect(listener).toHaveBeenCalledTimes(1);
 	});
 
 	it("uses installed runtime and embedded build metadata when no test doubles are supplied", async () => {
