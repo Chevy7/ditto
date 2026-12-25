@@ -494,9 +494,11 @@ def test_frozen_paths_env_check_changed_lease_boundary_and_exit5_pit_dedup(
     assert f"task check -- --base {parent_sha}" in capsys.readouterr().err
 
     # 3. Programmatic verify_paths(repo, [sql_rel], full=True) with base_ref=None
-    #    propagates frozen paths via FROZEN_PATHS_ENV into child Phase 2 env!
+    #    propagates frozen paths via FROZEN_PATHS_ENV into child Phase 2 env even
+    #    when stale ambient FROZEN_PATHS_ENV is set in os.environ!
     monkeypatch.undo()
     monkeypatch.chdir(repo)
+    monkeypatch.setenv(rm.FROZEN_PATHS_ENV, '["stale/ambient.py"]')
     seen_child_frozen: list[list[str]] = []
 
     def _fake_run_cmd(
@@ -505,11 +507,14 @@ def test_frozen_paths_env_check_changed_lease_boundary_and_exit5_pit_dedup(
         if cmd[:2] == ["task", "check-tests"]:
             monkeypatch.setenv(rm.FROZEN_PATHS_ENV, step_env[rm.FROZEN_PATHS_ENV])
             seen_child_frozen.append(fc._resolve_changed_paths(repo, None))
+        else:
+            assert rm.FROZEN_PATHS_ENV not in step_env
         return 0, "ok"
 
     monkeypatch.setattr(rm, "_run_cmd", _fake_run_cmd)
     assert rm.verify_paths(repo, [sql_rel], full=True) == 0
     assert seen_child_frozen == [[sql_rel]]
+    monkeypatch.delenv(rm.FROZEN_PATHS_ENV, raising=False)
 
     # 4. execute_commands exit-5 on scoped high-risk fast test escalates once to
     #    `task check -- --include-pit` and skips duplicate trailing `task pit`.
@@ -539,6 +544,60 @@ def test_frozen_paths_env_check_changed_lease_boundary_and_exit5_pit_dedup(
         ["task", "test", "--", "--fast", "packages/risk/tests"],
         ["task", "check", "--", "--include-pit"],
     ]
+
+
+def test_pre_push_branch_deletion_without_local_main_and_lazy_default_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pre-push branch deletion and known-range pushes succeed without local main."""
+    import io
+
+    from tooling.agent_harness.tests._git_helpers import git as _git
+    from tooling.agent_harness.tests._git_helpers import init_repo as _init
+
+    repo = tmp_path / "del_repo"
+    _init(repo)
+    (repo / ".gitignore").write_text(".cache/\n", encoding="utf-8")
+    (repo / "README.md").write_text("# base\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c0")
+    parent_sha = rm._git_out(repo, "rev-parse", "HEAD")[0]
+
+    sql_rel = "apps/backend/src/ditto_apps/registry/infra/workstation_schema.sql"
+    (repo / sql_rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / sql_rel).write_text("SELECT 1;\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c1")
+    head_sha = rm._git_out(repo, "rev-parse", "HEAD")[0]
+    _git(repo, "checkout", "-q", "--detach", head_sha)
+    _git(repo, "branch", "-D", "main")
+    monkeypatch.chdir(repo)
+
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", rm.ZERO_SHA)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    capsys.readouterr()
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "branch deletion" in capsys.readouterr().err
+    monkeypatch.delenv("PRE_COMMIT_TO_REF")
+
+    del_stdin = f"refs/heads/old {rm.ZERO_SHA} refs/heads/old {parent_sha}\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(del_stdin))
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "branch deletion" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO(del_stdin))
+    assert rm.main(["--event", "pre-push", "--base=no-such-ref"]) == 1
+
+    inc_stdin = f"refs/heads/feat {head_sha} refs/heads/feat {parent_sha}\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(inc_stdin))
+    capsys.readouterr()
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "task check" in capsys.readouterr().err
+
+    new_stdin = f"refs/heads/feat {head_sha} refs/heads/feat {rm.ZERO_SHA}\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(new_stdin))
+    capsys.readouterr()
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "no remote default branch; full gate required" in capsys.readouterr().err
 
 
 def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
@@ -585,9 +644,15 @@ def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
     def _fake_phase(
         root_in: Path,
         steps: list[rm.AffectedStep],
-        _env: object,
-        **_kw: object,
+        step_env: dict[str, str],
+        **kw: object,
     ) -> tuple[bool, list[dict[str, object]], dict[str, int]]:
+        assert "MARKER_DUMP" not in step_env
+        assert rm.FROZEN_PATHS_ENV not in step_env
+        unset = kw.get("unset_env")
+        assert isinstance(unset, tuple)
+        assert "MARKER_DUMP" in unset
+        assert rm.FROZEN_PATHS_ENV in unset
         for s in steps:
             phase_labels.append(s.label)
             j_arg = next(
@@ -620,8 +685,14 @@ def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
 
     # 1. Stable candidate through public run_tests_phase: upfront_junit is wired
     #    and system=--workers=2 is printed in the budget banner.
+    noisy_env = {
+        "MARKER_DUMP": "/tmp/leaked-dump.json",
+        rm.FROZEN_PATHS_ENV: '["leaked/outer.py"]',
+    }
     assert (
-        fc.run_tests_phase(repo, {}, budget, changed_paths=[int_rel], include_pit=True)
+        fc.run_tests_phase(
+            repo, noisy_env, budget, changed_paths=[int_rel], include_pit=True
+        )
         is True
     )
     out = capsys.readouterr().out
@@ -640,15 +711,20 @@ def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
         *,
         target_paths: tuple[str, ...] = (),
         root: Path = REPO_ROOT,
-        env: object = None,
+        env: dict[str, str] | None = None,
     ) -> dict[str, list[str]]:
-        _ = (dp, env)
+        _ = dp
+        assert env is not None
+        assert "MARKER_DUMP" not in env
+        assert rm.FROZEN_PATHS_ENV not in env
         seen_collect_roots.append((root, tuple(target_paths)))
         return {f"{int_rel}::test_ser_pit": ["integration", "serial", "pit"]}
 
     monkeypatch.setattr(fc, "collect_marker_dump", _fake_collect)
     assert (
-        fc.run_tests_phase(repo, {}, budget, changed_paths=[int_rel], include_pit=True)
+        fc.run_tests_phase(
+            repo, noisy_env, budget, changed_paths=[int_rel], include_pit=True
+        )
         is True
     )
     assert phase_labels.count("contract-conformance") == 1

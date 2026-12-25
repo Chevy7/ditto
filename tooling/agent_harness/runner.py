@@ -108,6 +108,7 @@ def sanitized_environment(root: Path | None = None) -> dict[str, str]:
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
         "_TYPER_FORCE_DISABLE_TERMINAL": "1",
     }
+    env.pop(FROZEN_PATHS_ENV, None)
     cwd = root if root is not None and root.is_dir() else Path.cwd()
     if (res := _git_run(cwd, "rev-parse", "--local-env-vars")).returncode == 0:
         for name in res.stdout.splitlines():
@@ -880,7 +881,7 @@ def run_affected(
             escalated = True
             esc_env = (
                 {**env, FROZEN_PATHS_ENV: json.dumps(list(frozen_paths))}
-                if frozen_paths is not None and FROZEN_PATHS_ENV not in env
+                if frozen_paths is not None
                 else env
             )
             rc_final = _run_escalation(
@@ -965,10 +966,9 @@ def execute_commands(
                 and "DITTO_REUSE_WEB_BUILD" not in step_env
             ):
                 step_env = {**step_env, "DITTO_REUSE_WEB_BUILD": "auto"}
-            if (
-                frozen_paths is not None
-                and list(active[:2]) in (["task", "check"], ["task", "check-tests"])
-                and FROZEN_PATHS_ENV not in step_env
+            if frozen_paths is not None and list(active[:2]) in (
+                ["task", "check"],
+                ["task", "check-tests"],
             ):
                 step_env = {
                     **step_env,
@@ -1183,27 +1183,71 @@ def branch_changed_paths(root: Path, base_ref: str, head: str = "HEAD") -> list[
     return sorted(set(impact_scope.diff_paths(root, mb[0], head_sha)))
 
 
+def _effective_pre_push_base(root: Path, base_ref: str | None) -> str | None:
+    if base_ref is not None:
+        return validate_git_ref(root, base_ref)
+    try:
+        return default_base_ref(root)
+    except RuntimeError:
+        return None
+
+
+def _merge_base_pair(
+    root: Path,
+    base_ref: str | None,
+    target: str,
+    *,
+    allow_parent_fallback: bool = False,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    eff_base = _effective_pre_push_base(root, base_ref)
+    if eff_base is None:
+        return [], ["no remote default branch; full gate required"]
+    mb = _git_run(root, "merge-base", eff_base, target)
+    mb_sha = mb.stdout.strip() if mb.returncode == 0 else ""
+    if mb_sha:
+        return [(mb_sha, target)], []
+    if base_ref is not None:
+        raise RuntimeError(f"cannot find merge-base between {base_ref} and {target}")
+    if (
+        allow_parent_fallback
+        and _git_run(root, "cat-file", "-e", f"{target}~1^{{commit}}").returncode == 0
+    ):
+        return [(f"{target}~1", target)], []
+    return [], ["no remote default branch; full gate required"]
+
+
 def _push_pairs(
-    root: Path, stdin_text: str, base_ref: str
-) -> tuple[list[tuple[str, str]], bool]:
-    pairs, saw_ref = [], False
+    root: Path, stdin_text: str, base_ref: str | None, head_sha: str
+) -> tuple[list[tuple[str, str]], list[str], bool]:
+    pairs: list[tuple[str, str]] = []
+    notes: list[str] = []
+    saw_ref = False
     for ps in (ln.split() for ln in stdin_text.splitlines()):
         if len(ps) < _PRE_PUSH_REF_FIELDS:
             continue
         saw_ref, ls, rs = True, ps[1], ps[3]
         if ls == ZERO_SHA:
             continue
+        ls_res = _git_run(root, "rev-parse", "--verify", "--quiet", f"{ls}^{{commit}}")
+        if ls_res.returncode != 0 or ls_res.stdout.strip() != head_sha:
+            raise ValueError("requires the pushed commit to be checked out")
         has_r = (
             rs != ZERO_SHA
             and _git_run(root, "cat-file", "-e", f"{rs}^{{commit}}").returncode == 0
         )
-        mb = () if has_r else _git_out(root, "merge-base", base_ref, ls)
-        pairs.append((rs if has_r else (mb[0] if mb else f"{ls}~1"), ls))
-    return pairs, saw_ref
+        if has_r:
+            pairs.append((rs, ls))
+            continue
+        mb_pairs, mb_notes = _merge_base_pair(
+            root, base_ref, ls, allow_parent_fallback=True
+        )
+        pairs.extend(mb_pairs)
+        notes.extend(mb_notes)
+    return pairs, notes, saw_ref
 
 
 def _resolve_pre_push_pairs(
-    root: Path, stdin_text: str, base_ref: str, head_sha: str
+    root: Path, stdin_text: str, base_ref: str | None, head_sha: str
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
     ks = ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "PRE_COMMIT_LOCAL_BRANCH")
     from_ref, to_ref, local_br = (os.environ.get(k, "").strip() for k in ks)
@@ -1214,19 +1258,14 @@ def _resolve_pre_push_pairs(
         if not target or _git_out(root, "rev-parse", target)[0] != head_sha:
             raise ValueError("requires the pushed commit to be checked out")
         if not from_ref or not from_ref.strip("0"):
-            mb = _git_run(root, "merge-base", target, base_ref)
-            if mb.returncode != 0 or not mb.stdout.strip():
-                return [], ["no remote default branch; full gate required"], False
-            return [(mb.stdout.strip(), target)], [], False
+            mb_pairs, mb_notes = _merge_base_pair(root, base_ref, target)
+            return mb_pairs, mb_notes, False
         return [(from_ref, target)], [], False
-    pairs, saw_ref = _push_pairs(root, stdin_text, base_ref)
-    if saw_ref and not pairs:
-        return [], [], True
-    if not saw_ref:
-        pairs = [(_git_out(root, "merge-base", base_ref, "HEAD")[0], head_sha)]
-    if any(_git_out(root, "rev-parse", ls)[0] != head_sha for _, ls in pairs):
-        raise ValueError("requires the pushed commit to be checked out")
-    return pairs, [], False
+    pairs, notes, saw_ref = _push_pairs(root, stdin_text, base_ref, head_sha)
+    if saw_ref:
+        return ([], [], True) if (not pairs and not notes) else (pairs, notes, False)
+    mb_pairs, mb_notes = _merge_base_pair(root, base_ref, head_sha)
+    return mb_pairs, mb_notes, False
 
 
 def _collect_push_paths(
@@ -1262,15 +1301,13 @@ def _pre_push_escalated_commands(
 def _run_pre_push(
     root: Path,
     stdin_text: str,
-    base_ref: str,
-    *,
-    explicit_base: str | None = None,
+    base_ref: str | None = None,
 ) -> int:
     def report(msg: str) -> None:
         print(f"pre-push: {msg}", file=sys.stderr, flush=True)
 
-    if explicit_base is not None:
-        validate_git_ref(root, explicit_base)
+    if base_ref is not None:
+        validate_git_ref(root, base_ref)
     if _git_out(root, "status", "--porcelain"):
         report("requires a clean worktree; commit or stash pending changes")
         return 1
@@ -1286,13 +1323,13 @@ def _run_pre_push(
         return 0
     paths = _collect_push_paths(root, pairs, notes)
     cmds = (
-        _pre_push_escalated_commands(root, paths, base_ref=explicit_base)
+        _pre_push_escalated_commands(root, paths, base_ref=base_ref)
         if notes
         else verification_commands(
             pm.classify_diff(paths, root=root),
             paths,
             root=root,
-            base_ref=explicit_base,
+            base_ref=base_ref,
         )
     )
     for note in notes:
@@ -1449,14 +1486,10 @@ def _main_push(root: Path, args: argparse.Namespace) -> int:
         _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
         return 0
     if args.event == "pre-push":
-        if args.base is not None:
-            validate_git_ref(root, args.base)
-        base = args.base or default_base_ref(root)
         return _run_pre_push(
             root,
             "" if sys.stdin.isatty() else sys.stdin.read(),
-            base,
-            explicit_base=args.base,
+            args.base,
         )
     paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(

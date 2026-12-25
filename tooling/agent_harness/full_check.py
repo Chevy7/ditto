@@ -48,6 +48,7 @@ _PYTEST_NO_TESTS = 5
 _MIN_PORCELAIN_REC_LEN = 4
 _PGROUP_TERM_GRACE_S = 2.0
 _PGROUP_POLL_STEP_S = 0.05
+_ISOLATED_CHILD_ENV_KEYS: tuple[str, ...] = ("MARKER_DUMP", rm.FROZEN_PATHS_ENV)
 _SERIAL_TRIGGER_FILES: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/main.py",
     "apps/backend/src/ditto_apps/registry/container.py",
@@ -363,14 +364,16 @@ def run_static_phase(
     root: Path, env: Mapping[str, str], budget: LocalConcurrencyBudget
 ) -> bool:
     """Phase 1: pure static, contract snapshot, and manifest fail-fast barrier."""
+    clean_env = {k: v for k, v in env.items() if k not in _ISOLATED_CHILD_ENV_KEYS}
     steps = tuple(rm.AffectedStep(lbl, cmd) for lbl, cmd in _PHASE1_STATIC_STEPS)
     ok, _, _ = run_phase_steps(
         root,
         steps,
-        env,
+        clean_env,
         max_workers=min(6, max(MIN_PARALLEL_CPUS, budget.cpu_count)),
         fail_fast=True,
         inherit_env=False,
+        unset_env=_ISOLATED_CHILD_ENV_KEYS,
     )
     return ok
 
@@ -516,7 +519,7 @@ def _run_remainder_suite(
         rem_junit = scratch / f"{label}-junit.xml"
         sel_file.write_text("\n".join(remaining) + "\n", encoding="utf-8")
         target_files = sorted({n.split("::", 1)[0] for n in remaining})
-        rem_env = {k: v for k, v in env.items() if k != "MARKER_DUMP"}
+        rem_env = {k: v for k, v in env.items() if k not in _ISOLATED_CHILD_ENV_KEYS}
         step = rm.AffectedStep(
             f"{label}-remainder",
             [
@@ -556,7 +559,7 @@ def _run_remainder_suite(
             max_workers=1,
             fail_fast=True,
             inherit_env=False,
-            unset_env=("MARKER_DUMP",),
+            unset_env=_ISOLATED_CHILD_ENV_KEYS,
         )
         if not ok_rem:
             return False
@@ -666,14 +669,15 @@ def _run_full_required_fallback(
                 "pit",
             )
         )
+    clean_env = {k: v for k, v in env.items() if k not in _ISOLATED_CHILD_ENV_KEYS}
     ok_fb, _, _ = run_phase_steps(
         root,
         fb_steps,
-        env,
+        clean_env,
         max_workers=1,
         fail_fast=True,
         inherit_env=False,
-        unset_env=("MARKER_DUMP",),
+        unset_env=_ISOLATED_CHILD_ENV_KEYS,
     )
     if not ok_fb:
         return False
@@ -692,7 +696,7 @@ def _run_full_required_fallback(
                 scratch / "markers-full.json",
                 target_paths=eff_serial,
                 root=root,
-                env=env,
+                env=clean_env,
             )
             _verify_upfront_serial_report(upfront_fb_junit, fb_dump, eff_serial)
         verify_junit_report(
@@ -828,7 +832,9 @@ def run_tests_phase(
 ) -> bool:
     """Phase 2: upfront serial integration, budgeted pool, and exact nodeid dedup."""
     budget_env = {
-        k: v for k, v in {**env, **budget.thread_cap_env}.items() if k != "MARKER_DUMP"
+        k: v
+        for k, v in {**env, **budget.thread_cap_env}.items()
+        if k not in _ISOLATED_CHILD_ENV_KEYS
     }
     serial_targets = discover_upfront_serial_integration_tests(root, changed_paths)
     with tempfile.TemporaryDirectory(prefix="ditto-full-check-") as td:
@@ -850,7 +856,7 @@ def run_tests_phase(
                 max_workers=1,
                 fail_fast=True,
                 inherit_env=False,
-                unset_env=("MARKER_DUMP",),
+                unset_env=_ISOLATED_CHILD_ENV_KEYS,
             )
             if not ok_upfront:
                 return False
@@ -870,7 +876,7 @@ def run_tests_phase(
             max_workers=pool_workers,
             fail_fast=True,
             inherit_env=False,
-            unset_env=("MARKER_DUMP",),
+            unset_env=_ISOLATED_CHILD_ENV_KEYS,
         )
         if not ok_pool:
             return False

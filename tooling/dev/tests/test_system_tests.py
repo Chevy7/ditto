@@ -511,6 +511,7 @@ def test_system_tests_consumes_local_concurrency_budget_and_preserves_group_isol
     monkeypatch.setattr(st, "_prepare_env", lambda *_a: {})
     monkeypatch.setattr(st, "_prepare_web_build", lambda *_a: None)
 
+    real_execute_lanes = st._execute_lanes
     seen_workers: list[int] = []
 
     def _capture_exec(
@@ -543,3 +544,27 @@ def test_system_tests_consumes_local_concurrency_budget_and_preserves_group_isol
     # Serial perf group (markets-perf) enforces workers=1 even when env budget is 3.
     assert st.main(["--group", "markets-perf"]) == 0
     assert seen_workers[-1] == 1
+
+    # Single-worker _execute_lanes still runs primary in isolated dist copy so
+    # apps/web/dist/ditto-runtime-config.json is never mutated in place.
+    seen_isolate: list[bool] = []
+    monkeypatch.setattr(
+        st,
+        "_run_primary",
+        lambda _ctx, _ports, *, isolate=False: (
+            seen_isolate.append(isolate) or st._LaneOutcome("primary", 0.1, None)
+        ),
+    )
+    ctx_one = st._RunCtx(
+        fr,
+        fr / "apps/web",
+        "/bin/node",
+        {},
+        st.threading.Event(),
+        False,
+        "chromium",
+    )
+    outcomes = real_execute_lanes(ctx_one, (18100, 18101), True, [], 1)
+    assert len(outcomes) == 1
+    assert outcomes[0].error is None
+    assert seen_isolate == [True]
