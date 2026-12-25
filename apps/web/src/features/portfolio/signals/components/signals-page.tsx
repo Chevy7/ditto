@@ -1,6 +1,6 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	AuctionPrecheckBadge,
 	DittoTable,
@@ -20,6 +20,7 @@ import { formatPlanProgressShort } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { TodaySignalRowResponse } from "../../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
 import {
@@ -139,6 +140,25 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
 	const [diffStrategyId, setDiffStrategyId] = useState("");
 
+	// Layered Esc: close open inline fill/veto panels before popping navigation trail.
+	useEffect(() => {
+		if (!wb.fillDraft && !wb.vetoDraft) return;
+		return attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				if (wb.fillDraft) {
+					wb.setFillDraft(null);
+					return true;
+				}
+				if (wb.vetoDraft) {
+					wb.clearVetoDraft();
+					return true;
+				}
+				return false;
+			},
+		});
+	}, [wb]);
+
 	const lineageVm = useMemo(() => mapTodaySignalsLineageDtoToViewModel(signalsQuery.data), [signalsQuery.data]);
 
 	const nonPortfolioStrategyOptions = useMemo(() => {
@@ -214,13 +234,16 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 							: plan?.confirmed_pending
 								? "simulated"
 								: "planned";
-					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=signals&observeDate=${encodeURIComponent(signalDate)}`;
+					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=signals&observeDate=${encodeURIComponent(signalDate)}${effectiveManualId ? `&account_id=${encodeURIComponent(effectiveManualId)}` : ""}${plan?.plan_id ? `&plan_id=${encodeURIComponent(plan.plan_id)}` : ""}`;
 					const pushSignalsTrail = () => {
 						useNavigationTrailStore.getState().pushFrame({
 							route: "/portfolio/signals",
 							label: "次日信号",
 							selectionKey: row.signal_id,
 							focusSelector: `[data-testid="signal-open-chart-${row.instrument_id}"]`,
+							accountId: effectiveManualId || undefined,
+							planId: plan?.plan_id,
+							planVersion: plan?.plan_version,
 						});
 					};
 					return (
@@ -234,7 +257,14 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 									<Link
 										to="/instruments/$id"
 										params={{ id: String(row.instrument_id) }}
-										search={{ tab: "chart", source: "signals", observeDate: signalDate }}
+										search={{
+											tab: "chart",
+											source: "signals",
+											observeDate: signalDate,
+											...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+											...(plan?.plan_id ? { plan_id: plan.plan_id } : {}),
+											...(plan?.plan_version !== undefined ? { plan_version: plan.plan_version } : {}),
+										}}
 										data-testid={`signal-open-chart-${row.instrument_id}`}
 										data-trail-selection-key={row.signal_id}
 										onClick={(e: ReactMouseEvent) => {
@@ -505,6 +535,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 			signalDate,
 			toggleBatchSelection,
 			unvetoMutation,
+			effectiveManualId,
 		],
 	);
 

@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
@@ -50,7 +53,21 @@ export function BacktestListPage({
 	const effectiveAsOf =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
-	const [search, setSearch] = useState("");
+	const router = useRouter({ warn: false });
+	const backtestListScope = useMemo(
+		() => ({
+			task: "backtest-list-view",
+			accountId: "global",
+			objectId: "backtests",
+			clockKey: `${clockMode}:${clockAsOfDate ?? "live"}`,
+			version: 1,
+		}),
+		[clockAsOfDate, clockMode],
+	);
+	const [search, setSearch] = useState(() => {
+		const saved = readScopedSessionDraft<{ search: string; selectedRunId: string | null }>(backtestListScope);
+		return saved.draft?.payload.search ?? "";
+	});
 	const [status, setStatus] = useState<string>(initialStatus);
 	const [pageOffset, setPageOffset] = useState(0);
 	const PAGE_SIZE = 20;
@@ -68,7 +85,10 @@ export function BacktestListPage({
 	for (const run of runs) {
 		runCacheRef.current.set(run.runId, run);
 	}
-	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+	const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
+		const saved = readScopedSessionDraft<{ search: string; selectedRunId: string | null }>(backtestListScope);
+		return saved.draft?.payload.selectedRunId ?? null;
+	});
 	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
@@ -255,8 +275,10 @@ export function BacktestListPage({
 						aria-label="搜索回测运行"
 						value={search}
 						onChange={(event) => {
-							setSearch(event.currentTarget.value);
+							const next = event.currentTarget.value;
+							setSearch(next);
 							setPageOffset(0);
+							writeScopedSessionDraft(backtestListScope, { search: next, selectedRunId }, "回测列表筛选与选中项");
 						}}
 						placeholder="搜索策略名、运行标识或状态…"
 						className="h-8 w-full rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus)"
@@ -280,16 +302,39 @@ export function BacktestListPage({
 					))}
 				</select>
 				<div className="flex flex-wrap items-center gap-1.5">
-					{directCompareHref && (
-						<a
-							href={directCompareHref}
-							data-testid="enter-compare-tab-link"
-							className="inline-flex h-8 items-center gap-1 rounded-(--radius-sm) border border-(--brand-accent) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							进入对比台 ({compareIds.length})
-							<DittoIcon name="arrow-right" size={12} />
-						</a>
-					)}
+					{directCompareHref &&
+						(router && compareIds[0] ? (
+							<Link
+								to="/research/backtests/$id"
+								params={{ id: compareIds[0] }}
+								search={{
+									runs: compareIds.join(","),
+									tab: "compare",
+									...(pinnedDate ? { pinnedDate } : {}),
+								}}
+								data-testid="enter-compare-tab-link"
+								onClick={() => {
+									useNavigationTrailStore.getState().pushFrame({
+										route: "/research/backtests",
+										label: "回测目录",
+										selectionKey: selectedRunId ?? undefined,
+									});
+								}}
+								className="inline-flex h-8 items-center gap-1 rounded-(--radius-sm) border border-(--brand-accent) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								进入对比台 ({compareIds.length})
+								<DittoIcon name="arrow-right" size={12} />
+							</Link>
+						) : (
+							<a
+								href={directCompareHref}
+								data-testid="enter-compare-tab-link"
+								className="inline-flex h-8 items-center gap-1 rounded-(--radius-sm) border border-(--brand-accent) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								进入对比台 ({compareIds.length})
+								<DittoIcon name="arrow-right" size={12} />
+							</a>
+						))}
 					<PageActionBar ariaLabel="回测目录操作" actions={compareAction} onOpen={() => setCompareOpen(true)} />
 					<Button
 						size="sm"

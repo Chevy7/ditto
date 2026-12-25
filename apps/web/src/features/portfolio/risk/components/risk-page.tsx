@@ -6,7 +6,7 @@ import { FilterDrawerTrigger, HairlineBand, HairlineBandCell, WorkspaceSplitLayo
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatPlanProgressShort, type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
-import { useQueryClockStore } from "@/entities/query-clock";
+import { type DecisionContextAnomaly, useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
@@ -96,10 +96,13 @@ export interface RiskPageProps {
 	readonly initialPlanId?: string | undefined;
 	readonly initialAccountId?: string | undefined;
 	readonly initialSignalDate?: string | undefined;
+	readonly initialBasisCloseDate?: string | undefined;
 	readonly initialPlanVersion?: number | undefined;
 	readonly initialDraftShares?: number | undefined;
 	readonly initialDraftPrice?: number | undefined;
 	readonly initialScenarioMode?: RiskScenarioMode | undefined;
+	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
+	readonly returnTo?: string | undefined;
 	readonly onScenarioModeChange?: ((mode: RiskScenarioMode) => void) | undefined;
 }
 
@@ -116,10 +119,13 @@ export function RiskPage({
 	initialPlanId,
 	initialAccountId,
 	initialSignalDate,
+	initialBasisCloseDate,
 	initialPlanVersion,
 	initialDraftShares,
 	initialDraftPrice,
 	initialScenarioMode = "single",
+	contextAnomalies = [],
+	returnTo,
 	onScenarioModeChange,
 }: RiskPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
@@ -127,13 +133,15 @@ export function RiskPage({
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 
+	const lockedBasisDate = initialBasisCloseDate ?? initialSignalDate ?? null;
+	const latestLiveDate = clockLiveDate ?? shanghaiTodayIso();
+	const [isRevaluedLatest, setIsRevaluedLatest] = useState(false);
+
 	const [asOfDate, setAsOfDate] = useState(() =>
-		initialSignalDate
-			? initialSignalDate
-			: clockMode === "historical" && clockAsOfDate
-				? clockAsOfDate
-				: (clockLiveDate ?? shanghaiTodayIso()),
+		lockedBasisDate ? lockedBasisDate : clockMode === "historical" && clockAsOfDate ? clockAsOfDate : latestLiveDate,
 	);
+	const isBasisOlderThanLive = Boolean(lockedBasisDate && clockMode === "live" && lockedBasisDate < latestLiveDate);
+	const isRiskContextReadOnly = isHistoricalReadOnly || isBasisOlderThanLive || isRevaluedLatest;
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
 	const [acceptedPlanVersion, setAcceptedPlanVersion] = useState<number | null>(null);
@@ -157,13 +165,15 @@ export function RiskPage({
 		const nextSig = `${clockMode}|${effectiveClockDate}`;
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
-		// Initial liveDate hydration (live| -> live|D) must not clobber explicit URL dates.
+		// Initial liveDate hydration (live| -> live|D) or locked historical basis date must not clobber explicit URL dates.
 		if (prevSig === "live|" && clockMode === "live") return;
+		if (lockedBasisDate && clockMode === "live") return;
 		setRecomputedScenario(null);
 		if (effectiveClockDate) {
+			setIsRevaluedLatest(false);
 			setAsOfDate(effectiveClockDate);
 		}
-	}, [clockMode, effectiveClockDate]);
+	}, [clockMode, effectiveClockDate, lockedBasisDate]);
 
 	const accountsQuery = useQuery(riskQueries.manualAccounts());
 	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
@@ -292,6 +302,60 @@ export function RiskPage({
 	const leftPane = (
 		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
 			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
+			{contextAnomalies.length > 0 && (
+				<div
+					role="alert"
+					data-testid="risk-context-anomaly-banner"
+					className="border-b border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-4 py-2 text-xs text-(--status-danger-fg)"
+				>
+					<span className="font-semibold">来源上下文异常：</span>
+					{contextAnomalies.map((a) => a.message).join("；")}
+					{returnTo && (
+						<a href={returnTo} className="ml-2 underline underline-offset-2">
+							返回来源页
+						</a>
+					)}
+				</div>
+			)}
+			{lockedBasisDate && isBasisOlderThanLive && (
+				<div
+					data-testid="risk-basis-revaluation-banner"
+					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-strip) px-4 py-2 text-xs text-(--text-secondary)"
+				>
+					<span>
+						{isRevaluedLatest
+							? `计划依据 ${lockedBasisDate} · 按 ${asOfDate} 重估（只读对照，不覆盖原计划依据日）`
+							: `已锁定计划依据日 ${lockedBasisDate}（当前实时时钟 ${latestLiveDate}，只读核查）`}
+					</span>
+					{isRevaluedLatest ? (
+						<button
+							type="button"
+							data-testid="risk-restore-basis-btn"
+							onClick={() => {
+								setIsRevaluedLatest(false);
+								setAsOfDate(lockedBasisDate);
+								setRecomputedScenario(null);
+							}}
+							className="rounded border border-(--border-default) bg-(--surface-panel-base) px-2 py-0.5 font-medium text-(--text-primary) hover:bg-(--interaction-hover-subtle-bg)"
+						>
+							切回 {lockedBasisDate}
+						</button>
+					) : (
+						<button
+							type="button"
+							data-testid="risk-revalue-latest-btn"
+							onClick={() => {
+								setIsRevaluedLatest(true);
+								setAsOfDate(latestLiveDate);
+								setRecomputedScenario(null);
+							}}
+							className="rounded border border-(--brand-accent) bg-(--brand-accent-subtle) px-2 py-0.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"
+						>
+							按最新行情重估
+						</button>
+					)}
+				</div>
+			)}
 
 			{riskQuery.isLoading ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
@@ -687,12 +751,16 @@ export function RiskPage({
 							全部实盘合并 · 只读聚合 (ALL_MANUAL)
 						</span>
 					)}
-					{isHistoricalReadOnly && (
+					{(isHistoricalReadOnly || (isRiskContextReadOnly && lockedBasisDate)) && (
 						<span
 							data-testid="risk-historical-readonly-badge"
 							className="rounded-(--radius-2) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
 						>
-							历史快照只读（≤ {clockAsOfDate}）
+							{isHistoricalReadOnly
+								? `历史快照只读（≤ ${clockAsOfDate}）`
+								: isRevaluedLatest
+									? `重估只读（依据 ${lockedBasisDate}）`
+									: `计划依据只读（${lockedBasisDate}）`}
 						</span>
 					)}
 				</div>
@@ -702,6 +770,7 @@ export function RiskPage({
 						<span>评估日</span>
 						<DittoDateInput
 							ariaLabel="风险评估日"
+							disabled={isBasisOlderThanLive}
 							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={asOfDate}
 							onChange={(raw) => {

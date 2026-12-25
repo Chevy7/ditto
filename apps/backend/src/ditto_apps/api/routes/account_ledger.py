@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated
 
@@ -16,6 +17,9 @@ from ditto_application.commands.account_ledger import (
     CreateAccountHandler,
     ManualAccountCommandHandler,
     ManualEventInput,
+    OnboardingCommitCommand,
+    OnboardingLotInput,
+    OnboardingPreviewCommand,
     RecordManualEventCommand,
     ReverseManualEventCommand,
 )
@@ -58,6 +62,11 @@ from ditto_apps.models.account_ledger import (
     ManualEventRequest,
     ManualHistoryQueryParams,
     ManualHistoryResponse,
+    OnboardingCommitRequest,
+    OnboardingCommitResponse,
+    OnboardingLotRequest,
+    OnboardingPreviewRequest,
+    OnboardingPreviewResponse,
     PendingCorporateActionListResponse,
     PendingCorporateActionResponse,
     PreviewReversalRequest,
@@ -130,6 +139,82 @@ def _event_input(
         signal_id=body.signal_id,
         executed_at=body.executed_at,
     )
+
+
+def _build_onboarding_lot_inputs(
+    lots: Sequence[OnboardingLotRequest],
+) -> tuple[OnboardingLotInput, ...]:
+    """Map HTTP onboarding lot DTOs into command-layer inputs."""
+    return tuple(
+        OnboardingLotInput(
+            row_index=lot.row_index,
+            ticker=lot.ticker,
+            shares=lot.shares,
+            unit_cost=lot.unit_cost,
+            acquired_date=lot.acquired_date,
+            holding_period_tier=lot.holding_period_tier,
+            holding_tier_as_of_date=lot.holding_tier_as_of_date,
+            cum_taxable_div_per_share=lot.cum_taxable_div_per_share,
+            dividend_basis_status=lot.dividend_basis_status,
+            market_price=lot.market_price,
+        )
+        for lot in lots
+    )
+
+
+@router.post(
+    "/onboarding/preview",
+    response_model=APIResponse[OnboardingPreviewResponse],
+    operation_id="portfolio_preview_account_onboarding",
+)
+@inject
+async def preview_account_onboarding(
+    body: OnboardingPreviewRequest,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+) -> APIResponse[OnboardingPreviewResponse]:
+    """Zero-write Day-0 onboarding preview with per-row checks and digest."""
+    result = await asyncio.to_thread(
+        handler.preview_onboarding,
+        OnboardingPreviewCommand(
+            account_id=body.account_id,
+            name=body.name,
+            cutoff_date=body.cutoff_date,
+            opening_cash=body.opening_cash,
+            currency=body.currency,
+            lots=_build_onboarding_lot_inputs(body.lots),
+        ),
+    )
+    return APIResponse(data=OnboardingPreviewResponse.model_validate(result))
+
+
+@router.post(
+    "/onboarding/commit",
+    response_model=APIResponse[OnboardingCommitResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="portfolio_commit_account_onboarding",
+)
+@inject
+async def commit_account_onboarding(
+    body: OnboardingCommitRequest,
+    idempotency_key: IdempotencyKeyHeader,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+) -> APIResponse[OnboardingCommitResponse]:
+    """Atomically create a Manual account and Day-0 opening events in one tx."""
+    result = await asyncio.to_thread(
+        handler.commit_onboarding,
+        OnboardingCommitCommand(
+            account_id=body.account_id,
+            name=body.name,
+            cutoff_date=body.cutoff_date,
+            opening_cash=body.opening_cash,
+            currency=body.currency,
+            expected_preview_digest=body.expected_preview_digest,
+            idempotency_key=idempotency_key,
+            actor=body.actor,
+            lots=_build_onboarding_lot_inputs(body.lots),
+        ),
+    )
+    return APIResponse(data=OnboardingCommitResponse.model_validate(result))
 
 
 @router.post(

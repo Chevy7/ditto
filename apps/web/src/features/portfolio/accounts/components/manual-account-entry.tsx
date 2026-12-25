@@ -14,6 +14,7 @@ import {
 import { tradingKeys } from "../../api/query-keys";
 import { manualAccountsQueryOptions } from "../queries/accounts-queries";
 import { AccountIdentityStrip } from "./account-identity-strip";
+import { ManualAccountOnboardingWizard } from "./manual-account-onboarding-wizard";
 
 const INPUT_CLASS =
 	"h-8 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 font-data text-xs text-(--text-primary) disabled:opacity-60";
@@ -24,10 +25,12 @@ function nextManualAccountId(): string {
 
 export function ManualAccountEntry({
 	asOf,
+	initialOnboarding = false,
 	onAccountSelected,
 }: {
 	readonly asOf: string;
-	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
+	readonly initialOnboarding?: boolean | undefined;
+	readonly onAccountSelected?: ((accountId: string, openStatementImport?: boolean) => void) | undefined;
 }) {
 	const queryClient = useQueryClient();
 	const accountsQuery = useQuery(manualAccountsQueryOptions());
@@ -35,6 +38,7 @@ export function ManualAccountEntry({
 		() => (accountsQuery.data ?? []).filter((account) => !isConsolidatedManualAccountId(account.account_id)),
 		[accountsQuery.data],
 	);
+	const [wizardOpen, setWizardOpen] = useState(initialOnboarding);
 
 	const [accountId] = useState(nextManualAccountId);
 	const [name, setName] = useState("");
@@ -94,6 +98,17 @@ export function ManualAccountEntry({
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<AccountIdentityStrip kind="manual" />
+			{wizardOpen && (
+				<div className="border-b border-(--border-subtle)">
+					<ManualAccountOnboardingWizard
+						defaultCutoffDate={asOf}
+						onCompleted={(createdId, openStatementImport) => {
+							setWizardOpen(false);
+							onAccountSelected?.(createdId, openStatementImport);
+						}}
+					/>
+				</div>
+			)}
 			<WorkspaceSplitLayout
 				className="min-h-0 flex-1"
 				rightWidth="380px"
@@ -118,9 +133,19 @@ export function ManualAccountEntry({
 							</div>
 						)}
 						{accountsQuery.data && realAccounts.length === 0 && (
-							<p className="border-y border-(--border-subtle) py-4 text-xs text-(--text-secondary)">
-								还没有 MANUAL 账户；可在下方创建第一个。
-							</p>
+							<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle) py-4 text-xs text-(--text-secondary)">
+								<p>还没有 MANUAL 账户；可在下方创建第一个。</p>
+								{!wizardOpen && (
+									<Button
+										type="button"
+										size="xs"
+										data-testid="empty-open-day0-onboarding-wizard"
+										onClick={() => setWizardOpen(true)}
+									>
+										打开三步存量建账向导
+									</Button>
+								)}
+							</div>
 						)}
 						{accountsQuery.data && realAccounts.length > 0 && (
 							<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
@@ -221,6 +246,15 @@ export function ManualAccountEntry({
 								onClick={() => void create()}
 							>
 								{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="toggle-day0-onboarding-wizard"
+								onClick={() => setWizardOpen((v) => !v)}
+							>
+								{wizardOpen ? "收起三步建账向导" : "打开三步存量建账向导"}
 							</Button>
 							{status && (
 								<span role="status" className="text-xs text-(--text-secondary)">

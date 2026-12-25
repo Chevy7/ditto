@@ -12,6 +12,7 @@ import {
 	upsertWatchlistItem,
 	watchlistItemsKeys,
 } from "@/entities/instrument";
+import type { DecisionContextAnomaly } from "@/entities/query-clock";
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -34,6 +35,16 @@ export interface InstrumentHubSearch {
 	readonly drill?: InstrumentDrillContext | undefined;
 	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
 	readonly observeDate?: string | undefined;
+	/** 账户上下文（从信号页/风控页携带）。 */
+	readonly account_id?: string | undefined;
+	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
+	readonly plan_id?: string | undefined;
+	/** 计划版本。 */
+	readonly plan_version?: number | undefined;
+	/** 校验后的站内回跳路径。 */
+	readonly returnTo?: string | undefined;
+	/** URL 参数解析异常（显式提示，绝不静默退回当天）。 */
+	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
 	/** 进入来源（Screener 默认「明日候选」，Signals 默认「今日已有计划」）。 */
 	readonly source?: InstrumentChartEntrySource | undefined;
 	/** 图表周期深链。 */
@@ -252,6 +263,10 @@ export function InstrumentHubPage({
 										drill={search.drill}
 										observeDate={search.observeDate}
 										source={search.source}
+										accountId={search.account_id}
+										planId={search.plan_id}
+										returnTo={search.returnTo}
+										contextAnomalies={search.contextAnomalies}
 										initialPeriod={search.period}
 										initialBenchmark={search.compare}
 										initialLayout={search.layout}

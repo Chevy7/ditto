@@ -55,6 +55,7 @@ export interface UnifiedAccountsPageProps {
 	readonly onTabChange?: ((tab: UnifiedAccountTab) => void) | undefined;
 	readonly initialAccountId?: string | undefined;
 	readonly initialSessionId?: string | undefined;
+	readonly initialOnboarding?: boolean | undefined;
 	readonly returnToReview?: ReturnToReviewContext | undefined;
 	readonly strategyOptions?:
 		| readonly { readonly strategyId: string; readonly name: string; readonly version?: number | undefined }[]
@@ -308,6 +309,7 @@ export function UnifiedAccountsPage({
 	onTabChange,
 	initialAccountId,
 	initialSessionId,
+	initialOnboarding,
 	returnToReview,
 	strategyOptions = [],
 	availableDataVersionIds = [],
@@ -569,6 +571,7 @@ export function UnifiedAccountsPage({
 							<LazyManualAccountWorkspace
 								accountId={selectedManualAccountId}
 								asOf={effectiveAsOf}
+								initialOnboarding={initialOnboarding}
 								onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
 								onSwitchAccount={() => setSelectedManualAccountId(undefined)}
 								instrumentOptions={instrumentOptions}

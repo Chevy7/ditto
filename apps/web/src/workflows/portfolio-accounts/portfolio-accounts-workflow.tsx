@@ -15,6 +15,7 @@ export interface PortfolioAccountsWorkflowProps {
 	readonly onTabChange?: ((tab: UnifiedAccountTab) => void) | undefined;
 	readonly accountId?: string | undefined;
 	readonly sessionId?: string | undefined;
+	readonly initialOnboarding?: boolean | undefined;
 	readonly returnToReview?: ReturnToReviewContext | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
@@ -25,6 +26,7 @@ export function PortfolioAccountsWorkflow({
 	onTabChange,
 	accountId,
 	sessionId,
+	initialOnboarding,
 	returnToReview,
 	incomingPlanDraft,
 	onConsumeIncomingDraft,
@@ -76,6 +78,7 @@ export function PortfolioAccountsWorkflow({
 			onTabChange={onTabChange}
 			initialAccountId={accountId}
 			initialSessionId={sessionId}
+			initialOnboarding={initialOnboarding}
 			returnToReview={returnToReview}
 			incomingPlanDraft={incomingPlanDraft}
 			onConsumeIncomingDraft={onConsumeIncomingDraft}

@@ -440,9 +440,14 @@ export function ManualStatementImportPanel({
 									alwaysVisible: true,
 									render: (row) => {
 										const badge = ROW_STATUS_BADGE[row.status] ?? ROW_STATUS_BADGE.new;
+										const isCutoffSkipped =
+											row.status === "duplicate" && row.warnings.some((w) => w.includes("期初") || w.includes("截止"));
+										const needsRowResolution =
+											row.status === "conflict" ||
+											row.warnings.some((w) => w.includes("费用") || w.includes("歧义") || w.includes("唯一"));
 										return (
 											<div className="flex flex-col gap-0.5">
-												<span className={badge.cls}>{badge.label}</span>
+												<span className={badge.cls}>{isCutoffSkipped ? "期初截止前已反映 · 跳过" : badge.label}</span>
 												<span
 													className="max-w-44 truncate font-data text-xs text-(--color-foreground-tertiary)"
 													title={row.business_fingerprint}
@@ -451,6 +456,14 @@ export function ManualStatementImportPanel({
 												</span>
 												{row.warnings.length > 0 && (
 													<span className="text-xs text-(--color-risk-warning-fg)">{row.warnings.join("；")}</span>
+												)}
+												{needsRowResolution && (
+													<span
+														data-testid={`statement-row-resolution-${row.row_numbers.join("-")}`}
+														className="text-xs font-medium text-(--text-link)"
+													>
+														需人工逐行核对（请在右侧账本流水表单录入更正或补充外部成交标识）
+													</span>
 												)}
 											</div>
 										);

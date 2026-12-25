@@ -16,6 +16,7 @@ export interface PrivateResearchNotesPanelProps {
 	readonly subjectType: string;
 	readonly subjectId: string;
 	readonly isHistoricalMode: boolean;
+	readonly retentionLabel?: string | undefined;
 	readonly title?: string | undefined;
 }
 
@@ -29,6 +30,7 @@ export function PrivateResearchNotesPanel({
 	subjectType,
 	subjectId,
 	isHistoricalMode,
+	retentionLabel = "长期保留（本地 SQLite · 随账户备份）",
 	title = "私人研究手记（绑定快照日）",
 }: PrivateResearchNotesPanelProps) {
 	const queryClient = useQueryClient();
@@ -93,7 +95,7 @@ export function PrivateResearchNotesPanel({
 						data-testid="private-notes-snapshot-badge"
 						className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs text-(--text-secondary) tabular-nums"
 					>
-						快照日 {snapshotAsOfDate} · 私人研究范围
+						快照日 {snapshotAsOfDate} · 对象 {subjectType}#{subjectId} · 私人研究范围 · {retentionLabel}
 					</span>
 				</div>
 				{isHistoricalMode && (

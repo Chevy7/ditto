@@ -1,5 +1,11 @@
 import { create } from "zustand";
 
+export interface TrailClockSnapshot {
+	readonly mode: "live" | "historical";
+	readonly asOfDate: string | null;
+	readonly phase: "PRE_OPEN" | "POST_CLOSE";
+}
+
 export interface TrailFrame {
 	readonly route: string;
 	readonly search?: Readonly<Record<string, unknown>> | undefined;
@@ -7,6 +13,11 @@ export interface TrailFrame {
 	readonly scrollTopByPane: Readonly<Record<string, number>>;
 	readonly selectionKey?: string | undefined;
 	readonly focusSelector?: string | undefined;
+	readonly groupKey?: string | undefined;
+	readonly clockSnapshot?: TrailClockSnapshot | undefined;
+	readonly accountId?: string | undefined;
+	readonly planId?: string | undefined;
+	readonly planVersion?: number | undefined;
 }
 
 export interface PushTrailFrameInput {
@@ -16,9 +27,45 @@ export interface PushTrailFrameInput {
 	readonly scrollTopByPane?: Readonly<Record<string, number>> | undefined;
 	readonly selectionKey?: string | undefined;
 	readonly focusSelector?: string | undefined;
+	readonly groupKey?: string | undefined;
+	readonly clockSnapshot?: TrailClockSnapshot | undefined;
+	readonly accountId?: string | undefined;
+	readonly planId?: string | undefined;
+	readonly planVersion?: number | undefined;
 }
 
 const MAX_TRAIL_DEPTH = 24;
+const TRAIL_STORAGE_KEY = "ditto.nav-trail.v1";
+
+function loadPersistedFrames(): readonly TrailFrame[] {
+	if (typeof window === "undefined") return [];
+	try {
+		const raw = window.sessionStorage.getItem(TRAIL_STORAGE_KEY);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		return parsed
+			.filter(
+				(item): item is TrailFrame =>
+					typeof item === "object" &&
+					item !== null &&
+					typeof (item as TrailFrame).route === "string" &&
+					typeof (item as TrailFrame).label === "string",
+			)
+			.slice(-MAX_TRAIL_DEPTH);
+	} catch {
+		return [];
+	}
+}
+
+function savePersistedFrames(frames: readonly TrailFrame[]): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.sessionStorage.setItem(TRAIL_STORAGE_KEY, JSON.stringify(frames));
+	} catch {
+		// Ignore quota/privacy errors; callers may display unprotected-draft notice.
+	}
+}
 
 export function captureScrollTopByPane(root?: ParentNode | null): Record<string, number> {
 	if (typeof document === "undefined") return {};
@@ -88,10 +135,24 @@ export function restoreTrailFrameDom(frame: TrailFrame, root?: ParentNode | null
 				}
 				if (!focused) {
 					selectionTarget.focus({ preventScroll: true });
+					focused = true;
 				}
 			}
 		} catch {
 			// Ignore malformed selection key.
+		}
+	}
+	if (!focused && frame.groupKey) {
+		try {
+			const g = CSS.escape(frame.groupKey);
+			const groupFallback =
+				scope.querySelector<HTMLElement>(`[data-trail-group="${g}"] [data-trail-selection-key]`) ??
+				scope.querySelector<HTMLElement>(`[data-trail-group-header="${g}"]`);
+			if (groupFallback?.isConnected) {
+				groupFallback.focus({ preventScroll: true });
+			}
+		} catch {
+			// Ignore malformed group key.
 		}
 	}
 }
@@ -106,7 +167,7 @@ interface NavigationTrailState {
 }
 
 export const useNavigationTrailStore = create<NavigationTrailState>((set, get) => ({
-	frames: [],
+	frames: loadPersistedFrames(),
 	pendingRestore: null,
 
 	pushFrame: (input) => {
@@ -117,12 +178,17 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 			scrollTopByPane: input.scrollTopByPane ?? captureScrollTopByPane(),
 			...(input.selectionKey !== undefined ? { selectionKey: input.selectionKey } : {}),
 			...(input.focusSelector !== undefined ? { focusSelector: input.focusSelector } : {}),
+			...(input.groupKey !== undefined ? { groupKey: input.groupKey } : {}),
+			...(input.clockSnapshot !== undefined ? { clockSnapshot: input.clockSnapshot } : {}),
+			...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+			...(input.planId !== undefined ? { planId: input.planId } : {}),
+			...(input.planVersion !== undefined ? { planVersion: input.planVersion } : {}),
 		};
 		set((state) => {
 			const next = [...state.frames, frame];
-			return {
-				frames: next.length > MAX_TRAIL_DEPTH ? next.slice(next.length - MAX_TRAIL_DEPTH) : next,
-			};
+			const trimmed = next.length > MAX_TRAIL_DEPTH ? next.slice(next.length - MAX_TRAIL_DEPTH) : next;
+			savePersistedFrames(trimmed);
+			return { frames: trimmed };
 		});
 	},
 
@@ -130,8 +196,10 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 		const { frames } = get();
 		if (frames.length === 0) return null;
 		const top = frames[frames.length - 1] ?? null;
+		const next = frames.slice(0, -1);
+		savePersistedFrames(next);
 		set({
-			frames: frames.slice(0, -1),
+			frames: next,
 			pendingRestore: top,
 		});
 		return top;
@@ -146,6 +214,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 	},
 
 	clearTrail: () => {
+		savePersistedFrames([]);
 		set({ frames: [], pendingRestore: null });
 	},
 }));

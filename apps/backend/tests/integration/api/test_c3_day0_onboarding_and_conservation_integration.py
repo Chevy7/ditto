@@ -1,0 +1,899 @@
+"""Integration & hand-calculated acceptance tests for local-227 C3.3 & C3.4."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
+
+import pytest
+from dishka import Provider, Scope, make_async_container, provide
+from dishka.integrations.fastapi import setup_dishka
+from ditto_application.commands.account_ledger import (
+    ManualAccountCommandHandler,
+    ManualEventInput,
+    OnboardingCommitCommand,
+    OnboardingLotInput,
+    OnboardingPreviewCommand,
+    RecordManualEventCommand,
+)
+from ditto_application.exceptions import AppCommandError, AppConflictError
+from ditto_application.queries.dividend_actions import (
+    AccountTrustQueryService,
+)
+from ditto_apps.openapi_contract import create_openapi_app
+from ditto_apps.registry.infra.workstation_storage import initialize_workstation_storage
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEvent,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    AccountLedgerError,
+    FlowPosition,
+    create_account_event,
+)
+from ditto_portfolio.account_projection import AccountLedgerRebuilder
+from ditto_portfolio.account_returns import compute_seven_term_equity_conservation
+from ditto_portfolio.accounting.dividend_tax import (
+    compute_fifo_sell_dividend_tax,
+    replay_account_lots_with_dividends,
+)
+from ditto_portfolio.accounting.lots import PositionLot
+from fastapi.testclient import TestClient
+
+
+def _open_journal(db_path: Path) -> tuple[SQLitePool, SqliteAccountEventJournal]:
+    pool = SQLitePool(str(db_path))
+    initialize_workstation_storage(pool)
+    client = SQLiteClient(pool)
+    return pool, SqliteAccountEventJournal(client)
+
+
+def _symbol_resolver(raw: str, _as_of: date | None = None) -> int | None:
+    table = {"600519.SH": 1, "600519": 1, "000001.SZ": 2, "000001": 2}
+    return table.get(raw.strip().upper())
+
+
+def _label_lookup(iid: int) -> tuple[str, str] | None:
+    table = {1: ("600519.SH", "贵州茅台"), 2: ("000001.SZ", "平安银行")}
+    return table.get(int(iid))
+
+
+@pytest.mark.integration
+def test_c34_day0_onboarding_fifo_vs_seven_term_and_cutoff_dedup(
+    tmp_path: Path,
+) -> None:
+    """Verify full C3.4 hand-calculated table: 0 cash, FIFO 1425 vs 7-term 1350."""
+    db_path = tmp_path / "ws.sqlite"
+    pool, journal = _open_journal(db_path)
+    try:
+        handler = ManualAccountCommandHandler(
+            journal=journal,
+            symbol_resolver=_symbol_resolver,
+            instrument_label_lookup=_label_lookup,
+            clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
+        )
+        # Paste newer lot FIRST (200 @ 9.50, 2026-11-20), older SECOND (100 @ 8.00)
+        lots = (
+            OnboardingLotInput(
+                row_index=0,
+                ticker="600519.SH",
+                shares=Decimal("200"),
+                unit_cost=Decimal("9.50"),
+                acquired_date="2026-11-20",
+                dividend_basis_status="verified",
+                cum_taxable_div_per_share=Decimal("0.00"),
+                market_price=Decimal("10.00"),
+            ),
+            OnboardingLotInput(
+                row_index=1,
+                ticker="600519.SH",
+                shares=Decimal("100"),
+                unit_cost=Decimal("8.00"),
+                acquired_date="2026-01-10",
+                dividend_basis_status="verified",
+                cum_taxable_div_per_share=Decimal("0.00"),
+                market_price=Decimal("10.00"),
+            ),
+        )
+
+        # 1. Zero-write preview (opening cash 0 skips OPENING_CASH event)
+        preview = handler.preview_onboarding(
+            OnboardingPreviewCommand(
+                account_id="manual-c34",
+                name="C3.4 存量迁移户",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("0"),
+                lots=lots,
+            )
+        )
+        assert preview.can_commit is True
+        assert preview.skip_opening_cash_event is True
+        assert preview.total_shares == Decimal("300")
+        assert preview.total_cost_cny == Decimal("2700.00")
+        assert preview.total_market_value_cny == Decimal("3000.00")
+        assert preview.estimated_equity_cny == Decimal("3000.00")
+        assert journal.list_accounts() == ()
+
+        # 2. Missing quote must NOT substitute cost for market value
+        missing_quote_preview = handler.preview_onboarding(
+            OnboardingPreviewCommand(
+                account_id="manual-c34",
+                name="C3.4 存量迁移户",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("0"),
+                lots=(
+                    OnboardingLotInput(
+                        row_index=0,
+                        ticker="600519.SH",
+                        shares=Decimal("100"),
+                        unit_cost=Decimal("8.00"),
+                        acquired_date="2026-01-10",
+                        market_price=None,
+                    ),
+                ),
+            )
+        )
+        assert missing_quote_preview.valuation_complete is False
+        assert missing_quote_preview.total_market_value_cny is None
+        assert missing_quote_preview.estimated_equity_cny is None
+        assert missing_quote_preview.missing_quote_tickers == ("600519.SH",)
+
+        # 3. Stale preview digest rejected
+        with pytest.raises(AppConflictError):
+            handler.commit_onboarding(
+                OnboardingCommitCommand(
+                    account_id="manual-c34",
+                    name="C3.4 存量迁移户",
+                    cutoff_date="2026-12-15",
+                    opening_cash=Decimal("0"),
+                    lots=lots,
+                    expected_preview_digest="onboard-preview:sha256:bad",
+                    idempotency_key="idem-c34",
+                    actor="trader",
+                )
+            )
+        assert journal.list_accounts() == ()
+
+        # 4. Atomic commit + idempotent lost-receipt retry
+        receipt = handler.commit_onboarding(
+            OnboardingCommitCommand(
+                account_id="manual-c34",
+                name="C3.4 存量迁移户",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("0"),
+                lots=lots,
+                expected_preview_digest=preview.preview_digest,
+                idempotency_key="idem-c34",
+                actor="trader",
+            )
+        )
+        assert receipt.replayed is False
+        assert receipt.event_count == 2  # OPENING_CASH skipped when 0
+        assert receipt.lot_count == 2
+        replay = handler.commit_onboarding(
+            OnboardingCommitCommand(
+                account_id="manual-c34",
+                name="C3.4 存量迁移户",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("0"),
+                lots=lots,
+                expected_preview_digest=preview.preview_digest,
+                idempotency_key="idem-c34",
+                actor="trader",
+            )
+        )
+        assert replay.replayed is True
+        assert len(journal.list_events("manual-c34")) == 2
+
+        # 5. Next-day partial fill: sell 150 @ 10.00 (zero fee first)
+        handler.record(
+            RecordManualEventCommand(
+                account_id="manual-c34",
+                event=ManualEventInput(
+                    event_type=AccountEventType.SELL,
+                    trade_date="2026-12-16",
+                    settlement_date="2026-12-16",
+                    idempotency_key="sell-150",
+                    actor="trader",
+                    instrument_id=InstrumentId(1),
+                    quantity=Decimal("150"),
+                    price=Decimal("10.00"),
+                    gross_amount=Decimal("1500.00"),
+                    fees=Decimal("0"),
+                    tax=Decimal("0"),
+                ),
+            )
+        )
+
+        # Re-open from disk to prove persistence across restart
+        pool.close_all()
+        pool2, journal2 = _open_journal(db_path)
+        try:
+            acct = journal2.get_account("manual-c34")
+            assert acct is not None
+            events = journal2.list_events("manual-c34")
+            # FIFO consumes 100 @ 8.00 + 50 @ 9.50 -> 150 @ 9.50 = 1425
+            rem_lots = replay_account_lots_with_dividends(
+                events,
+                as_of=date(2026, 12, 16),
+                ticker_by_iid={1: "600519.SH"},
+            )
+            assert len(rem_lots) == 1
+            assert rem_lots[0].acquired_date == date(2026, 11, 20)
+            assert rem_lots[0].shares == Decimal("150")
+            assert rem_lots[0].total_cost_cny == Decimal("1425.00")
+
+            # 7-term uses proportional cost (1350), +150 realized, -150 unrealized
+            cons = compute_seven_term_equity_conservation(
+                account=acct,
+                events=events,
+                opening_as_of="2026-12-15",
+                ending_as_of="2026-12-16",
+                opening_prices={InstrumentId(1): Decimal("10.00")},
+                ending_prices={InstrumentId(1): Decimal("10.00")},
+            )
+            assert cons.opening_equity == Decimal("3000.00")
+            assert cons.ending_equity == Decimal("3000.00")
+            assert cons.realized_price_pnl == Decimal("150.00")
+            assert cons.unrealized_pnl_delta == Decimal("-150.00")
+            assert cons.residual == Decimal("0.00")
+            assert cons.is_reconciled is True
+
+            # With fee = 5.00 deducted once -> cash 1495, equity 2995
+            handler2 = ManualAccountCommandHandler(
+                journal=journal2,
+                symbol_resolver=_symbol_resolver,
+                instrument_label_lookup=_label_lookup,
+                clock=lambda: datetime(2026, 12, 16, 11, 0, tzinfo=UTC),
+            )
+            handler2.record(
+                RecordManualEventCommand(
+                    account_id="manual-c34",
+                    event=ManualEventInput(
+                        event_type=AccountEventType.FEE,
+                        trade_date="2026-12-16",
+                        settlement_date="2026-12-16",
+                        idempotency_key="fee-5",
+                        actor="trader",
+                        gross_amount=Decimal("5.00"),
+                    ),
+                )
+            )
+            snap_fee = AccountLedgerRebuilder().rebuild(
+                account=acct,
+                events=journal2.list_events("manual-c34"),
+                as_of="2026-12-16",
+                valuation_prices={InstrumentId(1): Decimal("10.00")},
+            )
+            assert snap_fee.cash.available == Decimal("1495.00")
+            assert snap_fee.total_value == Decimal("2995.00")
+
+            # First statement spanning opening cutoff skips <= 2026-12-15 rows
+            csv_text = (
+                "成交日期,证券代码,证券名称,操作,成交数量,成交均价,成交金额,手续费,印花税,合同编号\n"
+                "2026-12-15,600519.SH,贵州茅台,买入,100,8.00,800.00,0,0,ORD-OLD\n"
+                "2026-12-17,600519.SH,贵州茅台,买入,100,10.00,1000.00,5,0,ORD-NEW\n"
+            )
+            stmt_prev = handler2.preview_statement_import(
+                account_id="manual-c34",
+                raw_content=csv_text,
+                actor="trader",
+            )
+            by_date = {r.trade_date: r for r in stmt_prev.items}
+            assert by_date["2026-12-15"].status == "duplicate"
+            assert any("期初截止日" in w for w in by_date["2026-12-15"].warnings)
+            assert by_date["2026-12-17"].status == "new"
+        finally:
+            pool2.close_all()
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_c33_onboarding_atomic_rollback_and_validation(tmp_path: Path) -> None:
+    """Mid-batch failure rolls back account; acquired_date > cutoff rejected."""
+    pool, journal = _open_journal(tmp_path / "rb.sqlite")
+    try:
+        handler = ManualAccountCommandHandler(
+            journal=journal,
+            symbol_resolver=_symbol_resolver,
+            instrument_label_lookup=_label_lookup,
+            clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
+        )
+        # Reject acquired_date after cutoff & negative cash & non-positive shares
+        bad = handler.preview_onboarding(
+            OnboardingPreviewCommand(
+                account_id="manual-bad",
+                name="Bad",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("-1"),
+                lots=(
+                    OnboardingLotInput(
+                        row_index=0,
+                        ticker="600519.SH",
+                        shares=Decimal("0"),
+                        unit_cost=Decimal("-5"),
+                        acquired_date="2026-12-20",
+                    ),
+                ),
+            )
+        )
+        assert bad.can_commit is False
+        fields = {e.field for e in bad.errors}
+        assert {"opening_cash", "shares", "unit_cost", "acquired_date"} <= fields
+
+        # Simulate crash while appending second lot -> zero partial account left!
+        good_lots = (
+            OnboardingLotInput(
+                row_index=0,
+                ticker="600519.SH",
+                shares=Decimal("100"),
+                unit_cost=Decimal("10.00"),
+                acquired_date="2026-06-01",
+                holding_period_tier="gt_1m_lte_1y",
+                holding_tier_as_of_date="2026-12-15",
+                dividend_basis_status="tier_only",
+            ),
+            OnboardingLotInput(
+                row_index=1,
+                ticker="000001.SZ",
+                shares=Decimal("200"),
+                unit_cost=Decimal("12.00"),
+                acquired_date="2026-07-01",
+            ),
+        )
+        preview = handler.preview_onboarding(
+            OnboardingPreviewCommand(
+                account_id="manual-atomic",
+                name="Atomic",
+                cutoff_date="2026-12-15",
+                opening_cash=Decimal("5000"),
+                lots=good_lots,
+            )
+        )
+        orig_append = journal._append_uncommitted
+        calls = {"n": 0}
+
+        def _boom(ev: object) -> None:
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("simulated crash on lot 1")
+            orig_append(cast(AccountEvent, ev))
+
+        with (
+            patch.object(journal, "_append_uncommitted", side_effect=_boom),
+            pytest.raises(RuntimeError, match="simulated crash"),
+        ):
+            handler.commit_onboarding(
+                OnboardingCommitCommand(
+                    account_id="manual-atomic",
+                    name="Atomic",
+                    cutoff_date="2026-12-15",
+                    opening_cash=Decimal("5000"),
+                    lots=good_lots,
+                    expected_preview_digest=preview.preview_digest,
+                    idempotency_key="idem-atomic",
+                    actor="trader",
+                )
+            )
+        assert journal.get_account("manual-atomic") is None
+        assert journal.list_events("manual-atomic") == ()
+
+        # Direct domain validation rejects acquired_date > trade_date
+        acct = AccountDefinition(
+            account_id="m-direct",
+            kind=AccountKind.MANUAL,
+            name="Direct",
+            opened_at=datetime(2026, 12, 15, tzinfo=UTC),
+            currency="CNY",
+        )
+        with pytest.raises(AccountLedgerError, match="acquired_date"):
+            create_account_event(
+                account=acct,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.OPENING_POSITION,
+                    event_id="e1",
+                    trade_date="2026-12-15",
+                    settlement_date="2026-12-15",
+                    recorded_at=datetime(2026, 12, 15, tzinfo=UTC),
+                    idempotency_key="k1",
+                    actor="trader",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1),
+                    ticker="600519.SH",
+                    quantity=Decimal("100"),
+                    price=Decimal("10.00"),
+                    gross_amount=Decimal("1000.00"),
+                    acquired_date="2026-12-16",
+                ),
+            )
+        with pytest.raises(AppCommandError):
+            handler.commit_onboarding(
+                OnboardingCommitCommand(
+                    account_id="manual-bad",
+                    name="Bad",
+                    cutoff_date="2026-12-15",
+                    opening_cash=Decimal("-1"),
+                    lots=(),
+                    expected_preview_digest="x",
+                    idempotency_key="k",
+                    actor="trader",
+                )
+            )
+    finally:
+        pool.close_all()
+
+
+def test_c34_independent_seven_term_conservation_and_one_cent_mismatch() -> None:
+    """100000 + 10000 + 1000 - 200 + 300 - 30 - 20 = 111050; 0.01 diff flagged."""
+    acct = AccountDefinition(
+        account_id="m-7term",
+        kind=AccountKind.MANUAL,
+        name="7-Term",
+        opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+        currency="CNY",
+    )
+    ts = datetime(2026, 1, 2, tzinfo=UTC)
+    events = (
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.OPENING_CASH,
+                event_id="e-open",
+                trade_date="2026-01-01",
+                settlement_date="2026-01-01",
+                recorded_at=ts,
+                idempotency_key="open",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("100000.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.BUY,
+                event_id="e-buy-open",
+                trade_date="2026-01-01",
+                settlement_date="2026-01-01",
+                recorded_at=ts,
+                idempotency_key="buy-open",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                quantity=Decimal("1000"),
+                price=Decimal("10.00"),
+                gross_amount=Decimal("10000.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.DEPOSIT,
+                event_id="e-dep",
+                trade_date="2026-01-05",
+                settlement_date="2026-01-05",
+                recorded_at=ts,
+                idempotency_key="dep",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("10000.00"),
+                flow_position=FlowPosition.START_OF_DAY,
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.SELL,
+                event_id="e-sell",
+                trade_date="2026-01-10",
+                settlement_date="2026-01-10",
+                recorded_at=ts,
+                idempotency_key="sell",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                quantity=Decimal("500"),
+                price=Decimal("12.00"),
+                gross_amount=Decimal("6000.00"),
+                fees=Decimal("20.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.DIVIDEND,
+                event_id="e-div",
+                trade_date="2026-01-12",
+                settlement_date="2026-01-12",
+                recorded_at=ts,
+                idempotency_key="div",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                gross_amount=Decimal("300.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.TAX,
+                event_id="e-tax",
+                trade_date="2026-01-12",
+                settlement_date="2026-01-12",
+                recorded_at=ts,
+                idempotency_key="tax",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("30.00"),
+            ),
+        ),
+    )
+    res = compute_seven_term_equity_conservation(
+        account=acct,
+        events=events,
+        opening_as_of="2026-01-01",
+        ending_as_of="2026-01-15",
+        opening_prices={InstrumentId(1): Decimal("10.00")},
+        ending_prices={InstrumentId(1): Decimal("9.60")},
+    )
+    assert res.opening_equity == Decimal("100000.00")
+    assert res.net_external_inflow == Decimal("10000.00")
+    assert res.realized_price_pnl == Decimal("1000.00")
+    assert res.unrealized_pnl_delta == Decimal("-200.00")
+    assert res.pretax_cash_dividends == Decimal("300.00")
+    assert res.dividend_and_withholding_taxes == Decimal("30.00")
+    assert res.trading_fees_and_charges == Decimal("20.00")
+    assert res.ending_equity == Decimal("111050.00")
+    assert res.residual == Decimal("0.00")
+    assert res.is_reconciled is True
+    assert res.discrepancy_sources == ()
+
+    # Artificial 0.01 discrepancy MUST NOT be smoothed away by tolerance
+    class _MinusOneCentRebuilder(AccountLedgerRebuilder):
+        def rebuild(self, **kwargs):  # type: ignore[override]
+            snap = super().rebuild(**kwargs)
+            if kwargs.get("as_of") == "2026-01-15":
+                from dataclasses import replace
+
+                return replace(snap, total_value=snap.total_value - Decimal("0.01"))
+            return snap
+
+    mismatch = compute_seven_term_equity_conservation(
+        account=acct,
+        events=events,
+        opening_as_of="2026-01-01",
+        ending_as_of="2026-01-15",
+        opening_prices={InstrumentId(1): Decimal("10.00")},
+        ending_prices={InstrumentId(1): Decimal("9.60")},
+        rebuilder=_MinusOneCentRebuilder(),
+    )
+    assert mismatch.is_reconciled is False
+    assert mismatch.residual == Decimal("-0.01")
+    assert len(mismatch.discrepancy_sources) >= 1
+
+    # Statutory dividend tax boundaries (<=1m 20%, 1m..1y 10%, >1y 0%) + tier_only
+    tax_verified = compute_fifo_sell_dividend_tax(
+        (
+            PositionLot(
+                lot_id="l-gt1y",
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                acquired_date=date(2025, 1, 1),
+                shares=Decimal("100"),
+                total_cost_cny=Decimal("1000"),
+                cum_taxable_div_per_share=Decimal("1.00"),
+            ),
+            PositionLot(
+                lot_id="l-1y",
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                acquired_date=date(2025, 12, 1),
+                shares=Decimal("100"),
+                total_cost_cny=Decimal("1000"),
+                cum_taxable_div_per_share=Decimal("1.00"),
+            ),
+            PositionLot(
+                lot_id="l-1m",
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                acquired_date=date(2026, 5, 15),
+                shares=Decimal("100"),
+                total_cost_cny=Decimal("1000"),
+                cum_taxable_div_per_share=Decimal("1.00"),
+            ),
+        ),
+        instrument_id=InstrumentId(1),
+        asset_class="stock",
+        shares_to_sell=Decimal("300"),
+        sell_date=date(2026, 6, 1),
+    )
+    assert tax_verified.has_unverified_tax_basis is False
+    assert tax_verified.total_tax_cny == Decimal("30.00")  # 0 + 10 + 20
+
+    tax_unverified = compute_fifo_sell_dividend_tax(
+        (
+            PositionLot(
+                lot_id="l-tier",
+                instrument_id=InstrumentId(1),
+                ticker="600519.SH",
+                acquired_date=date(2026, 5, 15),
+                shares=Decimal("100"),
+                total_cost_cny=Decimal("1000"),
+                cum_taxable_div_per_share=Decimal("1.00"),
+                acquired_date_exact=False,
+                holding_period_tier="gt_1m_lte_1y",
+                dividend_basis_status="tier_only",
+            ),
+        ),
+        instrument_id=InstrumentId(1),
+        asset_class="stock",
+        shares_to_sell=Decimal("100"),
+        sell_date=date(2026, 6, 1),
+    )
+    assert tax_unverified.has_unverified_tax_basis is True
+    assert tax_unverified.total_tax_cny == Decimal("0.00")
+
+
+def test_c3_onboarding_http_routes_roundtrip(tmp_path: Path) -> None:
+    """Exercise /onboarding/preview, /commit, and /performance-summary via ASGI."""
+    db_path = tmp_path / "workstation.sqlite"
+    pool, journal = _open_journal(db_path)
+    symbol_map = {"600519.SH": 1}
+
+    def _resolve(symbol: str, _cutoff: date | None) -> int | None:
+        return symbol_map.get(symbol)
+
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
+        symbol_resolver=_resolve,
+    )
+    from types import SimpleNamespace
+
+    trust_query = AccountTrustQueryService(
+        journal=journal,
+        lake_query=cast(Any, object()),
+        reference_store=cast(
+            Any, SimpleNamespace(list_trading_days=lambda *_args, **_kw: ())
+        ),
+    )
+
+    class _Provider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def provide_handler(self) -> ManualAccountCommandHandler:
+            return handler
+
+        @provide
+        def provide_trust_query(self) -> AccountTrustQueryService:
+            return trust_query
+
+    app = create_openapi_app(include_debug=False)
+    container = make_async_container(_Provider())
+    setup_dishka(container=container, app=app)
+
+    try:
+        with TestClient(app) as client:
+            preview_payload = {
+                "account_id": "manual-http-day0",
+                "name": "HTTP Day0",
+                "currency": "CNY",
+                "cutoff_date": "2026-12-15",
+                "opening_cash": "0",
+                "lots": [
+                    {
+                        "row_index": 0,
+                        "ticker": "600519.SH",
+                        "shares": "100",
+                        "unit_cost": "10.00",
+                        "acquired_date": "2026-06-01",
+                    }
+                ],
+            }
+            prev_resp = client.post(
+                "/api/v1/portfolio/accounts/onboarding/preview",
+                json=preview_payload,
+            )
+            assert prev_resp.status_code == 200, prev_resp.text
+            prev_data = prev_resp.json()["data"]
+            assert prev_data["can_commit"] is True
+            assert prev_data["skip_opening_cash_event"] is True
+            assert prev_data["valuation_complete"] is False
+            assert prev_data["total_market_value_cny"] is None
+            digest = prev_data["preview_digest"]
+
+            bad_resp = client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={**preview_payload, "expected_preview_digest": "wrong-digest"},
+                headers={"Idempotency-Key": "idem-http-bad"},
+            )
+            assert bad_resp.status_code in {400, 409, 422}
+
+            commit_resp = client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={**preview_payload, "expected_preview_digest": digest},
+                headers={"Idempotency-Key": "idem-http-1"},
+            )
+            assert commit_resp.status_code == 201, commit_resp.text
+            assert commit_resp.json()["data"]["replayed"] is False
+
+            replay_resp = client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={**preview_payload, "expected_preview_digest": digest},
+                headers={"Idempotency-Key": "idem-http-1"},
+            )
+            assert replay_resp.status_code in {200, 201}, replay_resp.text
+            assert replay_resp.json()["data"]["replayed"] is True
+
+            with patch(
+                "ditto_application.queries.dividend_actions._load_raw_closes_by_date",
+                return_value={},
+            ):
+                perf_resp = client.get(
+                    "/api/v1/portfolio/accounts/manual-http-day0/performance-summary",
+                    params={"end_date": "2026-12-16", "phase": "POST_CLOSE"},
+                )
+            assert perf_resp.status_code == 200, perf_resp.text
+            cons = perf_resp.json()["data"]["conservation"]
+            assert "discrepancy_sources" in cons
+            assert cons["is_reconciled"] is True
+
+            # Empty 0-cash/0-lot account collision with distinct key must fail closed
+            empty_p = client.post(
+                "/api/v1/portfolio/accounts/onboarding/preview",
+                json={
+                    "account_id": "manual-empty-collision",
+                    "name": "Empty1",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-12-15",
+                    "opening_cash": "0",
+                    "lots": [],
+                },
+            ).json()["data"]["preview_digest"]
+            c1 = client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={
+                    "account_id": "manual-empty-collision",
+                    "name": "Empty1",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-12-15",
+                    "opening_cash": "0",
+                    "lots": [],
+                    "expected_preview_digest": empty_p,
+                },
+                headers={"Idempotency-Key": "idem-empty-1"},
+            )
+            assert c1.status_code == 201
+            c2 = client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={
+                    "account_id": "manual-empty-collision",
+                    "name": "Empty1",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-12-15",
+                    "opening_cash": "0",
+                    "lots": [],
+                    "expected_preview_digest": empty_p,
+                },
+                headers={"Idempotency-Key": "idem-empty-2"},
+            )
+            assert c2.status_code == 409
+
+            # holding_tier_as_of_date > cutoff_date; invalid account row_index is None
+            bad_prev = client.post(
+                "/api/v1/portfolio/accounts/onboarding/preview",
+                json={
+                    "account_id": "ALL_MANUAL",
+                    "name": "X",
+                    "currency": "CNY",
+                    "cutoff_date": "bad-date",
+                    "opening_cash": "-1",
+                    "lots": [
+                        {
+                            "row_index": 0,
+                            "ticker": "600519.SH",
+                            "shares": "100",
+                            "unit_cost": "10.00",
+                            "holding_tier_as_of_date": "2026-12-20",
+                        }
+                    ],
+                },
+            ).json()["data"]
+            assert bad_prev["can_commit"] is False
+            assert any(
+                e["row_index"] is None and e["field"] == "account_id"
+                for e in bad_prev["errors"]
+            )
+            assert not any(e["field"] == "acquired_date" for e in bad_prev["errors"])
+
+            tier_prev = client.post(
+                "/api/v1/portfolio/accounts/onboarding/preview",
+                json={
+                    "account_id": "manual-tier-bad",
+                    "name": "TierBad",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-12-15",
+                    "opening_cash": "0",
+                    "lots": [
+                        {
+                            "row_index": 0,
+                            "ticker": "600519.SH",
+                            "shares": "100",
+                            "unit_cost": "10.00",
+                            "holding_tier_as_of_date": "2026-12-20",
+                        }
+                    ],
+                },
+            ).json()["data"]
+            assert any(
+                e["field"] == "holding_tier_as_of_date" for e in tier_prev["errors"]
+            )
+    finally:
+        pool.close()
+
+
+def test_onboarding_price_lookup_pit_resolution_and_missing_fallback() -> None:
+    """Cover OnboardingPriceLookup provider with present, empty, and missing data."""
+    import polars as pl
+    from ditto_application.providers.portfolio import AppPortfolioQueryProvider
+
+    class _FakeLake:
+        def __init__(self, frames: dict[str, pl.DataFrame]) -> None:
+            self._frames = frames
+
+        def query(self, ds: str, **_kw: object) -> pl.DataFrame:
+            if ds not in self._frames:
+                raise FileNotFoundError(ds)
+            return self._frames[ds]
+
+    prov = AppPortfolioQueryProvider()
+    hit_lookup = prov.onboarding_price_lookup(
+        cast(
+            Any,
+            _FakeLake(
+                {
+                    "eq_bar_daily": pl.DataFrame(
+                        {
+                            "trade_date": [date(2026, 12, 14), date(2026, 12, 15)],
+                            "close": [9.5, 10.25],
+                        }
+                    )
+                }
+            ),
+        )
+    )
+    assert hit_lookup(1, date(2026, 12, 15)) == Decimal("10.25")
+
+    empty_df = pl.DataFrame({"trade_date": [], "close": []})
+    empty_lookup = prov.onboarding_price_lookup(
+        cast(Any, _FakeLake({"eq_bar_daily": empty_df}))
+    )
+    assert empty_lookup(1, date(2026, 12, 15)) is None
+
+    null_lookup = prov.onboarding_price_lookup(
+        cast(
+            Any,
+            _FakeLake(
+                {
+                    "eq_bar_daily": pl.DataFrame(
+                        {"trade_date": [date(2026, 12, 15)], "close": [None]}
+                    )
+                }
+            ),
+        )
+    )
+    assert null_lookup(1, date(2026, 12, 15)) is None

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: aa1d416d7e458d73eb9b52abf80937f2b6dac4f3f7b6c5f1c5dcd33f0b901185
+ * Schema SHA-256: ce46d5fb07ddcec7f39683951f1cbd4428c7bcdbbc167b5367fcd2d7ac0298ac
  * Generator: ditto-operation-response-contracts 6
  */
 
@@ -148,6 +148,8 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "post /api/v1/markets/universes": 201,
   "post /api/v1/markets/watchlist/quotes": 200,
   "post /api/v1/portfolio/accounts": 201,
+  "post /api/v1/portfolio/accounts/onboarding/commit": 201,
+  "post /api/v1/portfolio/accounts/onboarding/preview": 200,
   "post /api/v1/portfolio/accounts/{account_id}/attachments": 201,
   "post /api/v1/portfolio/accounts/{account_id}/corrections": 201,
   "post /api/v1/portfolio/accounts/{account_id}/events": 201,

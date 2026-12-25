@@ -241,6 +241,30 @@ export async function reconcileManualAccountSnapshot(
 	});
 }
 
+export type OnboardingPreviewRequest = components["schemas"]["OnboardingPreviewRequest"];
+export type OnboardingPreviewResponse = components["schemas"]["OnboardingPreviewResponse"];
+export type OnboardingLotRequest = components["schemas"]["OnboardingLotRequest"];
+export type OnboardingCommitRequest = components["schemas"]["OnboardingCommitRequest"];
+export type OnboardingCommitResponse = components["schemas"]["OnboardingCommitResponse"];
+
+export async function previewAccountOnboarding(body: OnboardingPreviewRequest): Promise<OnboardingPreviewResponse> {
+	return apiClient.post("/api/v1/portfolio/accounts/onboarding/preview", {
+		body,
+	});
+}
+
+export async function commitAccountOnboarding(
+	body: OnboardingCommitRequest,
+	idempotencyKey: string,
+): Promise<OnboardingCommitResponse> {
+	return apiClient.post("/api/v1/portfolio/accounts/onboarding/commit", {
+		params: {
+			header: { "Idempotency-Key": idempotencyKey },
+		},
+		body,
+	});
+}
+
 export async function renameManualAccount(
 	accountId: string,
 	name: string,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AccountPerformanceSummaryViewModel } from "../model/account-trust-view-model";
 
 function formatSignedRate(rate: number | null): string {
@@ -30,7 +30,13 @@ export function AccountPerformanceStrip({
 }: {
 	readonly summary: AccountPerformanceSummaryViewModel | undefined;
 }) {
-	const [expanded, setExpanded] = useState(false);
+	const isReconciled = summary?.conservation.isReconciled ?? true;
+	const [expanded, setExpanded] = useState(() => !isReconciled);
+	useEffect(() => {
+		if (!isReconciled) {
+			setExpanded(true);
+		}
+	}, [isReconciled]);
 	if (!summary) return null;
 	const c = summary.conservation;
 
@@ -84,16 +90,29 @@ export function AccountPerformanceStrip({
 			{expanded && (
 				<div
 					data-testid="account-perf-conservation-detail"
-					className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-(--border-subtle) pt-1.5 font-tabular text-(--text-secondary)"
+					className="mt-1.5 space-y-1 border-t border-(--border-subtle) pt-1.5 font-tabular text-(--text-secondary)"
 				>
-					<span>期初 ¥{formatCny(c.openingEquity)}</span>
-					<span>+ 净入金 ¥{formatCny(c.netExternalInflow)}</span>
-					<span>+ 已实现价差 ¥{formatCny(c.realizedPricePnl)}</span>
-					<span>+ Δ浮盈 ¥{formatCny(c.unrealizedPnlDelta)}</span>
-					<span>+ 税前分红 ¥{formatCny(c.pretaxCashDividends)}</span>
-					<span>− 红利税 ¥{formatCny(c.dividendAndWithholdingTaxes)}</span>
-					<span>− 佣金规费 ¥{formatCny(c.tradingFeesAndCharges)}</span>
-					<span className="font-semibold text-(--text-primary)">= 期末 ¥{formatCny(c.endingEquity)}</span>
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<span>期初 ¥{formatCny(c.openingEquity)}</span>
+						<span>+ 净入金 ¥{formatCny(c.netExternalInflow)}</span>
+						<span>+ 已实现价差 ¥{formatCny(c.realizedPricePnl)}</span>
+						<span>+ Δ浮盈 ¥{formatCny(c.unrealizedPnlDelta)}</span>
+						<span>+ 税前分红 ¥{formatCny(c.pretaxCashDividends)}</span>
+						<span>− 红利税 ¥{formatCny(c.dividendAndWithholdingTaxes)}</span>
+						<span>− 佣金规费 ¥{formatCny(c.tradingFeesAndCharges)}</span>
+						<span className="font-semibold text-(--text-primary)">= 期末 ¥{formatCny(c.endingEquity)}</span>
+					</div>
+					{!c.isReconciled && (
+						<div
+							role="alert"
+							data-testid="account-perf-discrepancy-sources"
+							className="text-xs font-medium text-(--risk-critical-fg)"
+						>
+							差异诊断（零容差，不抹平）：预期期末 ¥{formatCny(c.expectedEndingEquity)} · 实得 ¥
+							{formatCny(c.endingEquity)} · 残差 {formatCny(c.residual)}
+							{c.discrepancySources.length > 0 ? ` · 可能来源：${c.discrepancySources.join("；")}` : ""}
+						</div>
+					)}
 				</div>
 			)}
 		</section>

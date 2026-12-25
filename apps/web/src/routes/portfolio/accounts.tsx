@@ -21,6 +21,7 @@ export interface AccountsRouteSearch {
 	readonly tab?: UnifiedAccountTab | undefined;
 	readonly account_id?: string | undefined;
 	readonly session_id?: string | undefined;
+	readonly onboarding?: "1" | undefined;
 	readonly return_to?: "review" | undefined;
 	readonly review_start?: string | undefined;
 	readonly review_end?: string | undefined;
@@ -42,6 +43,10 @@ export const Route = createFileRoute("/portfolio/accounts")({
 		tab: parseTab(search["tab"]),
 		account_id: typeof search["account_id"] === "string" ? search["account_id"] : undefined,
 		session_id: typeof search["session_id"] === "string" ? search["session_id"] : undefined,
+		onboarding:
+			search["onboarding"] === "1" || search["onboarding"] === "true" || search["onboarding"] === true
+				? ("1" as const)
+				: undefined,
 		return_to: search["return_to"] === "review" ? ("review" as const) : undefined,
 		review_start: typeof search["review_start"] === "string" ? search["review_start"] : undefined,
 		review_end: typeof search["review_end"] === "string" ? search["review_end"] : undefined,
@@ -103,6 +108,7 @@ function PortfolioAccountsRoute() {
 			tab={search.tab}
 			accountId={search.account_id}
 			sessionId={search.session_id}
+			initialOnboarding={search.onboarding === "1"}
 			returnToReview={returnToReview}
 			incomingPlanDraft={incomingPlanDraft}
 			onConsumeIncomingDraft={() => {

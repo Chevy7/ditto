@@ -75,6 +75,7 @@ function newReversalIdempotencyKey(): string {
 export function ManualAccountWorkspace({
 	accountId,
 	asOf,
+	initialOnboarding,
 	onAccountSelected,
 	onSwitchAccount,
 	instrumentOptions = [],
@@ -86,6 +87,7 @@ export function ManualAccountWorkspace({
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
+	readonly initialOnboarding?: boolean | undefined;
 	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
 	readonly onSwitchAccount?: (() => void) | undefined;
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
@@ -175,7 +177,19 @@ export function ManualAccountWorkspace({
 	});
 	const busy = recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
 
-	if (!accountId) return <ManualAccountEntry asOf={effectiveAsOf} onAccountSelected={onAccountSelected} />;
+	if (!accountId)
+		return (
+			<ManualAccountEntry
+				asOf={effectiveAsOf}
+				initialOnboarding={initialOnboarding}
+				onAccountSelected={(createdId, openStatementImport) => {
+					if (openStatementImport) {
+						setImportDrawerOpen(true);
+					}
+					onAccountSelected?.(createdId);
+				}}
+			/>
+		);
 	if (ledgerQuery.isLoading) {
 		return (
 			<div className="p-6">
@@ -411,6 +425,16 @@ export function ManualAccountWorkspace({
 				</div>
 			)}
 
+			{!snapshot.valuation_complete && (
+				<div
+					role="alert"
+					data-testid="manual-valuation-incomplete-banner"
+					className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
+				>
+					当前存在缺价持仓（估值不完整）：总权益与未实现盈亏仅为待补齐参考值，请勿将成本价替代值视作实时市值。
+				</div>
+			)}
+
 			<SnapshotSummary
 				snapshot={snapshot}
 				showCashRatio={isConsolidated}
@@ -491,6 +515,7 @@ export function ManualAccountWorkspace({
 								accountId={account.account_id}
 								asOf={effectiveAsOf}
 								busy={busy}
+								isHistoricalReadOnly={clockMode === "historical"}
 								positions={snapshot.positions}
 								instrumentOptions={instrumentOptions}
 								isSearchingInstruments={isSearchingInstruments}

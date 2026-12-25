@@ -18,6 +18,7 @@ import {
 	readRecentResearchSnapshot,
 	saveRecentResearchSnapshot,
 } from "@/lib/recent-research";
+import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import {
 	type AssetClassParam,
@@ -102,16 +103,88 @@ export function FactorLabPage({
 		return snapshot?.kind === "factor" ? (snapshot.factorResumeContext ?? null) : null;
 	}, [initialFactor, initialPreset, resumeFromRecent]);
 
+	const factorDraftScope = useMemo(
+		() => ({
+			task: "factor-lab-editor-draft",
+			accountId: "global",
+			objectId: initialStudyId ?? initialPreset ?? "scratch",
+			clockKey: `${clockMode}:${effectiveClockCutoff ?? "live"}`,
+			version: 1,
+		}),
+		[clockMode, effectiveClockCutoff, initialPreset, initialStudyId],
+	);
+	const savedEditorDraft = useMemo(() => {
+		if (initialStudyId || initialFactor || initialPreset) return null;
+		return (
+			readScopedSessionDraft<{
+				expression: string;
+				assetClass: AssetClassParam;
+				holdingPeriod: number;
+				startDate: string;
+				endDate: string;
+				mask: FactorMaskConfig;
+				preprocess: FactorPreprocessConfig;
+				selection?: { anchor: number; head: number } | null;
+			}>(factorDraftScope).draft?.payload ?? null
+		);
+	}, [factorDraftScope, initialFactor, initialPreset, initialStudyId]);
+
 	const initialDates = useMemo(() => defaultDateRange(), []);
 	const [expression, setExpression] = useState<string>(() =>
-		initialFactor ? initialFactor : (initialResume?.expression ?? DEFAULT_EXPRESSION),
+		initialFactor ? initialFactor : (savedEditorDraft?.expression ?? initialResume?.expression ?? DEFAULT_EXPRESSION),
 	);
-	const [assetClass, setAssetClass] = useState<AssetClassParam>(() => initialResume?.assetClass ?? "stock");
-	const [holdingPeriod, setHoldingPeriod] = useState<number>(() => initialResume?.holdingPeriod ?? 5);
-	const [startDate, setStartDate] = useState<string>(() => initialResume?.startDate ?? initialDates.start);
-	const [endDate, setEndDate] = useState<string>(() => initialResume?.endDate ?? initialDates.end);
-	const [mask, setMask] = useState<FactorMaskConfig>(DEFAULT_FACTOR_MASK);
-	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(DEFAULT_FACTOR_PREPROCESS);
+	const [assetClass, setAssetClass] = useState<AssetClassParam>(
+		() => savedEditorDraft?.assetClass ?? initialResume?.assetClass ?? "stock",
+	);
+	const [holdingPeriod, setHoldingPeriod] = useState<number>(
+		() => savedEditorDraft?.holdingPeriod ?? initialResume?.holdingPeriod ?? 5,
+	);
+	const [startDate, setStartDate] = useState<string>(
+		() => savedEditorDraft?.startDate ?? initialResume?.startDate ?? initialDates.start,
+	);
+	const [endDate, setEndDate] = useState<string>(
+		() => savedEditorDraft?.endDate ?? initialResume?.endDate ?? initialDates.end,
+	);
+	const [mask, setMask] = useState<FactorMaskConfig>(() => savedEditorDraft?.mask ?? DEFAULT_FACTOR_MASK);
+	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(
+		() => savedEditorDraft?.preprocess ?? DEFAULT_FACTOR_PREPROCESS,
+	);
+
+	const selectionRef = useRef<{ anchor: number; head: number } | null>(savedEditorDraft?.selection ?? null);
+
+	// Persist uncommitted draft only on explicit user edits so async hydration never overwrites sessionStorage.
+	const persistEditorDraft = useCallback(
+		(patch: {
+			expression?: string;
+			assetClass?: AssetClassParam;
+			holdingPeriod?: number;
+			startDate?: string;
+			endDate?: string;
+			mask?: FactorMaskConfig;
+			preprocess?: FactorPreprocessConfig;
+			selection?: { anchor: number; head: number } | null;
+		}) => {
+			if (patch.selection !== undefined) {
+				selectionRef.current = patch.selection;
+			}
+			const nextAsset = patch.assetClass ?? assetClass;
+			writeScopedSessionDraft(
+				factorDraftScope,
+				{
+					expression: patch.expression ?? expression,
+					assetClass: nextAsset,
+					holdingPeriod: patch.holdingPeriod ?? holdingPeriod,
+					startDate: patch.startDate ?? startDate,
+					endDate: patch.endDate ?? endDate,
+					mask: patch.mask ?? mask,
+					preprocess: patch.preprocess ?? preprocess,
+					selection: selectionRef.current,
+				},
+				`因子实验室草稿 (${nextAsset})`,
+			);
+		},
+		[assetClass, endDate, expression, factorDraftScope, holdingPeriod, mask, preprocess, startDate],
+	);
 	const [regimeDimension, setRegimeDimension] = useState<MacroRegimeDimensionParam>("erp");
 
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
@@ -595,18 +668,35 @@ export function FactorLabPage({
 
 			<FactorDslEditor
 				expression={expression}
-				onExpressionChange={setExpression}
+				onExpressionChange={(next) => {
+					setExpression(next);
+					persistEditorDraft({ expression: next });
+				}}
+				initialSelection={savedEditorDraft?.selection ?? null}
+				onSelectionChange={(sel) => {
+					persistEditorDraft({ selection: sel });
+				}}
 				assetClass={assetClass}
-				onAssetClassChange={setAssetClass}
+				onAssetClassChange={(next) => {
+					setAssetClass(next);
+					persistEditorDraft({ assetClass: next });
+				}}
 				holdingPeriod={holdingPeriod}
 				onHoldingPeriodChange={(h) => {
 					setHoldingPeriod(h);
+					persistEditorDraft({ holdingPeriod: h });
 					if (evalResult) runEvaluation({ holdingPeriod: h });
 				}}
 				startDate={startDate}
 				endDate={endDate}
-				onStartDateChange={setStartDate}
-				onEndDateChange={setEndDate}
+				onStartDateChange={(next) => {
+					setStartDate(next);
+					persistEditorDraft({ startDate: next });
+				}}
+				onEndDateChange={(next) => {
+					setEndDate(next);
+					persistEditorDraft({ endDate: next });
+				}}
 				clockAsOfDate={effectiveClockCutoff}
 				presets={presetsQuery.data ?? []}
 				dictionary={dictionaryQuery.data}
@@ -628,9 +718,15 @@ export function FactorLabPage({
 				<div className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2.5">
 					<FactorMaskPreprocessBar
 						mask={mask}
-						onMaskChange={setMask}
+						onMaskChange={(next) => {
+							setMask(next);
+							persistEditorDraft({ mask: next });
+						}}
 						preprocess={preprocess}
-						onPreprocessChange={setPreprocess}
+						onPreprocessChange={(next) => {
+							setPreprocess(next);
+							persistEditorDraft({ preprocess: next });
+						}}
 						maskSummary={evalResult?.maskSummary ?? null}
 					/>
 				</div>

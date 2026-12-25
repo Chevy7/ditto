@@ -44,6 +44,9 @@ class PositionLot:
     shares: Decimal
     total_cost_cny: Decimal
     cum_taxable_div_per_share: Decimal = Decimal("0")
+    acquired_date_exact: bool = True
+    holding_period_tier: str | None = None
+    dividend_basis_status: str = "verified"
 
     def __post_init__(self) -> None:
         """Validate lot invariants."""
@@ -334,6 +337,10 @@ class LotLedgerEventInput:
     gross_amount: Decimal
     fees: Decimal = _ZERO
     tax: Decimal = _ZERO
+    acquired_date: date | None = None
+    cum_taxable_div_per_share: Decimal | None = None
+    holding_period_tier: str | None = None
+    dividend_basis_status: str | None = None
 
 
 def _apply_split_or_merge_to_lots(
@@ -378,9 +385,25 @@ def apply_ledger_event_to_lots(
                 lot_id=event.event_id,
                 instrument_id=event.instrument_id,
                 ticker=event.ticker,
-                acquired_date=event.trade_date,
+                acquired_date=event.acquired_date or event.trade_date,
                 shares=event.quantity,
                 total_cost_cny=max(_ZERO, cost),
+                cum_taxable_div_per_share=(
+                    event.cum_taxable_div_per_share
+                    if event.cum_taxable_div_per_share is not None
+                    else _ZERO
+                ),
+                acquired_date_exact=(
+                    event.acquired_date is not None or kind != "OPENING_POSITION"
+                ),
+                holding_period_tier=event.holding_period_tier,
+                dividend_basis_status=event.dividend_basis_status
+                or (
+                    "unknown"
+                    if kind == "OPENING_POSITION"
+                    and event.cum_taxable_div_per_share is None
+                    else "verified"
+                ),
             ),
         )
     if kind in {"SELL", "TRANSFER_OUT"} and event.quantity > _ZERO:

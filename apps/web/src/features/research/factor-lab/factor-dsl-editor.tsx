@@ -31,6 +31,8 @@ export interface FactorDslEditorProps {
 	readonly onCancel: () => void;
 	readonly onOpenUniverseDrawer: () => void;
 	readonly onOpenCatalogDrawer: () => void;
+	readonly initialSelection?: { readonly anchor: number; readonly head: number } | null | undefined;
+	readonly onSelectionChange?: ((sel: { readonly anchor: number; readonly head: number }) => void) | undefined;
 }
 
 const NAMESPACE_GROUPS = [
@@ -65,6 +67,8 @@ export function FactorDslEditor({
 	onCancel,
 	onOpenUniverseDrawer,
 	onOpenCatalogDrawer,
+	initialSelection,
+	onSelectionChange,
 }: FactorDslEditorProps) {
 	const editorRef = useRef<DittoDslEditorHandle | null>(null);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -378,6 +382,8 @@ export function FactorDslEditor({
 						testId="factor-dsl-codemirror"
 						value={expression}
 						onChange={onExpressionChange}
+						initialSelection={initialSelection}
+						onSelectionChange={onSelectionChange}
 						onEvaluate={() => onEvaluate()}
 						completions={completionOptions}
 						diagnostic={

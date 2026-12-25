@@ -545,8 +545,12 @@ def _process_day_events(
                 continue
             updated = tax_res.remaining_lots
             idem = f"manual-ca:divtax:{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
-            if tax_res.total_tax_cny > _ZERO and not _is_sell_tax_already_booked(
-                idem=idem, iid=iid, d_iso=d_iso, markers=markers
+            if (
+                tax_res.total_tax_cny > _ZERO
+                and not tax_res.has_unverified_tax_basis
+                and not _is_sell_tax_already_booked(
+                    idem=idem, iid=iid, d_iso=d_iso, markers=markers
+                )
             ):
                 top_slice = max(tax_res.slices, key=lambda s: s.tax_cny)
                 pending.append(
@@ -587,6 +591,14 @@ def _process_day_events(
                     gross_amount=ev.gross_amount,
                     fees=ev.fees,
                     tax=ev.tax,
+                    acquired_date=(
+                        date.fromisoformat(ev.acquired_date)
+                        if ev.acquired_date is not None
+                        else None
+                    ),
+                    cum_taxable_div_per_share=ev.cum_taxable_div_per_share,
+                    holding_period_tier=ev.holding_period_tier,
+                    dividend_basis_status=ev.dividend_basis_status,
                 ),
             )
     return updated
@@ -818,11 +830,28 @@ class AccountTrustQueryService:
             account_id, end_date=end_date
         )
         if start_date is None:
-            eff_start = (
-                date.fromisoformat(min(ev.trade_date for ev in effective))
-                if effective
-                else end_date
+            opening_dates = [
+                ev.trade_date
+                for ev in effective
+                if ev.event_type
+                in {AccountEventType.OPENING_CASH, AccountEventType.OPENING_POSITION}
+            ]
+            has_opening_pos = any(
+                ev.event_type is AccountEventType.OPENING_POSITION for ev in effective
             )
+            if has_opening_pos and opening_dates:
+                max_opening = date.fromisoformat(max(opening_dates))
+                eff_start = (
+                    max_opening + timedelta(days=1)
+                    if max_opening < end_date
+                    else max_opening
+                )
+            else:
+                eff_start = (
+                    date.fromisoformat(min(ev.trade_date for ev in effective))
+                    if effective
+                    else end_date
+                )
         else:
             eff_start = start_date
         if eff_start > end_date:

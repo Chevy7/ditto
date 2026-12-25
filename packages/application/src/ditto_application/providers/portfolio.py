@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
 from dishka import Provider, Scope, alias, provide
 from ditto_analysis.research.judgments import ResearchJudgmentStorePort
@@ -14,6 +15,7 @@ from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_features.panel.pipeline import FactorLabService
+from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
@@ -23,6 +25,7 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
+from ditto_application.commands.account_ledger import OnboardingPriceLookup
 from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.contracts.intraday_tca import IntradayTcaLoaderPort
@@ -373,3 +376,38 @@ class AppPortfolioQueryProvider(Provider):
             strategy_store=strategy_store,
             factor_lab=factor_lab,
         )
+
+    @provide
+    def onboarding_price_lookup(
+        self,
+        lake_query: LakeQueryService,
+    ) -> OnboardingPriceLookup:
+        """Provide PIT-safe daily close lookup for Day-0 onboarding previews."""
+
+        def _lookup(instrument_id: int, cutoff_dt: date) -> Decimal | None:
+            clock = QueryClock.post_close(cutoff_dt)
+            start_dt = cutoff_dt - timedelta(days=15)
+            for ds in ("eq_bar_daily", "etf_bar_daily", "cb_bar_daily"):
+                try:
+                    df = lake_query.query(
+                        ds,
+                        clock=clock,
+                        start_date=start_dt,
+                        end_date=cutoff_dt,
+                        instrument_ids=(instrument_id,),
+                        columns=("trade_date", "close"),
+                    )
+                except FileNotFoundError:
+                    continue
+                if df.is_empty() or "close" not in df.columns:
+                    continue
+                latest = df.sort("trade_date").row(-1, named=True)
+                raw = latest.get("close")
+                if raw is None:
+                    continue
+                val = Decimal(str(raw))
+                if val >= Decimal("0"):
+                    return val
+            return None
+
+        return _lookup

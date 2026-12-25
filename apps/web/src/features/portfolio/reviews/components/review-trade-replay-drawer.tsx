@@ -22,6 +22,7 @@ import {
 	mapVolumeProfileToSpec,
 } from "@/entities/instrument";
 import { useBarReplay } from "@/hooks/use-bar-replay";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { TradeOverlayBundleResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { reviewsQueries } from "../queries/reviews-queries";
 
@@ -61,6 +62,16 @@ export function TradeReplayDrawer({
 	const [showSmartMoney, setShowSmartMoney] = useState(false);
 	const [showVwap, setShowVwap] = useState(true);
 	const [showVpoc, setShowVpoc] = useState(true);
+
+	useEffect(() => {
+		return attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				onClose();
+				return true;
+			},
+		});
+	}, [onClose]);
 
 	const intradaySelected = isIntradayBarPeriod(period);
 	const barDateStart = overlayBundle?.bars[0]?.trade_date ?? trade.entry_date;

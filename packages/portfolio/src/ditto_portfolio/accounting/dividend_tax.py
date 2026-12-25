@@ -280,6 +280,7 @@ class FifoSellDividendTaxResult:
     slices: tuple[FifoLotTaxSlice, ...]
     total_taxable_dividend_base_cny: Decimal
     total_tax_cny: Decimal
+    has_unverified_tax_basis: bool = False
 
 
 def compute_fifo_sell_dividend_tax(
@@ -304,16 +305,30 @@ def compute_fifo_sell_dividend_tax(
     slices: list[FifoLotTaxSlice] = []
     raw_base_sum = _ZERO
     raw_tax_sum = _ZERO
+    has_unverified = False
     for lot in consumption.consumed_lots:
-        bucket = holding_period_bucket(lot.acquired_date, sell_date)
+        lot_unverified = asset_class == "stock" and (
+            not lot.acquired_date_exact or lot.dividend_basis_status != "verified"
+        )
+        if lot_unverified:
+            has_unverified = True
+        tier_bucket_map: dict[str, HoldingPeriodBucket] = {
+            "lte_1m": "le_1m",
+            "gt_1m_lte_1y": "gt_1m_le_1y",
+            "gt_1y": "gt_1y",
+        }
+        if not lot.acquired_date_exact and lot.holding_period_tier in tier_bucket_map:
+            bucket: HoldingPeriodBucket = tier_bucket_map[lot.holding_period_tier]
+        else:
+            bucket = holding_period_bucket(lot.acquired_date, sell_date)
         rate = (
             holding_period_tax_rate(lot.acquired_date, sell_date)
-            if asset_class == "stock"
+            if asset_class == "stock" and not lot_unverified
             else _RATE_GT_1Y
         )
         taxable_base = (
             lot.shares * lot.cum_taxable_div_per_share
-            if asset_class == "stock"
+            if asset_class == "stock" and not lot_unverified
             else _ZERO
         )
         lot_tax = taxable_base * rate
@@ -337,6 +352,7 @@ def compute_fifo_sell_dividend_tax(
         slices=tuple(slices),
         total_taxable_dividend_base_cny=_money(raw_base_sum),
         total_tax_cny=_money(raw_tax_sum),
+        has_unverified_tax_basis=has_unverified,
     )
 
 
@@ -523,6 +539,14 @@ def replay_account_lots_with_dividends(
                     gross_amount=ev.gross_amount,
                     fees=ev.fees,
                     tax=ev.tax,
+                    acquired_date=(
+                        date.fromisoformat(ev.acquired_date)
+                        if ev.acquired_date is not None
+                        else None
+                    ),
+                    cum_taxable_div_per_share=ev.cum_taxable_div_per_share,
+                    holding_period_tier=ev.holding_period_tier,
+                    dividend_basis_status=ev.dividend_basis_status,
                 ),
             )
 

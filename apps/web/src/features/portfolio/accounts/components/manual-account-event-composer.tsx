@@ -318,6 +318,7 @@ export function ManualAccountEventComposer({
 	accountId,
 	asOf,
 	busy,
+	isHistoricalReadOnly = false,
 	positions,
 	instrumentOptions = [],
 	isSearchingInstruments = false,
@@ -331,6 +332,7 @@ export function ManualAccountEventComposer({
 	readonly accountId?: string | undefined;
 	readonly asOf: string;
 	readonly busy: boolean;
+	readonly isHistoricalReadOnly?: boolean | undefined;
 	readonly positions: readonly AccountPositionSnapshot[];
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
@@ -343,16 +345,24 @@ export function ManualAccountEventComposer({
 }) {
 	const isCorrection = Boolean(correctionTarget);
 	const draftAccountKey = accountId ?? "__default__";
+	const storageUnprotected = useManualDraftsStore((state) => state.storageUnprotected);
 	const savedDraftsForAccount = useManualDraftsStore((state) => state.draftsByAccount[draftAccountKey]);
+	const getScopedDraft = useManualDraftsStore((state) => state.getScopedDraft);
 	const setStoredDraft = useManualDraftsStore((state) => state.setDraft);
 	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
 
+	const initialBuyReadRef = useRef<ReturnType<typeof getScopedDraft> | null>(null);
+	if (initialBuyReadRef.current === null && !correctionTarget) {
+		initialBuyReadRef.current = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, "buy", asOf);
+	}
+	const [staleOriginNotice, setStaleOriginNotice] = useState<string | null>(
+		() => initialBuyReadRef.current?.staleOriginNotice ?? null,
+	);
 	const [form, setForm] = useState<EventFormState>(() => {
 		if (correctionTarget) {
 			return emptyForm(asOf, correctionTarget, instrumentOptions);
 		}
-		const savedBuy = useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.buy;
-		return savedBuy ?? emptyForm(asOf, undefined, instrumentOptions);
+		return initialBuyReadRef.current?.draft ?? emptyForm(asOf, undefined, instrumentOptions);
 	});
 	const [pendingOverwrite, setPendingOverwrite] = useState<IncomingManualPlanDraft | null>(null);
 	const lastHandledIncomingRef = useRef<IncomingManualPlanDraft | undefined>(undefined);
@@ -379,7 +389,7 @@ export function ManualAccountEventComposer({
 		if (isCorrection) return;
 		const dir = toManualDraftDirection(next.eventType);
 		if (dir) {
-			setStoredDraft(draftAccountKey, dir, next);
+			setStoredDraft(draftAccountKey, dir, next, asOf);
 		}
 	};
 
@@ -391,12 +401,13 @@ export function ManualAccountEventComposer({
 		}
 		const currentDir = toManualDraftDirection(form.eventType);
 		if (currentDir) {
-			setStoredDraft(draftAccountKey, currentDir, form);
+			setStoredDraft(draftAccountKey, currentDir, form, asOf);
 		}
 		const targetDir = toManualDraftDirection(nextType);
 		if (targetDir) {
-			const restored = useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.[targetDir];
-			setForm(restored ? { ...restored, eventType: nextType } : emptyDirectionForm(asOf, nextType));
+			const scoped = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, targetDir, asOf);
+			setStaleOriginNotice(scoped.staleOriginNotice);
+			setForm(scoped.draft ? { ...scoped.draft, eventType: nextType } : emptyDirectionForm(asOf, nextType));
 		} else {
 			setForm((current) => ({ ...current, eventType: nextType }));
 		}
@@ -852,6 +863,7 @@ export function ManualAccountEventComposer({
 										value={customTagInput}
 										onChange={(e) => setCustomTagInput(e.currentTarget.value)}
 										onKeyDown={(e) => {
+											if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 											if (e.key === "Enter") {
 												e.preventDefault();
 												addCustomTag();
@@ -961,6 +973,33 @@ export function ManualAccountEventComposer({
 				</div>
 			)}
 			<div className="flex flex-wrap items-center gap-4 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3">
+				{isHistoricalReadOnly && (
+					<div
+						role="status"
+						data-testid="manual-composer-historical-lock"
+						className="w-full rounded-(--radius-sm) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+					>
+						历史快照只读模式下已锁定流水写入；请切回实时时钟后再记账或更正。
+					</div>
+				)}
+				{staleOriginNotice && (
+					<div
+						role="status"
+						data-testid="manual-composer-stale-origin-notice"
+						className="w-full rounded-(--radius-sm) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+					>
+						{staleOriginNotice}
+					</div>
+				)}
+				{storageUnprotected && (
+					<div
+						role="status"
+						data-testid="manual-composer-storage-unprotected"
+						className="w-full rounded-(--radius-sm) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+					>
+						当前浏览器存储不可用 · 未提交草稿未受保护
+					</div>
+				)}
 				<div>
 					<p className="text-xs text-(--color-foreground-secondary)">预计净现金变化</p>
 					<p className="font-data text-sm font-semibold text-(--color-foreground)">
@@ -980,18 +1019,26 @@ export function ManualAccountEventComposer({
 					)}
 					<Button
 						type="button"
-						disabled={busy || uploading || !form.tradeDate || !form.settlementDate}
+						data-testid="manual-event-submit-btn"
+						disabled={busy || uploading || isHistoricalReadOnly || !form.tradeDate || !form.settlementDate}
 						onClick={async () => {
+							if (isHistoricalReadOnly) return;
 							await onSubmit(toBody(form, draftKey));
 							if (!isCorrection) {
 								const submittedDir = toManualDraftDirection(form.eventType);
 								if (submittedDir) {
-									clearStoredDraft(draftAccountKey, submittedDir);
+									clearStoredDraft(draftAccountKey, submittedDir, asOf);
 								}
 							}
 						}}
 					>
-						{busy ? "提交中…" : isCorrection ? "追加更正事件" : "记入不可变流水"}
+						{isHistoricalReadOnly
+							? "历史只读已锁定"
+							: busy
+								? "提交中…"
+								: isCorrection
+									? "追加更正事件"
+									: "记入不可变流水"}
 					</Button>
 				</div>
 			</div>

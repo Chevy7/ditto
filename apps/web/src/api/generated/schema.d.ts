@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: aa1d416d7e458d73eb9b52abf80937f2b6dac4f3f7b6c5f1c5dcd33f0b901185
+ * Schema SHA-256: ce46d5fb07ddcec7f39683951f1cbd4428c7bcdbbc167b5367fcd2d7ac0298ac
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1478,6 +1478,50 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["portfolio_create_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portfolio/accounts/onboarding/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Account Onboarding
+         * @description Atomically create a Manual account and Day-0 opening events in one tx.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_commit_account_onboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portfolio/accounts/onboarding/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Account Onboarding
+         * @description Zero-write Day-0 onboarding preview with per-row checks and digest.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_preview_account_onboarding"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5050,6 +5094,30 @@ export interface components {
         APIResponse_NextDayPlanResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["NextDayPlanResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[OnboardingCommitResponse] */
+        APIResponse_OnboardingCommitResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["OnboardingCommitResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[OnboardingPreviewResponse] */
+        APIResponse_OnboardingPreviewResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["OnboardingPreviewResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -15884,6 +15952,193 @@ export interface components {
             volume: number;
         };
         /**
+         * OnboardingCommitRequest
+         * @description Single-transaction atomic Day-0 onboarding commit request.
+         */
+        OnboardingCommitRequest: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * Actor
+             * @default trader
+             */
+            actor: string;
+            /**
+             * Currency
+             * @default CNY
+             * @constant
+             */
+            currency: "CNY";
+            /** Cutoff Date */
+            cutoff_date: string;
+            /** Expected Preview Digest */
+            expected_preview_digest: string;
+            /**
+             * Lots
+             * @default []
+             */
+            lots: components["schemas"]["OnboardingLotRequest"][];
+            /** Name */
+            name: string;
+            /** Opening Cash */
+            opening_cash: number | string;
+        };
+        /**
+         * OnboardingCommitResponse
+         * @description Receipt emitted after atomic Day-0 account onboarding or replay.
+         */
+        OnboardingCommitResponse: {
+            /** Account Id */
+            account_id: string;
+            /** Cutoff Date */
+            cutoff_date: string;
+            /** Event Count */
+            event_count: number;
+            /** Lot Count */
+            lot_count: number;
+            /** Name */
+            name: string;
+            /** Opening Cash */
+            opening_cash: string;
+            /** Preview Digest */
+            preview_digest: string;
+            /** Replayed */
+            replayed: boolean;
+            /** Skip Opening Cash Event */
+            skip_opening_cash_event: boolean;
+        };
+        /**
+         * OnboardingLotErrorRowResponse
+         * @description Per-row Day-0 validation error preserving sibling inputs.
+         */
+        OnboardingLotErrorRowResponse: {
+            /** Field */
+            field: string;
+            /** Reason */
+            reason: string;
+            /** Row Index */
+            row_index: number | null;
+        };
+        /**
+         * OnboardingLotRequest
+         * @description One pasted Day-0 holding lot submitted to the onboarding wizard.
+         */
+        OnboardingLotRequest: {
+            /** Acquired Date */
+            acquired_date?: string | null;
+            /** Cum Taxable Div Per Share */
+            cum_taxable_div_per_share?: number | string | null;
+            /** Dividend Basis Status */
+            dividend_basis_status?: ("verified" | "tier_only" | "unknown") | null;
+            /** Holding Period Tier */
+            holding_period_tier?: ("lte_1m" | "gt_1m_lte_1y" | "gt_1y") | null;
+            /** Holding Tier As Of Date */
+            holding_tier_as_of_date?: string | null;
+            /** Market Price */
+            market_price?: number | string | null;
+            /** Row Index */
+            row_index: number;
+            /** Shares */
+            shares: number | string;
+            /** Ticker */
+            ticker: string;
+            /** Unit Cost */
+            unit_cost: number | string;
+        };
+        /**
+         * OnboardingPreviewLotResponse
+         * @description Validated preview projection of one Day-0 PositionLot.
+         */
+        OnboardingPreviewLotResponse: {
+            /** Acquired Date */
+            acquired_date: string | null;
+            /** Cum Taxable Div Per Share */
+            cum_taxable_div_per_share: string | null;
+            /** Dividend Basis Status */
+            dividend_basis_status: string;
+            /** Holding Period Tier */
+            holding_period_tier: string | null;
+            /** Holding Tier As Of Date */
+            holding_tier_as_of_date: string | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Market Price */
+            market_price: string | null;
+            /** Market Value Cny */
+            market_value_cny: string | null;
+            /** Row Index */
+            row_index: number;
+            /** Shares */
+            shares: string;
+            /** Ticker */
+            ticker: string;
+            /** Total Cost Cny */
+            total_cost_cny: string;
+            /** Unit Cost */
+            unit_cost: string;
+        };
+        /**
+         * OnboardingPreviewRequest
+         * @description Zero-write Day-0 onboarding preview request.
+         */
+        OnboardingPreviewRequest: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * Currency
+             * @default CNY
+             * @constant
+             */
+            currency: "CNY";
+            /** Cutoff Date */
+            cutoff_date: string;
+            /**
+             * Lots
+             * @default []
+             */
+            lots: components["schemas"]["OnboardingLotRequest"][];
+            /** Name */
+            name: string;
+            /** Opening Cash */
+            opening_cash: number | string;
+        };
+        /**
+         * OnboardingPreviewResponse
+         * @description Zero-write Day-0 onboarding preview payload and versioned digest.
+         */
+        OnboardingPreviewResponse: {
+            /** Account Id */
+            account_id: string;
+            /** Can Commit */
+            can_commit: boolean;
+            /** Cutoff Date */
+            cutoff_date: string;
+            /** Errors */
+            errors: components["schemas"]["OnboardingLotErrorRowResponse"][];
+            /** Estimated Equity Cny */
+            estimated_equity_cny: string | null;
+            /** Lots */
+            lots: components["schemas"]["OnboardingPreviewLotResponse"][];
+            /** Missing Quote Tickers */
+            missing_quote_tickers: string[];
+            /** Name */
+            name: string;
+            /** Opening Cash */
+            opening_cash: string;
+            /** Preview Digest */
+            preview_digest: string;
+            /** Skip Opening Cash Event */
+            skip_opening_cash_event: boolean;
+            /** Total Cost Cny */
+            total_cost_cny: string;
+            /** Total Market Value Cny */
+            total_market_value_cny: string | null;
+            /** Total Shares */
+            total_shares: string;
+            /** Valuation Complete */
+            valuation_complete: boolean;
+        };
+        /**
          * OperatePaperOrderRequest
          * @description Complete deterministic order, market, rule, and assumption input.
          */
@@ -20017,6 +20272,11 @@ export interface components {
          * @description Exact 7-term Decimal equity conservation identity (residual == 0.00).
          */
         SevenTermEquityConservationResponse: {
+            /**
+             * Discrepancy Sources
+             * @default []
+             */
+            discrepancy_sources: string[];
             /** Dividend And Withholding Taxes */
             dividend_and_withholding_taxes: string;
             /** Ending As Of */
@@ -31378,6 +31638,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_AccountCommandReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_commit_account_onboarding: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardingCommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_OnboardingCommitResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_preview_account_onboarding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardingPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_OnboardingPreviewResponse_"];
                 };
             };
             /** @description Bad request */
