@@ -870,6 +870,21 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
         assert float(sized.pre_buy_industry_weight) == pytest.approx(
             29_500.0 / 39_500.0, abs=0.001
         )
+        # C1.2: account_id without as_of_date must be rejected (no client base trust)
+        from ditto_application.exceptions import AppQueryError
+
+        with pytest.raises(AppQueryError, match="as_of_date is required"):
+            sig_svc.size_pre_trade_1r(
+                Size1RQueryRequest(
+                    total_capital=Decimal("999999"),
+                    risk_pct=Decimal("0.01"),
+                    entry_price=Decimal("10"),
+                    stop_price=Decimal("9"),
+                    instrument_id=1,
+                    account_id="manual-val",
+                    as_of_date=None,
+                )
+            )
     finally:
         journal.close()
         pool.close_all()

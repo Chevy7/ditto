@@ -368,11 +368,16 @@ class BacktestDivergenceQueryService:
                 )
         return None
 
-    def _load_optional_nav(self, run_id: str) -> tuple[NavPointInput, ...]:
+    def _load_optional_nav(
+        self, run_id: str
+    ) -> tuple[tuple[NavPointInput, ...], str | None]:
         try:
-            return _extract_nav_points(self._backtest_query.get_nav_series(run_id))
-        except (AppNotFoundError, AppQueryError):
-            return ()
+            pts = _extract_nav_points(self._backtest_query.get_nav_series(run_id))
+            return pts, None
+        except AppNotFoundError:
+            return (), "缺少净值序列"
+        except AppQueryError:
+            return (), "净值产物损坏或读取失败"
 
     def _resolve_expected_trading_days(
         self,
@@ -426,13 +431,13 @@ class BacktestDivergenceQueryService:
                 analysis=self._empty_incomparable(caliber_err),
             )
 
-        baseline_nav = self._load_optional_nav(baseline_run_id)
-        variant_nav = self._load_optional_nav(variant_run_id)
+        baseline_nav, baseline_err = self._load_optional_nav(baseline_run_id)
+        variant_nav, variant_err = self._load_optional_nav(variant_run_id)
         missing_nav_runs = [
-            label
-            for label, nav in (
-                (f"基线 {baseline_run_id}", baseline_nav),
-                (f"变体 {variant_run_id}", variant_nav),
+            f"{label}: {reason or '缺少净值序列'}"
+            for label, nav, reason in (
+                (f"基线 {baseline_run_id}", baseline_nav, baseline_err),
+                (f"变体 {variant_run_id}", variant_nav, variant_err),
             )
             if not nav
         ]
@@ -443,7 +448,7 @@ class BacktestDivergenceQueryService:
                 baseline_strategy_id=baseline.strategy_id,
                 variant_strategy_id=variant.strategy_id,
                 analysis=self._empty_incomparable(
-                    f"缺少净值序列 ({'、'.join(missing_nav_runs)}), 无法计算收益分歧。"
+                    f"无法计算收益分歧 ({'; '.join(missing_nav_runs)})。"
                 ),
             )
 

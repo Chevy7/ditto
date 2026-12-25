@@ -116,7 +116,7 @@ export function RiskPage({
 	initialPlanId,
 	initialAccountId,
 	initialSignalDate,
-	initialPlanVersion: _initialPlanVersion,
+	initialPlanVersion,
 	initialDraftShares,
 	initialDraftPrice,
 	initialScenarioMode = "single",
@@ -136,6 +136,7 @@ export function RiskPage({
 	);
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
+	const [acceptedPlanVersion, setAcceptedPlanVersion] = useState<number | null>(null);
 	const [scenarioMode, setScenarioModeState] = useState<RiskScenarioMode>(initialScenarioMode);
 	const [advancedOpen, setAdvancedOpen] = useState<boolean>(Boolean(initialPlanId));
 	const [recomputedScenario, setRecomputedScenario] = useState<PortfolioRiskScenarioRecomputeResponse | null>(null);
@@ -202,6 +203,13 @@ export function RiskPage({
 		return activePlans[0] ?? null;
 	}, [activePlans, selectedPlanId]);
 	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && activePlans.length >= 0);
+	const stalePlanVersion = Boolean(
+		focusedPlan &&
+			focusedPlan.plan_id === initialPlanId &&
+			initialPlanVersion != null &&
+			acceptedPlanVersion !== focusedPlan.plan_version &&
+			focusedPlan.plan_version !== initialPlanVersion,
+	);
 
 	const defaultDraftTrade = useMemo<ScenarioTradeDraftRequest | null>(() => {
 		if (!focusedPlan) return null;
@@ -256,7 +264,7 @@ export function RiskPage({
 			startingCashForCompare,
 			totalEquityForCompare,
 			hasBookedLegs,
-			enabled: Boolean(focusedPlan && overview),
+			enabled: Boolean(focusedPlan && overview && overview.account_state !== "missing_account" && !stalePlanVersion),
 		}),
 	);
 
@@ -315,6 +323,25 @@ export function RiskPage({
 						>
 							未找到指定计划 {selectedPlanId}
 							（可能已失效或不属于当前账户/日期），已停止回退至其他计划；请返回信号页重新选择。
+						</div>
+					)}
+					{stalePlanVersion && focusedPlan && (
+						<div
+							role="alert"
+							data-testid="risk-stale-plan-version"
+							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-4 py-2 text-xs text-(--status-warn-fg)"
+						>
+							<span>
+								链接计划版本 v{initialPlanVersion} 已过期（当前最新为 v{focusedPlan.plan_version}
+								），已暂停同源试算；请核对最新进度后同步。
+							</span>
+							<button
+								type="button"
+								className="rounded border border-(--status-warn-fg)/50 px-2 py-0.5 font-medium hover:bg-(--status-warn-fg)/10"
+								onClick={() => setAcceptedPlanVersion(focusedPlan.plan_version)}
+							>
+								采用最新版本 v{focusedPlan.plan_version}
+							</button>
 						</div>
 					)}
 

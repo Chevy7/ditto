@@ -88,6 +88,7 @@ export const riskQueries = {
 					items: [
 						{
 							plan_id: focusedPlan.plan_id,
+							expected_plan_version: focusedPlan.plan_version,
 							instrument_id: focusedPlan.instrument_id,
 							ticker: `#${focusedPlan.instrument_id}`,
 							name: `计划 ${focusedPlan.plan_id}`,

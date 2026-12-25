@@ -702,10 +702,7 @@ class SignalExecutionPlanService:
         raw_key = (command.idempotency_key or "").strip()
         if not raw_key:
             return None
-        journal_find = getattr(self._manual_ledger, "find_event_by_key", None)
-        if not callable(journal_find):
-            return None
-        existing_event = journal_find(plan.account_id, raw_key)
+        existing_event = self._manual_ledger.find_event_by_key(plan.account_id, raw_key)
         if not isinstance(existing_event, AccountEvent):
             return None
         matched = next(
@@ -723,7 +720,6 @@ class SignalExecutionPlanService:
             )
         if (
             command.executed_at is not None
-            and command.executed_at.strip()
             and command.executed_at.strip() != matched.executed_at
         ):
             raise AppConflictError(
@@ -740,12 +736,22 @@ class SignalExecutionPlanService:
                 f"idempotency_key '{raw_key}' payload mismatch on tax",
                 code="IDEMPOTENCY_PAYLOAD_MISMATCH",
             )
-        if (
-            command.trade_date is not None
-            and command.trade_date != existing_event.trade_date
-        ):
+        expected_trade_date = command.trade_date or plan.signal_date
+        if expected_trade_date != existing_event.trade_date:
             raise AppConflictError(
                 f"idempotency_key '{raw_key}' payload mismatch on trade_date",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if (command.note or "") != (existing_event.note or ""):
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on note",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        cmd_ext = (command.external_reference or "").strip() or None
+        existing_ext = (existing_event.external_reference or "").strip() or None
+        if cmd_ext != existing_ext:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on external_reference",
                 code="IDEMPOTENCY_PAYLOAD_MISMATCH",
             )
         return matched
@@ -758,10 +764,7 @@ class SignalExecutionPlanService:
         raw_key = (command.idempotency_key or "").strip()
         if not raw_key:
             return None
-        journal_find = getattr(self._manual_ledger, "find_event_by_key", None)
-        if not callable(journal_find):
-            return None
-        existing_event = journal_find(plan.account_id, raw_key)
+        existing_event = self._manual_ledger.find_event_by_key(plan.account_id, raw_key)
         if not isinstance(existing_event, AccountEvent):
             return None
         matched = next(
@@ -779,7 +782,6 @@ class SignalExecutionPlanService:
             )
         if (
             command.target_leg_id is not None
-            and command.target_leg_id.strip()
             and command.target_leg_id.strip() != matched.leg_id
         ):
             raise AppConflictError(
@@ -794,7 +796,8 @@ class SignalExecutionPlanService:
                 f"idempotency_key '{raw_key}' payload mismatch on trade_date",
                 code="IDEMPOTENCY_PAYLOAD_MISMATCH",
             )
-        if command.note and command.note != existing_event.note:
+        expected_note = command.note or f"undo signal plan leg {matched.leg_seq}"
+        if expected_note != (existing_event.note or ""):
             raise AppConflictError(
                 f"idempotency_key '{raw_key}' payload mismatch on note",
                 code="IDEMPOTENCY_PAYLOAD_MISMATCH",
@@ -1023,12 +1026,23 @@ class SignalExecutionPlanService:
             except SignalExecutionPlanError as exc:
                 _raise_plan_error(exc)
                 raise
+            eff_signal_id = (
+                (audit.signal_id if audit else None) or plan.signal_id or plan.plan_id
+            )
+            eff_strategy_id = (
+                (audit.strategy_id if audit else None) or plan.strategy_id or "manual"
+            )
+            updated = replace(
+                updated,
+                signal_id=eff_signal_id,
+                strategy_id=eff_strategy_id,
+            )
             view = self._save_and_view(updated, expected_version=plan.plan_version)
             if self._veto_store is not None and audit and audit.veto_reason_code:
                 self._veto_store.record_signal_veto(
                     SignalVetoInput(
-                        signal_id=audit.signal_id or plan.signal_id or plan.plan_id,
-                        strategy_id=audit.strategy_id or plan.strategy_id or "manual",
+                        signal_id=eff_signal_id,
+                        strategy_id=eff_strategy_id,
                         signal_date=date.fromisoformat(plan.signal_date),
                         instrument_id=plan.instrument_id,
                         ticker=audit.ticker,
@@ -1074,8 +1088,8 @@ class SignalExecutionPlanService:
                     signal_date=date.fromisoformat(plan.signal_date),
                     instrument_id=plan.instrument_id,
                     account_id=plan.account_id,
-                    signal_id=plan.signal_id,
-                    strategy_id=plan.strategy_id,
+                    signal_id=plan.signal_id or plan.plan_id,
+                    strategy_id=plan.strategy_id or "manual",
                 )
         return view
 

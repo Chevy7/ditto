@@ -37109,6 +37109,15 @@
             "default": "1.0",
             "title": "Max Position Weight"
           },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
           "risk_rate": {
             "anyOf": [
               {
@@ -43591,7 +43600,7 @@
       },
       "StopSignalPlanRemainingRequest": {
         "additionalProperties": false,
-        "description": "Stop executing unconfirmed remaining shares without mutating ``planned_shares``.",
+        "description": "Stop executing unconfirmed remaining shares without changing planned_shares.",
         "properties": {
           "account_id": {
             "anyOf": [
@@ -77968,7 +77977,7 @@
     },
     "/api/v1/portfolio/signal-plans/{plan_id}/stop-remaining": {
       "post": {
-        "description": "Stop executing remaining unconfirmed shares without mutating ``planned_shares``.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Stop executing remaining unconfirmed shares without changing planned_shares.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_stop_signal_plan_remaining",
         "parameters": [
           {
@@ -78159,7 +78168,7 @@
     },
     "/api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": {
       "post": {
-        "description": "Append an immutable Manual ``REVERSAL`` event for the target active booked leg.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Append an immutable Manual ``REVERSAL`` event for the target booked leg.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_undo_last_signal_plan_leg",
         "parameters": [
           {
@@ -80139,7 +80148,7 @@
     },
     "/api/v1/portfolio/signals/veto": {
       "delete": {
-        "description": "Delete one exact-scope signal veto without affecting sibling strategies/accounts.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Delete one exact-scope signal veto (never wipes sibling strategies/accounts).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_signals_delete_veto",
         "parameters": [
           {

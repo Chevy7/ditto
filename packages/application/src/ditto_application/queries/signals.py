@@ -121,6 +121,7 @@ class Size1RQueryRequest:
     max_position_weight: Decimal = Decimal("1.0")
     account_id: str | None = None
     as_of_date: date | None = None
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
 
 
 class SignalsQueryFacade:
@@ -423,25 +424,35 @@ class SignalsQueryFacade:
         holdings: list[HoldingIndustryExposure] = []
         avail_cash = request.available_cash
         total_capital = request.total_capital
-        if request.account_id is not None and request.as_of_date is not None:
-            account = self._journal.get_account(request.account_id)
+        if request.account_id is not None and request.account_id.strip():
+            if request.as_of_date is None:
+                raise AppQueryError(
+                    "as_of_date is required when account_id is specified",
+                    code="SIZE_1R_INVALID",
+                )
+            acct_id = request.account_id.strip()
+            account = self._journal.get_account(acct_id)
             if account is None:
                 raise AppQueryError(
-                    f"account not found: {request.account_id}",
+                    f"account not found: {acct_id}",
                     code="ACCOUNT_NOT_FOUND",
                 )
+            cutoff_iso = request.as_of_date.isoformat()
             events = tuple(
                 ev
                 for ev in self._journal.list_events(account.account_id)
-                if ev.trade_date <= request.as_of_date.isoformat()
+                if (
+                    ev.trade_date < cutoff_iso
+                    if request.phase == "PRE_OPEN"
+                    else ev.trade_date <= cutoff_iso
+                )
             )
-            val_prices = load_close_prices_on(
-                self._lake_query, QueryClock.post_close(request.as_of_date)
-            )
+            clock = QueryClock(as_of_date=request.as_of_date, phase=request.phase)
+            val_prices = load_close_prices_on(self._lake_query, clock)
             snap = self._rebuilder.rebuild(
                 account=account,
                 events=events,
-                as_of=request.as_of_date.isoformat(),
+                as_of=cutoff_iso,
                 valuation_prices=val_prices,
             )
             ledger_cash = snap.cash.available.quantize(Decimal("0.01"))
@@ -454,9 +465,12 @@ class SignalsQueryFacade:
                     "client available_cash conflicts with server ledger cash",
                     code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
                 )
-            if total_capital.quantize(
-                Decimal("0.01")
-            ) != ledger_equity and ledger_equity > Decimal("0"):
+            if ledger_equity <= Decimal("0.00"):
+                raise AppQueryError(
+                    "account equity must be positive for 1R sizing",
+                    code="ACCOUNT_UNFUNDED",
+                )
+            if total_capital.quantize(Decimal("0.01")) != ledger_equity:
                 raise AppQueryError(
                     "client total_capital conflicts with server ledger equity",
                     code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",

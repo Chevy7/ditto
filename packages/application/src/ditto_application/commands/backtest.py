@@ -454,15 +454,35 @@ class RetryRunHandler:
         self._run_service = run_service
         self._artifacts = artifacts
 
-    def _rerun_config(self, record: StrategyRunRecord) -> str:
+    def _rerun_config(self, record: StrategyRunRecord) -> tuple[str, bool]:
         config = _load_config_json(record.config_json)
-        if is_track2_rerun_pinned(record, config):
-            return json_dumps(without_validated_mutation_receipt(config))
         original = (
             self._artifacts.get_artifact(f"{record.run_id}:historical_inputs")
             if self._artifacts is not None
             else None
         )
+        if is_track2_rerun_pinned(record, config):
+            if original is not None:
+                if (
+                    original.metadata.get("input_status") not in (None, "ready")
+                    or original.metadata.get("restricted_suspension_valuation") is True
+                ):
+                    raise AppConflictError(
+                        "Cannot reproduce run with restricted historical inputs",
+                        error_code="BACKTEST_RERUN_UNSUPPORTED",
+                    )
+                orig_ver = original.metadata.get("data_version_id")
+                if isinstance(orig_ver, str) and orig_ver:
+                    config["data_version_id"] = orig_ver
+            cleaned = without_validated_mutation_receipt(config)
+            has_data_ver = bool(cleaned.get("data_version_id"))
+            has_spec_or_cost = any(
+                k in cleaned for k in ("strategy_spec_json", "cost_config", "spec_hash")
+            )
+            reproducible = (
+                has_data_ver or self._artifacts is None
+            ) and has_spec_or_cost
+            return json_dumps(cleaned), reproducible
         pin = workbench_rerun_pin(record, config, original)
         if pin is None:
             raise AppConflictError(
@@ -471,7 +491,7 @@ class RetryRunHandler:
             )
         config["strategy_version"], config["data_version_id"] = pin
         config.pop("rebalance_freq", None)
-        return json_dumps(without_validated_mutation_receipt(config))
+        return json_dumps(without_validated_mutation_receipt(config)), True
 
     def handle(self, command: RetryRunCommand) -> str:
         """Persist and return the new child ``run_id``."""
@@ -485,9 +505,11 @@ class RetryRunHandler:
             )
 
         if record.status == RunStatus.COMPLETED:
-            config_json = self._rerun_config(record)
+            config_json, is_reproducible = self._rerun_config(record)
             parsed_cfg = _load_config_json(config_json)
-            parsed_cfg["rerun_mode"] = "reproduce"
+            parsed_cfg["rerun_mode"] = (
+                "reproduce" if is_reproducible else "modified_rerun"
+            )
             config_json = json_dumps(parsed_cfg)
         elif record.status in _RETRY_ALLOWED:
             config_json = json_dumps(

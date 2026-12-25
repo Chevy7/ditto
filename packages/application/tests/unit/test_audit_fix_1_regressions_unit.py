@@ -469,6 +469,8 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
             legs=(),
             created_at=now,
             updated_at=now,
+            signal_id="sig-1",
+            strategy_id="strat-1",
         )
         plan_store.save_plan(plan)
 
@@ -509,6 +511,8 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
             legs=(),
             created_at=now,
             updated_at=now,
+            signal_id="sig-1",
+            strategy_id="strat-1",
         )
         plan_store.save_plan(plan2)
         svc.veto_plan("plan-n3-veto")

@@ -14,7 +14,7 @@ import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
-import { backtestDisplayTitle, backtestStatusLabel } from "../lib/run-display";
+import { backtestStatusLabel } from "../lib/run-display";
 import { backtestClassicRecipesQueryOptions, backtestRunStatusCountsQueryOptions } from "../queries/backtest-queries";
 import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
 import { type BacktestRun, isBacktestInProgress } from "../types";
@@ -54,7 +54,7 @@ export function BacktestListPage({
 	const [status, setStatus] = useState<string>(initialStatus);
 	const [pageOffset, setPageOffset] = useState(0);
 	const PAGE_SIZE = 20;
-	const serverStatus = status !== "all" && status !== "active" ? status : undefined;
+	const serverStatus = status !== "all" ? status : undefined;
 	const query = useBacktestRuns({
 		search: search.trim() || undefined,
 		status: serverStatus,
@@ -159,17 +159,10 @@ export function BacktestListPage({
 	});
 
 	const filtered = useMemo(() => {
-		const needle = search.trim().toLowerCase();
 		return runs.filter(
-			(run) =>
-				(status === "all" || run.status === status || (status === "active" && isBacktestInProgress(run.status))) &&
-				(!needle ||
-					run.runId.toLowerCase().includes(needle) ||
-					run.strategyId.toLowerCase().includes(needle) ||
-					backtestDisplayTitle(run).toLowerCase().includes(needle) ||
-					backtestStatusLabel(run.status).includes(needle)),
+			(run) => status === "all" || run.status === status || (status === "active" && isBacktestInProgress(run.status)),
 		);
-	}, [runs, search, status]);
+	}, [runs, status]);
 
 	const selected = filtered.find((run) => run.runId === selectedRunId) ?? filtered[0] ?? null;
 	const compareRuns = useMemo(() => {
@@ -185,6 +178,12 @@ export function BacktestListPage({
 		catalogCounts !== undefined
 			? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0)
 			: runs.filter((run) => isBacktestInProgress(run.status)).length;
+	const filteredCatalogCount =
+		status === "all"
+			? totalCatalogCount
+			: status === "active"
+				? activeCount
+				: (catalogCounts?.[status] ?? filtered.length);
 	const statuses = useMemo(
 		() => [...new Set([...(catalogCounts ? Object.keys(catalogCounts) : []), ...runs.map((r) => r.status)])].sort(),
 		[catalogCounts, runs],
@@ -423,10 +422,10 @@ export function BacktestListPage({
 									onDeleteRun={handleDeleteRun}
 								/>
 							)}
-							{totalCatalogCount > PAGE_SIZE && (
+							{filteredCatalogCount > PAGE_SIZE && (
 								<div className="flex items-center justify-between border-t border-(--border-subtle) pt-2 text-xs text-(--text-secondary)">
 									<span className="font-tabular">
-										第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页 · 共 {totalCatalogCount} 条
+										第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页 · 共 {filteredCatalogCount} 条
 									</span>
 									<div className="flex items-center gap-1.5">
 										<Button
@@ -442,7 +441,7 @@ export function BacktestListPage({
 											type="button"
 											size="xs"
 											variant="outline"
-											disabled={pageOffset + PAGE_SIZE >= totalCatalogCount}
+											disabled={pageOffset + PAGE_SIZE >= filteredCatalogCount}
 											onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
 										>
 											下一页

@@ -211,19 +211,24 @@ export function useSignalsBatchBasket({
 		const excluded: { readonly ticker: string; readonly reason: string }[] = [];
 		for (const row of targetRows) {
 			const plan = getPlanForSignal(row);
+			if (excludeRemainingInstrumentIds.includes(row.instrument_id)) {
+				excluded.push({ ticker: row.ticker, reason: "已暂不执行未确认余量" });
+				continue;
+			}
 			const planPrice = plan ? Number(plan.plan_price) : Number(getPlanForRow(row).entry);
 			const price = Number.isFinite(planPrice) && planPrice > 0 ? planPrice : row.reference_price;
-			const shares =
-				plan?.progress.remaining_shares ??
-				plan?.progress.planned_shares ??
-				buildBatchItemForRow(row).planned_shares ??
-				0;
+			const shares = plan
+				? (plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares)
+				: (buildBatchItemForRow(row).planned_shares ?? 0);
 			if (!Number.isFinite(price) || price <= 0) {
 				excluded.push({ ticker: row.ticker, reason: "缺少有效价格" });
 				continue;
 			}
 			if (!Number.isFinite(shares) || shares <= 0) {
-				excluded.push({ ticker: row.ticker, reason: "可买股数为 0（不足一手或受风控排除）" });
+				excluded.push({
+					ticker: row.ticker,
+					reason: plan ? "无可继续操作余量（已登记或已停止执行余量）" : "可买股数为 0（不足一手或受风控排除）",
+				});
 				continue;
 			}
 			const side = resolveSignalSide(row);
@@ -237,7 +242,7 @@ export function useSignalsBatchBasket({
 			});
 		}
 		return { exportableBasketRows: executable, excludedBasketRows: excluded };
-	}, [batchSelectedIds, buildBatchItemForRow, getPlanForRow, getPlanForSignal, signals]);
+	}, [batchSelectedIds, buildBatchItemForRow, excludeRemainingInstrumentIds, getPlanForRow, getPlanForSignal, signals]);
 
 	const handleDownloadBasketCsv = useCallback(() => {
 		if (exportableBasketRows.length === 0) return;

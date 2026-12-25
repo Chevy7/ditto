@@ -210,8 +210,14 @@ export function SignalPlanExecutionPanel({
 
 	const ensurePlanId = async (): Promise<string> => {
 		if (plan) return plan.plan_id;
+		const cleanAccountId = accountId.trim();
+		if (!cleanAccountId) {
+			throw new Error("请先选择或创建实盘账户后再创建执行计划");
+		}
 		const created = await upsertSignalPlan({
-			account_id: accountId || "manual-a",
+			account_id: cleanAccountId,
+			signal_id: signal.signal_id,
+			strategy_id: signal.strategy_id,
 			signal_date: signal.signal_date,
 			basis_close_date: signal.signal_date,
 			earliest_executable_date: signal.intended_trade_date || signal.signal_date,

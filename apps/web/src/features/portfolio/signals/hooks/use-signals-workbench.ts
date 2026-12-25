@@ -162,15 +162,28 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 
 	const getPlanForSignal = useCallback(
 		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
-			// C1.1/R02: Strictly match by (instrument_id, signal_date) and strategy when present;
-			// never fall back across dates or sibling strategies.
-			const exactWithStrategy = plansProgress.plans.find(
+			// C1.1/R02: Strictly match by signal_id first, or (instrument_id, signal_date, strategy_id);
+			// never alias onto a sibling strategy or another date.
+			const bySignalId = plansProgress.plans.find(
+				(p) => p.signal_id != null && p.signal_id === row.signal_id && p.signal_date === row.signal_date,
+			);
+			if (bySignalId) return bySignalId;
+			const exactStrategy = plansProgress.plans.find(
 				(p) =>
 					p.instrument_id === row.instrument_id &&
 					p.signal_date === row.signal_date &&
-					(!p.strategy_id || p.strategy_id === row.strategy_id),
+					p.strategy_id === row.strategy_id,
 			);
-			return exactWithStrategy ?? null;
+			if (exactStrategy) return exactStrategy;
+			const hasScopedSibling = plansProgress.plans.some(
+				(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date && Boolean(p.strategy_id),
+			);
+			if (hasScopedSibling) return null;
+			return (
+				plansProgress.plans.find(
+					(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date && !p.strategy_id,
+				) ?? null
+			);
 		},
 		[plansProgress.plans],
 	);

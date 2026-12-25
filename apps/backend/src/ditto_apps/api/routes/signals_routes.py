@@ -159,6 +159,7 @@ async def size_pre_trade_1r(
             max_position_weight=body.max_position_weight,
             account_id=body.account_id,
             as_of_date=body.as_of_date,
+            phase=body.phase,
         ),
     )
     return APIResponse(data=PreTrade1RResponse.model_validate(result))

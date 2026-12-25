@@ -264,7 +264,7 @@ export async function batchSimulateSignals(body: BatchSimulateInput): Promise<Ba
 		body: {
 			max_industry_weight: 0.3,
 			single_risk_1r_budget_rate: 0.01,
-			phase: "PRE_OPEN",
+			phase: "POST_CLOSE",
 			...body,
 			items: body.items.map((it) => ({ exclude_unconfirmed_remaining: false, ...it })),
 		} as BatchSimulateRequest,
@@ -276,7 +276,7 @@ export async function previewSignalVeto(body: VetoPreviewInput): Promise<VetoPre
 		body: {
 			max_industry_weight: 0.3,
 			single_risk_1r_budget_rate: 0.01,
-			phase: "PRE_OPEN",
+			phase: "POST_CLOSE",
 			...body,
 			target: { exclude_unconfirmed_remaining: false, ...body.target },
 			batch_items: body.batch_items.map((it) => ({ exclude_unconfirmed_remaining: false, ...it })),

@@ -35,7 +35,13 @@ def _now_iso() -> str:
 _ACCOUNT_SCOPE_SEP = "::acct::"
 
 
+def _validate_raw_signal_id(raw_signal_id: str) -> None:
+    if _ACCOUNT_SCOPE_SEP in raw_signal_id:
+        raise ValueError(f"signal_id must not contain {_ACCOUNT_SCOPE_SEP!r}")
+
+
 def _encode_scoped_signal_id(raw_signal_id: str, account_id: str | None) -> str:
+    _validate_raw_signal_id(raw_signal_id)
     if not account_id:
         return raw_signal_id
     return f"{raw_signal_id}{_ACCOUNT_SCOPE_SEP}{account_id}"
@@ -270,6 +276,12 @@ class SQLiteSignalVetoStore:
         strategy_id: str | None = None,
     ) -> int:
         """Delete signal vetoes matching exact scope (no cross-strategy wipe)."""
+        clean_sid = signal_id.strip() if signal_id is not None else ""
+        clean_strat = strategy_id.strip() if strategy_id is not None else ""
+        if not clean_sid and not clean_strat:
+            raise ValueError("delete_signal_vetoes requires signal_id or strategy_id")
+        if clean_sid:
+            _validate_raw_signal_id(clean_sid)
         day_s = signal_date.isoformat()
         clauses = ["signal_date = ?", "instrument_id = ?"]
         params: list[object] = [day_s, int(instrument_id)]
@@ -277,18 +289,17 @@ class SQLiteSignalVetoStore:
             acct_clean = account_id.strip()
             clauses.append("account_id = ?")
             params.append(acct_clean)
-        if strategy_id is not None and strategy_id.strip():
+        if clean_strat:
             clauses.append("strategy_id = ?")
-            params.append(strategy_id.strip())
-        if signal_id is not None and signal_id.strip():
-            raw_sid = signal_id.strip()
+            params.append(clean_strat)
+        if clean_sid:
             if account_id is not None:
                 clauses.append("signal_id IN (?, ?)")
-                params.append(raw_sid)
-                params.append(_encode_scoped_signal_id(raw_sid, account_id.strip()))
+                params.append(clean_sid)
+                params.append(_encode_scoped_signal_id(clean_sid, account_id.strip()))
             else:
                 clauses.append("signal_id = ?")
-                params.append(raw_sid)
+                params.append(clean_sid)
         sql = f"DELETE FROM signal_veto WHERE {' AND '.join(clauses)}"  # noqa: S608 - fixed clause fragments, bound values
         with self._write_transaction() as conn:
             cur = conn.execute(sql, tuple(params))

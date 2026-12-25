@@ -206,6 +206,7 @@ export function useSignals1RSizer({
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
 				as_of_date: signalDate,
+				phase: "POST_CLOSE",
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;

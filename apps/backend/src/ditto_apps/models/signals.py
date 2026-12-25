@@ -170,6 +170,7 @@ class PreTrade1RRequest(BaseModel):
     )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
 
 
 class IndustryConcentrationItemResponse(BaseModel):

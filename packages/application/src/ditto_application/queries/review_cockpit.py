@@ -583,7 +583,7 @@ class ReviewCockpitQueryService:
                     or (
                         inst_meta[row.instrument_id].vendor_code
                         if row.instrument_id in inst_meta
-                        else f"{row.instrument_id:06d}"
+                        else ""
                     )
                 ),
                 instrument_name=(

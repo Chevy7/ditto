@@ -831,5 +831,26 @@ def test_signal_plan_http_rejects_all_manual_writes(
         )
         assert r_batch.status_code == 422, r_batch.text
         assert r_batch.json()["error_code"] == "CONSOLIDATED_ACCOUNT_READ_ONLY"
+
+        # R02/R09: invalid plan_id must NEVER fall back to custom qty/price scenario
+        r_missing = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "starting_cash": 100000.0,
+                "total_equity": 100000.0,
+                "items": [
+                    {
+                        "plan_id": "plan-does-not-exist",
+                        "instrument_id": 603501,
+                        "ticker": "603501.SH",
+                        "name": "韦尔股份",
+                        "side": "buy",
+                        "planned_shares": 100,
+                        "plan_price": 100.0,
+                    }
+                ],
+            },
+        )
+        assert r_missing.status_code == 404, r_missing.text
     finally:
         pool.close_all()

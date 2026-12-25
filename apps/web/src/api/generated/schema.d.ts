@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 49ec1023e3a52a9fa78db609116ff36542bf0dfc00026a2978aabb83bc23caef
+ * Schema SHA-256: 5b438f4303bd745e1b48c31ab857456919a6d60bff732667c3009b6c63b65444
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2631,7 +2631,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Signal Plan Remaining
-         * @description Stop executing remaining unconfirmed shares without mutating ``planned_shares``.
+         * @description Stop executing remaining unconfirmed shares without changing planned_shares.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2653,7 +2653,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Last Signal Plan Leg
-         * @description Append an immutable Manual ``REVERSAL`` event for the target active booked leg.
+         * @description Append an immutable Manual ``REVERSAL`` event for the target booked leg.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2880,7 +2880,7 @@ export interface paths {
         post: operations["portfolio_signals_record_veto"];
         /**
          * Delete Signal Veto
-         * @description Delete one exact-scope signal veto without affecting sibling strategies/accounts.
+         * @description Delete one exact-scope signal veto (never wipes sibling strategies/accounts).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -17874,6 +17874,12 @@ export interface components {
              * @default 1.0
              */
             max_position_weight: number | string;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /** Risk Rate */
             risk_rate: number | string;
             /** Stop Price */
@@ -20434,7 +20440,7 @@ export interface components {
         };
         /**
          * StopSignalPlanRemainingRequest
-         * @description Stop executing unconfirmed remaining shares without mutating ``planned_shares``.
+         * @description Stop executing unconfirmed remaining shares without changing planned_shares.
          */
         StopSignalPlanRemainingRequest: {
             /** Account Id */

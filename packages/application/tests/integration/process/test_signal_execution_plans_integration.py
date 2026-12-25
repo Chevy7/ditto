@@ -699,5 +699,120 @@ def test_r03_duplicate_undo_and_stop_remaining_and_cross_channel_statement_dedup
         assert stopped.plan.planned_shares == 700
         assert stopped.progress.stopped_remaining_shares == 300
         assert stopped.progress.actionable_remaining_shares == 0
+
+        # Same-key replay omitting previously non-empty note must fail with 409
+        with pytest.raises(AppConflictError, match="payload mismatch on note"):
+            service.undo_last_booked_leg(
+                UndoLastBookedLegCommand(
+                    plan_id="plan-r03",
+                    actor="trader",
+                    account_id="manual-1",
+                    expected_plan_version=v_before_undo,
+                    target_leg_id=leg2.leg_id,
+                    idempotency_key="idem-undo-leg2",
+                    note="",
+                )
+            )
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_unveto_legacy_plan_preserves_sibling_strategy_veto_and_rejects_sep(
+    tmp_path: Path,
+) -> None:
+    """C1.1/C1.4: Legacy plan veto/unveto never wipes sibling strategy vetoes."""
+    from ditto_application.processes.portfolio.signal_plans import VetoPlanAudit
+    from ditto_execution.signal_vetoes import SignalVetoInput
+    from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
+
+    pool, journal, plan_store, manual_handler, base_svc = _seed_trading_runtime(
+        tmp_path / "c1_veto_scope.sqlite",
+        initial_cash=Decimal("100000.00"),
+        initial_shares=Decimal("0"),
+        initial_price=Decimal("10.00"),
+    )
+    try:
+        veto_store = SQLiteSignalVetoStore(pool)
+        veto_store.init_schema()
+        service = SignalExecutionPlanService(
+            store=plan_store,
+            manual_ledger=ManualAccountCommandLedgerAdapter(
+                manual_handler, journal=journal
+            ),
+            veto_store=veto_store,
+            clock=lambda: datetime(2026, 6, 5, 10, 0, tzinfo=UTC),
+        )
+        # Reject reserved delimiter in signal_id
+        with pytest.raises(ValueError, match="::acct::"):
+            veto_store.record_signal_veto(
+                SignalVetoInput(
+                    signal_id="bad::acct::inject",
+                    strategy_id="strat-b",
+                    signal_date=date(2026, 6, 5),
+                    instrument_id=603501,
+                    ticker="603501.SH",
+                    direction="buy",
+                    signal_weight=0.1,
+                    reference_price=60.0,
+                    veto_reason_code="PA_EXHAUSTION",
+                    account_id="manual-1",
+                )
+            )
+        # Refuse unscoped delete_signal_vetoes
+        with pytest.raises(ValueError, match="requires signal_id or strategy_id"):
+            veto_store.delete_signal_vetoes(
+                signal_date=date(2026, 6, 5),
+                instrument_id=603501,
+                account_id="manual-1",
+            )
+        # Sibling strategy B veto on same date/instrument/account
+        veto_store.record_signal_veto(
+            SignalVetoInput(
+                signal_id="sig-b",
+                strategy_id="strat-b",
+                signal_date=date(2026, 6, 5),
+                instrument_id=603501,
+                ticker="603501.SH",
+                direction="sell",
+                signal_weight=0.2,
+                reference_price=60.0,
+                veto_reason_code="ICT_FVG",
+                account_id="manual-1",
+            )
+        )
+        # Legacy plan without signal_id / strategy_id
+        service.upsert_plan(
+            UpsertSignalPlanCommand(
+                plan_id="plan-legacy-veto",
+                account_id="manual-1",
+                signal_date="2026-06-05",
+                basis_close_date="2026-06-04",
+                earliest_executable_date="2026-06-05",
+                instrument_id=603501,
+                side="buy",
+                planned_shares=100,
+                plan_price=Decimal("60.00"),
+            )
+        )
+        service.veto_plan(
+            "plan-legacy-veto",
+            account_id="manual-1",
+            audit=VetoPlanAudit(
+                signal_id="sig-a",
+                strategy_id="strat-a",
+                veto_reason_code="WYCKOFF_UTAD",
+                ticker="603501.SH",
+            ),
+        )
+        service.unveto_plan("plan-legacy-veto", account_id="manual-1")
+        remaining = veto_store.list_signal_vetoes(
+            start_date=date(2026, 6, 5),
+            end_date=date(2026, 6, 5),
+            account_id="manual-1",
+        )
+        assert [r.strategy_id for r in remaining] == ["strat-b"]
+        assert remaining[0].signal_id == "sig-b"
+        _ = base_svc
     finally:
         pool.close_all()

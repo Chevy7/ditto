@@ -58,6 +58,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 			stop_price: 18,
 			max_position_weight: 0.25,
 			ticker: "688001.SH",
+			phase: "POST_CLOSE",
 		});
 		expect(sized.is_star_board).toBe(true);
 		expect(sized.lot_step).toBe(200);

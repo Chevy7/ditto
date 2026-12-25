@@ -721,8 +721,11 @@ def _filtered_runs(
         conditions.append("strategy_id = ?")
         params.append(strategy_id)
     if status is not None:
-        conditions.append("status = ?")
-        params.append(status)
+        if status == "active":
+            conditions.append("status IN ('pending', 'running')")
+        else:
+            conditions.append("status = ?")
+            params.append(status)
     if start_date is not None:
         conditions.append("started_at >= ?")
         params.append(start_date)

@@ -241,10 +241,18 @@ export interface BoardLotRules {
 	readonly priceIncrement: number;
 }
 
-/** Exact SSE/SZSE/BSE microstructure rules for minimum buy & incremental step. */
+/**
+ * Synchronous local preview mirror of `ditto_kernel.microstructure` lot & tick rules.
+ * Authoritative sizing, risk checks, and orders always validate on the server.
+ */
 export function resolveBoardLotRules(instrumentCode?: string | null, board?: string | null): BoardLotRules {
 	const code = (instrumentCode ?? "").trim().toUpperCase();
 	const upperBoard = (board ?? "").trim().toUpperCase();
+	const isConvertibleBond =
+		upperBoard === "CB" || upperBoard === "BOND" || /^(?:11|12)\d{4}(?:\.(?:SH|SZ))?$/u.test(code);
+	if (isConvertibleBond) {
+		return { minBuyQty: 10, buyStepQty: 10, isStarBoard: false, isBseBoard: false, priceIncrement: 0.001 };
+	}
 	const isStarBoard = upperBoard === "STAR" || code.startsWith("688") || code.startsWith("689");
 	const isBseBoard =
 		upperBoard === "BSE" ||

@@ -23,6 +23,7 @@ from ditto_execution.contracts import (
     OrderDraftBatchRecord,
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
+    SignalPlanMetadataRecord,
 )
 from ditto_execution.errors import ExecutionError, SignalPlanConflictError
 from ditto_execution.storage.sqlite.schema import SIGNAL_EXECUTION_PLANS_DDL
@@ -212,16 +213,9 @@ def _serialize_plan_payload(
 
 def _deserialize_plan_payload(
     raw: str | None,
-) -> tuple[
-    ConfirmedPendingLegRecord | None,
-    str | None,
-    str | None,
-    int,
-    str | None,
-    datetime | None,
-]:
+) -> tuple[ConfirmedPendingLegRecord | None, SignalPlanMetadataRecord]:
     if raw is None:
-        return None, None, None, 0, None, None
+        return None, SignalPlanMetadataRecord()
     data = cast(dict[str, Any], json_loads(raw))
     if "pending" in data or "meta" in data:
         pending_raw = data.get("pending")
@@ -239,15 +233,29 @@ def _deserialize_plan_payload(
         stopped_at_raw = meta.get("stopped_at")
         return (
             pending,
-            str(meta["signal_id"]) if meta.get("signal_id") is not None else None,
-            str(meta["strategy_id"]) if meta.get("strategy_id") is not None else None,
-            int(meta.get("stopped_remaining_shares") or 0),
-            (
-                str(meta["stopped_remaining_reason"])
-                if meta.get("stopped_remaining_reason") is not None
-                else None
+            SignalPlanMetadataRecord(
+                signal_id=(
+                    str(meta["signal_id"])
+                    if meta.get("signal_id") is not None
+                    else None
+                ),
+                strategy_id=(
+                    str(meta["strategy_id"])
+                    if meta.get("strategy_id") is not None
+                    else None
+                ),
+                stopped_remaining_shares=int(meta.get("stopped_remaining_shares") or 0),
+                stopped_remaining_reason=(
+                    str(meta["stopped_remaining_reason"])
+                    if meta.get("stopped_remaining_reason") is not None
+                    else None
+                ),
+                stopped_at=(
+                    datetime.fromisoformat(str(stopped_at_raw))
+                    if stopped_at_raw
+                    else None
+                ),
             ),
-            datetime.fromisoformat(str(stopped_at_raw)) if stopped_at_raw else None,
         )
     pending = ConfirmedPendingLegRecord(
         shares=int(data["shares"]),
@@ -255,7 +263,7 @@ def _deserialize_plan_payload(
         executed_at=str(data["executed_at"]),
         confirmed_at=datetime.fromisoformat(str(data["confirmed_at"])),
     )
-    return pending, None, None, 0, None, None
+    return pending, SignalPlanMetadataRecord()
 
 
 def _row_to_leg(row: tuple[Any, ...]) -> SignalPlanFillLegRecord:
@@ -279,14 +287,9 @@ def _row_to_plan(
 ) -> SignalExecutionPlanRecord:
     raw_ticker = str(row[6])
     ticker = "" if raw_ticker.startswith("UNKNOWN:") else raw_ticker
-    (
-        confirmed_pending,
-        signal_id,
-        strategy_id,
-        stopped_remaining_shares,
-        stopped_remaining_reason,
-        stopped_at,
-    ) = _deserialize_plan_payload(str(row[15]) if row[15] is not None else None)
+    confirmed_pending, meta = _deserialize_plan_payload(
+        str(row[15]) if row[15] is not None else None
+    )
     return SignalExecutionPlanRecord(
         plan_id=str(row[0]),
         account_id=str(row[1]),
@@ -310,11 +313,11 @@ def _row_to_plan(
         legs=legs,
         created_at=datetime.fromisoformat(str(row[16])),
         updated_at=datetime.fromisoformat(str(row[17])),
-        signal_id=signal_id,
-        strategy_id=strategy_id,
-        stopped_remaining_shares=stopped_remaining_shares,
-        stopped_remaining_reason=stopped_remaining_reason,
-        stopped_at=stopped_at,
+        signal_id=meta.signal_id,
+        strategy_id=meta.strategy_id,
+        stopped_remaining_shares=meta.stopped_remaining_shares,
+        stopped_remaining_reason=meta.stopped_remaining_reason,
+        stopped_at=meta.stopped_at,
     )
 
 

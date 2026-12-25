@@ -272,6 +272,17 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(starCdr.lotStep).toBe(200);
 		expect(starCdr.suggestedShares).toBe(250);
 
+		// Convertible bond 11*/12* uses min 10 / step 10 / tick 0.001
+		const cb = computeLocalPreTrade1R({
+			totalCapital: 100_000,
+			riskPct: 0.01,
+			entryPrice: 110,
+			stopPrice: 100,
+			instrumentCode: "113050.SH",
+		});
+		expect(cb.lotStep).toBe(10);
+		expect(cb.suggestedShares).toBe(100);
+
 		const onCalculateServer = vi.fn();
 		const onApplyToOrder = vi.fn();
 		render(

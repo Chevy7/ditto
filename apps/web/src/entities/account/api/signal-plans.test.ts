@@ -330,24 +330,24 @@ describe("signal-plans API adapter", () => {
 		expect(paperNone.paperOptions).toHaveLength(1);
 
 		// Verify stop-remaining & atomic veto/unveto payload paths
-		let stopSeen = false;
-		let vetoSeen = false;
-		let unvetoSeen = false;
+		let stopBody: unknown = null;
+		let vetoBody: unknown = null;
+		let unvetoBody: unknown = null;
 		server.use(
-			http.post("/api/v1/portfolio/signal-plans/plan-1/stop-remaining", () => {
-				stopSeen = true;
+			http.post("/api/v1/portfolio/signal-plans/plan-1/stop-remaining", async ({ request }) => {
+				stopBody = await request.json();
 				return HttpResponse.json({
 					data: { plan_id: "plan-1", stopped_remaining_shares: 300 },
 				});
 			}),
-			http.post("/api/v1/portfolio/signal-plans/plan-1/veto", () => {
-				vetoSeen = true;
+			http.post("/api/v1/portfolio/signal-plans/plan-1/veto", async ({ request }) => {
+				vetoBody = await request.json();
 				return HttpResponse.json({
 					data: { plan_id: "plan-1", status: "vetoed" },
 				});
 			}),
-			http.post("/api/v1/portfolio/signal-plans/plan-1/unveto", () => {
-				unvetoSeen = true;
+			http.post("/api/v1/portfolio/signal-plans/plan-1/unveto", async ({ request }) => {
+				unvetoBody = await request.json();
 				return HttpResponse.json({
 					data: { plan_id: "plan-1", status: "pending" },
 				});
@@ -358,7 +358,11 @@ describe("signal-plans API adapter", () => {
 			account_id: "manual-live",
 			expected_plan_version: 2,
 		});
-		expect(stopSeen).toBe(true);
+		expect(stopBody).toEqual({
+			reason: "stopped",
+			account_id: "manual-live",
+			expected_plan_version: 2,
+		});
 
 		await vetoSignalPlan("plan-1", {
 			account_id: "manual-live",
@@ -371,10 +375,19 @@ describe("signal-plans API adapter", () => {
 			note: "skip",
 			ticker: "600519.SH",
 		});
+		expect(vetoBody).toMatchObject({
+			account_id: "manual-live",
+			expected_plan_version: 2,
+			signal_id: "sig-1",
+			strategy_id: "strat-1",
+			veto_reason_code: "ICT_LiquiditySweep",
+			veto_tags: ["ICT_FVG"],
+			note: "skip",
+			ticker: "600519.SH",
+		});
 		await vetoSignalPlan("plan-1", {});
 		await unvetoSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 3 });
-		expect(vetoSeen).toBe(true);
-		expect(unvetoSeen).toBe(true);
+		expect(unvetoBody).toEqual({ account_id: "manual-live", expected_plan_version: 3 });
 
 		let deleteSeen = false;
 		server.use(
