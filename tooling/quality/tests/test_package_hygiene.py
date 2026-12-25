@@ -199,6 +199,7 @@ def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:
         "packages/application/src/ditto_application/queries/artifact_utils.py",
         "packages/application/src/ditto_application/queries/_lake_helpers.py",
         "apps/backend/src/ditto_apps/api/routes/_factor_common.py",
+        "apps/backend/src/ditto_apps/api/routes/_factor_commons.py",
         "packages/platform/src/ditto_platform/foundation/util/dates.py",
     ):
         p = tmp_path / rel_bad
@@ -223,6 +224,7 @@ def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:
         "artifact_utils.py",
         "_lake_helpers.py",
         "_factor_common.py",
+        "_factor_commons.py",
         "foundation/util/dates.py",
     ):
         assert any(

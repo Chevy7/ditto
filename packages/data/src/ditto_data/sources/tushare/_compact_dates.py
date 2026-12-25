@@ -1,4 +1,4 @@
-"""Tushare source 内部共享工具函数."""
+"""Tushare YYYYMMDD 紧凑日期格式转换."""
 
 from __future__ import annotations
 

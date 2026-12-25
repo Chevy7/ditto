@@ -31,6 +31,7 @@ from ditto_features.panel.strategy_dependencies import (
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.scalars import finite_float as safe_float
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEventJournalPort,
@@ -54,7 +55,6 @@ from ditto_application.queries._lake_frames import (
     load_instrument_master,
     query_recent_with_fallback,
     resolve_default_clock,
-    safe_float,
     shift_date_clamped,
 )
 from ditto_application.queries.dividend_actions import (

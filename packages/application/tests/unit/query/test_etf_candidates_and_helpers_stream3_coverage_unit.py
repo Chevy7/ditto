@@ -20,7 +20,6 @@ from ditto_application.queries._lake_frames import (
     query_recent_with_fallback,
     resolve_default_clock,
     resolve_latest_watermark_clock,
-    safe_float,
     safe_int,
     subtract_years,
 )
@@ -52,6 +51,7 @@ from ditto_features.market_context.macro_quadrants import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.scalars import finite_float as safe_float
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
     LakeV2Fixture,

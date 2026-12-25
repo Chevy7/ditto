@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 
 import pytest
 from ditto_kernel.scalars import (
@@ -14,7 +14,18 @@ from ditto_kernel.scalars import (
 )
 
 
-def test_finite_float_handles_numbers_bools_and_non_finite() -> None:
+class _UnresolvedTz(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+
+def test_finite_float_handles_numbers_bools_overflow_and_non_finite() -> None:
     assert finite_float(3) == 3.0
     assert finite_float(1.25) == 1.25
     assert finite_float(0) == 0.0
@@ -23,6 +34,7 @@ def test_finite_float_handles_numbers_bools_and_non_finite() -> None:
     assert finite_float(False) is None
     assert finite_float(math.nan) is None
     assert finite_float(math.inf) is None
+    assert finite_float(10**400) is None
     assert finite_float("1.25") is None
 
 
@@ -44,6 +56,11 @@ def test_require_utc_datetime_normalizes_offset_and_rejects_naive() -> None:
     err_msg = "created_at must be a timezone-aware datetime"
     with pytest.raises(ValueError, match=err_msg):
         require_utc_datetime(datetime(2026, 12, 25, 15, 0), field_name="created_at")
+    with pytest.raises(ValueError, match=err_msg):
+        require_utc_datetime(
+            datetime(2026, 12, 25, 15, 0, tzinfo=_UnresolvedTz()),
+            field_name="created_at",
+        )
     with pytest.raises(ValueError, match=err_msg):
         require_utc_datetime("2026-12-25T15:00:00Z", field_name="created_at")
 

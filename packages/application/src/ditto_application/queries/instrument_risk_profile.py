@@ -23,6 +23,7 @@ from ditto_features.market_context.etf_rotation import resolve_lagged_etf_premiu
 from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.scalars import finite_float as safe_float
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import (
@@ -30,7 +31,6 @@ from ditto_application.queries._lake_frames import (
     list_visible_instrument_dq_anomalies,
     query_recent_with_fallback,
     resolve_default_clock,
-    safe_float,
     shift_date_clamped,
 )
 

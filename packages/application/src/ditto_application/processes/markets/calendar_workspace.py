@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -27,6 +26,7 @@ from ditto_execution.contracts import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.scalars import finite_float as _safe_float
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -159,15 +159,6 @@ class UpdateCalendarCustomEventCommand:
     instrument_id: int | None = None
     clear_instrument_id: bool = False
     notes: str | None = None
-
-
-def _safe_float(value: object) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        f = float(value)
-        return f if math.isfinite(f) else None
-    return None
 
 
 def _parse_date(raw: object) -> date | None:

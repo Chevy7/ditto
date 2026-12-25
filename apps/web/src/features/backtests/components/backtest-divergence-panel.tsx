@@ -422,16 +422,14 @@ export function BacktestDivergencePanel({
 	}, [analysis?.aligned_series, benchMap]);
 
 	const zoomCalendarData = useMemo(() => {
-		const indices = fullCalendarData.dates
-			.map((d, idx) => ({ d, idx }))
-			.filter(({ d }) => (!zoomStart || d >= zoomStart) && (!zoomEnd || d <= zoomEnd))
-			.map(({ idx }) => idx);
-		const target = indices.length > 0 ? indices : fullCalendarData.dates.map((_, idx) => idx);
+		const indexedDates = fullCalendarData.dates.map((d, idx) => ({ d, idx }));
+		const filtered = indexedDates.filter(({ d }) => (!zoomStart || d >= zoomStart) && (!zoomEnd || d <= zoomEnd));
+		const target = filtered.length > 0 ? filtered : indexedDates;
 		return {
-			dates: target.map((i) => fullCalendarData.dates[i] ?? ""),
-			baselineVals: target.map((i) => fullCalendarData.baselineVals[i] ?? null),
-			variantVals: target.map((i) => fullCalendarData.variantVals[i] ?? null),
-			benchmarkVals: target.map((i) => fullCalendarData.benchmarkVals[i] ?? null),
+			dates: target.map(({ d }) => d),
+			baselineVals: target.map(({ idx }) => fullCalendarData.baselineVals[idx] ?? null),
+			variantVals: target.map(({ idx }) => fullCalendarData.variantVals[idx] ?? null),
+			benchmarkVals: target.map(({ idx }) => fullCalendarData.benchmarkVals[idx] ?? null),
 		};
 	}, [fullCalendarData, zoomEnd, zoomStart]);
 

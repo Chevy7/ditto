@@ -7,7 +7,7 @@ from collections.abc import Callable
 import polars as pl
 
 from ditto_features.expression.ast import ExpressionNode
-from ditto_features.expression.codegen._polars_expr_ops import read_window_at
+from ditto_features.expression.codegen._ast_arg_readers import read_window_at
 from ditto_features.expression.diagnostics import make_compile_error
 
 __all__ = ["compile_time_series_special"]

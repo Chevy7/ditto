@@ -1,4 +1,4 @@
-"""工具函数模块."""
+"""平台基础日期规范化、原子文件 I/O 与 JSON 编解码原语."""
 
 from ditto_platform.foundation.primitives.dates import DateInput, normalize_date
 from ditto_platform.foundation.primitives.io import (

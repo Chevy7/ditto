@@ -346,14 +346,14 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 ### 6.4 Helper/Utils 分词级零白名单封口与微原语正向归口
 
-`tooling/quality/package_hygiene.py` 对目录名与模块 stem 按 `[_-]+` 分词，**零白名单拦截任何包含 `helper`、`helpers`、`util`、`utils` 或 `common` 词元的生产模块**（彻底封死单数 `util/`、前导下划线 `_helpers.py` / `_utils.py` / `_common.py` 及复合后缀 `*_helpers.py` / `*_utils.py`）。封禁盲盒命名并非禁止代码复用：满 2 处重复的微原语严禁跨文件复制粘贴，应按具体职责沉入 `ditto_kernel.scalars`、`ditto_platform.foundation.primitives`、`ditto_platform.foundation.storage.row_codec` 或所属子域具名叶模块。
+`tooling/quality/package_hygiene.py` 对目录名与模块 stem 按 `[_-]+` 分词，**零白名单拦截任何包含 `helper`、`helpers`、`util`、`utils`、`common` 或 `commons` 词元的生产模块**（彻底封死单数 `util/`、前导下划线 `_helpers.py` / `_utils.py` / `_common.py` 及复合后缀 `*_helpers.py` / `*_utils.py`）。封禁盲盒命名并非禁止代码复用：满 2 处重复的微原语严禁跨文件复制粘贴，应按具体职责沉入 `ditto_kernel.scalars`、`ditto_platform.foundation.primitives`、`ditto_platform.foundation.storage.row_codec` 或所属子域具名叶模块。
 
 | 禁止（静态门禁分词直接阻断） | 推荐（明确职责命名与归口） |
 |---|---|
-| `utils/ticker_utils.py` / `tushare/_utils.py` | `ticker_format.py` / `tushare/_frame_coercion.py` |
+| `utils/ticker_utils.py` / `tushare/_utils.py` | `identifier.py` / `tushare/_compact_dates.py` |
 | `foundation/util/json_codec.py` | `foundation/primitives/json_codec.py` / `storage/row_codec.py` |
-| `models/common.py` / `routes/_factor_common.py` | `models/envelope.py` / `routes/_factor_route_errors.py` |
-| `codegen/_helpers.py` / `queries/_lake_helpers.py` | `codegen/_polars_expr_ops.py` / `queries/_lake_frames.py` |
+| `models/common.py` / `routes/_factor_common.py` | `models/envelope.py` / `api/query_clock.py` |
+| `codegen/_helpers.py` / `queries/_lake_helpers.py` | `codegen/_ast_arg_readers.py` / `queries/_lake_frames.py` |
 
 ### 6.5 Public/Internal 边界
 
@@ -533,7 +533,7 @@ route 只做薄适配。若 route 中出现超过少量分支的业务计算，�
 | `apps.api.routes` 禁止依赖 `ditto_data.services` / `ditto_data.storage` / 物理存储 | route 保持传输适配 | **已添加** ✅（`local-228` `Z5`） |
 | `application.providers` 禁止读取 `os.environ` | 配置入口集中 | **已添加** ✅ |
 | `data.storage` 只允许依赖明确的 storage model/contracts | 收紧 storage-model 豁免 | 待添加 |
-| `helpers/utils/common`、`*_v2/*_v3`、冲刺代号与非 Tushare `ts_code` 零白名单封禁 | 防止无语义目录、版本后缀与供应商字段泄漏 | **零白名单硬门禁已封口** ✅（`local-228` `Z4–Z6`） |
+| `helper(s)/util(s)/common(s)`、`*_v2/*_v3`、冲刺代号与非 Tushare `ts_code` 零白名单封禁 | 防止无语义目录、版本后缀与供应商字段泄漏 | **分词级零白名单硬门禁已封口** ✅ |
 
 个人量化工作站演进同时严守**反过度设计六不红线**（不拆微服务/外部库、不做前端自由拼窗/可视化连线 DAG、不搞多租户滚动升级兼容队列、不预抽单实现空接口、不将回测高速模拟账户强塞进 `Manual` 逐笔事件税务重放、冻结自研 `tooling/` 框架功能规模）。
 
@@ -589,7 +589,7 @@ Ditto 当前已经有较强的分层和门禁。下一阶段要解决的是“�
 按[测试指南](../engineering/testing.md)选择。以当前执行结果为准，不复用旧 T0 通过计数。
 
 **功能性检查**：
-- Observability, dependency & naming hygiene: OpenTelemetry SDK（`local-223`）、`orjson`（`local-225`）与 `jinja2`（`local-228` `Z4`）已彻底退役；`tooling/quality/package_hygiene.py`（**零历史 `_LEGACY_*` 白名单棘轮**）与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`/`orjson`/`jinja2`、业务模块标准库 `logging`、裸 `loguru`、`ditto_backtest -> ditto_data`、`ditto_apps.api.routes -> ditto_data`/物理存储、非 `DittoError` 异常、`helpers/utils/common` 模块、`*_v2/*_v3`/冲刺代号文件名及非 `ditto_data/sources/tushare/` 目录的 `ts_code`，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
+- Observability, dependency & naming hygiene: OpenTelemetry SDK（`local-223`）、`orjson`（`local-225`）与 `jinja2`（`local-228` `Z4`）已彻底退役；`tooling/quality/package_hygiene.py`（**零历史 `_LEGACY_*` 白名单棘轮**）与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`/`orjson`/`jinja2`、业务模块标准库 `logging`、裸 `loguru`、`ditto_backtest -> ditto_data`、`ditto_apps.api.routes -> ditto_data`/物理存储、非 `DittoError` 异常、`helper(s)/util(s)/common(s)` 分词级模糊模块、`*_v2/*_v3`/冲刺代号文件名及非 `ditto_data/sources/tushare/` 目录的 `ts_code`，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
 - Web FSD & `queryOptions` hygiene: `apps/web/dependency-cruiser.config.mjs`、`apps/web/biome.json` 与 `tooling/quality/frontend_gates.mjs` 强制五层单向流、零裸色令牌、生产源码零非空强断（`noNonNullAssertion: "error"`）、`src/api/` 外零 `as unknown as` 双重强转、Feature Barrel 禁泄 `*Request/*Response` Wire DTO 及全站 100% `queryOptions()` 工厂调用（禁止组件/Hook 内联 `useQuery({...})`）
 - DQ settings: `config_root` injected via DI, path resolution independent of process CWD
 - Expression contracts: types owned by `expression.contracts`, factor panel & AST dependency extractors import directly from canonical leaf modules

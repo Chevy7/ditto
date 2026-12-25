@@ -284,7 +284,7 @@ describe("paper account typed API boundary", () => {
 		vi.stubGlobal("fetch", suggFetch);
 		await fetchPaperSignalSuggestions("paper-s-1", "2026-09-04");
 
-		const orderFetch = respondWith({ status: "created" }, 201);
+		const orderFetch = respondWith({ status: "created", order_status: "filled", reality_status: "filled" }, 201);
 		vi.stubGlobal("fetch", orderFetch);
 		const opBody: OperatePaperOrderRequest = {
 			assumption: { assumption_id: "a1", reference_price_field: "open", slippage_bps: 5, version: 1 },
@@ -343,12 +343,51 @@ describe("paper account typed API boundary", () => {
 			idempotency_key: "op-3",
 			market: marketWithoutCutoff,
 		});
+		const pauseFetch = respondWith({ action: "pause", session: { session_id: "paper-s-1" }, status: "created" }, 200);
+		vi.stubGlobal("fetch", pauseFetch);
+		await pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "done" });
 		const opFetch = respondWith({ status: "created" }, 200);
 		vi.stubGlobal("fetch", opFetch);
-		await pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "done" });
 		await reconcilePaperSession("paper-s-1", { idempotency_key: "rec-1" });
 		await recoverPaperSession("paper-s-1", { idempotency_key: "recov-1" });
 		expect(orderFetch).toHaveBeenCalledTimes(3);
-		expect(opFetch).toHaveBeenCalledTimes(3);
+		expect(pauseFetch).toHaveBeenCalledTimes(1);
+		expect(opFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("fails closed when paper session command or execution receipt carries unknown status enums", async () => {
+		vi.stubGlobal(
+			"fetch",
+			respondWith({ action: "bogus_action", session: { session_id: "paper-s-1" }, status: "created" }, 200),
+		);
+		await expect(pausePaperSession("paper-s-1", { idempotency_key: "pause-bad", reason: "x" })).rejects.toThrow(
+			/Unexpected paper session command action/,
+		);
+
+		vi.stubGlobal(
+			"fetch",
+			respondWith(
+				{
+					session: { session_id: "paper-s-1" },
+					latest_reconciliation: null,
+					executions: [{ status: "created", order_status: "unknown_order_state", reality_status: "filled" }],
+				},
+				200,
+			),
+		);
+		await expect(fetchPaperSession("paper-s-1")).rejects.toThrow(/Unexpected paper order status/);
+
+		vi.stubGlobal(
+			"fetch",
+			respondWith(
+				{
+					session: { session_id: "paper-s-1" },
+					latest_reconciliation: null,
+					executions: [{ status: "created", order_status: "filled", reality_status: "unknown_reality" }],
+				},
+				200,
+			),
+		);
+		await expect(fetchPaperSession("paper-s-1")).rejects.toThrow(/Unexpected paper reality status/);
 	});
 });

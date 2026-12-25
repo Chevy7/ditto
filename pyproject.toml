@@ -210,7 +210,6 @@ unfixable = []
 
 # 测试文件 - 最宽松（所有 tests/ 目录通用）
 "**/tests/**/*.py" = [
-    "PLR2004",
     "PLR0913",
     "S101",
     "S106",
@@ -245,7 +244,7 @@ unfixable = []
 "apps/backend/src/ditto_apps/models/market.py" = ["RUF001"]
 
 # E2E 测试
-"apps/backend/tests/e2e/*.py" = ["S101", "PLR2004", "D", "ANN", "E501"]
+"apps/backend/tests/e2e/*.py" = ["S101", "D", "ANN", "E501"]
 
 # --- Ruff Formatter (格式化器) 配置 ---
 [tool.ruff.format]
@@ -264,7 +263,6 @@ suppress-dummy-args = true
 max-statements = 80
 max-args = 9
 max-branches = 12
-max-returns = 6
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

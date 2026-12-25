@@ -55,7 +55,7 @@
 ## Naming & Boundary Hygiene
 
 - 专有缩写保持全大写：`ETF`、`FX`、`API`、`SQL`、`DQ`、`PIT`、`HTTP`。
-- `tooling/quality/package_hygiene.py` 在**零历史白名单豁免**下硬门禁封禁：`helper(s)` / `util(s)` / `common` 分词级模糊模块或目录名（含 `_helpers` / `util` / `*_utils` 变体）、`*_v2` / `*_v3` 与冲刺代号文件名、非 `DittoError` 异常基类、非 `ditto_data/sources/tushare/` 目录的 `ts_code` 标识符、`ditto_backtest` 导入 `ditto_data`/裸 `loguru`，以及 `ditto_apps.api.routes` 越层直连 `ditto_data`/物理存储；前端 `apps/web/biome.json` 与 `tooling/quality/frontend_gates.mjs` 强制生产源码零 `x!` 非空强断、`src/api/` 外零 `as unknown as` 双重强转及全站取数 100% 走 `queries/*.ts` `queryOptions()` 工厂。
+- `tooling/quality/package_hygiene.py` 在**零历史白名单豁免**下硬门禁封禁：`helper(s)` / `util(s)` / `common(s)` 分词级模糊模块或目录名（含 `_helpers` / `util` / `*_utils` 变体）、`*_v2` / `*_v3` 与冲刺代号文件名、非 `DittoError` 异常基类、非 `ditto_data/sources/tushare/` 目录的 `ts_code` 标识符、`ditto_backtest` 导入 `ditto_data`/裸 `loguru`，以及 `ditto_apps.api.routes` 越层直连 `ditto_data`/物理存储；前端 `apps/web/biome.json` 与 `tooling/quality/frontend_gates.mjs` 强制生产源码零 `x!` 非空强断、`src/api/` 外零 `as unknown as` 双重强转及全站取数 100% 走 `queries/*.ts` `queryOptions()` 工厂。
 - 修改跨模块导入后必须运行 `task arch-check`（前端含 `task web-architecture`）；严禁使用 `TYPE_CHECKING`、延迟导入、re-export、`type: ignore` 或宽泛 `noqa` 掩盖边界问题。
 
 ## 验证入口

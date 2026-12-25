@@ -18,7 +18,10 @@ def finite_float(value: object) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int | float):
-        converted = float(value)
+        try:
+            converted = float(value)
+        except OverflowError:
+            return None
         return converted if math.isfinite(converted) else None
     return None
 
@@ -32,7 +35,11 @@ def require_unpadded_text(value: object, *, field_name: str) -> str:
 
 def require_utc_datetime(value: object, *, field_name: str) -> datetime:
     """Require a timezone-aware ``datetime`` and normalize it to UTC."""
-    if not isinstance(value, datetime) or value.tzinfo is None:
+    if (
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+    ):
         raise ValueError(f"{field_name} must be a timezone-aware datetime")
     return value.astimezone(UTC)
 

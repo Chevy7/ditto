@@ -33,7 +33,7 @@ from ditto_application.processes.research.factor_lab import (
 )
 from fastapi import APIRouter, Request
 
-from ditto_apps.api.routes._factor_route_errors import resolve_window_clock
+from ditto_apps.api.query_clock import resolve_window_clock
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveRequest,

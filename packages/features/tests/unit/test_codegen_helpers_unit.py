@@ -1,4 +1,4 @@
-"""Unit tests for expression/codegen/_helpers.py.
+"""Unit tests for expression/codegen/_ast_arg_readers.py.
 
 Tests read_int_literal, read_float_literal, require_positive, and
 read_window_at with various input types and edge cases.
@@ -16,7 +16,7 @@ from ditto_features.expression.ast import (
     NumberNode,
     StringNode,
 )
-from ditto_features.expression.codegen._polars_expr_ops import (
+from ditto_features.expression.codegen._ast_arg_readers import (
     read_float_literal,
     read_int_literal,
     read_window_at,

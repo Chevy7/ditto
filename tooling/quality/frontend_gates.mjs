@@ -316,6 +316,27 @@ function hasTsImportType(source, ext) {
 	return false;
 }
 
+const NON_CAST_EXPR_WRAPPERS = new Set([
+	"ParenthesisExpression",
+	"TsSatisfiesExpression",
+	"TsNonNullExpression",
+	"TsInstantiation",
+	"TsConstAssertion",
+]);
+
+function isTopUnknownTypeNode(typeNode) {
+	let cur = typeNode;
+	while (cur && typeof cur === "object" && cur.type === "TsParenthesizedType") {
+		cur = cur.typeAnnotation;
+	}
+	if (!cur || typeof cur !== "object") return false;
+	if (cur.type === "TsKeywordType" && cur.kind === "unknown") return true;
+	if (cur.type === "TsUnionType" && Array.isArray(cur.types)) {
+		return cur.types.some((branch) => isTopUnknownTypeNode(branch));
+	}
+	return false;
+}
+
 export function findDoubleUnknownCasts(source, ext = ".ts") {
 	if (!TS_EXTS.has(ext) || !source.includes("unknown")) return [];
 	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
@@ -341,14 +362,13 @@ export function findDoubleUnknownCasts(source, ext = ".ts") {
 		if (Array.isArray(n)) { stack.push(...n); continue; }
 		if (n.type === "TsAsExpression" || n.type === "TsTypeAssertion") {
 			let inner = n.expression;
-			while (inner && typeof inner === "object" && inner.type === "ParenthesisExpression") {
+			while (inner && typeof inner === "object" && NON_CAST_EXPR_WRAPPERS.has(inner.type)) {
 				inner = inner.expression;
 			}
 			if (
 				inner &&
 				(inner.type === "TsAsExpression" || inner.type === "TsTypeAssertion") &&
-				inner.typeAnnotation?.type === "TsKeywordType" &&
-				inner.typeAnnotation.kind === "unknown"
+				isTopUnknownTypeNode(inner.typeAnnotation)
 			) {
 				lines.push(lineOf(n.span?.start));
 			}

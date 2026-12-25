@@ -6,8 +6,10 @@ from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from ditto_kernel.query_clock import QueryPhase
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import Header
+
+from ditto_apps.errors import UnprocessableEntityError
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -27,6 +29,7 @@ __all__ = [
     "clock_daily_end_bound",
     "clock_to_close_cutoff",
     "clock_to_shanghai_cutoff",
+    "resolve_window_clock",
 ]
 
 
@@ -58,3 +61,17 @@ def clock_daily_end_bound(
     if requested_end is None:
         return clock_bound
     return min(requested_end, clock_bound)
+
+
+def resolve_window_clock(
+    start_date: date,
+    end_date: date,
+    as_of_date: date | None,
+) -> QueryClock:
+    """Validate ``start_date <= end_date`` and build the PIT QueryClock."""
+    if start_date > end_date:
+        raise UnprocessableEntityError(
+            "start_date must be on or before end_date",
+            error_code="INVALID_DATE_RANGE",
+        )
+    return QueryClock.post_close(as_of_date or end_date)

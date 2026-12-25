@@ -227,7 +227,7 @@ export function FactorQuadrantDiagnostics({
 		const specs: CockpitSeriesSpec[] = Object.entries(result.quantileNav).map(([key, values], index) => ({
 			id: `quantile-${key}`,
 			label: key,
-			color: QUANTILE_COLORS[index % QUANTILE_COLORS.length] ?? QUANTILE_COLORS[0] ?? "var(--chart-run-1)",
+			color: QUANTILE_COLORS[index % QUANTILE_COLORS.length] ?? QUANTILE_COLORS[0],
 			lineWidth: index === Object.keys(result.quantileNav).length - 1 ? 2 : 1,
 			bars: times.map((time, idx) => ({ time, close: values[idx] ?? null, volume: null })),
 			format: (v) => v.toFixed(3),

@@ -52,7 +52,7 @@ export function FatTailHistogram({
 
 		const xScale = createLinearScale({ domain: [minVal, maxVal], range: [PAD_L, PAD_L + plotW] });
 		const yScale = createLinearScale({ domain: [0, maxCount], range: [PAD_T + plotH, PAD_T] });
-		return { xScale, yScale, maxCount };
+		return { xScale, yScale, maxCount, firstX0: first.x0, lastX1: last.x1 };
 	}, [bins, var95, cvar99, cornishFisherVar95, plotW, plotH]);
 
 	if (!layout || bins.length === 0) {
@@ -212,7 +212,7 @@ export function FatTailHistogram({
 
 				{/* X-axis edge ticks */}
 				<text x={PAD_L} y={height - 6} fontSize="12" fill="var(--text-tertiary)" className="font-tabular">
-					{((bins[0]?.x0 ?? 0) * 100).toFixed(1)}%
+					{(layout.firstX0 * 100).toFixed(1)}%
 				</text>
 				<text
 					x={zeroX}
@@ -232,7 +232,7 @@ export function FatTailHistogram({
 					fill="var(--text-tertiary)"
 					className="font-tabular"
 				>
-					{((bins.at(-1)?.x1 ?? 0) * 100).toFixed(1)}%
+					{(layout.lastX1 * 100).toFixed(1)}%
 				</text>
 			</svg>
 		</div>

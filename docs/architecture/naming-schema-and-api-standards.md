@@ -155,7 +155,7 @@
    - **自有接缝零蒙眼布**：自有包与模块间禁止使用 `object` + `getattr(x, "field", default)` 静默兜底、禁止在 `src/api/` 传输基座外使用 `as unknown as T` 双重强转（由 `tooling/quality/frontend_gates.mjs` SWC AST 硬门禁拦截）、禁止在前端生产源码使用 `x!` 非空强断（由 `apps/web/biome.json` `noNonNullAssertion: "error"` 硬门禁拦截）。
 4. **扁平控制流与微原语按职责归口**：
    - 用入口扁平卫语句（Early Return）与穷尽 `match / switch` 压平嵌套深度；仅提取输入输出自包含的子函数，不为凑圈复杂度切出靠长参数与位置多元组通信的连体私有函数，也不写仅复述函数签名的机械 Docstring。
-   - **禁止盲盒命名 ≠ 禁止共享小函数**：`package_hygiene.py` 按 `[_-]+` 分词零容忍封禁 `helper(s) / util(s) / common`（含 `_helpers`、`util`、`*_utils` 等一切变体），但**同样禁止跨文件复制粘贴同类微转换函数**；满 2 处重复的基础原语按具体职责归入以下三个标准落脚点：
+   - **禁止盲盒命名 ≠ 禁止共享小函数**：`package_hygiene.py` 按 `[_-]+` 分词零容忍封禁 `helper(s) / util(s) / common(s)`（含 `_helpers`、`util`、`*_utils` 等一切变体），但**同样禁止跨文件复制粘贴同类微转换函数**；满 2 处重复的基础原语按具体职责归入以下三个标准落脚点：
      - **零 I/O 跨领域标量与时间校验** → `ditto_kernel.scalars`（如 `finite_float`、`require_unpadded_text`、`require_utc_datetime`、`require_calendar_date`）；
-     - **平台编解码与 SQLite 严格行解码** → `ditto_platform.foundation.primitives`（`dates` / `io` / `json_codec`）与 `ditto_platform.foundation.storage.row_codec`（`row_int` / `row_opt_float` / `row_opt_str`），API DTO 校验归 `ditto_apps.models._iso_dates`；
-     - **单一子包内多文件共享的局部校验/算子** → 该子包下按职责命名的私有叶模块（如 `_polars_expr_ops.py`、`_fetcher_primitives.py`、`_lake_frames.py`）。
+     - **平台编解码与 SQLite 严格行解码** → `ditto_platform.foundation.primitives`（`dates` / `io` / `json_codec`）与 `ditto_platform.foundation.storage.row_codec`（`row_int` / `row_opt_float` / `row_opt_str` / `row_str`），API DTO 校验归 `ditto_apps.models._iso_dates`；
+     - **单一子包内多文件共享的局部校验/算子** → 该子包下按职责命名的私有叶模块（如 `_ast_arg_readers.py`、`_fetcher_primitives.py`、`_lake_frames.py`）。

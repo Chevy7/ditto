@@ -185,7 +185,18 @@ describe("frontend regex gates", () => {
 				assert.ok(errs.some((e) => e.includes("bad-queries.ts:1:") && e.includes("forbidden inside queries/")));
 			},
 		);
-		assert.deepEqual(findDoubleUnknownCasts("const x = (raw as unknown) as Foo;\nconst y = raw as Foo;\n"), [1]);
+		assert.deepEqual(
+			findDoubleUnknownCasts(
+				[
+					"const a = (raw as unknown) as Foo;",
+					"const b = raw as (unknown) as Foo;",
+					"const c = raw as (unknown | string) as Foo;",
+					"const d = (raw as unknown satisfies unknown) as Foo;",
+					"const ok = raw as Foo;",
+				].join("\n"),
+			),
+			[1, 2, 3, 4],
+		);
 		await withFixtureWeb(
 			{
 				"src/features/portfolio/api/bad-cast.ts": "export const x = ({} as unknown as { id: string });\n",

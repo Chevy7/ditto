@@ -63,7 +63,7 @@ _SPRINT_CODENAME_STEM_RE: Final = re.compile(
 )
 _TUSHARE_ADAPTER_PREFIX: Final = "packages/data/src/ditto_data/sources/tushare/"
 _VAGUE_NAMESPACE_TOKENS: Final = frozenset(
-    {"common", "helper", "helpers", "util", "utils"}
+    {"common", "commons", "helper", "helpers", "util", "utils"}
 )
 _NAMESPACE_TOKEN_SPLIT_RE: Final = re.compile(r"[_-]+")
 
@@ -455,8 +455,8 @@ def check_vague_helper_modules(root: Path = ROOT) -> list[str]:
         if hit is not None:
             errs.append(
                 f"{rel}: vague namespace token {hit!r} (helper/helpers/util/utils/"
-                "common) is forbidden; place shared micro-primitives in a "
-                "duty-named leaf module (e.g. row_codec, scalars, market_time, "
+                "common/commons) is forbidden; place shared micro-primitives in a "
+                "duty-named leaf module (e.g. row_codec, scalars, market_timezone, "
                 "or <subpkg>/_validation)"
             )
     return sorted(errs)
