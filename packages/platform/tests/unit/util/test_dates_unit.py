@@ -3,7 +3,7 @@
 from datetime import date, datetime
 
 import pytest
-from ditto_platform.foundation.util.dates import normalize_date
+from ditto_platform.foundation.primitives.dates import normalize_date
 
 
 class TestNormalizeDate:

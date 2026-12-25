@@ -104,10 +104,7 @@ export function StatHeatmapGrid({
 		clampedHoveredCell ??
 		clampedActiveCell ??
 		(rowLabels.length > 0 && colLabels.length > 0 ? clampedFocusedCell : null);
-	const inspectCell =
-		inspectTarget && cells[inspectTarget.row]?.[inspectTarget.col]
-			? cells[inspectTarget.row]![inspectTarget.col]!
-			: null;
+	const inspectCell = inspectTarget ? (cells[inspectTarget.row]?.[inspectTarget.col] ?? null) : null;
 
 	const moveFocus = useCallback(
 		(nextRow: number, nextCol: number) => {

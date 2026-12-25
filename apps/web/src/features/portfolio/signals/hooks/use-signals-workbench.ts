@@ -300,11 +300,12 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 					...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
 				};
 			});
+			const onlyOption = strategyFilterOptions.length === 1 ? strategyFilterOptions[0] : undefined;
 			const singleStrategyId =
 				strategyFilter && !strategyFilter.startsWith("portfolio:")
 					? strategyFilter
-					: strategyFilterOptions.length === 1 && !strategyFilterOptions[0]!.isPortfolio
-						? strategyFilterOptions[0]!.id
+					: onlyOption && !onlyOption.isPortfolio
+						? onlyOption.id
 						: undefined;
 			const preOpenAsOfDate = clockMode === "live" ? shanghaiTodayIso() : signalDate;
 			const res = await runSignalsPreOpenCheck({

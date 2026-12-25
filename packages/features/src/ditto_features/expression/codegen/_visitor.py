@@ -23,7 +23,7 @@ from ditto_features.expression.ast import (
     UnaryOpNode,
 )
 from ditto_features.expression.codegen._builders import compile_call
-from ditto_features.expression.codegen._helpers import read_window_at
+from ditto_features.expression.codegen._polars_expr_ops import read_window_at
 from ditto_features.expression.contracts import UNQUALIFIED_SECTION_CLOCK
 from ditto_features.expression.diagnostics import Span, make_compile_error
 from ditto_features.expression.registry import (

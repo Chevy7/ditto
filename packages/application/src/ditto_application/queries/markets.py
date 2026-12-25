@@ -44,7 +44,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_helpers import (
+from ditto_application.queries._lake_frames import (
     latest_visible_date,
     load_instrument_master,
     query_recent_with_fallback,

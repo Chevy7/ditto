@@ -407,7 +407,8 @@ export function BacktestMultiRunCompare({
 		(delta: -1 | 1) => {
 			if (unionDates.length === 0) return;
 			if (!pinnedDate) {
-				setPinnedDate(delta > 0 ? unionDates[0]! : unionDates.at(-1)!);
+				const boundaryDate = delta > 0 ? unionDates[0] : unionDates.at(-1);
+				if (boundaryDate !== undefined) setPinnedDate(boundaryDate);
 				return;
 			}
 			const idx = unionDates.indexOf(pinnedDate);

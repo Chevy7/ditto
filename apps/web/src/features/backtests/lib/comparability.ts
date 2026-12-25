@@ -178,22 +178,28 @@ export function partitionByComparability(
 	const excluded: ComparabilityExcluded[] = [];
 	const unverifiedAxes: CaliberAxis[] = [];
 
-	if (anchorIndex >= 0) {
-		const anchor = facts[anchorIndex]!;
+	const anchor = anchorIndex >= 0 ? facts[anchorIndex] : undefined;
+	const anchorEntry = anchorIndex >= 0 ? entries[anchorIndex] : undefined;
+	if (anchor && anchorEntry) {
 		members.push(anchor.runId);
 		// 锚点之前的 run 必然未发布（锚点是首个已发布者）
 		for (let index = 0; index < anchorIndex; index += 1) {
+			const f = facts[index];
+			const e = entries[index];
+			if (!f || !e) continue;
 			excluded.push({
-				runId: facts[index]!.runId,
-				reasons: [describeUnpublishedOutcome(entries[index]!.reportOutcome)],
+				runId: f.runId,
+				reasons: [describeUnpublishedOutcome(e.reportOutcome)],
 			});
 		}
 		for (let index = anchorIndex + 1; index < entries.length; index += 1) {
-			const fact = facts[index]!;
-			if (entries[index]!.reportOutcome.state !== "published") {
+			const fact = facts[index];
+			const entry = entries[index];
+			if (!fact || !entry) continue;
+			if (entry.reportOutcome.state !== "published") {
 				excluded.push({
 					runId: fact.runId,
-					reasons: [describeUnpublishedOutcome(entries[index]!.reportOutcome)],
+					reasons: [describeUnpublishedOutcome(entry.reportOutcome)],
 				});
 				continue;
 			}
@@ -215,15 +221,18 @@ export function partitionByComparability(
 		}
 	} else {
 		for (let index = 0; index < entries.length; index += 1) {
+			const f = facts[index];
+			const e = entries[index];
+			if (!f || !e) continue;
 			excluded.push({
-				runId: facts[index]!.runId,
-				reasons: [describeUnpublishedOutcome(entries[index]!.reportOutcome)],
+				runId: f.runId,
+				reasons: [describeUnpublishedOutcome(e.reportOutcome)],
 			});
 		}
 	}
 
 	return {
-		anchorRunId: anchorIndex >= 0 ? entries[anchorIndex]!.run.runId : null,
+		anchorRunId: anchorEntry ? anchorEntry.run.runId : null,
 		members,
 		excluded,
 		unverifiedAxes,

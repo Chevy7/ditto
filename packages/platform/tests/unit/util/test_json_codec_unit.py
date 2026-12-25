@@ -9,8 +9,8 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from enum import Enum
 
 import pytest
-from ditto_platform.foundation.util.io import canonical_json_bytes
-from ditto_platform.foundation.util.json_codec import (
+from ditto_platform.foundation.primitives.io import canonical_json_bytes
+from ditto_platform.foundation.primitives.json_codec import (
     json_dumps,
     json_dumps_bytes,
     json_loads,

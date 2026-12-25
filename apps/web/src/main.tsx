@@ -37,7 +37,11 @@ async function bootstrap(): Promise<void> {
 			await verifyBackendCompatibility();
 		}
 		stage = "application_render";
-		createRoot(document.getElementById("root")!).render(
+		const rootElement = document.getElementById("root");
+		if (!rootElement) {
+			throw new Error("Missing #root mount element");
+		}
+		createRoot(rootElement).render(
 			<StrictMode>
 				<QueryProvider>
 					<RouterProvider router={router} />

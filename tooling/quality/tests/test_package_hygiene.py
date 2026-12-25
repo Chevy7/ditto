@@ -191,9 +191,45 @@ def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:
     v_errs = check_versioned_module_names(tmp_path)
     assert any("strategy_v3.py" in e for e in v_errs)
     assert any("strategy_v3_routes.py" in e for e in v_errs)
-    assert any(
-        "helpers/pit/dataframe.py" in e for e in check_vague_helper_modules(tmp_path)
-    )
+
+    for rel_bad in (
+        "packages/data/src/ditto_data/sources/tushare/_utils.py",
+        "packages/features/src/ditto_features/expression/codegen/_helpers.py",
+        "packages/data/src/ditto_data/ingestion/fetchers/_common.py",
+        "packages/application/src/ditto_application/queries/artifact_utils.py",
+        "packages/application/src/ditto_application/queries/_lake_helpers.py",
+        "apps/backend/src/ditto_apps/api/routes/_factor_common.py",
+        "packages/platform/src/ditto_platform/foundation/util/dates.py",
+    ):
+        p = tmp_path / rel_bad
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("X = 1\n", encoding="utf-8")
+
+    for rel_ok in (
+        "packages/platform/src/ditto_platform/foundation/storage/row_codec.py",
+        "packages/kernel/src/ditto_kernel/scalars.py",
+        "packages/analysis/src/ditto_analysis/research/_validation.py",
+    ):
+        p = tmp_path / rel_ok
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("X = 1\n", encoding="utf-8")
+
+    vague_errs = check_vague_helper_modules(tmp_path)
+    for expected in (
+        "helpers/pit/dataframe.py",
+        "_utils.py",
+        "_helpers.py",
+        "_common.py",
+        "artifact_utils.py",
+        "_lake_helpers.py",
+        "_factor_common.py",
+        "foundation/util/dates.py",
+    ):
+        assert any(
+            expected in e and "duty-named leaf module" in e for e in vague_errs
+        ), f"expected {expected} to be flagged, got {vague_errs!r}"
+    for clean in ("row_codec.py", "scalars.py", "_validation.py"):
+        assert not any(clean in e for e in vague_errs)
 
 
 def test_catches_route_local_error_reraiser_helper(tmp_path: Path) -> None:

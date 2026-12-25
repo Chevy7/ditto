@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import {
+	findDoubleUnknownCasts,
 	findInlineUseQueryCalls,
 	findLeakedFeatureBarrelExports,
 	findRawColorPrimitives,
@@ -36,7 +37,7 @@ describe("frontend regex gates", () => {
 				"src/lib/oklch.ts": 'export const f = "oklch(0.62 0.012 253)";\nexport const r = (a) => `rgba(1, 2, 3, ${a})`;\n',
 				"src/styles/design-tokens/tokens.css": ":root { --bg: #ffffff; }\n",
 				"src/features/e/e.test.ts": 'export const c = "#ff0000";\nexport const w = window.fetch;\nexport type T = typeof import("@/api/transport");\n',
-				"src/api/transport.ts": 'export const f = () => fetch("/x");\nexport const w = window.fetch;\n',
+				"src/api/transport.ts": 'export const f = () => fetch("/x");\nexport const w = window.fetch;\nexport const u = f as unknown as () => void;\n',
 				"src/mocks/handlers/mock-api.ts": 'export const w = globalThis["WebSocket"];\nexport const b = navigator.sendBeacon;\n',
 				"src/lib/i/i.ts": "export const n = globalThis[dynamicName];\n",
 				"src/lib/m/m.ts": 'export const c = globalThis["crypto"];\n',
@@ -182,6 +183,16 @@ describe("frontend regex gates", () => {
 				assert.equal(errs.length, 2, JSON.stringify(errs));
 				assert.ok(errs.some((e) => e.includes("bad-view.tsx:1:") && e.includes("queryOptions() factory")));
 				assert.ok(errs.some((e) => e.includes("bad-queries.ts:1:") && e.includes("forbidden inside queries/")));
+			},
+		);
+		assert.deepEqual(findDoubleUnknownCasts("const x = (raw as unknown) as Foo;\nconst y = raw as Foo;\n"), [1]);
+		await withFixtureWeb(
+			{
+				"src/features/portfolio/api/bad-cast.ts": "export const x = ({} as unknown as { id: string });\n",
+			},
+			async (root) => {
+				const errs = await runFrontendGates(root);
+				assert.ok(errs.some((e) => e.includes("bad-cast.ts:1:") && e.includes("as unknown as")));
 			},
 		);
 	});

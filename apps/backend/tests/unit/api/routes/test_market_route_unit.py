@@ -142,7 +142,7 @@ def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
     from datetime import UTC
     from datetime import date as _date
 
-    from ditto_apps.models._date_helpers import parse_date
+    from ditto_apps.models._iso_dates import parse_date
     from ditto_apps.models.macro import IndicatorRequest
     from pydantic import ValidationError
 
@@ -162,7 +162,7 @@ def test_format_utc_timestamp_pads_sub_1000_years_and_handles_overflow() -> None
     """UTC formatting must pad years < 1000 on Linux glibc and guard OverflowError."""
     from datetime import UTC, timedelta, timezone
 
-    from ditto_apps.models._date_helpers import format_utc_timestamp
+    from ditto_apps.models._iso_dates import format_utc_timestamp
 
     sub_millennium = datetime(
         907, 2, 26, 11, 53, 7, tzinfo=timezone(timedelta(hours=19, minutes=18))

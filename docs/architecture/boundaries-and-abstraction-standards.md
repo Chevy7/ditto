@@ -344,16 +344,16 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 `StrEnum` 可以作为边界兼容层，但不应承担完整目录职责。如果 enum 开始拥有 asset class、date schedule、schema、存储路径、数据源映射，就应该迁向 catalog。
 
-### 6.4 Helper/Utils 零白名单封口
+### 6.4 Helper/Utils 分词级零白名单封口与微原语正向归口
 
-`tooling/quality/package_hygiene.py` 已于 `local-228` `Z6` 将 `_LEGACY_VAGUE_HELPER_MODULES` 历史白名单彻底归零删除：生产源码中**严禁新建任何名为 `helpers`、`utils` 或 `common` 的模块或目录**，所有纯函数辅助模块必须以具体领域职责命名并归入所属子域。
+`tooling/quality/package_hygiene.py` 对目录名与模块 stem 按 `[_-]+` 分词，**零白名单拦截任何包含 `helper`、`helpers`、`util`、`utils` 或 `common` 词元的生产模块**（彻底封死单数 `util/`、前导下划线 `_helpers.py` / `_utils.py` / `_common.py` 及复合后缀 `*_helpers.py` / `*_utils.py`）。封禁盲盒命名并非禁止代码复用：满 2 处重复的微原语严禁跨文件复制粘贴，应按具体职责沉入 `ditto_kernel.scalars`、`ditto_platform.foundation.primitives`、`ditto_platform.foundation.storage.row_codec` 或所属子域具名叶模块。
 
-| 禁止（静态门禁直接阻断） | 推荐（明确领域职责命名） |
+| 禁止（静态门禁分词直接阻断） | 推荐（明确职责命名与归口） |
 |---|---|
-| `utils/ticker_utils.py` / `utils/timezone_utils.py` | `identifier.py` / `market_timezone.py` |
-| `models/common.py` | `models/envelope.py` / `models/taxonomy.py` |
-| `tushare/utils/http_utils.py` | `tushare/transport/gateway_response.py` |
-| `helpers/adjustment.py` | `adjustment.py` |
+| `utils/ticker_utils.py` / `tushare/_utils.py` | `ticker_format.py` / `tushare/_frame_coercion.py` |
+| `foundation/util/json_codec.py` | `foundation/primitives/json_codec.py` / `storage/row_codec.py` |
+| `models/common.py` / `routes/_factor_common.py` | `models/envelope.py` / `routes/_factor_route_errors.py` |
+| `codegen/_helpers.py` / `queries/_lake_helpers.py` | `codegen/_polars_expr_ops.py` / `queries/_lake_frames.py` |
 
 ### 6.5 Public/Internal 边界
 
@@ -590,6 +590,6 @@ Ditto 当前已经有较强的分层和门禁。下一阶段要解决的是“�
 
 **功能性检查**：
 - Observability, dependency & naming hygiene: OpenTelemetry SDK（`local-223`）、`orjson`（`local-225`）与 `jinja2`（`local-228` `Z4`）已彻底退役；`tooling/quality/package_hygiene.py`（**零历史 `_LEGACY_*` 白名单棘轮**）与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`/`orjson`/`jinja2`、业务模块标准库 `logging`、裸 `loguru`、`ditto_backtest -> ditto_data`、`ditto_apps.api.routes -> ditto_data`/物理存储、非 `DittoError` 异常、`helpers/utils/common` 模块、`*_v2/*_v3`/冲刺代号文件名及非 `ditto_data/sources/tushare/` 目录的 `ts_code`，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
-- Web FSD & `queryOptions` hygiene: `apps/web/dependency-cruiser.config.mjs` 与 `tooling/quality/frontend_gates.mjs` 强制五层单向流、零裸色令牌、Feature Barrel 禁泄 `*Request/*Response` Wire DTO 及全站 100% `queryOptions()` 工厂调用（禁止组件/Hook 内联 `useQuery({...})`）
+- Web FSD & `queryOptions` hygiene: `apps/web/dependency-cruiser.config.mjs`、`apps/web/biome.json` 与 `tooling/quality/frontend_gates.mjs` 强制五层单向流、零裸色令牌、生产源码零非空强断（`noNonNullAssertion: "error"`）、`src/api/` 外零 `as unknown as` 双重强转、Feature Barrel 禁泄 `*Request/*Response` Wire DTO 及全站 100% `queryOptions()` 工厂调用（禁止组件/Hook 内联 `useQuery({...})`）
 - DQ settings: `config_root` injected via DI, path resolution independent of process CWD
 - Expression contracts: types owned by `expression.contracts`, factor panel & AST dependency extractors import directly from canonical leaf modules

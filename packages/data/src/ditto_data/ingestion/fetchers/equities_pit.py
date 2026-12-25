@@ -16,7 +16,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.errors.integrity import CompanionCoverageError
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _collect_daily_parts,
     _collect_sparse_daily_range,
     _DailyCollectOptions,

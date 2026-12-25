@@ -26,7 +26,7 @@ export interface Domain {
 }
 
 /** 权威五域与域内二级导航配置（零孤儿路由） */
-export const DOMAINS: readonly Domain[] = [
+export const DOMAINS: readonly [Domain, ...Domain[]] = [
 	{
 		id: "home",
 		label: "今日",
@@ -82,5 +82,5 @@ export const DOMAINS: readonly Domain[] = [
 ] as const;
 
 export function getDomainConfig(domainId: DomainId): Domain {
-	return DOMAINS.find((d) => d.id === domainId) ?? DOMAINS[0]!;
+	return DOMAINS.find((d) => d.id === domainId) ?? DOMAINS[0];
 }

@@ -316,6 +316,48 @@ function hasTsImportType(source, ext) {
 	return false;
 }
 
+export function findDoubleUnknownCasts(source, ext = ".ts") {
+	if (!TS_EXTS.has(ext) || !source.includes("unknown")) return [];
+	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
+	const buf = Buffer.from(source, "utf8");
+	const lineStarts = [0];
+	for (let i = 0; i < buf.length; i += 1) if (buf[i] === 0x0a) lineStarts.push(i + 1);
+	const lineOf = (spanStart) => {
+		const offset = Math.max(0, (spanStart ?? 1) - 1);
+		let lo = 0;
+		let hi = lineStarts.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			if (lineStarts[mid] <= offset) lo = mid + 1;
+			else hi = mid - 1;
+		}
+		return Math.max(1, hi + 1);
+	};
+	const lines = [];
+	const stack = [ast];
+	while (stack.length > 0) {
+		const n = stack.pop();
+		if (!n || typeof n !== "object") continue;
+		if (Array.isArray(n)) { stack.push(...n); continue; }
+		if (n.type === "TsAsExpression" || n.type === "TsTypeAssertion") {
+			let inner = n.expression;
+			while (inner && typeof inner === "object" && inner.type === "ParenthesisExpression") {
+				inner = inner.expression;
+			}
+			if (
+				inner &&
+				(inner.type === "TsAsExpression" || inner.type === "TsTypeAssertion") &&
+				inner.typeAnnotation?.type === "TsKeywordType" &&
+				inner.typeAnnotation.kind === "unknown"
+			) {
+				lines.push(lineOf(n.span?.start));
+			}
+		}
+		for (const v of Object.values(n)) if (v && typeof v === "object") stack.push(v);
+	}
+	return lines.sort((a, b) => a - b);
+}
+
 function reportsQualifiedNetworkAccess(code) {
 	if (QUAL_NET.test(code)) return true;
 	for (const m of code.matchAll(COMP_NET)) {
@@ -356,6 +398,11 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 		if (SUPPRESSION.test(text)) errors.push(`${loc}: TypeScript suppression is forbidden`);
 		try {
 			if (hasTsImportType(text, path.extname(file))) errors.push(`${loc}: inline import() type queries are forbidden; use top-level import type`);
+			if (!inNet) {
+				for (const line of findDoubleUnknownCasts(text, path.extname(file))) {
+					errors.push(`${loc}:${line}: double 'as unknown as' type cast is forbidden across owned seams; parse or align types explicitly`);
+				}
+			}
 			if (FEATURE_BARREL_PATH.test(rel)) {
 				for (const name of findLeakedFeatureBarrelExports(text, path.extname(file))) {
 					errors.push(`${loc}: feature public barrel must not re-export wire DTO type '${name}'`);

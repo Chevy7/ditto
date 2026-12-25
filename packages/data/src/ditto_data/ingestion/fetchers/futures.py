@@ -12,7 +12,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.errors.network import DataSourceError, SourceConfigurationError
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _attach_available_date_next_open,
     _date_expr,
     _enforce_positive_ohlc_envelope,

@@ -25,7 +25,7 @@
 				"useExhaustiveDependencies": "warn"
 			},
 			"style": {
-				"noNonNullAssertion": "off",
+				"noNonNullAssertion": "error",
 				"noRestrictedGlobals": {
 					"level": "error",
 					"options": {
@@ -94,6 +94,7 @@
 						"noExplicitAny": "off"
 					},
 					"style": {
+						"noNonNullAssertion": "off",
 						"noRestrictedGlobals": "off"
 					}
 				}
@@ -105,6 +106,16 @@
 				"rules": {
 					"style": {
 						"noRestrictedGlobals": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["src/mocks/**", "src/test/**", "src/tests/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noNonNullAssertion": "off"
 					}
 				}
 			}

@@ -86,8 +86,8 @@ export function computeVolumeProfileBars(
 
 	let maxVolume = 0;
 	let maxIdx = -1;
-	for (let i = 0; i < profile.bins.length; i += 1) {
-		const vol = profile.bins[i]!.totalVolume;
+	for (const [i, bin] of profile.bins.entries()) {
+		const vol = bin.totalVolume;
 		if (vol > maxVolume) {
 			maxVolume = vol;
 			maxIdx = i;
@@ -100,8 +100,7 @@ export function computeVolumeProfileBars(
 	let vpocBinIdx = maxIdx;
 	if (profile.vpocPrice != null && Number.isFinite(profile.vpocPrice)) {
 		let bestVol = -1;
-		for (let i = 0; i < profile.bins.length; i += 1) {
-			const b = profile.bins[i]!;
+		for (const [i, b] of profile.bins.entries()) {
 			if (profile.vpocPrice >= b.priceLow && profile.vpocPrice <= b.priceHigh && b.totalVolume > bestVol) {
 				bestVol = b.totalVolume;
 				vpocBinIdx = i;
@@ -110,8 +109,7 @@ export function computeVolumeProfileBars(
 	}
 
 	const rects: ComputedVolumeProfileBar[] = [];
-	for (let i = 0; i < profile.bins.length; i += 1) {
-		const bin = profile.bins[i]!;
+	for (const [i, bin] of profile.bins.entries()) {
 		const yHigh = priceToCoordinate(bin.priceHigh);
 		const yLow = priceToCoordinate(bin.priceLow);
 		if (yHigh === null || yLow === null || !Number.isFinite(yHigh) || !Number.isFinite(yLow)) continue;

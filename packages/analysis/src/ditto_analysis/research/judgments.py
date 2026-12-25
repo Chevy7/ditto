@@ -5,24 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Protocol, cast
+
+from ditto_kernel.scalars import (
+    require_unpadded_text as _text,
+)
+from ditto_kernel.scalars import (
+    require_utc_datetime as _utc,
+)
 
 __all__ = ["ResearchJudgment", "ResearchJudgmentStorePort"]
 
 _SCHEMA_VERSION = 1
-
-
-def _text(value: object, *, field_name: str) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError(f"{field_name} must be a non-empty unpadded string")
-    return value
-
-
-def _utc(value: object, *, field_name: str) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None:
-        raise ValueError(f"{field_name} must be a timezone-aware datetime")
-    return value.astimezone(UTC)
 
 
 def _run_ids(values: object) -> tuple[str, ...]:

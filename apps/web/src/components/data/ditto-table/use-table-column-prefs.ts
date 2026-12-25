@@ -44,10 +44,10 @@ export function cycleMultiSortState(
 		return next ? [next] : [];
 	}
 	const existingIdx = current.findIndex((item) => item.columnId === columnId);
-	if (existingIdx < 0) {
+	const existing = existingIdx >= 0 ? current[existingIdx] : undefined;
+	if (!existing) {
 		return [...current, { columnId, direction: "asc" }];
 	}
-	const existing = current[existingIdx]!;
 	if (existing.direction === "asc") {
 		return current.map((item, idx) => (idx === existingIdx ? { columnId, direction: "desc" } : item));
 	}

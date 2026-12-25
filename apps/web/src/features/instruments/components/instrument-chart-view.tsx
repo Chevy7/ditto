@@ -660,7 +660,8 @@ export function InstrumentChartView({
 		if (!raw || raw.length === 0) return undefined;
 		if (!barReplay.replayActive || barReplay.cutoffTime === null) return raw.at(-1);
 		for (let i = raw.length - 1; i >= 0; i -= 1) {
-			if (tradeDateToUnix(raw[i]!.trade_date) <= barReplay.cutoffTime) return raw[i];
+			const bar = raw[i];
+			if (bar && tradeDateToUnix(bar.trade_date) <= barReplay.cutoffTime) return bar;
 		}
 		return raw[0];
 	}, [barReplay.cutoffTime, barReplay.replayActive, query.data?.bars]);

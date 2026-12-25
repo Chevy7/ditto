@@ -8,6 +8,18 @@ from datetime import datetime
 from typing import cast
 
 from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation.storage.row_codec import (
+    row_float as _req_float,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_int as _req_int,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_opt_float as _opt_float,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_opt_str as _opt_str,
+)
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_analysis.errors import AnalysisError
@@ -42,32 +54,6 @@ def _resolve_ticker(instrument_id: int, ticker: str) -> str:
 def _decode_ticker(raw: object) -> str:
     text = str(raw) if raw is not None else ""
     return "" if text.startswith("UNKNOWN:") else text
-
-
-def _opt_str(value: object) -> str | None:
-    if value is None:
-        return None
-    return str(value)
-
-
-def _opt_float(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return float(str(value))
-
-
-def _req_int(value: object) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return int(str(value))
-
-
-def _req_float(value: object) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return float(str(value))
 
 
 def _row_to_study_draft(row: Mapping[str, object]) -> ResearchStudyDraftRecord:

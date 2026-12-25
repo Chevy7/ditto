@@ -78,11 +78,11 @@ export function BacktestInlineCompare({
 		aligned.dates.length <= 5
 			? aligned.dates
 			: [
-					aligned.dates[Math.floor(aligned.dates.length * 0.25)]!,
-					aligned.dates[Math.floor(aligned.dates.length * 0.5)]!,
-					aligned.dates[Math.floor(aligned.dates.length * 0.75)]!,
-					aligned.dates.at(-1)!,
-				];
+					aligned.dates[Math.floor(aligned.dates.length * 0.25)],
+					aligned.dates[Math.floor(aligned.dates.length * 0.5)],
+					aligned.dates[Math.floor(aligned.dates.length * 0.75)],
+					aligned.dates.at(-1),
+				].filter((d): d is string => d !== undefined);
 
 	return (
 		<section

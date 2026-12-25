@@ -18,7 +18,10 @@ export const DEFAULT_1R_RISK_PCT = 1.0;
 export const DEFAULT_1R_STOP_RATIO = 0.92;
 export const DEFAULT_1R_TARGET_RATIO = 1.18;
 
-export const VETO_REASONS: readonly { readonly code: string; readonly label: string }[] = [
+export const VETO_REASONS: readonly [
+	{ readonly code: string; readonly label: string },
+	...{ readonly code: string; readonly label: string }[],
+] = [
 	{ code: "ICT_LiquiditySweep", label: "ICT 流动性猎杀 / 假突破" },
 	{ code: "ICT_FVG_Unfilled", label: "ICT FVG 未回补，盈亏比不足" },
 	{ code: "Wyckoff_UTAD", label: "威科夫派发 / UTAD 顶部结构" },

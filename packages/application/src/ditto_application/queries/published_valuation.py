@@ -15,7 +15,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 
 __all__ = [
     "PublishedValuation",

@@ -43,9 +43,9 @@ export function FatTailHistogram({
 	const plotW = VIEW_W - PAD_L - PAD_R;
 
 	const layout = useMemo(() => {
-		if (bins.length === 0) return null;
-		const first = bins[0]!;
-		const last = bins[bins.length - 1]!;
+		const first = bins[0];
+		const last = bins.at(-1);
+		if (!first || !last) return null;
 		const minVal = Math.min(first.x0, var95 ?? first.x0, cvar99 ?? first.x0, cornishFisherVar95 ?? first.x0);
 		const maxVal = Math.max(last.x1, 0.005);
 		const maxCount = Math.max(...bins.map((b) => b.count), 1);
@@ -157,7 +157,7 @@ export function FatTailHistogram({
 				</g>
 
 				{/* 95% VaR rule */}
-				{var95X !== null && (
+				{var95X !== null && var95 !== null && (
 					<g>
 						<line
 							x1={var95X}
@@ -168,7 +168,7 @@ export function FatTailHistogram({
 							strokeWidth="1.5"
 						/>
 						<text x={var95X + 3} y={PAD_T + 8} fontSize="12" fill="var(--status-warn-fg)" className="font-tabular">
-							VaR95 {(var95! * 100).toFixed(2)}%
+							VaR95 {(var95 * 100).toFixed(2)}%
 						</text>
 					</g>
 				)}
@@ -187,7 +187,7 @@ export function FatTailHistogram({
 				)}
 
 				{/* 99% CVaR rule */}
-				{cvar99X !== null && (
+				{cvar99X !== null && cvar99 !== null && (
 					<g>
 						<line
 							x1={cvar99X}
@@ -205,14 +205,14 @@ export function FatTailHistogram({
 							fill="var(--status-danger-fg)"
 							className="font-tabular"
 						>
-							CVaR99 {(cvar99! * 100).toFixed(2)}%
+							CVaR99 {(cvar99 * 100).toFixed(2)}%
 						</text>
 					</g>
 				)}
 
 				{/* X-axis edge ticks */}
 				<text x={PAD_L} y={height - 6} fontSize="12" fill="var(--text-tertiary)" className="font-tabular">
-					{(bins[0]!.x0 * 100).toFixed(1)}%
+					{((bins[0]?.x0 ?? 0) * 100).toFixed(1)}%
 				</text>
 				<text
 					x={zeroX}
@@ -232,7 +232,7 @@ export function FatTailHistogram({
 					fill="var(--text-tertiary)"
 					className="font-tabular"
 				>
-					{(bins[bins.length - 1]!.x1 * 100).toFixed(1)}%
+					{((bins.at(-1)?.x1 ?? 0) * 100).toFixed(1)}%
 				</text>
 			</svg>
 		</div>

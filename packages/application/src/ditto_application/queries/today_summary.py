@@ -48,7 +48,7 @@ from ditto_strategy.specs.store import (
 )
 
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
-from ditto_application.queries._lake_helpers import (
+from ditto_application.queries._lake_frames import (
     latest_visible_date,
     list_visible_instrument_dq_anomalies,
     load_instrument_master,

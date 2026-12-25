@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import unquote
 
-from ditto_platform.foundation.util.io import atomic_bytes_write
+from ditto_platform.foundation.primitives.io import atomic_bytes_write
 
 from tooling.dev.toolchain import node_executable
 

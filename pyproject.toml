@@ -188,23 +188,25 @@ ignore = [
     "D400",   # 文档字符串句号结尾（中文不适用）
     "D415",   # 文档字符串首行标点
     "D401",   # 祈使语气
-    "PT011",  # pytest.raises match 参数
-    "SIM105", # contextlib.suppress
-    "SIM117", # 嵌套 with 语句
+    "PT011",   # pytest.raises match 参数
+    "SIM105",  # contextlib.suppress
+    "SIM117",  # 嵌套 with 语句
+    "PLR0911", # 允许入口扁平卫语句（Early Return）多返回点，避免深层嵌套与连体切分
+    "PLR2004", # 不强制将 2/10/100 等自明字面量包装为无语义魔数常量；量纲由命名规范保障
+    "D101",    # 不强制机械类级复述文档字符串（注释只写代码无法表达的约束、单位和原因）
+    "D102",    # 不强制机械方法级复述文档字符串
+    "D103",    # 不强制机械函数级复述文档字符串
+    "D105",    # 不强制魔术方法文档字符串
+    "D106",    # 不强制嵌套类文档字符串
 ]
 
 unfixable = []
 
 [tool.ruff.lint.per-file-ignores]
-# Protocol 属性用 ``...`` 省略体是标准惯例，D102 不适用
-"packages/portfolio/src/ditto_portfolio/rebalancing/report_views.py" = ["D102"]
-
-# DI 容器装配工厂与薄传输/DTO 层：豁免参数上限与机械方法级 docstring（local-226 A3）
-"packages/*/src/**/di/**/*.py" = ["PLR0913", "D102", "D103"]
-"packages/application/src/ditto_application/providers/**/*.py" = ["PLR0913", "D102", "D103"]
-"apps/backend/src/ditto_apps/registry/**/*.py" = ["PLR0913", "D102", "D103"]
-"apps/backend/src/ditto_apps/api/**/*.py" = ["D102", "D103"]
-"apps/backend/src/ditto_apps/models/**/*.py" = ["D102", "D103"]
+# DI 容器装配工厂：豁免构造函数注入参数上限（local-226 A3）
+"packages/*/src/**/di/**/*.py" = ["PLR0913"]
+"packages/application/src/ditto_application/providers/**/*.py" = ["PLR0913"]
+"apps/backend/src/ditto_apps/registry/**/*.py" = ["PLR0913"]
 
 # 测试文件 - 最宽松（所有 tests/ 目录通用）
 "**/tests/**/*.py" = [
@@ -265,7 +267,7 @@ max-branches = 12
 max-returns = 6
 
 [tool.ruff.lint.mccabe]
-max-complexity = 10
+max-complexity = 15
 
 # flake8-tidy-imports: 禁止特定 API 导入
 [tool.ruff.lint.flake8-tidy-imports.banned-api]

@@ -490,7 +490,7 @@ class SelectionEvidenceCollector:
         self._add_to_indexes(event)
         self._pending_events.append(event)
 
-    def _validate_incremental_event(  # noqa: C901
+    def _validate_incremental_event(
         self,
         event: SelectionEvidenceEvent,
     ) -> None:

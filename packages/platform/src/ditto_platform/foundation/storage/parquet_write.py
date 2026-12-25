@@ -8,8 +8,8 @@ from pathlib import Path
 
 import polars as pl
 
+from ditto_platform.foundation.primitives.io import atomic_write
 from ditto_platform.foundation.storage.types import OnDuplicate
-from ditto_platform.foundation.util.io import atomic_write
 
 # KEEP_LAST_FLAGGED 策略的瞬态标记列名：True 行可替换同键存量，合并后
 # 从存量剥离（存储 schema 不变）。生产唯一生产者是 fina_indicator 适配器

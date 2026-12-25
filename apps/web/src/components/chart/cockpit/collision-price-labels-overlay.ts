@@ -113,7 +113,7 @@ export function resolveCollisionPriceLabels(
 	);
 
 	return sorted.map((entry, idx) => {
-		const top = tops[idx]!;
+		const top = tops[idx] ?? entry.rawY;
 		const offscreen: "above" | "below" | null = entry.rawY < minTop ? "above" : entry.rawY > maxBottom ? "below" : null;
 		return {
 			id: entry.id,

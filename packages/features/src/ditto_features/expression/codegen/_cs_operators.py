@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 
 from ditto_features.expression.ast import ExpressionNode, StringNode
-from ditto_features.expression.codegen._helpers import read_float_literal
+from ditto_features.expression.codegen._polars_expr_ops import read_float_literal
 from ditto_features.expression.diagnostics import make_compile_error
 
 __all__ = ["compile_cross_section", "compile_grouped_cross_section"]
