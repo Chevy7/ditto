@@ -55,6 +55,7 @@ Python 以单一根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端）�
 | `package.json` + `pnpm-workspace.yaml` + `pnpm-lock.yaml` | pnpm 10 workspace（严格隔离 + `onlyBuiltDependencies: []`）、TypeScript 7.0 (`tsgo`)、版本钉死与安装策略 |
 | `Taskfile.yml` / `mise.toml` | 唯一跨栈任务 DAG / 本地多工具声明式版本清单 |
 | `.github/codecov.yml` | 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`，Codecov SaaS 上传已退役） |
+| `.github/codeql/codeql-config.yml` | PR / push 阶段生产与工具链范围 CodeQL 配置（周度定时保留全树扫描） |
 | `tach.toml` / `.pre-commit-config.yaml` | Rust 依赖边界契约 / 提交前质量钩子（Ruff / `ty` / Biome / gitleaks） |
 | `.gitleaks.toml` + `.gitleaksignore` | 秘密扫描配置与已审计误报指纹 |
 | `.knowledge-policy.toml` / `.redocly.yaml` | 机器输入位置哨兵 / OpenAPI lint |
@@ -106,9 +107,11 @@ macOS 常驻守护模板见 [deploy/macos/README.md](deploy/macos/README.md)；D
 | `task check-backend` | `backend-static` 之后跑 fast tests |
 | `task check-web` | Web lint、全部 TS project、unit、graph 与产品合同 |
 | `task check-contract` | OpenAPI export/lint/breaking/codegen zero-diff |
-| `task test-system` | production Web + 隔离真实 API 的 Playwright |
-| `task harness-check` | 根 Agent/Skill/hook 与工具回归 |
-| `task check` | 唯一跨栈快速门；四组静态检查并行，再跑 fast tests |
+| `task test-system` | production Web + 隔离真实 API 的 Playwright（支持 `-- --lane` 与 `-- --group`） |
+| `task harness-check` | 根 Agent/Skill/hook、平台测试清单预检与工具回归 |
+| `task check-static` | 十秒级跨栈纯静态 Fail-Fast 屏障（格式/Lint/类型/边界/契约静态/平台清单） |
+| `task check-tests` | 统一并发预算的跨栈测试池（含精确 `nodeid` 证据去重） |
+| `task check` | 唯一跨栈快速门；依次执行 `check-static` 与 `check-tests` |
 | `task ci` | 覆盖率、PIT、全栈 E2E、安全与双架构发布制品全门 |
 | `task check-changed` | Agent 本地反馈；按模块级影响范围选测试，未知路径 fail closed |
 | `task verify-push` | 送审前对提交范围显式验证；默认按影响范围，`--full` 跑完整阶梯 |

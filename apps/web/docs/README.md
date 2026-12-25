@@ -9,4 +9,4 @@ Ditto Web 的权威产品、设计与工程文档结构如下：
 - **前端单测、覆盖率与全栈 E2E**：[testing.md](engineering/testing.md)
 - **跨栈 OpenAPI 契约流水线**：[`contracts/AGENTS.md`](../../../contracts/AGENTS.md)
 
-当前活跃开发任务规格（如 V15 空间建筑与排印重构 [`local-203`](../../../docs/tasks/tickets/local-203.md)，前置 `local-202` 已合入核销）统一维护在 [`docs/tasks/`](../../../docs/tasks/README.md)；全局文档导航见 [`docs/README.md`](../../../docs/README.md)。
+当前活跃开发任务规格统一维护在 [`docs/tasks/`](../../../docs/tasks/README.md)；全局文档导航见 [`docs/README.md`](../../../docs/README.md)。

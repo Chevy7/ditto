@@ -5,7 +5,7 @@
 项目采用仓库内轻量 Markdown 台账 [`docs/tasks/`](../tasks/README.md) 作为开发任务规格、执行顺序、依赖与交接的唯一事实源，与代码、契约及 ADR 同仓版本化演进：
 
 - **索引总表**：[`docs/tasks/README.md`](../tasks/README.md) 只保留当前活跃主线与待裁决候选池，不堆叠已完结历史地质层。
-- **票面目录**：`docs/tasks/tickets/local-NNN.md`。新建票面前核对当前编号水位（`local-001..219` 已被占用，新票从 **`local-220`** 起递增，禁止复用旧编号）。
+- **票面目录**：`docs/tasks/tickets/local-NNN.md`。新建票面前核对 [`docs/tasks/README.md`](../tasks/README.md) 登记的当前编号水位并顺延递增，禁止复用已退役编号。
 - **生命周期**：任务全部批次合入 `main` 并完成验收后，在总表核销并将已完结历史票面退出工作树（由 Git 提交历史永久留存可查），保持 `docs/tasks/` 极高信噪比。
 - **知识分离**：长期有效的设计规范、数据手册、运维手册与架构取舍分别写入 `docs/architecture/`、`docs/adr/`、`docs/design/`、`docs/runbooks/` 与包级文档；任务票只记录本批实施规格、验收判据与裁决，不复制长期维护的知识正文。
 
