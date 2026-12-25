@@ -713,6 +713,7 @@ def _filtered_runs(
     status: str | None,
     start_date: str | None,
     end_date: str | None,
+    search: str | None = None,
 ) -> tuple[str, list[str | int]]:
     conditions: list[str] = []
     params: list[str | int] = []
@@ -720,14 +721,24 @@ def _filtered_runs(
         conditions.append("strategy_id = ?")
         params.append(strategy_id)
     if status is not None:
-        conditions.append("status = ?")
-        params.append(status)
+        if status == "active":
+            conditions.append("status IN ('pending', 'running')")
+        else:
+            conditions.append("status = ?")
+            params.append(status)
     if start_date is not None:
         conditions.append("started_at >= ?")
         params.append(start_date)
     if end_date is not None:
         conditions.append("started_at <= ?")
         params.append(end_date)
+    if search is not None and search.strip():
+        needle = f"%{search.strip().lower()}%"
+        conditions.append(
+            "(LOWER(run_id) LIKE ? OR LOWER(strategy_id) LIKE ?"
+            " OR LOWER(COALESCE(config_json, '')) LIKE ?)"
+        )
+        params.extend((needle, needle, needle))
     where = ""
     if conditions:
         where = " WHERE " + " AND ".join(conditions)
@@ -761,11 +772,14 @@ class SQLiteStrategyRunReader:
         status: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        search: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[StrategyRunRecord]:
         """跨策略运行记录查询，支持多维度过滤与分页."""
-        where, params = _filtered_runs(strategy_id, status, start_date, end_date)
+        where, params = _filtered_runs(
+            strategy_id, status, start_date, end_date, search
+        )
         sql = _LIST_RUNS_BASE_SQL + where + " ORDER BY started_at DESC, run_id DESC"
 
         if limit is not None:
@@ -791,9 +805,12 @@ class SQLiteStrategyRunReader:
         end_date: str | None,
         limit: int,
         offset: int,
+        search: str | None = None,
     ) -> tuple[list[StrategyRunRecord], int]:
         """Read the page and filtered total from one SQLite snapshot."""
-        where, params = _filtered_runs(strategy_id, status, start_date, end_date)
+        where, params = _filtered_runs(
+            strategy_id, status, start_date, end_date, search
+        )
         sql = (
             "SELECT total.match_count, page.* FROM ("  # noqa: S608 - fixed filter clauses, bound values.
             + "SELECT COUNT(*) AS match_count FROM backtest_run"
@@ -815,6 +832,24 @@ class SQLiteStrategyRunReader:
         return [_row_to_record(row) for row in rows if row["run_id"] is not None], rows[
             0
         ]["match_count"]
+
+    def count_runs_by_status(
+        self,
+        *,
+        strategy_id: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Return catalog-wide counts grouped by status under non-status filters."""
+        where, params = _filtered_runs(strategy_id, None, start_date, end_date, search)
+        sql = (
+            "SELECT status, COUNT(*) AS cnt FROM backtest_run"  # noqa: S608 - fixed filter clauses, bound values.
+            + where
+            + " GROUP BY status"
+        )
+        rows = self._pool.get_connection().execute(sql, params).fetchall()
+        return {str(row["status"]): int(row["cnt"]) for row in rows}
 
     def list_by_parent(self, parent_run_id: str) -> list[StrategyRunRecord]:
         """列出指定运行的所有重放记录."""

@@ -83,24 +83,10 @@ class LotSizeDiagnosticsQueryService:
         self._signal_store = signal_store
         self._rebuilder = AccountLedgerRebuilder()
 
-    def resolve_account_nav(
-        self,
-        *,
-        account_id: str | None,
-        account_nav_cny: float | None,
-        as_of_date: date,
-    ) -> float:
-        """Resolve real account NAV (CNY) from ledger or explicit override."""
-        if account_nav_cny is not None:
-            if account_nav_cny <= 0.0:
-                raise AppQueryError(
-                    "account_nav_cny must be positive",
-                    code="LOT_DIAGNOSTICS_INVALID",
-                )
-            return float(account_nav_cny)
-        if not account_id or self._account_journal is None:
-            return _DEFAULT_PROMOTION_NAV_CNY
-
+    def _resolve_ledger_nav(self, account_id: str, as_of_date: date) -> Decimal:
+        if self._account_journal is None:
+            raise AppNotFoundError(f"account journal unavailable: {account_id}")
+        clock = QueryClock.post_close(as_of_date)
         if is_consolidated_manual_account_id(account_id):
             accounts = [
                 a
@@ -108,24 +94,54 @@ class LotSizeDiagnosticsQueryService:
                 if a.kind.value == "manual"
             ]
             if not accounts:
-                return _DEFAULT_PROMOTION_NAV_CNY
-            clock = QueryClock.post_close(as_of_date)
+                raise AppQueryError(
+                    "no manual accounts available for consolidated diagnostics",
+                    code="ACCOUNT_UNFUNDED",
+                )
             snaps = [self._rebuild_snapshot(a.account_id, clock) for a in accounts]
-            total = float(
-                consolidate_portfolio_snapshots(
-                    snaps,
-                    as_of=as_of_date.isoformat(),
-                    account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
-                ).total_value
-            )
-            return total if total > 0.0 else _DEFAULT_PROMOTION_NAV_CNY
-
-        acct = self._account_journal.get_account(account_id)
-        if acct is None:
+            return consolidate_portfolio_snapshots(
+                snaps,
+                as_of=as_of_date.isoformat(),
+                account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
+            ).total_value.quantize(Decimal("0.01"))
+        if self._account_journal.get_account(account_id) is None:
             raise AppNotFoundError(f"account not found: {account_id}")
-        snap = self._rebuild_snapshot(account_id, QueryClock.post_close(as_of_date))
-        total = float(snap.total_value)
-        return total if total > 0.0 else _DEFAULT_PROMOTION_NAV_CNY
+        return self._rebuild_snapshot(account_id, clock).total_value.quantize(
+            Decimal("0.01")
+        )
+
+    def resolve_account_nav(
+        self,
+        *,
+        account_id: str | None,
+        account_nav_cny: float | None,
+        as_of_date: date,
+    ) -> float:
+        """Resolve real account NAV (CNY); forbid overrides in account mode."""
+        if account_id:
+            ledger_nav = self._resolve_ledger_nav(account_id, as_of_date)
+            if account_nav_cny is not None:
+                client_nav = Decimal(str(account_nav_cny)).quantize(Decimal("0.01"))
+                if client_nav != ledger_nav:
+                    raise AppQueryError(
+                        "client account_nav_cny conflicts with server ledger equity",
+                        code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                    )
+            if ledger_nav <= Decimal("0.00"):
+                raise AppQueryError(
+                    "account equity must be positive for lot diagnostics",
+                    code="ACCOUNT_UNFUNDED",
+                )
+            return float(ledger_nav)
+
+        if account_nav_cny is not None:
+            if account_nav_cny <= 0.0:
+                raise AppQueryError(
+                    "account_nav_cny must be positive",
+                    code="LOT_DIAGNOSTICS_INVALID",
+                )
+            return float(account_nav_cny)
+        return _DEFAULT_PROMOTION_NAV_CNY
 
     def _rebuild_snapshot(
         self, account_id: str, clock: QueryClock

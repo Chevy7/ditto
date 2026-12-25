@@ -12,6 +12,7 @@ import {
 	formatPlanProgressShort,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
+	stopSignalPlanRemaining,
 	undoLastSignalPlanLeg,
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
@@ -73,6 +74,8 @@ export function SignalPlanExecutionPanel({
 		readonly price: string;
 		readonly executedAt: string;
 	} | null>(null);
+	const bookIntentKeyRef = useRef<{ readonly signature: string; readonly key: string } | null>(null);
+	const undoIntentKeyRef = useRef<{ readonly signature: string; readonly key: string } | null>(null);
 
 	const side: "buy" | "sell" =
 		plan?.side ??
@@ -207,8 +210,14 @@ export function SignalPlanExecutionPanel({
 
 	const ensurePlanId = async (): Promise<string> => {
 		if (plan) return plan.plan_id;
+		const cleanAccountId = accountId.trim();
+		if (!cleanAccountId) {
+			throw new Error("请先选择或创建实盘账户后再创建执行计划");
+		}
 		const created = await upsertSignalPlan({
-			account_id: accountId || "manual-a",
+			account_id: cleanAccountId,
+			signal_id: signal.signal_id,
+			strategy_id: signal.strategy_id,
 			signal_date: signal.signal_date,
 			basis_close_date: signal.signal_date,
 			earliest_executable_date: signal.intended_trade_date || signal.signal_date,
@@ -293,6 +302,13 @@ export function SignalPlanExecutionPanel({
 				/^\d{2}:\d{2}:\d{2}$/.test(normalizedTime) && normalizedTime !== plan.confirmed_pending.executed_at
 					? normalizedTime
 					: undefined;
+			const sig = `${plan.plan_id}|v${plan.plan_version}|${plan.confirmed_pending.shares}|${plan.confirmed_pending.price}|${editedExecutedAt ?? plan.confirmed_pending.executed_at}`;
+			if (!bookIntentKeyRef.current || bookIntentKeyRef.current.signature !== sig) {
+				bookIntentKeyRef.current = {
+					signature: sig,
+					key: `signal-book:${plan.plan_id}:v${plan.plan_version}:${crypto.randomUUID()}`,
+				};
+			}
 			return bookSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				signal_id: signal.signal_id,
@@ -300,9 +316,13 @@ export function SignalPlanExecutionPanel({
 				settlement_date: signal.intended_trade_date || signal.signal_date,
 				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
 				note: `分批执行 ${signal.ticker} ${sideLabel}`,
+				...(accountId ? { account_id: accountId } : {}),
+				expected_plan_version: plan.plan_version,
+				idempotency_key: bookIntentKeyRef.current.key,
 			});
 		},
 		onSuccess: (res) => {
+			bookIntentKeyRef.current = null;
 			onFeedback({
 				kind: "ok",
 				text: `已登记第 ${res.booked_leg.leg_seq} 笔${sideLabel} ${res.booked_leg.shares} 股（${formatPlanProgressShort(res.plan.progress)}），全站 7 视图已同步。`,
@@ -318,12 +338,26 @@ export function SignalPlanExecutionPanel({
 		mutationFn: async () => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销登记");
 			if (!plan) throw new Error("当前无可撤销记录");
+			const targetLeg = activeLegs[activeLegs.length - 1];
+			if (!targetLeg) throw new Error("当前无可撤销的有效已登记成交");
+			const sig = `${plan.plan_id}|v${plan.plan_version}|${targetLeg.leg_id}`;
+			if (!undoIntentKeyRef.current || undoIntentKeyRef.current.signature !== sig) {
+				undoIntentKeyRef.current = {
+					signature: sig,
+					key: `signal-undo:${plan.plan_id}:${targetLeg.leg_id}:v${plan.plan_version}:${crypto.randomUUID()}`,
+				};
+			}
 			return undoLastSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				note: "撤销末笔分批登记（追加不可变 reversal 冲正）",
+				...(accountId ? { account_id: accountId } : {}),
+				expected_plan_version: plan.plan_version,
+				target_leg_id: targetLeg.leg_id,
+				idempotency_key: undoIntentKeyRef.current.key,
 			});
 		},
 		onSuccess: (res) => {
+			undoIntentKeyRef.current = null;
 			restoredDraftRef.current = {
 				signalId: signal.signal_id,
 				shares: String(res.restored_draft.shares),
@@ -341,6 +375,28 @@ export function SignalPlanExecutionPanel({
 		},
 		onError: (err) => {
 			onFeedback({ kind: "error", text: `撤销末笔登记失败：${describeApiError(err)}` });
+		},
+	});
+
+	const stopRemainingMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可停止执行余量");
+			if (!plan) throw new Error("当前无已保存执行计划");
+			return stopSignalPlanRemaining(plan.plan_id, {
+				reason: "用户主动停止执行剩余未确认数量",
+				...(accountId ? { account_id: accountId } : {}),
+				expected_plan_version: plan.plan_version,
+			});
+		},
+		onSuccess: (updated) => {
+			onFeedback({
+				kind: "ok",
+				text: `已停止执行余量 ${updated.stopped_remaining_shares} 股（原计划 ${updated.planned_shares} 股保留不变）。`,
+			});
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `停止执行余量失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -421,6 +477,8 @@ export function SignalPlanExecutionPanel({
 						search={{
 							plan_id: plan?.plan_id,
 							account_id: accountId || undefined,
+							signal_date: signal.signal_date,
+							plan_version: plan?.plan_version,
 							shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 							price: draftPriceNum,
 						}}
@@ -435,6 +493,8 @@ export function SignalPlanExecutionPanel({
 							Object.entries({
 								plan_id: plan?.plan_id,
 								account_id: accountId || undefined,
+								signal_date: signal.signal_date,
+								plan_version: plan?.plan_version != null ? String(plan.plan_version) : undefined,
 								shares: String(hasConfirmedPending ? confirmedPendingShares : draftSharesNum),
 								price: String(draftPriceNum),
 							}).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0),
@@ -476,8 +536,8 @@ export function SignalPlanExecutionPanel({
 						className="min-h-4 font-data text-xs text-(--text-tertiary)"
 					>
 						{hasConfirmedPending
-							? `本笔确认 ${confirmedPendingShares} 股 · 登记后还剩 ${remainingAfterConfirm} 股`
-							: `登记后还剩 ${remainingAfterDraft} 股`}
+							? `本笔确认 ${confirmedPendingShares} 股 · 若登记后还剩 ${remainingAfterConfirm} 股`
+							: `若登记本笔草稿后余 ${remainingAfterDraft} 股`}
 					</span>
 				</label>
 
@@ -671,6 +731,28 @@ export function SignalPlanExecutionPanel({
 						)}
 					</div>
 
+					{plan && (plan.stopped_remaining_shares ?? 0) > 0 && (
+						<span className="text-xs text-(--text-secondary)" data-testid="plan-stopped-remaining-badge">
+							已停止执行余量 {plan.stopped_remaining_shares} 股
+							{plan.stopped_remaining_reason ? `（${plan.stopped_remaining_reason}）` : ""}
+						</span>
+					)}
+					{plan &&
+						bookedShares > 0 &&
+						remainingAfterConfirm > 0 &&
+						(plan.stopped_remaining_shares ?? 0) === 0 &&
+						!hasConfirmedPending && (
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								data-testid="plan-stop-remaining-btn"
+								disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
+								onClick={() => stopRemainingMutation.mutate()}
+							>
+								{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
+							</Button>
+						)}
 					{activeLegs.length > 0 && (
 						<Button
 							type="button"

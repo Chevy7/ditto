@@ -1,4 +1,4 @@
-"""Signal veto recording command handler."""
+"""Signal veto recording and deletion command handler."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 from ditto_application.exceptions import AppCommandError
 
 __all__ = [
+    "DeleteSignalVetoCommand",
     "RecordSignalVetoCommand",
     "SignalVetoCommandHandler",
 ]
@@ -39,8 +40,19 @@ class RecordSignalVetoCommand:
     account_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class DeleteSignalVetoCommand:
+    """Exact-scope deletion command for a standalone or plan-linked signal veto."""
+
+    signal_date: date
+    instrument_id: int
+    signal_id: str
+    strategy_id: str
+    account_id: str | None = None
+
+
 class SignalVetoCommandHandler:
-    """Persist user PA/ICT/Wyckoff signal vetoes into RPO=0 ``workstation.sqlite``."""
+    """Persist and delete PA/ICT/Wyckoff signal vetoes in ``workstation.sqlite``."""
 
     def __init__(
         self,
@@ -79,3 +91,22 @@ class SignalVetoCommandHandler:
             )
         except ValueError as exc:
             raise AppCommandError(str(exc)) from exc
+
+    def delete(self, command: DeleteSignalVetoCommand) -> int:
+        """Delete one exact-scope signal veto without wiping sibling strategies."""
+        if is_consolidated_manual_account_id(command.account_id):
+            raise AppCommandError(
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot be mutated",
+                details={
+                    "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                    "account_id": command.account_id,
+                },
+            )
+        return self._store.delete_signal_vetoes(
+            signal_date=command.signal_date,
+            instrument_id=command.instrument_id,
+            account_id=command.account_id,
+            signal_id=command.signal_id,
+            strategy_id=command.strategy_id,
+        )

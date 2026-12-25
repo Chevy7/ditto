@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 7186d60dc9d1fb3069e2c80df3a9afa4603d04439aef29b167d59c70c9196fad
+ * Schema SHA-256: 5b438f4303bd745e1b48c31ab857456919a6d60bff732667c3009b6c63b65444
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -208,6 +208,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["backtests_trigger_backtest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/runs/status-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Status Counts
+         * @description 获取全目录按状态聚合的运行计数 (不受当前页分页限制).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["backtests_get_run_status_counts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2598,6 +2620,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/portfolio/signal-plans/{plan_id}/stop-remaining": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Signal Plan Remaining
+         * @description Stop executing remaining unconfirmed shares without changing planned_shares.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_stop_signal_plan_remaining"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": {
         parameters: {
             query?: never;
@@ -2609,7 +2653,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Last Signal Plan Leg
-         * @description Append an immutable Manual ``REVERSAL`` event for the last active booked leg.
+         * @description Append an immutable Manual ``REVERSAL`` event for the target booked leg.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2653,7 +2697,7 @@ export interface paths {
         put?: never;
         /**
          * Veto Signal Plan
-         * @description Veto an unconfirmed, unbooked execution plan.
+         * @description Veto an unconfirmed, unbooked execution plan (atomically records veto row).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2834,7 +2878,13 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["portfolio_signals_record_veto"];
-        delete?: never;
+        /**
+         * Delete Signal Veto
+         * @description Delete one exact-scope signal veto (never wipes sibling strategies/accounts).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        delete: operations["portfolio_signals_delete_veto"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5908,6 +5958,23 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[dict[str, int]] */
+        APIResponse_dict_str__int__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: {
+                [key: string]: number;
+            };
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[AccountReviewSummaryResponse]] */
         APIResponse_list_AccountReviewSummaryResponse__: {
             /**
@@ -7168,19 +7235,40 @@ export interface components {
         BacktestDivergenceAnalysisResponse: {
             /** Aligned Series */
             aligned_series: components["schemas"]["DivergencePointSeriesItemResponse"][];
+            /**
+             * Common Date Count
+             * @default 0
+             */
+            common_date_count: number;
+            /**
+             * Comparison Status
+             * @default coincident
+             * @enum {string}
+             */
+            comparison_status: "incomparable_no_overlap" | "coincident" | "divergent_short_window" | "divergent";
             cost_breakdown: components["schemas"]["BacktestCostComparisonResponse"];
             /** First Divergence Date */
             first_divergence_date: string | null;
             /** Is Coincident */
             is_coincident: boolean;
+            /**
+             * Missing Trading Days
+             * @default []
+             */
+            missing_trading_days: string[];
             /** Post 5D Cumulative Diff Pp */
-            post_5d_cumulative_diff_pp: number;
+            post_5d_cumulative_diff_pp: number | null;
             /** Post 5D Impact Contributors */
             post_5d_impact_contributors: components["schemas"]["Post5dImpactContributorResponse"][];
             /** Post 5D Window Dates */
             post_5d_window_dates: string[];
+            /**
+             * Post Window Observed Days
+             * @default 0
+             */
+            post_window_observed_days: number;
             /** Same Day Return Diff Pp */
-            same_day_return_diff_pp: number;
+            same_day_return_diff_pp: number | null;
             /** Summary Sentence */
             summary_sentence: string;
         };
@@ -7594,6 +7682,13 @@ export interface components {
             draft_leg_price?: number | null;
             /** Draft Leg Shares */
             draft_leg_shares?: number | null;
+            /**
+             * Exclude Unconfirmed Remaining
+             * @default false
+             */
+            exclude_unconfirmed_remaining: boolean;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
             /** Industry */
             industry?: string | null;
             /** Instrument Id */
@@ -7642,6 +7737,12 @@ export interface components {
              * @default 0.3
              */
             max_industry_weight: number;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /**
              * Single Risk 1R Budget Rate
              * @default 0.01
@@ -8012,6 +8113,8 @@ export interface components {
          * @description Book the currently confirmed pending leg into the immutable Manual ledger.
          */
         BookSignalPlanLegRequest: {
+            /** Account Id */
+            account_id?: string | null;
             /**
              * Actor
              * @default trader
@@ -8019,6 +8122,10 @@ export interface components {
             actor: string;
             /** Executed At */
             executed_at?: string | null;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
+            /** External Reference */
+            external_reference?: string | null;
             /**
              * Fees
              * @default 0
@@ -9189,8 +9296,12 @@ export interface components {
          * @description Confirm one executed leg into ``confirmed_pending`` without touching ledger.
          */
         ConfirmSignalPlanLegRequest: {
+            /** Account Id */
+            account_id?: string | null;
             /** Executed At */
             executed_at: string;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
             /** Price */
             price: number | string;
             /** Shares */
@@ -9519,12 +9630,29 @@ export interface components {
              */
             initial_cash: number;
             /**
+             * Input Diff
+             * @description 相对父运行的参数/区间/成本差异摘要
+             */
+            input_diff?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Parent Run Id
+             * @description 来源父运行 ID (复现或改参重跑时传入)
+             */
+            parent_run_id?: string | null;
+            /**
              * Phase
              * @description 业务截止时相 (PRE_OPEN / POST_CLOSE)
              * @default POST_CLOSE
              * @enum {string}
              */
             phase: "PRE_OPEN" | "POST_CLOSE";
+            /**
+             * Rerun Mode
+             * @description 重跑模式 (严格复现或改参重跑)
+             */
+            rerun_mode?: ("reproduce" | "modified_rerun") | null;
             /**
              * Start Date
              * @description 起始日期 (YYYY-MM-DD)
@@ -17234,6 +17362,8 @@ export interface components {
              * Format: date
              */
             as_of_date: string;
+            /** Available Cash Cny */
+            available_cash_cny?: number | null;
             /** Cash Weight */
             cash_weight: number | null;
             correlation_matrix_120d?: components["schemas"]["HoldingsCorrelationMatrixResponse"] | null;
@@ -17245,10 +17375,26 @@ export interface components {
             current_holdings_simulated_120d_risk: components["schemas"]["SimulatedHoldingsRiskResponse"];
             /** Factor Health */
             factor_health: components["schemas"]["FactorHealthLightResponse"][];
+            /**
+             * Funding State
+             * @default missing_account
+             * @enum {string}
+             */
+            funding_state: "missing_account" | "funded_zero_cash" | "funded_positive_cash";
             /** Hhi */
             hhi: number;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["ExposureBarItemResponse"][];
+            /**
+             * Ledger Event Count
+             * @default 0
+             */
+            ledger_event_count: number;
+            /**
+             * Ledger Hash
+             * @default
+             */
+            ledger_hash: string;
             liquidity_days_to_liquidate?: components["schemas"]["PortfolioLiquiditySummaryResponse"] | null;
             /** Market Cap Exposures */
             market_cap_exposures: components["schemas"]["ExposureBarItemResponse"][];
@@ -17260,6 +17406,11 @@ export interface components {
             realized_account_max_drawdown_rate: number | null;
             /** Realized Account Observation Days */
             realized_account_observation_days: number;
+            /**
+             * Realized Drawdown Min Days
+             * @default 20
+             */
+            realized_drawdown_min_days: number;
             /**
              * Scenario Var Status
              * @default uncomputed
@@ -17723,6 +17874,12 @@ export interface components {
              * @default 1.0
              */
             max_position_weight: number | string;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /** Risk Rate */
             risk_rate: number | string;
             /** Stop Price */
@@ -17744,6 +17901,16 @@ export interface components {
         PreTrade1RResponse: {
             /** Actual Risk Rate */
             actual_risk_rate: string;
+            /**
+             * Asset Class
+             * @default stock
+             */
+            asset_class: string;
+            /**
+             * Buy Step Qty
+             * @default 100
+             */
+            buy_step_qty: number;
             /** Capped By Cash */
             capped_by_cash: boolean;
             /** Capped By Weight */
@@ -17754,6 +17921,11 @@ export interface components {
             is_star_board: boolean;
             /** Lot Step */
             lot_step: number;
+            /**
+             * Min Buy Qty
+             * @default 100
+             */
+            min_buy_qty: number;
             /** Notional Amount */
             notional_amount: string;
             /** Position Weight */
@@ -17764,6 +17936,11 @@ export interface components {
             post_buy_industry_weight: string;
             /** Pre Buy Industry Weight */
             pre_buy_industry_weight: string;
+            /**
+             * Price Increment
+             * @default 0.01
+             */
+            price_increment: string;
             /** Raw Shares */
             raw_shares: number;
             /** Reward Risk Ratio */
@@ -18658,6 +18835,11 @@ export interface components {
              */
             end_date: string;
             equity_conservation?: components["schemas"]["SevenTermEquityConservationResponse"] | null;
+            /**
+             * Mae Mfe Sample Count
+             * @default 0
+             */
+            mae_mfe_sample_count: number;
             /** Mwr Xirr Rate */
             mwr_xirr_rate?: number | null;
             /** Plan Deviations */
@@ -18678,6 +18860,11 @@ export interface components {
             trade_count: number;
             /** Twr Rate */
             twr_rate?: number | null;
+            /**
+             * Veto Records
+             * @default []
+             */
+            veto_records: components["schemas"]["ReviewVetoItemResponse"][];
         };
         /**
          * ReviewComparabilityResponse
@@ -18764,6 +18951,31 @@ export interface components {
             start_date: string;
             /** Trades */
             trades: components["schemas"]["TradeReplayMetricsResponse"][];
+        };
+        /**
+         * ReviewVetoItemResponse
+         * @description Linked period signal veto surfaced in Review Cockpit.
+         */
+        ReviewVetoItemResponse: {
+            /** Instrument Id */
+            instrument_id: number;
+            /** Instrument Name */
+            instrument_name: string | null;
+            /** Note */
+            note: string;
+            /**
+             * Signal Date
+             * Format: date
+             */
+            signal_date: string;
+            /** Signal Id */
+            signal_id: string;
+            /** Ticker */
+            ticker: string;
+            /** Veto Id */
+            veto_id: string;
+            /** Veto Reason Code */
+            veto_reason_code: string;
         };
         /**
          * RollingCorrelationResponse
@@ -18951,6 +19163,12 @@ export interface components {
              */
             max_drawdown?: number | null;
             /**
+             * Missing Artifacts
+             * @description 缺失的关键制品文件名列表
+             * @default []
+             */
+            missing_artifacts: string[];
+            /**
              * Mode
              * @description 运行模式
              * @default backtest
@@ -18969,10 +19187,20 @@ export interface components {
              */
             progress_pct: number;
             /**
+             * Report Availability
+             * @description 报告与关键制品可用性分类
+             */
+            report_availability?: ("ready" | "missing_nav_series" | "legacy_incompatible" | "corrupted_artifact" | "identity_mismatch" | "transient_read_error") | null;
+            /**
              * Report State
              * @description 已完成运行的报告状态
              */
             report_state?: ("available" | "missing" | "no_trades") | null;
+            /**
+             * Rerun Mode
+             * @description 重跑模式 (严格复现/改参重跑)
+             */
+            rerun_mode?: ("reproduce" | "modified_rerun") | null;
             /**
              * Run Id
              * @description 运行唯一标识
@@ -19794,9 +20022,22 @@ export interface components {
             side: components["schemas"]["SignalPlanSideLiteral"];
             /** Signal Date */
             signal_date: string;
+            /** Signal Id */
+            signal_id?: string | null;
             status: components["schemas"]["SignalPlanStatusLiteral"];
             /** Stop Price */
             stop_price: string | null;
+            /** Stopped At */
+            stopped_at?: string | null;
+            /** Stopped Remaining Reason */
+            stopped_remaining_reason?: string | null;
+            /**
+             * Stopped Remaining Shares
+             * @default 0
+             */
+            stopped_remaining_shares: number;
+            /** Strategy Id */
+            strategy_id?: string | null;
             /** Target Price */
             target_price: string | null;
             /**
@@ -19846,6 +20087,11 @@ export interface components {
          * @description Canonical share conservation decomposition & label shared across all 7 views.
          */
         SignalPlanProgressResponse: {
+            /**
+             * Actionable Remaining Shares
+             * @default 0
+             */
+            actionable_remaining_shares: number;
             /** Active Leg Count */
             active_leg_count: number;
             /** Booked Shares */
@@ -19859,6 +20105,13 @@ export interface components {
             /** Remaining Shares */
             remaining_shares: number;
             status: components["schemas"]["SignalPlanStatusLiteral"];
+            /** Stopped Remaining Reason */
+            stopped_remaining_reason?: string | null;
+            /**
+             * Stopped Remaining Shares
+             * @default 0
+             */
+            stopped_remaining_shares: number;
             /** Total Leg Count */
             total_leg_count: number;
         };
@@ -20073,6 +20326,11 @@ export interface components {
             account_id: string;
             /** After Cash Available */
             after_cash_available: string;
+            /**
+             * Ambiguous Count
+             * @default 0
+             */
+            ambiguous_count: number;
             /** Before Cash Available */
             before_cash_available: string;
             /**
@@ -20124,6 +20382,8 @@ export interface components {
             event_type: string;
             /** Executed At */
             executed_at: string | null;
+            /** Fee Diff Cny */
+            fee_diff_cny?: string | null;
             /** Fees */
             fees: string;
             /** Gross Amount */
@@ -20132,6 +20392,8 @@ export interface components {
             idempotency_key: string;
             /** Instrument Id */
             instrument_id: number | null;
+            /** Matched Event Id */
+            matched_event_id?: string | null;
             /** Merged Fill Count */
             merged_fill_count: number;
             /** Order Id */
@@ -20152,7 +20414,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "new" | "duplicate" | "conflict";
+            status: "new" | "duplicate" | "conflict" | "ambiguous_match";
             /** Tax */
             tax: string;
             /** Trade Date */
@@ -20175,6 +20437,18 @@ export interface components {
             draft_step_index?: number | null;
             /** Requested Step */
             requested_step: number;
+        };
+        /**
+         * StopSignalPlanRemainingRequest
+         * @description Stop executing unconfirmed remaining shares without changing planned_shares.
+         */
+        StopSignalPlanRemainingRequest: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
+            /** Reason */
+            reason: string;
         };
         /**
          * StrategyBlock2DraftResponse
@@ -21642,21 +21916,26 @@ export interface components {
             /** Is Closed */
             is_closed: boolean;
             /** Mae Price */
-            mae_price: number;
+            mae_price: number | null;
             /** Mae R */
             mae_r: number | null;
             /** Mae Rate */
-            mae_rate: number;
+            mae_rate: number | null;
             /** Mfe Price */
-            mfe_price: number;
+            mfe_price: number | null;
             /** Mfe R */
             mfe_r: number | null;
             /** Mfe Rate */
-            mfe_rate: number;
+            mfe_rate: number | null;
             /** Name */
             name: string;
             /** Net Pnl */
             net_pnl: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
             /** Planned Stop */
             planned_stop: number | null;
             /** Planned Target */
@@ -21851,14 +22130,18 @@ export interface components {
         };
         /**
          * UndoLastSignalPlanLegRequest
-         * @description Reverse the last active booked leg via immutable Manual ``REVERSAL`` event.
+         * @description Reverse the target active booked leg via immutable Manual ``REVERSAL`` event.
          */
         UndoLastSignalPlanLegRequest: {
+            /** Account Id */
+            account_id?: string | null;
             /**
              * Actor
              * @default trader
              */
             actor: string;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
             /**
              * Note
              * @default
@@ -21866,6 +22149,8 @@ export interface components {
             note: string;
             /** Settlement Date */
             settlement_date?: string | null;
+            /** Target Leg Id */
+            target_leg_id?: string | null;
             /** Trade Date */
             trade_date?: string | null;
         };
@@ -21995,6 +22280,16 @@ export interface components {
              * @default custom
              */
             universe_type: string;
+        };
+        /**
+         * UnvetoSignalPlanRequest
+         * @description Optional ownership/version guards when unvetoing a signal plan.
+         */
+        UnvetoSignalPlanRequest: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
         };
         /**
          * UpdateCalendarCustomEventRequest
@@ -22170,6 +22465,8 @@ export interface components {
              * Format: date
              */
             signal_date: string;
+            /** Signal Id */
+            signal_id?: string | null;
             /**
              * Status
              * @default pending
@@ -22178,6 +22475,8 @@ export interface components {
             status: "pending" | "blocked";
             /** Stop Price */
             stop_price?: number | string | null;
+            /** Strategy Id */
+            strategy_id?: string | null;
             /** Target Price */
             target_price?: number | string | null;
         };
@@ -22310,6 +22609,12 @@ export interface components {
             max_industry_weight: number;
             mode: components["schemas"]["VetoPreviewModeLiteral"];
             /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
+            /**
              * Single Risk 1R Budget Rate
              * @default 0.01
              */
@@ -22372,6 +22677,36 @@ export interface components {
              * @constant
              */
             var_status: "uncomputed";
+        };
+        /**
+         * VetoSignalPlanRequest
+         * @description Optional ownership/version guards & atomic ``signal_veto`` payload.
+         */
+        VetoSignalPlanRequest: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Signal Id */
+            signal_id?: string | null;
+            /** Signal Weight */
+            signal_weight?: number | null;
+            /** Strategy Id */
+            strategy_id?: string | null;
+            /**
+             * Ticker
+             * @default
+             */
+            ticker: string;
+            /** Veto Reason Code */
+            veto_reason_code?: string | null;
+            /** Veto Tags */
+            veto_tags?: string[];
         };
         /**
          * VolumeComparisonPointResponse
@@ -22775,6 +23110,16 @@ export interface components {
         };
         /** @enum {string} */
         WeightingMode: "fixed" | "inverse_vol" | "risk_parity";
+        /**
+         * WithdrawSignalPlanConfirmRequest
+         * @description Optional ownership/version guards when withdrawing ``confirmed_pending``.
+         */
+        WithdrawSignalPlanConfirmRequest: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Expected Plan Version */
+            expected_plan_version?: number | null;
+        };
         /**
          * WithdrawSignalPlanConfirmResponse
          * @description Outcome of clearing ``confirmed_pending`` (zero Manual ledger writes).
@@ -23764,6 +24109,8 @@ export interface operations {
                 start_date?: string | null;
                 /** @description 结束日期(含) */
                 end_date?: string | null;
+                /** @description 搜索 run_id / strategy_id / 名称 */
+                search?: string | null;
                 /** @description 每页数量 */
                 limit?: number;
                 /** @description 偏移量 */
@@ -23894,6 +24241,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_BacktestRunTriggerResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backtests_get_run_status_counts: {
+        parameters: {
+            query?: {
+                /** @description 策略 ID */
+                strategy_id?: string | null;
+                /** @description 起始日期(含) */
+                start_date?: string | null;
+                /** @description 结束日期(含) */
+                end_date?: string | null;
+                /** @description 搜索 run_id / strategy_id / 名称 */
+                search?: string | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_dict_str__int__"];
                 };
             };
             /** @description Bad request */
@@ -36556,7 +37014,10 @@ export interface operations {
     };
     portfolio_delete_signal_plan: {
         parameters: {
-            query?: never;
+            query?: {
+                account_id?: string | null;
+                expected_plan_version?: number | null;
+            };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
                 "X-Ditto-API-Contract-Version"?: "v1";
@@ -36875,6 +37336,114 @@ export interface operations {
             };
         };
     };
+    portfolio_stop_signal_plan_remaining: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopSignalPlanRemainingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_SignalPlanDetailResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     portfolio_undo_last_signal_plan_leg: {
         parameters: {
             query?: never;
@@ -36996,7 +37565,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UnvetoSignalPlanRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -37100,7 +37673,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VetoSignalPlanRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -37204,7 +37781,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawSignalPlanConfirmRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -37961,6 +38542,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_SignalVetoResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_signals_delete_veto: {
+        parameters: {
+            query: {
+                /** @description 信号日期 (YYYY-MM-DD) */
+                signal_date: string;
+                instrument_id: number;
+                signal_id: string;
+                strategy_id: string;
+                account_id?: string | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_DeleteReceipt_"];
                 };
             };
             /** @description Bad request */

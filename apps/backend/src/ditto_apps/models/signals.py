@@ -170,6 +170,7 @@ class PreTrade1RRequest(BaseModel):
     )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
 
 
 class IndustryConcentrationItemResponse(BaseModel):
@@ -206,6 +207,10 @@ class PreTrade1RResponse(BaseModel):
     pre_buy_industry_weight: Decimal
     post_buy_industry_weight: Decimal
     post_buy_industry_breakdown: tuple[IndustryConcentrationItemResponse, ...]
+    min_buy_qty: int = 100
+    buy_step_qty: int = 100
+    price_increment: Decimal = Decimal("0.01")
+    asset_class: str = "stock"
 
 
 class RecordSignalVetoRequest(BaseModel):

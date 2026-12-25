@@ -53,6 +53,16 @@ __all__ = [
 _TERMINAL_RUN_STATES = frozenset({"completed", "failed", "cancelled"})
 
 
+type ReportAvailability = Literal[
+    "ready",
+    "missing_nav_series",
+    "legacy_incompatible",
+    "corrupted_artifact",
+    "identity_mismatch",
+    "transient_read_error",
+]
+
+
 @dataclass(frozen=True)
 class RunSummary:
     """App 层运行摘要 DTO — 切断 interfaces -> data 直接依赖."""
@@ -83,6 +93,9 @@ class RunSummary:
     max_drawdown: float | None = None
     turnover: float | None = None
     total_cost: float | None = None
+    report_availability: ReportAvailability | None = None
+    missing_artifacts: tuple[str, ...] = ()
+    rerun_mode: Literal["reproduce", "modified_rerun"] | None = None
 
 
 @dataclass(frozen=True)
@@ -379,6 +392,7 @@ class BacktestQueryFacade:
         end_date: str | None,
         limit: int,
         offset: int,
+        search: str | None = None,
     ) -> tuple[list[RunSummary], int]:
         """Summarize the requested page and return its matching catalog total."""
         records, total = self._run_model.list_runs_page(
@@ -388,8 +402,25 @@ class BacktestQueryFacade:
             end_date=end_date,
             limit=limit,
             offset=offset,
+            **({"search": search} if search is not None else {}),
         )
         return self._summarize_page(records), total
+
+    def status_counts(
+        self,
+        *,
+        strategy_id: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Return catalog-wide run counts grouped by status."""
+        return self._run_model.count_runs_by_status(
+            strategy_id=strategy_id,
+            start_date=start_date,
+            end_date=end_date,
+            search=search,
+        )
 
     def _summarize_page(self, records: list[StrategyRunRecord]) -> list[RunSummary]:
         reports: dict[str, StrategyArtifactRecord] = {}
@@ -492,6 +523,81 @@ class BacktestQueryFacade:
             total_cost=total_cost,
         )
 
+    @staticmethod
+    def _extract_rerun_mode(
+        config_json: str | None,
+    ) -> Literal["reproduce", "modified_rerun"] | None:
+        if not config_json:
+            return None
+        try:
+            raw_cfg = json.loads(config_json)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(raw_cfg, dict):
+            return None
+        raw_mode = cast("dict[str, object]", raw_cfg).get("rerun_mode")
+        if raw_mode in {"reproduce", "modified_rerun"}:
+            return cast("Literal['reproduce', 'modified_rerun']", raw_mode)
+        return None
+
+    def _classify_nav_availability(
+        self,
+        report: StrategyArtifactRecord,
+        *,
+        check_nav: bool,
+    ) -> tuple[ReportAvailability, tuple[str, ...], bool]:
+        nav_path = backtest_report_file(report, _NAV_FILENAME)
+        if nav_path is None or not self._artifact_reader.exists(str(nav_path)):
+            return "missing_nav_series", (_NAV_FILENAME,), check_nav
+        if not check_nav:
+            return "ready", (), False
+        try:
+            self._read_nav(report)
+            return "ready", (), False
+        except OSError:
+            return "transient_read_error", (), True
+        except (PolarsError, AppQueryError, ValueError):
+            if self._artifact_reader.exists(str(nav_path)):
+                return "corrupted_artifact", (), True
+            return "missing_nav_series", (_NAV_FILENAME,), True
+
+    def _classify_report_availability(
+        self,
+        *,
+        record: StrategyRunRecord,
+        summary: RunSummary,
+        report: StrategyArtifactRecord | None,
+        path: Path | None,
+        check_nav: bool,
+    ) -> tuple[ReportAvailability, tuple[str, ...], bool]:
+        if summary.engine_track == "track1":
+            return "legacy_incompatible", (), False
+        if report is None:
+            return "missing_nav_series", (_REPORT_FILENAME, _NAV_FILENAME), False
+        meta_run_id = report.metadata.get("run_id")
+        if (
+            isinstance(meta_run_id, str)
+            and meta_run_id
+            and meta_run_id != record.run_id
+        ):
+            return "identity_mismatch", (), False
+        has_manifest = "report_files" in report.metadata
+        if path is None or not self._artifact_reader.exists(str(path)):
+            missing = (_REPORT_FILENAME,)
+            if has_manifest:
+                nav_check = backtest_report_file(report, _NAV_FILENAME)
+                if nav_check is None or not self._artifact_reader.exists(
+                    str(nav_check)
+                ):
+                    missing = (_REPORT_FILENAME, _NAV_FILENAME)
+            return "missing_nav_series", missing, False
+        if not has_manifest:
+            avail: ReportAvailability = (
+                "corrupted_artifact" if self._read_report(report) is None else "ready"
+            )
+            return avail, (), False
+        return self._classify_nav_availability(report, check_nav=check_nav)
+
     def _summarize(
         self,
         record: StrategyRunRecord,
@@ -522,21 +628,27 @@ class BacktestQueryFacade:
             and report.metadata.get("total_trades") == 0
         ):
             state = "no_trades"
-        if (
-            check_nav
-            and state != "missing"
-            and report is not None
-            and "report_files" in report.metadata
-        ):
-            try:
-                self._read_nav(report)
-            except AppQueryError:
-                state = "missing"
-        return self._apply_report_summary_fields(
-            summary,
-            report,
-            state=state,
-            frequency_issue=_legacy_frequency_issue(record),
+        report_availability, missing_artifacts, mark_missing = (
+            self._classify_report_availability(
+                record=record,
+                summary=summary,
+                report=report,
+                path=path,
+                check_nav=check_nav,
+            )
+        )
+        if mark_missing:
+            state = "missing"
+        return replace(
+            self._apply_report_summary_fields(
+                summary,
+                report,
+                state=state,
+                frequency_issue=_legacy_frequency_issue(record),
+            ),
+            report_availability=report_availability,
+            missing_artifacts=missing_artifacts,
+            rerun_mode=self._extract_rerun_mode(record.config_json),
         )
 
     def get_request(self, run_id: str) -> dict[str, object] | None:

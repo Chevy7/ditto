@@ -23,6 +23,7 @@ from ditto_execution.contracts import (
     OrderDraftBatchRecord,
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
+    SignalPlanMetadataRecord,
 )
 from ditto_execution.errors import ExecutionError, SignalPlanConflictError
 from ditto_execution.storage.sqlite.schema import SIGNAL_EXECUTION_PLANS_DDL
@@ -168,32 +169,101 @@ def _optional_decimal(value: object) -> Decimal | None:
     return Decimal(str(value))
 
 
-def _serialize_confirmed_pending(
+def _serialize_plan_payload(
     pending: ConfirmedPendingLegRecord | None,
+    *,
+    signal_id: str | None = None,
+    strategy_id: str | None = None,
+    stopped_remaining_shares: int = 0,
+    stopped_remaining_reason: str | None = None,
+    stopped_at: datetime | None = None,
 ) -> str | None:
-    if pending is None:
-        return None
-    payload = {
-        "shares": pending.shares,
-        "price": format(pending.price, "f"),
-        "executed_at": pending.executed_at,
-        "confirmed_at": pending.confirmed_at.isoformat(),
-    }
-    return json_dumps(payload)
+    pending_dict = (
+        {
+            "shares": pending.shares,
+            "price": format(pending.price, "f"),
+            "executed_at": pending.executed_at,
+            "confirmed_at": pending.confirmed_at.isoformat(),
+        }
+        if pending is not None
+        else None
+    )
+    has_meta = (
+        signal_id is not None
+        or strategy_id is not None
+        or stopped_remaining_shares > 0
+        or stopped_remaining_reason is not None
+        or stopped_at is not None
+    )
+    if not has_meta:
+        return json_dumps(pending_dict) if pending_dict is not None else None
+    meta: dict[str, Any] = {}
+    if signal_id is not None:
+        meta["signal_id"] = signal_id
+    if strategy_id is not None:
+        meta["strategy_id"] = strategy_id
+    if stopped_remaining_shares > 0:
+        meta["stopped_remaining_shares"] = stopped_remaining_shares
+    if stopped_remaining_reason is not None:
+        meta["stopped_remaining_reason"] = stopped_remaining_reason
+    if stopped_at is not None:
+        meta["stopped_at"] = stopped_at.isoformat()
+    return json_dumps({"pending": pending_dict, "meta": meta})
 
 
-def _deserialize_confirmed_pending(
+def _deserialize_plan_payload(
     raw: str | None,
-) -> ConfirmedPendingLegRecord | None:
+) -> tuple[ConfirmedPendingLegRecord | None, SignalPlanMetadataRecord]:
     if raw is None:
-        return None
+        return None, SignalPlanMetadataRecord()
     data = cast(dict[str, Any], json_loads(raw))
-    return ConfirmedPendingLegRecord(
+    if "pending" in data or "meta" in data:
+        pending_raw = data.get("pending")
+        meta = cast(dict[str, Any], data.get("meta") or {})
+        pending = (
+            ConfirmedPendingLegRecord(
+                shares=int(pending_raw["shares"]),
+                price=Decimal(str(pending_raw["price"])),
+                executed_at=str(pending_raw["executed_at"]),
+                confirmed_at=datetime.fromisoformat(str(pending_raw["confirmed_at"])),
+            )
+            if isinstance(pending_raw, dict)
+            else None
+        )
+        stopped_at_raw = meta.get("stopped_at")
+        return (
+            pending,
+            SignalPlanMetadataRecord(
+                signal_id=(
+                    str(meta["signal_id"])
+                    if meta.get("signal_id") is not None
+                    else None
+                ),
+                strategy_id=(
+                    str(meta["strategy_id"])
+                    if meta.get("strategy_id") is not None
+                    else None
+                ),
+                stopped_remaining_shares=int(meta.get("stopped_remaining_shares") or 0),
+                stopped_remaining_reason=(
+                    str(meta["stopped_remaining_reason"])
+                    if meta.get("stopped_remaining_reason") is not None
+                    else None
+                ),
+                stopped_at=(
+                    datetime.fromisoformat(str(stopped_at_raw))
+                    if stopped_at_raw
+                    else None
+                ),
+            ),
+        )
+    pending = ConfirmedPendingLegRecord(
         shares=int(data["shares"]),
         price=Decimal(str(data["price"])),
         executed_at=str(data["executed_at"]),
         confirmed_at=datetime.fromisoformat(str(data["confirmed_at"])),
     )
+    return pending, SignalPlanMetadataRecord()
 
 
 def _row_to_leg(row: tuple[Any, ...]) -> SignalPlanFillLegRecord:
@@ -217,6 +287,9 @@ def _row_to_plan(
 ) -> SignalExecutionPlanRecord:
     raw_ticker = str(row[6])
     ticker = "" if raw_ticker.startswith("UNKNOWN:") else raw_ticker
+    confirmed_pending, meta = _deserialize_plan_payload(
+        str(row[15]) if row[15] is not None else None
+    )
     return SignalExecutionPlanRecord(
         plan_id=str(row[0]),
         account_id=str(row[1]),
@@ -236,12 +309,15 @@ def _row_to_plan(
             Literal["pending", "partially_booked", "fully_booked", "vetoed", "blocked"],
             str(row[14]),
         ),
-        confirmed_pending=_deserialize_confirmed_pending(
-            str(row[15]) if row[15] is not None else None
-        ),
+        confirmed_pending=confirmed_pending,
         legs=legs,
         created_at=datetime.fromisoformat(str(row[16])),
         updated_at=datetime.fromisoformat(str(row[17])),
+        signal_id=meta.signal_id,
+        strategy_id=meta.strategy_id,
+        stopped_remaining_shares=meta.stopped_remaining_shares,
+        stopped_remaining_reason=meta.stopped_remaining_reason,
+        stopped_at=meta.stopped_at,
     )
 
 
@@ -466,7 +542,14 @@ class SqliteSignalExecutionPlanStore:
                 _decimal_str(plan.risk_1r),
                 plan.plan_version,
                 plan.status,
-                _serialize_confirmed_pending(plan.confirmed_pending),
+                _serialize_plan_payload(
+                    plan.confirmed_pending,
+                    signal_id=plan.signal_id,
+                    strategy_id=plan.strategy_id,
+                    stopped_remaining_shares=plan.stopped_remaining_shares,
+                    stopped_remaining_reason=plan.stopped_remaining_reason,
+                    stopped_at=plan.stopped_at,
+                ),
                 format_utc_iso(plan.created_at),
                 format_utc_iso(plan.updated_at),
             ),
@@ -497,7 +580,14 @@ class SqliteSignalExecutionPlanStore:
                 _decimal_str(plan.risk_1r),
                 plan.plan_version,
                 plan.status,
-                _serialize_confirmed_pending(plan.confirmed_pending),
+                _serialize_plan_payload(
+                    plan.confirmed_pending,
+                    signal_id=plan.signal_id,
+                    strategy_id=plan.strategy_id,
+                    stopped_remaining_shares=plan.stopped_remaining_shares,
+                    stopped_remaining_reason=plan.stopped_remaining_reason,
+                    stopped_at=plan.stopped_at,
+                ),
                 format_utc_iso(plan.updated_at),
                 plan.plan_id,
                 expected_version,

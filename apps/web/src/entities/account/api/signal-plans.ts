@@ -63,13 +63,37 @@ export type BookSignalPlanLegInput = Omit<BookSignalPlanLegRequest, "fees" | "ta
 export type UndoLastSignalPlanLegInput = Partial<UndoLastSignalPlanLegRequest> & {
 	readonly idempotency_key?: string | undefined;
 };
-export type BatchSimulateInput = Omit<BatchSimulateRequest, "max_industry_weight" | "single_risk_1r_budget_rate"> & {
-	readonly max_industry_weight?: number | undefined;
-	readonly single_risk_1r_budget_rate?: number | undefined;
+export type BatchSignalItemInput = Omit<BatchSignalItemRequest, "exclude_unconfirmed_remaining"> & {
+	readonly exclude_unconfirmed_remaining?: boolean | undefined;
 };
-export type VetoPreviewInput = Omit<VetoPreviewRequest, "max_industry_weight" | "single_risk_1r_budget_rate"> & {
+export type BatchSimulateInput = Omit<
+	BatchSimulateRequest,
+	"max_industry_weight" | "single_risk_1r_budget_rate" | "items" | "starting_cash" | "total_equity" | "phase"
+> & {
 	readonly max_industry_weight?: number | undefined;
 	readonly single_risk_1r_budget_rate?: number | undefined;
+	readonly starting_cash?: number | null | undefined;
+	readonly total_equity?: number | null | undefined;
+	readonly phase?: BatchSimulateRequest["phase"] | undefined;
+	readonly items: readonly BatchSignalItemInput[];
+};
+export type VetoPreviewInput = Omit<
+	VetoPreviewRequest,
+	| "max_industry_weight"
+	| "single_risk_1r_budget_rate"
+	| "target"
+	| "batch_items"
+	| "starting_cash"
+	| "total_equity"
+	| "phase"
+> & {
+	readonly max_industry_weight?: number | undefined;
+	readonly single_risk_1r_budget_rate?: number | undefined;
+	readonly starting_cash?: number | null | undefined;
+	readonly total_equity?: number | null | undefined;
+	readonly phase?: VetoPreviewRequest["phase"] | undefined;
+	readonly target: BatchSignalItemInput;
+	readonly batch_items: readonly BatchSignalItemInput[];
 };
 
 export interface FormatPlanProgressInput {
@@ -168,15 +192,64 @@ export async function undoLastSignalPlanLeg(
 	});
 }
 
-export async function vetoSignalPlan(planId: string): Promise<SignalPlanDetailResponse> {
+export async function vetoSignalPlan(
+	planId: string,
+	body?: {
+		readonly account_id?: string | null;
+		readonly expected_plan_version?: number | null;
+		readonly signal_id?: string | null;
+		readonly strategy_id?: string | null;
+		readonly signal_weight?: number | null;
+		readonly veto_reason_code?: string | null;
+		readonly veto_tags?: readonly string[];
+		readonly note?: string;
+		readonly ticker?: string;
+	},
+): Promise<SignalPlanDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/veto", {
 		params: { path: { plan_id: planId } },
+		...(body
+			? {
+					body: {
+						note: body.note ?? "",
+						ticker: body.ticker ?? "",
+						...(body.account_id !== undefined ? { account_id: body.account_id } : {}),
+						...(body.expected_plan_version !== undefined ? { expected_plan_version: body.expected_plan_version } : {}),
+						...(body.signal_id !== undefined ? { signal_id: body.signal_id } : {}),
+						...(body.strategy_id !== undefined ? { strategy_id: body.strategy_id } : {}),
+						...(body.signal_weight !== undefined ? { signal_weight: body.signal_weight } : {}),
+						...(body.veto_reason_code !== undefined ? { veto_reason_code: body.veto_reason_code } : {}),
+						...(body.veto_tags ? { veto_tags: [...body.veto_tags] } : {}),
+					},
+				}
+			: {}),
 	});
 }
 
-export async function unvetoSignalPlan(planId: string): Promise<SignalPlanDetailResponse> {
+export async function unvetoSignalPlan(
+	planId: string,
+	body?: {
+		readonly account_id?: string | null;
+		readonly expected_plan_version?: number | null;
+	},
+): Promise<SignalPlanDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/unveto", {
 		params: { path: { plan_id: planId } },
+		...(body ? { body } : {}),
+	});
+}
+
+export async function stopSignalPlanRemaining(
+	planId: string,
+	body: {
+		readonly reason: string;
+		readonly account_id?: string | null;
+		readonly expected_plan_version?: number | null;
+	},
+): Promise<SignalPlanDetailResponse> {
+	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/stop-remaining", {
+		params: { path: { plan_id: planId } },
+		body,
 	});
 }
 
@@ -188,13 +261,26 @@ export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
 
 export async function batchSimulateSignals(body: BatchSimulateInput): Promise<BatchSimulateResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
-		body: { max_industry_weight: 0.3, single_risk_1r_budget_rate: 0.01, ...body } as BatchSimulateRequest,
+		body: {
+			max_industry_weight: 0.3,
+			single_risk_1r_budget_rate: 0.01,
+			phase: "POST_CLOSE",
+			...body,
+			items: body.items.map((it) => ({ exclude_unconfirmed_remaining: false, ...it })),
+		} as BatchSimulateRequest,
 	});
 }
 
 export async function previewSignalVeto(body: VetoPreviewInput): Promise<VetoPreviewResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/veto/preview", {
-		body: { max_industry_weight: 0.3, single_risk_1r_budget_rate: 0.01, ...body } as VetoPreviewRequest,
+		body: {
+			max_industry_weight: 0.3,
+			single_risk_1r_budget_rate: 0.01,
+			phase: "POST_CLOSE",
+			...body,
+			target: { exclude_unconfirmed_remaining: false, ...body.target },
+			batch_items: body.batch_items.map((it) => ({ exclude_unconfirmed_remaining: false, ...it })),
+		} as VetoPreviewRequest,
 	});
 }
 
@@ -211,6 +297,109 @@ export async function listOrderDraftBatches(
 		},
 	});
 	return data.batches;
+}
+
+export interface SizingPaperOption {
+	readonly accountId: string;
+	readonly accountName: string;
+}
+
+export interface SizingCapitalBasisResult {
+	readonly status: "manual" | "paper" | "hypothetical" | "stale_account";
+	readonly accountId: string | null;
+	readonly accountName: string | null;
+	readonly equityCny: number | null;
+	readonly paperOptions: readonly SizingPaperOption[];
+}
+
+export async function resolveSizingCapitalBasis(params: {
+	readonly preferredAccountId?: string | undefined;
+	readonly asOfDate?: string | null | undefined;
+	readonly selectedMode?: "auto" | "paper" | "hypothetical" | undefined;
+	readonly selectedPaperAccountId?: string | undefined;
+}): Promise<SizingCapitalBasisResult> {
+	const { preferredAccountId, asOfDate, selectedMode = "auto", selectedPaperAccountId } = params;
+	if (selectedMode === "hypothetical") {
+		return { status: "hypothetical", accountId: null, accountName: null, equityCny: null, paperOptions: [] };
+	}
+
+	const asOf = asOfDate || new Date().toISOString().slice(0, 10);
+	const manualListPayload = await apiClient.get("/api/v1/portfolio/accounts");
+	const manualAccounts = manualListPayload.accounts ?? [];
+
+	if (selectedMode !== "paper" && preferredAccountId) {
+		const matched = manualAccounts.find((a) => a.account_id === preferredAccountId);
+		if (!matched) {
+			return {
+				status: "stale_account",
+				accountId: preferredAccountId,
+				accountName: null,
+				equityCny: null,
+				paperOptions: [],
+			};
+		}
+		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
+			params: { path: { account_id: matched.account_id }, query: { as_of_date: asOf } },
+		});
+		return {
+			status: "manual",
+			accountId: matched.account_id,
+			accountName: matched.account_name,
+			equityCny: Number(ledger.snapshot.total_value),
+			paperOptions: [],
+		};
+	}
+
+	const firstManual = manualAccounts[0];
+	if (selectedMode !== "paper" && firstManual) {
+		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
+			params: { path: { account_id: firstManual.account_id }, query: { as_of_date: asOf } },
+		});
+		return {
+			status: "manual",
+			accountId: firstManual.account_id,
+			accountName: firstManual.account_name,
+			equityCny: Number(ledger.snapshot.total_value),
+			paperOptions: [],
+		};
+	}
+
+	const paperListPayload = await apiClient.get("/api/v1/portfolio/paper/accounts");
+	const paperAccounts = paperListPayload.accounts ?? [];
+	const paperOptions: SizingPaperOption[] = paperAccounts.map((a) => ({
+		accountId: a.account_id,
+		accountName: a.account_name,
+	}));
+	if (selectedMode === "paper" && selectedPaperAccountId) {
+		const matchedPaper = paperAccounts.find((a) => a.account_id === selectedPaperAccountId);
+		if (!matchedPaper) {
+			return {
+				status: "stale_account",
+				accountId: selectedPaperAccountId,
+				accountName: null,
+				equityCny: null,
+				paperOptions,
+			};
+		}
+		const paperLedger = await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/ledger", {
+			params: { path: { account_id: matchedPaper.account_id }, query: { as_of_date: asOf } },
+		});
+		return {
+			status: "paper",
+			accountId: matchedPaper.account_id,
+			accountName: matchedPaper.account_name,
+			equityCny: Number(paperLedger.snapshot.total_value),
+			paperOptions,
+		};
+	}
+
+	return {
+		status: "hypothetical",
+		accountId: null,
+		accountName: null,
+		equityCny: null,
+		paperOptions,
+	};
 }
 
 export async function saveOrderDraftBatch(body: SaveOrderDraftBatchRequest): Promise<OrderDraftBatchResponse> {

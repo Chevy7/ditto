@@ -32,11 +32,32 @@ def _now_iso() -> str:
     return utc_iso_now()
 
 
+_ACCOUNT_SCOPE_SEP = "::acct::"
+
+
+def _validate_raw_signal_id(raw_signal_id: str) -> None:
+    if _ACCOUNT_SCOPE_SEP in raw_signal_id:
+        raise ValueError(f"signal_id must not contain {_ACCOUNT_SCOPE_SEP!r}")
+
+
+def _encode_scoped_signal_id(raw_signal_id: str, account_id: str | None) -> str:
+    _validate_raw_signal_id(raw_signal_id)
+    if not account_id:
+        return raw_signal_id
+    return f"{raw_signal_id}{_ACCOUNT_SCOPE_SEP}{account_id}"
+
+
+def _decode_scoped_signal_id(stored_signal_id: str) -> str:
+    if _ACCOUNT_SCOPE_SEP in stored_signal_id:
+        return stored_signal_id.split(_ACCOUNT_SCOPE_SEP, 1)[0]
+    return stored_signal_id
+
+
 def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
     raw_tags = json.loads(str(row["veto_tags_json"] or "[]"))
     return SignalVetoRow(
         veto_id=str(row["veto_id"]),
-        signal_id=str(row["signal_id"]),
+        signal_id=_decode_scoped_signal_id(str(row["signal_id"])),
         strategy_id=str(row["strategy_id"]),
         signal_date=date.fromisoformat(str(row["signal_date"])),
         instrument_id=int(row["instrument_id"]),
@@ -95,18 +116,27 @@ class SQLiteSignalVetoStore:
     @contextmanager
     def _write_transaction(self) -> Generator[sqlite3.Connection]:
         with self._connection(readonly=False) as conn:
-            started = False
-            if not conn.in_transaction:
-                conn.execute("BEGIN IMMEDIATE")
-                started = True
+            if conn.in_transaction:
+                sp = f"ditto_veto_{uuid.uuid4().hex[:12]}"
+                conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
+                else:
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                return
+            conn.execute("BEGIN IMMEDIATE")
             try:
                 yield conn
             except BaseException:
-                if started and conn.in_transaction:
+                if conn.in_transaction:
                     conn.rollback()
                 raise
             else:
-                if started and conn.in_transaction:
+                if conn.in_transaction:
                     conn.commit()
 
     def record_signal_veto(self, veto: SignalVetoInput) -> SignalVetoRow:
@@ -135,6 +165,9 @@ class SQLiteSignalVetoStore:
         ticker = veto.ticker.strip() or f"UNKNOWN:{int(veto.instrument_id)}"
         price_text = format(Decimal(str(veto.reference_price)), "f")
         note_val = veto.note.strip() or None
+        acct_val = veto.account_id.strip() if veto.account_id else None
+        # Scope UNIQUE(signal_id, instrument_id) per account on v8 without DDL change.
+        stored_signal_id = _encode_scoped_signal_id(signal_id, acct_val)
         with self._write_transaction() as conn:
             conn.execute(
                 """
@@ -157,7 +190,7 @@ class SQLiteSignalVetoStore:
                 """,
                 (
                     veto_id,
-                    signal_id,
+                    stored_signal_id,
                     strategy_id,
                     veto.signal_date.isoformat(),
                     int(veto.instrument_id),
@@ -168,7 +201,7 @@ class SQLiteSignalVetoStore:
                     reason_code,
                     tags_json,
                     note_val,
-                    veto.account_id.strip() if veto.account_id else None,
+                    acct_val,
                     now,
                 ),
             )
@@ -180,7 +213,7 @@ class SQLiteSignalVetoStore:
                 FROM signal_veto
                 WHERE signal_id = ? AND instrument_id = ?
                 """,
-                (signal_id, int(veto.instrument_id)),
+                (stored_signal_id, int(veto.instrument_id)),
             ).fetchone()
         if stored is None:
             raise RuntimeError("signal veto row missing immediately after upsert")
@@ -239,26 +272,35 @@ class SQLiteSignalVetoStore:
         signal_date: date,
         instrument_id: int,
         account_id: str | None = None,
+        signal_id: str | None = None,
+        strategy_id: str | None = None,
     ) -> int:
-        """Delete recorded signal vetoes matching date, instrument, and account."""
+        """Delete signal vetoes matching exact scope (no cross-strategy wipe)."""
+        clean_sid = signal_id.strip() if signal_id is not None else ""
+        clean_strat = strategy_id.strip() if strategy_id is not None else ""
+        if not clean_sid and not clean_strat:
+            raise ValueError("delete_signal_vetoes requires signal_id or strategy_id")
+        if clean_sid:
+            _validate_raw_signal_id(clean_sid)
         day_s = signal_date.isoformat()
-        with self._write_transaction() as conn:
+        clauses = ["signal_date = ?", "instrument_id = ?"]
+        params: list[object] = [day_s, int(instrument_id)]
+        if account_id is not None:
+            acct_clean = account_id.strip()
+            clauses.append("account_id = ?")
+            params.append(acct_clean)
+        if clean_strat:
+            clauses.append("strategy_id = ?")
+            params.append(clean_strat)
+        if clean_sid:
             if account_id is not None:
-                cur = conn.execute(
-                    """
-                    DELETE FROM signal_veto
-                    WHERE signal_date = ?
-                      AND instrument_id = ?
-                      AND (account_id = ? OR account_id IS NULL)
-                    """,
-                    (day_s, int(instrument_id), account_id),
-                )
+                clauses.append("signal_id IN (?, ?)")
+                params.append(clean_sid)
+                params.append(_encode_scoped_signal_id(clean_sid, account_id.strip()))
             else:
-                cur = conn.execute(
-                    """
-                    DELETE FROM signal_veto
-                    WHERE signal_date = ? AND instrument_id = ?
-                    """,
-                    (day_s, int(instrument_id)),
-                )
+                clauses.append("signal_id = ?")
+                params.append(clean_sid)
+        sql = f"DELETE FROM signal_veto WHERE {' AND '.join(clauses)}"  # noqa: S608 - fixed clause fragments, bound values
+        with self._write_transaction() as conn:
+            cur = conn.execute(sql, tuple(params))
             return int(cur.rowcount)

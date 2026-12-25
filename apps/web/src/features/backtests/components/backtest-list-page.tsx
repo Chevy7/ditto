@@ -14,8 +14,8 @@ import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
-import { backtestDisplayTitle, backtestStatusLabel } from "../lib/run-display";
-import { backtestClassicRecipesQueryOptions } from "../queries/backtest-queries";
+import { backtestStatusLabel } from "../lib/run-display";
+import { backtestClassicRecipesQueryOptions, backtestRunStatusCountsQueryOptions } from "../queries/backtest-queries";
 import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
 import { type BacktestRun, isBacktestInProgress } from "../types";
 import { BacktestFastScreenResult } from "./backtest-fast-screen-result";
@@ -50,11 +50,24 @@ export function BacktestListPage({
 	const effectiveAsOf =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
-	const query = useBacktestRuns();
-	const recipesQuery = useQuery(backtestClassicRecipesQueryOptions());
-	const runs = query.data ?? [];
 	const [search, setSearch] = useState("");
 	const [status, setStatus] = useState<string>(initialStatus);
+	const [pageOffset, setPageOffset] = useState(0);
+	const PAGE_SIZE = 20;
+	const serverStatus = status !== "all" ? status : undefined;
+	const query = useBacktestRuns({
+		search: search.trim() || undefined,
+		status: serverStatus,
+		limit: PAGE_SIZE,
+		offset: pageOffset,
+	});
+	const recipesQuery = useQuery(backtestClassicRecipesQueryOptions());
+	const runs = query.data ?? [];
+	const statusCountsQuery = useQuery(backtestRunStatusCountsQueryOptions({ search: search.trim() || undefined }));
+	const runCacheRef = useRef<Map<string, BacktestRun>>(new Map());
+	for (const run of runs) {
+		runCacheRef.current.set(run.runId, run);
+	}
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
 	const [compareOpen, setCompareOpen] = useState(false);
@@ -145,27 +158,36 @@ export function BacktestListPage({
 		},
 	});
 
-	const statuses = useMemo(() => [...new Set(runs.map((run) => run.status))].sort(), [runs]);
 	const filtered = useMemo(() => {
-		const needle = search.trim().toLowerCase();
 		return runs.filter(
-			(run) =>
-				(status === "all" || run.status === status || (status === "active" && isBacktestInProgress(run.status))) &&
-				(!needle ||
-					run.runId.toLowerCase().includes(needle) ||
-					run.strategyId.toLowerCase().includes(needle) ||
-					backtestDisplayTitle(run).toLowerCase().includes(needle) ||
-					backtestStatusLabel(run.status).includes(needle)),
+			(run) => status === "all" || run.status === status || (status === "active" && isBacktestInProgress(run.status)),
 		);
-	}, [runs, search, status]);
+	}, [runs, status]);
 
 	const selected = filtered.find((run) => run.runId === selectedRunId) ?? filtered[0] ?? null;
 	const compareRuns = useMemo(() => {
-		const byId = new Map(runs.map((r) => [r.runId, r]));
+		const byId = new Map<string, BacktestRun>(runCacheRef.current);
+		for (const r of runs) byId.set(r.runId, r);
 		return compareIds.map((id) => byId.get(id)).filter((r): r is BacktestRun => r !== undefined);
 	}, [compareIds, runs]);
-	const completedCount = runs.filter((run) => run.status === "completed").length;
-	const activeCount = runs.filter((run) => isBacktestInProgress(run.status)).length;
+	const catalogCounts = statusCountsQuery.data;
+	const totalCatalogCount =
+		catalogCounts !== undefined ? Object.values(catalogCounts).reduce((acc, n) => acc + n, 0) : runs.length;
+	const completedCount = catalogCounts?.["completed"] ?? runs.filter((run) => run.status === "completed").length;
+	const activeCount =
+		catalogCounts !== undefined
+			? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0)
+			: runs.filter((run) => isBacktestInProgress(run.status)).length;
+	const filteredCatalogCount =
+		status === "all"
+			? totalCatalogCount
+			: status === "active"
+				? activeCount
+				: (catalogCounts?.[status] ?? filtered.length);
+	const statuses = useMemo(
+		() => [...new Set([...(catalogCounts ? Object.keys(catalogCounts) : []), ...runs.map((r) => r.status)])].sort(),
+		[catalogCounts, runs],
+	);
 	const compareAtCapacity = compareIds.length >= MAX_COMPARE_RUNS;
 
 	const handleToggleCompare = useCallback(
@@ -232,7 +254,10 @@ export function BacktestListPage({
 						type="search"
 						aria-label="搜索回测运行"
 						value={search}
-						onChange={(event) => setSearch(event.currentTarget.value)}
+						onChange={(event) => {
+							setSearch(event.currentTarget.value);
+							setPageOffset(0);
+						}}
 						placeholder="搜索策略名、运行标识或状态…"
 						className="h-8 w-full rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					/>
@@ -240,7 +265,10 @@ export function BacktestListPage({
 				<select
 					aria-label="按状态筛选回测"
 					value={status}
-					onChange={(event) => setStatus(event.currentTarget.value)}
+					onChange={(event) => {
+						setStatus(event.currentTarget.value);
+						setPageOffset(0);
+					}}
 					className="h-8 rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-2 text-xs"
 				>
 					<option value="all">全部状态</option>
@@ -395,6 +423,33 @@ export function BacktestListPage({
 									onToggleCompare={handleToggleCompare}
 									onDeleteRun={handleDeleteRun}
 								/>
+							)}
+							{filteredCatalogCount > PAGE_SIZE && (
+								<div className="flex items-center justify-between border-t border-(--border-subtle) pt-2 text-xs text-(--text-secondary)">
+									<span className="font-tabular">
+										第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页 · 共 {filteredCatalogCount} 条
+									</span>
+									<div className="flex items-center gap-1.5">
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											disabled={pageOffset === 0}
+											onClick={() => setPageOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+										>
+											上一页
+										</Button>
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											disabled={pageOffset + PAGE_SIZE >= filteredCatalogCount}
+											onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
+										>
+											下一页
+										</Button>
+									</div>
+								</div>
 							)}
 						</div>
 

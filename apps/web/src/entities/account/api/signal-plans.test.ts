@@ -1,15 +1,20 @@
 import "@/test/setup-msw";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { server } from "@/test/setup-msw";
 import {
 	batchSimulateSignals,
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
+	deleteSignalPlan,
 	formatPlanProgressShort,
 	listOrderDraftBatches,
 	listSignalPlans,
 	previewSignalVeto,
+	resolveSizingCapitalBasis,
 	saveOrderDraftBatch,
 	signalPlanKeys,
+	stopSignalPlanRemaining,
 	undoLastSignalPlanLeg,
 	unvetoSignalPlan,
 	upsertSignalPlan,
@@ -151,6 +156,7 @@ describe("signal-plans API adapter", () => {
 			fees: "10",
 			tax: "12",
 			note: "first leg",
+			idempotency_key: "idem-book-1",
 		});
 		expect(booked.plan.progress.booked_shares).toBe(400);
 		expect(booked.plan.progress.remaining_shares).toBe(300);
@@ -164,7 +170,10 @@ describe("signal-plans API adapter", () => {
 		const booked2 = await bookSignalPlanLeg("plan-exit-700");
 		expect(booked2.plan.progress.booked_shares).toBe(600);
 
-		const undone = await undoLastSignalPlanLeg("plan-exit-700", { note: "rollback leg 2" });
+		const undone = await undoLastSignalPlanLeg("plan-exit-700", {
+			note: "rollback leg 2",
+			idempotency_key: "idem-undo-1",
+		});
 		expect(undone.restored_draft.shares).toBe(200);
 		expect(undone.plan.progress.booked_shares).toBe(400);
 
@@ -218,7 +227,16 @@ describe("signal-plans API adapter", () => {
 				planned_shares: 200,
 				plan_price: 100,
 			},
-			batch_items: [],
+			batch_items: [
+				{
+					instrument_id: 1000001,
+					ticker: "600519.SH",
+					name: "贵州茅台",
+					side: "sell",
+					planned_shares: 700,
+					plan_price: 60,
+				},
+			],
 		});
 		expect(preview.mode).toBe("not_in_batch");
 		expect(preview.batch_cash_delta).toBe(0);
@@ -236,5 +254,159 @@ describe("signal-plans API adapter", () => {
 
 		const allBatches = await listOrderDraftBatches();
 		expect(Array.isArray(allBatches)).toBe(true);
+	});
+
+	it("resolves sizing capital basis strictly (Manual -> Paper -> hypothetical, stale never switches)", async () => {
+		const hyp = await resolveSizingCapitalBasis({ selectedMode: "hypothetical" });
+		expect(hyp.status).toBe("hypothetical");
+		expect(hyp.equityCny).toBeNull();
+
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [{ account_id: "manual-live", account_name: "实盘主账户" }],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/accounts/manual-live/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: { total_value: "250000.00" },
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [{ account_id: "paper-1", account_name: "Paper 模拟" }],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/paper/accounts/paper-1/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: { total_value: "500000.00" },
+					},
+				}),
+			),
+		);
+
+		const manualAuto = await resolveSizingCapitalBasis({ asOfDate: "2026-10-15" });
+		expect(manualAuto.status).toBe("manual");
+		expect(manualAuto.equityCny).toBe(250_000);
+
+		const manualPref = await resolveSizingCapitalBasis({
+			preferredAccountId: "manual-live",
+			asOfDate: "2026-10-15",
+		});
+		expect(manualPref.status).toBe("manual");
+		expect(manualPref.accountId).toBe("manual-live");
+
+		const staleManual = await resolveSizingCapitalBasis({
+			preferredAccountId: "deleted-acct",
+			asOfDate: "2026-10-15",
+		});
+		expect(staleManual.status).toBe("stale_account");
+		expect(staleManual.equityCny).toBeNull();
+
+		const paperPick = await resolveSizingCapitalBasis({
+			selectedMode: "paper",
+			selectedPaperAccountId: "paper-1",
+			asOfDate: "2026-10-15",
+		});
+		expect(paperPick.status).toBe("paper");
+		expect(paperPick.equityCny).toBe(500_000);
+
+		const stalePaper = await resolveSizingCapitalBasis({
+			selectedMode: "paper",
+			selectedPaperAccountId: "paper-gone",
+			asOfDate: "2026-10-15",
+		});
+		expect(stalePaper.status).toBe("stale_account");
+
+		const paperNone = await resolveSizingCapitalBasis({ selectedMode: "paper", asOfDate: "2026-10-15" });
+		expect(paperNone.status).toBe("hypothetical");
+		expect(paperNone.paperOptions).toHaveLength(1);
+
+		// Verify stop-remaining & atomic veto/unveto payload paths
+		let stopBody: unknown = null;
+		let vetoBody: unknown = null;
+		let unvetoBody: unknown = null;
+		server.use(
+			http.post("/api/v1/portfolio/signal-plans/plan-1/stop-remaining", async ({ request }) => {
+				stopBody = await request.json();
+				return HttpResponse.json({
+					data: { plan_id: "plan-1", stopped_remaining_shares: 300 },
+				});
+			}),
+			http.post("/api/v1/portfolio/signal-plans/plan-1/veto", async ({ request }) => {
+				vetoBody = await request.json();
+				return HttpResponse.json({
+					data: { plan_id: "plan-1", status: "vetoed" },
+				});
+			}),
+			http.post("/api/v1/portfolio/signal-plans/plan-1/unveto", async ({ request }) => {
+				unvetoBody = await request.json();
+				return HttpResponse.json({
+					data: { plan_id: "plan-1", status: "pending" },
+				});
+			}),
+		);
+		await stopSignalPlanRemaining("plan-1", {
+			reason: "stopped",
+			account_id: "manual-live",
+			expected_plan_version: 2,
+		});
+		expect(stopBody).toEqual({
+			reason: "stopped",
+			account_id: "manual-live",
+			expected_plan_version: 2,
+		});
+
+		await vetoSignalPlan("plan-1", {
+			account_id: "manual-live",
+			expected_plan_version: 2,
+			signal_id: "sig-1",
+			strategy_id: "strat-1",
+			signal_weight: 0.1,
+			veto_reason_code: "ICT_LiquiditySweep",
+			veto_tags: ["ICT_FVG"],
+			note: "skip",
+			ticker: "600519.SH",
+		});
+		expect(vetoBody).toMatchObject({
+			account_id: "manual-live",
+			expected_plan_version: 2,
+			signal_id: "sig-1",
+			strategy_id: "strat-1",
+			veto_reason_code: "ICT_LiquiditySweep",
+			veto_tags: ["ICT_FVG"],
+			note: "skip",
+			ticker: "600519.SH",
+		});
+		await vetoSignalPlan("plan-1", {});
+		await unvetoSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 3 });
+		expect(unvetoBody).toEqual({ account_id: "manual-live", expected_plan_version: 3 });
+
+		let deleteSeen = false;
+		server.use(
+			http.delete("/api/v1/portfolio/signal-plans/plan-1", () => {
+				deleteSeen = true;
+				return HttpResponse.json({
+					data: { deleted: true, id: "plan-1" },
+				});
+			}),
+		);
+		const del = await deleteSignalPlan("plan-1");
+		expect(deleteSeen).toBe(true);
+		expect(del.deleted).toBe(true);
+
+		// Empty manual accounts falls through to paper options -> hypothetical (also tests omitted asOfDate)
+		server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
+		const noManual = await resolveSizingCapitalBasis({});
+		expect(noManual.status).toBe("hypothetical");
+		expect(noManual.paperOptions).toHaveLength(1);
+		server.resetHandlers();
 	});
 });

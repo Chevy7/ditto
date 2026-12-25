@@ -203,7 +203,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				id: "mae_mfe",
 				header: "MAE / MFE",
 				numeric: true,
-				render: (t) => `${fmtReviewSignedPct(t.mae_rate)} / ${fmtReviewSignedPct(t.mfe_rate)}`,
+				render: (t) =>
+					`${t.mae_rate !== null ? fmtReviewSignedPct(t.mae_rate) : "—"} / ${t.mfe_rate !== null ? fmtReviewSignedPct(t.mfe_rate) : "—"}`,
 			},
 			{
 				id: "replay",

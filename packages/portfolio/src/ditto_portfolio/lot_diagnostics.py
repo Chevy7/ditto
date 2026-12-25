@@ -222,7 +222,13 @@ def compute_lot_size_discretization_diagnostics(
 
     l1_error = min(1.0, 0.5 * l1_sum)
     idle_cash_drag = min(1.0, max(0.0, target_w_sum - realized_w_sum))
-    is_adjustment_recommended = l1_error > L1_TRUNCATION_WARN_THRESHOLD
+    realized_count = sum(1 for r in rows if r.realized_qty > 0)
+    is_all_excluded = len(rows) > 0 and realized_count == 0
+    is_adjustment_recommended = (
+        l1_error > L1_TRUNCATION_WARN_THRESHOLD
+        or excluded_over_cap > 0
+        or is_all_excluded
+    )
 
     rec_k: int | None = None
     rec_etfs: tuple[str, ...] = ()
@@ -242,19 +248,29 @@ def compute_lot_size_discretization_diagnostics(
             if rec_k is not None
             else "建议缩减目标持仓只数"
         )
-        advice = (
-            f"当前账户净值 ¥{account_nav_cny:,.0f} 下整手截断 L1 误差 "
-            f"{l1_error * 100:.1f}% (> 15%), "
-            f"单手超上限排除 {excluded_over_cap} 只、闲置现金拖累 "
-            f"{idle_cash_drag * 100:.1f}%; "
-            f"{k_hint}, 或切换宽基/行业 ETF ({', '.join(rec_etfs)}) 替代高价个股。"
-        )
+        if excluded_over_cap > 0 or is_all_excluded:
+            advice = (
+                f"当前账户净值 ¥{account_nav_cny:,.0f} 下有 "
+                f"{excluded_over_cap}/{len(rows)} 只标的"
+                f"单手超上限排除 (可成交 {realized_count}/{len(rows)} 只), "
+                f"整手截断 L1 误差 {l1_error * 100:.1f}%、闲置现金拖累 "
+                f"{idle_cash_drag * 100:.1f}%; "
+                f"{k_hint}, 或切换宽基/行业 ETF ({', '.join(rec_etfs)}) 替代高价个股。"
+            )
+        else:
+            advice = (
+                f"当前账户净值 ¥{account_nav_cny:,.0f} 下整手截断 L1 误差 "
+                f"{l1_error * 100:.1f}% (> 15%), "
+                f"单手超上限排除 {excluded_over_cap} 只、闲置现金拖累 "
+                f"{idle_cash_drag * 100:.1f}%; "
+                f"{k_hint}, 或切换宽基/行业 ETF ({', '.join(rec_etfs)}) 替代高价个股。"
+            )
 
     return LotDiscretizationDiagnosticResult(
         account_nav_cny=round(account_nav_cny, 2),
         max_single_weight=eff_cap,
         target_count=len(rows),
-        realized_count=sum(1 for r in rows if r.realized_qty > 0),
+        realized_count=realized_count,
         excluded_over_cap_count=excluded_over_cap,
         truncated_to_zero_count=truncated_zero,
         target_weight_sum=target_w_sum,

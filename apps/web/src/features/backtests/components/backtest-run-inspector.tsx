@@ -180,13 +180,15 @@ export function BacktestRunInspector({
 								</dd>
 								<dt className="text-(--text-secondary)">分歧当日差</dt>
 								<dd className="text-(--text-primary)">
-									{divergenceQuery.data.sameDayDiffPp >= 0 ? "+" : "−"}
-									{Math.abs(divergenceQuery.data.sameDayDiffPp).toFixed(2)} pp
+									{divergenceQuery.data.sameDayDiffPp !== null
+										? `${divergenceQuery.data.sameDayDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.sameDayDiffPp).toFixed(2)} pp`
+										: "—"}
 								</dd>
 								<dt className="text-(--text-secondary)">后 5 日影响</dt>
 								<dd className="text-(--text-primary)">
-									{divergenceQuery.data.post5dDiffPp >= 0 ? "+" : "−"}
-									{Math.abs(divergenceQuery.data.post5dDiffPp).toFixed(2)} pp
+									{divergenceQuery.data.post5dDiffPp !== null
+										? `${divergenceQuery.data.post5dDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.post5dDiffPp).toFixed(2)} pp`
+										: "—"}
 								</dd>
 								<dt className="text-(--text-secondary)">首要归因</dt>
 								<dd className="font-sans text-(--text-primary)">{divergenceQuery.data.summarySentence}</dd>

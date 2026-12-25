@@ -121,8 +121,8 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
     assert single.trough_date is None
     assert single.observation_days == 1
 
-    # Pure deposit +50k then withdrawal -80k with zero market PnL => 0.0% drawdown!
-    pure_flows = compute_realized_account_max_drawdown(
+    # Pure deposit +50k then withdrawal -80k (< 20 days -> honest None).
+    pure_short = compute_realized_account_max_drawdown(
         [
             AccountEquityPoint(
                 trade_date=d0, total_equity=100_000.0, net_external_flow=100_000.0
@@ -135,11 +135,36 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
             ),
         ]
     )
+    assert pure_short.max_drawdown_rate is None
+    assert pure_short.observation_days == 3
+
+    # Pad to >= 20 observations -> flow-adjusted drawdown is 0.0%.
+    from datetime import timedelta
+
+    pure_flows = compute_realized_account_max_drawdown(
+        [
+            AccountEquityPoint(
+                trade_date=d0, total_equity=100_000.0, net_external_flow=100_000.0
+            ),
+            AccountEquityPoint(
+                trade_date=d1, total_equity=150_000.0, net_external_flow=50_000.0
+            ),
+            AccountEquityPoint(
+                trade_date=d2, total_equity=70_000.0, net_external_flow=-80_000.0
+            ),
+            *[
+                AccountEquityPoint(
+                    trade_date=d2 + timedelta(days=i), total_equity=70_000.0
+                )
+                for i in range(1, 18)
+            ],
+        ]
+    )
     assert pure_flows.max_drawdown_rate == pytest.approx(0.0)
-    assert pure_flows.observation_days == 3
+    assert pure_flows.observation_days == 20
 
     # Real market trajectory: 100k -> 120k (+20%) -> 90k (-25% from peak)
-    # -> +50k deposit on flat market (140k) -> 154k (+10%)
+    # -> +50k deposit on flat market (140k) -> 154k (+10%), padded to 20 points.
     real_curve = compute_realized_account_max_drawdown(
         [
             AccountEquityPoint(
@@ -151,9 +176,15 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
                 trade_date=d3, total_equity=140_000.0, net_external_flow=50_000.0
             ),
             AccountEquityPoint(trade_date=d4, total_equity=154_000.0),
+            *[
+                AccountEquityPoint(
+                    trade_date=d4 + timedelta(days=i), total_equity=154_000.0
+                )
+                for i in range(1, 16)
+            ],
         ]
     )
     assert real_curve.max_drawdown_rate == pytest.approx(-0.25)
     assert real_curve.peak_date == d1
     assert real_curve.trough_date == d2
-    assert real_curve.observation_days == 5
+    assert real_curve.observation_days == 20

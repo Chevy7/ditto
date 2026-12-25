@@ -65,7 +65,26 @@ describe("BacktestListPage", () => {
 	});
 	it("renders and filters only live governed run summaries", async () => {
 		const user = userEvent.setup();
-		server.use(http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: LIVE_RUNS })));
+		server.use(
+			http.get("/api/v1/backtests/runs", ({ request }) => {
+				const url = new URL(request.url);
+				const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+				const status = url.searchParams.get("status");
+				let rows = LIVE_RUNS;
+				if (status) {
+					rows =
+						status === "active"
+							? rows.filter((r) => r.status === "pending" || r.status === "running")
+							: rows.filter((r) => r.status === status);
+				}
+				if (search) {
+					rows = rows.filter(
+						(r) => r.run_id.toLowerCase().includes(search) || r.strategy_id.toLowerCase().includes(search),
+					);
+				}
+				return HttpResponse.json({ data: rows });
+			}),
+		);
 
 		render(<BacktestListPage />, { wrapper });
 
@@ -79,7 +98,9 @@ describe("BacktestListPage", () => {
 		);
 
 		await user.type(screen.getByRole("searchbox", { name: "搜索回测运行" }), "industry");
-		expect(screen.queryByRole("button", { name: "选择回测 bt-live-002" })).not.toBeInTheDocument();
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: "选择回测 bt-live-002" })).not.toBeInTheDocument();
+		});
 		expect(screen.getByRole("button", { name: "选择回测 bt-live-001" })).toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("7.4%");
 
@@ -221,5 +242,53 @@ describe("BacktestListPage", () => {
 		const delBtn = await screen.findByTestId("backtest-delete-run-bt-failed-del");
 		await user.click(delBtn);
 		expect(await screen.findByTestId("backtest-delete-error")).toHaveTextContent(/删除回测失败/);
+	});
+
+	it("uses filtered status count for pagination bounds (R04: 15 completed out of 47)", async () => {
+		const completedRows = Array.from({ length: 15 }, (_, idx) => ({
+			run_id: `bt-done-${idx + 1}`,
+			strategy_id: "seed_etf_industry_rotation",
+			strategy_version: "1",
+			mode: "backtest",
+			status: "completed",
+			started_at: "2026-08-28T09:00:00Z",
+			completed_at: "2026-08-28T09:10:00Z",
+			error_message: "",
+			parent_run_id: "",
+			benchmark_return: null,
+			progress_pct: 100,
+			current_step: "completed",
+			completed_days: 20,
+			total_days: 20,
+		}));
+		server.use(
+			http.get("/api/v1/backtests/runs/status-counts", () =>
+				HttpResponse.json({ data: { completed: 15, failed: 23, cancelled: 8, running: 1 } }),
+			),
+			http.get("/api/v1/backtests/runs", ({ request }) => {
+				const status = new URL(request.url).searchParams.get("status");
+				return HttpResponse.json({ data: status === "completed" ? completedRows : completedRows });
+			}),
+		);
+		const user = userEvent.setup();
+		render(<BacktestListPage />, { wrapper });
+		expect(await screen.findByRole("button", { name: "选择回测 bt-done-1" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "下一页" })).toBeInTheDocument();
+		await user.selectOptions(screen.getByLabelText("按状态筛选回测"), "completed");
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+		});
+	});
+
+	it("supports default MSW backtest runs query filtering (status, active, search, limit/offset, status-counts)", async () => {
+		server.resetHandlers();
+		const rActive = await fetch("/api/v1/backtests/runs?status=active&limit=10&offset=0");
+		expect(rActive.ok).toBe(true);
+		const rComp = await fetch("/api/v1/backtests/runs?status=completed&search=bt&limit=1&offset=0");
+		expect(rComp.ok).toBe(true);
+		const rCounts = await fetch("/api/v1/backtests/runs/status-counts?search=bt");
+		expect(rCounts.ok).toBe(true);
+		const countsBody = (await rCounts.json()) as { data: Record<string, number> };
+		expect(typeof countsBody.data).toBe("object");
 	});
 });

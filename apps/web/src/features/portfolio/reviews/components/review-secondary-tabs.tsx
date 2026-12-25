@@ -43,23 +43,37 @@ export function ReviewTcaTab({
 	const scatterPoints = useMemo<readonly MaeMfeScatterPoint[]>(() => {
 		const tcaRows = tca?.trades ?? [];
 		if (tcaRows.length > 0) {
-			return tcaRows.map((row) => ({
-				id: row.trade_id,
-				label: `${row.ticker} ${row.name}`,
-				maePct: (row.t0_lockin_mae_rate ?? 0) * 100,
-				mfePct: (row.t0_lockin_mfe_rate ?? 0) * 100,
-				rMultiple: row.t0_lockin_mfe_r ?? (row.timing_vs_vwap_bps ?? 0) / 100,
-				tradeDate: row.trade_date,
-			}));
+			return tcaRows.flatMap((row) => {
+				if (row.t0_lockin_mae_rate == null || row.t0_lockin_mfe_rate == null) {
+					return [];
+				}
+				return [
+					{
+						id: row.trade_id,
+						label: `${row.ticker} ${row.name}`,
+						maePct: row.t0_lockin_mae_rate * 100,
+						mfePct: row.t0_lockin_mfe_rate * 100,
+						rMultiple: row.t0_lockin_mfe_r ?? null,
+						tradeDate: row.trade_date,
+					},
+				];
+			});
 		}
-		return allTrades.map((t) => ({
-			id: t.trade_id,
-			label: `${t.ticker} ${t.name}`,
-			maePct: t.mae_rate * 100,
-			mfePct: t.mfe_rate * 100,
-			rMultiple: t.realized_r ?? t.return_rate * 10,
-			tradeDate: t.entry_date,
-		}));
+		return allTrades.flatMap((t) => {
+			if (t.mae_rate === null || t.mfe_rate === null) {
+				return [];
+			}
+			return [
+				{
+					id: t.trade_id,
+					label: `${t.ticker} ${t.name}`,
+					maePct: t.mae_rate * 100,
+					mfePct: t.mfe_rate * 100,
+					rMultiple: t.realized_r ?? null,
+					tradeDate: t.entry_date,
+				},
+			];
+		});
 	}, [allTrades, tca?.trades]);
 
 	const leftPane = (

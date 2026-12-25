@@ -25,14 +25,38 @@ export interface BacktestRun {
 	readonly totalDays: number;
 	readonly reportState?: "available" | "missing" | "no_trades" | null;
 	readonly frequencyIssue?: string | null;
+	readonly reportAvailability?:
+		| "ready"
+		| "missing_nav_series"
+		| "legacy_incompatible"
+		| "corrupted_artifact"
+		| "identity_mismatch"
+		| "transient_read_error"
+		| null;
+	readonly missingArtifacts?: readonly string[];
+	readonly rerunMode?: "reproduce" | "modified_rerun" | null;
 }
+
+const REPORT_AVAILABILITY_LABELS: Readonly<Record<string, string>> = {
+	missing_nav_series: "缺净值序列",
+	legacy_incompatible: "旧格式不兼容",
+	corrupted_artifact: "制品损坏",
+	identity_mismatch: "身份不符",
+	transient_read_error: "临时读取失败",
+};
 
 export function backtestReportNotice(run: BacktestRun): string {
 	const frequency =
 		run.frequencyIssue === "monthly" ? "月频" : run.frequencyIssue === "weekly" ? "周频" : run.frequencyIssue;
+	const availLabel =
+		run.reportAvailability && run.reportAvailability !== "ready"
+			? (REPORT_AVAILABILITY_LABELS[run.reportAvailability] ?? run.reportAvailability)
+			: null;
+	const missingDetail =
+		run.missingArtifacts && run.missingArtifacts.length > 0 ? `（缺 ${run.missingArtifacts.join("、")}）` : "";
 	return [
 		frequency && `已证实调仓频率错配（原声明${frequency}）`,
-		run.reportState === "missing" && "原报告缺失",
+		availLabel ? `${availLabel}${missingDetail}` : run.reportState === "missing" && "原报告缺失",
 		run.reportState === "no_trades" && "报告完整，无成交",
 	]
 		.filter(Boolean)

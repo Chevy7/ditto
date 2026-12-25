@@ -846,8 +846,10 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		render(<SignalsPage />, { wrapper: createWrapper() });
 		fireEvent.click(await screen.findByTestId("signal-fill-btn-sig-star"));
 		const panel = await screen.findByTestId("signal-manual-fill-panel");
-		// Row click pre-fills 200-lot STAR quantity & 1R stop/target
-		expect(Number((within(panel).getByLabelText("实盘成交股数") as HTMLInputElement).value) % 200).toBe(0);
+		// Row click pre-fills STAR (min 200, step 1) quantity & 1R stop/target
+		expect(Number((within(panel).getByLabelText("实盘成交股数") as HTMLInputElement).value)).toBeGreaterThanOrEqual(
+			200,
+		);
 		expect((within(panel).getByLabelText("初始风险 1R") as HTMLInputElement).value).not.toBe("");
 		// First submit fails (503), immediate retry MUST reuse the exact same draft-bound idempotency_key
 		fireEvent.click(screen.getByTestId("signal-fill-submit"));

@@ -8,7 +8,7 @@
 
 | 目录 | 定位与职责 |
 | --- | --- |
-| [`tasks/`](tasks/README.md) | 当前有效开发任务规格、活跃 Frontier 与终局排期队列（12 张 `ready-for-agent` 票，`tickets/local-NNN.md`） |
+| [`tasks/`](tasks/README.md) | 当前有效开发任务规格、活跃 Frontier 与终局排期队列（水位与待办见总表，`tickets/local-NNN.md`） |
 | [`architecture/`](architecture/README.md) | 跨包依赖模型、能力平面边界、命名与抽象标准、公共 API 与成熟度清单 |
 | [`adr/`](adr/README.md) | 架构决策记录唯一目录（`0000`–`0024`，含明确 `Accepted` / `Amended` / `Superseded` 状态） |
 | [`runbooks/`](runbooks/ops-manual.md) | 运维总手册、日常调度巡检、五域分级热备恢复与历史版本发布恢复指南 |
@@ -48,4 +48,4 @@
 - [开发任务台账（活跃队列与终局排期）](tasks/README.md)
 - [V15 真实视觉工艺重构与量化 SOTA 终局收口总纲](plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)
 - [设计蓝图索引](design/README.md)
-- [因子评估最佳实践](research/quantitative-factor-evaluation-best-practices.md) · [Tushare 外汇与商品调研](research/tushare-fx-commodity-research.md) · [Yahoo / Alpha Vantage 调研](research/yahoo-alpha-vantage-data-research.md) · [Agent Hooks 最佳实践](research/agent-hooks-best-practices.md)
+- [因子评估最佳实践](research/quantitative-factor-evaluation-best-practices.md) · [Tushare 变更与数据缺口调研 (2026-12)](research/2026-12-23-tushare-changelog-and-data-gap-research.md) · [Tushare 外汇与商品调研](research/tushare-fx-commodity-research.md) · [Yahoo / Alpha Vantage 调研](research/yahoo-alpha-vantage-data-research.md) · [Agent Hooks 最佳实践](research/agent-hooks-best-practices.md)

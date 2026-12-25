@@ -51,6 +51,8 @@ def test_signal_veto_store_record_list_and_delete(tmp_path: Path) -> None:
             signal_date=date(2026, 12, 15),
             instrument_id=603501,
             account_id="manual-1",
+            signal_id="sig-20261215-1",
+            strategy_id="strat-alpha",
         )
         assert deleted == 1
         assert store.list_signal_vetoes() == []

@@ -10,8 +10,8 @@ export interface MaeMfeScatterPoint {
 	readonly maePct: number;
 	/** Maximum Favorable Excursion % (positive favorable magnitude). */
 	readonly mfePct: number;
-	/** Realized R-multiple or signed PnL % for color encoding. */
-	readonly rMultiple: number;
+	/** Realized R-multiple or signed PnL % for color encoding (null when 1R unavailable). */
+	readonly rMultiple: number | null;
 	readonly tradeDate?: string;
 }
 
@@ -97,7 +97,11 @@ export function MaeMfeScatterPlot({
 				{focused && (
 					<span data-testid="mae-mfe-readout" className="font-tabular text-(--text-primary)">
 						{focused.label} · MAE {Math.abs(focused.maePct).toFixed(2)}% · MFE {focused.mfePct.toFixed(2)}% ·{" "}
-						{focused.rMultiple >= 0 ? `+${focused.rMultiple.toFixed(2)}R` : `${focused.rMultiple.toFixed(2)}R`}
+						{focused.rMultiple === null
+							? "R 待补"
+							: focused.rMultiple >= 0
+								? `+${focused.rMultiple.toFixed(2)}R`
+								: `${focused.rMultiple.toFixed(2)}R`}
 					</span>
 				)}
 			</div>
@@ -135,11 +139,13 @@ export function MaeMfeScatterPlot({
 						const cy = scales.yScale(Math.max(0, pt.mfePct));
 						const isSelected = idx === activeIdx;
 						const fill =
-							pt.rMultiple > 0
-								? "var(--market-up-fg)"
-								: pt.rMultiple < 0
-									? "var(--market-down-fg)"
-									: "var(--text-tertiary)";
+							pt.rMultiple === null
+								? "var(--text-tertiary)"
+								: pt.rMultiple > 0
+									? "var(--market-up-fg)"
+									: pt.rMultiple < 0
+										? "var(--market-down-fg)"
+										: "var(--text-tertiary)";
 						return (
 							<circle
 								key={pt.id}

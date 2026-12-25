@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { fetchManualAccountLedger } from "../../api/manual-accounts";
+import { tradingKeys } from "../../api/query-keys";
 import {
 	adaptLotDiagnosticsToViewModel,
 	diagnoseSignalBasketLots,
@@ -17,7 +18,7 @@ export const signalsQueries = {
 	paperAccounts: () => paperAccountsQueryOptions(),
 	manualLedger: (accountId: string, signalDate: string) =>
 		queryOptions({
-			queryKey: ["signals-manual-equity", accountId, signalDate] as const,
+			queryKey: tradingKeys.manualLedger(accountId, signalDate),
 			queryFn: () => fetchManualAccountLedger(accountId, signalDate),
 			enabled: Boolean(accountId && signalDate),
 			retry: false,
@@ -121,8 +122,9 @@ export const signalsQueries = {
 					{
 						as_of_date: params.signalDate,
 						phase: params.clockPhase,
-						...(params.effectiveManualId ? { account_id: params.effectiveManualId } : {}),
-						account_nav_cny: params.effectiveCapitalNum,
+						...(params.effectiveManualId
+							? { account_id: params.effectiveManualId }
+							: { account_nav_cny: params.effectiveCapitalNum }),
 						max_single_weight: 0.25,
 						items: [...params.lotBasketItems],
 					},

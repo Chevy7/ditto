@@ -55,6 +55,7 @@ class TradeReplayInput:
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
     attachment_refs: tuple[str, ...] = ()
+    note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,10 +74,10 @@ class TradeReplayMetrics:
     quantity: float
     net_pnl: float
     return_rate: float
-    mae_price: float
-    mfe_price: float
-    mae_rate: float
-    mfe_rate: float
+    mae_price: float | None
+    mfe_price: float | None
+    mae_rate: float | None
+    mfe_rate: float | None
     risk_1r: float | None
     mae_r: float | None
     mfe_r: float | None
@@ -86,6 +87,7 @@ class TradeReplayMetrics:
     tags: tuple[str, ...]
     signal_id: str | None
     attachment_refs: tuple[str, ...]
+    note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,16 +154,23 @@ def compute_trade_replay_metrics(
     else:
         effective_exit_price = trade.entry_price
 
-    min_low = min(
-        [trade.entry_price, effective_exit_price, *(b.low for b in holding_bars)]
-    )
-    max_high = max(
-        [trade.entry_price, effective_exit_price, *(b.high for b in holding_bars)]
-    )
-    mae_price = min(min_low, trade.entry_price)
-    mfe_price = max(max_high, trade.entry_price)
-    mae_rate = (mae_price - trade.entry_price) / trade.entry_price
-    mfe_rate = (mfe_price - trade.entry_price) / trade.entry_price
+    has_bars = len(holding_bars) > 0
+    if has_bars:
+        min_low = min(
+            [trade.entry_price, effective_exit_price, *(b.low for b in holding_bars)]
+        )
+        max_high = max(
+            [trade.entry_price, effective_exit_price, *(b.high for b in holding_bars)]
+        )
+        mae_price: float | None = min(min_low, trade.entry_price)
+        mfe_price: float | None = max(max_high, trade.entry_price)
+        mae_rate: float | None = (mae_price - trade.entry_price) / trade.entry_price
+        mfe_rate: float | None = (mfe_price - trade.entry_price) / trade.entry_price
+    else:
+        mae_price = None
+        mfe_price = None
+        mae_rate = None
+        mfe_rate = None
 
     gross_pnl = (effective_exit_price - trade.entry_price) * trade.quantity
     effective_tax = trade.tax if is_closed else 0.0
@@ -174,11 +183,15 @@ def compute_trade_replay_metrics(
     )
     if valid_1r is not None:
         mae_r: float | None = (
-            (mae_price - trade.entry_price) * trade.quantity
-        ) / valid_1r
+            ((mae_price - trade.entry_price) * trade.quantity) / valid_1r
+            if mae_price is not None
+            else None
+        )
         mfe_r: float | None = (
-            (mfe_price - trade.entry_price) * trade.quantity
-        ) / valid_1r
+            ((mfe_price - trade.entry_price) * trade.quantity) / valid_1r
+            if mfe_price is not None
+            else None
+        )
         realized_r: float | None = net_pnl / valid_1r
     else:
         mae_r = None
@@ -211,6 +224,7 @@ def compute_trade_replay_metrics(
         tags=trade.tags,
         signal_id=trade.signal_id,
         attachment_refs=trade.attachment_refs,
+        note=trade.note,
     )
 
 

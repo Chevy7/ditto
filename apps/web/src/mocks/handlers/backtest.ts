@@ -66,7 +66,48 @@ export const backtestHandlers: RequestHandler[] = [
 			],
 		}),
 	),
-	http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: mockBacktestRuns })),
+	http.get("/api/v1/backtests/runs", ({ request }) => {
+		const url = new URL(request.url);
+		const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+		const status = url.searchParams.get("status");
+		const limitParam = url.searchParams.get("limit");
+		const offsetParam = url.searchParams.get("offset");
+		let rows = mockBacktestRuns;
+		if (status) {
+			rows =
+				status === "active"
+					? rows.filter((r) => r.status === "pending" || r.status === "running")
+					: rows.filter((r) => r.status === status);
+		}
+		if (search) {
+			rows = rows.filter(
+				(r) =>
+					r.run_id.toLowerCase().includes(search) ||
+					r.strategy_id.toLowerCase().includes(search) ||
+					(r.strategy_name ?? "").toLowerCase().includes(search),
+			);
+		}
+		const offset = offsetParam ? Math.max(0, Number.parseInt(offsetParam, 10) || 0) : 0;
+		const limit = limitParam ? Math.max(1, Number.parseInt(limitParam, 10) || rows.length) : rows.length;
+		return HttpResponse.json({ data: rows.slice(offset, offset + limit) });
+	}),
+	http.get("/api/v1/backtests/runs/status-counts", ({ request }) => {
+		const url = new URL(request.url);
+		const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+		const rows = search
+			? mockBacktestRuns.filter(
+					(r) =>
+						r.run_id.toLowerCase().includes(search) ||
+						r.strategy_id.toLowerCase().includes(search) ||
+						(r.strategy_name ?? "").toLowerCase().includes(search),
+				)
+			: mockBacktestRuns;
+		const counts: Record<string, number> = {};
+		for (const r of rows) {
+			counts[r.status] = (counts[r.status] ?? 0) + 1;
+		}
+		return HttpResponse.json({ data: counts });
+	}),
 	http.get("/api/v1/backtests/runs/:runId", ({ params }) => {
 		const run = mockBacktestRuns.find((row) => row.run_id === params["runId"]);
 		return run

@@ -4,6 +4,7 @@ import {
 	type ListSignalPlansParams,
 	listOrderDraftBatches,
 	listSignalPlans,
+	resolveSizingCapitalBasis,
 	signalPlanKeys,
 } from "../api/signal-plans";
 
@@ -20,5 +21,28 @@ export const signalPlanQueries = {
 			queryKey: signalPlanKeys.batches({ accountId: params.accountId, signalDate: params.signalDate }),
 			queryFn: () => listOrderDraftBatches(params),
 			enabled: options?.enabled ?? true,
+		}),
+	sizingCapitalBasis: (
+		params: {
+			readonly preferredAccountId?: string | undefined;
+			readonly asOfDate?: string | null | undefined;
+			readonly selectedMode?: "auto" | "paper" | "hypothetical" | undefined;
+			readonly selectedPaperAccountId?: string | undefined;
+		},
+		options?: { readonly enabled?: boolean | undefined },
+	) =>
+		queryOptions({
+			queryKey: [
+				...signalPlanKeys.all,
+				"sizing-capital-basis",
+				params.preferredAccountId ?? "",
+				params.asOfDate ?? "",
+				params.selectedMode ?? "auto",
+				params.selectedPaperAccountId ?? "",
+			] as const,
+			queryFn: () => resolveSizingCapitalBasis(params),
+			enabled: options?.enabled ?? true,
+			staleTime: 15_000,
+			retry: false,
 		}),
 };

@@ -34,6 +34,7 @@ export interface UseSignals1RSizerOptions {
 	readonly activeManualAccountName: string;
 	readonly manualLedgerTotalValue: number;
 	readonly manualLedgerAvailableCash: number;
+	readonly hasManualLedger?: boolean | undefined;
 	readonly baseSignals: readonly TodaySignalRowResponse[];
 	readonly selectedSignal: TodaySignalRowResponse | null;
 	readonly onSelectSignalId: (signalId: string) => void;
@@ -54,6 +55,7 @@ export function useSignals1RSizer({
 	activeManualAccountName,
 	manualLedgerTotalValue,
 	manualLedgerAvailableCash,
+	hasManualLedger = false,
 	baseSignals,
 	selectedSignal,
 	onSelectSignalId,
@@ -89,7 +91,7 @@ export function useSignals1RSizer({
 			return capitalOverride.value;
 		}
 		if (Number.isFinite(manualLedgerTotalValue) && manualLedgerTotalValue > 0) {
-			return String(Math.round(manualLedgerTotalValue));
+			return String(Number(manualLedgerTotalValue.toFixed(2)));
 		}
 		return String(DEFAULT_1R_CAPITAL);
 	}, [capitalOverride, effectiveManualId, manualLedgerTotalValue]);
@@ -99,13 +101,14 @@ export function useSignals1RSizer({
 		return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_1R_CAPITAL;
 	}, [effectiveCapitalStr]);
 
-	const effectiveStartingCash = useMemo(
-		() =>
-			Number.isFinite(manualLedgerAvailableCash) && manualLedgerAvailableCash > 0
-				? manualLedgerAvailableCash
-				: effectiveCapitalNum,
-		[effectiveCapitalNum, manualLedgerAvailableCash],
-	);
+	const effectiveStartingCash = useMemo(() => {
+		if (hasManualLedger && Number.isFinite(manualLedgerAvailableCash)) {
+			return manualLedgerAvailableCash;
+		}
+		return Number.isFinite(manualLedgerAvailableCash) && manualLedgerAvailableCash >= 0 && effectiveManualId
+			? manualLedgerAvailableCash
+			: effectiveCapitalNum;
+	}, [effectiveCapitalNum, effectiveManualId, hasManualLedger, manualLedgerAvailableCash]);
 
 	// Fail-closed draft isolation when account or signal date drifts within the same QueryClock session
 	useEffect(() => {
@@ -203,6 +206,7 @@ export function useSignals1RSizer({
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
 				as_of_date: signalDate,
+				phase: clockPhase,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;

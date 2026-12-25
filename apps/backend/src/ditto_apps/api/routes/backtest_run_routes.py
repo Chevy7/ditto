@@ -125,6 +125,9 @@ async def trigger_backtest(
         initial_cash=body.initial_cash,
         cost_config=to_cost_config(body),
         workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
+        parent_run_id=body.parent_run_id,
+        rerun_mode=body.rerun_mode,
+        input_diff=body.input_diff,
         idempotency=(
             mutation_idempotency(
                 operation_id="backtests_trigger_backtest",

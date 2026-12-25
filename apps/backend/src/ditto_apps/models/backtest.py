@@ -101,6 +101,23 @@ class RunResponse(BaseModel):
     max_drawdown: float | None = Field(default=None, description="最大回撤 (0..1 小数)")
     turnover: float | None = Field(default=None, description="换手率 (0..1 小数)")
     total_cost: float | None = Field(default=None, description="累计交易成本 (CNY)")
+    report_availability: (
+        Literal[
+            "ready",
+            "missing_nav_series",
+            "legacy_incompatible",
+            "corrupted_artifact",
+            "identity_mismatch",
+            "transient_read_error",
+        ]
+        | None
+    ) = Field(default=None, description="报告与关键制品可用性分类")
+    missing_artifacts: tuple[str, ...] = Field(
+        default=(), description="缺失的关键制品文件名列表"
+    )
+    rerun_mode: Literal["reproduce", "modified_rerun"] | None = Field(
+        default=None, description="重跑模式 (严格复现/改参重跑)"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 
@@ -287,6 +304,19 @@ class CreateBacktestRunRequest(BaseModel):
     cost_config: CostConfigRequest | None = Field(
         default=None,
         description="可选成本覆盖配置",
+    )
+    parent_run_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="来源父运行 ID (复现或改参重跑时传入)",
+    )
+    rerun_mode: Literal["reproduce", "modified_rerun"] | None = Field(
+        default=None,
+        description="重跑模式 (严格复现或改参重跑)",
+    )
+    input_diff: dict[str, object] | None = Field(
+        default=None,
+        description="相对父运行的参数/区间/成本差异摘要",
     )
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)

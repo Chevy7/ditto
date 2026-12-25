@@ -362,7 +362,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
     try:
         buys = [
             {
-                "plan_id": "buy-smic",
                 "instrument_id": 688981,
                 "ticker": "688981.SH",
                 "name": "中芯国际",
@@ -374,7 +373,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "industry": "电子",
             },
             {
-                "plan_id": "buy-other",
                 "instrument_id": 600519,
                 "ticker": "600519.SH",
                 "name": "贵州茅台",
@@ -386,7 +384,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "industry": "食品饮料",
             },
         ]
-        # 95,640 + 159,708 = 255,348 exact V15 total buys
+        # 95,640 + 159,708 = 255,348 V15 total buys (hypothetical, plan_id=None)
         r_sim = client.post(
             "/api/v1/portfolio/signals/batch-simulate",
             json={
@@ -402,7 +400,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "items": [
                     *buys,
                     {
-                        "plan_id": "plan-will-700",
                         "instrument_id": 603501,
                         "ticker": "603501.SH",
                         "name": "韦尔股份",
@@ -415,7 +412,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                         "industry": "电子",
                     },
                 ],
-                "focus_plan_id": "plan-will-700",
+                "focus_instrument_id": 603501,
             },
         )
         assert r_sim.status_code == 200, r_sim.text
@@ -428,14 +425,14 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         will_opt = next(
             o
             for o in data["leave_one_out_cash_options"]
-            if o["plan_id"] == "plan-will-700"
+            if o["instrument_id"] == 603501
         )
         assert will_opt["removable_shares"] == 400
         assert will_opt["cash_after_removing"] == pytest.approx(29760.0, abs=0.01)
         assert will_opt["is_shortfall"] is False
 
         smic_risk = next(
-            r for r in data["single_position_risks"] if r["plan_id"] == "buy-smic"
+            r for r in data["single_position_risks"] if r["instrument_id"] == 688981
         )
         assert smic_risk["risk_1r_rate"] == pytest.approx(0.010012, abs=1e-7)
         assert float(smic_risk["risk_1r_excess_cny"]) == pytest.approx(12.0, abs=0.01)
@@ -834,5 +831,420 @@ def test_signal_plan_http_rejects_all_manual_writes(
         )
         assert r_batch.status_code == 422, r_batch.text
         assert r_batch.json()["error_code"] == "CONSOLIDATED_ACCOUNT_READ_ONLY"
+
+        # R02/R09: invalid plan_id must NEVER fall back to custom qty/price scenario
+        r_missing = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "starting_cash": 100000.0,
+                "total_equity": 100000.0,
+                "items": [
+                    {
+                        "plan_id": "plan-does-not-exist",
+                        "instrument_id": 603501,
+                        "ticker": "603501.SH",
+                        "name": "韦尔股份",
+                        "side": "buy",
+                        "planned_shares": 100,
+                        "plan_price": 100.0,
+                    }
+                ],
+            },
+        )
+        assert r_missing.status_code == 404, r_missing.text
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_signal_plan_leg_idempotency_guards_and_target_leg_errors(
+    tmp_path: Path,
+) -> None:
+    """Cover booked/reversal idempotency replay, mismatch, guard, & leg errors."""
+    client, pool, _journal = _make_client(tmp_path)
+    try:
+        _upsert_will_plan(client)
+
+        # Account mismatch & version conflict on confirm
+        r_wrong_acct = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={
+                "account_id": "manual-other",
+                "shares": 300,
+                "price": "106.90",
+                "executed_at": "10:15:00",
+            },
+        )
+        assert r_wrong_acct.status_code == 409
+        assert r_wrong_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_stale_ver = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={
+                "expected_plan_version": 999,
+                "shares": 300,
+                "price": "106.90",
+                "executed_at": "10:15:00",
+            },
+        )
+        assert r_stale_ver.status_code == 409
+        assert r_stale_ver.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+
+        # Confirm & book leg 1 (300 shares)
+        r_c1 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={"shares": 300, "price": "106.90", "executed_at": "10:15:00"},
+        )
+        assert r_c1.status_code == 200, r_c1.text
+        book_payload = {
+            "actor": "trader",
+            "trade_date": "2026-12-15",
+            "fees": "5.00",
+            "tax": "10.00",
+            "executed_at": "10:16:00",
+            "note": "leg one",
+            "external_reference": "ext-leg-1",
+        }
+        book_headers = {"Idempotency-Key": "idem-book-1"}
+        r_b1 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json=book_payload,
+            headers=book_headers,
+        )
+        assert r_b1.status_code == 200, r_b1.text
+        leg1_id = r_b1.json()["data"]["booked_leg"]["leg_id"]
+
+        # Exact idempotent replay succeeds with same leg
+        r_b1_replay = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json=book_payload,
+            headers=book_headers,
+        )
+        assert r_b1_replay.status_code == 200, r_b1_replay.text
+        assert r_b1_replay.json()["data"]["booked_leg"]["leg_id"] == leg1_id
+
+        # Payload mismatches on fees/tax/trade_date/note/ext/executed_at -> 409
+        for field, bad_val in (
+            ("executed_at", "10:20:00"),
+            ("fees", "9.00"),
+            ("tax", "12.00"),
+            ("trade_date", "2026-12-16"),
+            ("note", "tampered"),
+            ("external_reference", "ext-other"),
+        ):
+            r_bad = client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/book",
+                json={**book_payload, field: bad_val},
+                headers=book_headers,
+            )
+            assert r_bad.status_code == 409, f"{field}: {r_bad.text}"
+            assert r_bad.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Confirm & book leg 2 (200 shares)
+        r_c2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={"shares": 200, "price": "107.00", "executed_at": "10:25:00"},
+        )
+        assert r_c2.status_code == 200, r_c2.text
+        r_b2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json={"actor": "trader", "trade_date": "2026-12-15"},
+        )
+        assert r_b2.status_code == 200, r_b2.text
+        leg2_id = r_b2.json()["data"]["booked_leg"]["leg_id"]
+
+        # target_leg_id not found & non-tail reversal errors
+        r_nf = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": "plan-will-700:leg:999"},
+        )
+        assert r_nf.status_code == 404
+        assert "fill leg not found" in r_nf.json()["detail"]
+
+        r_nt = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": leg1_id},
+        )
+        assert r_nt.status_code == 409
+        assert r_nt.json()["error_code"] == "NON_TAIL_LEG_REVERSAL"
+
+        # Reversal replay & mismatches using explicit Idempotency-Key header
+        undo_payload = {
+            "actor": "trader",
+            "target_leg_id": leg2_id,
+            "trade_date": "2026-12-15",
+            "note": "undo leg 2",
+        }
+        undo_headers = {"Idempotency-Key": "idem-undo-2"}
+        r_u2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json=undo_payload,
+            headers=undo_headers,
+        )
+        assert r_u2.status_code == 200, r_u2.text
+
+        r_u2_replay = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json=undo_payload,
+            headers=undo_headers,
+        )
+        assert r_u2_replay.status_code == 200, r_u2_replay.text
+
+        for field, bad_val in (
+            ("target_leg_id", leg1_id),
+            ("trade_date", "2026-12-16"),
+            ("note", "different undo note"),
+        ):
+            r_ubad = client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+                json={**undo_payload, field: bad_val},
+                headers=undo_headers,
+            )
+            assert r_ubad.status_code == 409, f"{field}: {r_ubad.text}"
+            assert r_ubad.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Already reversed leg error with fresh key
+        r_rev = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": leg2_id},
+        )
+        assert r_rev.status_code == 409
+        assert r_rev.json()["error_code"] == "FILL_LEG_ALREADY_REVERSED"
+
+        # Using booked leg idempotency key on undo -> foreign key mismatch
+        r_foreign = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader"},
+            headers=book_headers,
+        )
+        assert r_foreign.status_code == 409
+        assert r_foreign.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Stop remaining shares cleanly (covers route lines 268/277 & service 680-695)
+        r_stop = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/stop-remaining",
+            json={"reason": "manual stop remaining", "account_id": "manual-1"},
+        )
+        assert r_stop.status_code == 200, r_stop.text
+        stopped_data = r_stop.json()["data"]
+        assert stopped_data["stopped_remaining_shares"] == 400
+        assert stopped_data["stopped_remaining_reason"] == "manual stop remaining"
+        assert stopped_data["progress"]["remaining_shares"] == 400
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_batch_simulate_account_guards_identity_and_sellable_checks(
+    tmp_path: Path,
+) -> None:
+    """Cover batch-simulate C1 base override, identity & sellable checks."""
+    from datetime import date
+    from unittest.mock import Mock
+
+    from ditto_application.commands.signals import (
+        DeleteSignalVetoCommand,
+        SignalVetoCommandHandler,
+    )
+    from ditto_application.exceptions import AppCommandError
+
+    client, pool, journal = _make_client(tmp_path)
+    try:
+        _upsert_will_plan(client)
+
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-empty",
+                name="Empty Manual",
+                opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            )
+        )
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-2",
+                name="Second Manual",
+                opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            )
+        )
+        ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW).record(
+            RecordManualEventCommand(
+                account_id="manual-2",
+                event=ManualEventInput(
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-12-10",
+                    settlement_date="2026-12-10",
+                    idempotency_key="open-cash-2",
+                    actor="tester",
+                    gross_amount=Decimal("100000.00"),
+                ),
+            )
+        )
+
+        plan_item = {
+            "plan_id": "plan-will-700",
+            "instrument_id": 603501,
+            "ticker": "603501.SH",
+            "name": "韦尔股份",
+            "side": "sell",
+            "planned_shares": 700,
+            "plan_price": 106.90,
+        }
+
+        # Empty account rejected (ACCOUNT_UNFUNDED)
+        r_empty = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={"account_id": "manual-empty", "items": [plan_item]},
+        )
+        assert r_empty.status_code == 422, r_empty.text
+        assert r_empty.json()["error_code"] == "ACCOUNT_UNFUNDED"
+
+        # Holdings & starting_cash_includes_booked overrides forbidden in account mode
+        r_hold = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "holdings": [{"instrument_id": 603501, "market_value": 10000.0}],
+                "items": [],
+            },
+        )
+        assert r_hold.status_code == 409, r_hold.text
+        assert r_hold.json()["error_code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
+
+        r_inc = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "starting_cash_includes_booked": True,
+                "items": [],
+            },
+        )
+        assert r_inc.status_code == 409, r_inc.text
+        assert r_inc.json()["error_code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
+
+        # Plan item identity checks: missing/wrong account, version, iid, side
+        r_no_acct = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "starting_cash": 100000.0,
+                "total_equity": 100000.0,
+                "items": [plan_item],
+            },
+        )
+        assert r_no_acct.status_code == 409, r_no_acct.text
+        assert r_no_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_wrong_acct = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={"account_id": "manual-2", "items": [plan_item]},
+        )
+        assert r_wrong_acct.status_code == 409, r_wrong_acct.text
+        assert r_wrong_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_ver = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "expected_plan_version": 999}],
+            },
+        )
+        assert r_ver.status_code == 409, r_ver.text
+        assert r_ver.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+
+        r_iid = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "instrument_id": 688981}],
+            },
+        )
+        assert r_iid.status_code == 409, r_iid.text
+        assert r_iid.json()["error_code"] == "SIGNAL_PLAN_IDENTITY_CONFLICT"
+
+        r_side = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "side": "buy"}],
+            },
+        )
+        assert r_side.status_code == 409, r_side.text
+        assert r_side.json()["error_code"] == "SIGNAL_PLAN_IDENTITY_CONFLICT"
+
+        # Sellable availability: before exec date (total) vs on exec date (sellable)
+        for day_iso in ("2026-12-14", "2026-12-15"):
+            r_ok = client.post(
+                "/api/v1/portfolio/signals/batch-simulate",
+                json={
+                    "account_id": "manual-1",
+                    "as_of_date": day_iso,
+                    "phase": "POST_CLOSE",
+                    "items": [plan_item],
+                },
+            )
+            assert r_ok.status_code == 200, f"{day_iso}: {r_ok.text}"
+
+        # Unheld sell plan rejected with INSUFFICIENT_SELLABLE_POSITION
+        r_unheld_plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "plan-unheld-sell",
+                "account_id": "manual-1",
+                "signal_date": "2026-12-14",
+                "basis_close_date": "2026-12-14",
+                "earliest_executable_date": "2026-12-15",
+                "instrument_id": 688981,
+                "side": "sell",
+                "planned_shares": 200,
+                "plan_price": "50.00",
+            },
+        )
+        assert r_unheld_plan.status_code == 200, r_unheld_plan.text
+        r_insuff = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "items": [
+                    {
+                        "plan_id": "plan-unheld-sell",
+                        "instrument_id": 688981,
+                        "ticker": "688981.SH",
+                        "name": "中芯国际",
+                        "side": "sell",
+                        "planned_shares": 200,
+                        "plan_price": 50.0,
+                    }
+                ],
+            },
+        )
+        assert r_insuff.status_code == 409, r_insuff.text
+        assert r_insuff.json()["error_code"] == "INSUFFICIENT_SELLABLE_POSITION"
+
+        # SignalVetoCommandHandler.delete rejects ALL_MANUAL, delegates scoped deletes
+        veto_store = Mock()
+        veto_store.delete_signal_vetoes.return_value = 1
+        veto_handler = SignalVetoCommandHandler(veto_store=veto_store)
+        with pytest.raises(AppCommandError, match="ALL_MANUAL"):
+            veto_handler.delete(
+                DeleteSignalVetoCommand(
+                    signal_date=date(2026, 12, 14),
+                    instrument_id=603501,
+                    signal_id="sig-1",
+                    strategy_id="strat-1",
+                    account_id="ALL_MANUAL",
+                )
+            )
+        deleted = veto_handler.delete(
+            DeleteSignalVetoCommand(
+                signal_date=date(2026, 12, 14),
+                instrument_id=603501,
+                signal_id="sig-1",
+                strategy_id="strat-1",
+                account_id="manual-1",
+            )
+        )
+        assert deleted == 1
+        veto_store.delete_signal_vetoes.assert_called_once()
     finally:
         pool.close_all()

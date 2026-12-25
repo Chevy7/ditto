@@ -97,12 +97,61 @@ export function mapBacktestRun(dto: RunResponse): BacktestRun {
 		totalDays: dto.total_days,
 		...(dto.report_state ? { reportState: dto.report_state } : {}),
 		...(dto.frequency_issue ? { frequencyIssue: dto.frequency_issue } : {}),
+		...(dto.report_availability ? { reportAvailability: dto.report_availability } : {}),
+		...(dto.missing_artifacts && dto.missing_artifacts.length > 0 ? { missingArtifacts: dto.missing_artifacts } : {}),
+		...(dto.rerun_mode ? { rerunMode: dto.rerun_mode } : {}),
 	};
 }
 
-export async function fetchBacktestRuns(): Promise<BacktestRun[]> {
-	const rows = await apiClient.get("/api/v1/backtests/runs");
+export interface FetchBacktestRunsParams {
+	readonly strategyId?: string | undefined;
+	readonly status?: string | undefined;
+	readonly search?: string | undefined;
+	readonly limit?: number | undefined;
+	readonly offset?: number | undefined;
+}
+
+export async function fetchBacktestRuns(params?: FetchBacktestRunsParams): Promise<BacktestRun[]> {
+	const hasParams =
+		params &&
+		(params.strategyId || params.status || params.search || params.limit !== undefined || params.offset !== undefined);
+	const rows = await apiClient.get(
+		"/api/v1/backtests/runs",
+		hasParams
+			? {
+					params: {
+						query: {
+							...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+							...(params.status ? { status: params.status } : {}),
+							...(params.search ? { search: params.search } : {}),
+							...(params.limit !== undefined ? { limit: params.limit } : {}),
+							...(params.offset !== undefined ? { offset: params.offset } : {}),
+						},
+					},
+				}
+			: undefined,
+	);
 	return rows.map(mapBacktestRun);
+}
+
+export async function fetchBacktestRunStatusCounts(params?: {
+	readonly strategyId?: string | undefined;
+	readonly search?: string | undefined;
+}): Promise<Readonly<Record<string, number>>> {
+	const hasParams = params && (params.strategyId || params.search);
+	return apiClient.get(
+		"/api/v1/backtests/runs/status-counts",
+		hasParams
+			? {
+					params: {
+						query: {
+							...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+							...(params.search ? { search: params.search } : {}),
+						},
+					},
+				}
+			: undefined,
+	);
 }
 
 export async function fetchBacktestRun(runId: string, signal?: AbortSignal): Promise<BacktestRun> {

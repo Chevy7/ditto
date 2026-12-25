@@ -206,7 +206,12 @@ export function TradeReplayDrawer({
 		const zones: CockpitPriceZone[] = [];
 		const entryTime = isoToUnix(trade.entry_date);
 		const endTime = trade.exit_date ? isoToUnix(trade.exit_date) : (rawDailyBars.at(-1)?.time ?? entryTime);
-		if (trade.mae_price > 0 && trade.mfe_price > trade.mae_price) {
+		if (
+			trade.mae_price !== null &&
+			trade.mfe_price !== null &&
+			trade.mae_price > 0 &&
+			trade.mfe_price > trade.mae_price
+		) {
 			zones.push({
 				id: `mae-mfe-${trade.trade_id}`,
 				from: entryTime,
@@ -414,8 +419,10 @@ export function TradeReplayDrawer({
 						) : (
 							<>
 								入场 {trade.entry_date} @{trade.entry_price.toFixed(2)} · 离场 {trade.exit_date ?? "持仓中"} @
-								{trade.exit_price.toFixed(2)} · MAE {fmtSignedPct(trade.mae_rate)} · MFE {fmtSignedPct(trade.mfe_rate)}
+								{trade.exit_price.toFixed(2)} · MAE {trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
+								{trade.mfe_rate !== null ? fmtSignedPct(trade.mfe_rate) : "—"}
 								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
+								{trade.note ? ` · ${trade.note}` : " · 未记录理由"}
 							</>
 						)}
 					</p>

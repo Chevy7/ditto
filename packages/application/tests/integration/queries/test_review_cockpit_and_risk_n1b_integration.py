@@ -1158,7 +1158,8 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
         assert ov_empty.account_state == "empty_positions"
         assert ov_empty.cash_weight == pytest.approx(1.0)
         assert ov_empty.max_drawdown_rate is None
-        assert ov_empty.realized_account_max_drawdown_rate == pytest.approx(0.0)
+        assert ov_empty.realized_account_max_drawdown_rate is None
+        assert ov_empty.realized_drawdown_min_days == 20
 
         # State 3: insufficient_history (only 2 price bars -> 1 return day)
         ov_short = risk_svc.get_overview(account_id="short-hist", as_of_date=days[1])
@@ -1173,9 +1174,9 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
             account_id="live-acct", as_of_date=days[7]
         )
         assert ov_ready_before.account_state == "ready"
-        assert ov_ready_before.realized_account_max_drawdown_rate == pytest.approx(
-            -0.05, abs=0.0005
-        )
+        assert ov_ready_before.realized_account_max_drawdown_rate is None
+        assert ov_ready_before.realized_account_observation_days < 20
+        assert ov_ready_before.realized_drawdown_min_days == 20
         assert (
             ov_ready_before.current_holdings_simulated_120d_risk.max_drawdown_rate
             == pytest.approx(-0.25, abs=0.0005)

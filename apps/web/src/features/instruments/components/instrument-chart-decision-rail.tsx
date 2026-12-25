@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { type DepthLevelItem, OrderBookDepthLadder, ShareConservationScale } from "@/components/data";
 import { Button } from "@/components/ui/button";
-import { formatPlanProgressShort, type SignalPlanProgressResponse } from "@/entities/account";
+import { formatPlanProgressShort, type SignalPlanProgressResponse, signalPlanQueries } from "@/entities/account";
 import type { WatchlistItemResponse } from "@/entities/instrument";
 import { simulatePreTrade1R } from "@/lib/quant-decimal";
 import type {
@@ -80,14 +82,49 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 		onResetTrialLevels,
 	} = props;
 
+	const [sizingMode, setSizingMode] = useState<"auto" | "paper" | "hypothetical">("auto");
+	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
+	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
+	const capitalBasisQuery = useQuery(
+		signalPlanQueries.sizingCapitalBasis(
+			{
+				preferredAccountId: activeTodayPlanAccountId,
+				asOfDate: anchoredEndDate,
+				selectedMode: sizingMode,
+				selectedPaperAccountId: selectedPaperAccountId || undefined,
+			},
+			{ enabled: trialEntry !== null && trialStop !== null && trialEntry > trialStop },
+		),
+	);
+	const capitalBasis = capitalBasisQuery.data;
+	const parsedHypothetical = Number(hypotheticalCapitalStr);
+	const hypotheticalCapital =
+		Number.isFinite(parsedHypothetical) && parsedHypothetical > 0 ? parsedHypothetical : 1_000_000;
+	const isStaleAccount = capitalBasis?.status === "stale_account";
+	const activeSizingNav =
+		capitalBasis?.status === "manual" || capitalBasis?.status === "paper"
+			? (capitalBasis.equityCny ?? 0)
+			: isStaleAccount
+				? 0
+				: hypotheticalCapital;
+	const trialCapitalLabel =
+		capitalBasis?.status === "manual"
+			? `实盘账户权益 ¥${Math.round(activeSizingNav).toLocaleString("zh-CN")}（${capitalBasis.accountName ?? capitalBasis.accountId}）`
+			: capitalBasis?.status === "paper"
+				? `Paper 账户权益 ¥${Math.round(activeSizingNav).toLocaleString("zh-CN")}（${capitalBasis.accountName ?? capitalBasis.accountId}）`
+				: isStaleAccount
+					? `账户 ${capitalBasis.accountId} 已失效，请重新选择（禁止自动换户）`
+					: "假设本金 ¥1,000,000（可编辑 · 仅试算，不可登记/否决/导出真实指令）";
+
 	const trialSizing =
-		trialEntry !== null && trialStop !== null && trialEntry > trialStop
+		trialEntry !== null && trialStop !== null && trialEntry > trialStop && activeSizingNav > 0
 			? simulatePreTrade1R({
 					entryPrice: trialEntry,
 					stopPrice: trialStop,
 					shares: 100,
-					navCny: 1_000_000,
+					navCny: activeSizingNav,
 					maxRiskRatio: 0.01,
+					instrumentCode: ticker,
 				})
 			: null;
 
@@ -113,7 +150,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				</div>
 			)}
 
-			{trialSizing && (
+			{(trialSizing || isStaleAccount) && (
 				<div data-testid="chart-trial-1r-card" className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
 					<div className="flex items-center justify-between gap-2">
 						<span className="font-semibold text-(--status-warn-fg)">◇ 图上拖拽 1R 试算</span>
@@ -136,9 +173,61 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						</div>
 						<div>
 							<dt className="text-(--text-tertiary)">1% 预算整手</dt>
-							<dd className="text-(--text-primary)">{trialSizing.maxAllowedShares} 股</dd>
+							<dd className="text-(--text-primary)">
+								{isStaleAccount ? "账户已失效" : `${trialSizing?.maxAllowedShares ?? 0} 股`}
+							</dd>
 						</div>
 					</dl>
+					<div className="flex flex-wrap items-center gap-1.5 text-(--text-tertiary)">
+						<button
+							type="button"
+							onClick={() => setSizingMode("auto")}
+							className={`underline underline-offset-2 ${sizingMode === "auto" ? "font-semibold text-(--brand-accent)" : ""}`}
+						>
+							自动(实盘优先)
+						</button>
+						<button
+							type="button"
+							onClick={() => setSizingMode("hypothetical")}
+							className={`underline underline-offset-2 ${sizingMode === "hypothetical" ? "font-semibold text-(--brand-accent)" : ""}`}
+						>
+							假设本金
+						</button>
+						{(capitalBasis?.paperOptions.length ?? 0) > 0 && (
+							<select
+								aria-label="选取 Paper 账户权益"
+								value={selectedPaperAccountId}
+								onChange={(e) => {
+									setSelectedPaperAccountId(e.currentTarget.value);
+									setSizingMode(e.currentTarget.value ? "paper" : "auto");
+								}}
+								className="h-6 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1 text-xs text-(--text-primary)"
+							>
+								<option value="">Paper…</option>
+								{(capitalBasis?.paperOptions ?? []).map((p) => (
+									<option key={p.accountId} value={p.accountId}>
+										{p.accountName}
+									</option>
+								))}
+							</select>
+						)}
+					</div>
+					<p className={isStaleAccount ? "text-(--status-danger-fg)" : "text-(--text-tertiary)"}>{trialCapitalLabel}</p>
+					{!capitalBasis?.accountId && !isStaleAccount && (
+						<label className="grid gap-1 text-(--text-tertiary)">
+							<span>编辑假设本金（元）</span>
+							<input
+								type="number"
+								aria-label="假设本金（元）"
+								data-testid="chart-trial-capital-input"
+								min="1000"
+								step="10000"
+								value={hypotheticalCapitalStr}
+								onChange={(e) => setHypotheticalCapitalStr(e.currentTarget.value)}
+								className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary)"
+							/>
+						</label>
+					)}
 				</div>
 			)}
 

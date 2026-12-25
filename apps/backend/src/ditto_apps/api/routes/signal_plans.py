@@ -20,8 +20,10 @@ from ditto_application.processes.portfolio.signal_plans import (
     SignalBatchSimulationService,
     SignalExecutionPlanService,
     SignalPlanView,
+    StopRemainingCommand,
     UndoLastBookedLegCommand,
     UpsertSignalPlanCommand,
+    VetoPlanAudit,
     VetoPreviewAppRequest,
 )
 from fastapi import APIRouter, Header, Path, Query, status
@@ -45,11 +47,15 @@ from ditto_apps.models.signal_plans import (
     SignalPlanFillLegResponse,
     SignalPlanListResponse,
     SignalPlanProgressResponse,
+    StopSignalPlanRemainingRequest,
     UndoLastSignalPlanLegRequest,
     UndoLastSignalPlanLegResponse,
+    UnvetoSignalPlanRequest,
     UpsertSignalPlanRequest,
     VetoPreviewRequest,
     VetoPreviewResponse,
+    VetoSignalPlanRequest,
+    WithdrawSignalPlanConfirmRequest,
     WithdrawSignalPlanConfirmResponse,
 )
 
@@ -82,6 +88,11 @@ def _serialize_plan_view(view: SignalPlanView) -> SignalPlanDetailResponse:
         progress=SignalPlanProgressResponse.model_validate(view.progress),
         created_at=plan.created_at,
         updated_at=plan.updated_at,
+        signal_id=plan.signal_id,
+        strategy_id=plan.strategy_id,
+        stopped_remaining_shares=plan.stopped_remaining_shares,
+        stopped_remaining_reason=plan.stopped_remaining_reason,
+        stopped_at=plan.stopped_at,
     )
 
 
@@ -102,6 +113,8 @@ def _to_item_request(item: BatchSignalItemRequest) -> BatchSimulateItemRequest:
         industry=item.industry,
         draft_leg_shares=item.draft_leg_shares,
         draft_leg_price=item.draft_leg_price,
+        exclude_unconfirmed_remaining=item.exclude_unconfirmed_remaining,
+        expected_plan_version=item.expected_plan_version,
     )
 
 
@@ -176,6 +189,8 @@ async def upsert_signal_plan(
             target_price=body.target_price,
             risk_1r=body.risk_1r,
             status=body.status,
+            signal_id=body.signal_id,
+            strategy_id=body.strategy_id,
         ),
     )
     return APIResponse(data=_serialize_plan_view(view))
@@ -200,6 +215,8 @@ async def confirm_signal_plan_leg(
             shares=body.shares,
             price=body.price,
             executed_at=body.executed_at,
+            account_id=body.account_id,
+            expected_plan_version=body.expected_plan_version,
         ),
     )
     return APIResponse(data=_serialize_plan_view(view))
@@ -214,9 +231,16 @@ async def confirm_signal_plan_leg(
 async def withdraw_signal_plan_confirm(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
+    body: WithdrawSignalPlanConfirmRequest | None = None,
 ) -> APIResponse[WithdrawSignalPlanConfirmResponse]:
     """Clear ``confirmed_pending`` only; performs zero Manual ledger writes."""
-    result = await asyncio.to_thread(service.withdraw_confirmation, plan_id)
+    payload = body or WithdrawSignalPlanConfirmRequest()
+    result = await asyncio.to_thread(
+        service.withdraw_confirmation,
+        plan_id,
+        account_id=payload.account_id,
+        expected_plan_version=payload.expected_plan_version,
+    )
     return APIResponse(
         data=WithdrawSignalPlanConfirmResponse(
             plan=_serialize_plan_view(
@@ -227,6 +251,30 @@ async def withdraw_signal_plan_confirm(
             cleared_executed_at=result.cleared_executed_at,
         )
     )
+
+
+@router.post(
+    "/signal-plans/{plan_id}/stop-remaining",
+    response_model=APIResponse[SignalPlanDetailResponse],
+    operation_id="portfolio_stop_signal_plan_remaining",
+)
+@inject
+async def stop_signal_plan_remaining(
+    body: StopSignalPlanRemainingRequest,
+    service: Annotated[SignalExecutionPlanService, FromComponent()],
+    plan_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[SignalPlanDetailResponse]:
+    """Stop executing remaining unconfirmed shares without changing planned_shares."""
+    view = await asyncio.to_thread(
+        service.stop_remaining,
+        StopRemainingCommand(
+            plan_id=plan_id,
+            reason=body.reason,
+            account_id=body.account_id,
+            expected_plan_version=body.expected_plan_version,
+        ),
+    )
+    return APIResponse(data=_serialize_plan_view(view))
 
 
 @router.post(
@@ -267,6 +315,9 @@ async def book_signal_plan_leg(
             signal_id=payload.signal_id,
             idempotency_key=idempotency_key,
             executed_at=payload.executed_at,
+            account_id=payload.account_id,
+            expected_plan_version=payload.expected_plan_version,
+            external_reference=payload.external_reference,
         ),
     )
     return APIResponse(
@@ -293,7 +344,7 @@ async def undo_last_signal_plan_leg(
         str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)
     ] = None,
 ) -> APIResponse[UndoLastSignalPlanLegResponse]:
-    """Append an immutable Manual ``REVERSAL`` event for the last active booked leg."""
+    """Append an immutable Manual ``REVERSAL`` event for the target booked leg."""
     payload = body or UndoLastSignalPlanLegRequest()
     result = await asyncio.to_thread(
         service.undo_last_booked_leg,
@@ -312,6 +363,9 @@ async def undo_last_signal_plan_leg(
             ),
             note=payload.note,
             idempotency_key=idempotency_key,
+            account_id=payload.account_id,
+            expected_plan_version=payload.expected_plan_version,
+            target_leg_id=payload.target_leg_id,
         ),
     )
     return APIResponse(
@@ -336,9 +390,25 @@ async def undo_last_signal_plan_leg(
 async def veto_signal_plan(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
+    body: VetoSignalPlanRequest | None = None,
 ) -> APIResponse[SignalPlanDetailResponse]:
-    """Veto an unconfirmed, unbooked execution plan."""
-    view = await asyncio.to_thread(service.veto_plan, plan_id)
+    """Veto an unconfirmed, unbooked execution plan (atomically records veto row)."""
+    payload = body or VetoSignalPlanRequest()
+    view = await asyncio.to_thread(
+        service.veto_plan,
+        plan_id,
+        account_id=payload.account_id,
+        expected_plan_version=payload.expected_plan_version,
+        audit=VetoPlanAudit(
+            signal_id=payload.signal_id,
+            strategy_id=payload.strategy_id,
+            signal_weight=payload.signal_weight,
+            veto_reason_code=payload.veto_reason_code,
+            veto_tags=tuple(payload.veto_tags),
+            note=payload.note,
+            ticker=payload.ticker,
+        ),
+    )
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -351,9 +421,16 @@ async def veto_signal_plan(
 async def unveto_signal_plan(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
+    body: UnvetoSignalPlanRequest | None = None,
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Restore a vetoed execution plan back to ``pending``."""
-    view = await asyncio.to_thread(service.unveto_plan, plan_id)
+    payload = body or UnvetoSignalPlanRequest()
+    view = await asyncio.to_thread(
+        service.unveto_plan,
+        plan_id,
+        account_id=payload.account_id,
+        expected_plan_version=payload.expected_plan_version,
+    )
     return APIResponse(data=_serialize_plan_view(view))
 
 
@@ -366,9 +443,16 @@ async def unveto_signal_plan(
 async def delete_signal_plan(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
+    account_id: Annotated[str | None, Query(min_length=1)] = None,
+    expected_plan_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> APIResponse[DeleteReceipt]:
     """Delete an unbooked signal execution plan (refuses plans with booked legs)."""
-    deleted = await asyncio.to_thread(service.delete_plan, plan_id)
+    deleted = await asyncio.to_thread(
+        service.delete_plan,
+        plan_id,
+        account_id=account_id,
+        expected_plan_version=expected_plan_version,
+    )
     if not deleted:
         raise NotFoundError(f"Signal plan '{plan_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=plan_id))
@@ -445,6 +529,7 @@ async def batch_simulate_signals(
             items=tuple(_to_item_request(item) for item in body.items),
             account_id=body.account_id,
             as_of_date=body.as_of_date,
+            phase=body.phase,
             starting_cash=body.starting_cash,
             total_equity=body.total_equity,
             holdings=_to_holdings(body.holdings),
@@ -477,6 +562,7 @@ async def veto_preview_signal(
             batch_items=tuple(_to_item_request(item) for item in body.batch_items),
             account_id=body.account_id,
             as_of_date=body.as_of_date,
+            phase=body.phase,
             starting_cash=body.starting_cash,
             total_equity=body.total_equity,
             holdings=_to_holdings(body.holdings),

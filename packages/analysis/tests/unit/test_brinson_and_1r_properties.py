@@ -238,6 +238,8 @@ def test_trade_replay_1r_denominator_conservation_and_pit_future_isolation(
     )
     assert m_base == m_with_future
     assert not m_base.is_closed
+    assert m_base.mae_rate is not None
+    assert m_base.mfe_rate is not None
     assert m_base.mae_rate <= 1e-12
     assert m_base.mfe_rate >= -1e-12
 

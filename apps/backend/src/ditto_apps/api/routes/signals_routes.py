@@ -9,6 +9,7 @@ from typing import Annotated
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.commands.signals import (
+    DeleteSignalVetoCommand,
     RecordSignalVetoCommand,
     SignalVetoCommandHandler,
 )
@@ -28,7 +29,7 @@ from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.errors import UnprocessableEntityError
-from ditto_apps.models.envelope import APIResponse
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.signals import (
     LotDiagnosticsRequest,
     LotDiscretizationDiagnosticsResponse,
@@ -158,6 +159,7 @@ async def size_pre_trade_1r(
             max_position_weight=body.max_position_weight,
             account_id=body.account_id,
             as_of_date=body.as_of_date,
+            phase=body.phase,
         ),
     )
     return APIResponse(data=PreTrade1RResponse.model_validate(result))
@@ -229,3 +231,31 @@ async def list_signal_vetoes(
             vetoes=tuple(SignalVetoResponse.model_validate(r) for r in rows)
         ),
     )
+
+
+@router.delete(
+    "/veto",
+    response_model=APIResponse[DeleteReceipt],
+    operation_id="portfolio_signals_delete_veto",
+)
+@inject
+async def delete_signal_veto(
+    signal_date: Annotated[date, Query(description="信号日期 (YYYY-MM-DD)")],
+    instrument_id: Annotated[int, Query(gt=0)],
+    signal_id: Annotated[str, Query(min_length=1, max_length=256)],
+    strategy_id: Annotated[str, Query(min_length=1, max_length=128)],
+    handler: Annotated[SignalVetoCommandHandler, FromComponent()],
+    account_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+) -> APIResponse[DeleteReceipt]:
+    """Delete one exact-scope signal veto (never wipes sibling strategies/accounts)."""
+    await asyncio.to_thread(
+        handler.delete,
+        DeleteSignalVetoCommand(
+            signal_date=signal_date,
+            instrument_id=instrument_id,
+            signal_id=signal_id,
+            strategy_id=strategy_id,
+            account_id=account_id,
+        ),
+    )
+    return APIResponse(data=DeleteReceipt(deleted_id=f"{signal_id}:{instrument_id}"))

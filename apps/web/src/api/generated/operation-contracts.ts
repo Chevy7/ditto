@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 7186d60dc9d1fb3069e2c80df3a9afa4603d04439aef29b167d59c70c9196fad
+ * Schema SHA-256: 5b438f4303bd745e1b48c31ab857456919a6d60bff732667c3009b6c63b65444
  * Generator: ditto-operation-response-contracts 6
  */
 
@@ -14,6 +14,7 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "delete /api/v1/markets/universes/{universe_id}": 200,
   "delete /api/v1/markets/watchlist/items/{instrument_id}": 200,
   "delete /api/v1/portfolio/signal-plans/{plan_id}": 200,
+  "delete /api/v1/portfolio/signals/veto": 200,
   "delete /api/v1/research/comparison-evidences/{evidence_id}": 200,
   "delete /api/v1/research/custom-factors/{factor_id}": 200,
   "delete /api/v1/research/external-signals/{signal_name}": 200,
@@ -25,6 +26,7 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "get /api/v1/backtests/compare-divergence": 200,
   "get /api/v1/backtests/recipes": 200,
   "get /api/v1/backtests/runs": 200,
+  "get /api/v1/backtests/runs/status-counts": 200,
   "get /api/v1/backtests/runs/{run_id}": 200,
   "get /api/v1/backtests/runs/{run_id}/audit": 200,
   "get /api/v1/backtests/runs/{run_id}/benchmark": 200,
@@ -172,6 +174,7 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "post /api/v1/portfolio/signal-plans": 200,
   "post /api/v1/portfolio/signal-plans/{plan_id}/book": 200,
   "post /api/v1/portfolio/signal-plans/{plan_id}/confirm": 200,
+  "post /api/v1/portfolio/signal-plans/{plan_id}/stop-remaining": 200,
   "post /api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": 200,
   "post /api/v1/portfolio/signal-plans/{plan_id}/unveto": 200,
   "post /api/v1/portfolio/signal-plans/{plan_id}/veto": 200,

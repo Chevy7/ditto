@@ -635,3 +635,34 @@ def test_factor_health_sample_denominator_105_of_252_and_status_mapping() -> Non
     )
     assert h_bad.evaluation_status == "decay"
     assert h_bad.status == "broken"
+
+
+@pytest.mark.unit
+def test_trade_replay_empty_bars_returns_none_mae_mfe_and_propagates_note() -> None:
+    """C1.7: Never fabricate 0.00% MAE/MFE when holding_bars is empty; preserve note."""
+    d1, d2 = date(2026, 3, 2), date(2026, 3, 5)
+    res = compute_trade_replay_metrics(
+        TradeReplayInput(
+            trade_id="t-empty-bars",
+            instrument_id=1,
+            ticker="000001.SZ",
+            name="平安银行",
+            entry_date=d1,
+            entry_price=10.0,
+            exit_date=d2,
+            exit_price=10.5,
+            quantity=100.0,
+            risk_1r=100.0,
+            note="突破回踩确认",
+        ),
+        bars=(),
+        as_of_date=d2,
+    )
+    assert res.mae_price is None
+    assert res.mfe_price is None
+    assert res.mae_rate is None
+    assert res.mfe_rate is None
+    assert res.mae_r is None
+    assert res.mfe_r is None
+    assert res.realized_r == pytest.approx(0.5)
+    assert res.note == "突破回踩确认"

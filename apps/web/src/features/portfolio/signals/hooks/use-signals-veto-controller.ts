@@ -11,7 +11,7 @@ import {
 	vetoSignalPlan,
 } from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
-import { recordSignalVeto, signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
+import { deleteSignalVeto, recordSignalVeto, signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
 import { type SignalFeedback, VETO_REASONS, type VetoDraft } from "../model/signals-view-model";
 
 export interface UseSignalsVetoControllerOptions {
@@ -82,8 +82,7 @@ export function useSignalsVetoController({
 				mode,
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
-				starting_cash: effectiveStartingCash,
-				total_equity: effectiveCapitalNum,
+				...(effectiveManualId ? {} : { starting_cash: effectiveStartingCash, total_equity: effectiveCapitalNum }),
 				target: buildBatchItemForRow(row),
 				batch_items: selectedBatchItems.map((it) => ({ ...it })),
 			}),
@@ -116,9 +115,20 @@ export function useSignalsVetoController({
 				tags: ["ICT_LiquiditySweep"],
 				note: "",
 			});
-			vetoPreviewMutation.mutate({ row, mode });
+			const targetItem = buildBatchItemForRow(row);
+			if (targetItem.plan_id || (targetItem.planned_shares ?? 0) > 0) {
+				vetoPreviewMutation.mutate({ row, mode });
+			}
 		},
-		[batchSelectedIds, effectiveManualId, isHistoricalReadOnly, onBeforeOpenVeto, signalDate, vetoPreviewMutation],
+		[
+			batchSelectedIds,
+			buildBatchItemForRow,
+			effectiveManualId,
+			isHistoricalReadOnly,
+			onBeforeOpenVeto,
+			signalDate,
+			vetoPreviewMutation,
+		],
 	);
 
 	const vetoMutation = useMutation({
@@ -129,7 +139,27 @@ export function useSignalsVetoController({
 			}
 			const plan = getPlanForSignal(draft.row);
 			if (plan?.confirmed_pending) throw new Error("已有待登记成交腿，禁止整笔否决");
-			if (plan) await vetoSignalPlan(plan.plan_id);
+			if (plan) {
+				await vetoSignalPlan(plan.plan_id, {
+					...(draft.accountId ? { account_id: draft.accountId } : {}),
+					expected_plan_version: plan.plan_version,
+					signal_id: draft.row.signal_id,
+					strategy_id: draft.row.strategy_id,
+					signal_weight: Math.max(draft.row.target_weight, 0.0001),
+					veto_reason_code: draft.reasonCode,
+					veto_tags: [...draft.tags],
+					note: draft.note.trim(),
+					ticker: draft.row.ticker,
+				});
+				return {
+					saved: {
+						ticker: draft.row.ticker,
+						instrument_id: draft.row.instrument_id,
+						veto_reason_code: draft.reasonCode,
+					},
+					signalId: draft.row.signal_id,
+				};
+			}
 			const saved = await recordSignalVeto({
 				signal_id: draft.row.signal_id,
 				strategy_id: draft.row.strategy_id,
@@ -170,7 +200,20 @@ export function useSignalsVetoController({
 		mutationFn: async (row: TodaySignalRowResponse) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销否决");
 			const plan = getPlanForSignal(row);
-			if (plan) await unvetoSignalPlan(plan.plan_id);
+			if (plan) {
+				await unvetoSignalPlan(plan.plan_id, {
+					...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+					expected_plan_version: plan.plan_version,
+				});
+			} else {
+				await deleteSignalVeto({
+					signalDate: row.signal_date,
+					instrumentId: row.instrument_id,
+					accountId: effectiveManualId || undefined,
+					signalId: row.signal_id,
+					strategyId: row.strategy_id,
+				});
+			}
 			return row;
 		},
 		onSuccess: (row) => {
