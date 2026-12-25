@@ -18,7 +18,6 @@ from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
     UpdateCalendarCustomEventCommand,
     _parse_date,
-    _safe_float,
 )
 from ditto_application.processes.markets.market_workspace import (
     CreateObservationCommand,
@@ -61,6 +60,7 @@ from ditto_features.evaluation.practical_diagnostics import (
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.scalars import finite_float as _safe_float
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_portfolio.account_ledger import (

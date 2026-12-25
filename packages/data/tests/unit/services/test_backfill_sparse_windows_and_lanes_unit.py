@@ -12,7 +12,7 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import NetworkError, SourceFetchError
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _collect_sparse_daily_range,
     _DailyCollectOptions,
     _query_range_with_bisection,

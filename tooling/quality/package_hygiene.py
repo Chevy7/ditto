@@ -62,7 +62,10 @@ _SPRINT_CODENAME_STEM_RE: Final = re.compile(
     re.IGNORECASE,
 )
 _TUSHARE_ADAPTER_PREFIX: Final = "packages/data/src/ditto_data/sources/tushare/"
-_VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
+_VAGUE_NAMESPACE_TOKENS: Final = frozenset(
+    {"common", "commons", "helper", "helpers", "util", "utils"}
+)
+_NAMESPACE_TOKEN_SPLIT_RE: Final = re.compile(r"[_-]+")
 
 # Single-stack logging & OTel retirement guards:
 # Production business modules must use `from ditto_platform.foundation import logger`
@@ -435,15 +438,26 @@ def check_route_error_reraisers(root: Path = ROOT) -> list[str]:
 
 
 def check_vague_helper_modules(root: Path = ROOT) -> list[str]:
-    """Fail if any helpers/utils/common module or directory exists in production."""
+    """Fail if any helper(s)/util(s)/common token appears in production module paths."""
     errs: list[str] = []
     for rel, _own, _tree in _src_trees(root):
         path_obj = Path(rel)
-        tokens = (*path_obj.parts[:-1], path_obj.stem)
-        if any(tok in _VAGUE_NAMESPACE_TOKENS for tok in tokens):
+        segments = (*path_obj.parts[:-1], path_obj.stem)
+        hit = next(
+            (
+                sub
+                for seg in segments
+                for sub in _NAMESPACE_TOKEN_SPLIT_RE.split(seg.lower())
+                if sub in _VAGUE_NAMESPACE_TOKENS
+            ),
+            None,
+        )
+        if hit is not None:
             errs.append(
-                f"{rel}: vague namespace module (helpers/utils/common) "
-                "is forbidden; promote to an explicit domain module"
+                f"{rel}: vague namespace token {hit!r} (helper/helpers/util/utils/"
+                "common/commons) is forbidden; place shared micro-primitives in a "
+                "duty-named leaf module (e.g. row_codec, scalars, market_timezone, "
+                "or <subpkg>/_validation)"
             )
     return sorted(errs)
 

@@ -61,7 +61,7 @@ depends_on = ["ditto_platform.exceptions", "ditto_platform.foundation.config.env
 
 [[modules]]
 path = "ditto_platform.foundation.observability"
-depends_on = ["ditto_platform.foundation.config.environment", "ditto_platform.foundation._loguru_facade", "ditto_platform.foundation.util"]
+depends_on = ["ditto_platform.foundation.config.environment", "ditto_platform.foundation._loguru_facade", "ditto_platform.foundation.primitives"]
 
 [[modules]]
 path = "ditto_platform.foundation.concurrency"
@@ -72,16 +72,16 @@ path = "ditto_platform.foundation.db"
 depends_on = ["ditto_platform.foundation.observability", "ditto_platform.exceptions"]
 
 [[modules]]
-path = "ditto_platform.foundation.util"
+path = "ditto_platform.foundation.primitives"
 depends_on = []
 
 [[modules]]
 path = "ditto_platform.foundation.storage"
-depends_on = ["ditto_platform.foundation.concurrency", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.util", "ditto_platform.exceptions"]
+depends_on = ["ditto_platform.foundation.concurrency", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.primitives", "ditto_platform.exceptions"]
 
 [[modules]]
 path = "ditto_platform"
-depends_on = ["ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.util"]
+depends_on = ["ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.primitives"]
 
 [[modules]]
 path = "ditto_portfolio.errors"
@@ -137,7 +137,7 @@ depends_on = []
 
 [[modules]]
 path = "ditto_analysis.research.judgments"
-depends_on = []
+depends_on = ["ditto_kernel"]
 
 [[modules]]
 path = "ditto_analysis.research.plans"
@@ -145,7 +145,7 @@ depends_on = ["ditto_kernel"]
 
 [[modules]]
 path = "ditto_analysis.research.reviews"
-depends_on = []
+depends_on = ["ditto_kernel"]
 
 [[modules]]
 path = "ditto_analysis.review_cockpit.alpha_waterfall"
@@ -270,7 +270,7 @@ depends_on = ["ditto_kernel"]
 
 [[modules]]
 path = "ditto_strategy"
-depends_on = ["ditto_kernel", "ditto_platform", "ditto_platform.foundation.storage", "ditto_strategy.errors", "ditto_platform.foundation.util", "ditto_strategy.models", "ditto_strategy.specs.buffer"]
+depends_on = ["ditto_kernel", "ditto_platform", "ditto_platform.foundation.storage", "ditto_strategy.errors", "ditto_platform.foundation.primitives", "ditto_strategy.models", "ditto_strategy.specs.buffer"]
 
 [[modules]]
 path = "ditto_execution.audit.models"
@@ -559,7 +559,7 @@ depends_on = ["ditto_application", "ditto_application.processes.quality.types", 
 
 [[modules]]
 path = "ditto_application.processes"
-depends_on = ["ditto_analysis", "ditto_analysis.errors", "ditto_analysis.research.blind_replay", "ditto_analysis.research.concentration_ablation", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward", "ditto_application", "ditto_backtest", "ditto_data.config", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.services", "ditto_execution", "ditto_execution.audit", "ditto_execution.audit.models", "ditto_execution.paper", "ditto_execution.paper.session", "ditto_features", "ditto_features.derived_types", "ditto_features.errors", "ditto_features.expression", "ditto_kernel", "ditto_platform", "ditto_platform.foundation.storage", "ditto_platform.foundation.util", "ditto_portfolio", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_risk", "ditto_risk.continuous_gate", "ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.specs.buffer", "ditto_data.catalog.lake_catalog_store", "ditto_data.reference", "ditto_platform.foundation.db", "ditto_backtest.serialization", "ditto_backtest.statistics", "ditto_strategy.services", "ditto_backtest.engine", "ditto_backtest.vectorized", "ditto_backtest.steps", "ditto_backtest.simulation", "ditto_features.di", "ditto_strategy.di", "ditto_data.di", "ditto_data.ingestion", "ditto_data.sources.protocols"]
+depends_on = ["ditto_analysis", "ditto_analysis.errors", "ditto_analysis.research.blind_replay", "ditto_analysis.research.concentration_ablation", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward", "ditto_application", "ditto_backtest", "ditto_data.config", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.services", "ditto_execution", "ditto_execution.audit", "ditto_execution.audit.models", "ditto_execution.paper", "ditto_execution.paper.session", "ditto_features", "ditto_features.derived_types", "ditto_features.errors", "ditto_features.expression", "ditto_kernel", "ditto_platform", "ditto_platform.foundation.storage", "ditto_platform.foundation.primitives", "ditto_portfolio", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_risk", "ditto_risk.continuous_gate", "ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.contracts", "ditto_strategy.decision_core", "ditto_strategy.macro_regime", "ditto_strategy.models", "ditto_strategy.specs.buffer", "ditto_data.catalog.lake_catalog_store", "ditto_data.reference", "ditto_platform.foundation.db", "ditto_backtest.serialization", "ditto_backtest.statistics", "ditto_strategy.services", "ditto_backtest.engine", "ditto_backtest.vectorized", "ditto_backtest.steps", "ditto_backtest.simulation", "ditto_features.di", "ditto_strategy.di", "ditto_data.di", "ditto_data.ingestion", "ditto_data.sources.protocols"]
 
 [[modules]]
 path = "ditto_application.commands"
@@ -734,7 +734,7 @@ from = ["ditto_kernel", "ditto_kernel.exceptions"]
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 [[interfaces]]
-from = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.util"]
+from = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.primitives"]
 expose = ["^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"]
 
 [[interfaces]]
@@ -787,9 +787,9 @@ expose = [".*"]
 visibility = ["ditto_kernel", "ditto_kernel.exceptions"]
 
 [[interfaces]]
-from = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.util"]
+from = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.primitives"]
 expose = [".*"]
-visibility = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.util"]
+visibility = ["ditto_platform", "ditto_platform.exceptions", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.config", "ditto_platform.foundation.config.environment", "ditto_platform.foundation.db", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage", "ditto_platform.foundation.primitives"]
 
 [[interfaces]]
 from = ["ditto_portfolio", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_portfolio.errors", "ditto_portfolio.portfolio_comparison"]

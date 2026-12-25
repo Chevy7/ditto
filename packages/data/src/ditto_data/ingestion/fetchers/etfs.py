@@ -16,7 +16,7 @@ import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     _collect_daily_parts,
     _collect_sparse_daily_range,

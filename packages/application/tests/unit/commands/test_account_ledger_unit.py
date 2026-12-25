@@ -864,3 +864,100 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     assert modern_csv.failed_count == 0
     assert modern_csv.imported_count == 1
     assert journal.list_events("manual-ts")[-1].ticker == "600519.SH"
+
+
+def test_csv_import_cross_channel_conflict_and_ambiguous_match() -> None:
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+
+    def _resolver(symbol: str, trade_date: object) -> int | None:
+        del trade_date
+        return 600519 if symbol in {"600519", "600519.SH"} else None
+
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: NOW,
+        symbol_resolver=_resolver,
+    )
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-08-30",
+                settlement_date="2026-08-30",
+                idempotency_key="open-cross",
+                actor="user:chevy",
+                gross_amount=Decimal("200000.00"),
+            ),
+        )
+    )
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.buy_or_sell(
+                side="buy",
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                idempotency_key="manual-no-ext",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                terms=TradeEventTerms(
+                    quantity=Decimal("100"),
+                    price=Decimal("100.00"),
+                    fees=Decimal("5.00"),
+                ),
+            ),
+        )
+    )
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                idempotency_key="manual-with-ext",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("105.00"),
+                fees=Decimal("5.00"),
+                external_reference="HT-999",
+            ),
+        )
+    )
+
+    # Same fields as manual-no-ext without external_reference -> ambiguous_match
+    amb_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260831\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t100.00\t10000.00\t-10006.00\t6.00\t0",
+        ]
+    )
+    amb_res = handler.import_csv(
+        account_id="manual-main",
+        csv_text=amb_csv,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert amb_res.imported_count == 0
+    assert amb_res.failed_count == 1
+    assert "疑似与已有非交割单成交" in amb_res.errors[0].reason
+
+    # Same external_reference with different price -> conflict
+    conf_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税\t委托编号",
+            "20260831\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t106.00\t10600.00\t-10605.00\t5.00\t0\tHT-999",
+        ]
+    )
+    conf_res = handler.import_csv(
+        account_id="manual-main",
+        csv_text=conf_csv,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert conf_res.imported_count == 0
+    assert conf_res.failed_count == 1
+    assert "核心字段冲突" in conf_res.errors[0].reason

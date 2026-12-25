@@ -15,7 +15,7 @@ from ditto_features.market_context.contracts import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
 __all__ = [

@@ -97,7 +97,7 @@ from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
 from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.contracts.next_day_plan import NextDayPlanReader
 from ditto_application.exceptions import AppQueryError, AppValidationError
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries._review_cockpit_attribution import (
     BrinsonAssemblyContext,
     ReviewStrategySpecLike,

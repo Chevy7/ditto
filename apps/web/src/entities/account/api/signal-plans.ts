@@ -350,15 +350,15 @@ export async function resolveSizingCapitalBasis(params: {
 		};
 	}
 
-	if (selectedMode !== "paper" && manualAccounts.length > 0) {
-		const first = manualAccounts[0]!;
+	const firstManual = manualAccounts[0];
+	if (selectedMode !== "paper" && firstManual) {
 		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
-			params: { path: { account_id: first.account_id }, query: { as_of_date: asOf } },
+			params: { path: { account_id: firstManual.account_id }, query: { as_of_date: asOf } },
 		});
 		return {
 			status: "manual",
-			accountId: first.account_id,
-			accountName: first.account_name,
+			accountId: firstManual.account_id,
+			accountName: firstManual.account_name,
 			equityCny: Number(ledger.snapshot.total_value),
 			paperOptions: [],
 		};

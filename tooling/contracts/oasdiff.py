@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from ditto_platform.foundation.util.io import atomic_bytes_write
+from ditto_platform.foundation.primitives.io import atomic_bytes_write
 
 from tooling.contracts.generate_web_schema import (
     assert_local_only_references,

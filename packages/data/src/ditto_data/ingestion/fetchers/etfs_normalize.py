@@ -9,7 +9,7 @@ from typing import Final
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _next_trading_day_or_weekday,
     _offset_trading_days_or_weekdays,
     _opt_float,

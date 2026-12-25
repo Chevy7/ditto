@@ -44,7 +44,7 @@ export function RollingRidgeWeightsChart({
 		const toY = (val: number) => PAD_TOP + ((yMax - val) / Math.max(1e-6, yMax - yMin)) * PLOT_H;
 
 		const series = factorNames.map((name, idx) => {
-			const color = SERIES_COLORS[idx % SERIES_COLORS.length]!;
+			const color = SERIES_COLORS[idx % SERIES_COLORS.length] ?? SERIES_COLORS[0];
 			const points = folds.map((fold, fIdx) => {
 				const w = fold.weights[name] ?? 0;
 				return {

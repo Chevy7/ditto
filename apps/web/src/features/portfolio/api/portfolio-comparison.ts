@@ -17,15 +17,15 @@ export function fetchPortfolioComparison(identity: PortfolioComparisonIdentity):
 }
 
 export async function fetchModelHistory(identity: ModelHistoryIdentity): Promise<ModelHistory> {
-	return (await apiClient.get("/api/v1/portfolio/model-history", {
+	return await apiClient.get("/api/v1/portfolio/model-history", {
 		params: { query: identity },
-	})) as unknown as ModelHistory;
+	});
 }
 
 export async function fetchHistoryComparison(identity: HistoryComparisonIdentity): Promise<HistoryComparison> {
-	const raw = (await apiClient.get("/api/v1/portfolio/history-comparison", {
+	const raw = await apiClient.get("/api/v1/portfolio/history-comparison", {
 		params: { query: identity },
-	})) as unknown as HistoryComparison;
+	});
 	return { ...raw, benchmark: raw.benchmark ?? null };
 }
 

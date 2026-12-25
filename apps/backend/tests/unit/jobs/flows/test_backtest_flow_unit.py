@@ -9,7 +9,7 @@ import pytest
 from ditto_application.contracts.core import CostConfig
 from ditto_application.exceptions import AppNotFoundError, AppProcessError
 from ditto_application.processes.strategy.track2_runner import Track2RunRequest
-from ditto_application.queries.artifact_utils import compute_total_return
+from ditto_application.queries.artifact_readers import compute_total_return
 from ditto_apps.jobs.flows.backtest import (
     BacktestFlowRequest,
     run_backtest_flow,

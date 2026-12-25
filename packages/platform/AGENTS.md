@@ -14,6 +14,8 @@
 ## 公共入口
 
 - `foundation.observability.logging`：`configure_logging`、`logger`，以及 `failure_detail`（抹掉查询串和用户信息的异常原文，供可导出的留证使用）。
+- `foundation.primitives`：业务无关的日期规范化（`dates`）、原子写盘与校验和（`io`）、JSON 编解码（`json_codec`）。
+- `foundation.storage.row_codec`：面向 SQLite `STRICT` 行映射的强类型解码原语（`row_str`、`row_opt_str`、`row_int`、`row_opt_int`、`row_float`、`row_opt_float`），供 `ditto_analysis`、`ditto_execution` 等领域 SQLite Store 统一解析边界输入。
 
 ## 验证与参考
 

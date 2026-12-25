@@ -16,7 +16,7 @@ export interface DittoTablePreset {
 	readonly columnIds: readonly string[];
 }
 
-export const DITTO_TABLE_PRESETS: readonly DittoTablePreset[] = [
+export const DITTO_TABLE_PRESETS: readonly [DittoTablePreset, ...DittoTablePreset[]] = [
 	{
 		id: "basic_quote",
 		label: "基础行情",
@@ -86,7 +86,7 @@ export const DITTO_TABLE_PRESETS: readonly DittoTablePreset[] = [
 ] as const;
 
 export function getDittoTablePreset(id: DittoTablePresetId): DittoTablePreset {
-	return DITTO_TABLE_PRESETS.find((preset) => preset.id === id) ?? DITTO_TABLE_PRESETS[0]!;
+	return DITTO_TABLE_PRESETS.find((preset) => preset.id === id) ?? DITTO_TABLE_PRESETS[0];
 }
 
 export function isDittoTablePresetId(value: unknown): value is DittoTablePresetId {

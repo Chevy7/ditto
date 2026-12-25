@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ditto_platform.foundation.util.io import atomic_bytes_write
+from ditto_platform.foundation.primitives.io import atomic_bytes_write
 
 
 def test_atomic_bytes_write_can_skip_fsync(tmp_path: Path) -> None:

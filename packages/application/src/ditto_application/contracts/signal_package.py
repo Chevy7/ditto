@@ -167,7 +167,7 @@ def _persisted_intents_match(persisted: object, business: object) -> bool:
     )
 
 
-def _validated_persisted_intents(  # noqa: PLR0911 - malformed evidence fails closed
+def _validated_persisted_intents(
     persisted: object,
     business: object,
 ) -> list[dict[str, object]]:

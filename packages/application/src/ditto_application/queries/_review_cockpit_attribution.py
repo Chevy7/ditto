@@ -47,7 +47,7 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 
 __all__ = [
     "BrinsonAssemblyContext",

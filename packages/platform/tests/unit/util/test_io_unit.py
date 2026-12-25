@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import polars as pl
 import pytest
-from ditto_platform.foundation.util.io import (
+from ditto_platform.foundation.primitives.io import (
     atomic_bytes_write,
     atomic_write,
     file_md5,

@@ -14,7 +14,7 @@ import yaml
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
-from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+from ditto_data.ingestion.fetchers._fetcher_primitives import assert_exchange_coverage
 from ditto_data.ingestion.fetchers.corporate_events import (
     ShareFloatFetchOptions,
     fetch_corp_equity_pledge_weekly_dates,
@@ -1688,7 +1688,7 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     tmp_path: Path,
 ) -> None:
     """Exercise empty/boundary/permission-degradation branches across Batch B."""
-    from ditto_data.ingestion.fetchers._common import (
+    from ditto_data.ingestion.fetchers._fetcher_primitives import (
         _collect_daily_parts,
         _DailyCollectOptions,
         _normalize_exchange_code,

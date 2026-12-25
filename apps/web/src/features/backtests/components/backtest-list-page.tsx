@@ -225,14 +225,16 @@ export function BacktestListPage({
 		[queryClient],
 	);
 
+	const firstCompareId = compareIds[0];
+	const secondCompareId = compareIds[1];
 	const directCompareHref =
-		compareIds.length >= 2
+		firstCompareId !== undefined && secondCompareId !== undefined
 			? buildBacktestCompareHref({
-					primaryRunId: compareIds[0]!,
+					primaryRunId: firstCompareId,
 					tab: "compare",
 					runs: compareIds,
-					baseline: compareIds[0]!,
-					variant: compareIds[1]!,
+					baseline: firstCompareId,
+					variant: secondCompareId,
 					pinnedDate,
 				})
 			: null;

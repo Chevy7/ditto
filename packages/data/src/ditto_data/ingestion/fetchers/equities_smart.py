@@ -15,7 +15,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.config import DataSourceSettings
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _SPARSE_DAILY_RANGE_MIN_DAYS,
     _attach_available_date_next_open,
     _bisect_date_range,

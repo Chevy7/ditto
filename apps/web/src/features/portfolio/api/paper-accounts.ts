@@ -10,6 +10,8 @@ import type {
 	PaperAccountReceipt,
 	PaperExecutionReceipt,
 	PaperHistoryQueryIdentity,
+	PaperOrderStatus,
+	PaperRealityStatus,
 	PaperReconciliation,
 	PaperRecoverReceipt,
 	PaperSessionCatalogEntry,
@@ -31,6 +33,8 @@ export type {
 	PaperAccountReceipt,
 	PaperExecutionReceipt,
 	PaperHistoryQueryIdentity,
+	PaperOrderStatus,
+	PaperRealityStatus,
 	PaperReconciliation,
 	PaperRecoverReceipt,
 	PaperSessionCatalogEntry,
@@ -49,22 +53,22 @@ export type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowR
 
 export async function createPaperAccount(body: CreatePaperAccountRequest): Promise<PaperAccountReceipt> {
 	const { idempotency_key, ...payload } = body;
-	return (await apiClient.post("/api/v1/portfolio/paper/accounts", {
+	return await apiClient.post("/api/v1/portfolio/paper/accounts", {
 		params: { header: { "Idempotency-Key": idempotency_key } },
 		body: payload,
-	})) as unknown as PaperAccountReceipt;
+	});
 }
 
 export async function fetchPaperAccounts(): Promise<readonly AccountCatalogEntry[]> {
 	const payload = await apiClient.get("/api/v1/portfolio/paper/accounts");
-	return payload.accounts as unknown as readonly AccountCatalogEntry[];
+	return payload.accounts;
 }
 
 export async function fetchPaperSessions(accountId: string): Promise<readonly PaperSessionCatalogEntry[]> {
 	const payload = await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/sessions", {
 		params: { path: { account_id: accountId } },
 	});
-	return payload.sessions as unknown as readonly PaperSessionCatalogEntry[];
+	return payload.sessions;
 }
 
 export async function fetchPaperAccountLedger(
@@ -72,12 +76,12 @@ export async function fetchPaperAccountLedger(
 	asOf: string,
 	recordedThrough?: string,
 ): Promise<PaperAccountLedger> {
-	return (await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/ledger", {
+	return await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/ledger", {
 		params: {
 			path: { account_id: accountId },
 			query: { as_of_date: asOf, ...(recordedThrough ? { recorded_through: recordedThrough } : {}) },
 		},
-	})) as unknown as PaperAccountLedger;
+	});
 }
 
 export async function fetchPaperAccountHistory(
@@ -85,7 +89,7 @@ export async function fetchPaperAccountHistory(
 	identity: PaperHistoryQueryIdentity,
 ): Promise<PaperAccountHistory> {
 	const hasExplicitVersions = identity.data_version_ids.length > 0;
-	return (await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/history", {
+	return await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: accountId },
 			query: {
@@ -107,7 +111,7 @@ export async function fetchPaperAccountHistory(
 					: {}),
 			},
 		},
-	})) as unknown as PaperAccountHistory;
+	});
 }
 
 export async function fetchPaperAutoFollow(accountId: string): Promise<PaperAutoFollowResponse> {
@@ -150,27 +154,81 @@ export async function fetchActiveStrategyPortfoliosForPaper(): Promise<readonly 
 	}));
 }
 
+const PAPER_SESSION_ACTIONS = new Set(["create", "start", "pause"] as const);
+const PAPER_ORDER_STATUSES = new Set([
+	"new",
+	"submitted",
+	"partially_filled",
+	"filled",
+	"canceled",
+	"rejected",
+	"invalid",
+] as const);
+const PAPER_REALITY_STATUSES = new Set(["filled", "deferred", "rejected"] as const);
+
+function isPaperSessionAction(action: string): action is PaperSessionCommandReceipt["action"] {
+	return (PAPER_SESSION_ACTIONS as ReadonlySet<string>).has(action);
+}
+
+function isPaperOrderStatus(status: string): status is PaperOrderStatus {
+	return (PAPER_ORDER_STATUSES as ReadonlySet<string>).has(status);
+}
+
+function isPaperRealityStatus(status: string): status is PaperRealityStatus {
+	return (PAPER_REALITY_STATUSES as ReadonlySet<string>).has(status);
+}
+
+function parsePaperSessionCommandReceipt(
+	raw: components["schemas"]["PaperSessionCommandResponse"],
+): PaperSessionCommandReceipt {
+	if (!isPaperSessionAction(raw.action)) {
+		throw new Error(`Unexpected paper session command action: ${raw.action}`);
+	}
+	return { ...raw, action: raw.action };
+}
+
+function parsePaperExecutionReceipt(
+	raw: components["schemas"]["PaperExecutionReceiptResponse"],
+): PaperExecutionReceipt {
+	if (!isPaperOrderStatus(raw.order_status)) {
+		throw new Error(`Unexpected paper order status: ${raw.order_status}`);
+	}
+	if (!isPaperRealityStatus(raw.reality_status)) {
+		throw new Error(`Unexpected paper reality status: ${raw.reality_status}`);
+	}
+	return {
+		...raw,
+		order_status: raw.order_status,
+		reality_status: raw.reality_status,
+	};
+}
+
 export async function createPaperSession(body: CreatePaperSessionRequest): Promise<PaperSessionCommandReceipt> {
 	const { idempotency_key, ...payload } = body;
-	return (await apiClient.post("/api/v1/portfolio/paper/sessions", {
+	const raw = await apiClient.post("/api/v1/portfolio/paper/sessions", {
 		...(idempotency_key ? { params: { header: { "Idempotency-Key": idempotency_key } } } : {}),
 		body: payload,
-	})) as unknown as PaperSessionCommandReceipt;
+	});
+	return parsePaperSessionCommandReceipt(raw);
 }
 
 export async function fetchPaperSession(sessionId: string): Promise<PaperSessionRead> {
-	return (await apiClient.get("/api/v1/portfolio/paper/sessions/{session_id}", {
+	const raw = await apiClient.get("/api/v1/portfolio/paper/sessions/{session_id}", {
 		params: { path: { session_id: sessionId } },
-	})) as unknown as PaperSessionRead;
+	});
+	return {
+		...raw,
+		executions: raw.executions.map(parsePaperExecutionReceipt),
+	};
 }
 
 export async function fetchPaperSignalSuggestions(
 	sessionId: string,
 	signalDate: string,
 ): Promise<PaperSignalSuggestions> {
-	return (await apiClient.get("/api/v1/portfolio/paper/sessions/{session_id}/signal-suggestions", {
+	return await apiClient.get("/api/v1/portfolio/paper/sessions/{session_id}/signal-suggestions", {
 		params: { path: { session_id: sessionId }, query: { signal_date: signalDate } },
-	})) as unknown as PaperSignalSuggestions;
+	});
 }
 
 export async function operatePaperOrder(
@@ -180,7 +238,7 @@ export async function operatePaperOrder(
 	const { idempotency_key, market, ...payload } = body;
 	const { publication_cutoff, as_of_date, phase, ...marketRest } = market;
 	const resolvedAsOfDate = as_of_date ?? publication_cutoff?.slice(0, 10) ?? body.trade_date;
-	return (await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/orders", {
+	const raw = await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/orders", {
 		body: {
 			...payload,
 			market: {
@@ -193,7 +251,8 @@ export async function operatePaperOrder(
 			path: { session_id: sessionId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
-	})) as unknown as PaperExecutionReceipt;
+	});
+	return parsePaperExecutionReceipt(raw);
 }
 
 export async function pausePaperSession(
@@ -201,35 +260,36 @@ export async function pausePaperSession(
 	body: PausePaperSessionRequest,
 ): Promise<PaperSessionCommandReceipt> {
 	const { idempotency_key, ...payload } = body;
-	return (await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/pause", {
+	const raw = await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/pause", {
 		body: payload,
 		params: {
 			path: { session_id: sessionId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
-	})) as unknown as PaperSessionCommandReceipt;
+	});
+	return parsePaperSessionCommandReceipt(raw);
 }
 
 export async function reconcilePaperSession(
 	sessionId: string,
 	body: ReconcilePaperSessionRequest,
 ): Promise<PaperReconciliation> {
-	return (await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/reconcile", {
+	return await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/reconcile", {
 		params: {
 			path: { session_id: sessionId },
 			header: { "Idempotency-Key": body.idempotency_key },
 		},
-	})) as unknown as PaperReconciliation;
+	});
 }
 
 export async function recoverPaperSession(
 	sessionId: string,
 	body: RecoverPaperSessionRequest,
 ): Promise<PaperRecoverReceipt> {
-	return (await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/recover", {
+	return await apiClient.post("/api/v1/portfolio/paper/sessions/{session_id}/recover", {
 		params: {
 			path: { session_id: sessionId },
 			header: { "Idempotency-Key": body.idempotency_key },
 		},
-	})) as unknown as PaperRecoverReceipt;
+	});
 }

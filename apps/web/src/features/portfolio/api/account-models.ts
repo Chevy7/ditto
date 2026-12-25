@@ -84,10 +84,10 @@ export interface ManualAccountEvent {
 	readonly event_hash: string;
 	readonly event_id: string;
 	readonly event_type: ManualAccountEventType;
-	readonly executed_at?: string | null;
+	readonly executed_at?: string | null | undefined;
 	readonly external_reference: string | null;
 	readonly fees: string;
-	readonly flow_position: ManualFlowPosition | null;
+	readonly flow_position?: ManualFlowPosition | null | undefined;
 	readonly gross_amount: string;
 	readonly idempotency_key: string;
 	readonly instrument_id: number | null;
@@ -102,12 +102,12 @@ export interface ManualAccountEvent {
 	readonly source: "manual_entry" | "file_import";
 	readonly tax: string;
 	readonly trade_date: string;
-	readonly planned_entry?: string | null;
-	readonly planned_stop?: string | null;
-	readonly planned_target?: string | null;
-	readonly risk_1r?: string | null;
-	readonly tags?: readonly string[];
-	readonly signal_id?: string | null;
+	readonly planned_entry?: string | null | undefined;
+	readonly planned_stop?: string | null | undefined;
+	readonly planned_target?: string | null | undefined;
+	readonly risk_1r?: string | null | undefined;
+	readonly tags?: readonly string[] | undefined;
+	readonly signal_id?: string | null | undefined;
 }
 
 export interface AccountCashSnapshot {

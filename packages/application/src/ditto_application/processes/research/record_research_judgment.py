@@ -7,6 +7,7 @@ from datetime import date
 from typing import Protocol
 
 from ditto_analysis.research.judgments import ResearchJudgment
+from ditto_kernel.scalars import require_unpadded_text
 from ditto_strategy.specs.models import StrategySpec
 
 from ditto_application.contracts.research_judgment import (
@@ -164,9 +165,12 @@ def _strategy_reference(
 
 
 def _text(value: str, *, field_name: str) -> str:
-    if not value or value != value.strip():
-        raise AppCommandError(f"{field_name} must be a non-empty unpadded text")
-    return value
+    try:
+        return require_unpadded_text(value, field_name=field_name)
+    except ValueError as exc:
+        raise AppCommandError(
+            f"{field_name} must be a non-empty unpadded text"
+        ) from exc
 
 
 def _iso_date(value: str, *, field_name: str) -> str:

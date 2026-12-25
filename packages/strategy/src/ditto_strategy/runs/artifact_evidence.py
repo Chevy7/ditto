@@ -26,7 +26,7 @@ from ditto_platform.foundation import (
     json_dumps_bytes,
     json_loads,
 )
-from ditto_platform.foundation.util.io import sha256_file
+from ditto_platform.foundation.primitives.io import sha256_file
 
 from ditto_strategy.errors import StrategyError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord

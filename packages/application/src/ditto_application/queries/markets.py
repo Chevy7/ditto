@@ -42,15 +42,15 @@ from ditto_kernel.etf_taxonomy import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.scalars import finite_float as safe_float
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_helpers import (
+from ditto_application.queries._lake_frames import (
     latest_visible_date,
     load_instrument_master,
     query_recent_with_fallback,
     resolve_default_clock,
     resolve_latest_watermark_clock,
-    safe_float,
     shift_date_clamped,
     subtract_years,
 )

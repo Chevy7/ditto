@@ -22,8 +22,8 @@
 | Target-diff order planning, A-share trading reality rules, broker statement parsers (`statements/`), Paper sessions, `workstation.sqlite` journal | `packages/execution` (`ditto_execution`) |
 | Dual-speed backtest engines (Track 1 vectorized / Track 2 event-driven), consumer-owned `BacktestMarketPort` (zero `ditto_data` / `loguru` imports), simulated brokerage, performance stats | `packages/backtest` (`ditto_backtest`) |
 | Zero-I/O statistical validation (Walk-Forward/DSR/CSCV PBO), 4-leg Execution Alpha / Brinson review math, research judgments/plans/reviews & workspace (`workspace/`) | `packages/analysis` (`ditto_analysis`) |
-| Zero-dependency, zero-I/O shared value objects, `QueryClock`, `InstrumentMicrostructure` + `round_order_quantity`, `ETFCategory` / `TradeTagTaxonomy`, `LoggerPort`, `ReferenceReaderPort`, enums, Protocols, `DittoError` root | `packages/kernel` (`ditto_kernel`) |
-| Business-agnostic config loader, SQLite connection/migration helpers, file locks, logging/tracing | `packages/platform` (`ditto_platform`) |
+| Zero-dependency, zero-I/O shared value objects, `scalars` (`finite_float` / `require_unpadded_text` / `require_utc_datetime` / `require_calendar_date`), `QueryClock`, `InstrumentMicrostructure` + `round_order_quantity`, `ETFCategory` / `TradeTagTaxonomy`, `LoggerPort`, `ReferenceReaderPort`, enums, Protocols, `DittoError` root | `packages/kernel` (`ditto_kernel`) |
+| Business-agnostic config loader, `foundation.primitives` (`dates`/`io`/`json_codec`), SQLite connection/migration helpers & `storage.row_codec`, file locks, logging/tracing | `packages/platform` (`ditto_platform`) |
 
 ## Five-Domain State & Storage Boundary ([ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md))
 
@@ -55,7 +55,7 @@
 ## Naming & Boundary Hygiene
 
 - 专有缩写保持全大写：`ETF`、`FX`、`API`、`SQL`、`DQ`、`PIT`、`HTTP`。
-- `tooling/quality/package_hygiene.py` 在**零历史白名单豁免**下硬门禁封禁：`helpers` / `utils` / `common` 模糊模块或目录名、`*_v2` / `*_v3` 与冲刺代号文件名、非 `DittoError` 异常基类、非 `ditto_data/sources/tushare/` 目录的 `ts_code` 标识符、`ditto_backtest` 导入 `ditto_data`/裸 `loguru`，以及 `ditto_apps.api.routes` 越层直连 `ditto_data`/物理存储；前端 `tooling/quality/frontend_gates.mjs` 强制全站取数 100% 走 `queries/*.ts` `queryOptions()` 工厂。
+- `tooling/quality/package_hygiene.py` 在**零历史白名单豁免**下硬门禁封禁：`helper(s)` / `util(s)` / `common(s)` 分词级模糊模块或目录名（含 `_helpers` / `util` / `*_utils` 变体）、`*_v2` / `*_v3` 与冲刺代号文件名、非 `DittoError` 异常基类、非 `ditto_data/sources/tushare/` 目录的 `ts_code` 标识符、`ditto_backtest` 导入 `ditto_data`/裸 `loguru`，以及 `ditto_apps.api.routes` 越层直连 `ditto_data`/物理存储；前端 `apps/web/biome.json` 与 `tooling/quality/frontend_gates.mjs` 强制生产源码零 `x!` 非空强断、`src/api/` 外零 `as unknown as` 双重强转及全站取数 100% 走 `queries/*.ts` `queryOptions()` 工厂。
 - 修改跨模块导入后必须运行 `task arch-check`（前端含 `task web-architecture`）；严禁使用 `TYPE_CHECKING`、延迟导入、re-export、`type: ignore` 或宽泛 `noqa` 掩盖边界问题。
 
 ## 验证入口

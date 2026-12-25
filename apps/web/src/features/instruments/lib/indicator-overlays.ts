@@ -163,13 +163,15 @@ export function computePitSwingMarkers(bars: readonly CockpitBar[], lookback = 2
 
 	const markers: CockpitMarker[] = [];
 	for (let i = lookback; i < valid.length - lookback; i++) {
-		const center = valid[i]!;
-		const confirmedBar = valid[i + lookback]!;
+		const center = valid[i];
+		const confirmedBar = valid[i + lookback];
+		if (!center || !confirmedBar) continue;
 		let isHigh = true;
 		let isLow = true;
 		for (let offset = -lookback; offset <= lookback; offset++) {
 			if (offset === 0) continue;
-			const neighbor = valid[i + offset]!;
+			const neighbor = valid[i + offset];
+			if (!neighbor) continue;
 			if (neighbor.high >= center.high) isHigh = false;
 			if (neighbor.low <= center.low) isLow = false;
 		}
@@ -204,13 +206,15 @@ export function computePitIctFvgZones(bars: readonly CockpitBar[]): CockpitPrice
 		(b): b is CockpitBar & { readonly high: number; readonly low: number } =>
 			typeof b.high === "number" && typeof b.low === "number" && b.close !== null,
 	);
-	if (valid.length < 3) return [];
-	const lastTime = valid[valid.length - 1]!.time;
+	const lastValidBar = valid.at(-1);
+	if (valid.length < 3 || !lastValidBar) return [];
+	const lastTime = lastValidBar.time;
 	const zones: CockpitPriceZone[] = [];
 
 	for (let i = 2; i < valid.length; i++) {
-		const c0 = valid[i - 2]!;
-		const c2 = valid[i]!;
+		const c0 = valid[i - 2];
+		const c2 = valid[i];
+		if (!c0 || !c2) continue;
 		if (c0.high < c2.low) {
 			zones.push({
 				id: `fvg-bull-${c0.time}-${c2.time}`,

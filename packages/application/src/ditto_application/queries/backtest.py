@@ -33,7 +33,7 @@ from ditto_strategy.services.strategy_artifact_service import (
 from polars.exceptions import PolarsError
 
 from ditto_application.exceptions import AppErrorCategory, AppQueryError
-from ditto_application.queries.artifact_utils import find_artifact
+from ditto_application.queries.artifact_readers import find_artifact
 from ditto_application.queries.backtest_trade import (
     BacktestTradeQueryFacade,
     TradeRecord,

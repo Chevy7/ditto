@@ -854,3 +854,181 @@ def test_signal_plan_http_rejects_all_manual_writes(
         assert r_missing.status_code == 404, r_missing.text
     finally:
         pool.close_all()
+
+
+@pytest.mark.integration
+def test_signal_plan_leg_idempotency_guards_and_target_leg_errors(
+    tmp_path: Path,
+) -> None:
+    """Cover booked/reversal idempotency replay, mismatch, guard, & leg errors."""
+    client, pool, _journal = _make_client(tmp_path)
+    try:
+        _upsert_will_plan(client)
+
+        # Account mismatch & version conflict on confirm
+        r_wrong_acct = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={
+                "account_id": "manual-other",
+                "shares": 300,
+                "price": "106.90",
+                "executed_at": "10:15:00",
+            },
+        )
+        assert r_wrong_acct.status_code == 409
+        assert r_wrong_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_stale_ver = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={
+                "expected_plan_version": 999,
+                "shares": 300,
+                "price": "106.90",
+                "executed_at": "10:15:00",
+            },
+        )
+        assert r_stale_ver.status_code == 409
+        assert r_stale_ver.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+
+        # Confirm & book leg 1 (300 shares)
+        r_c1 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={"shares": 300, "price": "106.90", "executed_at": "10:15:00"},
+        )
+        assert r_c1.status_code == 200, r_c1.text
+        book_payload = {
+            "actor": "trader",
+            "trade_date": "2026-12-15",
+            "fees": "5.00",
+            "tax": "10.00",
+            "executed_at": "10:16:00",
+            "note": "leg one",
+            "external_reference": "ext-leg-1",
+        }
+        book_headers = {"Idempotency-Key": "idem-book-1"}
+        r_b1 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json=book_payload,
+            headers=book_headers,
+        )
+        assert r_b1.status_code == 200, r_b1.text
+        leg1_id = r_b1.json()["data"]["booked_leg"]["leg_id"]
+
+        # Exact idempotent replay succeeds with same leg
+        r_b1_replay = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json=book_payload,
+            headers=book_headers,
+        )
+        assert r_b1_replay.status_code == 200, r_b1_replay.text
+        assert r_b1_replay.json()["data"]["booked_leg"]["leg_id"] == leg1_id
+
+        # Payload mismatches on fees/tax/trade_date/note/ext/executed_at -> 409
+        for field, bad_val in (
+            ("executed_at", "10:20:00"),
+            ("fees", "9.00"),
+            ("tax", "12.00"),
+            ("trade_date", "2026-12-16"),
+            ("note", "tampered"),
+            ("external_reference", "ext-other"),
+        ):
+            r_bad = client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/book",
+                json={**book_payload, field: bad_val},
+                headers=book_headers,
+            )
+            assert r_bad.status_code == 409, f"{field}: {r_bad.text}"
+            assert r_bad.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Confirm & book leg 2 (200 shares)
+        r_c2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={"shares": 200, "price": "107.00", "executed_at": "10:25:00"},
+        )
+        assert r_c2.status_code == 200, r_c2.text
+        r_b2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json={"actor": "trader", "trade_date": "2026-12-15"},
+        )
+        assert r_b2.status_code == 200, r_b2.text
+        leg2_id = r_b2.json()["data"]["booked_leg"]["leg_id"]
+
+        # target_leg_id not found & non-tail reversal errors
+        r_nf = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": "plan-will-700:leg:999"},
+        )
+        assert r_nf.status_code == 404
+        assert "fill leg not found" in r_nf.json()["detail"]
+
+        r_nt = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": leg1_id},
+        )
+        assert r_nt.status_code == 409
+        assert r_nt.json()["error_code"] == "NON_TAIL_LEG_REVERSAL"
+
+        # Reversal replay & mismatches using explicit Idempotency-Key header
+        undo_payload = {
+            "actor": "trader",
+            "target_leg_id": leg2_id,
+            "trade_date": "2026-12-15",
+            "note": "undo leg 2",
+        }
+        undo_headers = {"Idempotency-Key": "idem-undo-2"}
+        r_u2 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json=undo_payload,
+            headers=undo_headers,
+        )
+        assert r_u2.status_code == 200, r_u2.text
+
+        r_u2_replay = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json=undo_payload,
+            headers=undo_headers,
+        )
+        assert r_u2_replay.status_code == 200, r_u2_replay.text
+
+        for field, bad_val in (
+            ("target_leg_id", leg1_id),
+            ("trade_date", "2026-12-16"),
+            ("note", "different undo note"),
+        ):
+            r_ubad = client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+                json={**undo_payload, field: bad_val},
+                headers=undo_headers,
+            )
+            assert r_ubad.status_code == 409, f"{field}: {r_ubad.text}"
+            assert r_ubad.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Already reversed leg error with fresh key
+        r_rev = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "target_leg_id": leg2_id},
+        )
+        assert r_rev.status_code == 409
+        assert r_rev.json()["error_code"] == "FILL_LEG_ALREADY_REVERSED"
+
+        # Using booked leg idempotency key on undo -> foreign key mismatch
+        r_foreign = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader"},
+            headers=book_headers,
+        )
+        assert r_foreign.status_code == 409
+        assert r_foreign.json()["error_code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+        # Stop remaining shares cleanly (covers route lines 268/277 & service 680-695)
+        r_stop = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/stop-remaining",
+            json={"reason": "manual stop remaining", "account_id": "manual-1"},
+        )
+        assert r_stop.status_code == 200, r_stop.text
+        stopped_data = r_stop.json()["data"]
+        assert stopped_data["stopped_remaining_shares"] == 400
+        assert stopped_data["stopped_remaining_reason"] == "manual stop remaining"
+        assert stopped_data["progress"]["remaining_shares"] == 400
+    finally:
+        pool.close_all()

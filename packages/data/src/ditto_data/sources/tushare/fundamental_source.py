@@ -14,6 +14,7 @@ from datetime import date
 import polars as pl
 
 from ditto_data.catalog.dataset_spec import pledge_report_date
+from ditto_data.sources.tushare._compact_dates import to_compact_date
 from ditto_data.sources.tushare._fundamental import (
     fetch_balance_sheet as _fetch_balance_sheet,
 )
@@ -32,7 +33,6 @@ from ditto_data.sources.tushare._fundamental import (
 from ditto_data.sources.tushare._fundamental import (
     fetch_income_statement as _fetch_income_statement,
 )
-from ditto_data.sources.tushare._utils import to_compact_date
 from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
 

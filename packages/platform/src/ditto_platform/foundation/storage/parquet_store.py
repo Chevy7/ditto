@@ -19,6 +19,7 @@ import polars as pl
 
 from ditto_platform.foundation.concurrency import FileLockManager
 from ditto_platform.foundation.observability import logger
+from ditto_platform.foundation.primitives.io import atomic_write, file_md5
 from ditto_platform.foundation.storage.parquet_metadata import (
     get_checksum as _get_checksum,
 )
@@ -61,7 +62,6 @@ from ditto_platform.foundation.storage.partition_strategy import (
     YearlyPartition,
 )
 from ditto_platform.foundation.storage.types import OnDuplicate, WriteStoreResult
-from ditto_platform.foundation.util.io import atomic_write, file_md5
 
 
 class ParquetStore:

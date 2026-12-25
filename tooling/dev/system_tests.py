@@ -27,7 +27,7 @@ from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from ditto_data.reference.store import ReferenceStore
-from ditto_platform.foundation.util.io import atomic_bytes_write
+from ditto_platform.foundation.primitives.io import atomic_bytes_write
 
 from tooling.ci.attempt_artifacts import resolve_run_attempt
 from tooling.ci.system_e2e_groups import (

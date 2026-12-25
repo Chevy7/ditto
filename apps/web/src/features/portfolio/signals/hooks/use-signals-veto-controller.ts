@@ -111,7 +111,7 @@ export function useSignalsVetoController({
 				accountId: effectiveManualId,
 				signalDate,
 				row,
-				reasonCode: VETO_REASONS[0]!.code,
+				reasonCode: VETO_REASONS[0].code,
 				tags: ["ICT_LiquiditySweep"],
 				note: "",
 			});

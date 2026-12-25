@@ -16,10 +16,13 @@ const OKLCH_PATTERN = /^oklch\(\s*([\d.]+)(%)?\s+([\d.]+)(%)?\s+([\d.-]+)(?:\s*\
 /** 解析 `oklch(L C H [/ A])`；L 支持百分比（%）形式。不匹配返回 null。 */
 export function parseOklchColor(value: string): OklchColor | null {
 	const match = value.trim().match(OKLCH_PATTERN);
-	if (!match) return null;
-	const l = match[2] ? Number.parseFloat(match[1]!) / 100 : Number.parseFloat(match[1]!);
-	const c = Number.parseFloat(match[3]!);
-	const h = Number.parseFloat(match[5]!);
+	const rawL = match?.[1];
+	const rawC = match?.[3];
+	const rawH = match?.[5];
+	if (!match || rawL === undefined || rawC === undefined || rawH === undefined) return null;
+	const l = match[2] ? Number.parseFloat(rawL) / 100 : Number.parseFloat(rawL);
+	const c = Number.parseFloat(rawC);
+	const h = Number.parseFloat(rawH);
 	const alphaRaw = match[6] ?? "1";
 	const alpha = alphaRaw.endsWith("%") ? Number.parseFloat(alphaRaw) / 100 : Number.parseFloat(alphaRaw);
 	if (![l, c, h, alpha].every((part) => Number.isFinite(part))) return null;
@@ -73,9 +76,9 @@ export function cssColorToEngineColor(value: string): string | null {
 		return `rgba(${to255(r)}, ${to255(g)}, ${to255(b)}, ${oklch.alpha})`;
 	}
 	const rgb = trimmed.match(RGB_PATTERN);
-	if (rgb) {
+	if (rgb && rgb[1] !== undefined && rgb[2] !== undefined && rgb[3] !== undefined) {
 		const alpha = rgb[4] !== undefined ? Number.parseFloat(rgb[4]) : 1;
-		return `rgba(${Number.parseFloat(rgb[1]!)}, ${Number.parseFloat(rgb[2]!)}, ${Number.parseFloat(rgb[3]!)}, ${alpha})`;
+		return `rgba(${Number.parseFloat(rgb[1])}, ${Number.parseFloat(rgb[2])}, ${Number.parseFloat(rgb[3])}, ${alpha})`;
 	}
 	if (/^#[0-9a-f]{6}$/iu.test(trimmed) || /^#[0-9a-f]{8}$/iu.test(trimmed)) {
 		return trimmed.toLowerCase();
@@ -104,7 +107,7 @@ export function withAlpha(color: string, alpha: number): string {
  * （scripts/chart-fallback-sync.test.mjs 守护同步）。token 调整而未同步时该测试
  * 会失败。仅用于无 CSS 环境（jsdom）与 token 解析失败时兜底。
  */
-export const CHART_FALLBACK_COLORS: Readonly<Record<string, string>> = {
+export const CHART_FALLBACK_COLORS = {
 	"var(--chart-bg)": "#fcfcfd",
 	"var(--chart-grid)": "rgba(17, 19, 24, 0.065)",
 	"var(--chart-crosshair)": "rgba(17, 19, 24, 0.34)",
@@ -113,4 +116,10 @@ export const CHART_FALLBACK_COLORS: Readonly<Record<string, string>> = {
 	"var(--chart-series-up)": "#b93226",
 	"var(--chart-series-down)": "#127053",
 	"var(--chart-series-neutral)": "#57606e",
-};
+} as const satisfies Readonly<Record<string, string>>;
+
+export type ChartFallbackToken = keyof typeof CHART_FALLBACK_COLORS;
+
+export function lookupChartFallbackColor(key: string): string | undefined {
+	return Object.hasOwn(CHART_FALLBACK_COLORS, key) ? CHART_FALLBACK_COLORS[key as ChartFallbackToken] : undefined;
+}

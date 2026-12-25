@@ -17,7 +17,7 @@ from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     LakeCatalogStore,
 )
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _instrument_lookup_df,
     _query_range_with_bisection,
     _safe_query,

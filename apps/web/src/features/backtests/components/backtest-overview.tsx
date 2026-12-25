@@ -41,11 +41,11 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const runQuery = useBacktestRun(jobId);
 
 	const navBars = useMemo(() => normalizedNavPoints(navQuery.data ?? []), [navQuery.data]);
-	const benchmarkAvailable =
-		!benchmarkQuery.isLoading && benchmarkQuery.data !== undefined && benchmarkQuery.data.dates.length > 0;
+	const benchmarkData = benchmarkQuery.data;
+	const benchmarkAvailable = !benchmarkQuery.isLoading && benchmarkData !== undefined && benchmarkData.dates.length > 0;
 	const benchmarkBars = useMemo(
-		() => (benchmarkAvailable ? alignedBenchmarkPoints(navBars, benchmarkQuery.data!) : []),
-		[benchmarkAvailable, benchmarkQuery.data, navBars],
+		() => (benchmarkAvailable && benchmarkData ? alignedBenchmarkPoints(navBars, benchmarkData) : []),
+		[benchmarkAvailable, benchmarkData, navBars],
 	);
 	const hasBenchmark = benchmarkBars.length > 0;
 	const excessBars = useMemo(

@@ -7,7 +7,7 @@ from typing import Any
 
 import polars as pl
 
-from ditto_platform.foundation.util.io import file_md5
+from ditto_platform.foundation.primitives.io import file_md5
 
 
 def get_years(data_root: Path, dataset: str) -> list[int]:

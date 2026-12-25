@@ -136,3 +136,26 @@
    - 全站所有服务端取数 100% 在 `{features,entities}/**/queries/*.ts` 定义基于 `queryOptions` / `infiniteQueryOptions` 的类型安全查询工厂（`tooling/quality/frontend_gates.mjs` SWC AST 硬门禁禁止在 `queries/` 与测试文件外调用 `queryOptions` / `infiniteQueryOptions` 或向 `useQuery` / `useInfiniteQuery` / `useQueries` / `queryClient.fetchQuery` 传入内联配置，并禁止在 `queries/` 内直接调用 React Query Hooks）：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；业务 `api/*.ts` 适配层不重复手写已被后端 Pydantic 与 `src/api/transport.ts` 运行时契约覆盖的 Wire 格式正则重验；
    - **业务域公共出口（`features/<domain>/index.ts`）严禁向外重导出 `*Request / *Response` 后端传输 DTO 类型**（由 `tooling/quality/frontend_gates.mjs` 静态门禁强制拦截），确保后端字段微调的影响半径严格封装在单一业务域内部；
    - **务实 ViewModel 分层**：传输层 DTO 严格私有封装在所属业务域内部；域内无派生逻辑的只读叶子表格与指标卡可直接消费编译期强类型 DTO（免除零增值的 1:1 字段改名拷贝），凡涉及多接口聚合、单位或空态派生计算、乐观更新及跨业务域公开契约，必须经 `features/<domain>/model/*.ts` 纯函数映射为 `camelCase` ViewModel；单个 `.tsx` 组件文件目标 `<= 400` 行。
+
+---
+
+## 5. 跨栈微观数据形态、边界解析与微原语归口速查（Type-Driven Craft）
+
+在包级分层与 `tach.toml` / `dependency-cruiser` 边界之内，函数签名、局部控制流与共享微原语统一遵循以下跨语言准则：
+
+1. **空态三分法（Empty Identity vs Optional vs Error）**：
+   - **集合与表返代数幺元（天然空对象）**：序列、映射、数组及 Polars 表查询无匹配时一律返回空实例（`()` / `[]` / `{}` / 带完整 Schema 的空 `pl.DataFrame`），禁止写 `return None if df.is_empty() else df` 或将恒返列表的 DTO 字段标为 `list[T] | None`（仅当“合法空集”与“分母未定义/净值损坏”触发不同下游动作时如 `AccountView.position_weights()` 才返回 `| None`）。
+   - **单值缺失用显式可选类型**：数学未定义或按主键查询未命中统一使用 `T | None` / `T | undefined`（高频必存在路径在 Store/Service 并列提供 `get() -> T | None` 与 `require() -> T`）；**严禁在同一模型内混用 `""` / `0` 魔法哨兵表示缺失**，显式使用 `is None` / `!== undefined` 判空，不用真值判断误吞合法 `0`。
+   - **违约与 PIT 越界直败**：前置条件破坏、落盘行损坏或 `QueryClock` 越界一律 fail-closed 抛出 `DittoError` 子类。
+2. **让非法状态不可表达（Make Illegal States Unrepresentable）**：
+   - 同生共死的成对结果必须绑定为单一可选值对象或判别联合（如 `VisibleNav | None`、`{ status: "ready"; data: T } | { status: "idle" }`），禁止拆为 `tuple[A | None, B | None]`。
+   - `>= 3` 个返回值、同构多字段（如多个 `bool` / `float`）或 `>= 4` 个同组可选过滤参数，一律使用 `NamedTuple`、`@dataclass(frozen=True, slots=True)` 或具名 Options 接口，禁止位置多元组盲解包；固定非空配置常量在 TypeScript 中声明非空元组类型 `readonly [T, ...T[]]`。
+3. **边界一次解析与自有接缝零“类型蒙眼布”（Parse, Don't Validate）**：
+   - SQLite 行、JSON、第三方行情源与 OpenAPI Wire 响应必须在 Store / Adapter 边界一次性解码收窄为强类型结构；核心领域与组件计算层禁止传递 `Mapping[str, object]` / `Record<string, unknown>` 逐层重复清洗。
+   - **自有接缝零蒙眼布**：自有包与模块间禁止使用 `object` + `getattr(x, "field", default)` 静默兜底、禁止在 `src/api/` 传输基座外使用 `as unknown as T` 双重强转（由 `tooling/quality/frontend_gates.mjs` SWC AST 硬门禁拦截）、禁止在前端生产源码使用 `x!` 非空强断（由 `apps/web/biome.json` `noNonNullAssertion: "error"` 硬门禁拦截）。
+4. **扁平控制流与微原语按职责归口**：
+   - 用入口扁平卫语句（Early Return）与穷尽 `match / switch` 压平嵌套深度；仅提取输入输出自包含的子函数，不为凑圈复杂度切出靠长参数与位置多元组通信的连体私有函数，也不写仅复述函数签名的机械 Docstring。
+   - **禁止盲盒命名 ≠ 禁止共享小函数**：`package_hygiene.py` 按 `[_-]+` 分词零容忍封禁 `helper(s) / util(s) / common(s)`（含 `_helpers`、`util`、`*_utils` 等一切变体），但**同样禁止跨文件复制粘贴同类微转换函数**；满 2 处重复的基础原语按具体职责归入以下三个标准落脚点：
+     - **零 I/O 跨领域标量与时间校验** → `ditto_kernel.scalars`（如 `finite_float`、`require_unpadded_text`、`require_utc_datetime`、`require_calendar_date`）；
+     - **平台编解码与 SQLite 严格行解码** → `ditto_platform.foundation.primitives`（`dates` / `io` / `json_codec`）与 `ditto_platform.foundation.storage.row_codec`（`row_int` / `row_opt_float` / `row_opt_str` / `row_str`），API DTO 校验归 `ditto_apps.models._iso_dates`；
+     - **单一子包内多文件共享的局部校验/算子** → 该子包下按职责命名的私有叶模块（如 `_ast_arg_readers.py`、`_fetcher_primitives.py`、`_lake_frames.py`）。

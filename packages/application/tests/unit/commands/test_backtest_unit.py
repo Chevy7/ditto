@@ -368,3 +368,42 @@ class TestRetryRunHandler:
         run_svc.get_run.return_value = None
         with pytest.raises(AppNotFoundError, match="Run not found"):
             handler.handle(RetryRunCommand(run_id="missing"))
+
+    def test_retry_completed_restricted_and_missing_pin_rejected(self) -> None:
+        run_svc = Mock(spec=StrategyRunLifecycleStore)
+        artifacts = Mock()
+        hex64 = "b" * 64
+        run_svc.get_run.return_value = _make_run_record(
+            status="completed",
+            strategy_version="2",
+            config_json=(
+                f'{{"start_date":"2026-11-02","engine_track":"track2",'
+                f'"spec_hash":"{hex64}"}}'
+            ),
+        )
+        artifacts.get_artifact.return_value = Mock(metadata={"input_status": "missing"})
+        handler = RetryRunHandler(run_service=run_svc, artifacts=artifacts)
+        with pytest.raises(AppConflictError, match="restricted historical inputs"):
+            handler.handle(RetryRunCommand(run_id="abc123"))
+
+        artifacts.get_artifact.return_value = Mock(
+            metadata={
+                "input_status": "ready",
+                "restricted_suspension_valuation": False,
+                "data_version_id": "lake:eq_bar_daily:gen-9",
+            }
+        )
+        child_id = handler.handle(RetryRunCommand(run_id="abc123"))
+        assert child_id != "abc123"
+        cfg_json = run_svc.create_run.call_args.kwargs["config_json"]
+        assert '"data_version_id":"lake:eq_bar_daily:gen-9"' in cfg_json
+        assert '"rerun_mode":"reproduce"' in cfg_json
+
+        run_svc.get_run.return_value = _make_run_record(
+            status="completed",
+            strategy_version="2",
+            config_json='{"start_date":"2026-11-02"}',
+        )
+        artifacts.get_artifact.return_value = None
+        with pytest.raises(AppConflictError, match="saved workbench request"):
+            handler.handle(RetryRunCommand(run_id="abc123"))

@@ -26,7 +26,6 @@ __all__ = [
     "query_recent_with_fallback",
     "resolve_default_clock",
     "resolve_latest_watermark_clock",
-    "safe_float",
     "safe_int",
     "shift_date_clamped",
     "subtract_years",
@@ -35,16 +34,6 @@ __all__ = [
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
 _LEAP_MONTH: Final[int] = 2
 _LEAP_DAY: Final[int] = 29
-
-
-def safe_float(value: object) -> float | None:
-    """Convert numeric scalar to finite ``float`` or return ``None``."""
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        converted = float(value)
-        return converted if math.isfinite(converted) else None
-    return None
 
 
 def safe_int(value: object) -> int | None:

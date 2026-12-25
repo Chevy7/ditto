@@ -6,8 +6,18 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Protocol, cast
+
+from ditto_kernel.scalars import (
+    require_calendar_date as _plain_date,
+)
+from ditto_kernel.scalars import (
+    require_unpadded_text as _text,
+)
+from ditto_kernel.scalars import (
+    require_utc_datetime as _utc,
+)
 
 __all__ = ["AccountPeriodReview", "AccountPeriodReviewStorePort"]
 
@@ -33,24 +43,6 @@ _EVIDENCE_SHA256_PREFIXES = (
     "selection-run:sha256:",
 )
 _EVIDENCE_BARE_HEX_PREFIX = "research-run-"
-
-
-def _text(value: object, *, field_name: str) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError(f"{field_name} must be a non-empty unpadded string")
-    return value
-
-
-def _utc(value: object, *, field_name: str) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None:
-        raise ValueError(f"{field_name} must be a timezone-aware datetime")
-    return value.astimezone(UTC)
-
-
-def _plain_date(value: object, *, field_name: str) -> date:
-    if not isinstance(value, date) or isinstance(value, datetime):
-        raise ValueError(f"{field_name} must be a plain calendar date")
-    return value
 
 
 def _account_kind(value: object) -> str:

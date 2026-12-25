@@ -58,16 +58,17 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 		() =>
 			buildLinePath(
 				sorted,
-				(_pt, idx) => (xBand(labels[idx]!) ?? padLeft) + xBand.bandwidth() / 2,
+				(pt) => (xBand(formatCapitalLabel(pt.capitalCny)) ?? padLeft) + xBand.bandwidth() / 2,
 				(pt) => yScale(pt.annualReturnPct),
 			),
-		[labels, sorted, xBand, yScale],
+		[sorted, xBand, yScale],
 	);
 
 	if (sorted.length === 0) return null;
 
 	const safeIdx = Math.min(Math.max(activeIndex, 0), sorted.length - 1);
-	const focused = sorted[safeIdx]!;
+	const focused = sorted[safeIdx] ?? sorted[0];
+	if (!focused) return null;
 	const zeroY = yScale(0);
 	const ticks = yScale.ticks(4);
 
@@ -127,7 +128,7 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 					})}
 
 					{sorted.map((pt, idx) => {
-						const label = labels[idx]!;
+						const label = formatCapitalLabel(pt.capitalCny);
 						const bx = xBand(label) ?? padLeft;
 						const bw = xBand.bandwidth();
 						const cx = bx + bw / 2;

@@ -57,12 +57,12 @@ export interface ManualStatementImportBody {
 }
 
 export async function createManualAccount(body: CreateManualAccountRequest): Promise<ManualAccountReceipt> {
-	return (await apiClient.post("/api/v1/portfolio/accounts", { body })) as unknown as ManualAccountReceipt;
+	return await apiClient.post("/api/v1/portfolio/accounts", { body });
 }
 
 export async function fetchManualAccounts(): Promise<readonly AccountCatalogEntry[]> {
 	const payload = await apiClient.get("/api/v1/portfolio/accounts");
-	return payload.accounts as unknown as readonly AccountCatalogEntry[];
+	return payload.accounts;
 }
 
 export async function fetchManualAccountsCatalog(
@@ -73,7 +73,7 @@ export async function fetchManualAccountsCatalog(
 				params: { query: { include_consolidated: true } },
 			})
 		: await apiClient.get("/api/v1/portfolio/accounts");
-	return payload.accounts as unknown as readonly AccountCatalogEntry[];
+	return payload.accounts;
 }
 
 export async function fetchManualAccountLedger(
@@ -84,7 +84,7 @@ export async function fetchManualAccountLedger(
 ): Promise<ManualAccountLedger> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
-	return (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
+	return await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
 		params: {
 			path: { account_id: resolvedAccountId },
 			query: {
@@ -93,7 +93,7 @@ export async function fetchManualAccountLedger(
 				...(consolidated ? { consolidated_manual: true } : {}),
 			},
 		},
-	})) as unknown as ManualAccountLedger;
+	});
 }
 
 export async function fetchManualAccountHistory(
@@ -103,7 +103,7 @@ export async function fetchManualAccountHistory(
 ): Promise<ManualAccountHistory> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
-	return (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/history", {
+	return await apiClient.get("/api/v1/portfolio/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: resolvedAccountId },
 			query: {
@@ -116,7 +116,7 @@ export async function fetchManualAccountHistory(
 				...(consolidated ? { consolidated_manual: true } : {}),
 			},
 		},
-	})) as unknown as ManualAccountHistory;
+	});
 }
 
 export async function recordManualAccountEvent(
@@ -124,13 +124,13 @@ export async function recordManualAccountEvent(
 	body: ManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	const { idempotency_key, ...payload } = body;
-	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
+	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
 		body: payload,
 		params: {
 			path: { account_id: accountId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
-	})) as unknown as ManualAccountReceipt;
+	});
 }
 
 export async function correctManualAccountEvent(
@@ -138,7 +138,7 @@ export async function correctManualAccountEvent(
 	body: CorrectManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	const { idempotency_key, ...replacementPayload } = body.replacement;
-	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
+	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
 		body: {
 			corrects_event_id: body.corrects_event_id,
 			replacement: replacementPayload,
@@ -147,7 +147,7 @@ export async function correctManualAccountEvent(
 			path: { account_id: accountId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
-	})) as unknown as ManualAccountReceipt;
+	});
 }
 
 export async function reverseManualAccountEvent(
@@ -155,13 +155,13 @@ export async function reverseManualAccountEvent(
 	body: ReverseManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	const { idempotency_key, ...payload } = body;
-	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
+	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
 		body: payload,
 		params: {
 			path: { account_id: accountId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
-	})) as unknown as ManualAccountReceipt;
+	});
 }
 
 export async function previewManualReversal(
