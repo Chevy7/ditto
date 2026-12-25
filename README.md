@@ -4,7 +4,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股个股与 ETF 决
 覆盖研究、回测、Paper Trading 与手工账户管理；系统不连接券商自动下单。
 
 本仓库是联邦式 polyglot monorepo：Python 后端与 TypeScript Web 保留各自原生
-生态，由根 Task 任务图、同一 OpenAPI 契约、同一 Git 提交和同一 release cohort
+生态，由根 Task 任务图、同一 OpenAPI 契约、同一 Git 提交和单提交精确制品身份
 统一治理。
 
 ## 技术栈
@@ -106,8 +106,9 @@ macOS 常驻守护模板见 [deploy/macos/README.md](deploy/macos/README.md)；D
 | `task backend-static` | Python lint、format、type、architecture（不含测试） |
 | `task check-backend` | `backend-static` 之后跑 fast tests |
 | `task check-web` | Web lint、全部 TS project、unit、graph 与产品合同 |
-| `task check-contract` | OpenAPI export/lint/breaking/codegen zero-diff |
+| `task check-contract` | OpenAPI export/lint/`oasdiff` 差异审阅/codegen zero-diff |
 | `task test-system` | production Web + 隔离真实 API 的 Playwright（支持 `-- --lane` 与 `-- --group`） |
+| `task verify-macos` | 本机切版候选 SHA 隔离执行四项 macOS 原生/环回/WebKit 专项验收 |
 | `task harness-check` | 根 Agent/Skill/hook、平台测试清单预检与工具回归 |
 | `task check-static` | 十秒级跨栈纯静态 Fail-Fast 屏障（格式/Lint/类型/边界/契约静态/平台清单） |
 | `task check-tests` | 统一并发预算的跨栈测试池（含精确 `nodeid` 证据去重） |
@@ -127,7 +128,7 @@ FastAPI 的 side-effect-free app factory 是 API 语义源，提交后的唯一�
 
 1. 规范化导出并做字节比较；
 2. Redocly `recommended-strict` lint；
-3. oasdiff 对 merge base 与最新 release 做 breaking check；
+3. oasdiff 对 merge base 与最新 `v*` tag 做差异审阅；
 4. 离线 `openapi-typescript` 生成并 zero-diff；
 5. Web 通过 `openapi-fetch` 的 `paths` 类型消费，feature adapter 再映射为 view model。
 
@@ -157,7 +158,7 @@ API 默认只监听 loopback，CORS 使用精确 allowlist。Web 正式制品通
 
 ## 发布
 
-正式发布以同一 `vX.Y.Z` tag 校验三清单版本一致性（`pyproject.toml`、`package.json`、`apps/web/package.json`），交付推送至 GHCR 的单镜像双架构容器（`ghcr.io/chevy7/ditto`，`linux/amd64` + `linux/arm64`，内嵌预构建静态 Web、FastAPI 与嵌入式调度器）以及独立 Web 静态包、SPDX SBOM、`SHA256SUMS` 与 GitHub 原生 attestation。manifest 的 `release` 记录 `product_version`、`git_sha`、`api_contract_version` 与 `api_contract_sha256`，顶层 `backend_artifact` / `web_artifact` 记录两项制品 digest，只支持声明的当前/前一 cohort 兼容矩阵。
+正式发布以同一 `vX.Y.Z` tag 校验三清单版本一致性（`pyproject.toml`、`package.json`、`apps/web/package.json`），要求发布提交具备成功的 `ci.yml`、`deep-ci.yml` 及同一精确 `GITHUB_SHA` 的实跑通过 macOS 平台证明（`platform-proof` 调用 `platform-macos.yml`，未命中时内联实跑阻断发版），交付推送至 GHCR 的单镜像双架构容器（`ghcr.io/chevy7/ditto`，`linux/amd64` + `linux/arm64`，内嵌预构建静态 Web、FastAPI 与嵌入式调度器）以及独立 Web 静态包、SPDX SBOM、`SHA256SUMS` 与 GitHub 原生 attestation。manifest 的 `release` 记录 `product_version`、`git_sha`、`api_contract_version` 与 `api_contract_sha256`，顶层 `backend_artifact` / `web_artifact` 记录两项制品 digest，运行时与前端按[单提交精确身份策略](contracts/openapi/README.md)校验契约与版本一致性。
 
 ## 协作入口
 

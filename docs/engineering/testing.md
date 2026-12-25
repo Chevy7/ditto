@@ -108,34 +108,31 @@ CPU/内存容量型慢测试与串行策略分开：它们打 `slow`/`capacity` 
 再决定是否撤登记表条目；若故障证明的是跨 runner 作用域问题，不得以恢复旧 blanket
 标记宣称解决——互斥必须在正确作用域实现。
 
-**CI 汇总 fail-closed 链条（#342 / local-229 V3–V4 验收口径）**：CI gate 以 `if: always()`
+**CI 汇总 fail-closed 链条（#342 / local-229 V3–V4 / local-230 B2 验收口径）**：CI gate 以 `if: always()`
 依赖全部生产者 job（钉死 `needs == 全 jobs`），按 repository-policy 的
 required 选择逐名比对结果——必要 job 缺席/跳过/取消/失败、非必要 job
 失败、非法选择集均失败（`tooling/ci/tests/test_ci.py` 直跑
-内联脚本覆盖失败分类学）。产物级完回性分层把关：必要产物（后端分片×6、
+内联脚本覆盖失败分类学）。产物级完回性与跨 `run_attempt` 确定性隔离分层把关：门禁分片产物（后端分片×6、
 `golden-snapshot` 独立并行快照、`web-shards`×3、
-`deep-ci.yml` `system-e2e` 4 组清单与 `deep-web-dist`）下载后以显式存在性校验步点名失败
-（download-artifact 无 `if-no-files-found` 输入——那是 upload-artifact
-的，写了也是 no-op）；`backend-coverage-combine` 校验 manifest 的
+`deep-ci.yml` `system-e2e` 4 组清单与 `deep-web-dist`）仅在 `if: ${{ success() }}` 时以 `-a${{ github.run_attempt }}` 后缀上传（失败尝试另行上传独立 `*-debug-*-a<attempt>` 现场制品），下载端以 `merge-multiple: false` 隔离各 attempt 子目录并由 `tooling/ci/attempt_artifacts.py` / `verify-web-shards.mjs` 按分片确定性选取**最高 `run_attempt`**（若某分片最高 attempt 失败、缺席或 SHA 失配立即 fail-closed 阻断，绝不回退借用旧成功 attempt）；`backend-coverage-combine` 校验 manifest 的
 commit/SHA/片数/inventory 分区唯一性（`test_shards` 损坏矩阵）；
-`required_suite_evidence` 核验 PIT、OpenAPI conformance、独立并行 `golden-snapshot`
-与深度门独立并行 `backend-capacity` 恰一次执行（#350 / local-229 V3）；
-`apps/web/scripts/verify-web-shards.mjs` 独立目录校验 `.vitest-reports` 与 `.vitest-manifests`
-的 commit/SHA-256 完整性，并在 Vitest 原生 `--merge-reports=.vitest-reports` 原始 V8 计数
+`required_suite_evidence` 核验 PIT、单源 3 文件 OpenAPI conformance（`--contract-conformance`）、独立并行 `golden-snapshot`
+与深度门独立并行 `backend-capacity` 恰一次执行（#350 / local-229 V3 / local-230 B2）；
+`apps/web/scripts/summarize-web-shard-failures.mjs` 在前端分片失败时直接解析失败文件、行号、用例名与断言摘要写入 `$GITHUB_STEP_SUMMARY` 及 `::error::` 注解，`apps/web/scripts/verify-web-shards.mjs` 独立目录校验 `.vitest-reports` 与 `.vitest-manifests`
+的 commit/SHA-256 完整性及非零执行用例计数，并在 Vitest 原生 `--merge-reports=.vitest-reports` 原始 V8 计数
 合并后强验全部未触及源文件仍留在覆盖率分母内；`tooling/ci/system_e2e_groups.py`
-在 `system-e2e-verify` 中按 `$GITHUB_SHA` 核验 `primary` / `decision-factors` / `visual-backtest`
+在 `system-e2e-verify` 中按 `$GITHUB_SHA` 与最高 `run_attempt` 核验 `primary` / `decision-factors` / `visual-backtest`
 / `markets-perf` 4 组清单恰一次覆盖全部 9 条隔离车道（`markets-perf` 保持 `workers=1` 独占
 资源运行 5,000 股 `<= 33ms` 热图帧率断言）。
 "生产者延迟完成"竞态由 needs 全量依赖结构性消除——gate 不先于任何
-生产者结束。恢复路径：重跑失败 job——产物陈旧/混杂由 manifest 的 commit
-匹配与 coverage SHA 校验兜底拒绝（本会话 run 36523025487 实证：shard
-基础设施失败 → gate 红 → rerun 后全绿），不回退 capacity 依赖或降低
+生产者结束。恢复路径：对基础设施故障定向重跑失败 job（`--failed`）——跨 attempt 制品混杂或高 attempt 失败由 `-a<run_attempt>` 确定性选片、manifest commit
+匹配与 coverage SHA 校验兜底拒绝，无需重跑已绿工作流或已过分片，不回退 capacity 依赖或降低
 coverage 阈值。
 
-**前端测试初始化分层与 opt-in MSW（local-229 V4）**：`apps/web/vitest.config.ts`
+**前端测试初始化分层与 opt-in MSW（local-229 V4 / local-230 B2）**：`apps/web/vitest.config.ts`
 将非浏览器单测精确划分为互斥的两个项目——纯逻辑/模型/契约类型单测运行于轻量 `unit-node`
 （`environment: "node"`，仅加载 `src/test/setup-base.ts`），需要 DOM 的组件/交互测试运行于
-`unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`）；MSW 拦截服务器剥离至按需
+`unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`，在严守 `5000ms` 单测硬超时不变的前提下将 `@testing-library/dom` `asyncUtilTimeout` 设为 `2500ms` 以覆盖 2 核 V8 覆盖率下的 `React.lazy` 冷分块编译）；MSW 拦截服务器剥离至按需
 引入的 `src/test/setup-msw.ts`（由 `dependency-cruiser` 规则 `msw-node-server-only-through-setup-msw`
 封禁直接绕过导入 `src/mocks/server.ts`），消除非网络测试的全局 MSW 启动与夹具加载开销。
 覆盖率范围单源定义于 `apps/web/vitest-coverage-scope.mjs`，由 `vitest.config.ts` 与

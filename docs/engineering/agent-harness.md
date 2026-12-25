@@ -33,7 +33,7 @@ tooling/ci/                  双层 CI 选择器（ci.py）、主干证据（mai
 
 API 兼容规则见 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
-Web 校验与生成辅助脚本位于 `apps/web/scripts/`（如 `generate-route-tree.mjs`、`related-unit-tests.mjs`、`audit-route-coverage.mjs`、`export-tokens.ts`），与 Node 24 / pnpm 10 依赖一起运行。
+Web 校验与生成辅助脚本位于 `apps/web/scripts/`（如 `generate-route-tree.mjs`、`related-unit-tests.mjs`、`audit-route-coverage.mjs`、`verify-web-shards.mjs`、`summarize-web-shard-failures.mjs`、`export-tokens.ts`），与 Node 24 / pnpm 10 依赖一起运行。
 
 编辑 `.agents/skills`、`AGENTS.md` 或策略路径后运行：
 
@@ -113,14 +113,14 @@ task check-changed
 在本地验证运行前后按实际执行步骤推导闭合输入集（全量受管/未跟踪源码、测试、`routeTree.gen.ts`、
 跨目录系统测试夹具种子、监督脚本、契约/配置/工作流/文档/锁文件、行为环境变量白名单、
 平台/已安装工具版本与本地/UTC/上海三时区业务日历日）执行双重内容摘要核验，向
-`.cache/ditto-agent-harness/shadow_receipts.jsonl` 仅记录逐步命中归因、全部已观测轮次（含 `miss` 与 `hit`）累计哈希开销（`total_hashing_overhead_ms`）、
+`.cache/ditto-agent-harness/shadow_receipts.jsonl` 仅记录逐步命中归因、全部已观测轮次（含 `miss`、`hit`、`false_positive` 及 `>1 MB` 日志轮转归档入 `shadow_receipt_state.json["archived_totals"]` 的历史记录）累计哈希开销（`total_hashing_overhead_ms`）、
 全成本净关键路径省时（`net_critical_path_saved_ms = potential_saved_ms - total_hashing_overhead_ms`，允许为负数，不截断为 `0`）、
 连续成功代码候选链（`consecutive_passing_candidates`，遇到任何非用户中断 `aborted` 的真实执行失败或差异失效即归零重计）与假阳性审计事件（可通过 `python -m tooling.agent_harness.shadow_receipt summary`
 查看，`DITTO_HARNESS_SHADOW_RECEIPTS=0` 可关闭；远端 CI 存在任意非空 `CI`/`GITHUB_ACTIONS`
 时自动禁用；起始/结束双哈希本身不覆盖运行中途篡改后又还原的 ABA 窗口，且当 `task test-system` 在新 `HEAD` SHA 上原位重编 `apps/web/dist` 时会因前后产物摘要变化记为 `mid_run_mutation` 而不缓存收据）。当前阶段
 `EXECUTION_SKIP_ENABLED = False`，**绝不跳过任何实际测试执行**（`local-230` 工作树 7 次完整 `--full` 实测为 `0` 命中、`7` 未命中、`total_hashing_overhead_ms = 10,578ms`、`net_critical_path_saved_ms = -10,578ms`）；正常终止但出现任何一次
 “启动前预测命中而实跑失败”或持久化状态/日志损坏时，立即落盘独立不可压缩哨兵文件并永久标记
-`scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在同时满足 `consecutive_passing_candidates >= 30`、`shadow_hits > 0`、`net_critical_path_saved_ms > 0`、零假阳性且未失效后，经维护者二次明确授权。
+`scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在同时满足 `consecutive_passing_candidates >= 30`、`code_hits > 0`（非 `skills` 代码域确认命中 `> 0`）、`net_critical_path_saved_ms > 0`、零假阳性且未失效后，经维护者二次明确授权。
 
 hooks 定义或 timeout 修改后，Codex 会要求重新审阅相应定义。代码更新不改写用户的
 enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语义和设计依据见
@@ -185,7 +185,7 @@ ruleset 的预期形状以上段文字为准。
 schema、脚本和配置仍保守分类。产品与设计源 `apps/web/{DESIGN,PRODUCT}.md` 保留 Web 静态与单测检查。
 文档 freshness 审计已随 `web-manifest-check` 退役（2026-09-13 工程审计,#159）。
 
-PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门（`Deep CI gate`）；仅 skill 文本或 `AGENTS.md` 选择 `skill-validation`（执行 `harness-validate`），`Deep CI gate` 快速放行，纯文档/纯技能主干 push 跳过 `macos-15`。根配置、共享工具和未知范围选择完整检查。
+PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门（`Deep CI gate`）；仅 skill 文本或 `AGENTS.md` 选择 `skill-validation`（执行 `harness-validate`），`Deep CI gate` 快速放行；普通 `main` push 已取消默认 `macos-15` 排队（托管 macOS 收敛至 `platform-macos.yml` 活跃日增量巡检/按需/`release.yml` 同精确 SHA 硬门禁与 `deep-ci.yml` 周度全量巡检）。根配置、共享工具和未知范围选择完整检查。
 主分支和定期 CI 执行全套类型、行为、边界、平台、安全与制品验证。
 每周 mutation 证据任务已退役（2026-09-14 工程审计,#169）；发布仍要求对应提交完整 CI 与发布制品身份验证；Web/API 兼容继续遵守
 [精确身份策略](../../contracts/openapi/README.md)。
