@@ -36,7 +36,7 @@ from typing import Final, Literal, Protocol
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import ReferenceReaderPort
+from ditto_kernel.reference import ReferenceReaderPort, default_cn_equity_par_value
 from ditto_platform.foundation import logger
 
 _NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
@@ -1297,7 +1297,14 @@ def _extract_stock_dividend_records(
                 if reference_store is not None
                 else None
             )
-            par_val = inst_row.par_value if inst_row is not None else 1.0
+            par_val = (
+                inst_row.par_value
+                if inst_row is not None
+                else default_cn_equity_par_value(
+                    ticker=str(row.get("ticker") or ""),
+                    asset_class="stock",
+                )
+            )
             records.append(
                 ImplementedDividendRecord(
                     instrument_id=iid_int,
@@ -1364,6 +1371,11 @@ def load_implemented_statutory_dividends(
     Strictly enforces ``~is_cancelled`` and ``stage == '实施'`` (plus ruling-table
     resolution via :func:`resolve_implemented_dividends` for stocks).
     """
+    effective_ref = (
+        reference_store
+        if reference_store is not None
+        else getattr(lake_query, "reference_store", None)
+    )
     iids = list(instrument_ids) if instrument_ids is not None else None
     corp_raw = _load_active_events_safe(
         lake_query, "corp_dividend_events", clock=clock, instrument_ids=iids
@@ -1374,7 +1386,7 @@ def load_implemented_statutory_dividends(
     records = _extract_stock_dividend_records(
         corp_raw,
         clock=clock,
-        reference_store=reference_store,
+        reference_store=effective_ref,
         instrument_ids=iids,
         ex_date_eq=ex_date_eq,
     )

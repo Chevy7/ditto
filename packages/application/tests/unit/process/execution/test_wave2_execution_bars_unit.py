@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.processes.backtest_lake.lake_market_adapter import (
+from ditto_application.processes.backtest_lake.lake_rules_and_actions import (
     _asset_bar_expressions,
 )
 from ditto_application.processes.execution.operate_paper_session import (

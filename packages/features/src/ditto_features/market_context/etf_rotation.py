@@ -217,7 +217,7 @@ class ETFRotationItemMetrics:
     raw_etf_category: str | None
     trade_date: date | None
     close: float | None
-    pct_change: float | None
+    daily_return_rate: float | None
     amount: float | None
     return_5d: float | None
     return_20d: float | None
@@ -232,7 +232,7 @@ class ETFRotationItemMetrics:
     nav_lag_days: int
     nav_as_of_date: date | None
     settlement_cycle: int | None
-    limit_pct: float | None
+    price_limit_rate: float | None
     adj_status: str | None
 
 
@@ -280,7 +280,7 @@ def compute_etf_rotation_item_metrics(
             else inferred.settlement_cycle
         )
     )
-    limit_pct = (
+    price_limit_rate = (
         _safe_float(latest.get("price_limit_rate"))
         if latest and latest.get("price_limit_rate") is not None
         else (
@@ -304,7 +304,7 @@ def compute_etf_rotation_item_metrics(
             raw_etf_category=raw_cat,
             trade_date=None,
             close=None,
-            pct_change=None,
+            daily_return_rate=None,
             amount=None,
             return_5d=None,
             return_20d=None,
@@ -319,7 +319,7 @@ def compute_etf_rotation_item_metrics(
             nav_lag_days=nav_lag_days,
             nav_as_of_date=None,
             settlement_cycle=settlement_cycle,
-            limit_pct=limit_pct,
+            price_limit_rate=price_limit_rate,
             adj_status=None,
         )
 
@@ -327,7 +327,7 @@ def compute_etf_rotation_item_metrics(
     trade_date = td_raw if isinstance(td_raw, date) else None
     close_v = _safe_float(latest.get("close"))
     pre_v = _safe_float(latest.get("pre_close"))
-    pct_v = (
+    daily_return_rate = (
         ((close_v - pre_v) / pre_v)
         if (close_v is not None and pre_v is not None and pre_v > 0.0)
         else None
@@ -393,7 +393,7 @@ def compute_etf_rotation_item_metrics(
         raw_etf_category=raw_cat,
         trade_date=trade_date,
         close=close_v,
-        pct_change=pct_v,
+        daily_return_rate=daily_return_rate,
         amount=amt_v,
         return_5d=compute_trailing_return(prices_only, _RET_5D_LOOKBACK),
         return_20d=compute_trailing_return(prices_only, _RET_20D_LOOKBACK),
@@ -408,6 +408,6 @@ def compute_etf_rotation_item_metrics(
         nav_lag_days=nav_lag_days,
         nav_as_of_date=nav_as_of_date,
         settlement_cycle=settlement_cycle,
-        limit_pct=limit_pct,
+        price_limit_rate=price_limit_rate,
         adj_status=_ADJ_QUARANTINED_STATUS if is_quarantined else adj_status,
     )

@@ -131,10 +131,14 @@ class RuleRefCollector:
                     fee_schedule.as_of_date,
                 )
             except (TypeError, ValueError, AttributeError):
-                self._logger.debug(
-                    "RuleRefCollector.observe: 跳过格式不匹配的规则元组: {t}",
-                    t=rule_tuple,
-                )
+                try:
+                    self._logger.debug(
+                        "RuleRefCollector skipped malformed rule tuple",
+                        event="rule_ref_malformed_skipped",
+                        rule_tuple_repr=repr(rule_tuple),
+                    )
+                except TypeError:
+                    self._logger.debug("RuleRefCollector skipped malformed rule tuple")
                 continue
 
             # F3: first_observed — 仅在 key 不存在时写入

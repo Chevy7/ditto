@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import polars as pl
-from ditto_backtest.market_port import BacktestMarketPort, BarQuery, InstrumentQuery
+from ditto_backtest.market_port import (
+    BacktestMarketPort,
+    BarQuery,
+    CorporateActionQuery,
+)
+from ditto_portfolio.accounting.dividends import Distribution
 
 
 class TestBarQuery:
@@ -41,22 +46,23 @@ class TestBarQuery:
             pass
 
 
-class TestInstrumentQuery:
-    """InstrumentQuery value-object tests."""
+class TestCorporateActionQuery:
+    """CorporateActionQuery value-object tests."""
 
     def test_creation_defaults_and_immutability(self) -> None:
-        query = InstrumentQuery(asset_class="etf", exchange="XSHE", universe="hs300")
-        assert query.asset_class == "etf"
-        assert query.exchange == "XSHE"
-        assert query.universe == "hs300"
-
-        empty = InstrumentQuery()
-        assert empty.asset_class is None
-        assert empty.exchange is None
-        assert empty.universe is None
+        query = CorporateActionQuery(
+            instruments=["601899.SH", "510300.SH"],
+            start="2024-01-01",
+            end="2024-12-31",
+            asof="2024-06-01",
+        )
+        assert query.instruments == ("601899.SH", "510300.SH")
+        assert query.start == "2024-01-01"
+        assert query.end == "2024-12-31"
+        assert query.asof == "2024-06-01"
         try:
-            query.asset_class = "stock"  # ty: ignore[invalid-assignment]
-            raise AssertionError("InstrumentQuery must be frozen")
+            query.start = "2023-01-01"  # ty: ignore[invalid-assignment]
+            raise AssertionError("CorporateActionQuery must be frozen")
         except AttributeError:
             pass
 
@@ -77,11 +83,23 @@ class TestBacktestMarketPortProtocol:
                     schema={"trade_date": pl.String, "is_open": pl.Boolean},
                 )
 
+            def get_corporate_actions(
+                self, query: CorporateActionQuery
+            ) -> tuple[Distribution, ...]:
+                _ = query
+                return ()
+
         adapter: BacktestMarketPort = StubMarketAdapter()
         assert isinstance(adapter, BacktestMarketPort)
         bars = adapter.get_bars(
             BarQuery(instruments=["000001.SZ"], start="2024-01-02", end="2024-01-03")
         )
         sched = adapter.get_schedule("2024-01-02", "2024-01-03")
+        actions = adapter.get_corporate_actions(
+            CorporateActionQuery(
+                instruments=["000001.SZ"], start="2024-01-02", end="2024-01-03"
+            )
+        )
         assert isinstance(bars, pl.DataFrame)
         assert sched.height == 2
+        assert actions == ()

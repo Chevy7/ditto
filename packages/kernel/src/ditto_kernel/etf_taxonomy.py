@@ -120,6 +120,8 @@ _ETF_BOARD_SEGMENT_ALIASES: Final[dict[str, str]] = {
     "qdii": "cross_border_etf",
     "money": "money_etf",
     "money_market": "money_etf",
+    "commodity": "commodity_futures_etf",
+    "commodity_etf": "commodity_futures_etf",
     "commodity_futures": "commodity_futures_etf",
 }
 
@@ -154,6 +156,8 @@ _ETF_ASSET_GROUP_ALIASES: Final[dict[str, ETFAssetClassGroup]] = {
     "gold_commodity": "gold_commodity",
     "gold": "gold_commodity",
     "gold_etf": "gold_commodity",
+    "commodity": "gold_commodity",
+    "commodity_etf": "gold_commodity",
     "commodity_futures": "gold_commodity",
     "commodity_futures_etf": "gold_commodity",
     "cross_border_qdii": "cross_border_qdii",

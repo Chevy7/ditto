@@ -6,7 +6,7 @@ from pathlib import Path
 
 import polars as pl
 from ditto_backtest.data_feed import ProviderBackedDataFeed
-from ditto_backtest.market_port import BarQuery, InstrumentQuery
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.builtins.filtering import (
     RiskLockFilter,
@@ -121,20 +121,9 @@ class TestParquetProvider:
         filtered = sorted(d for d in all_dates if start <= d <= end)
         return pl.DataFrame({"trade_date": filtered})
 
-    def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
-        """ProviderBackedDataFeed 不调用此方法。"""
-        return pl.DataFrame()
-
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> pl.DataFrame:
-        """ProviderBackedDataFeed 不调用此方法。"""
-        return pl.DataFrame()
+    def get_corporate_actions(self, query: CorporateActionQuery) -> tuple[()]:
+        _ = query
+        return ()
 
 
 # ---------------------------------------------------------------------------

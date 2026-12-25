@@ -108,9 +108,13 @@ _LOGURU_FACADE_PATH: Final = (
 )
 _DIRECT_LOGURU_ALLOWED: Final[frozenset[str]] = frozenset()
 _API_ROUTES_PREFIX: Final = "apps/backend/src/ditto_apps/api/routes/"
-_FORBIDDEN_ROUTE_STORAGE_PREFIXES: Final = (
-    "ditto_platform.foundation.storage",
-    "ditto_platform.foundation.db",
+_ALLOWED_ROUTE_PLATFORM_OBSERVABILITY_SYMBOLS: Final = frozenset(
+    {
+        "bind_request_id",
+        "current_request_id",
+        "failure_detail",
+        "logger",
+    }
 )
 
 
@@ -134,13 +138,17 @@ def _parse_py_file(path: Path, mtime_ns: int, size: int) -> ast.Module | Excepti
 
 
 def _src_trees(root: Path) -> Iterator[tuple[str, str, ast.Module | Exception]]:
-    dirs = [*(root / "packages").glob("*/src"), root / "apps/backend/src"]
+    resolved_root = root.resolve()
+    dirs = [
+        *(resolved_root / "packages").glob("*/src"),
+        resolved_root / "apps/backend/src",
+    ]
     for src in sorted(d for d in dirs if d.is_dir()):
         own = "apps" if src.parent.name == "backend" else src.parent.name
         for p in sorted(src.rglob("*.py")):
             if "__pycache__" in p.parts:
                 continue
-            rel = p.relative_to(root).as_posix()
+            rel = p.relative_to(resolved_root).as_posix()
             try:
                 st = p.stat()
             except OSError as exc:
@@ -304,6 +312,46 @@ def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
     return errs
 
 
+def _is_allowed_route_observability_module(mod: str) -> bool:
+    return mod == "ditto_platform.foundation.observability" or mod.startswith(
+        "ditto_platform.foundation.observability."
+    )
+
+
+def _route_platform_import_violations(rel: str, node: ast.AST) -> Iterator[str]:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            is_plat = alias.name == "ditto_platform" or alias.name.startswith(
+                "ditto_platform."
+            )
+            if is_plat and not _is_allowed_route_observability_module(alias.name):
+                yield (
+                    f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+                    f"import platform/storage module {alias.name!r} "
+                    "(route through ditto_application)"
+                )
+    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        mod = node.module
+        if (
+            mod != "ditto_platform" and not mod.startswith("ditto_platform.")
+        ) or _is_allowed_route_observability_module(mod):
+            return
+        if mod == "ditto_platform.foundation":
+            for alias in node.names:
+                if alias.name not in _ALLOWED_ROUTE_PLATFORM_OBSERVABILITY_SYMBOLS:
+                    yield (
+                        f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+                        "import physical storage/platform symbol "
+                        f"{f'{mod}.{alias.name}'!r} (route through ditto_application)"
+                    )
+            return
+        yield (
+            f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+            f"import physical storage/platform module {mod!r} "
+            "(route through ditto_application)"
+        )
+
+
 def _check_route_and_backtest_isolation(
     rel: str, own: str, tree: ast.Module, mods: set[str]
 ) -> list[str]:
@@ -321,21 +369,7 @@ def _check_route_and_backtest_isolation(
             "(route through ditto_application)"
         )
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            full_mods = [a.name for a in node.names]
-            lineno = node.lineno
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            full_mods = [node.module]
-            lineno = node.lineno
-        else:
-            continue
-        for fm in full_mods:
-            if fm.startswith(_FORBIDDEN_ROUTE_STORAGE_PREFIXES):
-                errs.append(
-                    f"{rel}:{lineno}: ditto_apps.api.routes must not "
-                    f"import physical storage module {fm!r} "
-                    "(route through ditto_application)"
-                )
+        errs.extend(_route_platform_import_violations(rel, node))
     return errs
 
 

@@ -352,6 +352,14 @@ class StatutoryDividendEvent:
     transfer_share_ratio: Decimal = _ZERO
     par_value_cny: Decimal = _PAR_VALUE_CNY
 
+    def __post_init__(self) -> None:
+        """Reject non-positive or non-finite statutory share par values."""
+        if not self.par_value_cny.is_finite() or self.par_value_cny <= _ZERO:
+            msg = (
+                f"par_value_cny must be positive and finite, got {self.par_value_cny!r}"
+            )
+            raise ValueError(msg)
+
 
 def _effective_event_type(ev: AccountEvent) -> AccountEventType:
     return ev.replacement_event_type or ev.event_type

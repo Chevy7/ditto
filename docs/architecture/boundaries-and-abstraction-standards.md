@@ -199,7 +199,7 @@ strategy   -> kernel, platform(storage/logging/tracing)
 portfolio  -> kernel
 risk       -> kernel, portfolio
 execution  -> kernel, portfolio, platform
-backtest   -> data, strategy, portfolio, risk, execution, kernel
+backtest   -> strategy, portfolio, risk, execution, kernel
 
 application 编排能力包；apps 暴露 application 并负责装配。
 ```
@@ -331,7 +331,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 不要让实现方定义上游世界观。否则上游会逐步依赖实现层语言。
 
-当前项目中 `ditto_data.provider.DataProvider` 被策略/回测包使用，是一个可运行折中。后续新增跨平面 port 时，应优先放在消费者包内，或放在 `kernel` 的最小共享契约中，并用 `tach.toml` 固化。
+`ditto_backtest` 已落地消费者拥有窄协议 `BacktestMarketPort`（物理数据湖适配移至 `ditto_application.processes.backtest_lake`，`tach.toml` 已彻底移除 `ditto_backtest -> ditto_data` 依赖边），`ditto_kernel` 定义零依赖 `LoggerPort` 供外层注入。新增跨平面 port 时，必须放在消费者包内或放在 `kernel` 的最小共享契约中，并用 `tach.toml` 固化。
 
 ### 6.3 领域目录优先于字符串枚举
 

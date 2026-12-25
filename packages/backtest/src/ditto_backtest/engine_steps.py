@@ -146,7 +146,6 @@ class StepDeps:
     trade_builder: TradeBuilder
     recorded_trade_ids: set[str]
     build_input_bundle_fn: Callable[[str, Slice], StrategyInputBundle]
-    logger: LoggerPort = NOOP_LOGGER
 
 
 @dataclass(frozen=True)
@@ -216,8 +215,10 @@ def is_rebalance_day(
         should_rebalance = idx == 0
     elif idx is None:
         logger.warning(
-            f"is_rebalance_day: date={date!r} 不在 trading_days index 中, "
-            "fallback 为 daily"
+            "Rebalance date missing from trading calendar index; falling back to daily",
+            event="backtest_rebalance_date_fallback",
+            trade_date=date,
+            rebalance_freq=freq,
         )
         should_rebalance = True
     elif idx == 0:

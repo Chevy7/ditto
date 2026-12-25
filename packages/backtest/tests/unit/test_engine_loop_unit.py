@@ -1413,11 +1413,16 @@ class TestStepChainFailureLogging:
         result = loop.run()
 
         assert result.skipped_dates == ("2026-03-01",)
-        step_warning_msg = mock_logger.warning.call_args_list[0][0][0]
-        assert "2026-03-01" in step_warning_msg
-        assert "test error msg" in step_warning_msg
-        summary_msg = mock_logger.warning.call_args_list[-1][0][0]
-        assert "StepChain skipped 1 date(s)" in summary_msg
+        step_call = mock_logger.warning.call_args_list[0]
+        assert step_call.args[0] == "Backtest step execution failed"
+        assert step_call.kwargs["event"] == "backtest_step_failed"
+        assert step_call.kwargs["trade_date"] == "2026-03-01"
+        assert "test error msg" in step_call.kwargs["error_detail"]
+        summary_call = mock_logger.warning.call_args_list[-1]
+        assert summary_call.args[0] == "Backtest step chain skipped trading days"
+        assert summary_call.kwargs["event"] == "backtest_days_skipped"
+        assert summary_call.kwargs["skipped_count"] == 1
+        assert summary_call.kwargs["skipped_dates"] == ("2026-03-01",)
 
     def test_multiple_failures_all_recorded(self) -> None:
         """多个日期失败 → 全部出现在 skipped_dates."""

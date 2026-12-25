@@ -394,7 +394,6 @@ class EngineLoop:
                 trade_builder=self._trade_builder,
                 recorded_trade_ids=self._recorded_trade_ids,
                 build_input_bundle_fn=self._build_input_bundle,
-                logger=self._logger,
             ),
         )
 
@@ -624,7 +623,12 @@ class EngineLoop:
                     self._on_progress(completed_days, total_days)
 
         if skipped:
-            self._logger.warning(f"StepChain skipped {len(skipped)} date(s): {skipped}")
+            self._logger.warning(
+                "Backtest step chain skipped trading days",
+                event="backtest_days_skipped",
+                skipped_count=len(skipped),
+                skipped_dates=tuple(skipped),
+            )
         return skipped, cancelled
 
     def _record_checkpoint(
@@ -908,7 +912,13 @@ class EngineLoop:
         step_name = type(step).__name__
         errors = getattr(result, "errors", None)
         msg = "; ".join(errors) if errors else "unknown"
-        self._logger.warning(f"Step {step_name} failed on {trade_date}: {msg}")
+        self._logger.warning(
+            "Backtest step execution failed",
+            event="backtest_step_failed",
+            step_name=step_name,
+            trade_date=trade_date,
+            error_detail=msg,
+        )
 
     def _record_failure_artifact(
         self,

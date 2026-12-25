@@ -910,3 +910,10 @@ def test_non_unit_par_value_stock_bonus_shares_accrue_exact_statutory_tax_base()
             ex_date=date(2026, 3, 5),
             par_value_cny=Decimal("0"),
         )
+    with pytest.raises(ValueError, match="par_value_cny"):
+        StatutoryDividendEvent(
+            instrument_id=601899,
+            asset_class="stock",
+            ex_date=date(2026, 3, 5),
+            par_value_cny=Decimal("0"),
+        )

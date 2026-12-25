@@ -38,7 +38,7 @@ from ditto_backtest.engine import (
     EngineMode,
     EngineOptions,
 )
-from ditto_backtest.market_port import BarQuery, InstrumentQuery
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
@@ -578,18 +578,9 @@ class _NavStoreProvider:
         )
         return pl.DataFrame({"trade_date": dates})
 
-    def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
-        raise NotImplementedError
-
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> pl.DataFrame:
-        raise NotImplementedError
+    def get_corporate_actions(self, query: CorporateActionQuery) -> tuple[()]:
+        _ = query
+        return ()
 
 
 def _run_nav_engine_for_run(

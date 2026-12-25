@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from tooling.quality.package_hygiene import check_dependency_isolation
 
 
+@pytest.mark.timeout(30)
 def test_repo_dependency_isolation_passes() -> None:
     assert check_dependency_isolation(Path.cwd()) == []
 

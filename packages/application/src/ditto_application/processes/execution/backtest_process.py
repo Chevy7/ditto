@@ -42,9 +42,10 @@ from ditto_execution.planner import ExecutionPlanner
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.events import SimpleEventBus
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.logger_port import NOOP_LOGGER, LoggerPort
 from ditto_kernel.query_clock import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
-from ditto_platform.foundation import json_dumps, logger
+from ditto_platform.foundation import json_dumps
 from ditto_portfolio.accounting.account import AccountView
 from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
@@ -331,6 +332,7 @@ class BacktestServiceOptions:
     extra_report_fields_factory: (
         Callable[[BacktestReport], Mapping[str, object]] | None
     ) = None
+    logger: LoggerPort = NOOP_LOGGER
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:
@@ -819,7 +821,7 @@ class BacktestService:
             restore_runtime_state=self._restore_runtime_state(),
             portfolio_constructor=self._options.portfolio_constructor,
             risk_runtime=self._options.risk_runtime,
-            logger=logger,
+            logger=self._options.logger,
         )
 
     def _restore_runtime_state(self) -> BacktestRuntimeStateSnapshot | None:

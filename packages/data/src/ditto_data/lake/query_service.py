@@ -804,17 +804,32 @@ class LakeQueryService:
             & pl.col("obs_date").is_not_null()
             & pl.col("realtime_start").is_not_null()
         )
+        if "available_date" in pit_df.columns:
+            pit_df = pit_df.filter(
+                pl.col("available_date").is_not_null()
+                & (pl.col("available_date") <= validated_clock.as_of_date)
+            )
         if pit_df.is_empty():
             return pit_df
-        visible_rt = [
-            rt
-            for rt in pit_df.get_column("realtime_start").unique().to_list()
-            if isinstance(rt, date)
-            and self._is_next_pre_open_visible(rt, validated_clock)
+        visible_pairs = [
+            (obs_d, rt_d)
+            for obs_d, rt_d in (
+                pit_df.select(["obs_date", "realtime_start"]).unique().iter_rows()
+            )
+            if isinstance(obs_d, date)
+            and isinstance(rt_d, date)
+            and self._is_next_pre_open_visible(max(obs_d, rt_d), validated_clock)
         ]
-        if not visible_rt:
+        if not visible_pairs:
             return pit_df.head(0)
-        return pit_df.filter(pl.col("realtime_start").is_in(visible_rt))
+        allowed = pl.DataFrame(
+            {
+                "obs_date": [p[0] for p in visible_pairs],
+                "realtime_start": [p[1] for p in visible_pairs],
+            },
+            schema={"obs_date": pl.Date, "realtime_start": pl.Date},
+        )
+        return pit_df.join(allowed, on=["obs_date", "realtime_start"], how="semi")
 
     @staticmethod
     def _apply_us_fred_alfred_visibility(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import threading
 from bisect import bisect_left, bisect_right
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from ditto_kernel.reference import (
+    CN_NON_UNIT_STOCK_PAR_VALUES,
     CBProfileRow,
     ETFProfileRow,
     FuturesProductRow,
@@ -190,34 +192,57 @@ class ReferenceStore:
             str(r["name"])
             for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
         }
-        with conn:
-            if "par_value" not in cols:
+        if "par_value" in cols:
+            return
+        if self._db_path.is_file() and str(self._db_path) != ":memory:":
+            backup_path = self._db_path.with_name(
+                f"{self._db_path.name}.pre_par_value.bak"
+            )
+            if not backup_path.exists():
+                shutil.copy2(self._db_path, backup_path)
+        prev_isolation = conn.isolation_level
+        conn.isolation_level = None
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            locked_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
+            }
+            if "par_value" not in locked_cols:
                 conn.execute(
                     "ALTER TABLE instrument ADD COLUMN par_value REAL "
                     "NOT NULL DEFAULT 1.0 CHECK (par_value > 0.0)"
                 )
-            conn.execute(
-                """
-                UPDATE instrument SET par_value = 0.1
-                WHERE asset_class = 'stock'
-                  AND (
-                      vendor_code = '601899.SH'
-                      OR (exchange = 'SSE' AND ticker = '601899')
-                  )
-                  AND par_value != 0.1
-                """
-            )
-            conn.execute(
-                """
-                UPDATE instrument SET par_value = 0.2
-                WHERE asset_class = 'stock'
-                  AND (
-                      vendor_code = '603993.SH'
-                      OR (exchange = 'SSE' AND ticker = '603993')
-                  )
-                  AND par_value != 0.2
-                """
-            )
+                for (
+                    exch,
+                    code_prefix,
+                ), par_val in CN_NON_UNIT_STOCK_PAR_VALUES.items():
+                    suffix = "SH" if exch == "SSE" else exch
+                    conn.execute(
+                        """
+                        UPDATE instrument SET par_value = ?
+                        WHERE asset_class = 'stock'
+                          AND (
+                              vendor_code = ?
+                              OR (exchange = ? AND ticker = ?)
+                          )
+                          AND par_value != ?
+                        """,
+                        (
+                            par_val,
+                            f"{code_prefix}.{suffix}",
+                            exch,
+                            code_prefix,
+                            par_val,
+                        ),
+                    )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.isolation_level = prev_isolation
 
     def ping(self) -> bool:
         """Return whether ``reference.sqlite`` is reachable."""

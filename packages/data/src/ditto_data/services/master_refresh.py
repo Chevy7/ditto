@@ -8,7 +8,11 @@ from datetime import date
 from typing import Final
 
 import polars as pl
-from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.reference import (
+    InstrumentMasterRow,
+    ReferenceReaderPort,
+    default_cn_equity_par_value,
+)
 from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -324,12 +328,23 @@ def fetch_bootstrap_instruments(
     stocks, funds = _query_bootstrap_catalog_frames(
         source_settings, client=client, make_tushare_client=make_tushare_client
     )
-    allocator = _BootstrapIdAllocator(reference_store.list_instruments())
+    existing_rows = reference_store.list_instruments()
+    existing_stock_par = {
+        r.vendor_code: r.par_value for r in existing_rows if r.asset_class == "stock"
+    }
+    allocator = _BootstrapIdAllocator(existing_rows)
 
     for row in stocks.iter_rows(named=True):
         ts_code = str(row["ts_code"])
         ticker_val = str(row.get("symbol") or ts_code.split(".", maxsplit=1)[0])
         exch_val = str(row.get("exchange") or _exchange_from_ts_code(ts_code))
+        par_val = existing_stock_par.get(ts_code)
+        if par_val is None:
+            par_val = default_cn_equity_par_value(
+                ticker=ticker_val,
+                exchange=exch_val,
+                asset_class="stock",
+            )
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("stock", ts_code),
@@ -342,6 +357,7 @@ def fetch_bootstrap_instruments(
                     str(row["market"]) if row.get("market") else None,
                     ts_code,
                 ),
+                par_value=par_val,
                 list_date=parse_yyyymmdd(row.get("list_date")),
                 delist_date=parse_yyyymmdd(row.get("delist_date")),
                 is_active=str(row.get("list_status") or "L") == "L",

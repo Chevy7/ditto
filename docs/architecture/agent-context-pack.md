@@ -15,14 +15,14 @@
 | HTTP routes, Pydantic HTTP DTOs, CLI commands, embedded APScheduler wiring, DI composition root | `apps/backend` (`ditto_apps`) |
 | Cross-capability use case orchestration (`commands`, `queries`, `processes`, `providers`) | `packages/application` (`ditto_application`) |
 | Data sources (Tushare/FRED/`eltdx`), OpenBB TET domain fetchers (`ingestion/fetchers/`), `ReferenceStore` (`reference/`), `LakeCatalogStore` (`catalog/`), L0/L1/L2 DQ, `QueryClock` PIT queries | `packages/data` (`ditto_data`) |
-| Cross-table factor DSL, in-memory Polars panel engine (`panel/` via `FactorLakePort`), masks/neutralization, IC/quantile diagnostics | `packages/features` (`ditto_features`) |
+| Cross-table factor DSL, in-memory Polars panel engine (`panel/` via `FactorLakePort`), zero-I/O macro 4-quadrant & ETF rotation analytics (`market_context/`), masks/neutralization, IC/quantile diagnostics | `packages/features` (`ditto_features`) |
 | 5-block `StrategySpec` (`specs/`), Screener, EOD signal packages, multi-strategy allocation specs | `packages/strategy` (`ditto_strategy`) |
 | Portfolio accounting, single event-sourced ledger projection, valuation, rebalancing weights | `packages/portfolio` (`ditto_portfolio`) |
 | Pre-trade `1R`/lot constraints, CNE6-Lite factor exposure, stress & tail-risk checks | `packages/risk` (`ditto_risk`) |
 | Target-diff order planning, A-share trading reality rules, broker statement parsers (`statements/`), Paper sessions, `workstation.sqlite` journal | `packages/execution` (`ditto_execution`) |
-| Dual-speed backtest engines (Track 1 vectorized / Track 2 event-driven), port-based `LakeBacktestDataProvider`, simulated brokerage, performance stats | `packages/backtest` (`ditto_backtest`) |
+| Dual-speed backtest engines (Track 1 vectorized / Track 2 event-driven), consumer-owned `BacktestMarketPort` (zero `ditto_data` / `loguru` imports), simulated brokerage, performance stats | `packages/backtest` (`ditto_backtest`) |
 | Zero-I/O statistical validation (Walk-Forward/DSR/CSCV PBO), 4-leg Execution Alpha / Brinson review math, research judgments/plans/reviews & workspace (`workspace/`) | `packages/analysis` (`ditto_analysis`) |
-| Zero-dependency, zero-I/O shared value objects, `QueryClock`, `InstrumentMicrostructure` + `round_order_quantity`, `ReferenceReaderPort`, enums, Protocols, `DittoError` root | `packages/kernel` (`ditto_kernel`) |
+| Zero-dependency, zero-I/O shared value objects, `QueryClock`, `InstrumentMicrostructure` + `round_order_quantity`, `ETFCategory` / `TradeTagTaxonomy`, `LoggerPort`, `ReferenceReaderPort`, enums, Protocols, `DittoError` root | `packages/kernel` (`ditto_kernel`) |
 | Business-agnostic config loader, SQLite connection/migration helpers, file locks, logging/tracing | `packages/platform` (`ditto_platform`) |
 
 ## Five-Domain State & Storage Boundary ([ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md))

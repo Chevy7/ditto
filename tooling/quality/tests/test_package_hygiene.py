@@ -467,8 +467,17 @@ def test_catches_z5_backtest_and_route_layer_isolation_violations(
         "import WorkstationBackupService\n",
         encoding="utf-8",
     )
+    (routes_dir / "bad_route_submod_reexport.py").write_text(
+        "from ditto_platform.foundation import storage, db\n",
+        encoding="utf-8",
+    )
+    (routes_dir / "bad_route_symbol_reexport.py").write_text(
+        "from ditto_platform.foundation import SQLitePool, ParquetStore\n",
+        encoding="utf-8",
+    )
     (routes_dir / "clean_route.py").write_text(
-        "from ditto_application.queries.markets import MarketsQueryFacade\n",
+        "from ditto_application.queries.markets import MarketsQueryFacade\n"
+        "from ditto_platform.foundation import logger, current_request_id\n",
         encoding="utf-8",
     )
 
@@ -489,6 +498,15 @@ def test_catches_z5_backtest_and_route_layer_isolation_violations(
     assert any(
         "bad_route_storage.py" in e
         and "ditto_apps.api.routes must not import physical storage" in e
+        for e in errors
+    ), errors
+    assert any(
+        "bad_route_submod_reexport.py" in e and "ditto_platform.foundation.storage" in e
+        for e in errors
+    ), errors
+    assert any(
+        "bad_route_symbol_reexport.py" in e
+        and "ditto_platform.foundation.SQLitePool" in e
         for e in errors
     ), errors
     assert not any("clean_port.py" in e for e in errors)

@@ -26,7 +26,7 @@ from ditto_backtest.engine import (
     EngineMode,
     EngineOptions,
 )
-from ditto_backtest.market_port import BarQuery, InstrumentQuery
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
@@ -111,20 +111,9 @@ class _SyntheticParquetProvider:
         filtered = sorted(d for d in all_dates if start <= d <= end)
         return pl.DataFrame({"trade_date": filtered})
 
-    def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
-        """未使用 -- ProviderBackedDataFeed 不调用."""
-        return pl.DataFrame()
-
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> pl.DataFrame:
-        """未使用 -- ProviderBackedDataFeed 不调用."""
-        return pl.DataFrame()
+    def get_corporate_actions(self, query: CorporateActionQuery) -> tuple[()]:
+        _ = query
+        return ()
 
 
 # ---------------------------------------------------------------------------

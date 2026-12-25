@@ -1,4 +1,4 @@
-"""Unit tests for Z5 kernel foundations (etf_taxonomy, logger_port, trade_tags)."""
+"""Unit tests for kernel taxonomies (etf_taxonomy, logger_port, trade_tags)."""
 
 from __future__ import annotations
 
@@ -86,10 +86,17 @@ def test_etf_taxonomy_single_source_classification_and_groupings() -> None:
 
     assert resolve_etf_trading_category("bond") == "bond"
     assert resolve_etf_trading_category("cross_border_qdii") == "cross_border"
+    assert resolve_etf_trading_category("commodity") == "commodity_futures"
+    assert resolve_etf_trading_category("commodity_etf") == "commodity_futures"
     assert resolve_etf_trading_category("reit") is None
 
     assert etf_board_segment_label("gold_etf") == "黄金 ETF"
     assert etf_board_segment_label("reit_etf") == "reit_etf"
+
+    assert (
+        resolve_etf_asset_class_group("commodity", ticker="159985.SZ", name="豆粕ETF")
+        == "gold_commodity"
+    )
 
     assert (
         resolve_etf_asset_class_group(

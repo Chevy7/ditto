@@ -1298,7 +1298,7 @@ class MarketsQueryFacade:
                     raw_etf_category=m.raw_etf_category,
                     trade_date=m.trade_date,
                     close=m.close,
-                    pct_change=m.pct_change,
+                    pct_change=m.daily_return_rate,
                     amount=m.amount,
                     return_5d=m.return_5d,
                     return_20d=m.return_20d,
@@ -1313,7 +1313,7 @@ class MarketsQueryFacade:
                     nav_lag_days=m.nav_lag_days,
                     nav_as_of_date=m.nav_as_of_date,
                     settlement_cycle=m.settlement_cycle,
-                    limit_pct=m.limit_pct,
+                    limit_pct=m.price_limit_rate,
                     adj_status=m.adj_status,
                 )
             )

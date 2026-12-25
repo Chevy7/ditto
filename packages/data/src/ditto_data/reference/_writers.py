@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -73,6 +74,13 @@ def _clean_optional_str(raw: object) -> str | None:
     return cleaned or None
 
 
+def _validate_positive_finite_par_value(value: float) -> float:
+    if not math.isfinite(value) or value <= 0.0:
+        msg = f"par_value must be a positive finite float, got {value!r}"
+        raise ValueError(msg)
+    return value
+
+
 def _coerce_registration_spec(
     raw: InstrumentRegistrationSpec | Mapping[str, object],
 ) -> InstrumentRegistrationSpec:
@@ -83,7 +91,7 @@ def _coerce_registration_spec(
         name = _clean_optional_str(raw.name) or ticker
         currency = _clean_optional_str(raw.currency) or "CNY"
         asset_cls = coerce_asset_class(raw.asset_class)
-        resolved_par = (
+        resolved_par = _validate_positive_finite_par_value(
             float(raw.par_value)
             if raw.par_value is not None
             else default_cn_equity_par_value(
@@ -92,9 +100,6 @@ def _coerce_registration_spec(
                 asset_class=asset_cls,
             )
         )
-        if resolved_par <= 0.0:
-            msg = f"par_value must be positive, got {resolved_par!r}"
-            raise ValueError(msg)
         return InstrumentRegistrationSpec(
             asset_class=asset_cls,
             vendor_code=vendor_code,
@@ -120,7 +125,7 @@ def _coerce_registration_spec(
     currency = _clean_optional_str(raw.get("currency")) or "CNY"
     asset_cls = coerce_asset_class(raw["asset_class"])
     raw_par = raw.get("par_value")
-    resolved_par = (
+    resolved_par = _validate_positive_finite_par_value(
         float(str(raw_par))
         if raw_par is not None
         else default_cn_equity_par_value(
@@ -129,9 +134,6 @@ def _coerce_registration_spec(
             asset_class=asset_cls,
         )
     )
-    if resolved_par <= 0.0:
-        msg = f"par_value must be positive, got {resolved_par!r}"
-        raise ValueError(msg)
     return InstrumentRegistrationSpec(
         asset_class=asset_cls,
         vendor_code=vendor_code,
@@ -349,8 +351,8 @@ def register_instruments_in_conn(
                         item.board,
                         item.market_region,
                         item.currency,
-                        (
-                            item.par_value
+                        _validate_positive_finite_par_value(
+                            float(item.par_value)
                             if item.par_value is not None
                             else default_cn_equity_par_value(
                                 ticker=item.ticker or item.vendor_code,

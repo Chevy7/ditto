@@ -7,7 +7,7 @@ from datetime import date
 from typing import Literal
 
 import polars as pl
-from ditto_backtest.market_port import BarQuery, InstrumentQuery
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.lake_alignment import (
     EvaluationSpine,
@@ -16,205 +16,24 @@ from ditto_kernel.lake_alignment import (
 from ditto_kernel.microstructure import DEFAULT_ETF_LIMIT_PCT
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_portfolio.accounting.dividends import Distribution
 
-from ditto_application.processes.backtest_lake.lake_rules_and_actions import (
-    _ONE_WORD_TOL,
+from ditto_application.processes.backtest_lake.lake_corporate_actions import (
     LakeBacktestMarketPort,
     _AdjEnumLike,
     _AdjMode,
     _normalize_adj,
+    load_lake_cash_dividends,
+)
+from ditto_application.processes.backtest_lake.lake_rules_and_actions import (
+    _enrich_bar_frame,
+    _scale_hfq_limits,
 )
 
 __all__ = [
     "LakeBacktestDataProvider",
     "financial_knowledge_clock",
 ]
-
-
-def _etf_limit_expr(pre_close: pl.Expr, ratio: pl.Expr) -> tuple[pl.Expr, pl.Expr]:
-    def half_up(scaled: pl.Expr) -> pl.Expr:
-        return (((scaled * 1000.0).round(6) + 0.5).floor() / 1000.0).round(3)
-
-    return half_up(pre_close * (1.0 + ratio)), half_up(pre_close * (1.0 - ratio))
-
-
-def _asset_bar_expressions(
-    frame: pl.DataFrame, *, asset_class: Literal["stock", "etf"]
-) -> list[pl.Expr]:
-    cols = set(frame.columns)
-    if asset_class == "stock":
-        return [
-            pl.col("is_suspended").cast(pl.Boolean).fill_null(False)
-            if "is_suspended" in cols
-            else pl.lit(False).alias("is_suspended"),
-            pl.col("is_st").cast(pl.Boolean).fill_null(False)
-            if "is_st" in cols
-            else pl.lit(False).alias("is_st"),
-        ]
-    exprs: list[pl.Expr] = []
-    if "is_suspended" not in cols:
-        exprs.append(pl.lit(False).alias("is_suspended"))
-    if "price_limit_rate" in cols:
-        # The exchange rule Wave 2 and published Paper inputs derive limits with,
-        # preferring persisted physical etf_limit columns when populated.
-        limit_up, limit_down = _etf_limit_expr(
-            pl.col("pre_close"),
-            pl.col("price_limit_rate").fill_null(DEFAULT_ETF_LIMIT_PCT),
-        )
-        if "limit_up" not in cols:
-            up_expr = (
-                pl.coalesce([pl.col("up_limit"), limit_up])
-                if "up_limit" in cols
-                else limit_up
-            )
-            exprs.append(up_expr.alias("limit_up"))
-        if "limit_down" not in cols:
-            down_expr = (
-                pl.coalesce([pl.col("down_limit"), limit_down])
-                if "down_limit" in cols
-                else limit_down
-            )
-            exprs.append(down_expr.alias("limit_down"))
-    return exprs
-
-
-def _scale_hfq_limits(frame: pl.DataFrame, *, adj: _AdjMode) -> pl.DataFrame:
-    """Keep price limits in the same HFQ coordinate space as adjusted OHLC."""
-    if frame.is_empty() or adj != "hfq":
-        return frame
-    factor_col = (
-        "adjustment_adj_factor"
-        if "adjustment_adj_factor" in frame.columns
-        else ("adj_factor" if "adj_factor" in frame.columns else None)
-    )
-    if factor_col is None:
-        return frame
-    exprs = [
-        (pl.col(col) * pl.col(factor_col)).alias(col)
-        for col in ("up_limit", "down_limit", "limit_up", "limit_down")
-        if col in frame.columns
-    ]
-    return frame.with_columns(exprs) if exprs else frame
-
-
-def _fail_closed_vol_price_expr(
-    ecols: set[str],
-    *,
-    already_adjusted: bool,
-) -> pl.Expr:
-    factor_col = "adj_factor" if "adj_factor" in ecols else None
-    if already_adjusted or factor_col is None:
-        return pl.col("close").cast(pl.Float64)
-    raw_f = pl.col(factor_col).cast(pl.Float64, strict=False)
-    f_ok = raw_f.is_not_null() & (raw_f > 0.0)
-    if "adj_status" in ecols:
-        f_ok = f_ok & (
-            ~pl.col("adj_status")
-            .cast(pl.String)
-            .fill_null("")
-            .is_in(["MISSING", "SUSPECT_JUMP"])
-        )
-    return pl.when(f_ok).then(pl.col("close").cast(pl.Float64) * raw_f).otherwise(None)
-
-
-def _limit_alias_exprs(
-    cols: set[str], asset_class: Literal["stock", "etf"]
-) -> list[pl.Expr]:
-    if asset_class == "etf" and "price_limit_rate" in cols:
-        return []
-    exprs: list[pl.Expr] = []
-    if "up_limit" in cols and "limit_up" not in cols:
-        exprs.append(pl.col("up_limit").alias("limit_up"))
-    if "down_limit" in cols and "limit_down" not in cols:
-        exprs.append(pl.col("down_limit").alias("limit_down"))
-    return exprs
-
-
-def _enrich_bar_frame(
-    frame: pl.DataFrame,
-    *,
-    asset_class: Literal["stock", "etf"],
-    version_id: str,
-    already_adjusted: bool = False,
-) -> pl.DataFrame:
-    cols = set(frame.columns)
-    extras: list[pl.Expr] = [
-        pl.lit(version_id).alias("source_snapshot_id"),
-        pl.lit(version_id).alias("adjustment_source_snapshot_id"),
-    ]
-    if "is_valuation_only" not in cols:
-        extras.append(pl.lit(False).alias("is_valuation_only"))
-    if "knowledge_date" not in cols:
-        extras.append(pl.col("trade_date").alias("knowledge_date"))
-    if "valuation_date" not in cols:
-        extras.append(pl.col("trade_date").alias("valuation_date"))
-    extras.extend(_limit_alias_exprs(cols, asset_class))
-    extras.extend(_asset_bar_expressions(frame, asset_class=asset_class))
-    enriched = frame.with_columns(extras).sort(["instrument_id", "trade_date"])
-
-    # Vectorized microstructure fields consumed by Track 2 SquareRootImpactSlippage
-    # and AShareFillModel (vwap, adv_20d, volatility_20d, is_one_word_limit).
-    micro: list[pl.Expr] = []
-    ecols = set(enriched.columns)
-    if "vwap" not in ecols and {"amount", "volume", "close"}.issubset(ecols):
-        micro.append(
-            pl.when((pl.col("volume") > 0) & (pl.col("amount") > 0))
-            .then(pl.col("amount").cast(pl.Float64) / pl.col("volume").cast(pl.Float64))
-            .otherwise(pl.col("close").cast(pl.Float64))
-            .alias("vwap")
-        )
-    if "adv_20d" not in ecols and "amount" in ecols:
-        micro.append(
-            pl.col("amount")
-            .cast(pl.Float64)
-            .rolling_mean(window_size=20, min_samples=1)
-            .shift(1)
-            .over("instrument_id")
-            .alias("adv_20d")
-        )
-    if "volatility_20d" not in ecols and "close" in ecols:
-        # Use split-adjusted close when raw bars carry adj_factor/fund_adj so
-        # corporate splits do not spike 20d volatility; lag by 1 session for PIT.
-        vol_price = _fail_closed_vol_price_expr(
-            ecols, already_adjusted=already_adjusted
-        )
-        ret_expr = vol_price.pct_change().over("instrument_id")
-        micro.append(
-            ret_expr.rolling_std(window_size=20, min_samples=2)
-            .shift(1)
-            .over("instrument_id")
-            .alias("volatility_20d")
-        )
-    limit_tol = 5e-4 if asset_class == "etf" else 1e-4
-    at_up = (
-        (pl.col("limit_up").is_not_null())
-        & (pl.col("close").is_not_null())
-        & (pl.col("close") >= pl.col("limit_up") - limit_tol)
-        if "limit_up" in ecols and "close" in ecols
-        else pl.lit(False)
-    )
-    at_down = (
-        (pl.col("limit_down").is_not_null())
-        & (pl.col("close").is_not_null())
-        & (pl.col("close") <= pl.col("limit_down") + limit_tol)
-        if "limit_down" in ecols and "close" in ecols
-        else pl.lit(False)
-    )
-    if "is_limit_up" not in ecols and "close" in ecols:
-        micro.append(at_up.fill_null(False).alias("is_limit_up"))
-    if "is_limit_down" not in ecols and "close" in ecols:
-        micro.append(at_down.fill_null(False).alias("is_limit_down"))
-    if "is_one_word_limit" not in ecols and {"high", "low", "close"}.issubset(ecols):
-        micro.append(
-            (
-                (pl.col("high") > 0)
-                & ((pl.col("high") - pl.col("low")).abs() <= _ONE_WORD_TOL)
-                & (at_up | at_down)
-            )
-            .fill_null(False)
-            .alias("is_one_word_limit")
-        )
-    return enriched.with_columns(micro) if micro else enriched
 
 
 def financial_knowledge_clock(
@@ -948,59 +767,57 @@ class LakeBacktestDataProvider:
         calendar = self._lake_market.calendar(start, end)
         return self._lake_market.open_trading_schedule(calendar, start, end)
 
-    def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
-        """Return matching instruments from Tier 2 ``instrument_master``."""
-        rows = self._lake_market.reference_store.list_instruments(
-            asset_class=query.asset_class,
-            exchange=query.exchange,
+    def get_corporate_actions(
+        self, query: CorporateActionQuery
+    ) -> tuple[Distribution, ...]:
+        """Return PIT-visible cash and share distributions for ``query``."""
+        start = date.fromisoformat(query.start)
+        end = date.fromisoformat(query.end)
+        effective_clock = (
+            min(QueryClock.post_close(date.fromisoformat(query.asof)), self._clock)
+            if query.asof is not None
+            else self._clock
         )
-        if not rows:
-            return pl.DataFrame()
-        return pl.DataFrame(
-            [
-                {
-                    "instrument_id": row.instrument_id,
-                    "vendor_code": row.vendor_code,
-                    "ticker": row.ticker,
-                    "name": row.name,
-                    "asset_class": row.asset_class,
-                    "exchange": row.exchange,
-                    "list_date": row.list_date.isoformat() if row.list_date else None,
-                    "delist_date": row.delist_date.isoformat()
-                    if row.delist_date
-                    else None,
-                }
-                for row in rows
-            ],
-            schema={
-                "instrument_id": pl.Int64,
-                "vendor_code": pl.String,
-                "ticker": pl.String,
-                "name": pl.String,
-                "asset_class": pl.String,
-                "exchange": pl.String,
-                "list_date": pl.String,
-                "delist_date": pl.String,
-            },
-        )
-
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> pl.DataFrame:
-        """Return empty factor frame (factors compile over bars/fundamentals)."""
-        _ = (name, instruments, start, end, asof)
-        return pl.DataFrame(
-            schema={
-                "instrument_id": pl.Int64,
-                "trade_date": pl.Date,
-                "value": pl.Float64,
-            }
-        )
+        instrument_ids = [
+            int(iid)
+            for ticker in query.instruments
+            if (iid := self._id_map.get(ticker)) is not None
+        ]
+        if not instrument_ids:
+            return ()
+        if self._asset_class == "etf":
+            stock_ids: list[int] = []
+            etf_ids = instrument_ids
+        else:
+            stock_ids = [
+                iid for iid in instrument_ids if iid not in self._etf_instrument_ids
+            ]
+            etf_ids = [iid for iid in instrument_ids if iid in self._etf_instrument_ids]
+        actions: list[Distribution] = []
+        if stock_ids:
+            actions.extend(
+                load_lake_cash_dividends(
+                    self._lake_market,
+                    asset_class="stock",
+                    clock=effective_clock,
+                    start=start,
+                    end=end,
+                    instrument_ids=stock_ids,
+                )
+            )
+        if etf_ids:
+            actions.extend(
+                load_lake_cash_dividends(
+                    self._lake_market,
+                    asset_class="etf",
+                    clock=effective_clock,
+                    start=start,
+                    end=end,
+                    instrument_ids=etf_ids,
+                )
+            )
+        actions.sort(key=lambda d: (d.ex_date, int(d.instrument_id)))
+        return tuple(actions)
 
     def fundamental_snapshot(
         self,

@@ -22,7 +22,11 @@ from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.data_feed import ProviderBackedDataFeed
 from ditto_backtest.engine import EngineLoop, EngineOptions
-from ditto_backtest.market_port import BacktestMarketPort, BarQuery
+from ditto_backtest.market_port import (
+    BacktestMarketPort,
+    BarQuery,
+    CorporateActionQuery,
+)
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
@@ -53,11 +57,34 @@ from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 
 
+@dataclass(frozen=True)
+class RawCorporateActionFact:
+    """Raw in-memory dividend & bonus-share disclosure before par_value derivation."""
+
+    ticker: str
+    announcement_date: date
+    record_date: date
+    ex_date: date
+    pay_date: date
+    cash_div_per_share_pretax: float
+    bonus_share_ratio: float
+    source_snapshot_id: str = "mem:div:gen-1"
+
+
 class InMemoryFakeMarketPort:
     """Zero-disk in-memory ``BacktestMarketPort`` adapter for pure unit tests."""
 
-    def __init__(self, bars: pl.DataFrame, trading_days: list[str]) -> None:
+    def __init__(
+        self,
+        bars: pl.DataFrame,
+        trading_days: list[str],
+        *,
+        masters: tuple[InstrumentMasterRow, ...] = (),
+        raw_actions: tuple[RawCorporateActionFact, ...] = (),
+    ) -> None:
         self._bars = bars
+        self._masters = {m.vendor_code: m for m in masters}
+        self._raw_actions = raw_actions
         self._schedule = pl.DataFrame(
             {"trade_date": trading_days, "is_open": [True] * len(trading_days)},
             schema={"trade_date": pl.String, "is_open": pl.Boolean},
@@ -74,6 +101,46 @@ class InMemoryFakeMarketPort:
         return self._schedule.filter(
             (pl.col("trade_date") >= start) & (pl.col("trade_date") <= end)
         )
+
+    def get_corporate_actions(
+        self, query: CorporateActionQuery
+    ) -> tuple[Distribution, ...]:
+        start_d = date.fromisoformat(query.start)
+        end_d = date.fromisoformat(query.end)
+        cutoff = date.fromisoformat(query.asof) if query.asof is not None else end_d
+        requested = set(query.instruments)
+        out: list[Distribution] = []
+        for fact in self._raw_actions:
+            master = self._masters.get(fact.ticker)
+            if (
+                master is None
+                or fact.ticker not in requested
+                or not (start_d <= fact.ex_date <= end_d)
+                or fact.announcement_date > cutoff
+            ):
+                continue
+            out.append(
+                Distribution(
+                    instrument_id=InstrumentId(master.instrument_id),
+                    record_date=fact.record_date,
+                    ex_date=fact.ex_date,
+                    pay_date=fact.pay_date,
+                    gross_per_share=fact.cash_div_per_share_pretax,
+                    announcement_date=fact.announcement_date,
+                    source_snapshot_id=fact.source_snapshot_id,
+                    source_ticker=fact.ticker,
+                    share_ratio=fact.bonus_share_ratio,
+                    listing_date=fact.ex_date,
+                    taxable_share_income=fact.bonus_share_ratio * master.par_value,
+                    share_tax_basis=(
+                        f"bonus_share_face_value_cny_{master.par_value:g}"
+                        if fact.bonus_share_ratio > 0.0
+                        else ""
+                    ),
+                    asset_class="stock" if master.asset_class == "stock" else "etf",
+                )
+            )
+        return tuple(out)
 
 
 @dataclass
@@ -368,7 +435,22 @@ def test_pure_in_memory_fake_market_port_drives_track2_par01_dividend_halt_and_l
         infer_schema_length=None,
     )
 
-    fake_port = InMemoryFakeMarketPort(bars=bars, trading_days=days)
+    fake_port = InMemoryFakeMarketPort(
+        bars=bars,
+        trading_days=days,
+        masters=(zijin_master, peer_master),
+        raw_actions=(
+            RawCorporateActionFact(
+                ticker="601899.SH",
+                announcement_date=date(2026, 3, 2),
+                record_date=date(2026, 3, 4),
+                ex_date=date(2026, 3, 5),
+                pay_date=date(2026, 3, 5),
+                cash_div_per_share_pretax=0.20,
+                bonus_share_ratio=0.50,
+            ),
+        ),
+    )
     assert isinstance(fake_port, BacktestMarketPort)
     assert list(tmp_path.rglob("*.parquet")) == []
 
@@ -431,23 +513,18 @@ def test_pure_in_memory_fake_market_port_drives_track2_par01_dividend_halt_and_l
     )
     fee_model = AShareFeeModel()
 
-    # Bonus share distribution for 601899.SH with par_value = 0.1 CNY:
+    # Load corporate actions strictly through consumer-owned BacktestMarketPort:
     # 0.50 bonus * 0.1 CNY par value = 0.05 CNY taxable share income per old share
-    zijin_dist = Distribution(
-        instrument_id=z_id,
-        record_date=date(2026, 3, 4),
-        ex_date=date(2026, 3, 5),
-        pay_date=date(2026, 3, 5),
-        gross_per_share=0.20,
-        announcement_date=date(2026, 3, 2),
-        source_snapshot_id="mem:div:gen-1",
-        source_ticker="601899.SH",
-        share_ratio=0.50,
-        listing_date=date(2026, 3, 5),
-        taxable_share_income=0.50 * zijin_master.par_value,
-        share_tax_basis="bonus_share_face_value_cny_0.1",
-        asset_class="stock",
+    port_dividends = fake_port.get_corporate_actions(
+        CorporateActionQuery(
+            instruments=("601899.SH", "600519.SH"),
+            start=days[0],
+            end=days[-1],
+            asof=days[-1],
+        )
     )
+    assert len(port_dividends) == 1
+    assert port_dividends[0].taxable_share_income == pytest.approx(0.05)
 
     feed = ProviderBackedDataFeed(
         fake_port,
@@ -482,7 +559,7 @@ def test_pure_in_memory_fake_market_port_drives_track2_par01_dividend_halt_and_l
     account = Account(
         cash=CashBook(available=initial_cash, settled=initial_cash, frozen=0.0),
         floor_fractional_shares=True,
-        dividends=(zijin_dist,),
+        dividends=port_dividends,
     )
     brokerage = BacktestBrokerage(
         account=account,

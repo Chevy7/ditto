@@ -709,6 +709,30 @@ class TestCollectorToManifestIntegration:
         second = serialize_manifest(manifest)
         assert first == second
 
+    def test_collector_observe_malformed_rule_tolerates_positional_only_logger(
+        self,
+    ) -> None:
+        """RuleRefCollector.observe skips malformed tuples even on non-kwarg sinks."""
+        logged: list[str] = []
+
+        class _SingleArgLogger:
+            def debug(self, message: str, /) -> None:
+                logged.append(message)
+
+            def info(self, message: str, /) -> None:
+                logged.append(message)
+
+            def warning(self, message: str, /) -> None:
+                logged.append(message)
+
+            def error(self, message: str, /) -> None:
+                logged.append(message)
+
+        collector = RuleRefCollector(logger=_SingleArgLogger())  # ty: ignore[invalid-argument-type]
+        collector.observe("2026-03-01", {InstrumentId(1): ("bad",)})  # ty: ignore[invalid-argument-type]
+        assert collector.rule_refs == ()
+        assert logged == ["RuleRefCollector skipped malformed rule tuple"]
+
 
 # ---------------------------------------------------------------------------
 # Phase 0.9: InputRef + RunManifest Enrichment tests
