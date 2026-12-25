@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import tooling.quality.test_shards as ts
 from tooling.quality.test_shards import (
     ShardError,
     _wall,
@@ -282,8 +283,6 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
 def test_run_shard_clamps_parallel_workers_to_host_cpus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tooling.quality.test_shards as ts
-
     seen_nw: list[str] = []
 
     def _fake_run(*args: str) -> None:
@@ -329,8 +328,19 @@ def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(
         )
         cov_path = adir / f".coverage.shard-{idx}"
         cov_path.write_bytes(payload)
-        (adir / f"nodes-{idx}-False.txt").write_text("a.py::test_a\n", "utf-8")
-        (adir / f"junit-{idx}-False.xml").write_text("<testsuites/>\n", "utf-8")
+        sel = partition(inv, idx, 3, {})
+        by_serial = {
+            False: [n for n, s in sel if not s],
+            True: [n for n, s in sel if s],
+        }
+        for serial, nodes in by_serial.items():
+            if nodes:
+                (adir / f"nodes-{idx}-{serial}.txt").write_text(
+                    "\n".join(nodes) + "\n", "utf-8"
+                )
+                (adir / f"junit-{idx}-{serial}.xml").write_text(
+                    "<testsuites/>\n", "utf-8"
+                )
         rep = {
             "index": idx,
             "count": 3,
@@ -338,15 +348,31 @@ def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(
             "run_attempt": attempt,
             "status": status,
             "inventory": inv,
-            "selected": partition(inv, idx, 3, {}),
+            "selected": sel,
             "coverage_sha256": hashlib.sha256(payload).hexdigest(),
         }
         (adir / f"shard-{idx}.json").write_text(json.dumps(rep), "utf-8")
         return adir
 
-    # E2 Primary Example: shard 0 failed in attempt 1 and passed in attempt 2;
-    # shards 1 and 2 passed in attempt 1 only -> selects (0@a2, 1@a1, 2@a1).
-    _stage(0, 1, status="failed", cov_bytes=b"old-broken-cov")
+    # Symmetric nested directory guard rejects attempts_dir inside out_dir
+    # before rmtree(out_dir) can destroy attempts_dir.
+    nested_att = out_dir / "nested-attempts"
+    nested_att.mkdir(parents=True)
+    keep = nested_att / "keep.txt"
+    keep.write_text("alive", encoding="utf-8")
+    with pytest.raises(ShardError, match="distinct and non-nested"):
+        select_highest_attempt_shards(
+            nested_att, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+    assert keep.read_text("utf-8") == "alive"
+    keep.unlink()
+    nested_att.rmdir()
+
+    # E2 Primary Example: shard 0 failed in attempt 1 (realistic debug artifact)
+    # and passed in attempt 2; shards 1 and 2 passed in attempt 1 -> (0@a2, 1@a1, 2@a1).
+    s0_dbg_a1 = attempts_dir / "backend-shard-debug-0-51700-a1"
+    s0_dbg_a1.mkdir()
+    (s0_dbg_a1 / "failed-attempt-0-a1.txt").write_text("failed\n", encoding="utf-8")
     _stage(0, 2, status="passed", cov_bytes=b"fresh-good-cov")
     _stage(1, 1, status="passed")
     _stage(2, 1, status="passed")
@@ -358,20 +384,46 @@ def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(
     assert (out_dir / ".coverage.shard-0").read_bytes() == b"fresh-good-cov"
     assert (out_dir / "junit-0-False.xml").is_file()
 
-    # E2 Adjacent Boundary: if shard 1 has passing attempt 1 AND a failed or stale
-    # attempt 2, aggregator MUST fail closed and NEVER fall back to attempt 1!
+    # 1. Realistic CI failed debug directory at attempt 2 blocks fallback to passing a1.
+    s1_dbg_a2 = attempts_dir / "backend-shard-debug-1-51700-a2"
+    s1_dbg_a2.mkdir()
+    (s1_dbg_a2 / "failed-attempt-1-a2.txt").write_text("failed\n", encoding="utf-8")
+    with pytest.raises(ShardError, match=r"highest attempt 2.*failed"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+    for child in s1_dbg_a2.iterdir():
+        child.unlink()
+    s1_dbg_a2.rmdir()
+
+    # 2. Gate directory at a2 with status="failed" blocks fallback to a1.
     _stage(1, 2, status="failed")
     with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
         select_highest_attempt_shards(
             attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
         )
 
-    shutil_rm = attempts_dir / "backend-shard-1-51700-a2"
-    for child in shutil_rm.iterdir():
-        child.unlink()
-    shutil_rm.rmdir()
+    def _clear_a2() -> None:
+        d = attempts_dir / "backend-shard-1-51700-a2"
+        if d.exists():
+            for child in d.iterdir():
+                child.unlink()
+            d.rmdir()
+
+    # 3. Wrong commit on a2 blocks fallback to a1.
+    _clear_a2()
     _stage(1, 2, status="passed", commit="wrong-sha")
     with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+
+    # 4. Missing JUnit XML or nodes file on a2 blocks fallback to a1.
+    _clear_a2()
+    s1_a2 = _stage(1, 2, status="passed")
+    for jf in s1_a2.glob("junit-*.xml"):
+        jf.unlink()
+    with pytest.raises(ShardError, match="missing or empty shard junit evidence"):
         select_highest_attempt_shards(
             attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
         )

@@ -9,17 +9,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-SCHEMA = "ditto.system-e2e-group.v1"
-_ATTEMPT_DIR_RE = re.compile(
-    r"^system-e2e-manifest-(?P<group>.+)-(?P<run_id>\d+)-a(?P<attempt>\d+)$"
+from tooling.ci.attempt_artifacts import (
+    collect_attempt_directories,
+    ensure_disjoint_directories,
 )
+
+SCHEMA = "ditto.system-e2e-group.v1"
 
 
 class LaneGroup(NamedTuple):
@@ -117,16 +118,23 @@ def _verify_group_manifest_header(
         raise GroupManifestError(
             f"group mismatch in {name}: expected {expected_group.name!r}"
         )
-    status = raw.get("status", "passed")
+    status = (
+        raw.get("status")
+        if expected_attempt is not None
+        else raw.get("status", "passed")
+    )
     if status != "passed":
         raise GroupManifestError(f"non-passing status {status!r} in {name}")
-    ra = raw.get("run_attempt", 1)
+    ra = (
+        raw.get("run_attempt")
+        if expected_attempt is not None
+        else raw.get("run_attempt", 1)
+    )
     if not isinstance(ra, int) or isinstance(ra, bool) or ra < 1:
         raise GroupManifestError(f"invalid run_attempt in {name}")
-    if expected_attempt is not None and raw.get("run_attempt") != expected_attempt:
+    if expected_attempt is not None and ra != expected_attempt:
         raise GroupManifestError(
-            f"run_attempt mismatch in {name}: "
-            f"got {raw.get('run_attempt')!r}, expected {expected_attempt}"
+            f"run_attempt mismatch in {name}: got {ra!r}, expected {expected_attempt}"
         )
 
 
@@ -212,57 +220,6 @@ def verify_group_manifests(
     }
 
 
-def _is_subpath(child: Path, parent: Path) -> bool:
-    try:
-        child.relative_to(parent)
-    except ValueError:
-        return False
-    return True
-
-
-def _parse_group_attempt_dirs(
-    attempts_dir: Path,
-    known_groups: set[str],
-    max_attempt: int | None,
-) -> dict[str, dict[int, Path]]:
-    if attempts_dir.is_symlink() or not attempts_dir.is_dir():
-        raise GroupManifestError(f"attempts directory does not exist: {attempts_dir}")
-    by_group: dict[str, dict[int, Path]] = {}
-    run_id: str | None = None
-    for entry in sorted(attempts_dir.iterdir(), key=lambda p: p.name):
-        if entry.is_symlink() or not entry.is_dir():
-            raise GroupManifestError(
-                f"unexpected non-directory or symlink in attempts_dir: {entry.name}"
-            )
-        m = _ATTEMPT_DIR_RE.fullmatch(entry.name)
-        if m is None:
-            raise GroupManifestError(
-                f"unrecognized system-e2e attempt directory: {entry.name}"
-            )
-        gname, rid, attempt = (
-            m.group("group"),
-            m.group("run_id"),
-            int(m.group("attempt")),
-        )
-        if gname not in known_groups:
-            raise GroupManifestError(
-                f"unknown system-e2e group {gname!r} in {entry.name}"
-            )
-        if attempt < 1 or (max_attempt is not None and attempt > max_attempt):
-            raise GroupManifestError(f"invalid run_attempt {attempt} in {entry.name}")
-        if run_id is None:
-            run_id = rid
-        elif rid != run_id:
-            raise GroupManifestError(
-                f"mixed workflow run_ids in attempts_dir: {run_id} vs {rid}"
-            )
-        bucket = by_group.setdefault(gname, {})
-        if attempt in bucket:
-            raise GroupManifestError(f"duplicate attempt {attempt} for group {gname!r}")
-        bucket[attempt] = entry
-    return by_group
-
-
 def select_highest_attempt_group_manifests(
     attempts_dir: Path,
     output_dir: Path,
@@ -275,26 +232,22 @@ def select_highest_attempt_group_manifests(
     expected_commit = commit.strip()
     if not expected_commit:
         raise GroupManifestError("commit SHA must be non-empty")
-    if max_attempt is not None and max_attempt < 1:
-        raise GroupManifestError(f"invalid max_attempt: {max_attempt}")
-    res_att, res_out = attempts_dir.resolve(), output_dir.resolve()
-    if res_att == res_out or _is_subpath(res_out, res_att):
-        raise GroupManifestError(
-            "attempts_dir and output_dir must be distinct non-nested directories"
-        )
-    by_group = _parse_group_attempt_dirs(
-        attempts_dir, {g.name for g in groups}, max_attempt
+    _, res_out = ensure_disjoint_directories(
+        (attempts_dir, output_dir), GroupManifestError
+    )
+    group_map = {g.name: g for g in groups}
+    selected_dirs = collect_attempt_directories(
+        attempts_dir,
+        prefix="system-e2e-manifest",
+        expected_ids=[g.name for g in groups],
+        max_attempt=max_attempt,
+        error_cls=GroupManifestError,
     )
     selected: list[tuple[str, int, Path]] = []
-    for group in groups:
-        bucket = by_group.get(group.name)
-        if not bucket:
-            raise GroupManifestError(f"missing group {group.name!r} in attempts_dir")
-        # Pick highest attempt BEFORE inspecting contents — never fall back.
-        best_attempt = max(bucket)
-        best_dir = bucket[best_attempt]
+    for item in selected_dirs:
+        group = group_map[item.item_id]
         expected_file = f"manifest-{group.name}.json"
-        children = sorted(best_dir.iterdir(), key=lambda p: p.name)
+        children = sorted(item.directory.iterdir(), key=lambda p: p.name)
         if (
             len(children) != 1
             or children[0].name != expected_file
@@ -303,16 +256,16 @@ def select_highest_attempt_group_manifests(
         ):
             found = [c.name for c in children]
             raise GroupManifestError(
-                f"attempt {best_dir.name} must contain solely regular file "
+                f"attempt {item.directory.name} must contain solely regular file "
                 f"{expected_file} (found {found})"
             )
         _verify_one_group_manifest(
             children[0],
             group,
             expected_commit,
-            expected_attempt=best_attempt,
+            expected_attempt=item.attempt,
         )
-        selected.append((group.name, best_attempt, children[0]))
+        selected.append((group.name, item.attempt, children[0]))
 
     shutil.rmtree(res_out, ignore_errors=True)
     res_out.mkdir(parents=True, exist_ok=True)

@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
+from tooling.ci.attempt_artifacts import resolve_run_attempt
 from tooling.ci.system_e2e_groups import (
     GROUPS_BY_NAME as _GROUPS_BY_NAME,
 )
@@ -725,21 +726,6 @@ def _prepare_web_build(
         (root / _WEB_FINGERPRINT_REL).unlink(missing_ok=True)
 
 
-def _resolve_run_attempt(explicit: int | None) -> int:
-    raw_env = os.environ.get("GITHUB_RUN_ATTEMPT", "").strip()
-    if explicit is not None:
-        attempt = explicit
-    elif raw_env:
-        if not raw_env.isdigit():
-            raise ValueError(f"invalid GITHUB_RUN_ATTEMPT: {raw_env!r}")
-        attempt = int(raw_env)
-    else:
-        attempt = 1
-    if attempt < 1:
-        raise ValueError("--run-attempt must be >= 1")
-    return attempt
-
-
 def _parse_system_cli(
     argv: Sequence[str] | None,
 ) -> tuple[argparse.Namespace, bool, list[_FixtureLane], int, int]:
@@ -751,7 +737,7 @@ def _parse_system_cli(
     p.add_argument("--run-attempt", type=int, default=None)
     p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
     a = p.parse_args(argv)
-    run_attempt = _resolve_run_attempt(a.run_attempt)
+    run_attempt = resolve_run_attempt(a.run_attempt)
     if a.group is not None and a.lane:
         raise ValueError("--group and --lane are mutually exclusive")
     if a.group is not None:

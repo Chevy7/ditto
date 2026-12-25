@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
-import { UNIT_NODE_TESTS } from "../vitest.config.ts";
+import vitestConfig, { UNIT_NODE_TESTS } from "../vitest.config.ts";
 import { parseVitestSetupFiles } from "./related-unit-tests.mjs";
+import { summarizeShardFailures } from "./summarize-web-shard-failures.mjs";
 import {
 	recordShardManifest,
 	selectHighestAttemptShards,
-	summarizeShardFailures,
 	verifyMergedCoverageDenominator,
 	verifyShardManifests,
 } from "./verify-web-shards.mjs";
@@ -57,11 +57,22 @@ function writeVitestResults(targetPath, { files = 2, passed = 5, failed = 0, suc
 }
 
 describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
-	it("keeps setup-base and setup-dom free of MSW and configures bounded asyncUtilTimeout", () => {
+	it("keeps setup-base and setup-dom free of MSW and preserves strict 5s testTimeout + coverage floors", () => {
 		const vitestSrc = readFileSync(path.join(webRoot, "vitest.config.ts"), "utf8");
 		expect(parseVitestSetupFiles(vitestSrc)).toEqual(["src/test/setup-base.ts", "src/test/setup-dom.ts"]);
 		expect(vitestSrc).toContain("vitest-coverage-scope.mjs");
-		expect(vitestSrc).toContain("5_000");
+		expect(vitestConfig.test?.testTimeout).toBe(5_000);
+		expect(vitestConfig.test?.coverage?.thresholds).toMatchObject({
+			statements: 90,
+			branches: 80,
+			functions: 88,
+			lines: 92,
+			"src/api/**/*.{ts,tsx}": { branches: 90 },
+			"src/entities/*/api/**/*.{ts,tsx}": { branches: 90 },
+			"src/features/*/api.{ts,tsx}": { branches: 90 },
+			"src/features/*/api/**/*.{ts,tsx}": { branches: 90 },
+			"src/features/portfolio/api/paper-accounts.ts": { branches: 90 },
+		});
 
 		for (const rel of ["src/test/setup-base.ts", "src/test/setup-dom.ts"]) {
 			const body = readFileSync(path.join(webRoot, rel), "utf8");
@@ -314,8 +325,27 @@ describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
 				return dir;
 			}
 
-			// E2 Primary Example: shard 2 & 3 at attempt 1; shard 1 has stale/failed attempt 1 + passing attempt 2.
-			stageAttempt(1, 1, { blobPayload: '{"attempt":1,"bad":true}\n', statusOverride: { status: "failed" } });
+			// Symmetric nested directory guard rejects attemptsDir inside stagedBlobs before rmSync.
+			const nestedAttempts = path.join(stagedBlobs, "nested-attempts");
+			mkdirSync(nestedAttempts, { recursive: true });
+			writeFileSync(path.join(nestedAttempts, "keep.txt"), "alive", "utf8");
+			expect(() =>
+				selectHighestAttemptShards({
+					attemptsDir: nestedAttempts,
+					blobsDir: stagedBlobs,
+					manifestsDir: stagedManifests,
+					count: "3",
+					commit: "sha230",
+					maxAttempt: "2",
+				}),
+			).toThrow(/distinct non-nested directories/);
+			expect(readFileSync(path.join(nestedAttempts, "keep.txt"), "utf8")).toBe("alive");
+			rmSync(stagedBlobs, { recursive: true, force: true });
+
+			// E2 Primary Example: shard 2 & 3 at attempt 1; shard 1 has failed debug attempt 1 + passing attempt 2.
+			const s1DebugA1 = path.join(attemptsDir, "web-shard-debug-1-51700-a1");
+			mkdirSync(s1DebugA1, { recursive: true });
+			writeFileSync(path.join(s1DebugA1, "failed-attempt-1-a1.txt"), "failed\n", "utf8");
 			stageAttempt(1, 2, { blobPayload: '{"attempt":2,"ok":true}\n' });
 			stageAttempt(2, 1, { blobPayload: '{"shard":2,"attempt":1}\n' });
 			stageAttempt(3, 1, { blobPayload: '{"shard":3,"attempt":1}\n' });
@@ -331,8 +361,23 @@ describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
 			expect(picked.selectedAttempts).toEqual({ 1: 2, 2: 1, 3: 1 });
 			expect(readFileSync(path.join(stagedBlobs, "blob-1-3.json"), "utf8")).toBe('{"attempt":2,"ok":true}\n');
 
-			// E2 Adjacent Boundary: if shard 2 has passing attempt 1 AND a failed/stale attempt 2,
-			// aggregator MUST fail closed and NEVER fall back to attempt 1!
+			// 1. Realistic CI failed debug directory at attempt 2 blocks fallback to passing attempt 1!
+			const s2DebugA2 = path.join(attemptsDir, "web-shard-debug-2-51700-a2");
+			mkdirSync(s2DebugA2, { recursive: true });
+			writeFileSync(path.join(s2DebugA2, "failed-attempt-2-a2.txt"), "failed\n", "utf8");
+			expect(() =>
+				selectHighestAttemptShards({
+					attemptsDir,
+					blobsDir: stagedBlobs,
+					manifestsDir: stagedManifests,
+					count: "3",
+					commit: "sha230",
+					maxAttempt: "2",
+				}),
+			).toThrow(/highest attempt 2 for shard 2\/3 failed/);
+			rmSync(s2DebugA2, { recursive: true, force: true });
+
+			// 2. Gate directory at attempt 2 with failed status blocks fallback to attempt 1.
 			stageAttempt(2, 2, { blobPayload: '{"shard":2,"attempt":2}\n', statusOverride: { status: "failed" } });
 			expect(() =>
 				selectHighestAttemptShards({
@@ -345,7 +390,7 @@ describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
 				}),
 			).toThrow(/stale or invalid shard manifest/);
 
-			// Stale commit on highest attempt 2 also fails closed without falling back to attempt 1.
+			// 3. Stale commit on highest attempt 2 blocks fallback to attempt 1.
 			rmSync(path.join(attemptsDir, "web-shard-2-51700-a2"), { recursive: true, force: true });
 			stageAttempt(2, 2, { blobPayload: '{"shard":2,"attempt":2}\n', commit: "wrong-sha" });
 			expect(() =>
@@ -358,6 +403,22 @@ describe("vitest unit/unit-node project split & opt-in MSW hygiene", () => {
 					maxAttempt: "2",
 				}),
 			).toThrow(/stale or invalid shard manifest/);
+
+			// 4. Incomplete gate directory (missing .vitest-manifests) at attempt 2 blocks fallback to attempt 1.
+			rmSync(path.join(attemptsDir, "web-shard-2-51700-a2/.vitest-manifests"), {
+				recursive: true,
+				force: true,
+			});
+			expect(() =>
+				selectHighestAttemptShards({
+					attemptsDir,
+					blobsDir: stagedBlobs,
+					manifestsDir: stagedManifests,
+					count: "3",
+					commit: "sha230",
+					maxAttempt: "2",
+				}),
+			).toThrow(/unexpected entries in .*web-shard-2-51700-a2/);
 
 			// Failure summary extracts exact test file, line, test name, assertion, and repro command.
 			const failJson = path.join(scratch, "vitest-fail.json");

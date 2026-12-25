@@ -23,6 +23,7 @@ from tooling.quality.required_suite_evidence import (
     verify_combined_required_suite_evidence,
     verify_junit_report,
 )
+from tooling.quality.test_selection import CONTRACT_CONFORMANCE_FILES
 
 _CONF = "apps/backend/tests/contract/test_conformance.py"
 _DUMP = {
@@ -426,8 +427,6 @@ def test_exact_nodeid_diff_dedup_preserves_e2e_serial_slow_and_rejects_skips(
 def test_generic_marker_selector_snapshot_capacity_and_cli_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tooling.quality.required_suite_evidence as rse
-
     dump = {
         **_DUMP,
         "packages/backtest/tests/integration/test_golden_baseline.py::test_snap": [
@@ -525,8 +524,6 @@ def test_generic_marker_selector_snapshot_capacity_and_cli_guards(
     assert seen_targets == [()]
 
     # --contract-conformance enforces all 3 CONTRACT_CONFORMANCE_FILES.
-    from tooling.quality.test_selection import CONTRACT_CONFORMANCE_FILES
-
     c0, c1, c2 = CONTRACT_CONFORMANCE_FILES
     con_dump = tmp_path / "con-markers.json"
     con_dump.write_text(

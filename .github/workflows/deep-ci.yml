@@ -65,6 +65,7 @@ jobs:
           name: tested-commit-deep-${{ github.run_id }}
           path: build/evidence/tested-commit
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
   deep-web-build:
     needs: repository-policy
@@ -87,6 +88,7 @@ jobs:
           name: deep-web-dist-${{ github.run_id }}
           path: apps/web/dist
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
   # 只跑 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的发布锁
   # 依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的平台维护一把
@@ -198,13 +200,20 @@ jobs:
           path: build/system-e2e/manifest-${{ matrix.group }}.json
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+      - name: Record system group failure attempt marker
+        if: ${{ failure() }}
+        run: |
+          mkdir -p build/system-e2e
+          printf 'failed group=%s attempt=%s sha=%s\n' \
+            "${{ matrix.group }}" "${{ github.run_attempt }}" "$GITHUB_SHA" \
+            > "build/system-e2e/failed-attempt-${{ matrix.group }}-a${{ github.run_attempt }}.txt"
       - name: Upload system failure debug evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: system-e2e-debug-${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          name: system-e2e-manifest-debug-${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: build/system-e2e
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   system-e2e-verify:
     needs:

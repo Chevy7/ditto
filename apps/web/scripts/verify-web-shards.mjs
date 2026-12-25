@@ -2,7 +2,6 @@
 
 import { createHash } from "node:crypto";
 import {
-	appendFileSync,
 	copyFileSync,
 	existsSync,
 	lstatSync,
@@ -16,11 +15,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
 import { WEB_COVERAGE_EXCLUDE, WEB_COVERAGE_INCLUDE } from "../vitest-coverage-scope.mjs";
 
 export const SCHEMA = "ditto.web-shard.v2";
-const ATTEMPT_DIR_RE = /^web-shard-(\d+)-(\d+)-a(\d+)$/;
+const ATTEMPT_DIR_RE = /^web-shard-(debug-)?(\d+)-(\d+)-a(\d+)$/;
 
 function sha256RegularFile(filePath, label) {
 	if (!existsSync(filePath)) {
@@ -89,6 +87,32 @@ function assertCleanDirectory(dir, label) {
 	}
 }
 
+function isNestedOrSamePath(left, right) {
+	const relLR = path.relative(left, right);
+	if (!relLR || (!relLR.startsWith("..") && !path.isAbsolute(relLR))) {
+		return true;
+	}
+	const relRL = path.relative(right, left);
+	return !relRL || (!relRL.startsWith("..") && !path.isAbsolute(relRL));
+}
+
+function assertDisjointNonSymlinkDirs(dirPaths, message) {
+	for (const rawDir of dirPaths) {
+		if (existsSync(rawDir) && lstatSync(rawDir).isSymbolicLink()) {
+			throw new Error(`directory path must not be a symlink: ${rawDir}`);
+		}
+	}
+	const resolved = dirPaths.map((p) => path.resolve(p));
+	for (let i = 0; i < resolved.length; i++) {
+		for (let j = i + 1; j < resolved.length; j++) {
+			if (isNestedOrSamePath(resolved[i], resolved[j])) {
+				throw new Error(message);
+			}
+		}
+	}
+	return resolved;
+}
+
 function extractVerifiedResultsCounts(resultsFile) {
 	if (!resultsFile || typeof resultsFile !== "string" || !resultsFile.trim()) {
 		throw new Error("--results-file is required to verify non-zero test execution");
@@ -138,9 +162,7 @@ export function recordShardManifest({
 	if (!commit || typeof commit !== "string" || !commit.trim()) {
 		throw new Error("--commit must be a non-empty string");
 	}
-	if (path.resolve(blobsDir) === path.resolve(manifestsDir)) {
-		throw new Error("blobsDir and manifestsDir must be distinct directories");
-	}
+	assertDisjointNonSymlinkDirs([blobsDir, manifestsDir], "blobsDir and manifestsDir must be distinct directories");
 	const { testFiles, testCases } = extractVerifiedResultsCounts(resultsFile);
 	const blobName = `blob-${idx}-${total}.json`;
 	const blobPath = path.join(blobsDir, blobName);
@@ -199,9 +221,7 @@ export function verifyShardManifests({ blobsDir, manifestsDir, count, commit }) 
 	if (!commit || typeof commit !== "string" || !commit.trim()) {
 		throw new Error("--commit must be a non-empty string");
 	}
-	if (path.resolve(blobsDir) === path.resolve(manifestsDir)) {
-		throw new Error("blobsDir and manifestsDir must be distinct directories");
-	}
+	assertDisjointNonSymlinkDirs([blobsDir, manifestsDir], "blobsDir and manifestsDir must be distinct directories");
 	const expectedCommit = commit.trim();
 	assertCleanDirectory(blobsDir, "blobs directory");
 	assertCleanDirectory(manifestsDir, "manifests directory");
@@ -212,8 +232,6 @@ export function verifyShardManifests({ blobsDir, manifestsDir, count, commit }) 
 		expectedBlobs.add(`blob-${i}-${total}.json`);
 		expectedManifests.add(`shard-${i}-${total}.json`);
 	}
-	// Exhaustively validate EVERY entry (no prefix filtering) so stray files or
-	// subdirectories cannot smuggle past verification into Vitest readBlobs().
 	const actualBlobs = readdirSync(blobsDir).sort();
 	const actualManifests = readdirSync(manifestsDir).sort();
 	if (actualManifests.length !== total || actualManifests.some((name) => !expectedManifests.has(name))) {
@@ -253,8 +271,6 @@ function resolveShardArtifactFiles(attemptDir, index, total) {
 	const topEntries = readdirSync(attemptDir).sort();
 	const expectedBlob = `blob-${index}-${total}.json`;
 	const expectedManifest = `shard-${index}-${total}.json`;
-	// actions/upload-artifact preserves relative subpaths (.vitest-reports + .vitest-manifests)
-	// or apps/web/.vitest-reports + apps/web/.vitest-manifests depending on common ancestor.
 	let reportsSubdir = path.join(attemptDir, ".vitest-reports");
 	let manifestsSubdir = path.join(attemptDir, ".vitest-manifests");
 	if (topEntries.length === 1 && topEntries[0] === "apps") {
@@ -294,7 +310,8 @@ function resolveShardArtifactFiles(attemptDir, index, total) {
 
 /**
  * Deterministically select strictly the highest ``run_attempt`` artifact directory per shard
- * (never falling back to an older passing attempt if the highest attempt is failed/stale/corrupt),
+ * (including recognizing ``web-shard-debug-<i>-<run_id>-a<attempt>`` failure artifacts so a failed
+ * higher attempt immediately fails closed instead of falling back to an older passing attempt),
  * stage them into clean ``blobsDir`` and ``manifestsDir``, and verify completeness.
  */
 export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir, count, commit, maxAttempt = null }) {
@@ -306,20 +323,11 @@ export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir
 	const ceiling =
 		maxAttempt === null || maxAttempt === undefined ? null : parsePositiveIntArg(maxAttempt, "--max-attempt");
 	const expectedCommit = commit.trim();
+	const [, resolvedBlobs, resolvedManifests] = assertDisjointNonSymlinkDirs(
+		[attemptsDir, blobsDir, manifestsDir],
+		"attemptsDir, blobsDir, and manifestsDir must be distinct non-nested directories",
+	);
 	assertCleanDirectory(attemptsDir, "attempts directory");
-
-	const resolvedAttempts = path.resolve(attemptsDir);
-	const resolvedBlobs = path.resolve(blobsDir);
-	const resolvedManifests = path.resolve(manifestsDir);
-	if (
-		resolvedBlobs === resolvedManifests ||
-		resolvedBlobs === resolvedAttempts ||
-		resolvedManifests === resolvedAttempts ||
-		resolvedBlobs.startsWith(`${resolvedAttempts}${path.sep}`) ||
-		resolvedManifests.startsWith(`${resolvedAttempts}${path.sep}`)
-	) {
-		throw new Error("attemptsDir, blobsDir, and manifestsDir must be distinct non-nested directories");
-	}
 
 	const byShard = new Map();
 	let expectedRunId = null;
@@ -333,9 +341,10 @@ export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir
 		if (!match) {
 			throw new Error(`unrecognized shard attempt artifact directory: ${entryName}`);
 		}
-		const idx = Number.parseInt(match[1], 10);
-		const runId = match[2];
-		const attempt = Number.parseInt(match[3], 10);
+		const kind = match[1] ? "debug" : "gate";
+		const idx = Number.parseInt(match[2], 10);
+		const runId = match[3];
+		const attempt = Number.parseInt(match[4], 10);
 		if (idx < 1 || idx > total) {
 			throw new Error(`out-of-range shard index ${idx} (count=${total}) in ${entryName}`);
 		}
@@ -354,7 +363,7 @@ export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir
 		if (attemptsForShard.has(attempt)) {
 			throw new Error(`duplicate attempt ${attempt} for shard ${idx}`);
 		}
-		attemptsForShard.set(attempt, fullDir);
+		attemptsForShard.set(attempt, { kind, fullDir, entryName });
 	}
 
 	const selected = [];
@@ -366,8 +375,13 @@ export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir
 		}
 		// Pick strictly the highest attempt BEFORE inspecting contents — never fall back to lower attempts.
 		const highestAttempt = Math.max(...attemptsForShard.keys());
-		const chosenDir = attemptsForShard.get(highestAttempt);
-		const { blobPath, manifestPath } = resolveShardArtifactFiles(chosenDir, i, total);
+		const chosen = attemptsForShard.get(highestAttempt);
+		if (chosen.kind !== "gate") {
+			throw new Error(
+				`highest attempt ${highestAttempt} for shard ${i}/${total} failed (${chosen.entryName}); refusing fallback to older attempt`,
+			);
+		}
+		const { blobPath, manifestPath } = resolveShardArtifactFiles(chosen.fullDir, i, total);
 		const manifestName = `shard-${i}-${total}.json`;
 		const parsed = readJsonRegularFile(manifestPath, `manifest ${manifestName}`);
 		const expectedBlob = validateOneShardManifest(parsed, {
@@ -400,171 +414,6 @@ export function selectHighestAttemptShards({ attemptsDir, blobsDir, manifestsDir
 		commit,
 	});
 	return { verified, selectedAttempts };
-}
-
-function escapeGhaData(value) {
-	return String(value ?? "")
-		.replace(/%/g, "%25")
-		.replace(/\r/g, "%0D")
-		.replace(/\n/g, "%0A");
-}
-
-function escapeGhaProperty(value) {
-	return escapeGhaData(value).replace(/:/g, "%3A").replace(/,/g, "%2C");
-}
-
-function truncateCodepoints(text, maxChars) {
-	const chars = Array.from(String(text ?? ""));
-	return chars.length <= maxChars ? chars.join("") : `${chars.slice(0, maxChars).join("")}…`;
-}
-
-function normalizeRepoPath(rawFile, repoRoot) {
-	const cleaned = String(rawFile ?? "").trim();
-	if (!cleaned) return "apps/web";
-	const absRepo = path.resolve(repoRoot);
-	const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(absRepo, cleaned);
-	const rel = path.relative(absRepo, resolved).replace(/\\/g, "/");
-	if (!rel.startsWith("..") && !path.isAbsolute(rel)) return rel;
-	const norm = cleaned.replace(/\\/g, "/");
-	const idx = norm.indexOf("apps/web/");
-	return idx >= 0 ? norm.slice(idx) : norm;
-}
-
-function inferFailureLine(assertion, rawMessage, relFile) {
-	if (Number.isInteger(assertion?.location?.line) && assertion.location.line > 0) {
-		return assertion.location.line;
-	}
-	const candidates = [relFile, relFile.replace(/^apps\/web\//, ""), path.basename(relFile)].filter(Boolean);
-	for (const needle of candidates) {
-		const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		const m = new RegExp(`${escaped}:(\\d+)(?::\\d+)?`).exec(rawMessage);
-		if (m) return Number.parseInt(m[1], 10);
-	}
-	return null;
-}
-
-function compactAssertionMessage(rawMessage) {
-	const plain = stripVTControlCharacters(String(rawMessage ?? "")).trim();
-	if (!plain) return "Test failed without assertion message.";
-	const lines = plain
-		.split(/\r?\n/)
-		.map((ln) => ln.trimEnd())
-		.filter((ln) => ln.trim().length > 0);
-	return truncateCodepoints(lines.slice(0, 6).join("\n"), 480);
-}
-
-/**
- * Emit actionable failure diagnostics (test file, line, full test name, assertion excerpt,
- * and local repro command) to ``$GITHUB_STEP_SUMMARY`` and GitHub Actions ``::error::`` annotations.
- */
-export function summarizeShardFailures({
-	resultsFile,
-	index,
-	count,
-	runAttempt = process.env.GITHUB_RUN_ATTEMPT || "1",
-	summaryPath = process.env.GITHUB_STEP_SUMMARY || "",
-	repoRoot = path.resolve(import.meta.dirname, "../../.."),
-}) {
-	const idx = parseIntArg(index, "--index");
-	const total = parseIntArg(count, "--count");
-	const attempt = parsePositiveIntArg(runAttempt, "--run-attempt");
-	const title = `web-shards (${idx}/${total}, attempt ${attempt})`;
-	const failures = [];
-
-	if (!resultsFile || !existsSync(resultsFile) || lstatSync(resultsFile).isSymbolicLink()) {
-		const fallbackMsg = `Vitest shard ${idx}/${total} exited before producing JSON results (${resultsFile || "unset"}); inspect terminal log above.`;
-		const markdown = `### Web Coverage Shard ${idx}/${total} Failure Summary (attempt ${attempt})\n\n- **Status:** Failed before JSON report generation\n- **Detail:** ${fallbackMsg}\n`;
-		const annotations = [`::error title=${escapeGhaProperty(title)}::${escapeGhaData(fallbackMsg)}`];
-		if (summaryPath) {
-			mkdirSync(path.dirname(summaryPath), { recursive: true });
-			appendFileSync(summaryPath, `${markdown}\n`, "utf8");
-		}
-		return { failures, markdown, annotations };
-	}
-
-	let doc;
-	try {
-		doc = JSON.parse(readFileSync(resultsFile, "utf8"));
-	} catch (err) {
-		const parseMsg = `Malformed Vitest JSON results (${resultsFile}): ${err.message}`;
-		const markdown = `### Web Coverage Shard ${idx}/${total} Failure Summary (attempt ${attempt})\n\n- **Status:** ${parseMsg}\n`;
-		const annotations = [`::error title=${escapeGhaProperty(title)}::${escapeGhaData(parseMsg)}`];
-		if (summaryPath) {
-			mkdirSync(path.dirname(summaryPath), { recursive: true });
-			appendFileSync(summaryPath, `${markdown}\n`, "utf8");
-		}
-		return { failures, markdown, annotations };
-	}
-
-	for (const suite of Array.isArray(doc?.testResults) ? doc.testResults : []) {
-		const relFile = normalizeRepoPath(suite?.name, repoRoot);
-		const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
-		const failedAssertions = assertions.filter((a) => a && a.status === "failed");
-		for (const a of failedAssertions) {
-			const testName =
-				(typeof a.fullName === "string" && a.fullName.trim()) ||
-				[...(Array.isArray(a.ancestorTitles) ? a.ancestorTitles : []), a.title].filter(Boolean).join(" > ") ||
-				"(unnamed test)";
-			const rawMsg = Array.isArray(a.failureMessages) ? a.failureMessages.join("\n") : String(a.failureMessages ?? "");
-			const line = inferFailureLine(a, stripVTControlCharacters(rawMsg), relFile);
-			failures.push({
-				file: relFile,
-				line,
-				testName,
-				message: compactAssertionMessage(rawMsg),
-			});
-		}
-		if (suite?.status === "failed" && failedAssertions.length === 0) {
-			const rawSuiteMsg = String(suite?.message ?? "Suite failed during import or setup.");
-			const line = inferFailureLine(null, stripVTControlCharacters(rawSuiteMsg), relFile);
-			failures.push({
-				file: relFile,
-				line,
-				testName: "(suite setup / collection)",
-				message: compactAssertionMessage(rawSuiteMsg),
-			});
-		}
-	}
-
-	const uniqueWebFiles = [...new Set(failures.map((f) => f.file.replace(/^apps\/web\//, "")))];
-	const reproCmd =
-		uniqueWebFiles.length > 0
-			? `pnpm --dir apps/web exec vitest run ${uniqueWebFiles.slice(0, 6).join(" ")}`
-			: `pnpm --dir apps/web run test:coverage:shard --shard=${idx}/${total}`;
-
-	const mdLines = [
-		`### Web Coverage Shard ${idx}/${total} Failure Summary (attempt ${attempt})`,
-		"",
-		`- **Failed test cases:** ${failures.length}`,
-		`- **Local repro:** \`${reproCmd}\``,
-		"",
-	];
-	const annotations = [];
-	for (const item of failures.slice(0, 20)) {
-		const loc = item.line ? `${item.file}:${item.line}` : item.file;
-		mdLines.push(`- **\`${loc}\`** — ${item.testName}`);
-		mdLines.push("  ```text");
-		for (const ln of item.message.split("\n")) {
-			mdLines.push(`  ${ln}`);
-		}
-		mdLines.push("  ```");
-		const props = [`file=${escapeGhaProperty(item.file)}`];
-		if (item.line) props.push(`line=${item.line}`);
-		props.push(`title=${escapeGhaProperty(title)}`);
-		const oneLineMsg = truncateCodepoints(`${item.testName} — ${item.message.replace(/\s+/g, " ")}`, 360);
-		annotations.push(`::error ${props.join(",")}::${escapeGhaData(oneLineMsg)}`);
-	}
-	if (failures.length === 0) {
-		const msg = `Vitest shard ${idx}/${total} exited non-zero without failed test entries in ${resultsFile}; inspect terminal output.`;
-		mdLines.push(`- ${msg}`);
-		annotations.push(`::error title=${escapeGhaProperty(title)}::${escapeGhaData(msg)}`);
-	}
-	const markdown = `${mdLines.join("\n")}\n`;
-	if (summaryPath) {
-		mkdirSync(path.dirname(summaryPath), { recursive: true });
-		appendFileSync(summaryPath, `${markdown}\n`, "utf8");
-	}
-	return { failures, markdown, annotations };
 }
 
 /**
@@ -696,20 +545,6 @@ function runCli() {
 			process.stdout.write(`${JSON.stringify({ verified: verified.length })}\n`);
 			return;
 		}
-		if (mode === "summarize-failures") {
-			const res = summarizeShardFailures({
-				resultsFile: flags["results-file"],
-				index: flags.index,
-				count: flags.count,
-				runAttempt: flags["run-attempt"] ?? process.env.GITHUB_RUN_ATTEMPT ?? "1",
-				summaryPath: flags["summary-path"] ?? process.env.GITHUB_STEP_SUMMARY ?? "",
-				repoRoot: flags["repo-root"] ?? path.resolve(defaultWebRoot, "../.."),
-			});
-			for (const line of res.annotations) {
-				process.stdout.write(`${line}\n`);
-			}
-			return;
-		}
 		if (mode === "verify-coverage") {
 			const res = verifyMergedCoverageDenominator({
 				coverageFile: flags.coverage ?? path.join(defaultWebRoot, "coverage/coverage-final.json"),
@@ -718,9 +553,7 @@ function runCli() {
 			process.stdout.write(`${JSON.stringify(res)}\n`);
 			return;
 		}
-		throw new Error(
-			`unknown mode '${mode ?? ""}' (expected record | verify-shards | summarize-failures | verify-coverage)`,
-		);
+		throw new Error(`unknown mode '${mode ?? ""}' (expected record | verify-shards | verify-coverage)`);
 	} catch (err) {
 		process.stderr.write(`verify-web-shards failed: ${err.message}\n`);
 		process.exit(1);

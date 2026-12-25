@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -292,6 +292,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		});
 
 		render(<RiskPage initialAccountId="manual-a" initialPlanId="plan-n4-var" />, { wrapper: createWrapper() });
+		expect(getConfig().asyncUtilTimeout).toBe(2_500);
 
 		// Separate Stage 1 (MSW overview query settled) from Stage 2 (React.lazy Suspense chunk mount).
 		expect(await screen.findByTestId("risk-account-state-banner")).toBeInTheDocument();

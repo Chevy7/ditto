@@ -30,7 +30,8 @@ from tooling.quality.test_shards import (
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MANIFEST = Path(__file__).with_name("shard_durations.json")
 _JUNIT_RE = re.compile(r"^junit-[A-Za-z0-9_.-]+\.xml$")
-_SHARD_ART_RE = re.compile(r"^backend-shard-(\d+)-(\d+)(?:-a(\d+))?$")
+_SHARD_ART_RE = re.compile(r"^backend-shard-(debug-)?(\d+)-(\d+)(?:-a(\d+))?$")
+_MAX_ARTIFACT_PAGES = 10
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _ZERO_SHA = "0" * 40
 _MAIN_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
@@ -226,19 +227,56 @@ def extract_junit_files(
 
 def _parse_shard_artifact_entry(
     a: object, rid: int
-) -> tuple[str, int, int, int] | None:
+) -> tuple[str, int, int, int, int] | None:
     if not isinstance(a, dict) or a.get("expired"):
         return None
     name, aid = str(a.get("name", "")), a.get("id")
     if not isinstance(aid, int) or isinstance(aid, bool):
         return None
     if name == f"tested-commit-{rid}":
-        return ("tested-commit", -1, 1, aid)
+        return ("tested-commit", -1, 1, 0, aid)
     m = _SHARD_ART_RE.fullmatch(name)
-    if m is None or int(m.group(2)) != rid:
+    if m is None or int(m.group(3)) != rid:
         return None
-    attempt = int(m.group(3)) if m.group(3) is not None else 1
-    return ("shard", int(m.group(1)), attempt, aid) if attempt >= 1 else None
+    is_debug = 1 if m.group(1) else 0
+    attempt = int(m.group(4)) if m.group(4) is not None else 1
+    return ("shard", int(m.group(2)), attempt, is_debug, aid) if attempt >= 1 else None
+
+
+_ARTIFACTS_PER_PAGE = 100
+
+
+def _artifacts_from_page(doc: object) -> list[object]:
+    if not isinstance(doc, dict):
+        return []
+    raw = doc.get("artifacts")
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _list_run_artifacts(repo: str, rid: int) -> list[object]:
+    ep = f"repos/{repo}/actions/runs/{rid}/artifacts?per_page={_ARTIFACTS_PER_PAGE}"
+    first = _gh_json(ep)
+    batch = _artifacts_from_page(first)
+    total = first.get("total_count") if isinstance(first, dict) else None
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or total <= _ARTIFACTS_PER_PAGE
+    ):
+        return batch
+    for page in range(2, _MAX_ARTIFACT_PAGES + 1):
+        items = _artifacts_from_page(_gh_json(f"{ep}&page={page}"))
+        if not items:
+            break
+        batch.extend(items)
+        if len(batch) >= total:
+            break
+    return batch
+
+
+def _reject_shard_run(strict: bool, message: str) -> None:
+    if strict:
+        raise ShardRefreshError(message)
 
 
 def _complete_shard_artifacts(
@@ -248,27 +286,29 @@ def _complete_shard_artifacts(
     *,
     strict: bool = False,
 ) -> tuple[dict[int, int], int | None] | None:
-    arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
-    ranked_by_idx: dict[int, tuple[int, int]] = {}
+    ranked_by_idx: dict[int, tuple[int, int, int]] = {}
     tested_commit_aid: int | None = None
-    for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
+    for a in _list_run_artifacts(repo, rid):
         parsed = _parse_shard_artifact_entry(a, rid)
         if parsed is None:
             continue
-        kind, idx, attempt, aid = parsed
+        kind, idx, attempt, is_debug, aid = parsed
         if kind == "tested-commit":
             tested_commit_aid = max(tested_commit_aid or -1, aid)
             continue
         if idx >= shard_count:
-            if strict:
-                raise ShardRefreshError(f"run {rid} has shard {idx} >= {shard_count}")
+            _reject_shard_run(strict, f"run {rid} has shard {idx} >= {shard_count}")
             return None
-        if (attempt, aid) > ranked_by_idx.get(idx, (-1, -1)):
-            ranked_by_idx[idx] = (attempt, aid)
-    by_idx = {i: pair[1] for i, pair in ranked_by_idx.items()}
+        # For the same attempt, a debug failure marker outranks a gate entry so mixed
+        # or failed highest attempts never silently borrow an older passing attempt.
+        if (attempt, is_debug, aid) > ranked_by_idx.get(idx, (-1, -1, -1)):
+            ranked_by_idx[idx] = (attempt, is_debug, aid)
+    if any(triple[1] == 1 for triple in ranked_by_idx.values()):
+        _reject_shard_run(strict, f"run {rid} has failed highest-attempt shard")
+        return None
+    by_idx = {i: triple[2] for i, triple in ranked_by_idx.items()}
     if set(by_idx) != set(range(shard_count)):
-        if strict:
-            raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")
+        _reject_shard_run(strict, f"run {rid} lacks {shard_count} shards")
         return None
     return by_idx, tested_commit_aid
 

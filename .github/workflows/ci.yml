@@ -49,16 +49,6 @@ jobs:
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
           DEEP_EVIDENCE: ${{ steps.evidence.outputs.deep_outcome }}
         run: python3 -m tooling.ci.ci select
-      - name: Record tested commit
-        run: |
-          mkdir -p build/evidence
-          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
-      - name: Upload tested commit evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: tested-commit-${{ github.run_id }}
-          path: build/evidence/tested-commit
-          if-no-files-found: error
       - name: Verify .gitleaksignore liveness on full history
         run: python3 -m tooling.ci.gitleaksignore --require-full-history
       - name: Diff hygiene
@@ -72,6 +62,17 @@ jobs:
           else
             git show --check --format= "$GITHUB_SHA"
           fi
+      - name: Record tested commit
+        run: |
+          mkdir -p build/evidence
+          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
+      - name: Upload tested commit evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tested-commit-${{ github.run_id }}
+          path: build/evidence/tested-commit
+          if-no-files-found: error
+          overwrite: true
   skill-validation:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'skill-validation') }}
@@ -131,6 +132,7 @@ jobs:
           name: marker-dump-${{ github.run_id }}
           path: build/marker-dump
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
   golden-snapshot:
     needs: repository-policy
@@ -162,6 +164,7 @@ jobs:
           name: golden-snapshot-${{ github.run_id }}
           path: build/golden-snapshot
           if-no-files-found: error
+          overwrite: true
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
       - name: Upload golden snapshot failure debug evidence
         if: ${{ failure() }}
@@ -321,7 +324,11 @@ jobs:
       - name: Emit Web shard failure diagnostics
         if: ${{ failure() }}
         run: |
-          node apps/web/scripts/verify-web-shards.mjs summarize-failures \
+          mkdir -p build/web-shard-results
+          printf 'failed shard=%s attempt=%s sha=%s\n' \
+            "${{ matrix.index }}" "${{ github.run_attempt }}" "$GITHUB_SHA" \
+            > "build/web-shard-results/failed-attempt-${{ matrix.index }}-a${{ github.run_attempt }}.txt"
+          node apps/web/scripts/summarize-web-shard-failures.mjs \
             --results-file build/web-shard-results/results-${{ matrix.index }}-3.json \
             --index ${{ matrix.index }} \
             --count 3 \
@@ -342,14 +349,14 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: web-shards-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          name: web-shard-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: |
             apps/web/.vitest-reports
             apps/web/.vitest-manifests
             build/web-shard-results
           include-hidden-files: true
           compression-level: 9
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   web-quality:
     needs:
@@ -470,14 +477,21 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
           include-hidden-files: true
+      - name: Record shard failure attempt marker
+        if: ${{ failure() }}
+        run: |
+          mkdir -p build/test-shards
+          printf 'failed shard=%s attempt=%s sha=%s\n' \
+            "${{ matrix.index }}" "${{ github.run_attempt }}" "$GITHUB_SHA" \
+            > "build/test-shards/failed-attempt-${{ matrix.index }}-a${{ github.run_attempt }}.txt"
       - name: Preserve shard failure debug evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: backend-shards-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          name: backend-shard-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: build/test-shards
           compression-level: 9
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
           include-hidden-files: true
     strategy:

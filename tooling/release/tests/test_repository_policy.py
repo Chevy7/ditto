@@ -86,8 +86,11 @@ def _assert_ci_quick_and_deep_hygiene(
     assert jobs["security-quick"]["permissions"] == {"contents": "read"}
     assert "upload-artifact" not in str(jobs["web-build"]["steps"])
     assert jobs["web-quality"]["steps"][0]["with"]["fetch-depth"] == 0
-    rp_steps = str(jobs["repository-policy"]["steps"])
-    assert jobs["repository-policy"]["steps"][0]["with"]["fetch-depth"] == 0
+    rp_steps_list = jobs["repository-policy"]["steps"]
+    rp_steps = str(rp_steps_list)
+    assert rp_steps_list[0]["with"]["fetch-depth"] == 0
+    assert rp_steps_list[-1]["name"] == "Upload tested commit evidence"
+    assert rp_steps_list[-1]["with"].get("overwrite") is True
     assert "tooling.ci.gitleaksignore --require-full-history" in rp_steps
     assert 'git diff --check "$base" "$GITHUB_SHA"' in rp_steps
     e2e_s = str(djobs["system-e2e"]["steps"])
@@ -104,7 +107,7 @@ def _assert_ci_quick_and_deep_hygiene(
     assert "--group" in e2e_s
     e2e_att = "${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}"
     assert f"system-e2e-manifest-{e2e_att}" in e2e_s
-    assert f"system-e2e-debug-{e2e_att}" in e2e_s
+    assert f"system-e2e-manifest-debug-{e2e_att}" in e2e_s
     assert "if-no-files-found" in e2e_s
     sev = djobs["system-e2e-verify"]
     assert set(sev["needs"]) >= {"repository-policy", "system-e2e"}
@@ -154,6 +157,17 @@ def test_ci_and_deep_ci_gate_wiring_and_job_dependencies() -> None:
             if n in {"system-e2e", "container-smoke"}:
                 assert "deep-web-build" in ns
     _assert_ci_quick_and_deep_hygiene(jobs, djobs)
+    for wf_name in ("ci.yml", "deep-ci.yml", "security.yml"):
+        for jname, job in _wf(wf_name)["jobs"].items():
+            for step in job.get("steps", ()):
+                if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                    w = step.get("with", {})
+                    aname = str(w.get("name", ""))
+                    rerun_safe = (
+                        "${{ github.run_attempt }}" in aname
+                        or w.get("overwrite") is True
+                    )
+                    assert rerun_safe, f"{wf_name}:{jname}:{aname} is not rerun-safe"
 
 
 def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
@@ -226,7 +240,8 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
             "test:coverage:shard",
             "verify-web-shards.mjs record",
             "--results-file",
-            "verify-web-shards.mjs summarize-failures",
+            "summarize-web-shard-failures.mjs",
+            "web-shard-debug-",
             "--blobs-dir apps/web/.vitest-reports",
             "--manifests-dir apps/web/.vitest-manifests",
         )
