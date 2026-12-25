@@ -73,13 +73,39 @@ def test_classify_platform_smoke_job_starvation_real_failure_and_malformed() -> 
         }
     )
     assert passed.classification == psd.PASSED
+    assert passed.steps_executed == 1
     assert passed.eligible_for_redispatch is False
+
+    # Success with 0 steps or missing steps list must fail closed as UNKNOWN!
+    for empty_success in (
+        {"name": "Platform smoke (macos-arm64)", "conclusion": "success", "steps": []},
+        {"name": "Platform smoke (macos-arm64)", "conclusion": "success"},
+    ):
+        assert (
+            psd.classify_platform_smoke_job(empty_success).classification == psd.UNKNOWN
+        )
 
     skipped = psd.classify_platform_smoke_job(
         {"name": "Platform smoke (macos-arm64)", "conclusion": "skipped", "steps": []}
     )
     assert skipped.classification == psd.SKIPPED
     assert skipped.eligible_for_redispatch is False
+
+    # Zero-permission gate hint helper matches expected outcomes.
+    assert psd.classify_gate_job_result("success", runner_started=True) == psd.PASSED
+    assert psd.classify_gate_job_result("skipped", runner_started=False) == psd.SKIPPED
+    assert (
+        psd.classify_gate_job_result("cancelled", runner_started=False)
+        == psd.INFRA_RUNNER_UNAVAILABLE
+    )
+    assert (
+        psd.classify_gate_job_result("cancelled", runner_started=True)
+        == psd.TEST_OR_ENV_FAILURE
+    )
+    assert (
+        psd.classify_gate_job_result("failure", runner_started=False)
+        == psd.TEST_OR_ENV_FAILURE
+    )
 
 
 def test_evaluate_redispatch_eligibility_guards_provenance_completion_and_bounds() -> (
@@ -132,9 +158,49 @@ def test_evaluate_redispatch_eligibility_guards_provenance_completion_and_bounds
         main_run, starved_jobs, sha_runs=[main_run, green_sibling], max_attempts=2
     )
     assert ok_green is False
-    assert "succeeded" in reason_green
+    assert "passed" in reason_green
 
-    # Active in-progress main run on same SHA blocks duplicate redispatch.
+    # B3: routine green main push Deep CI run (where Platform smoke was skipped)
+    # and skipped-smoke platform-macos.yml schedule run do NOT block redispatch
+    # or consume macOS attempt budget!
+    sched_starved = {**main_run, "id": 1010, "event": "schedule"}
+    green_push_no_mac = {
+        "id": 1009,
+        "name": "Deep CI",
+        "event": "push",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+    }
+    skipped_sched_sibling = {
+        "id": 1008,
+        "name": "macOS Platform",
+        "event": "schedule",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+    }
+    ok_after_skip, _, attempts_after_skip, _ = psd.evaluate_redispatch_eligibility(
+        sched_starved,
+        starved_jobs,
+        sha_runs=[green_push_no_mac, skipped_sched_sibling, sched_starved],
+        max_attempts=2,
+        sibling_jobs_lookup=lambda _rid: [
+            {
+                "name": "Platform smoke (macos-arm64)",
+                "conclusion": "skipped",
+                "steps": [],
+            }
+        ],
+    )
+    assert ok_after_skip is True
+    assert attempts_after_skip == 1
+
+    # Active in-progress main run on same SHA blocks duplicate redispatch,
+    # INCLUDING when sibling_jobs_lookup is used and precheck is still running
+    # (so Platform smoke has not materialized in /jobs yet)!
     active_sibling = {
         "id": 1003,
         "event": "workflow_dispatch",
@@ -144,10 +210,33 @@ def test_evaluate_redispatch_eligibility_guards_provenance_completion_and_bounds
         "run_attempt": 1,
     }
     ok_act, _, _, reason_act = psd.evaluate_redispatch_eligibility(
-        main_run, starved_jobs, sha_runs=[main_run, active_sibling], max_attempts=2
+        main_run,
+        starved_jobs,
+        sha_runs=[main_run, active_sibling],
+        max_attempts=2,
+        sibling_jobs_lookup=lambda _rid: [
+            {
+                "name": "Select macOS platform execution",
+                "status": "in_progress",
+                "conclusion": None,
+            }
+        ],
     )
     assert ok_act is False
     assert "active" in reason_act
+
+    # Malformed sibling /jobs payload fails closed via _extract_jobs_list.
+    with pytest.raises(psd.DiagnosisApiError, match="malformed jobs payload"):
+        psd._extract_jobs_list({"unexpected": "shape"})
+    ok_err, _, _, reason_err = psd.evaluate_redispatch_eligibility(
+        main_run,
+        starved_jobs,
+        sha_runs=[main_run, green_sibling],
+        max_attempts=2,
+        sibling_jobs_lookup=lambda _rid: psd._extract_jobs_list({}),
+    )
+    assert ok_err is False
+    assert "fail-closed" in reason_err
 
     # Summed run_attempt across main runs enforces bound (2 + 1 == 3 >= max_total=3).
     prior_retried = {**main_run, "id": 1000, "run_attempt": 2}

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -167,7 +169,8 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
             pr_deep_full,
         )
         assert codeql_languages([full_p]) == ALL_CODEQL_LANGUAGES
-        assert deep_jobs([full_p], event="push") == DEEP_JOBS
+        assert deep_jobs([full_p], event="push") == pr_deep_full
+        assert deep_jobs([full_p], event="workflow_dispatch") == DEEP_JOBS
     assert (
         required_jobs(["docs/guide.md"], full=True),
         deep_jobs(["docs/guide.md"], full=True),
@@ -228,7 +231,6 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
         "system-e2e",
         "backend-capacity",
         "security-full",
-        "platform-smoke",
     }
     assert json.loads(res["codeql_languages"]) == ["python"]
     assert res["needs_deep_web_build"] == "true"
@@ -245,7 +247,6 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
     assert set(json.loads(res_web["deep"])) == {
         "system-e2e",
         "security-full",
-        "platform-smoke",
     }
     assert json.loads(res_web["codeql_languages"]) == ["javascript-typescript"]
 
@@ -261,7 +262,7 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
         MAIN_EVIDENCE="verified",
         DEEP_EVIDENCE="full-required",
     )
-    assert set(json.loads(res["deep"])) == set(DEEP_JOBS)
+    assert set(json.loads(res["deep"])) == set(DEEP_JOBS - {"platform-smoke"})
 
 
 def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> None:
@@ -310,17 +311,18 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
     res = _sel(c_doc, c_skill, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
     assert json.loads(res["deep"]) == []
 
-    # Executable bit on doc must fail closed and run macOS platform-smoke.
+    # Executable bit on doc with DEEP_EVIDENCE=verified still skips routine main Mac,
+    # while unverified DEEP_EVIDENCE fails closed to full Linux deep lanes.
     doc.chmod(0o755)
     c_exec = _commit(tmp_path, "doc_exec")
-    res = _sel(c_skill, c_exec, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
-    assert "platform-smoke" in json.loads(res["deep"])
+    res = _sel(c_skill, c_exec, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="full-required")
+    assert set(json.loads(res["deep"])) == set(DEEP_JOBS - {"platform-smoke"})
 
-    # Code change with verified evidence still runs platform-smoke.
+    # Routine main push with verified PR deep evidence skips per-commit hosted macOS.
     be.write_text("x = 2\n", "utf-8")
     c_be = _commit(tmp_path, "be")
     res = _sel(c_exec, c_be, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
-    assert json.loads(res["deep"]) == ["platform-smoke"]
+    assert json.loads(res["deep"]) == []
 
 
 @pytest.mark.parametrize(
@@ -330,7 +332,7 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
             "full-required",
             "full-required",
             FAST_JOBS,
-            DEEP_JOBS,
+            DEEP_JOBS - {"platform-smoke"},
             "true",
             list(ALL_CODEQL_LANGUAGES),
         ),
@@ -338,16 +340,23 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
             "full-required",
             "verified",
             FAST_JOBS,
-            DEEP_JOBS,
+            DEEP_JOBS - {"platform-smoke"},
             "true",
             list(ALL_CODEQL_LANGUAGES),
         ),
-        ("", "", FAST_JOBS, DEEP_JOBS, "true", list(ALL_CODEQL_LANGUAGES)),
+        (
+            "",
+            "",
+            FAST_JOBS,
+            DEEP_JOBS - {"platform-smoke"},
+            "true",
+            list(ALL_CODEQL_LANGUAGES),
+        ),
         (
             "verified",
             "full-required",
             {"repository-policy", "security-quick"},
-            DEEP_JOBS,
+            DEEP_JOBS - {"platform-smoke"},
             "true",
             list(ALL_CODEQL_LANGUAGES),
         ),
@@ -355,7 +364,7 @@ def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> 
             "verified",
             "verified",
             {"repository-policy", "security-quick"},
-            {"platform-smoke"},
+            set(),
             "false",
             [],
         ),
@@ -562,23 +571,148 @@ def test_deep_gate_classifies_macos_starvation_vs_real_failure(
     assert "TEST_OR_ENV_FAILURE" in res_mid.stdout
     assert "INFRA_RUNNER_UNAVAILABLE" not in res_mid.stdout
 
+    # Routine main push without platform-smoke explicitly records non-scheduled note.
+    s_push = tmp_path / "push-no-mac.md"
+    needs_push = {
+        "repository-policy": {"result": "success"},
+        "platform-smoke": {"result": "skipped"},
+        "deep-web-build": {"result": "skipped"},
+        "system-e2e": {"result": "skipped"},
+        "system-e2e-verify": {"result": "skipped"},
+        "backend-capacity": {"result": "skipped"},
+        "container-smoke": {"result": "skipped"},
+        "security-full": {"result": "skipped"},
+    }
+    res_push = subprocess.run(  # noqa: S603 - checked-in workflow gate script
+        [bash, "-c", script],
+        env={
+            **os.environ,
+            "EVENT_NAME": "push",
+            "DEEP_JOBS": "[]",
+            "NEEDS_DEEP_WEB_BUILD": "false",
+            "NEEDS_JSON": json.dumps(needs_push),
+            "GITHUB_STEP_SUMMARY": str(s_push),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_push.returncode == 0
+    assert "不构成平台发行证明" in s_push.read_text("utf-8")
+
 
 def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
     tmp_path: Path,
 ) -> None:
-    import http.server
-    import threading
-
     loaded = yaml.safe_load((ROOT / ".github/workflows/notify.yml").read_text("utf-8"))
-    script = loaded["jobs"]["notify"]["steps"][0]["run"]
+    notify_steps = loaded["jobs"]["notify"]["steps"]
+    script = next(
+        s["run"]
+        for s in notify_steps
+        if s.get("name") == "Emit machine-readable event summary"
+    )
+    assert "tooling.ci.platform_smoke_diagnosis notify-event" in script
     assert loaded["jobs"]["notify"]["permissions"] == {
         "contents": "read",
         "actions": "read",
     }
     bash = shutil.which("bash")
     assert bash is not None
+    sha_hex = "a" * 40
+    wf_runs_ep = (
+        f"/repos/Chevy7/ditto/actions/workflows/deep-ci.yml/runs"
+        f"?head_sha={sha_hex}&per_page=50"
+    )
+    mac_wf_runs_ep = (
+        f"/repos/Chevy7/ditto/actions/workflows/platform-macos.yml/runs"
+        f"?head_sha={sha_hex}&per_page=50"
+    )
 
     responses: dict[str, tuple[int, bytes]] = {
+        wf_runs_ep: (
+            200,
+            json.dumps(
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 100,
+                            "name": "Deep CI",
+                            "head_branch": "main",
+                            "event": "push",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                        },
+                        {
+                            "id": 101,
+                            "name": "Deep CI",
+                            "head_branch": "main",
+                            "event": "schedule",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "run_attempt": 1,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        mac_wf_runs_ep: (
+            200,
+            json.dumps(
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 106,
+                            "name": "macOS Platform",
+                            "head_branch": "main",
+                            "event": "schedule",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                        },
+                        {
+                            "id": 105,
+                            "name": "macOS Platform",
+                            "head_branch": "main",
+                            "event": "schedule",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "run_attempt": 3,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/100/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {"name": "Repository policy (deep)", "conclusion": "success"},
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "skipped",
+                            "steps": [],
+                        },
+                        {"name": "Deep CI gate", "conclusion": "success"},
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/106/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "skipped",
+                            "steps": [],
+                        }
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
         "/repos/Chevy7/ditto/actions/runs/101/jobs?per_page=100": (
             200,
             json.dumps(
@@ -631,6 +765,25 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
             500,
             b"internal error",
         ),
+        "/repos/Chevy7/ditto/actions/runs/105/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "Select macOS platform execution",
+                            "conclusion": "success",
+                        },
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "cancelled",
+                            "steps": [],
+                        },
+                        {"name": "macOS platform gate", "conclusion": "failure"},
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
     }
 
     class _Handler(http.server.BaseHTTPRequestHandler):
@@ -651,19 +804,25 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
     thread.start()
     try:
 
-        def _invoke_notify(run_id: int, branch: str = "main") -> dict[str, object]:
+        def _invoke_notify(
+            run_id: int,
+            branch: str = "main",
+            wf_name: str = "Deep CI",
+            attempt: int = 1,
+        ) -> dict[str, object]:
             ev_path = tmp_path / f"event-{run_id}.json"
             ev_path.write_text(
                 json.dumps(
                     {
                         "workflow_run": {
                             "id": run_id,
-                            "name": "Deep CI",
-                            "event": "push",
+                            "name": wf_name,
+                            "event": "schedule",
                             "status": "completed",
                             "head_branch": branch,
                             "conclusion": "failure",
-                            "head_sha": "a" * 40,
+                            "head_sha": sha_hex,
+                            "run_attempt": attempt,
                             "pull_requests": [],
                             "html_url": f"https://example.invalid/runs/{run_id}",
                         }
@@ -673,8 +832,10 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
             )
             res = subprocess.run(  # noqa: S603 - checked-in workflow script
                 [bash, "-c", script],
+                cwd=ROOT,
                 env={
                     **os.environ,
+                    "PYTHONPATH": str(ROOT),
                     "GITHUB_EVENT_NAME": "workflow_run",
                     "GITHUB_EVENT_PATH": str(ev_path),
                     "GITHUB_STEP_SUMMARY": str(tmp_path / f"sum-{run_id}.md"),
@@ -693,6 +854,11 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
         assert starved["platform_smoke_classification"] == "INFRA_RUNNER_UNAVAILABLE"
         assert starved["platform_smoke_steps_executed"] == 0
         assert starved["infra_redispatch_eligible"] is True
+
+        # Exhausted retry budget (attempt=3) on macOS Platform blocks redispatch!
+        exhausted = _invoke_notify(105, wf_name="macOS Platform", attempt=3)
+        assert exhausted["platform_smoke_classification"] == "INFRA_RUNNER_UNAVAILABLE"
+        assert exhausted["infra_redispatch_eligible"] is False
 
         mixed = _invoke_notify(102)
         assert mixed["platform_smoke_classification"] == "INFRA_RUNNER_UNAVAILABLE"

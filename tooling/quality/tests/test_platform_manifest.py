@@ -39,7 +39,9 @@ def _write_minimal_repo(
         "  platform-backend-unit:\n"
         f"    cmds:\n      - {unit_cmd}\n"
         "  platform-api-smoke:\n"
-        "    cmds:\n      - uv run --no-sync python -m tooling.dev.platform_smoke\n",
+        "    cmds:\n      - uv run --no-sync python -m tooling.dev.platform_smoke\n"
+        "  verify-macos:\n"
+        "    cmds:\n      - uv run --no-sync python -m tooling.dev.verify_macos\n",
         encoding="utf-8",
     )
     wf_dir = root / ".github/workflows"
@@ -50,12 +52,30 @@ def _write_minimal_repo(
         "  platform-smoke:\n"
         "    runs-on: macos-15\n"
         "    steps:\n"
+        "      - uses: ./.github/actions/verify-macos-platform\n"
         "      - name: macOS WebKit smoke\n"
         f"        run: {webkit_cmd}\n",
         encoding="utf-8",
     )
+    (wf_dir / "platform-macos.yml").write_text(
+        "name: macOS Platform\n"
+        "jobs:\n"
+        "  platform-smoke:\n"
+        "    runs-on: macos-15\n"
+        "    steps:\n"
+        "      - uses: ./.github/actions/verify-macos-platform\n",
+        encoding="utf-8",
+    )
+    act_dir = root / ".github/actions/verify-macos-platform"
+    act_dir.mkdir(parents=True, exist_ok=True)
+    (act_dir / "action.yml").write_text(
+        "name: verify\nruns:\n  using: composite\n  steps:\n"
+        "    - shell: bash\n      run: task verify-macos\n",
+        encoding="utf-8",
+    )
     (root / "tooling/dev").mkdir(parents=True, exist_ok=True)
     (root / "tooling/dev/platform_smoke.py").write_text("# smoke\n", encoding="utf-8")
+    (root / "tooling/dev/verify_macos.py").write_text("# verify\n", encoding="utf-8")
     (root / "tests/system").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(
         ROOT / "tests/system/playwright.config.ts",
@@ -70,6 +90,7 @@ def _write_minimal_repo(
 
 def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> None:
     targets = extract_platform_targets(ROOT)
+    assert targets == pm.MACOS_PLATFORM_SUITE
     by_task = {t.task_name: t for t in targets}
     assert "platform-native-test" in by_task
     assert "platform-backend-unit" in by_task
@@ -91,6 +112,24 @@ def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> No
     } <= unit_targets
 
     assert validate_platform_manifest(ROOT, collect=True) == []
+
+
+def test_single_source_suite_parity_rejects_drift_and_missing_platform_macos(
+    tmp_path: Path,
+) -> None:
+    _write_minimal_repo(
+        tmp_path,
+        native_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+        unit_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+    )
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests/test_ok.py").write_text("def test_ok(): pass\n", "utf-8")
+    (tmp_path / ".github/workflows/platform-macos.yml").unlink()
+    drift_errors = validate_platform_manifest(tmp_path, collect=False)
+    assert any(
+        "missing .github/workflows/platform-macos.yml" in e for e in drift_errors
+    )
+    assert any("drifted from MACOS_PLATFORM_SUITE" in err for err in drift_errors)
 
 
 def test_platform_manifest_rejects_missing_files_dirs_nodeids_and_unknown_lane(
@@ -126,7 +165,9 @@ def test_platform_manifest_rejects_missing_files_dirs_nodeids_and_unknown_lane(
 
 
 def test_platform_manifest_collect_rejects_empty_pytest_strict_marker_and_empty_spec(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _write_minimal_repo(
         tmp_path,
@@ -137,6 +178,7 @@ def test_platform_manifest_collect_rejects_empty_pytest_strict_marker_and_empty_
         ),
         spec_content="// empty spec with zero Playwright tests\n",
     )
+    monkeypatch.setattr(pm, "MACOS_PLATFORM_SUITE", extract_platform_targets(tmp_path))
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests/test_ok.py").write_text(
         "def test_pass(): assert True\n", "utf-8"

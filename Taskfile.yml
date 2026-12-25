@@ -301,6 +301,15 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.dev.platform_smoke {{.CLI_ARGS}}
+  verify-macos:
+    desc: Run isolated 4-check macOS native, loopback, and WebKit platform acceptance
+    deps:
+    - python-environment-check
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
+    cmds:
+    - uv run --no-sync python -m tooling.dev.verify_macos {{.CLI_ARGS}}
   backend-static:
     desc: Python lint, format, type and architecture checks without the test lane
     deps:

@@ -767,7 +767,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         a, run_primary, lanes, workers, run_attempt = _parse_system_cli(argv)
         validate_toolchain(root)
         node, (ap, wp) = node_executable(root), _acquire_ports()
-        cache_root, bout = root / ".cache/ditto-system", root / "build/system-e2e"
+        cache_root = root / ".cache/ditto-system"
+        env_bout = os.environ.get("DITTO_SYSTEM_OUTPUT_ROOT", "").strip()
+        bout = Path(env_bout).resolve() if env_bout else root / "build/system-e2e"
         cache_root.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(bout, ignore_errors=True)
         bout.mkdir(parents=True, exist_ok=True)

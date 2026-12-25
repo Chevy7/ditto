@@ -157,7 +157,7 @@ def test_ci_and_deep_ci_gate_wiring_and_job_dependencies() -> None:
             if n in {"system-e2e", "container-smoke"}:
                 assert "deep-web-build" in ns
     _assert_ci_quick_and_deep_hygiene(jobs, djobs)
-    for wf_name in ("ci.yml", "deep-ci.yml", "security.yml"):
+    for wf_name in ("ci.yml", "deep-ci.yml", "security.yml", "platform-macos.yml"):
         for jname, job in _wf(wf_name)["jobs"].items():
             for step in job.get("steps", ()):
                 if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
@@ -283,26 +283,35 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
 def test_deep_ci_platform_smoke_macos_only() -> None:
     tasks = _tasks()
     plat = _wf("deep-ci.yml")["jobs"]["platform-smoke"]
-    plat_s = json.dumps(plat["steps"])
-    assert (plat["runs-on"], "windows" in json.dumps(plat).lower()) == (
-        "macos-15",
-        False,
-    )
+    pm_wf = _wf("platform-macos.yml")
+    pm_plat = pm_wf["jobs"]["platform-smoke"]
+    action_raw = (LOCAL_ACTIONS / "verify-macos-platform/action.yml").read_text("utf-8")
+    for job in (plat, pm_plat):
+        job_s = json.dumps(job["steps"])
+        assert (job["runs-on"], "windows" in json.dumps(job).lower()) == (
+            "macos-15",
+            False,
+        )
+        assert "./.github/actions/verify-macos-platform" in job_s
+        assert "-a${{ github.run_attempt }}" in job_s
+        assert job.get("outputs", {}).get("runner_started") == (
+            "${{ steps.started.outputs.started }}"
+        )
     assert all(
-        x in plat_s
+        x in action_raw
         for x in (
-            "task platform-native-test",
-            "task platform-backend-unit",
-            "task platform-api-smoke",
+            "task verify-macos -- --receipt build/platform-macos/receipt.json",
             "devDependencies['@playwright/test']",
+            "platform-macos-receipt-${{ inputs.artifact-suffix }}",
         )
     )
-    assert not any(x in plat_s for x in ("task check-web", "task check-backend"))
-    assert "libomp" not in plat_s.lower()
-    assert plat.get("outputs", {}).get("runner_started") == (
-        "${{ steps.started.outputs.started }}"
-    )
+    assert not any(x in action_raw for x in ("task check-web", "task check-backend"))
+    assert "libomp" not in action_raw.lower()
     assert "tooling.dev.platform_smoke" in _cmd(tasks["platform-api-smoke"])
+    assert "tooling.dev.verify_macos" in _cmd(tasks["verify-macos"])
+    assert "python-environment-check" in set(tasks["verify-macos"].get("deps", ()))
+    assert "platform-webkit-smoke" not in tasks
+    assert pm_wf["jobs"]["platform-gate"]["permissions"] == {}
 
 
 def test_merge_freeze_retired_and_notify_optional_with_timeouts() -> None:
@@ -310,10 +319,15 @@ def test_merge_freeze_retired_and_notify_optional_with_timeouts() -> None:
         raw = wf_path.read_text("utf-8")
         assert "DEEP_LAYER_MERGE_FREEZE" not in raw, wf_path.name
         assert "freeze-manager" not in raw, wf_path.name
-    for wf_name in ("ci.yml", "deep-ci.yml", "release.yml"):
+    for wf_name in ("ci.yml", "deep-ci.yml", "release.yml", "platform-macos.yml"):
         raw = (WORKFLOWS / wf_name).read_text("utf-8")
         assert "DITTO_AGENT_PAT" not in raw, wf_name
     notify = _wf("notify.yml")
+    notify_checkout = notify["jobs"]["notify"]["steps"][0]
+    assert (
+        notify_checkout["with"]["ref"]
+        == "${{ github.event.repository.default_branch }}"
+    )
     dispatch_step = next(
         s
         for s in notify["jobs"]["notify"]["steps"]
@@ -586,10 +600,15 @@ def test_gitleaks_incremental_guard_unshallow_and_force_push_recovery(
 
 def test_release_publish_isolation_and_expose_gha_cache_ordering() -> None:
     rel = _wf("release.yml")
-    build, pub_img, pub = (
-        rel["jobs"][k] for k in ("build", "publish-image", "publish")
+    build, plat_proof, pub_img, pub = (
+        rel["jobs"][k] for k in ("build", "platform-proof", "publish-image", "publish")
     )
     assert build["permissions"] == {"actions": "read", "contents": "read"}
+    assert plat_proof["permissions"] == {"actions": "read", "contents": "read"}
+    assert plat_proof["uses"] == "./.github/workflows/platform-macos.yml"
+    assert plat_proof["with"] == {"mode": "if-unproven"}
+    assert set(pub_img["needs"]) >= {"build", "platform-proof"}
+    assert set(pub["needs"]) >= {"build", "platform-proof", "publish-image"}
     base_p = {"actions": "read", "attestations": "write", "id-token": "write"}
     assert pub_img["permissions"] == {**base_p, "contents": "read", "packages": "write"}
     assert pub["permissions"] == {**base_p, "contents": "write"}

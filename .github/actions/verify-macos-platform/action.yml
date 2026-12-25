@@ -1,0 +1,44 @@
+name: Verify macOS platform suite
+description: Checkout, setup toolchain, cache Playwright WebKit, and run task verify-macos
+
+inputs:
+  artifact-suffix:
+    description: Unique run/attempt suffix for the macOS platform proof receipt artifact
+    required: true
+  retention-days:
+    description: Artifact retention days
+    required: false
+    default: '30'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-toolchain
+    - name: Resolve Playwright version
+      id: pw-ver
+      shell: bash
+      run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
+    - name: Cache Playwright WebKit browser (macOS)
+      id: pw-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Library/Caches/ms-playwright
+        key: playwright-webkit-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+    - name: Prepare Playwright WebKit browser (macOS)
+      if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: node node_modules/@playwright/test/cli.js install webkit
+    - name: Run unified macOS platform suite
+      shell: bash
+      run: task verify-macos -- --receipt build/platform-macos/receipt.json
+    - name: Upload macOS platform proof receipt
+      if: ${{ success() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: platform-macos-receipt-${{ inputs.artifact-suffix }}
+        path: build/platform-macos/receipt.json
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}

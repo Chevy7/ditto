@@ -14,6 +14,7 @@ from pathlib import Path
 from tooling.agent_harness.policy import (
     CONTRACT_PROVIDER_PATHS,
     classify_diff,
+    clean_git_env,
     compute_obligations,
     is_doc_or_skill_path,
 )
@@ -27,7 +28,8 @@ _DEEP_CSV = "platform-smoke,container-smoke,system-e2e,backend-capacity,security
 FAST_JOBS = frozenset(_FAST_CSV.split(","))
 DEEP_JOBS = frozenset(_DEEP_CSV.split(","))
 ALL_CODEQL_LANGUAGES = ("actions", "javascript-typescript", "python")
-_PR_FULL_DEEP = DEEP_JOBS - {"platform-smoke"}
+_LINUX_FULL_DEEP = DEEP_JOBS - {"platform-smoke"}
+_MACOS_EVENTS = frozenset({"schedule", "workflow_dispatch"})
 _ALWAYS = {"repository-policy", "security-quick"}
 _FAST_WEB = {"web-shards", "web-quality", "web-build", "api-contract"}
 _DEEP_WEB = {"system-e2e", "security-full"}
@@ -64,7 +66,7 @@ def is_backend_source_path(path: str) -> bool:
 def _tiers(
     paths: Sequence[str], *, full: bool, event: str = "pull_request"
 ) -> tuple[set[str], set[str], tuple[str, ...]]:
-    full_deep: set[str] = set(_PR_FULL_DEEP if event == "pull_request" else DEEP_JOBS)
+    full_deep: set[str] = set(DEEP_JOBS if event in _MACOS_EVENTS else _LINUX_FULL_DEEP)
     if full or event == "schedule":
         return set(FAST_JOBS), full_deep, ALL_CODEQL_LANGUAGES
     ob = compute_obligations(paths)
@@ -117,7 +119,7 @@ def required_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
 def deep_jobs(
     paths: Sequence[str], *, full: bool = False, event: str = "pull_request"
 ) -> set[str]:
-    """Async deep-layer jobs for the same scope (macOS only on main/schedule)."""
+    """Async deep-layer jobs for the same scope (macOS only on schedule/dispatch)."""
     return _tiers(paths, full=full, event=event)[1]
 
 
@@ -130,7 +132,7 @@ def codeql_languages(
 
 def _emit(required: set[str], deep: set[str], *, codeql_langs: Sequence[str]) -> None:
     full = required == set(FAST_JOBS) and (
-        deep == set(DEEP_JOBS) or deep == set(_PR_FULL_DEEP)
+        deep == set(DEEP_JOBS) or deep == set(_LINUX_FULL_DEEP)
     )
     needs_web = bool(deep & _DEEP_WEB_CONSUMERS)
     if "security-full" in deep:
@@ -150,19 +152,28 @@ def _emit(required: set[str], deep: set[str], *, codeql_langs: Sequence[str]) ->
     sys.stdout.write(out)
 
 
-def _diff_paths(base_sha: str, head_sha: str) -> tuple[list[str], bool]:
+def diff_paths_with_modes(
+    base_sha: str, head_sha: str, *, cwd: Path | None = None
+) -> tuple[list[str], bool]:
+    """Return ``(changed_paths, force_full)`` from ``git diff --raw -z``."""
     bad = any(
         not s or s.startswith("-") or not s.strip("0") for s in (base_sha, head_sha)
     )
     if bad:
         return [], True
     git = shutil.which("git") or "git"
-    proc = subprocess.run(  # noqa: S603 - fixed git diff command
-        [git, "diff", "--raw", "-z", "--no-renames", base_sha, head_sha],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed git diff command
+            [git, "diff", "--raw", "-z", "--no-renames", base_sha, head_sha],
+            cwd=cwd,
+            env=clean_git_env() if cwd is not None else None,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return [], True
     if proc.returncode != 0:
         return [], True
     paths, full, raw = [], False, proc.stdout.split("\0")
@@ -184,21 +195,24 @@ def main() -> int:
     head_sha = os.environ.get("GITHUB_SHA", "").strip()
     if event == "push":
         if os.environ.get("MAIN_EVIDENCE") != "verified":
-            _emit(set(FAST_JOBS), set(DEEP_JOBS), codeql_langs=ALL_CODEQL_LANGUAGES)
+            _emit(
+                set(FAST_JOBS),
+                set(_LINUX_FULL_DEEP),
+                codeql_langs=ALL_CODEQL_LANGUAGES,
+            )
             return 0
-        paths, diff_full = _diff_paths(base_sha, head_sha)
+        paths, diff_full = diff_paths_with_modes(base_sha, head_sha)
         if not diff_full and paths and classify_diff(paths) in {"docs", "skills"}:
             _emit(set(_ALWAYS), set(), codeql_langs=())
             return 0
-        deep: set[str] = {"platform-smoke"}
-        langs: tuple[str, ...] = ()
-        if os.environ.get("DEEP_EVIDENCE") != "verified":
-            _, sel_deep, langs = _tiers(paths, full=diff_full, event="push")
-            deep |= sel_deep
-        _emit(set(_ALWAYS), deep, codeql_langs=langs)
+        if os.environ.get("DEEP_EVIDENCE") == "verified":
+            _emit(set(_ALWAYS), set(), codeql_langs=())
+            return 0
+        _, sel_deep, langs = _tiers(paths, full=diff_full, event="push")
+        _emit(set(_ALWAYS), sel_deep, codeql_langs=langs)
         return 0
     if event == "pull_request":
-        paths, diff_full = _diff_paths(base_sha, head_sha)
+        paths, diff_full = diff_paths_with_modes(base_sha, head_sha)
         req, deep, langs = _tiers(paths, full=diff_full, event="pull_request")
         _emit(req, deep, codeql_langs=langs)
         return 0

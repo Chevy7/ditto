@@ -118,9 +118,20 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  platform-proof:
+    name: Verify or execute macOS platform proof
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/platform-macos.yml
+    with:
+      mode: if-unproven
+
   publish-image:
     name: Single-build, verify, and attest multi-arch GHCR image
-    needs: build
+    needs:
+      - build
+      - platform-proof
     permissions:
       actions: read
       attestations: write
@@ -375,6 +386,7 @@ jobs:
     name: Attest and publish release artifacts
     needs:
       - build
+      - platform-proof
       - publish-image
     permissions:
       actions: read
