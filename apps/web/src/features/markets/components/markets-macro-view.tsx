@@ -169,11 +169,14 @@ export function MarketsMacroView() {
 								<span>
 									P20/P50/P80 {formatPct(q1.p20, 1)}/{formatPct(q1.p50, 1)}/{formatPct(q1.p80, 1)}
 								</span>
+								<span>
+									有效样本 {q1.effective_obs_count ?? q1Points.length}/{q1.calendar_obs_count ?? q1Points.length}
+								</span>
 							</div>
 						</div>
 						<MacroMiniChart
-							title="CSI300 ERP 历史分位带"
-							ariaLabel="沪深300 股权风险溢价 ERP 十年历史分位带图"
+							title={`CSI300 ERP 近 ${lookbackYears} 年历史分位带`}
+							ariaLabel={`沪深300 股权风险溢价 ERP 近 ${lookbackYears} 年历史分位带图`}
 							dates={q1Points.map((p) => p.trade_date)}
 							band={
 								q1.p20 !== null && q1.p20 !== undefined && q1.p80 !== null && q1.p80 !== undefined

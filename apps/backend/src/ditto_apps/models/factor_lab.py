@@ -218,7 +218,7 @@ class RegimeIcPointResponse(BaseModel):
 
 
 class MonthlyIcPointResponse(BaseModel):
-    """Calendar month average IC cell."""
+    """Calendar month average IC cell with independent D1 benchmark regime metadata."""
 
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
@@ -226,6 +226,14 @@ class MonthlyIcPointResponse(BaseModel):
     month: int
     mean_ic: float
     days: int
+    benchmark_code: str | None = None
+    rule_version: str | None = None
+    regime: str | None = None
+    regime_reason: str | None = None
+    benchmark_return: float | None = None
+    benchmark_max_drawdown: float | None = None
+    q4_return: float | None = None
+    q5_return: float | None = None
 
 
 class RollingIrPointResponse(BaseModel):

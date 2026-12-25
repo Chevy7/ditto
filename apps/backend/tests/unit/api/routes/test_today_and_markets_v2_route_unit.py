@@ -729,10 +729,10 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         assert bank_c[100003]["change_rate"] is None
         assert bank_c[100004]["status"] == "missing_quote"
         assert bank_c[100004]["change_rate"] is None
-        unclass_c = {
-            c["instrument_id"]: c for c in by_ind["UNCLASSIFIED"]["constituents"]
-        }
-        assert unclass_c[100002]["status"] == "unclassified"
+        assert "UNCLASSIFIED" not in by_ind
+        assert hm_data["unclassified_summary"] is not None
+        assert hm_data["unclassified_summary"]["stock_count"] == 1
+        assert hm_data["expected_formal_count"] == 31
 
         r_etf = client.get(
             "/api/v1/markets/etf-rotation",

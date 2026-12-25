@@ -491,8 +491,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(regimeBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(icSlider).toHaveAttribute("aria-valuetext", initialMonthText);
 
-		await page.getByTestId("factor-axis-scope-failed_only_2of3").click();
-		await expect(page.getByTestId("factor-axis-scope-failed_only_2of3")).toHaveAttribute("aria-pressed", "true");
+		await page.getByTestId("factor-axis-scope-failed_only").click();
+		await expect(page.getByTestId("factor-axis-scope-failed_only")).toHaveAttribute("aria-pressed", "true");
 		await expect(regimeBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(icSlider).toHaveAttribute("aria-valuetext", initialMonthText);
 
@@ -552,8 +552,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("study-scope-row-2026-05")).toContainText("待对照");
 		await expect(page.getByTestId("study-scope-row-2026-05")).not.toContainText("0.000");
 
-		await page.getByTestId("study-scope-toggle-failed_only_2of3").click();
-		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("本次未纳入 · 原读数为正");
+		await page.getByTestId("study-scope-toggle-failed_only").click();
+		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("本次未纳入 · 方向校正后读数为正");
 		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("+0.100");
 		await expect(page.getByTestId("study-scope-ratio-badge")).toContainText("2 / 3");
 		await expectNoSeriousA11yBothThemes(page);
@@ -562,7 +562,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const topicGroup = page.getByTestId("strategy-library-topic-small-cap-quality-rev");
 		await expect(topicGroup).toBeVisible();
 		await expect(topicGroup).toContainText("2 / 3");
-		await expect(topicGroup).toContainText("剔除正例月");
+		await expect(topicGroup).toContainText("仅纳入方向校正后失效月");
 		await expect(page.getByTestId("study-bookmark-study-n3-crash-3of3-2026-06")).toHaveAttribute(
 			"href",
 			"/research/factors?month=2026-06&studyId=study-n3-crash-3of3",

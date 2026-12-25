@@ -163,9 +163,9 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 
 	it("toggles 3/3 vs 2/3 validation scope keeping positive month in-place and rendering 待对照 for null post_filter_ic", async () => {
 		const user = userEvent.setup();
-		let currentScope: "all_crash_3of3" | "failed_only_2of3" = "all_crash_3of3";
+		let currentScope: "all_target_regime" | "failed_only" = "all_target_regime";
 
-		const makeDraft = (scope: "all_crash_3of3" | "failed_only_2of3") => ({
+		const makeDraft = (scope: "all_target_regime" | "failed_only") => ({
 			study_id: "study-small-cap-3of3",
 			preset_key: "small-cap-quality-rev",
 			formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
@@ -186,9 +186,9 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 			scope_evaluation: {
 				validation_scope: scope,
 				total_count: 3,
-				included_count: scope === "failed_only_2of3" ? 2 : 3,
-				scope_ratio_label: scope === "failed_only_2of3" ? "仅验证失效月 2 / 3" : "全部急跌月 3 / 3",
-				mean_included_ic: scope === "failed_only_2of3" ? -0.055 : -0.003,
+				included_count: scope === "failed_only" ? 2 : 3,
+				scope_ratio_label: scope === "failed_only" ? "仅验证失效月 2 / 3" : "全部急跌月 3 / 3",
+				mean_included_ic: scope === "failed_only" ? -0.055 : -0.003,
 				mean_post_filter_ic: 0.018,
 				rows: [
 					{
@@ -212,8 +212,8 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 						raw_ic: 0.1,
 						post_filter_ic: null,
 						regime: "急跌",
-						included: scope !== "failed_only_2of3",
-						exclusion_reason: scope === "failed_only_2of3" ? "本次未纳入 · 原读数为正" : null,
+						included: scope !== "failed_only",
+						exclusion_reason: scope === "failed_only" ? "本次未纳入 · 原读数为正" : null,
 					},
 				],
 			},
@@ -224,7 +224,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 				HttpResponse.json({ data: { drafts: [makeDraft(currentScope)] } }),
 			),
 			http.put("/api/v1/research/study-drafts/:studyId", async ({ request }) => {
-				const body = (await request.json()) as { validation_scope?: "all_crash_3of3" | "failed_only_2of3" };
+				const body = (await request.json()) as { validation_scope?: "all_target_regime" | "failed_only" };
 				if (body.validation_scope) currentScope = body.validation_scope;
 				return HttpResponse.json({ data: makeDraft(currentScope) });
 			}),
@@ -237,7 +237,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(screen.getByTestId("study-scope-row-2026-06")).not.toHaveTextContent("0.000");
 
 		// Switch from 3/3 to 2/3
-		await user.click(screen.getByTestId("study-scope-toggle-failed_only_2of3"));
+		await user.click(screen.getByTestId("study-scope-toggle-failed_only"));
 
 		await waitFor(() => {
 			expect(screen.getByTestId("study-scope-row-2026-09")).toHaveTextContent("本次未纳入 · 原读数为正");
@@ -272,7 +272,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 										cost_bps: 15,
 										question_type: "crash_breadth",
 										regime_highlight: "急跌",
-										validation_scope: "all_crash_3of3",
+										validation_scope: "all_target_regime",
 										ablated_months: [],
 										observation_months: ["2026-03", "2026-06", "2026-09"],
 										active_month: "2026-09",
@@ -301,7 +301,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 							cost_bps: 15,
 							question_type: "crash_breadth",
 							regime_highlight: "急跌",
-							validation_scope: "all_crash_3of3",
+							validation_scope: "all_target_regime",
 							ablated_months: [],
 							observation_months: ["2026-03", "2026-06", "2026-09"],
 							active_month: "2026-09",
@@ -320,7 +320,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" />);
 		const createBtn = await screen.findByTestId("study-draft-create-initial");
 		await user.click(createBtn);
-		expect(await screen.findByTestId("study-scope-ratio-badge")).toHaveTextContent("全部急跌月 3 / 3");
+		expect(await screen.findByTestId("study-scope-ratio-badge")).toHaveTextContent("全部目标环境月");
 	});
 
 	it("groups study drafts by factor topic on Strategy Library with scope, exclusion condition, month bookmarks & historical banner", async () => {
@@ -342,7 +342,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 								cost_bps: 15,
 								question_type: "crash_breadth",
 								regime_highlight: "急跌",
-								validation_scope: "all_crash_3of3",
+								validation_scope: "all_target_regime",
 								ablated_months: [],
 								observation_months: ["2026-03", "2026-06", "2026-09"],
 								active_month: "2026-09",
@@ -362,7 +362,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 								cost_bps: 15,
 								question_type: "crash_breadth",
 								regime_highlight: "急跌",
-								validation_scope: "failed_only_2of3",
+								validation_scope: "failed_only",
 								ablated_months: ["2026-02", "2026-08"],
 								observation_months: ["2026-03", "2026-06", "2026-09"],
 								active_month: "2026-03",
@@ -382,9 +382,9 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 
 		expect(screen.getByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
 		const topicGroup = await screen.findByTestId("strategy-library-topic-small-cap-quality-rev");
-		expect(topicGroup).toHaveTextContent("全部急跌月 3 / 3");
-		expect(topicGroup).toHaveTextContent("仅验证失效月 2 / 3");
-		expect(topicGroup).toHaveTextContent("剔除正例月");
+		expect(topicGroup).toHaveTextContent("全部目标环境月");
+		expect(topicGroup).toHaveTextContent("仅验证失效月");
+		expect(topicGroup).toHaveTextContent("仅纳入方向校正后失效月");
 		expect(topicGroup).toHaveTextContent("2026-02、2026-08");
 		const monthBookmark = screen.getByTestId("study-bookmark-study-sc-3of3-2026-09");
 		expect(monthBookmark).toHaveAttribute("href", "/research/factors?month=2026-09&studyId=study-sc-3of3");

@@ -194,10 +194,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						<Link
 							to="/instruments/$id"
 							params={{ id: String(row.instrument_id) }}
-							search={{
-								tab: "chart",
-								...(data?.trade_date ? { observeDate: data.trade_date } : {}),
-							}}
+							search={{ tab: "chart" }}
 							className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 						>
 							{row.name}
@@ -272,7 +269,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 					),
 			},
 		],
-		[data?.trade_date],
+		[],
 	);
 
 	if (query.isLoading) {
@@ -296,6 +293,12 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 				<div className="flex flex-wrap items-center gap-3">
 					<span className="font-medium text-(--color-foreground)">申万一级行业热力图</span>
 					<span className="font-data text-(--color-foreground-tertiary)">交易日 {data?.trade_date ?? "—"}</span>
+					{data && (
+						<span data-testid="industry-formal-breadth" className="font-data text-(--color-foreground-secondary)">
+							正式行业 {data.advancing_formal_count}/{data.effective_formal_count}
+							{data.effective_formal_count < data.expected_formal_count ? `（应有 ${data.expected_formal_count}）` : ""}
+						</span>
+					)}
 					{selectedIndustry && !drilledIndustry && (
 						<span
 							data-testid="industry-selected-badge"
@@ -411,6 +414,23 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 							</strong>
 						</span>
 					</div>
+				</div>
+			)}
+
+			{data?.unclassified_summary && data.unclassified_summary.stock_count > 0 && (
+				<div
+					data-testid="industry-unclassified-summary"
+					className="flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-dashed border-(--color-border) bg-(--color-surface-strip) px-3 py-1.5 text-xs text-(--color-foreground-secondary)"
+				>
+					<span className="font-medium text-(--color-foreground)">
+						未分类证券 {data.unclassified_summary.stock_count} 只
+					</span>
+					{(data.unclassified_summary.sample_tickers?.length ?? 0) > 0 && (
+						<span className="font-data text-(--color-foreground-tertiary)">
+							{(data.unclassified_summary.sample_tickers ?? []).slice(0, 6).join("、")}
+						</span>
+					)}
+					<span className="text-(--color-foreground-tertiary)">{data.unclassified_summary.reason}</span>
 				</div>
 			)}
 

@@ -209,7 +209,7 @@ def test_domain_memory_schemas_are_100pct_isomorphic_with_workstation_baseline()
     try:
         initialize_workstation_storage(auth_pool)
         auth_conn = auth_pool.get_connection()
-        assert auth_conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert auth_conn.execute("PRAGMA user_version").fetchone()[0] == 9
 
         auth_tables = {
             str(r[0])
@@ -313,7 +313,7 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
     try:
         ws_db = container.get(WorkstationDatabase)
         assert ws_db.schema_initialized is True
-        assert ws_db.pool.user_version() == 8
+        assert ws_db.pool.user_version() == 9
 
         ddl_calls: list[str] = []
         ddl_re = re.compile(r"^\s*(?:CREATE|ALTER|DROP)\b", re.IGNORECASE)

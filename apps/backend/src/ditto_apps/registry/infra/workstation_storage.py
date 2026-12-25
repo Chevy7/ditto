@@ -36,7 +36,14 @@ __all__ = [
 ]
 
 WORKSTATION_BASELINE_VERSION: Final[int] = 8
-WORKSTATION_SCHEMA_VERSION: Final[int] = 8
+WORKSTATION_SCHEMA_VERSION: Final[int] = 9
+
+_V8_TO_V9_SCOPE_MAP: Final[dict[str, str]] = {
+    "all_crash_3of3": "all_target_regime",
+    "failed_only_2of3": "failed_only",
+    "inversion_pair": "inversion_pair",
+    "full": "full",
+}
 
 
 def _load_workstation_schema_sql() -> str:
@@ -64,14 +71,17 @@ def create_pre_migration_online_backup(
 
     Uses ``sqlite3.Connection.backup()`` outside any migration transaction, checks
     ``PRAGMA integrity_check`` on the backup copy, writes ``<backup>.sha256``,
-    and fsyncs both files.
+    and fsyncs both files. Never overwrites an existing backup file.
     """
     backup_dir = db_path.parent / "pre_migration_backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_path = (
-        backup_dir / f"{db_path.stem}_v{from_version}_to_v{to_version}_{stamp}.sqlite"
-    )
+    stem = f"{db_path.stem}_v{from_version}_to_v{to_version}_{stamp}"
+    backup_path = backup_dir / f"{stem}.sqlite"
+    suffix = 1
+    while backup_path.exists():
+        backup_path = backup_dir / f"{stem}_{suffix}.sqlite"
+        suffix += 1
     sha_path = Path(f"{backup_path}.sha256")
 
     with (
@@ -105,19 +115,127 @@ def create_pre_migration_online_backup(
     return backup_path, sha256
 
 
+def _apply_v8_to_v9(conn: sqlite3.Connection) -> None:
+    """Migrate ``research_study_draft.validation_scope`` enum inside one transaction."""
+    existing = conn.execute(
+        "SELECT name FROM sqlite_master "
+        "WHERE type = 'table' AND name = 'research_study_draft'"
+    ).fetchone()
+    if existing is None:
+        raise SQLiteMigrationError(
+            "v8 -> v9 migration requires table research_study_draft"
+        )
+
+    distinct_scopes = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT DISTINCT validation_scope FROM research_study_draft "
+            "ORDER BY validation_scope"
+        ).fetchall()
+    ]
+    unexpected = [s for s in distinct_scopes if s not in _V8_TO_V9_SCOPE_MAP]
+    if unexpected:
+        raise SQLiteMigrationError(
+            f"v8 -> v9 migration aborted: unexpected validation_scope value(s): "
+            f"{unexpected}"
+        )
+
+    conn.execute("DROP TABLE IF EXISTS research_study_draft__v9_new")
+    conn.execute(
+        """
+        CREATE TABLE research_study_draft__v9_new (
+            study_id TEXT PRIMARY KEY,
+            preset_key TEXT NOT NULL,
+            formula TEXT NOT NULL,
+            universe_scope TEXT NOT NULL,
+            date_start TEXT NOT NULL,
+            date_end TEXT NOT NULL,
+            cost_bps REAL NOT NULL,
+            question_type TEXT NOT NULL CHECK (
+                question_type IN (
+                    'crash_breadth', 'holding_inversion', 'concentration', 'custom'
+                )
+            ),
+            regime_highlight TEXT,
+            validation_scope TEXT NOT NULL CHECK (
+                validation_scope IN (
+                    'all_target_regime', 'failed_only', 'inversion_pair', 'full'
+                )
+            ),
+            ablated_months_json TEXT NOT NULL DEFAULT '[]'
+                CHECK (json_valid(ablated_months_json)),
+            observation_months_json TEXT NOT NULL DEFAULT '[]'
+                CHECK (json_valid(observation_months_json)),
+            active_month TEXT,
+            trial_max_weight REAL,
+            checked_at TEXT,
+            origin_snapshot_json TEXT NOT NULL DEFAULT '{}'
+                CHECK (json_valid(origin_snapshot_json)),
+            updated_at TEXT NOT NULL
+        ) STRICT
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO research_study_draft__v9_new (
+            study_id, preset_key, formula, universe_scope, date_start, date_end,
+            cost_bps, question_type, regime_highlight, validation_scope,
+            ablated_months_json, observation_months_json, active_month,
+            trial_max_weight, checked_at, origin_snapshot_json, updated_at
+        )
+        SELECT
+            study_id, preset_key, formula, universe_scope, date_start, date_end,
+            cost_bps, question_type, regime_highlight,
+            CASE validation_scope
+                WHEN 'all_crash_3of3' THEN 'all_target_regime'
+                WHEN 'failed_only_2of3' THEN 'failed_only'
+                ELSE validation_scope
+            END,
+            ablated_months_json, observation_months_json, active_month,
+            trial_max_weight, checked_at, origin_snapshot_json, updated_at
+        FROM research_study_draft
+        """
+    )
+    conn.execute("DROP TABLE research_study_draft")
+    conn.execute(
+        "ALTER TABLE research_study_draft__v9_new RENAME TO research_study_draft"
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_research_study_draft_preset_updated
+            ON research_study_draft(preset_key, updated_at DESC)
+        """
+    )
+
+
+def workstation_fresh_baseline_migration() -> SQLiteMigration:
+    """Return single-step STRICT baseline migration for fresh v0 DBs (0 -> v9)."""
+    return SQLiteMigration(
+        version=WORKSTATION_SCHEMA_VERSION,
+        name="workstation_strict_baseline_v9",
+        sql=_load_workstation_schema_sql(),
+    )
+
+
 def workstation_sqlite_migrations() -> tuple[SQLiteMigration, ...]:
-    """Return single-step STRICT baseline migration for ``workstation.sqlite`` (v8)."""
+    """Return contiguous STRICT migrations for ``workstation.sqlite`` (v8 -> v9)."""
     return (
         SQLiteMigration(
             version=WORKSTATION_BASELINE_VERSION,
             name="workstation_strict_baseline_v8",
             sql=_load_workstation_schema_sql(),
         ),
+        SQLiteMigration(
+            version=WORKSTATION_SCHEMA_VERSION,
+            name="v9_study_validation_scope_contract",
+            apply=_apply_v8_to_v9,
+            disable_foreign_keys=True,
+        ),
     )
 
 
 def initialize_workstation_storage(pool: SQLitePool) -> None:
-    """Apply the single-step STRICT baseline (and future upgrades) to workstation DB."""
+    """Apply fresh v0->v9 baseline or transactional v8->v9 upgrade with backup."""
     migrations = workstation_sqlite_migrations()
     baseline_version = migrations[0].version
     target_version = migrations[-1].version
@@ -135,7 +253,11 @@ def initialize_workstation_storage(pool: SQLitePool) -> None:
             from_version=current_version,
             to_version=target_version,
         )
-    run_sqlite_migrations(conn, migrations)
+    run_sqlite_migrations(
+        conn,
+        migrations,
+        fresh_baseline_migration=workstation_fresh_baseline_migration(),
+    )
 
 
 class WorkstationStorageProvider(Provider):

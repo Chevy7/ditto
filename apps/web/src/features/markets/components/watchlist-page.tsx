@@ -241,8 +241,7 @@ export function WatchlistPage({
 
 	const openSelectedInstrument = useCallback(() => {
 		if (selectedId === null) return;
-		const quoteItem = quoteByInstrument.get(selectedId);
-		const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
+		const observeDate = mode === "common_date" ? commonTradeDate : null;
 		useNavigationTrailStore.getState().pushFrame({
 			route: "/markets/watchlist",
 			label: "自选清单",
@@ -254,7 +253,7 @@ export function WatchlistPage({
 			params: { id: String(selectedId) },
 			search: { tab: "chart", ...(observeDate ? { observeDate } : {}) },
 		});
-	}, [commonTradeDate, mode, navigate, quoteByInstrument, selectedId]);
+	}, [commonTradeDate, mode, navigate, selectedId]);
 
 	useEffect(() => {
 		if (activeOverlay !== null || nextDayPlanDrawerOpen || ids.length === 0) return;

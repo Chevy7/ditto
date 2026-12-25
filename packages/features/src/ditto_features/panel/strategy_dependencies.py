@@ -213,6 +213,8 @@ def _extract_universe_and_regime_datasets(
         deps.add("fin_earnings_events")
     if spec.regime.macro_regime_filter != "none":
         deps.add("macro_cn_indicator_vintages")
+        deps.add("idx_valuation_daily")
+        deps.add("rate_cn_yield_daily")
     if (
         spec.regime.benchmark_ma_window is not None
         or spec.regime.macro_regime_filter == "risk_on_only"

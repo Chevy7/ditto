@@ -193,7 +193,7 @@ def _seed_n3c_tables(research_store: SqliteResearchWorkspaceStore) -> None:
             cost_bps=15.0,
             question_type="crash_breadth",
             regime_highlight="crash",
-            validation_scope="failed_only_2of3",
+            validation_scope="failed_only",
             ablated_months_json='["2026-02","2026-07"]',
             observation_months_json='["2026-03","2026-09"]',
             active_month="2026-09",
@@ -302,7 +302,7 @@ def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
 
         draft = r_research.get_study_draft("study-1")
         assert draft is not None
-        assert draft.validation_scope == "failed_only_2of3"
+        assert draft.validation_scope == "failed_only"
         assert draft.active_month == "2026-09"
 
         hyps = r_research.list_falsified_hypotheses()

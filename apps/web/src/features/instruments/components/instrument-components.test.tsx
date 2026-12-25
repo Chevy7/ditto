@@ -58,7 +58,7 @@ describe("InstrumentMetaStrip", () => {
 
 	it("只显示公开 metadata 合同提供的身份字段", async () => {
 		render(<InstrumentMetaStrip id="1000001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("交易中")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("正常上市")).resolves.toBeInTheDocument();
 		await expect(screen.findByText("2001-08-27")).resolves.toBeInTheDocument();
 		expect(screen.queryByText("白酒")).not.toBeInTheDocument();
 	});

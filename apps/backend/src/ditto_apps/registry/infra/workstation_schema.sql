@@ -1,6 +1,6 @@
--- Ditto RPO=0 Workstation Pure Baseline Schema (PRAGMA user_version = 8)
+-- Ditto RPO=0 Workstation Pure Baseline Schema (PRAGMA user_version = 9)
 -- 52 ISO/IEC 11179-5 singular STRICT tables (8 WITHOUT ROWID) + 58 explicit indexes.
--- Single-step baseline schema (0 -> 8); historical versions 1..7 fail closed.
+-- Fresh baseline (0 -> 9); active v8 -> v9 transactional upgrade; v1..v7 fail closed.
 
 CREATE TABLE IF NOT EXISTS account_period_review (
     review_id TEXT PRIMARY KEY,
@@ -311,7 +311,7 @@ CREATE TABLE IF NOT EXISTS research_study_draft (
     regime_highlight TEXT,
     validation_scope TEXT NOT NULL CHECK (
         validation_scope IN (
-            'all_crash_3of3', 'failed_only_2of3', 'inversion_pair', 'full'
+            'all_target_regime', 'failed_only', 'inversion_pair', 'full'
         )
     ),
     ablated_months_json TEXT NOT NULL DEFAULT '[]'

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 5b438f4303bd745e1b48c31ab857456919a6d60bff732667c3009b6c63b65444
+ * Schema SHA-256: aa1d416d7e458d73eb9b52abf80937f2b6dac4f3f7b6c5f1c5dcd33f0b901185
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -11291,8 +11291,20 @@ export interface components {
          * @description Q1: CSI300 ERP 10Y percentile bands and current percentile rank.
          */
         ErpBandQuadrantResponse: {
+            /**
+             * Calendar Obs Count
+             * @default 0
+             */
+            calendar_obs_count: number;
+            /** Coverage Ratio */
+            coverage_ratio?: number | null;
             /** Current Percentile Rank */
             current_percentile_rank?: number | null;
+            /**
+             * Effective Obs Count
+             * @default 0
+             */
+            effective_obs_count: number;
             /** Index Code */
             index_code: string;
             /** Latest Cn 10Y Yield */
@@ -13341,17 +13353,39 @@ export interface components {
          * @description Full response payload for ``GET /api/v1/markets/industry-heatmap``.
          */
         IndustryHeatmapResponse: {
+            /**
+             * Advancing Formal Count
+             * @default 0
+             */
+            advancing_formal_count: number;
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Data Available */
             data_available: boolean;
+            /**
+             * Effective Formal Count
+             * @default 0
+             */
+            effective_formal_count: number;
+            /**
+             * Expected Formal Count
+             * @default 31
+             */
+            expected_formal_count: number;
             /** Industries */
             industries?: components["schemas"]["IndustryHeatmapGroupResponse"][];
+            /** Top Formal Change Rate */
+            top_formal_change_rate?: number | null;
+            /** Top Formal Industry Code */
+            top_formal_industry_code?: string | null;
+            /** Top Formal Industry Name */
+            top_formal_industry_name?: string | null;
             /** Total Amount */
             total_amount: number;
             /** Total Circ Mv */
             total_circ_mv: number;
             /** Trade Date */
             trade_date?: string | null;
+            unclassified_summary?: components["schemas"]["IndustryUnclassifiedSummaryResponse"] | null;
         };
         /**
          * IndustryLiquidityItemResponse
@@ -13368,6 +13402,26 @@ export interface components {
             total_position_value: number;
             /** Weighted Avg Days */
             weighted_avg_days: number | null;
+        };
+        /**
+         * IndustryUnclassifiedSummaryResponse
+         * @description Securities lacking a PIT Shenwan L1 mapping (excluded from formal ranks).
+         */
+        IndustryUnclassifiedSummaryResponse: {
+            /**
+             * Reason
+             * @default 缺少申万一级行业区间映射
+             */
+            reason: string;
+            /** Sample Tickers */
+            sample_tickers?: string[];
+            /**
+             * Stock Count
+             * @default 0
+             */
+            stock_count: number;
+            /** Weighted Change Rate */
+            weighted_change_rate?: number | null;
         };
         /**
          * IngestionTelemetryResponse
@@ -15447,15 +15501,31 @@ export interface components {
         };
         /**
          * MonthlyIcPointResponse
-         * @description Calendar month average IC cell.
+         * @description Calendar month average IC cell with independent D1 benchmark regime metadata.
          */
         MonthlyIcPointResponse: {
+            /** Benchmark Code */
+            benchmark_code?: string | null;
+            /** Benchmark Max Drawdown */
+            benchmark_max_drawdown?: number | null;
+            /** Benchmark Return */
+            benchmark_return?: number | null;
             /** Days */
             days: number;
             /** Mean Ic */
             mean_ic: number;
             /** Month */
             month: number;
+            /** Q4 Return */
+            q4_return?: number | null;
+            /** Q5 Return */
+            q5_return?: number | null;
+            /** Regime */
+            regime?: string | null;
+            /** Regime Reason */
+            regime_reason?: string | null;
+            /** Rule Version */
+            rule_version?: string | null;
             /** Year */
             year: number;
         };
@@ -18671,6 +18741,11 @@ export interface components {
             question_type: components["schemas"]["StudyQuestionTypeLiteral"];
             /** Regime Highlight */
             regime_highlight: string | null;
+            /**
+             * Requires Reevaluation
+             * @default false
+             */
+            requires_reevaluation: boolean;
             scope_evaluation?: components["schemas"]["StudyValidationScopeEvaluationResponse"] | null;
             /** Start Date */
             start_date: string;
@@ -20859,45 +20934,91 @@ export interface components {
             version: number;
         };
         /** @enum {string} */
+        StudyFailureStatusLiteral: "failed" | "non_failed_zero" | "passed" | "pending";
+        /** @enum {string} */
         StudyQuestionTypeLiteral: "crash_breadth" | "holding_inversion" | "concentration" | "custom";
         /**
          * StudyValidationScopeEvaluationResponse
-         * @description Evaluated 3/3 vs 2/3 validation scope summary.
+         * @description Evaluated validation scope summary with dynamic ``N / E / K / L`` counts.
          */
         StudyValidationScopeEvaluationResponse: {
+            /** Coverage Ratio Label */
+            coverage_ratio_label: string;
+            /**
+             * Direction Sign
+             * @enum {integer}
+             */
+            direction_sign: 1 | -1;
+            /** Eligible Regime Month Count */
+            eligible_regime_month_count: number;
             /** Included Count */
             included_count: number;
+            /** Included Month Count */
+            included_month_count: number;
+            /** Is Empty Scope */
+            is_empty_scope: boolean;
+            /** Mean Ic Delta */
+            mean_ic_delta: number | null;
             /** Mean Included Ic */
             mean_included_ic: number | null;
             /** Mean Post Filter Ic */
             mean_post_filter_ic: number | null;
+            /** Paired Post Filter Month Count */
+            paired_post_filter_month_count: number;
+            /** Paired Ratio Label */
+            paired_ratio_label: string;
             /** Rows */
             rows: components["schemas"]["StudyValidationScopeRowResponse"][];
+            /** Rule Version */
+            rule_version: string | null;
             /** Scope Ratio Label */
             scope_ratio_label: string;
+            /** Target Regime */
+            target_regime: string;
             /** Total Count */
             total_count: number;
+            /** Total Month Count */
+            total_month_count: number;
+            /** Undetermined Count */
+            undetermined_count: number;
             validation_scope: components["schemas"]["StudyValidationScopeLiteral"];
         };
         /** @enum {string} */
-        StudyValidationScopeLiteral: "all_crash_3of3" | "failed_only_2of3" | "inversion_pair" | "full";
+        StudyValidationScopeLiteral: "all_target_regime" | "failed_only" | "inversion_pair" | "full";
         /**
          * StudyValidationScopeRowResponse
-         * @description One monthly validation row preserving excluded positive months in-place.
+         * @description One monthly validation row preserving excluded months in-place.
          */
         StudyValidationScopeRowResponse: {
+            /** Benchmark Max Drawdown */
+            benchmark_max_drawdown: number | null;
+            /** Benchmark Return */
+            benchmark_return: number | null;
+            /** Calibrated Ic */
+            calibrated_ic: number | null;
             /** Exclusion Reason */
             exclusion_reason: string | null;
+            failure_status: components["schemas"]["StudyFailureStatusLiteral"];
             /** Included */
             included: boolean;
+            /** Is Inverted */
+            is_inverted: boolean | null;
             /** Month */
             month: string;
             /** Post Filter Ic */
             post_filter_ic: number | null;
+            /** Q4 Return */
+            q4_return: number | null;
+            /** Q5 Return */
+            q5_return: number | null;
             /** Raw Ic */
-            raw_ic: number;
+            raw_ic: number | null;
             /** Regime */
             regime: string | null;
+            /** Regime Reason */
+            regime_reason: string | null;
+            /** Trading Days */
+            trading_days: number | null;
         };
         /**
          * StyleAttributionResponse
@@ -20969,6 +21090,12 @@ export interface components {
             /** Anomalies */
             anomalies: components["schemas"]["DQAnomalyResponse"][];
             /**
+             * Blocking Unresolved Count
+             * @description Count of unresolved L1_REJECT_WRITE / L2_QUARANTINE_ROW anomalies
+             * @default 0
+             */
+            blocking_unresolved_count: number;
+            /**
              * Core Backup Estimated Bytes
              * @description Pre-compression size of the databases in a core hot backup now
              */
@@ -21008,6 +21135,18 @@ export interface components {
             overall_status: "healthy" | "degraded" | "critical";
             /** Recommended Action */
             recommended_action?: string | null;
+            /**
+             * Returned Sample Count
+             * @description Number of anomaly rows returned in this bounded sample
+             * @default 0
+             */
+            returned_sample_count: number;
+            /**
+             * Sample Limit
+             * @description Maximum number of anomaly rows returned in this sample
+             * @default 100
+             */
+            sample_limit: number;
             scheduler?: components["schemas"]["SchedulerHealthResponse"] | null;
             /**
              * Service Alive
@@ -21025,6 +21164,12 @@ export interface components {
              * @description Independent per-strategy EOD signal gate verdicts
              */
             strategy_gate_decisions?: components["schemas"]["StrategyGateDecisionResponse"][];
+            /**
+             * Total Unresolved Count
+             * @description Count of all unresolved DQ anomalies across the catalog
+             * @default 0
+             */
+            total_unresolved_count: number;
             /** Upstream Sources */
             upstream_sources: components["schemas"]["UpstreamSourceStatusResponse"][];
             /** Use Readiness */
@@ -23087,6 +23232,14 @@ export interface components {
         WaveHealthSummaryResponse: {
             /** Cron */
             cron: string;
+            /**
+             * Cutoff Status
+             * @default unknown
+             * @enum {string}
+             */
+            cutoff_status: "pending_window" | "ready" | "caught_up" | "overdue" | "unknown";
+            /** Expected Business Date */
+            expected_business_date?: string | null;
             /** Failed Datasets */
             failed_datasets?: string[];
             /** Label */

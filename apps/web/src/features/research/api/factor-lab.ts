@@ -108,6 +108,14 @@ export type FactorMonthlyIcPoint = {
 	readonly month: number;
 	readonly days: number;
 	readonly meanIc: number;
+	readonly benchmarkCode?: string | null | undefined;
+	readonly ruleVersion?: string | null | undefined;
+	readonly regime?: string | null | undefined;
+	readonly regimeReason?: string | null | undefined;
+	readonly benchmarkReturn?: number | null | undefined;
+	readonly benchmarkMaxDrawdown?: number | null | undefined;
+	readonly q4Return?: number | null | undefined;
+	readonly q5Return?: number | null | undefined;
 };
 
 export type FactorQuantileSummary = {
@@ -418,6 +426,14 @@ export async function evaluateFactorExpression(
 			month: p.month,
 			days: p.days,
 			meanIc: p.mean_ic,
+			benchmarkCode: p.benchmark_code ?? null,
+			ruleVersion: p.rule_version ?? null,
+			regime: p.regime ?? null,
+			regimeReason: p.regime_reason ?? null,
+			benchmarkReturn: p.benchmark_return ?? null,
+			benchmarkMaxDrawdown: p.benchmark_max_drawdown ?? null,
+			q4Return: p.q4_return ?? null,
+			q5Return: p.q5_return ?? null,
 		})),
 		annualIcMatrix: (dto.annual_ic_matrix ?? []).map((row) => ({
 			year: row.year,

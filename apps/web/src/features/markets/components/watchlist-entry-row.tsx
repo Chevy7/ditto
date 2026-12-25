@@ -128,8 +128,11 @@ export function WatchlistEntryRow({
 	}
 
 	const instrument = entry.data;
-	const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
-	const linkSearch = observeDate && quoteItem?.close != null ? ({ tab: "chart", observeDate } as const) : undefined;
+	const observeDate = mode === "common_date" ? commonTradeDate : null;
+	const linkSearch =
+		mode === "common_date" && observeDate && quoteItem?.close != null
+			? ({ tab: "chart", observeDate } as const)
+			: undefined;
 	const linkedPlanProgressLabel = syncedPlan
 		? formatPlanProgressShort(syncedPlan.progress)
 		: sqliteItem?.today_plan_progress

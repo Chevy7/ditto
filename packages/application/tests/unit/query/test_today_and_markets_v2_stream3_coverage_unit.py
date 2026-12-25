@@ -1450,7 +1450,10 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
         partition_key="2026",
     )
     hm_unclass = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
-    assert hm_unclass.industries[0].industry_code == "UNCLASSIFIED"
+    assert hm_unclass.industries == ()
+    assert hm_unclass.top_formal_industry_code is None
+    assert hm_unclass.unclassified_summary is not None
+    assert hm_unclass.unclassified_summary.stock_count >= 1
 
     # Classified members: missing_quote (pre_close=0), active, flat_zero, suspended,
     # and missing_quote (no quote row for 1_000_005)

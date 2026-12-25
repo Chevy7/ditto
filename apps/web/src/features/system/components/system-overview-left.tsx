@@ -170,8 +170,10 @@ export function SystemOverviewLeft({
 					<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 						<span className="font-medium text-(--text-secondary)">现在能做什么</span>
 						<span className="font-data tabular-nums text-(--text-tertiary)">
-							最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 表 · {health.anomalies.length}{" "}
-							隔离 · {health.drift_logs.length} 漂移
+							最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 表 ·{" "}
+							{health.blocking_unresolved_count ?? 0} 阻塞 / {health.total_unresolved_count ?? health.anomalies.length}{" "}
+							未结（展示 {health.returned_sample_count ?? health.anomalies.length}/{health.sample_limit ?? 100}）·{" "}
+							{health.drift_logs.length} 漂移
 						</span>
 					</div>
 					<p className="ditto-verdict mt-1 text-(--text-primary)">{hero.headline}</p>
@@ -301,7 +303,23 @@ export function SystemOverviewLeft({
 												)}
 											</td>
 											<td className="px-2 py-2 font-data tabular-nums text-(--text-secondary)">
-												{wave.schedule_time_shanghai}
+												<div>{wave.schedule_time_shanghai}</div>
+												{wave.expected_business_date && (
+													<div className="text-(--text-tertiary)">
+														应到 {wave.expected_business_date}
+														{wave.cutoff_status && wave.cutoff_status !== "unknown"
+															? ` · ${
+																	wave.cutoff_status === "pending_window"
+																		? "待窗口"
+																		: wave.cutoff_status === "ready"
+																			? "已就绪"
+																			: wave.cutoff_status === "caught_up"
+																				? "已补齐"
+																				: "已逾期"
+																}`
+															: ""}
+													</div>
+												)}
 											</td>
 											<td className="px-2 py-2">
 												<StatusBadge

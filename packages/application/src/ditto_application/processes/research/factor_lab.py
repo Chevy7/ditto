@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal, Protocol
 
+from ditto_analysis.research.benchmark_regime import (
+    MonthlyBenchmarkRegime,
+    classify_monthly_benchmark_regimes,
+)
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.reference.store import ReferenceStore
 from ditto_features.custom_factors import CustomFactorRow, ExternalAlphaSignalRow
 from ditto_features.errors import FactorValidationError
 from ditto_features.evaluation.practical_diagnostics import (
@@ -205,9 +211,81 @@ class FactorLabApplicationService:
         *,
         factor_lab: FactorLabService,
         factor_combiner: FactorCombinerService,
+        lake_query: LakeQueryService | None = None,
+        reference_store: ReferenceStore | None = None,
     ) -> None:
         self._lab = factor_lab
         self._combiner = factor_combiner
+        self._lake_query = lake_query
+        self._reference_store = reference_store
+
+    def compute_monthly_regimes(
+        self,
+        *,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+        benchmark_code: str = "000300.SH",
+    ) -> dict[str, MonthlyBenchmarkRegime]:
+        """Compute PIT monthly benchmark regimes under ``regime_rule_v1``."""
+        if self._lake_query is None or self._reference_store is None:
+            return {}
+        code = benchmark_code.strip() or "000300.SH"
+        bench_iid = self._reference_store.resolve_instrument_id(code)
+        if bench_iid is None:
+            return {}
+        # Fetch 45 days before start_date so first evaluation month has prior anchor.
+        fetch_start = start_date - timedelta(days=45)
+        frame = self._lake_query.query(
+            "idx_bar_daily",
+            clock=clock,
+            start_date=fetch_start,
+            end_date=min(end_date, clock.as_of_date),
+            instrument_ids=[bench_iid],
+        )
+        if frame.is_empty():
+            return {}
+        bars: list[tuple[date, float]] = []
+        for td, close_val in frame.select(["trade_date", "close"]).iter_rows():
+            if isinstance(td, date) and close_val is not None:
+                bars.append((td, float(close_val)))
+        # Derive closed natural months from SSE trading calendar when available.
+        closed_months: frozenset[str] | None = None
+        list_days = getattr(self._reference_store, "list_trading_days", None)
+        if callable(list_days):
+            end_cal = min(end_date, clock.as_of_date)
+            # Peek past end_cal to next month start so month-end holidays stay closed.
+            next_y, next_m = (
+                (end_cal.year + 1, 1)
+                if end_cal.month == 12
+                else (end_cal.year, end_cal.month + 1)
+            )
+            peek_end = date(next_y, next_m, 1) + timedelta(days=10)
+            open_days = list_days(fetch_start, peek_end)
+            last_open_by_ym: dict[str, date] = {}
+            for od in open_days:
+                if isinstance(od, date):
+                    ym_key = f"{od.year:04d}-{od.month:02d}"
+                    prev_od = last_open_by_ym.get(ym_key)
+                    if prev_od is None or od > prev_od:
+                        last_open_by_ym[ym_key] = od
+            closed_months = frozenset(
+                ym_key
+                for ym_key, last_od in last_open_by_ym.items()
+                if (
+                    last_od < clock.as_of_date
+                    if clock.phase == "PRE_OPEN"
+                    else last_od <= clock.as_of_date
+                )
+            )
+        regimes = classify_monthly_benchmark_regimes(
+            bars,
+            benchmark_code=code,
+            as_of_date=clock.as_of_date,
+            phase=clock.phase,
+            closed_months=closed_months,
+        )
+        return {item.month: item for item in regimes}
 
     def get_schema_dictionary(
         self,

@@ -111,6 +111,9 @@ class ErpBandQuadrantResponse(BaseModel):
     p50: float | None = None
     p80: float | None = None
     current_percentile_rank: float | None = None
+    effective_obs_count: int = 0
+    calendar_obs_count: int = 0
+    coverage_ratio: float | None = None
     points: list[ErpBandPointResponse] = Field(default_factory=list)
 
 
@@ -305,6 +308,17 @@ class IndustryHeatmapGroupResponse(BaseModel):
     constituents: list[IndustryHeatmapConstituentResponse] = Field(default_factory=list)
 
 
+class IndustryUnclassifiedSummaryResponse(BaseModel):
+    """Securities lacking a PIT Shenwan L1 mapping (excluded from formal ranks)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    stock_count: int = 0
+    sample_tickers: list[str] = Field(default_factory=list)
+    weighted_change_rate: float | None = None
+    reason: str = "缺少申万一级行业区间映射"
+
+
 class IndustryHeatmapResponse(BaseModel):
     """Full response payload for ``GET /api/v1/markets/industry-heatmap``."""
 
@@ -316,6 +330,13 @@ class IndustryHeatmapResponse(BaseModel):
     total_amount: float
     total_circ_mv: float
     industries: list[IndustryHeatmapGroupResponse] = Field(default_factory=list)
+    advancing_formal_count: int = 0
+    effective_formal_count: int = 0
+    expected_formal_count: int = 31
+    top_formal_industry_code: str | None = None
+    top_formal_industry_name: str | None = None
+    top_formal_change_rate: float | None = None
+    unclassified_summary: IndustryUnclassifiedSummaryResponse | None = None
 
 
 # ----------------------------------------------------------------------

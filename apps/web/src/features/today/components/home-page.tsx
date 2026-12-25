@@ -544,6 +544,9 @@ export function HomePage({
 							</span>
 							<span className="font-tabular text-(--market-up-fg)">涨 {vm.upCount}</span>
 							<span className="font-tabular text-(--market-down-fg)">跌 {vm.downCount}</span>
+							<span data-testid="today-breadth-denominator" className="font-tabular text-(--text-tertiary)">
+								有效 {vm.validCount} 只{vm.suspendedCount > 0 ? ` · 停牌 ${vm.suspendedCount}` : ""}
+							</span>
 							{vm.coreIndices.slice(0, 3).map((idx) => (
 								<span key={idx.code} className="hidden items-baseline gap-1 sm:inline-flex">
 									<span className="text-(--text-tertiary)">{idx.name}</span>

@@ -19,32 +19,81 @@ import { mockFactorCatalog } from "../fixtures/factor-catalog-live";
 
 function buildMockScopeEvaluation(scope: StudyValidationScopeLiteral): StudyValidationScopeEvaluationResponse {
 	const baseRows = [
-		{ month: "2026-03", raw_ic: -0.062, post_filter_ic: 0.018, regime: "急跌" },
-		{ month: "2026-06", raw_ic: -0.048, post_filter_ic: null, regime: "急跌" },
-		{ month: "2026-09", raw_ic: 0.1, post_filter_ic: null, regime: "急跌" },
+		{
+			month: "2026-03",
+			raw_ic: -0.062,
+			post_filter_ic: 0.018,
+			regime: "crash",
+			regime_reason: "月收益 -7.20% ≤ -6.00%",
+			trading_days: 22,
+			benchmark_return: -0.072,
+			benchmark_max_drawdown: -0.085,
+			q4_return: -0.02,
+			q5_return: -0.04,
+		},
+		{
+			month: "2026-06",
+			raw_ic: -0.048,
+			post_filter_ic: null,
+			regime: "crash",
+			regime_reason: "月内最大回撤 -8.40% ≤ -8.00%",
+			trading_days: 20,
+			benchmark_return: -0.055,
+			benchmark_max_drawdown: -0.084,
+			q4_return: -0.01,
+			q5_return: -0.03,
+		},
+		{
+			month: "2026-09",
+			raw_ic: 0.1,
+			post_filter_ic: null,
+			regime: "crash",
+			regime_reason: "月收益 -6.40% ≤ -6.00%",
+			trading_days: 21,
+			benchmark_return: -0.064,
+			benchmark_max_drawdown: -0.071,
+			q4_return: 0.03,
+			q5_return: 0.05,
+		},
 	] as const;
 	const rows = baseRows.map((row) => {
-		const excluded = scope === "failed_only_2of3" && row.raw_ic > 0;
+		const isFailed = row.raw_ic < 0;
+		const excluded = scope === "failed_only" && !isFailed;
 		return {
 			...row,
+			calibrated_ic: row.raw_ic,
+			is_inverted: row.q4_return > row.q5_return,
+			failure_status: isFailed ? ("failed" as const) : ("passed" as const),
 			included: !excluded,
-			exclusion_reason: excluded ? "本次未纳入 · 原读数为正" : null,
+			exclusion_reason: excluded ? "本次未纳入 · 方向校正后读数为正" : null,
 		};
 	});
 	const includedRows = rows.filter((r) => r.included);
 	const postRows = includedRows.filter((r) => r.post_filter_ic !== null);
 	return {
 		validation_scope: scope,
+		target_regime: "crash",
+		rule_version: "regime_rule_v1",
+		direction_sign: 1,
+		total_month_count: rows.length,
+		eligible_regime_month_count: rows.length,
+		included_month_count: includedRows.length,
+		paired_post_filter_month_count: postRows.length,
+		undetermined_count: 0,
+		is_empty_scope: false,
 		total_count: rows.length,
 		included_count: includedRows.length,
-		scope_ratio_label:
-			scope === "failed_only_2of3"
-				? `仅验证失效月 ${includedRows.length} / ${rows.length}`
-				: `全部急跌月 ${includedRows.length} / ${rows.length}`,
+		coverage_ratio_label: `${rows.length} / ${rows.length}`,
+		scope_ratio_label: `${includedRows.length} / ${rows.length}`,
+		paired_ratio_label: `${postRows.length} / ${includedRows.length}`,
 		mean_included_ic:
 			includedRows.length > 0 ? includedRows.reduce((acc, r) => acc + r.raw_ic, 0) / includedRows.length : null,
 		mean_post_filter_ic:
 			postRows.length > 0 ? postRows.reduce((acc, r) => acc + (r.post_filter_ic ?? 0), 0) / postRows.length : null,
+		mean_ic_delta:
+			postRows.length > 0
+				? postRows.reduce((acc, r) => acc + ((r.post_filter_ic ?? 0) - r.raw_ic), 0) / postRows.length
+				: null,
 		rows,
 	};
 }
@@ -60,15 +109,16 @@ const mockStudyDrafts: ResearchStudyDraftResponse[] = [
 		cost_bps: 15,
 		question_type: "crash_breadth",
 		regime_highlight: "急跌",
-		validation_scope: "all_crash_3of3",
+		validation_scope: "all_target_regime",
 		ablated_months: [],
 		observation_months: ["2026-03", "2026-06", "2026-09"],
 		active_month: "2026-09",
 		trial_max_weight: 0.08,
 		checked_at: "2026-09-30",
-		origin_snapshot: { source: "factor-lab" },
+		origin_snapshot: { source: "factor-lab", rule_version: "regime_rule_v1" },
 		updated_at: "2026-09-30T15:30:00Z",
-		scope_evaluation: buildMockScopeEvaluation("all_crash_3of3"),
+		requires_reevaluation: false,
+		scope_evaluation: buildMockScopeEvaluation("all_target_regime"),
 	},
 ];
 
@@ -464,7 +514,7 @@ export const researchHandlers: RequestHandler[] = [
 	}),
 	http.post("/api/v1/research/study-drafts", async ({ request }) => {
 		const body = (await request.json()) as CreateStudyDraftRequest;
-		const scope = body.validation_scope ?? "all_crash_3of3";
+		const scope = body.validation_scope ?? "all_target_regime";
 		const created: ResearchStudyDraftResponse = {
 			study_id: body.study_id ?? `study-${Date.now().toString(36)}`,
 			preset_key: body.preset_key,
@@ -483,6 +533,7 @@ export const researchHandlers: RequestHandler[] = [
 			checked_at: body.checked_at ?? null,
 			origin_snapshot: body.origin_snapshot ?? {},
 			updated_at: new Date().toISOString(),
+			requires_reevaluation: false,
 			scope_evaluation: buildMockScopeEvaluation(scope),
 		};
 		mockStudyDrafts.unshift(created);

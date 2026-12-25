@@ -25,7 +25,7 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 		const put404 = await fetch("/api/v1/research/study-drafts/missing-id", {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ validation_scope: "failed_only_2of3" }),
+			body: JSON.stringify({ validation_scope: "failed_only" }),
 		});
 		expect(put404.status).toBe(404);
 
@@ -56,14 +56,14 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 				ablated_months: ["2026-02"],
 				observation_months: ["2026-03", "2026-06"],
 				active_month: "2026-06",
-				validation_scope: "failed_only_2of3",
+				validation_scope: "failed_only",
 			}),
 		});
 		expect(putRes.status).toBe(200);
 		const putJson = (await putRes.json()) as {
 			data: { validation_scope: string; scope_evaluation: { included_count: number; total_count: number } };
 		};
-		expect(putJson.data.validation_scope).toBe("failed_only_2of3");
+		expect(putJson.data.validation_scope).toBe("failed_only");
 		expect(putJson.data.scope_evaluation.included_count).toBe(2);
 		expect(putJson.data.scope_evaluation.total_count).toBe(3);
 

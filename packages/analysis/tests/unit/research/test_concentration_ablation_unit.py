@@ -99,7 +99,7 @@ def test_study_validation_scope_2of3_keeps_positive_month_inplace() -> None:
     )
 
     eval_3of3 = evaluate_study_validation_scope(
-        observations, validation_scope="all_crash_3of3"
+        observations, validation_scope="all_target_regime"
     )
     assert eval_3of3.included_count == 3
     assert eval_3of3.total_count == 3
@@ -109,7 +109,7 @@ def test_study_validation_scope_2of3_keeps_positive_month_inplace() -> None:
     assert eval_3of3.rows[1].post_filter_ic is None
 
     eval_2of3 = evaluate_study_validation_scope(
-        observations, validation_scope="failed_only_2of3"
+        observations, validation_scope="failed_only"
     )
     assert eval_2of3.included_count == 2
     assert eval_2of3.total_count == 3

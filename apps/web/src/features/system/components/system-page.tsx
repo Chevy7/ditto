@@ -93,7 +93,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 			{
 				value: "dq",
 				label: "DQ 隔离",
-				badge: health ? health.anomalies.length : undefined,
+				badge: health ? (health.total_unresolved_count ?? health.anomalies.length) : undefined,
 				testId: "system-tab-dq",
 			},
 			{

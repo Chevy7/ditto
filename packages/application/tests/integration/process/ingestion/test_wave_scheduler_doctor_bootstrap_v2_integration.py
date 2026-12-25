@@ -992,7 +992,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
             )
         )
 
-    # 1. Partial lake: seed market_watch required tables only
+    # 1. Partial lake: seed market_watch required tables (+ core rate_cn_yield_daily)
     for ds in (
         "eq_bar_daily",
         "etf_bar_daily",
@@ -1000,6 +1000,11 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
         "macro_cn_indicator_vintages",
     ):
         _seed_ready(ds)
+    missing_rate = health_svc.get_data_health()
+    missing_rate_uses = {u.use_key: u for u in missing_rate.use_readiness}
+    assert missing_rate_uses["market_watch"].status == "not_initialized"
+    assert "rate_cn_yield_daily" in missing_rate_uses["market_watch"].missing_datasets
+    _seed_ready("rate_cn_yield_daily")
     partial = health_svc.get_data_health()
     by_use = {u.use_key: u for u in partial.use_readiness}
     assert partial.service_alive is True

@@ -626,10 +626,11 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
                 cost_bps=15.0,
                 question_type="crash_breadth",
                 regime_highlight="crash",
-                validation_scope="all_crash_3of3",
+                validation_scope="all_target_regime",
                 observation_months=("2026-03", "2026-06", "2026-09"),
                 active_month="2026-09",
                 origin_snapshot={
+                    "rule_version": "regime_rule_v1",
                     "monthly_observations": [
                         {
                             "month": "2026-03",
@@ -649,7 +650,7 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
                             "post_filter_ic": 0.12,
                             "regime": "crash",
                         },
-                    ]
+                    ],
                 },
             )
         )
@@ -658,7 +659,7 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
 
         updated = svc.update_study_draft(
             draft.study_id,
-            UpdateStudyDraftCommand(validation_scope="failed_only_2of3"),
+            UpdateStudyDraftCommand(validation_scope="failed_only"),
         )
         assert updated.scope_evaluation is not None
         assert updated.scope_evaluation.scope_ratio_label == "2 / 3"
@@ -669,6 +670,54 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
         ]
         assert updated.scope_evaluation.rows[2].included is False
         assert updated.scope_evaluation.rows[2].post_filter_ic is None
+
+        # Legacy draft lacking rule_version stays read-only even with origin_snapshot
+        legacy = svc.create_study_draft(
+            CreateStudyDraftCommand(
+                preset_key="legacy",
+                formula="close",
+                universe_scope="csi800",
+                date_start="2025-01-01",
+                date_end="2026-01-01",
+                cost_bps=0.0,
+                question_type="crash_breadth",
+                regime_highlight="crash",
+                validation_scope="all_target_regime",
+                observation_months=("2025-09",),
+                origin_snapshot={"monthly_observations": [{"month": "2025-09"}]},
+            )
+        )
+        assert legacy.requires_reevaluation is True
+        from ditto_application.exceptions import AppConflictError, AppValidationError
+
+        with pytest.raises(AppConflictError):
+            svc.update_study_draft(
+                legacy.study_id,
+                UpdateStudyDraftCommand(
+                    validation_scope="failed_only",
+                    origin_snapshot={"rule_version": "regime_rule_v1"},
+                ),
+            )
+        # Strict validation rejects bad month, non-dict entry, and bad direction_sign
+        for bad_snap in (
+            {"monthly_observations": [{"month": "2026-13"}]},
+            {"monthly_observations": ["not-an-object"]},
+            {"direction_sign": 0},
+        ):
+            with pytest.raises(AppValidationError):
+                svc.create_study_draft(
+                    CreateStudyDraftCommand(
+                        preset_key="bad",
+                        formula="close",
+                        universe_scope="csi800",
+                        date_start="2025-01-01",
+                        date_end="2026-01-01",
+                        cost_bps=0.0,
+                        question_type="custom",
+                        validation_scope="full",
+                        origin_snapshot=bad_snap,
+                    )
+                )
 
         # Cmd+K shorthand month search '26-09' matches '2026-09'!
         hits = svc.list_study_drafts(month_query="26-09")

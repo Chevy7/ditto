@@ -207,7 +207,7 @@ def test_workstation_v8_baseline_creates_strict_dedup_and_blocks_v7(
     try:
         initialize_workstation_storage(pool)
         conn = pool.get_connection()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 

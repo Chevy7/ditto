@@ -95,15 +95,22 @@ function buildVerdict(
 }
 
 export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart }: MarketsOverviewViewProps) {
-	const macroQuery = useMacroQuadrants(3);
+	const macroQuery = useMacroQuadrants(10);
 	const industryQuery = useIndustryHeatmap();
 	const etfQuery = useEtfRotation();
 
-	const industries = industryQuery.data?.industries ?? [];
-	const advancingCount = useMemo(
-		() => industries.filter((g) => (g.weighted_change_rate ?? 0) > 0).length,
-		[industries],
+	const industries = useMemo(
+		() => (industryQuery.data?.industries ?? []).filter((g) => g.industry_code !== "UNCLASSIFIED"),
+		[industryQuery.data?.industries],
 	);
+	const advancingCount = useMemo(
+		() =>
+			industryQuery.data?.advancing_formal_count ?? industries.filter((g) => (g.weighted_change_rate ?? 0) > 0).length,
+		[industries, industryQuery.data?.advancing_formal_count],
+	);
+	const formalCount = industryQuery.data?.effective_formal_count ?? industries.length;
+	const expectedFormalCount = industryQuery.data?.expected_formal_count ?? 31;
+	const unclassifiedSummary = industryQuery.data?.unclassified_summary ?? null;
 	const sortedIndustries = useMemo(
 		() =>
 			[...industries].sort(
@@ -113,6 +120,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		[industries],
 	);
 	const topIndustry = sortedIndustries[0] ?? null;
+	const topIndustryName = industryQuery.data?.top_formal_industry_name ?? topIndustry?.industry_name ?? null;
+	const topIndustryRate = industryQuery.data?.top_formal_change_rate ?? topIndustry?.weighted_change_rate ?? null;
 
 	const topEtfs = useMemo<readonly ETFRotationItemResponse[]>(() => {
 		const all = (etfQuery.data?.groups ?? []).flatMap((g) => g.items ?? []);
@@ -162,7 +171,12 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		return null;
 	}, [q2Points, q3Points]);
 
-	const verdict = buildVerdict(context, advancingCount, industries.length, q1?.current_percentile_rank);
+	const verdict = buildVerdict(
+		context,
+		advancingCount,
+		formalCount,
+		macroQuery.isLoading ? null : q1?.current_percentile_rank,
+	);
 
 	return (
 		<div data-testid="markets-overview-view" className="flex min-h-0 flex-1 flex-col bg-(--surface-panel-base)">
@@ -196,19 +210,24 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 
 				<HairlineBandCell
 					label="行业扩散宽度"
-					meta={industries.length > 0 ? `${advancingCount}/${industries.length}` : "—"}
+					meta={
+						formalCount > 0
+							? `${advancingCount}/${formalCount}${formalCount < expectedFormalCount ? `（应有 ${expectedFormalCount}）` : ""}`
+							: "—"
+					}
 				>
 					<FormattedFigure
 						size="md"
-						value={industries.length > 0 ? (advancingCount / industries.length) * 100 : null}
+						value={formalCount > 0 ? (advancingCount / formalCount) * 100 : null}
 						decimals={0}
 						suffix="%"
 						className="text-(--text-primary)"
 					/>
 					<span className="truncate text-xs text-(--text-tertiary)">
-						{topIndustry
-							? `领涨：${topIndustry.industry_name} ${formatSignedPct(topIndustry.weighted_change_rate)}`
-							: "等待申万截面"}
+						{topIndustryName ? `领涨：${topIndustryName} ${formatSignedPct(topIndustryRate)}` : "等待申万截面"}
+						{unclassifiedSummary && unclassifiedSummary.stock_count > 0
+							? ` · 未分类 ${unclassifiedSummary.stock_count} 只另列`
+							: ""}
 					</span>
 				</HairlineBandCell>
 
@@ -302,7 +321,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 													<Link
 														to="/instruments/$id"
 														params={{ id: String(row.instrument_id) }}
-														search={{ tab: "chart", ...(row.trade_date ? { observeDate: row.trade_date } : {}) }}
+														search={{ tab: "chart" }}
 														className="font-medium text-(--text-primary) hover:text-(--text-link)"
 													>
 														{row.name}

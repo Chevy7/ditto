@@ -40,6 +40,7 @@ from ditto_apps.models.markets import (
     IndustryHeatmapConstituentResponse,
     IndustryHeatmapGroupResponse,
     IndustryHeatmapResponse,
+    IndustryUnclassifiedSummaryResponse,
     LimitSentimentPointResponse,
     LiveMarketGroupResponse,
     LiveMarketOverviewResponse,
@@ -135,6 +136,9 @@ def _to_macro_quadrants_response(
             p50=q1.p50,
             p80=q1.p80,
             current_percentile_rank=q1.current_percentile_rank,
+            effective_obs_count=q1.effective_obs_count,
+            calendar_obs_count=q1.calendar_obs_count,
+            coverage_ratio=q1.coverage_ratio,
             points=[
                 ErpBandPointResponse(
                     trade_date=p.trade_date.isoformat(),
@@ -299,6 +303,22 @@ def _to_industry_heatmap_response(
             )
             for g in view.industries
         ],
+        advancing_formal_count=view.advancing_formal_count,
+        effective_formal_count=view.effective_formal_count,
+        expected_formal_count=view.expected_formal_count,
+        top_formal_industry_code=view.top_formal_industry_code,
+        top_formal_industry_name=view.top_formal_industry_name,
+        top_formal_change_rate=view.top_formal_pct_change,
+        unclassified_summary=(
+            IndustryUnclassifiedSummaryResponse(
+                stock_count=view.unclassified_summary.stock_count,
+                sample_tickers=list(view.unclassified_summary.sample_tickers),
+                weighted_change_rate=view.unclassified_summary.weighted_pct_change,
+                reason=view.unclassified_summary.reason,
+            )
+            if view.unclassified_summary is not None
+            else None
+        ),
     )
 
 

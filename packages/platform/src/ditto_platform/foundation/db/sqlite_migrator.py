@@ -490,11 +490,21 @@ def run_sqlite_migrations(
     migrations: Sequence[SQLiteMigration],
     *,
     verify_integrity: bool = True,
+    fresh_baseline_migration: SQLiteMigration | None = None,
 ) -> SQLiteMigrationResult:
     """Apply pending numbered SQLite migrations transactionally via ``user_version``."""
     ordered = _validate_migration_sequence(migrations)
     baseline_version = ordered[0].version
     target_version = ordered[-1].version
+    if (
+        fresh_baseline_migration is not None
+        and fresh_baseline_migration.version != target_version
+    ):
+        msg = (
+            f"fresh_baseline_migration version ({fresh_baseline_migration.version}) "
+            f"must match target_version ({target_version})"
+        )
+        raise SQLiteMigrationError(msg)
     previous_version = read_sqlite_user_version(conn)
 
     _check_schema_version_bounds(
@@ -516,7 +526,10 @@ def run_sqlite_migrations(
             "Cannot apply SQLite migrations while a transaction is already active"
         )
 
-    pending = [item for item in ordered if item.version > previous_version]
+    if previous_version == 0 and fresh_baseline_migration is not None:
+        pending = [fresh_baseline_migration]
+    else:
+        pending = [item for item in ordered if item.version > previous_version]
     applied: list[int] = []
     prior_isolation = conn.isolation_level
     try:
