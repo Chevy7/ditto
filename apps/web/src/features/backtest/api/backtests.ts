@@ -2,103 +2,28 @@ import type { components } from "@/api/generated/schema";
 import { pollAsyncTask } from "@/api/long-task";
 import { apiClient } from "@/api/transport";
 import { isValidDataVersionId } from "@/lib/data-version";
-import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-
-export async function fetchBacktestHistoricalPreview(input: {
-	readonly strategyId: string;
-	readonly strategyVersion: number;
-	readonly dataVersionId: string;
-	readonly startDate: string;
-	readonly endDate: string;
-	readonly historicalReconstruction: boolean;
-	readonly allowExperimental: boolean;
-	readonly preview?: boolean;
-}) {
-	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
-		params: {
-			query: {
-				preview: input.preview ?? true,
-				strategy_id: input.strategyId,
-				strategy_version: input.strategyVersion,
-				historical_reconstruction: input.historicalReconstruction,
-				allow_experimental_data: input.allowExperimental,
-				...(input.startDate && input.endDate ? { start_date: input.startDate, end_date: input.endDate } : {}),
-				...(input.dataVersionId ? { data_version_id: input.dataVersionId } : {}),
-			},
-		},
-	});
-	const effectiveStart = coverage?.effective_start_date;
-	const effectiveEnd = coverage?.effective_end_date;
-	const suggestion = coverage?.suggested_window;
-	if (
-		!coverage ||
-		!isValidIsoCalendarDate(coverage.end_date) ||
-		!isValidDataVersionId(coverage.data_version_id) ||
-		(coverage.start_date && !isValidIsoCalendarDate(coverage.start_date)) ||
-		((effectiveStart != null || effectiveEnd != null) &&
-			(!effectiveStart ||
-				!effectiveEnd ||
-				!isValidIsoCalendarDate(effectiveStart) ||
-				!isValidIsoCalendarDate(effectiveEnd) ||
-				effectiveStart > effectiveEnd ||
-				effectiveStart < input.startDate ||
-				effectiveEnd > input.endDate)) ||
-		(input.preview === false && coverage.preview_only === true) ||
-		(input.dataVersionId && coverage.data_version_id !== input.dataVersionId) ||
-		(suggestion != null &&
-			(coverage.eligible ||
-				coverage.preview_only ||
-				!isValidIsoCalendarDate(suggestion.start_date) ||
-				!isValidIsoCalendarDate(suggestion.end_date) ||
-				suggestion.start_date < input.startDate ||
-				suggestion.end_date > input.endDate ||
-				suggestion.start_date > suggestion.end_date ||
-				!suggestion.discarded_sessions.length ||
-				suggestion.discarded_sessions.some(
-					(day) =>
-						!isValidIsoCalendarDate(day) ||
-						day < input.startDate ||
-						day > input.endDate ||
-						(day >= suggestion.start_date && day <= suggestion.end_date),
-				)))
-	) {
-		throw new Error("规范数据覆盖响应无效。");
-	}
-	return coverage;
-}
 
 export async function createBacktestRun(input: {
 	readonly strategyId: string;
-	readonly strategyVersion: number;
+	readonly strategyVersion?: number;
 	readonly idempotencyKey: string;
 	readonly startDate: string;
 	readonly endDate: string;
+	readonly asOfDate?: string;
+	readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 	readonly initialCash: number;
-	readonly allowExperimental: boolean;
-	readonly historicalReconstruction?: boolean;
-	readonly dataVersionId?: string;
-	readonly confirmedWindow?: { readonly startDate: string; readonly endDate: string };
 	readonly costConfig?: BacktestCostConfigInput;
 }) {
 	const result = await apiClient.post("/api/v1/backtests/runs", {
 		params: { header: { "Idempotency-Key": input.idempotencyKey } },
 		body: {
-			strategy_version: input.strategyVersion,
 			strategy_id: input.strategyId,
+			...(input.strategyVersion !== undefined ? { strategy_version: input.strategyVersion } : {}),
 			start_date: input.startDate,
 			end_date: input.endDate,
+			...(input.asOfDate ? { as_of_date: input.asOfDate } : {}),
+			phase: input.phase ?? "POST_CLOSE",
 			initial_cash: input.initialCash,
-			allow_experimental_data: input.allowExperimental,
-			historical_reconstruction: input.historicalReconstruction ?? false,
-			...(input.dataVersionId ? { data_version_id: input.dataVersionId } : {}),
-			...(input.confirmedWindow
-				? {
-						confirmed_window: {
-							start_date: input.confirmedWindow.startDate,
-							end_date: input.confirmedWindow.endDate,
-						},
-					}
-				: {}),
 			...(input.costConfig
 				? {
 						cost_config: {

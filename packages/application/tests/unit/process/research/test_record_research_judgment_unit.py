@@ -8,20 +8,36 @@ from datetime import UTC, datetime
 
 import pytest
 from ditto_analysis.research.judgments import ResearchJudgment
-from ditto_application.contracts.core import StrategySpecInfo
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
     RecordResearchJudgmentRequest,
 )
+from ditto_strategy.specs.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
-_STRATEGY_SPEC = StrategySpecInfo(
-    strategy_id="sys-fx-etf-rotation",
-    name="ETF 轮动",
-    spec_json={},
-    version=1,
-)
+
+
+def _make_spec(*, version: int = 1) -> StrategySpec:
+    return StrategySpec(
+        strategy_id="sys-fx-etf-rotation",
+        version=version,
+        name="ETF 轮动",
+        universe=UniverseMaskBlock(),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="mom", expression="close"),)
+        ),
+        created_at=_CREATED,
+        updated_at=_CREATED,
+    )
+
+
+_STRATEGY_SPEC = _make_spec(version=1)
 
 
 class _Recorder:
@@ -36,13 +52,13 @@ class _Recorder:
 class _StrategyVersionReader:
     """Reader port stub exposing exactly one cataloged strategy version."""
 
-    def __init__(self, *specs: StrategySpecInfo) -> None:
+    def __init__(self, *specs: StrategySpec) -> None:
         self._specs = {(spec.strategy_id, spec.version): spec for spec in specs}
         self.requested: list[tuple[str, int]] = []
 
-    def get_spec(
-        self, strategy_id: str, version: int | None = None
-    ) -> StrategySpecInfo | None:
+    def get(
+        self, strategy_id: str, *, version: int | None = None
+    ) -> StrategySpec | None:
         assert version is not None
         self.requested.append((strategy_id, version))
         return self._specs.get((strategy_id, version))
@@ -78,9 +94,7 @@ def test_record_carries_the_optional_follow_up_strategy_reference() -> None:
     process = RecordResearchJudgment(
         recorder=recorder,
         clock=lambda: _CREATED,
-        strategy_version_reader=_StrategyVersionReader(
-            replace(_STRATEGY_SPEC, version=2)
-        ),
+        strategy_version_reader=_StrategyVersionReader(_make_spec(version=2)),
     )
 
     view = process.record(

@@ -37,10 +37,7 @@ _KERNEL_ALLOWED_IMPORTS: Final = frozenset(
     }
 )
 _KERNEL_FORBIDDEN_CALLS: Final = frozenset({"open", "__import__"})
-_STRICT = (
-    "packages/execution/src/ditto_execution/reality/",
-    "packages/features/src/ditto_features/models/",
-)
+_STRICT = ("packages/execution/src/ditto_execution/reality/",)
 
 # Phase G0 anti-regression ratchets (local-213 D3):
 # Legacy direct-stdlib exception classes and *_v2/*_v3 modules may only shrink,
@@ -61,12 +58,7 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
 _LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
 _VERSIONED_STEM_RE: Final = re.compile(r"_v[23](?:_|$)")
 _LEGACY_VERSIONED_MODULES: Final[frozenset[str]] = frozenset()
-_LEGACY_BUSINESS_ERROR_ROUTES: Final = frozenset(
-    {
-        "apps/backend/src/ditto_apps/api/routes/backtest_query_routes.py",
-        "apps/backend/src/ditto_apps/api/routes/backtest_run_routes.py",
-    }
-)
+_LEGACY_BUSINESS_ERROR_ROUTES: Final[frozenset[str]] = frozenset()
 _VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
 _LEGACY_VAGUE_HELPER_MODULES: Final = frozenset(
     {

@@ -6,19 +6,16 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from ditto_features.storage.sqlite.derived import DERIVED_COMPAT_DDL
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 
 @pytest.fixture
 def sqlite_memory_pool(sqlite_schema_path: Path) -> Generator[SQLitePool]:
-    """提供内存 SQLite 数据库池（v8 baseline + temporary derived compat DDL）。"""
+    """提供内存 SQLite 数据库池（workstation baseline）。"""
     pool = SQLitePool(":memory:", schema_path=sqlite_schema_path)
     try:
         pool.init_schema()
-        with pool.get_connection() as conn:
-            conn.executescript(DERIVED_COMPAT_DDL)
         yield pool
     finally:
         pool.close()

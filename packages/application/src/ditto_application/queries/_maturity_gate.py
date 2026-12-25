@@ -4,10 +4,34 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
+from ditto_data.catalog import DatasetMetadata, default_dataset_metadata
+
 from ditto_application.exceptions import AppQueryError
 
-__all__ = ["assert_query_datasets_allowed"]
+__all__ = ["assert_query_datasets_allowed", "blocked_catalog_datasets"]
+
+_DEFAULT_ALLOWED_MATURITIES = frozenset({"initial-focus"})
+
+
+def blocked_catalog_datasets(
+    dataset_ids: Iterable[str],
+    *,
+    allow_experimental_data: bool = False,
+) -> tuple[str, ...]:
+    """Return dataset maturity labels that are not allowed for production reads."""
+    metadata_by_dataset = default_dataset_metadata()
+    blocked: list[str] = []
+    for dataset_id in dataset_ids:
+        metadata: DatasetMetadata | None = metadata_by_dataset.get(dataset_id)
+        if metadata is None:
+            blocked.append(f"{dataset_id}=unknown")
+            continue
+        if metadata.maturity in _DEFAULT_ALLOWED_MATURITIES:
+            continue
+        if allow_experimental_data and metadata.maturity == "experimental":
+            continue
+        blocked.append(f"{dataset_id}={metadata.maturity}")
+    return tuple(blocked)
 
 
 def assert_query_datasets_allowed(

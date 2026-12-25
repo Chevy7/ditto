@@ -5,14 +5,11 @@ from __future__ import annotations
 from dishka import Provider, Scope, provide
 from ditto_platform.foundation import (
     FileLockManager,
-    LegacyCompatDatabase,
     SQLiteClient,
     SQLitePool,
 )
 
 from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.lineage import DataLineageReader, DataLineageRecorder
-from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.source import DataSources
 
@@ -20,7 +17,7 @@ __all__ = ["RuntimeProvider"]
 
 
 class RuntimeProvider(Provider):
-    """Runtime Layer Provider — 血缘、文件锁与数据源访问基础设施."""
+    """Runtime Layer Provider — 文件锁与数据源访问基础设施."""
 
     scope = Scope.APP
 
@@ -28,25 +25,6 @@ class RuntimeProvider(Provider):
     def sqlite_client(self, sqlite_pool: SQLitePool) -> SQLiteClient:
         """SQLite 客户端（绑定组合根提供的 ``workstation.sqlite`` 池）."""
         return SQLiteClient(sqlite_pool)
-
-    @provide
-    def data_lineage_store(self, legacy_db: LegacyCompatDatabase) -> SQLiteDataLineage:
-        """Legacy SQLite lineage store isolated from ``workstation.sqlite``."""
-        return SQLiteDataLineage(SQLiteClient(legacy_db.pool))
-
-    @provide
-    def data_lineage_recorder(
-        self, data_lineage_store: SQLiteDataLineage
-    ) -> DataLineageRecorder:
-        """DataLineage 记录端口."""
-        return data_lineage_store
-
-    @provide
-    def data_lineage_reader(
-        self, data_lineage_store: SQLiteDataLineage
-    ) -> DataLineageReader:
-        """DataLineage 查询端口."""
-        return data_lineage_store
 
     @provide
     def file_lock_manager(self, settings: DataStoreSettings) -> FileLockManager:

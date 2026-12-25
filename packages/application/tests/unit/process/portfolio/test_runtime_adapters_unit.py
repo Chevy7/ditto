@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_coordinator import EodStrategyRequest
-from ditto_application.processes.execution.strategy_run_process import (
-    StrategyRunMode,
-    StrategyRunResult,
-)
 from ditto_application.processes.portfolio.construction import (
     PortfolioConstructionDecision,
     PortfolioConstructionIdentity,
@@ -119,6 +116,12 @@ def test_backtest_adapter_maps_explicit_temporal_context_and_failure() -> None:
     assert temporal.publication_cutoff == datetime(2026, 3, 31, 20)
 
 
+@dataclass(frozen=True)
+class _StubEodTargetOutcome:
+    run_id: str
+    target: TargetPortfolio
+
+
 def test_eod_adapter_raises_stable_blocking_error_on_construction_failure() -> None:
     process = Mock()
     process.construct.return_value = PortfolioConstructionDecision(
@@ -147,12 +150,9 @@ def test_eod_adapter_raises_stable_blocking_error_on_construction_failure() -> N
         run_id="run-1",
         positions={InstrumentId(1): 1.0},
     )
-    result = StrategyRunResult(
+    result = _StubEodTargetOutcome(
         run_id="run-1",
-        trade_date="2026-04-01",
-        strategy_id="strategy-a",
         target=target,
-        mode=StrategyRunMode.RECOMMENDATION,
     )
 
     with pytest.raises(AppProcessError) as error:

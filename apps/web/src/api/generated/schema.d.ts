@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ba8b6ada0064e492edeee720f3e80f3119d1b21e40c7e6687fb17fde84a1efee
+ * Schema SHA-256: f57fdbdc69d36df8bafb6728f4b9ed42bd341b51792775710b8af3df66a1a40d
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -120,28 +120,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/backtests/historical-coverage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Historical Coverage
-         * @description Qualify an exact publication against the strategy's runtime inputs.
-         *
-         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
-         */
-        get: operations["backtests_get_historical_coverage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/backtests/parameter-sweep": {
         parameters: {
             query?: never;
@@ -225,7 +203,7 @@ export interface paths {
         put?: never;
         /**
          * Trigger Backtest
-         * @description 触发回测 — 校验参数 + 创建记录 + 后台提交 flow，返回 202 Accepted.
+         * @description 触发单轨 5 积木异步回测 — 校验参数 + 创建记录 + 后台提交子进程，返回 202.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -429,7 +407,7 @@ export interface paths {
         put?: never;
         /**
          * Retry Run
-         * @description 重试回测运行 — 检查 status in {failed, cancelled}，创建新 Run 并提交 flow.
+         * @description 重试回测运行 — 创建新子运行并提交子进程执行.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -4321,18 +4299,6 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[BacktestHistoricalCoverageResponse] */
-        APIResponse_BacktestHistoricalCoverageResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["BacktestHistoricalCoverageResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
         /** APIResponse[BacktestReportResponse] */
         APIResponse_BacktestReportResponse_: {
             /** @description 响应数据 */
@@ -7241,22 +7207,6 @@ export interface components {
             delta: components["schemas"]["BacktestCostBreakdownResponse"];
             variant: components["schemas"]["BacktestCostBreakdownResponse"];
         };
-        /**
-         * BacktestDateWindow
-         * @description Inclusive open-session bounds.
-         */
-        BacktestDateWindow: {
-            /**
-             * End Date
-             * Format: date
-             */
-            end_date: string;
-            /**
-             * Start Date
-             * Format: date
-             */
-            start_date: string;
-        };
         /** BacktestDecisionCoverageResponse */
         BacktestDecisionCoverageResponse: {
             /** Ranked Count */
@@ -7335,72 +7285,6 @@ export interface components {
              */
             statement_qualification?: string[];
         };
-        /**
-         * BacktestHistoricalCoverageResponse
-         * @description Qualification and effective interval of the selected research publication.
-         */
-        BacktestHistoricalCoverageResponse: {
-            /**
-             * Alternatives
-             * @default []
-             */
-            alternatives: components["schemas"]["BacktestPublicationOption"][];
-            /** Data Version Id */
-            data_version_id: string;
-            /**
-             * Decision Dates
-             * @default []
-             */
-            decision_dates: string[];
-            /** Effective End Date */
-            effective_end_date?: string | null;
-            /** Effective Start Date */
-            effective_start_date?: string | null;
-            /**
-             * Eligible
-             * @default false
-             */
-            eligible: boolean;
-            /**
-             * End Date
-             * Format: date
-             */
-            end_date: string;
-            /**
-             * Financial Coverage
-             * @default []
-             */
-            financial_coverage: components["schemas"]["BacktestFinancialCoverage"][];
-            /**
-             * Limitations
-             * @default []
-             */
-            limitations: string[];
-            /**
-             * Missing Datasets
-             * @default []
-             */
-            missing_datasets: string[];
-            /** Planned Trading Days */
-            planned_trading_days?: number | null;
-            /**
-             * Preview Only
-             * @description Only publication metadata and calendar were checked.
-             * @default false
-             */
-            preview_only: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Rebalance Freq */
-            rebalance_freq?: string | null;
-            /** Scope Key */
-            scope_key?: string | null;
-            /** Start Date */
-            start_date?: string | null;
-            suggested_window?: components["schemas"]["BacktestSuggestedWindow"] | null;
-            /** Warmup Sessions */
-            warmup_sessions?: number | null;
-        };
         /** BacktestOrderExecutionGapResponse */
         BacktestOrderExecutionGapResponse: {
             /** Can Retry */
@@ -7413,21 +7297,6 @@ export interface components {
             reason: string;
             /** Trade Date */
             trade_date: string;
-        };
-        /**
-         * BacktestPublicationOption
-         * @description One qualified publication for the selected strategy and window.
-         */
-        BacktestPublicationOption: {
-            /** Data Version Id */
-            data_version_id: string;
-            /**
-             * End Date
-             * Format: date
-             */
-            end_date: string;
-            /** Start Date */
-            start_date?: string | null;
         };
         /**
          * BacktestReportResponse
@@ -7672,24 +7541,6 @@ export interface components {
             status: string;
             /** Strategy Id */
             strategy_id: string;
-        };
-        /**
-         * BacktestSuggestedWindow
-         * @description A fully qualified window and the open sessions it omits.
-         */
-        BacktestSuggestedWindow: {
-            /** Discarded Sessions */
-            discarded_sessions: string[];
-            /**
-             * End Date
-             * Format: date
-             */
-            end_date: string;
-            /**
-             * Start Date
-             * Format: date
-             */
-            start_date: string;
         };
         /**
          * BacktestUsageContextResponse
@@ -9676,35 +9527,21 @@ export interface components {
         };
         /**
          * CreateBacktestRunRequest
-         * @description 创建回测运行请求.
+         * @description 创建单轨 5 积木异步回测运行请求.
          */
         CreateBacktestRunRequest: {
             /**
-             * Allow Experimental Data
-             * @description 显式允许 experimental 数据集进入研究态回测运行
-             * @default false
+             * As Of Date
+             * @description 业务截止日期 (YYYY-MM-DD); 省略时默认等于 end_date
              */
-            allow_experimental_data: boolean;
-            /** @description 固定版核验后的开市区间。保留原请求日期。 */
-            confirmed_window?: components["schemas"]["BacktestDateWindow"] | null;
-            /** @description 成本模型配置 */
+            as_of_date?: string | null;
+            /** @description 可选成本覆盖配置 */
             cost_config?: components["schemas"]["CostConfigRequest"] | null;
-            /**
-             * Data Version Id
-             * @description 固定已准备的规范数据版本。省略时使用策略样本池的当前版本。
-             */
-            data_version_id?: string | null;
             /**
              * End Date
              * @description 结束日期 (YYYY-MM-DD)
              */
             end_date: string;
-            /**
-             * Historical Reconstruction
-             * @description 普通历史重建:冻结实际留存来源;不认证本地历史持有或严格快照重放
-             * @default false
-             */
-            historical_reconstruction: boolean;
             /**
              * Initial Cash
              * @description 初始资金
@@ -9712,10 +9549,12 @@ export interface components {
              */
             initial_cash: number;
             /**
-             * Parameter Overrides
-             * @description 参数覆盖
+             * Phase
+             * @description 业务截止时相 (PRE_OPEN / POST_CLOSE)
+             * @default POST_CLOSE
+             * @enum {string}
              */
-            parameter_overrides?: string[];
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /**
              * Start Date
              * @description 起始日期 (YYYY-MM-DD)
@@ -9723,12 +9562,12 @@ export interface components {
             start_date: string;
             /**
              * Strategy Id
-             * @description 策略 ID
+             * @description 5 积木策略 ID
              */
             strategy_id: string;
             /**
              * Strategy Version
-             * @description 精确策略版本, 省略时解析当前已发布版本
+             * @description 精确策略版本; 省略时优先取 Active 版本, 无 Active 时取最新版本
              */
             strategy_version?: number | null;
         };
@@ -23604,118 +23443,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_FastScreenResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    backtests_get_historical_coverage: {
-        parameters: {
-            query: {
-                strategy_id: string;
-                strategy_version: number;
-                data_version_id?: string | null;
-                parameter_overrides?: string[] | null;
-                start_date?: string | null;
-                end_date?: string | null;
-                historical_reconstruction?: boolean;
-                allow_experimental_data?: boolean;
-                preview?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_BacktestHistoricalCoverageResponse_"];
                 };
             };
             /** @description Bad request */

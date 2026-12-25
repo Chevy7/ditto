@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
-from ditto_strategy.alpha.specs import ParamConstraint, StrategySpec
-from ditto_strategy.alpha.validation import validate_spec_params
 from ditto_strategy.errors import StrategySpecError
+from ditto_strategy.specs.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
 
 
-def test_validate_spec_params_raises_strategy_spec_error_for_missing_param() -> None:
-    """Public StrategySpec validation failures use the strategy domain error."""
-    spec = StrategySpec(
-        strategy_id="momentum",
-        name="momentum",
-        template="etf_rotation",
-        universe="cn_etf",
-        asset_class="etf",
-        params={},
-        param_constraints=(ParamConstraint(name="lookback", dtype="int"),),
-    )
-
-    with pytest.raises(StrategySpecError) as exc_info:
-        validate_spec_params(spec)
-
-    assert exc_info.value.details["param_name"] == "lookback"
-    assert exc_info.value.details["reason"] == "missing_param"
+def test_strategy_spec_raises_strategy_spec_error_for_blank_id() -> None:
+    """Public 5-block StrategySpec validation failures use the strategy domain error."""
+    now = datetime(2026, 6, 1, tzinfo=UTC)
+    with pytest.raises(StrategySpecError, match="strategy_id must be non-empty"):
+        StrategySpec(
+            strategy_id="   ",
+            version=1,
+            name="momentum",
+            universe=UniverseMaskBlock(asset_class="etf", universe_id="cn_etf"),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="close"),)
+            ),
+            created_at=now,
+            updated_at=now,
+        )

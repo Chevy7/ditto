@@ -1,10 +1,11 @@
 """
-回测运行管理路由 — trigger / cancel / retry 及其内部辅助函数.
+回测运行管理路由 — trigger / cancel / delete / retry 及其内部辅助函数.
 
 端点:
-- POST  /backtests/runs                触发回测
-- POST  /backtests/runs/{id}/cancel    取消回测
-- POST  /backtests/runs/{id}/retry     重试回测
+- POST    /backtests/runs                触发单轨 5 积木异步回测
+- POST    /backtests/runs/{id}/cancel    取消回测
+- DELETE  /backtests/runs/{id}           删除终态失败/已取消回测
+- POST    /backtests/runs/{id}/retry     重试回测
 """
 
 from __future__ import annotations
@@ -25,18 +26,12 @@ from ditto_application.commands.backtest import (
     RetryRunCommand,
     RetryRunHandler,
 )
-from ditto_application.exceptions import AppError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_kernel.strategy import RunStatus
 from ditto_platform.foundation import current_request_id
 from fastapi import APIRouter, Header
 
-from ditto_apps.api.errors import (
-    APIError,
-    NotFoundError,
-    UnprocessableEntityError,
-    raise_business_error,
-)
+from ditto_apps.api.errors import APIError, NotFoundError
 from ditto_apps.api.mutation_idempotency import mutation_idempotency
 from ditto_apps.jobs.flows.backtest import execute_workbench_backtest
 from ditto_apps.jobs.subprocess_executor import get_subprocess_executor
@@ -50,11 +45,6 @@ from ditto_apps.models.common import APIResponse, DeleteReceipt
 
 _DEFAULT_WORKBENCH_EXECUTOR = execute_workbench_backtest
 router = APIRouter()
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers (exposed for backward compat via facade re-export)
-# ---------------------------------------------------------------------------
 
 
 async def run_blocking[**P, R](
@@ -114,11 +104,6 @@ async def _submit_backtest_with_rollback(
         raise
 
 
-# ---------------------------------------------------------------------------
-# Trigger
-# ---------------------------------------------------------------------------
-
-
 @router.post(
     "/runs",
     status_code=202,
@@ -131,58 +116,30 @@ async def trigger_backtest(
     handler: Annotated[BacktestRunHandler, FromComponent()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> APIResponse[BacktestRunTriggerResponse]:
-    """触发回测 — 校验参数 + 创建记录 + 后台提交 flow，返回 202 Accepted."""
+    """触发单轨 5 积木异步回测 — 校验参数 + 创建记录 + 后台提交子进程，返回 202."""
     command = BacktestRunCommand(
         strategy_id=body.strategy_id,
         strategy_version=body.strategy_version,
         start_date=body.start_date,
         end_date=body.end_date,
+        as_of_date=body.as_of_date.isoformat() if body.as_of_date is not None else None,
+        phase=body.phase,
         initial_cash=body.initial_cash,
-        parameter_overrides=tuple(body.parameter_overrides),
         cost_config=to_cost_config(body),
-        allow_experimental_data=body.allow_experimental_data,
-        historical_reconstruction=body.historical_reconstruction,
-        data_version_id=body.data_version_id,
-        confirmed_window=(
-            (body.confirmed_window.start_date, body.confirmed_window.end_date)
-            if body.confirmed_window is not None
-            else None
-        ),
         workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
         idempotency=(
             mutation_idempotency(
                 operation_id="backtests_trigger_backtest",
                 resource_id="backtests",
                 raw_key=idempotency_key,
-                request_payload=body.model_dump(
-                    mode="json",
-                    exclude=(
-                        {"historical_reconstruction"}
-                        if not body.historical_reconstruction
-                        else set()
-                    )
-                    | ({"data_version_id"} if body.data_version_id is None else set())
-                    | (
-                        {"confirmed_window"} if body.confirmed_window is None else set()
-                    ),
-                ),
+                request_payload=body.model_dump(mode="json", exclude_none=True),
             )
             if idempotency_key is not None
             else None
         ),
     )
 
-    try:
-        result = await run_blocking(handler.handle, command)
-    except (AppError, ValueError) as exc:
-        if (
-            isinstance(exc, AppError)
-            and exc.details.get("code") == "BACKTEST_INPUT_REFUSED"
-        ):
-            raise UnprocessableEntityError(
-                str(exc), error_code="BACKTEST_INPUT_REFUSED"
-            ) from exc
-        raise_business_error(exc)
+    result = await run_blocking(handler.handle, command)
 
     if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
         await _submit_backtest_with_rollback(
@@ -199,11 +156,6 @@ async def trigger_backtest(
     )
 
 
-# ---------------------------------------------------------------------------
-# Cancel / Retry
-# ---------------------------------------------------------------------------
-
-
 @router.post(
     "/runs/{run_id}/cancel",
     response_model=APIResponse[CancelRunResponse],
@@ -215,11 +167,7 @@ async def cancel_run(
     handler: Annotated[CancelRunHandler, FromComponent()],
 ) -> APIResponse[CancelRunResponse]:
     """取消回测运行 — 检查 status in {pending, running}，更新为 cancelled."""
-    try:
-        await run_blocking(handler.handle, CancelRunCommand(run_id=run_id))
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc, default_conflict=True)
-
+    await run_blocking(handler.handle, CancelRunCommand(run_id=run_id))
     return APIResponse(
         data=CancelRunResponse(run_id=run_id, status=RunStatus.CANCELLED)
     )
@@ -236,10 +184,7 @@ async def delete_terminal_run(
     handler: Annotated[CancelRunHandler, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）."""
-    try:
-        deleted = await run_blocking(handler.delete_terminal, run_id)
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc, default_conflict=True)
+    deleted = await run_blocking(handler.delete_terminal, run_id)
     if not deleted:
         raise NotFoundError(f"Backtest run '{run_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=run_id))
@@ -258,29 +203,25 @@ async def retry_run(
     handler: Annotated[RetryRunHandler, FromComponent()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> APIResponse[RetryRunResponse]:
-    """重试回测运行 — 检查 status in {failed, cancelled}，创建新 Run 并提交 flow."""
-    try:
-        new_run_id = await run_blocking(
-            handler.handle,
-            RetryRunCommand(
-                run_id=run_id,
-                workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
-                idempotency=(
-                    mutation_idempotency(
-                        operation_id="backtests_retry_run",
-                        resource_id=run_id,
-                        raw_key=idempotency_key,
-                        request_payload={"run_id": run_id},
-                    )
-                    if idempotency_key is not None
-                    else None
-                ),
+    """重试回测运行 — 创建新子运行并提交子进程执行."""
+    new_run_id = await run_blocking(
+        handler.handle,
+        RetryRunCommand(
+            run_id=run_id,
+            workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
+            idempotency=(
+                mutation_idempotency(
+                    operation_id="backtests_retry_run",
+                    resource_id=run_id,
+                    raw_key=idempotency_key,
+                    request_payload={"run_id": run_id},
+                )
+                if idempotency_key is not None
+                else None
             ),
-        )
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc, default_conflict=True)
+        ),
+    )
 
-    # 获取 strategy_id + config_json 用于 flow 提交
     record = await run_blocking(facade.get_run, new_run_id)
     if record is None:
         raise APIError(

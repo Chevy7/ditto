@@ -14,18 +14,19 @@ from ditto_application.processes.research.record_research_judgment import (
 from ditto_application.queries.research_judgments import (
     ResearchJudgmentQueryService,
 )
-from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_apps.api.routes.research_judgment_routes import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_platform.foundation import SQLiteClient, SQLitePool
-from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
+from ditto_strategy.specs.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpec,
+    UniverseMaskBlock,
 )
-from ditto_strategy.storage.sqlite.strategy_spec_store import (
-    SQLiteStrategySpecReader,
-    SQLiteStrategySpecWriter,
-)
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -33,28 +34,50 @@ _STRATEGY_ID = "sys-fx-etf-rotation"
 _PUBLISHED_VERSION = 1
 
 
-def _seed_published_strategy_version(pool: SQLitePool) -> None:
-    """Seed one real published strategy version behind the reader port."""
-    writer = SQLiteStrategySpecWriter(pool)
-    writer.init_schema()
-    reader = SQLiteStrategySpecReader(pool)
-    catalog = StrategyCatalogService(reader=reader, writer=writer)
-    if catalog.get_spec(_STRATEGY_ID, _PUBLISHED_VERSION) is not None:
-        return  # already seeded by an earlier app instance over the same file
-    catalog.save_spec(
-        StrategySpecRecord(
+def _seed_published_strategy_version(spec_store: SQLiteStrategySpecStore) -> None:
+    """Seed one real 5-block strategy version behind StrategySpecStorePort."""
+    spec_store.init_schema()
+    if spec_store.get(_STRATEGY_ID, version=_PUBLISHED_VERSION) is not None:
+        return
+    now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
+    spec_store.save(
+        StrategySpec(
             strategy_id=_STRATEGY_ID,
-            name="ETF 轮动-判断验证入口",
-            spec_json={"strategy_id": _STRATEGY_ID, "params": {"slow_period": 20}},
             version=_PUBLISHED_VERSION,
-            created_at="2026-11-09T00:00:00Z",
-        ),
-        state="draft",
-    )
-    catalog.activate_version(
-        strategy_id=_STRATEGY_ID,
-        version=_PUBLISHED_VERSION,
-        updated_at="2026-11-09T00:00:00Z",
+            name="ETF 轮动-判断验证入口",
+            description="5-block judgment reference target",
+            universe=UniverseMaskBlock(
+                asset_class="etf",
+                exclude_st=False,
+                exclude_suspended=True,
+                min_listing_days=0,
+                exclude_one_word_limit=False,
+                min_adv_20d=0.0,
+            ),
+            alpha=AlphaRankingBlock(
+                factors=(
+                    AlphaFactorTerm(
+                        name="mom_20d",
+                        expression="ts_slope(etf.close, 20)",
+                        weight=1.0,
+                        direction="desc",
+                    ),
+                ),
+                holding_period=5,
+                top_k=2,
+            ),
+            regime=RegimeExitBlock(),
+            allocation=AllocationRebalanceBlock(
+                allocation_method="equal_weight",
+                rebalance_freq="weekly",
+                enter_rank=2,
+                exit_rank=3,
+            ),
+            execution=ExecutionAssumptionsBlock(),
+            state="active",
+            created_at=now,
+            updated_at=now,
+        )
     )
 
 
@@ -63,13 +86,8 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
     client = SQLiteClient(pool)
     store = SQLiteResearchJudgmentStore(client)
     store.init_schema()
-    _seed_published_strategy_version(pool)
-    strategy_query = StrategyQueryFacade(
-        catalog_service=StrategyCatalogService(
-            reader=SQLiteStrategySpecReader(pool),
-            writer=SQLiteStrategySpecWriter(pool),
-        ),
-    )
+    spec_store = SQLiteStrategySpecStore(pool)
+    _seed_published_strategy_version(spec_store)
     recording_minutes = iter(range(5, 60))
 
     def _clock() -> datetime:
@@ -83,7 +101,7 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
             return RecordResearchJudgment(
                 recorder=store,
                 clock=_clock,
-                strategy_version_reader=strategy_query,
+                strategy_version_reader=spec_store,
             )
 
         @provide

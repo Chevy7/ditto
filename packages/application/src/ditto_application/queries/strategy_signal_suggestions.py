@@ -7,11 +7,11 @@ from datetime import date
 from typing import Literal, cast
 
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+from ditto_strategy.specs.store import StrategySpecStorePort
 
 from ditto_application.contracts.signal_package import (
     canonical_signal_package_metadata,
@@ -96,11 +96,11 @@ class StrategySignalSuggestionQuery:
         self,
         *,
         sessions: PaperSessionStorePort,
-        catalog: StrategyCatalogReader,
+        strategy_store: StrategySpecStorePort,
         artifacts: StrategyArtifactService,
     ) -> None:
         self._sessions = sessions
-        self._catalog = catalog
+        self._strategy_store = strategy_store
         self._artifacts = artifacts
 
     def for_session(
@@ -130,7 +130,7 @@ class StrategySignalSuggestionQuery:
                 strategy_id=session.strategy_id,
             )
         strategy_id, version = bound
-        if self._catalog.get_spec(strategy_id, version) is None:
+        if self._strategy_store.get(strategy_id, version=version) is None:
             raise AppQueryError(
                 f"strategy version not found: {strategy_id} v{version}",
                 code="STRATEGY_VERSION_NOT_FOUND",

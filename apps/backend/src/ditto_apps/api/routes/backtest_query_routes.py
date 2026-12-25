@@ -15,17 +15,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import date
 from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.commands.backtest import parse_candidate_parameters
-from ditto_application.contracts.published_history import BacktestPublicationRequest
-from ditto_application.exceptions import AppError
 from ditto_application.queries.backtest import (
-    BacktestHistoricalCoverageQuery,
     BacktestQueryFacade,
     RunSummary,
 )
@@ -33,15 +27,11 @@ from ditto_application.queries.backtest_trade import TradeRecord
 from fastapi import APIRouter, Depends, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
-from ditto_apps.api.errors import NotFoundError, raise_business_error
+from ditto_apps.api.errors import NotFoundError
 from ditto_apps.models.backtest import (
     AuditRecordResponse,
-    BacktestFinancialCoverage,
-    BacktestHistoricalCoverageResponse,
-    BacktestPublicationOption,
     BacktestReportResponse,
     BacktestRequestResponse,
-    BacktestSuggestedWindow,
     BenchmarkNavResponse,
     NavPointResponse,
     ParticipationPageResponse,
@@ -126,91 +116,6 @@ def to_trade_response(record: TradeRecord) -> TradeResponse:
 # ---------------------------------------------------------------------------
 # Query
 # ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _HistoricalCoverageOptions:
-    start_date: date | None = None
-    end_date: date | None = None
-    historical_reconstruction: bool = True
-    allow_experimental_data: bool = False
-    preview: bool = False
-
-
-@router.get(
-    "/historical-coverage",
-    response_model=APIResponse[BacktestHistoricalCoverageResponse],
-    operation_id="backtests_get_historical_coverage",
-)
-@inject
-async def get_historical_coverage(
-    query: Annotated[BacktestHistoricalCoverageQuery, FromComponent()],
-    strategy_id: Annotated[str, Query(min_length=1)],
-    strategy_version: Annotated[int, Query(gt=0)],
-    options: Annotated[_HistoricalCoverageOptions, Depends()],
-    data_version_id: Annotated[
-        str | None,
-        Query(pattern=r"^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"),
-    ] = None,
-    parameter_overrides: Annotated[list[str] | None, Query()] = None,
-) -> APIResponse[BacktestHistoricalCoverageResponse]:
-    """Qualify an exact publication against the strategy's runtime inputs."""
-    try:
-        coverage = await run_blocking(
-            query.read,
-            BacktestPublicationRequest(
-                strategy_id=strategy_id,
-                strategy_version=strategy_version,
-                data_version_id=data_version_id,
-                start_date=options.start_date,
-                end_date=options.end_date,
-                historical_reconstruction=options.historical_reconstruction,
-                allow_experimental_data=options.allow_experimental_data,
-                preview=options.preview,
-                candidate_parameters=parse_candidate_parameters(
-                    tuple(parameter_overrides or ())
-                ),
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc)
-    return APIResponse(
-        data=BacktestHistoricalCoverageResponse(
-            data_version_id=coverage.data_version_id,
-            start_date=coverage.start_date,
-            end_date=coverage.end_date,
-            effective_start_date=coverage.effective_start_date,
-            effective_end_date=coverage.effective_end_date,
-            warmup_sessions=coverage.warmup_sessions,
-            planned_trading_days=coverage.planned_trading_days,
-            suggested_window=BacktestSuggestedWindow.model_validate(
-                coverage.suggested_window, from_attributes=True
-            )
-            if coverage.suggested_window is not None
-            else None,
-            scope_key=coverage.scope_key,
-            eligible=coverage.eligible,
-            preview_only=coverage.preview_only,
-            reason=coverage.reason,
-            missing_datasets=coverage.missing_datasets,
-            limitations=coverage.limitations,
-            rebalance_freq=coverage.rebalance_freq,
-            decision_dates=coverage.decision_dates,
-            financial_coverage=tuple(
-                BacktestFinancialCoverage.model_validate(item)
-                for item in coverage.financial_coverage
-            ),
-            alternatives=tuple(
-                BacktestPublicationOption(
-                    data_version_id=item.data_version_id,
-                    start_date=item.start_date,
-                    end_date=item.end_date,
-                )
-                for item in coverage.alternatives
-            ),
-        ),
-        read_semantics="latest_available",
-    )
 
 
 @router.get(

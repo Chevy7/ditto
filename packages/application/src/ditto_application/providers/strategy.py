@@ -1,13 +1,10 @@
-"""App Query 层 DI Provider — 策略/回测查询服务注册。"""
+"""App Query 层 DI Provider — 回测运行与产物查询服务注册。"""
 
 from __future__ import annotations
-
-from functools import partial
 
 from dishka import Provider, Scope, provide
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.audit import ExecutionAuditService
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.services.backtest_artifact_reader import (
     BacktestArtifactReader,
@@ -19,9 +16,7 @@ from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
-from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.queries.backtest import (
-    BacktestHistoricalCoverageQuery,
     BacktestQueryEvidence,
     BacktestQueryFacade,
 )
@@ -32,13 +27,12 @@ from ditto_application.queries.research_catalog import (
     default_research_catalog_facade,
 )
 from ditto_application.queries.run import RunReadModel
-from ditto_application.queries.strategy import StrategyQueryFacade
 
 __all__ = ["AppStrategyQueryProvider"]
 
 
 class AppStrategyQueryProvider(Provider):
-    """App Query 层 DI Provider — 策略/回测查询服务注册。"""
+    """App Query 层 DI Provider — 回测运行与产物查询服务注册。"""
 
     scope = Scope.APP
 
@@ -74,14 +68,6 @@ class AppStrategyQueryProvider(Provider):
         return RunReadModel(run_service=run_service)
 
     @provide
-    def strategy_query_facade(
-        self,
-        catalog_service: StrategyCatalogReader,
-    ) -> StrategyQueryFacade:
-        """策略只读查询 facade."""
-        return StrategyQueryFacade(catalog_service=catalog_service)
-
-    @provide
     def research_catalog_query_facade(self) -> ResearchCatalogQueryFacade:
         """Research catalog facade — static R3 node + factor registry projection."""
         return default_research_catalog_facade()
@@ -106,16 +92,4 @@ class AppStrategyQueryProvider(Provider):
             artifact_reader=artifact_reader,
             market=market,
             evidence=evidence,
-        )
-
-    @provide
-    def backtest_historical_coverage_query(
-        self,
-        runtime_builder: BacktestRuntimeBuilder,
-        lake_market: LakeMarketReader,
-    ) -> BacktestHistoricalCoverageQuery:
-        """Supply the execution qualification over Lake v2."""
-        return BacktestHistoricalCoverageQuery(
-            partial(runtime_builder.qualify_publication, include_alternatives=True),
-            lake_market=lake_market,
         )

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib
 import os
-from dataclasses import asdict
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -20,23 +19,6 @@ from apps.backend.tests.fixtures.lake_v2_seed import (
     register_fixture_instrument,
     write_fixture_dataset,
 )
-from ditto_application.processes.materialization.orchestrator import (
-    DerivedMaterializationOrchestrator,
-)
-from ditto_apps.registry.container import make_app_container
-from ditto_features.derived_types import (
-    DerivedRole,
-    DerivedSpec,
-    MaterializationProfile,
-)
-from ditto_features.materialization.contracts import DerivedMaterializationRequest
-from ditto_features.materialization.models import (
-    DerivedRunMode,
-    DerivedRunTrigger,
-)
-from ditto_features.models.derived import DerivedSpecRecord, DerivedVersionRecord
-from ditto_features.services.derived_catalog_service import DerivedCatalogService
-from ditto_kernel.strategy import ExecutionPolicy
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("factor series fixture requires testing mode")
@@ -103,68 +85,6 @@ def _bars_frame(instrument_index: int, instrument_id: int) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _seed_empty_factor(catalog: DerivedCatalogService) -> None:
-    spec = DerivedSpecRecord(
-        derived_id=EMPTY_FACTOR_ID,
-        version=1,
-        role="factor",
-        materialization_profile="series",
-        spec_hash="f" * 64,
-        spec_json={
-            "factor_id": EMPTY_FACTOR_ID,
-            "description": "fixture momentum-like rank factor",
-        },
-        created_at="2026-04-25T00:00:00Z",
-    )
-    catalog.save_spec(spec)
-    catalog.save_version(
-        DerivedVersionRecord(
-            derived_id=EMPTY_FACTOR_ID,
-            version=1,
-            status="published",
-            engine_version="fixture-v1",
-            is_online=False,
-            is_primary=True,
-            created_at="2026-04-25T00:00:00Z",
-            updated_at=None,
-        ),
-    )
-
-
-def _seed_factor_spec(catalog: DerivedCatalogService) -> None:
-    spec = DerivedSpec(
-        id=FACTOR_ID,
-        version=1,
-        role=DerivedRole.FACTOR,
-        materialization_profile=MaterializationProfile.SERIES,
-        expression="etf.close",
-        execution_policy=ExecutionPolicy(adj_type="none"),
-    )
-    catalog.save_spec(
-        DerivedSpecRecord(
-            derived_id=FACTOR_ID,
-            version=1,
-            role="factor",
-            materialization_profile="SERIES",
-            spec_hash="f" * 64,
-            spec_json=asdict(spec),
-            created_at="2026-04-25T00:00:00Z",
-        )
-    )
-    catalog.save_version(
-        DerivedVersionRecord(
-            derived_id=FACTOR_ID,
-            version=1,
-            status="published",
-            engine_version="expr-v3",
-            is_online=False,
-            is_primary=True,
-            created_at="2026-04-25T00:00:00Z",
-            updated_at=None,
-        )
-    )
-
-
 def _seed() -> None:
     create_fresh_runtime(_state)
     for iid in INSTRUMENT_IDS:
@@ -191,31 +111,11 @@ def _seed() -> None:
     )
     write_fixture_dataset(_state, "calendar", calendar)
     write_fixture_dataset(_state, "etf_daily", bars)
-    version_id = write_fixture_dataset(
+    write_fixture_dataset(
         _state,
         "fund_adj",
         bars.select("instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")),
     )
-
-    container = make_app_container()
-    try:
-        catalog = container.get(DerivedCatalogService)
-        _seed_empty_factor(catalog)
-        _seed_factor_spec(catalog)
-        orchestrator = container.get(DerivedMaterializationOrchestrator)
-        orchestrator.materialize(
-            DerivedMaterializationRequest(
-                derived_id=FACTOR_ID,
-                version=1,
-                mode=DerivedRunMode.FULL,
-                trigger=DerivedRunTrigger.MANUAL,
-                request_start=START_DATE,
-                request_end=END_DATE,
-                source_snapshot_id=version_id,
-            )
-        )
-    finally:
-        container.close()
 
 
 _seed()

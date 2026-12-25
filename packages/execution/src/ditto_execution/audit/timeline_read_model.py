@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import cast
 
@@ -10,7 +9,6 @@ from ditto_execution.audit.models import ExecutionTimelineEntry
 
 __all__ = [
     "query_account_snapshot_entries",
-    "query_broker_event_entries",
     "query_position_entries",
     "timeline_sort_key",
 ]
@@ -51,45 +49,6 @@ def query_position_entries(
         ),
     )
     return tuple(_position_row_to_entry(row=dict(row)) for row in cursor.fetchall())
-
-
-def query_broker_event_entries(
-    conn: sqlite3.Connection,
-    *,
-    run_id: str,
-    start_date: str | None,
-    end_date: str | None,
-    order_id: str | None,
-    broker_order_id: str | None = None,
-) -> tuple[ExecutionTimelineEntry, ...]:
-    """Return normalized entries from broker gateway events."""
-    if not _table_exists(conn, "broker_events"):
-        return ()
-
-    cursor = conn.execute(
-        """
-        SELECT rowid AS broker_event_seq, *
-        FROM broker_events
-        WHERE run_id = ?
-          AND (? IS NULL OR order_id = ?)
-          AND (? IS NULL OR broker_order_id = ?)
-          AND (? IS NULL OR substr(event_time, 1, 10) >= ?)
-          AND (? IS NULL OR substr(event_time, 1, 10) <= ?)
-        ORDER BY event_time ASC, broker_event_seq ASC
-        """,
-        (
-            run_id,
-            order_id,
-            order_id,
-            broker_order_id,
-            broker_order_id,
-            start_date,
-            start_date,
-            end_date,
-            end_date,
-        ),
-    )
-    return tuple(_broker_event_row_to_entry(row=dict(row)) for row in cursor.fetchall())
 
 
 def query_account_snapshot_entries(
@@ -163,35 +122,6 @@ def _position_row_to_entry(*, row: dict[str, object]) -> ExecutionTimelineEntry:
         correlation_id=strategy_id,
         payload=row,
         created_at=str(row["created_at"]),
-    )
-
-
-def _broker_event_row_to_entry(*, row: dict[str, object]) -> ExecutionTimelineEntry:
-    broker_event_seq = int(cast(int | str, row.pop("broker_event_seq")))
-    event_time = str(row["event_time"])
-    raw_payload = cast(str, row.pop("payload"))
-    adapter_payload = cast(dict[str, object], json.loads(raw_payload))
-    payload = {
-        **row,
-        "payload": adapter_payload,
-    }
-    order_id = cast(str | None, row["order_id"])
-    broker_order_id = cast(str | None, row["broker_order_id"])
-    correlation_id = cast(str | None, row["correlation_id"])
-    if correlation_id is None:
-        correlation_id = order_id or broker_order_id
-    return ExecutionTimelineEntry(
-        id=broker_event_seq,
-        run_id=str(row["run_id"]),
-        trade_date=event_time[:10],
-        record_type="broker_event",
-        instrument_id=cast(int | None, row["instrument_id"]),
-        instrument_scope="broker",
-        order_id=order_id,
-        fill_id=cast(str | None, row["fill_id"]),
-        correlation_id=correlation_id,
-        payload=payload,
-        created_at=event_time,
     )
 
 

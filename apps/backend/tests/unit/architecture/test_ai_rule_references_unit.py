@@ -179,11 +179,7 @@ def test_tach_toml_enforces_parallel_planes_and_application_boundaries() -> None
         ]
         assert leaked == [], (mod, leaked)
 
-    # features.expression -X-> features.materialization; strategy.storage -X-> execution
-    for mod in (m for m in direct if _matches(m, "ditto_features.expression")):
-        assert not any(
-            _matches(t, "ditto_features.materialization") for t in reachable[mod]
-        ), mod
+    # strategy.storage -X-> execution
     for mod in (m for m in direct if _matches(m, "ditto_strategy.storage")):
         assert not any(_matches(t, "ditto_execution") for t in reachable[mod]), mod
 
@@ -213,17 +209,13 @@ def test_tach_toml_enforces_r8_cqrs_and_data_internal_isolation() -> None:
     for mod in (m for m in direct if _matches(m, "ditto_application.queries")):
         for forb in (
             "ditto_application.processes",
-            "ditto_application.builders",
             "ditto_application.commands",
         ):
             assert not any(_matches(t, forb) for t in reachable[mod]), (mod, forb)
-    for mod in (m for m in direct if _matches(m, "ditto_application.builders")):
+    for mod in (m for m in direct if _matches(m, "ditto_application.commands")):
         assert not any(
             _matches(t, "ditto_application.queries") for t in reachable[mod]
         ), mod
-    for mod in (m for m in direct if _matches(m, "ditto_application.commands")):
-        for forb in ("ditto_application.queries", "ditto_application.builders"):
-            assert not any(_matches(t, forb) for t in reachable[mod]), (mod, forb)
 
     # Data internal 7-contract isolation matrix
     for mod in (

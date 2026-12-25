@@ -13,12 +13,6 @@ from ditto_features.derived_types import (
     MaterializationProfile,
 )
 from ditto_features.expression import ExpressionCompiler, compute_compile_cache_key
-from ditto_features.materialization import (
-    DerivedExecutionPlanner,
-    DerivedMaterializationRequest,
-    DerivedRunMode,
-    DerivedRunTrigger,
-)
 
 
 def _is_non_finite(v: object) -> bool:
@@ -722,44 +716,6 @@ class TestPhase2NewOperators:
             [-inv_sqrt2, -inv_sqrt2, 0.0, 0.0, inv_sqrt2, inv_sqrt2],
             abs=1e-12,
         )
-
-
-class TestDerivedExecutionPlanner:
-    """Tests for execution planning rules."""
-
-    def test_incremental_plan_applies_lookback_warmup(self) -> None:
-        """Incremental plans should warm up by the lookback window."""
-        spec = DerivedSpec(
-            id="factor.alpha_simple",
-            version=3,
-            role=DerivedRole.FACTOR,
-            materialization_profile=MaterializationProfile.SERIES,
-            expression="ts_mean(market.close, 5)",
-        )
-        compiler = ExpressionCompiler()
-        compiled = compiler.compile(spec)
-        planner = DerivedExecutionPlanner()
-        request = DerivedMaterializationRequest(
-            derived_id="factor.alpha_simple",
-            version=3,
-            mode=DerivedRunMode.INCREMENTAL,
-            request_start="2026-03-10",
-            request_end="2026-03-13",
-            trigger=DerivedRunTrigger.MANUAL,
-            source_snapshot_id="market:20260313-001",
-        )
-
-        plan = planner.plan(
-            spec=spec,
-            compiled=compiled,
-            request=request,
-        )
-
-        # Actual history is resolved from the bound publication by application.
-        assert plan.compute_start == "2026-03-10"
-        assert plan.compute_end == "2026-03-13"
-        assert plan.partitions == ("2026",)
-        assert plan.profile == MaterializationProfile.SERIES
 
 
 class TestPhase4ScalarAndValidation:

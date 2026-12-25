@@ -19,7 +19,8 @@ function wrapper({ children }: { readonly children: ReactNode }) {
 
 describe("BacktestCatalogPage", () => {
 	beforeEach(() => sessionStorage.clear());
-	it.each([false, true])("submits a research run with explicit experimental choice %s", async (experimental) => {
+
+	it("submits a single-track 5-block backtest run from the catalog dialog", async () => {
 		const user = userEvent.setup();
 		let request: unknown;
 		server.use(
@@ -38,9 +39,6 @@ describe("BacktestCatalogPage", () => {
 					},
 				}),
 			),
-			http.get("/api/v1/backtests/historical-coverage", () =>
-				HttpResponse.json({ data: { end_date: "2026-11-06", data_version_id: "a".repeat(64), eligible: true } }),
-			),
 			http.post("/api/v1/backtests/runs", async ({ request: incoming }) => {
 				request = await incoming.json();
 				return HttpResponse.json(
@@ -49,17 +47,15 @@ describe("BacktestCatalogPage", () => {
 				);
 			}),
 		);
+
 		render(<BacktestCatalogPage />, { wrapper });
 		await user.click(screen.getByRole("button", { name: "新建回测" }));
 		await screen.findByRole("option", { name: "ETF 趋势追踪 · v1" });
 		await user.selectOptions(screen.getByLabelText("策略"), "seed_etf_trend_swing");
 		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-10-08" } });
 		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-06" } });
-		const checkbox = screen.getByRole("checkbox", { name: "允许实验数据" });
-		expect(checkbox).not.toBeChecked();
-		if (experimental) await user.click(checkbox);
-		await screen.findByText("当前规范数据覆盖至 2026-11-06。");
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
+
 		expect(await screen.findByRole("link", { name: "查看本次回测" })).toHaveAttribute(
 			"href",
 			"/research/backtests/new-etf-run",
@@ -69,11 +65,9 @@ describe("BacktestCatalogPage", () => {
 			strategy_version: 1,
 			start_date: "2026-10-08",
 			end_date: "2026-11-06",
+			phase: "POST_CLOSE",
 			initial_cash: 1000000,
-			allow_experimental_data: experimental,
-			historical_reconstruction: false,
-			data_version_id: "a".repeat(64),
 		});
-		expect(screen.getByRole("dialog")).toHaveTextContent("严格历史未认证");
+		expect(screen.getByRole("dialog")).toHaveTextContent("单轨 5 积木事件驱动异步回测");
 	});
 });

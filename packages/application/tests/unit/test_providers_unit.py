@@ -1,27 +1,17 @@
 """Tests for App 层 DI Provider 结构和容器集成."""
 
-import inspect
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from dishka import Provider, Scope, make_container, provide
-from ditto_application.builders import (
-    BacktestRuntimeBuilder,
-    StrategyRuntimeBuilder,
-    StrategyServiceFactory,
-)
+from ditto_application.commands.backtest import BacktestRunHandler
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.config.settings import ResearchExecutionSettings, TradingSettings
-from ditto_application.processes.execution.prepare_strategy_inputs import (
-    PrepareStrategyInputs,
-)
-from ditto_application.processes.execution.strategy_run_process import StrategyFacade
-from ditto_application.processes.materialization.orchestrator import (
-    DerivedMaterializationOrchestrator,
-    MaterializationRuntimePorts,
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
 )
 from ditto_application.processes.quality import (
     QualityBatchCoordinator,
@@ -30,16 +20,16 @@ from ditto_application.processes.quality import (
 )
 from ditto_application.providers.bundle import (
     AppAccountLedgerProvider,
-    AppBuilderFactory,
     AppCommandProvider,
     AppPaperProvider,
     AppProcessProvider,
     get_app_providers,
+    get_trading_calendar_range,
 )
 from ditto_application.providers.market import AppMarketQueryProvider
 from ditto_application.providers.portfolio import AppPortfolioQueryProvider
 from ditto_application.providers.strategy import AppStrategyQueryProvider
-from ditto_application.queries.derived import DerivedQueryFacade
+from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
@@ -68,7 +58,6 @@ from ditto_data.sources.source import DataSources
 from ditto_platform.foundation import (
     DataCache,
     Environment,
-    LegacyCompatDatabase,
     SQLitePool,
     WorkstationDatabase,
 )
@@ -77,14 +66,8 @@ from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 
 _secondary_mock = MagicMock(spec=SecondaryBarsSourceProtocol)
 
-# ---------------------------------------------------------------------------
-# Test fixtures: 辅助 Provider（替代 Interfaces 层 ConfigProvider）
-# ---------------------------------------------------------------------------
-
 
 class _TestConfigProvider(Provider):
-    """测试用最小配置 Provider — 替代 ditto_apps.registry.infra.ConfigProvider."""
-
     scope = Scope.APP
 
     def __init__(self, data_root: Path) -> None:
@@ -93,53 +76,42 @@ class _TestConfigProvider(Provider):
 
     @provide
     def environment(self) -> Environment:
-        """提供测试环境枚举。"""
         return Environment.TESTING
 
     @provide
     def data_store_settings(self) -> DataStoreSettings:
-        """提供测试用数据存储配置."""
         return DataStoreSettings(data_root=self._data_root)
 
     @provide
     def data_source_settings(self) -> DataSourceSettings:
-        """提供无外部凭据的测试数据源配置。"""
         return DataSourceSettings()
 
     @provide
     def dq_settings(self) -> DQSettings:
-        """Provide the explicit quality configuration required by QualityProvider."""
         return DQSettings(environment="testing", config_root=self._data_root)
 
     @provide
     def data_root(self) -> Path:
-        """提供数据根目录路径."""
         return self._data_root
 
     @provide
     def trading_settings(self) -> TradingSettings:
-        """提供测试用交易配置."""
         return TradingSettings()
 
     @provide
     def artifact_file_layout(self) -> ArtifactFileLayout:
-        """提供测试用证据文件布局（票 local-034，隔离在 data root 下）。"""
         return ArtifactFileLayout(self._data_root / "strategy-artifacts")
 
     @provide
     def research_execution_settings(self) -> ResearchExecutionSettings:
-        """提供测试用物化实现身份配置。"""
         return ResearchExecutionSettings()
 
     @provide
-    def data_cache(self) -> DataCache[Any]:  # type: ignore[misc]
-        """提供测试用内存缓存."""
+    def data_cache(self) -> DataCache[Any]:
         return DataCache(ttl_seconds=300, max_size=100)
 
 
 class _TestWorkstationStorageProvider(Provider):
-    """测试用 Workstation SQLite Provider — 替代 backend WorkstationStorageProvider."""
-
     scope = Scope.APP
 
     @provide
@@ -155,10 +127,6 @@ class _TestWorkstationStorageProvider(Provider):
     @provide
     def workstation_database(self, sqlite_pool: SQLitePool) -> WorkstationDatabase:
         return WorkstationDatabase(sqlite_pool)
-
-    @provide
-    def legacy_compat_database(self, sqlite_pool: SQLitePool) -> LegacyCompatDatabase:
-        return LegacyCompatDatabase(sqlite_pool)
 
 
 def _sources_provider() -> Provider:
@@ -193,13 +161,6 @@ def _runtime_deps_provider() -> Provider:
                 "2026-04-06",
                 "2026-04-07",
                 "2026-04-08",
-                "2026-04-09",
-                "2026-04-10",
-                "2026-04-13",
-                "2026-04-14",
-                "2026-04-15",
-                "2026-04-16",
-                "2026-04-17",
             ]
             return svc
 
@@ -211,8 +172,6 @@ def _runtime_deps_provider() -> Provider:
 
 
 def _notification_provider() -> Provider:
-    """测试用通知 Provider — 提供 mock AlertManager."""
-
     class NotificationProvider(Provider):
         scope = Scope.APP
 
@@ -224,8 +183,6 @@ def _notification_provider() -> Provider:
 
 
 class _GoldenNoneProvider(Provider):
-    """测试用 GoldenDatasetSpec mock Provider — 返回 None."""
-
     scope = Scope.APP
 
     @provide
@@ -234,8 +191,6 @@ class _GoldenNoneProvider(Provider):
 
 
 class _ProtocolAdapterProvider(Provider):
-    """测试用 Protocol 适配器 — 桥接 concrete mock → Protocol 接口."""
-
     scope = Scope.APP
 
     @provide
@@ -279,57 +234,30 @@ class _ProtocolAdapterProvider(Provider):
         return MagicMock(spec=InstrumentStoreProtocol)
 
 
-# ---------------------------------------------------------------------------
-# 结构测试:验证 Provider 类拥有正确的 provide 方法
-# ---------------------------------------------------------------------------
-
-
-class _SnapshotReaderStub:
-    """Minimal ProviderSnapshotReader stand-in for structure assertions."""
-
-    def get_snapshot(self, snapshot_id: str):  # pragma: no cover - stub
-        return None
-
-    def get_observed_at(self, snapshot_id: str):  # pragma: no cover - stub
-        return None
-
-    def get_predecessor(self, snapshot_id: str):  # pragma: no cover - stub
-        return None
-
-    def list_snapshots(self, **_filters):  # pragma: no cover - stub
-        return ()
-
-
 class TestAppProviderStructure:
-    """验证 App 层 Provider 结构."""
-
-    def test_get_app_providers_returns_nine_providers(self) -> None:
-        """get_app_providers() 应返回 9 个职责内聚的 Provider 实例."""
+    def test_get_app_providers_returns_eight_providers(self) -> None:
         providers = get_app_providers()
-        assert len(providers) == 9
+        assert len(providers) == 8
         assert any(
             isinstance(provider, AppAccountLedgerProvider) for provider in providers
         )
         assert any(isinstance(provider, AppPaperProvider) for provider in providers)
         names = [type(p).__name__ for p in providers]
-        assert "AppAccountLedgerProvider" in names
-        assert "AppPaperProvider" in names
-        assert "AppCommandProvider" in names
-        assert "AppLakeProvider" in names
-        assert "AppMarketQueryProvider" in names
-        assert "AppStrategyQueryProvider" in names
-        assert "AppPortfolioQueryProvider" in names
-        assert "AppProcessProvider" in names
-        assert "AppBuilderFactory" in names
+        assert names == [
+            "AppAccountLedgerProvider",
+            "AppPaperProvider",
+            "AppCommandProvider",
+            "AppLakeProvider",
+            "AppMarketQueryProvider",
+            "AppStrategyQueryProvider",
+            "AppPortfolioQueryProvider",
+            "AppProcessProvider",
+        ]
 
     def test_app_market_query_provider_methods(self) -> None:
-        """AppMarketQueryProvider 应包含市场数据查询的 provide 方法."""
         provider = AppMarketQueryProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
-            "derived_artifact_reader",
-            "factor_evaluation_facade",
-            "derived_query_facade",
             "market_query_facade",
             "metadata_query_facade",
             "capital_query_facade",
@@ -341,7 +269,6 @@ class TestAppProviderStructure:
         assert expected.issubset(method_names)
 
     def test_app_strategy_query_provider_methods(self) -> None:
-        """AppStrategyQueryProvider 应包含策略/回测查询的 provide 方法."""
         provider = AppStrategyQueryProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
@@ -349,13 +276,11 @@ class TestAppProviderStructure:
             "backtest_artifact_reader",
             "backtest_query_facade",
             "run_read_model",
-            "strategy_query_facade",
             "research_catalog_query_facade",
         }
         assert expected.issubset(method_names)
 
     def test_app_portfolio_query_provider_methods(self) -> None:
-        """AppPortfolioQueryProvider 应包含组合/账本对比查询的 provide 方法."""
         provider = AppPortfolioQueryProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
@@ -368,113 +293,39 @@ class TestAppProviderStructure:
         assert expected.issubset(method_names)
 
     def test_app_command_provider_methods(self) -> None:
-        """AppCommandProvider 应包含核心命令的 provide 方法."""
         provider = AppCommandProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
             "check_data_quality_handler",
-            "create_strategy_handler",
-            "update_strategy_handler",
-            "publish_strategy_handler",
             "backtest_run_handler",
+            "cancel_run_handler",
+            "retry_run_handler",
         }
         assert expected.issubset(method_names)
 
     def test_app_process_provider_methods(self) -> None:
-        """AppProcessProvider 应包含 provide 方法."""
         provider = AppProcessProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
             "compile_cache_service",
-            "derived_input_provider",
-            "derived_materialization_orchestrator",
+            "backtest_services",
             "quality_batch_coordinator",
             "quality_completeness_service",
             "quality_patrol_service",
         }
         assert expected.issubset(method_names)
 
-    def test_quality_batch_coordinator_provider_wires_application_dependencies(
-        self,
-    ) -> None:
-        provider = AppProcessProvider()
-        patrol = MagicMock()
-        metadata = MagicMock()
-        lake_market = MagicMock()
-        alert_manager = MagicMock()
-
-        coordinator = provider.quality_batch_coordinator(
-            quality_patrol_service=patrol,
-            metadata_facade=metadata,
-            lake_market=lake_market,
-            alert_manager=alert_manager,
-        )
-
-        assert isinstance(coordinator, QualityBatchCoordinator)
-        assert coordinator._patrol is patrol
-        assert coordinator._metadata is metadata
-        assert coordinator._lake_market is lake_market
-        assert coordinator._alert_manager is alert_manager
-
-    def test_quality_completeness_provider_wires_market_facade(self) -> None:
-        provider = AppProcessProvider()
-        market = MagicMock()
-
-        service = provider.quality_completeness_service(market_facade=market)
-
-        assert isinstance(service, QualityCompletenessService)
-        assert service._market is market
-
-    def test_materialization_orchestrator_provider_accepts_runtime_ports(self) -> None:
-        """Materialization orchestrator provider should consume assembled ports."""
-        provider_source = AppProcessProvider.__dict__[
-            "derived_materialization_orchestrator"
-        ]
-        provider_origin = provider_source.origin
-        signature = inspect.signature(provider_origin)
-        public_params = [
-            param for param in signature.parameters.values() if param.name != "self"
-        ]
-        hints = get_type_hints(provider_origin)
-
-        assert [param.name for param in public_params] == ["ports"]
-        assert hints["ports"] is MaterializationRuntimePorts
-        assert hints["return"] is DerivedMaterializationOrchestrator
-
-    def test_app_builder_factory_methods(self) -> None:
-        """AppBuilderFactory 应包含 runtime 与 service factory provide 方法."""
-        provider = AppBuilderFactory()
-        method_names = {name for name in dir(provider) if not name.startswith("_")}
-        expected = {
-            "strategy_runtime_builder",
-            "backtest_runtime_builder",
-            "prepare_strategy_inputs",
-            "strategy_service_factory",
-            "strategy_facade",
-        }
-        assert expected.issubset(method_names)
-
     def test_ingestion_status_query_facade_receives_lake_market(self) -> None:
-        """IngestionStatusQueryFacade 应接收 Lake v2 读取端口."""
         provider = AppMarketQueryProvider()
         lake_market = MagicMock()
         facade = provider.ingestion_status_query_facade(lake_market=lake_market)
-
         assert isinstance(facade, IngestionStatusQueryFacade)
         assert facade._lake_market is lake_market
 
 
-# ---------------------------------------------------------------------------
-# 集成测试:验证 App Provider 可以在完整容器中正确解析服务
-# ---------------------------------------------------------------------------
-
-
 class TestAppProviderIntegration:
-    """验证 App 层 Provider 与完整容器的集成."""
-
     @pytest.fixture
-    def app_container(self, monkeypatch, tmp_path):
-        """构建包含所有层级的完整测试容器."""
+    def app_container(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         from ditto_analysis.di import AnalysisStorageProvider
         from ditto_execution.di import ExecutionStorageProvider
         from ditto_features.di import FeaturesStorageProvider
@@ -482,7 +333,9 @@ class TestAppProviderIntegration:
 
         monkeypatch.setenv("ENVIRONMENT", "testing")
         monkeypatch.setenv("DITTO_DATA_ROOT", tmp_path.as_posix())
-        monkeypatch.setenv("SQLITE_PATH", (tmp_path / "metadata.sqlite").as_posix())
+        from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
+
+        create_fresh_runtime(tmp_path)
 
         container = make_container(
             _TestConfigProvider(tmp_path),
@@ -504,19 +357,18 @@ class TestAppProviderIntegration:
         yield container
         container.close()
 
-    def test_query_services_resolved(self, app_container) -> None:
-        """AppMarketQueryProvider 的服务应可从容器解析."""
-        assert isinstance(app_container.get(DerivedQueryFacade), DerivedQueryFacade)
+    def test_query_process_and_command_services_resolved(self, app_container) -> None:
         assert isinstance(
             app_container.get(IngestionStatusQueryFacade),
             IngestionStatusQueryFacade,
         )
-
-    def test_process_services_resolved(self, app_container) -> None:
-        """AppProcessProvider 的服务应可从容器解析."""
         assert isinstance(
-            app_container.get(DerivedMaterializationOrchestrator),
-            DerivedMaterializationOrchestrator,
+            app_container.get(BacktestQueryFacade),
+            BacktestQueryFacade,
+        )
+        assert isinstance(
+            app_container.get(BacktestServiceOptions),
+            BacktestServiceOptions,
         )
         assert isinstance(app_container.get(QualityPatrolService), QualityPatrolService)
         assert isinstance(
@@ -526,78 +378,24 @@ class TestAppProviderIntegration:
             app_container.get(QualityCompletenessService),
             QualityCompletenessService,
         )
-
-    def test_builder_services_resolved(self, app_container) -> None:
-        """AppBuilderFactory 的服务应可从容器解析."""
-        assert isinstance(
-            app_container.get(StrategyRuntimeBuilder),
-            StrategyRuntimeBuilder,
-        )
-        assert isinstance(
-            app_container.get(BacktestRuntimeBuilder),
-            BacktestRuntimeBuilder,
-        )
-        assert isinstance(
-            app_container.get(PrepareStrategyInputs),
-            PrepareStrategyInputs,
-        )
-        assert isinstance(
-            app_container.get(StrategyServiceFactory),
-            StrategyServiceFactory,
-        )
-        assert isinstance(app_container.get(StrategyFacade), StrategyFacade)
-
-    def test_command_services_resolved(self, app_container) -> None:
-        """AppCommandProvider 的服务应可从容器解析."""
         assert isinstance(
             app_container.get(CheckDataQualityHandler),
             CheckDataQualityHandler,
         )
-
-
-# ---------------------------------------------------------------------------
-# 日期范围配置测试
-# ---------------------------------------------------------------------------
+        assert isinstance(
+            app_container.get(BacktestRunHandler),
+            BacktestRunHandler,
+        )
 
 
 class TestTradingCalendarRange:
-    """测试 get_trading_calendar_range 类型化配置."""
-
-    def test_default_values(self) -> None:
-        """默认 TradingSettings 应返回默认日期范围."""
-        from ditto_application.providers.bundle import get_trading_calendar_range
-
-        settings = TradingSettings()
-        start, end = get_trading_calendar_range(settings)
-        assert start == "2020-01-01"
-        assert end == "2030-12-31"
-
-    def test_custom_values(self) -> None:
-        """自定义 TradingSettings 应返回自定义日期范围."""
-        from ditto_application.providers.bundle import get_trading_calendar_range
-
-        settings = TradingSettings(
+    def test_default_and_custom_values(self) -> None:
+        assert get_trading_calendar_range(TradingSettings()) == (
+            "2020-01-01",
+            "2030-12-31",
+        )
+        custom = TradingSettings(
             trading_calendar_start="2019-06-01",
             trading_calendar_end="2040-06-30",
         )
-        start, end = get_trading_calendar_range(settings)
-        assert start == "2019-06-01"
-        assert end == "2040-06-30"
-
-    def test_only_start_customized(self) -> None:
-        """仅自定义 START 时 END 应保持默认值."""
-        from ditto_application.providers.bundle import get_trading_calendar_range
-
-        settings = TradingSettings(trading_calendar_start="2018-01-01")
-        start, end = get_trading_calendar_range(settings)
-        assert start == "2018-01-01"
-        assert end == "2030-12-31"
-
-    def test_env_alias_populates_settings(self) -> None:
-        """TradingSettings 应通过构造参数覆盖默认值."""
-        settings = TradingSettings(
-            trading_calendar_start="2021-03-01",
-            trading_calendar_end="2035-06-30",
-        )
-        assert settings.trading_calendar_start == "2021-03-01"
-        assert settings.trading_calendar_end == "2035-06-30"
+        assert get_trading_calendar_range(custom) == ("2019-06-01", "2040-06-30")

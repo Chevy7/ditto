@@ -35,14 +35,6 @@ _DEFAULT_SLIPPAGE_BPS: float = 1.0
 assert _DEFAULT_COMMISSION_RATE == 0.0003  # noqa: S101, PLR2004
 
 
-class BacktestPublicationOption(BaseModel):
-    """One qualified publication for the selected strategy and window."""
-
-    data_version_id: str
-    start_date: date | None = None
-    end_date: date
-
-
 class BacktestFinancialCoverage(BaseModel):
     """Visible and jointly usable members of one dated strategy decision."""
 
@@ -60,42 +52,6 @@ class BacktestFinancialCoverage(BaseModel):
         default_factory=list,
         description="Dated statement coverage and exclusion counts.",
     )
-
-
-class BacktestDateWindow(BaseModel):
-    """Inclusive open-session bounds."""
-
-    start_date: date
-    end_date: date
-
-
-class BacktestSuggestedWindow(BacktestDateWindow):
-    """A fully qualified window and the open sessions it omits."""
-
-    discarded_sessions: tuple[str, ...]
-
-
-class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
-    """Qualification and effective interval of the selected research publication."""
-
-    scope_key: str | None = None
-    effective_start_date: date | None = None
-    effective_end_date: date | None = None
-    eligible: bool = False
-    preview_only: bool = Field(
-        default=False,
-        description="Only publication metadata and calendar were checked.",
-    )
-    reason: str | None = None
-    missing_datasets: tuple[str, ...] = ()
-    limitations: tuple[str, ...] = ()
-    alternatives: tuple[BacktestPublicationOption, ...] = ()
-    rebalance_freq: str | None = None
-    decision_dates: tuple[str, ...] = ()
-    financial_coverage: tuple[BacktestFinancialCoverage, ...] = ()
-    warmup_sessions: int | None = None
-    planned_trading_days: int | None = None
-    suggested_window: BacktestSuggestedWindow | None = None
 
 
 class RunResponse(BaseModel):
@@ -301,42 +257,36 @@ class CostConfigRequest(BaseModel):
 
 
 class CreateBacktestRunRequest(BaseModel):
-    """创建回测运行请求."""
+    """创建单轨 5 积木异步回测运行请求."""
 
-    strategy_id: str = Field(..., min_length=1, description="策略 ID")
+    strategy_id: str = Field(..., min_length=1, description="5 积木策略 ID")
     strategy_version: int | None = Field(
-        default=None, gt=0, description="精确策略版本, 省略时解析当前已发布版本"
+        default=None,
+        gt=0,
+        description="精确策略版本; 省略时优先取 Active 版本, 无 Active 时取最新版本",
     )
     start_date: str = Field(..., min_length=1, description="起始日期 (YYYY-MM-DD)")
     end_date: str = Field(..., min_length=1, description="结束日期 (YYYY-MM-DD)")
-    confirmed_window: BacktestDateWindow | None = Field(
-        default=None, description="固定版核验后的开市区间。保留原请求日期。"
+    as_of_date: date | None = Field(
+        default=None,
+        strict=False,
+        description="业务截止日期 (YYYY-MM-DD); 省略时默认等于 end_date",
+    )
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = Field(
+        default="POST_CLOSE",
+        description="业务截止时相 (PRE_OPEN / POST_CLOSE)",
     )
     initial_cash: float = Field(
         default=DEFAULT_INITIAL_CASH,
         gt=0,
         description="初始资金",
     )
-    data_version_id: str | None = Field(
-        default=None,
-        pattern=r"^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
-        description="固定已准备的规范数据版本。省略时使用策略样本池的当前版本。",
-    )
-    historical_reconstruction: bool = Field(
-        default=False,
-        description="普通历史重建:冻结实际留存来源;不认证本地历史持有或严格快照重放",
-    )
-    parameter_overrides: list[str] = Field(default_factory=list, description="参数覆盖")
     cost_config: CostConfigRequest | None = Field(
         default=None,
-        description="成本模型配置",
-    )
-    allow_experimental_data: bool = Field(
-        default=False,
-        description="显式允许 experimental 数据集进入研究态回测运行",
+        description="可选成本覆盖配置",
     )
 
-    model_config = ConfigDict(strict=True, extra="ignore", allow_inf_nan=False)
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
 
 class BacktestRunTriggerResponse(BaseModel):

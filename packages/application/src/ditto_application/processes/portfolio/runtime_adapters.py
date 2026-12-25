@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, is_dataclass, replace
+from typing import Protocol, runtime_checkable
 
 from ditto_backtest.portfolio_construction import (
     PortfolioConstructionContext,
@@ -16,14 +17,29 @@ from ditto_strategy.alpha.models import TargetPortfolio
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_coordinator import EodStrategyRequest
-from ditto_application.processes.execution.strategy_run_process import (
-    StrategyRunResult,
-)
 from ditto_application.processes.portfolio.construction import (
     PortfolioConstructionIdentity,
     PortfolioConstructionProcess,
     PortfolioConstructionTemporalContext,
 )
+
+
+@dataclass(frozen=True)
+class _ConstructedEodOutcome:
+    run_id: str
+    target: TargetPortfolio
+
+
+@runtime_checkable
+class EodTargetRunOutcome(Protocol):
+    """Run outcome exposing ``run_id`` and ``target`` for EOD portfolio construction."""
+
+    @property
+    def run_id(self) -> str: ...
+
+    @property
+    def target(self) -> TargetPortfolio: ...
+
 
 __all__ = [
     "BacktestPortfolioConstructionAdapter",
@@ -148,11 +164,11 @@ class EodPortfolioConstructionAdapter:
         request: EodStrategyRequest,
         signal_date: str,
         snapshots: Mapping[str, str],
-    ) -> StrategyRunResult:
+    ) -> object:
         """Construct the EOD target or raise to block package publication."""
-        if not isinstance(run_result, StrategyRunResult):
+        if not isinstance(run_result, EodTargetRunOutcome):
             raise AppProcessError(
-                "EOD portfolio construction requires StrategyRunResult"
+                "EOD portfolio construction requires EodTargetRunOutcome"
             )
         decision = self._process.construct(
             candidate=run_result.target,
@@ -174,7 +190,12 @@ class EodPortfolioConstructionAdapter:
                 failure_code=code,
                 evidence=dict(decision.evidence),
             )
-        return replace(run_result, target=decision.target)
+        if is_dataclass(run_result) and not isinstance(run_result, type):
+            return replace(run_result, target=decision.target)
+        return _ConstructedEodOutcome(
+            run_id=run_result.run_id,
+            target=decision.target,
+        )
 
 
 def _target_run_id(target: object) -> str:

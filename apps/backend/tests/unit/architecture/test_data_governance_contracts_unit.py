@@ -62,9 +62,12 @@ REMOVED_GOVERNANCE_MODULES = (
     "ditto_application.queries.catalog",
     "ditto_application.queries.catalog_source_health",
     "ditto_application.queries.lineage",
+    "ditto_data.lineage",
+    "ditto_data.lineage.contracts",
+    "ditto_data.lineage.store",
 )
 
-CONTRACT_MODULES = ("packages/data/src/ditto_data/lineage/contracts.py",)
+CONTRACT_MODULES: tuple[str, ...] = ()
 
 PRODUCTION_CODE_DIRS = (
     Path("packages/application/src"),
@@ -118,24 +121,11 @@ LOCAL_CONTRACT_EXPORTS = {
         "DatasetMetadata",
         "default_dataset_metadata",
     },
-    "packages/data/src/ditto_data/lineage/__init__.py": {
-        "DataAssetRef",
-        "DataLineageReader",
-        "DataLineageRecorder",
-        "InMemoryDataLineage",
-        "LineageEvent",
-        "LineageInputRef",
-        "LineageOutputRef",
-    },
 }
 
 LOCAL_CONTRACT_IMPORTS = {
     "packages/data/src/ditto_data/catalog/__init__.py": {
         "ditto_data.catalog.metadata",
-    },
-    "packages/data/src/ditto_data/lineage/__init__.py": {
-        "ditto_data.lineage.contracts",
-        "ditto_data.lineage.store",
     },
 }
 

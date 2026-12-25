@@ -6,7 +6,6 @@ import datetime
 import os
 from contextlib import nullcontext
 from dataclasses import asdict
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -21,29 +20,18 @@ from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
-from ditto_application.processes.materialization.orchestrator import (
-    DerivedMaterializationOrchestrator,
-)
 from ditto_application.processes.quality.coverage_audit import (
     PriceCoverageAuditRequest,
     PriceCoverageAuditService,
     dataset_asset_class,
 )
 from ditto_application.processes.quality.patrol import QualityPatrolService
-from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.ingestion_status import (
     DatasetMaturitySummary,
     IngestionStatusQueryFacade,
     summarize_status_by_maturity,
 )
 from ditto_application.queries.market import MarketQueryFacade
-from ditto_application.queries.publication_verification import (
-    publications_ready,
-)
-from ditto_application.queries.publication_verification import (
-    verify_publications as check_publications,
-)
-from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation import get_environment
 from ditto_platform.foundation.storage.sqlite_backup import (
@@ -383,42 +371,6 @@ def restore_sqlite(
         _output_sqlite_failure("SQLITE_RESTORE_FAILED", error)
         return
     output_json_dict({"status": "completed", **asdict(report)})
-
-
-@app.command("verify-publications")
-def verify_publications(
-    trade_date: str = typer.Option(..., "--date", help="核验交易日 YYYY-MM-DD"),
-    strategy: list[str] | None = typer.Option(
-        None, "--strategy", help="指定在用策略 (可重复)。默认核验全部在用策略"
-    ),
-) -> None:
-    """Check the session using the backtest submission publication gate."""
-    try:
-        day = date.fromisoformat(trade_date)
-    except ValueError as exc:
-        raise typer.BadParameter(
-            "请使用有效交易日 YYYY-MM-DD", param_hint="--date"
-        ) from exc
-    container = make_app_container()
-    try:
-        checks = check_publications(
-            container.get(StrategyQueryFacade),
-            container.get(BacktestHistoricalCoverageQuery),
-            day,
-            strategy_ids=strategy or (),
-        )
-    finally:
-        container.close()
-    ready = publications_ready(checks)
-    output_json_dict(
-        {
-            "trade_date": day.isoformat(),
-            "status": "ready" if ready else "blocked",
-            "strategies": checks,
-        }
-    )
-    if not ready:
-        raise typer.Exit(1)
 
 
 def _reconcile_primary(
@@ -936,47 +888,6 @@ def _print_coverage_audit(payload: dict[str, Any]) -> None:
             typer.echo(f"  {row['ticker']} ({row['instrument_id']}): {row['gaps']}")
     verdict = "通过" if payload["passed"] else "未通过"
     typer.echo(f"审计结论: {verdict}")
-
-
-# ---------------------------------------------------------------------------
-# factor-materialize: 治理因子物化（注册→计算→derived artifact）
-# ---------------------------------------------------------------------------
-
-
-@app.command("factor-materialize")
-def factor_materialize(
-    factor: str = typer.Argument(..., help="治理因子 ID, 当前治理集仅 momentum_1m"),
-    start: str = typer.Option(..., "--start", help="请求窗口起始日 YYYY-MM-DD"),
-    end: str = typer.Option(..., "--end", help="请求窗口结束日 YYYY-MM-DD"),
-    version: int = typer.Option(1, "--version", min=1, help="物化版本号"),
-    mode: str = typer.Option("full", "--mode", help="物化模式: full 或 incremental"),
-    data_version_id: str = typer.Option(
-        ..., "--data-version-id", help="已准备的规范数据版本"
-    ),
-) -> None:
-    """治理因子物化: 幂等注册 DerivedSpec → 计算窗口 → 保存 derived artifact."""
-    if mode not in {"full", "incremental"}:
-        raise typer.BadParameter(
-            f"非法物化模式: {mode!r}, 允许 full/incremental", param_hint="--mode"
-        )
-    container = make_app_container()
-    try:
-        registration, result = container.get(
-            DerivedMaterializationOrchestrator
-        ).materialize_governed_factor(
-            factor=factor,
-            version=version,
-            mode=mode,
-            start=start,
-            end=end,
-            data_version_id=data_version_id,
-        )
-        output_json_dict({"registration": asdict(registration), "run": asdict(result)})
-    except DittoError as exc:
-        typer.secho(f"物化失败: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from exc
-    finally:
-        container.close()
 
 
 @app.command("reset-trial-counters")

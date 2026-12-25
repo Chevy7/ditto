@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
@@ -179,7 +179,9 @@ class FactorCombinerService:
             self._panel_builder.load_market_daily_returns(
                 clock=request.clock,
                 benchmark_code="000300.SH",
-                start_date=request.start_date - timedelta(days=400),
+                start_date=date.fromordinal(
+                    max(1, request.start_date.toordinal() - 400)
+                ),
                 end_date=request.end_date,
             )
             if needs_cne6

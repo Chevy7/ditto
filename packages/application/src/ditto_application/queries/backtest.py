@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -31,10 +31,6 @@ from ditto_strategy.services.strategy_artifact_service import (
 )
 from polars.exceptions import PolarsError
 
-from ditto_application.contracts.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
-)
 from ditto_application.exceptions import AppErrorCategory, AppQueryError
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
@@ -46,7 +42,6 @@ from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
 
 __all__ = [
-    "BacktestHistoricalCoverageQuery",
     "BacktestQueryEvidence",
     "BacktestQueryFacade",
     "ReplayEvidenceSummary",
@@ -313,83 +308,6 @@ _REPLAY_PROOF_FILENAME = "replay_proof.json"
 def _build_path(base: str, filename: str) -> str:
     """拼接产物目录与文件名，返回字符串路径."""
     return str(Path(base) / filename)
-
-
-class BacktestHistoricalCoverageQuery:
-    """Read Lake v2 historical coverage without creating a backtest run."""
-
-    def __init__(
-        self,
-        qualify_publication: Callable[
-            [BacktestPublicationRequest], BacktestPublicationCoverage
-        ]
-        | None = None,
-        *,
-        lake_market: LakeMarketReader | None = None,
-    ) -> None:
-        self._qualify_publication = qualify_publication
-        self._lake_market = lake_market
-
-    def read(self, request: BacktestPublicationRequest) -> BacktestPublicationCoverage:
-        """Read the requested preview or Lake v2 watermark qualification."""
-        if self._qualify_publication is not None:
-            return self._qualify_publication(request)
-        if self._lake_market is None:
-            raise AppQueryError(
-                "backtest historical coverage source is not configured",
-                category=AppErrorCategory.BAD_REQUEST,
-            )
-        return self._qualify_from_lake(request)
-
-    def _qualify_from_lake(
-        self, request: BacktestPublicationRequest
-    ) -> BacktestPublicationCoverage:
-        lake_market = self._lake_market
-        if lake_market is None:
-            raise AppQueryError(
-                "backtest historical coverage source is not configured",
-                category=AppErrorCategory.BAD_REQUEST,
-            )
-        dataset_key = "eq_bar_daily"
-        wm = lake_market.catalog_store.get_watermark(dataset_key)
-        min_cal, max_cal = lake_market.reference_store.calendar_bounds()
-        if (
-            wm is None
-            or wm.latest_business_date is None
-            or wm.status == "failed"
-            or wm.row_count <= 0
-            or min_cal is None
-            or max_cal is None
-        ):
-            raise AppQueryError(
-                "no completed canonical data; prepare data first",
-                category=AppErrorCategory.BAD_REQUEST,
-            )
-        end_date = request.end_date or wm.latest_business_date
-        missing: list[str] = []
-        reason: str | None = None
-        if request.end_date is not None and request.end_date > wm.latest_business_date:
-            reason = "REQUEST_END_EXCEEDS_LAKE_WATERMARK"
-        effective_start = request.start_date or min_cal
-        effective_end = min(end_date, wm.latest_business_date)
-        trading_days = (
-            lake_market.open_trading_dates(effective_start, effective_end)
-            if effective_start <= effective_end
-            else []
-        )
-        return BacktestPublicationCoverage(
-            data_version_id=request.data_version_id
-            or lake_market.version_id(dataset_key),
-            scope_key=dataset_key,
-            start_date=request.start_date,
-            end_date=end_date,
-            reason=reason,
-            missing_datasets=tuple(missing),
-            preview_only=request.preview,
-            effective_start_date=effective_start,
-            effective_end_date=effective_end,
-            planned_trading_days=len(trading_days),
-        )
 
 
 @dataclass(frozen=True)

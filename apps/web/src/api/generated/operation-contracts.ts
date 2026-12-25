@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ba8b6ada0064e492edeee720f3e80f3119d1b21e40c7e6687fb17fde84a1efee
+ * Schema SHA-256: f57fdbdc69d36df8bafb6728f4b9ed42bd341b51792775710b8af3df66a1a40d
  * Generator: ditto-operation-response-contracts 6
  */
 
@@ -23,7 +23,6 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "delete /api/v1/strategies/{strategy_id}": 200,
   "delete /api/v1/strategy-portfolios/{portfolio_id}": 200,
   "get /api/v1/backtests/compare-divergence": 200,
-  "get /api/v1/backtests/historical-coverage": 200,
   "get /api/v1/backtests/recipes": 200,
   "get /api/v1/backtests/runs": 200,
   "get /api/v1/backtests/runs/{run_id}": 200,

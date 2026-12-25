@@ -1,11 +1,9 @@
-"""Features storage DI Provider — 衍生数据 SQLite 存储装配."""
+"""Features storage DI Provider — 自定义因子与外部信号 SQLite 存储装配."""
 
 from pathlib import Path
 
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
-    LegacyCompatDatabase,
-    SQLiteClient,
     SQLitePool,
     WorkstationDatabase,
 )
@@ -14,14 +12,9 @@ from ditto_features.custom_factors import (
     CustomFactorStorePort,
     ExternalAlphaSignalStorePort,
 )
-from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.custom_factors import (
     SQLiteCustomFactorStore,
     SQLiteExternalAlphaSignalStore,
-)
-from ditto_features.storage.sqlite.derived import (
-    SQLiteDerivedCatalogReader,
-    SQLiteDerivedCatalogWriter,
 )
 
 __all__ = [
@@ -32,37 +25,9 @@ __all__ = [
 
 
 class FeaturesStorageProvider(Provider):
-    """衍生数据 Provider — SQLite catalog 读写与域服务."""
+    """自定义因子与外部信号 SQLite 存储 Provider."""
 
     scope = Scope.APP
-
-    @provide
-    def derived_catalog_reader(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> SQLiteDerivedCatalogReader:
-        """Legacy derived catalog reader isolated from ``workstation.sqlite``."""
-        return SQLiteDerivedCatalogReader(SQLiteClient(legacy_db.pool))
-
-    @provide
-    def derived_catalog_writer(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> SQLiteDerivedCatalogWriter:
-        """Legacy derived catalog writer isolated from ``workstation.sqlite``."""
-        return SQLiteDerivedCatalogWriter(SQLiteClient(legacy_db.pool))
-
-    @provide
-    def derived_catalog_service(
-        self,
-        derived_catalog_reader: SQLiteDerivedCatalogReader,
-        derived_catalog_writer: SQLiteDerivedCatalogWriter,
-    ) -> DerivedCatalogService:
-        """统一派生 catalog 记录服务."""
-        return DerivedCatalogService(
-            catalog_reader=derived_catalog_reader,
-            catalog_writer=derived_catalog_writer,
-        )
 
     @provide
     def custom_factor_store(

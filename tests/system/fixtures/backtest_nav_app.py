@@ -14,11 +14,8 @@ from __future__ import annotations
 import importlib
 import json
 import os
-from copy import deepcopy
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import cast
 
 import polars as pl
 from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
@@ -41,7 +38,6 @@ from ditto_application.processes.execution.strategy_input import (
     write_backtest_artifacts,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed
@@ -78,14 +74,8 @@ from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
 from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.spec_deserialization import (
-    canonical_spec_hash_for_record,
-)
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
-)
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
 )
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
@@ -482,49 +472,9 @@ def _persist_run(
 
 def _seed() -> None:
     frames = _seed_market()
-    with create_strategy_bundle() as bundle:
-        assert bundle.seed_bootstrap is not None
-        bundle.seed_bootstrap.run()
     provider = _SeededStoreProvider(frames)
     container = make_app_container()
     try:
-        catalog = container.get(StrategyCatalogService)
-        original = catalog.get_spec("seed_etf_trend_swing", 1)
-        assert original is not None
-        catalog.save_spec(
-            replace(
-                original,
-                version=2,
-                parent_version=1,
-                created_at="2026-11-09T00:00:00Z",
-            ),
-            state="draft",
-        )
-        # #748 判断「进入验证」目标：run 标注的 sys-fx-etf-rotation@1 真实可达。
-        # 从既有 seed spec 克隆为独立内容（strategy_id/name/params 进入 spec_json，
-        # canonical hash 与源 seed 不同）并发布 v1。
-        rotation_spec = deepcopy(original.spec_json)
-        rotation_spec["strategy_id"] = "sys-fx-etf-rotation"
-        rotation_spec["name"] = "ETF 轮动-判断验证入口"
-        source_params = cast(dict[str, object], rotation_spec["params"])
-        rotation_spec["params"] = {**source_params, "slow_period": 20}
-        rotation_record = replace(
-            original,
-            strategy_id="sys-fx-etf-rotation",
-            name="ETF 轮动-判断验证入口",
-            spec_json=rotation_spec,
-            created_at="2026-11-09T00:00:00Z",
-        )
-        rotation_record = replace(
-            rotation_record,
-            spec_hash=canonical_spec_hash_for_record(rotation_record),
-        )
-        catalog.save_spec(rotation_record, state="draft")
-        catalog.activate_version(
-            strategy_id="sys-fx-etf-rotation",
-            version=1,
-            updated_at="2026-11-09T00:00:00Z",
-        )
         v3_store = container.get(SQLiteStrategySpecStore)
         v3_now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
         v3_store.save(

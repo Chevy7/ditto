@@ -1,4 +1,4 @@
-"""Nominal DI binding tokens for ADR 0024 ``workstation.sqlite`` and legacy compat."""
+"""Nominal DI binding token for ADR 0024 ``workstation.sqlite``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 
 __all__ = [
-    "LegacyCompatDatabase",
     "WorkstationDatabase",
     "format_utc_iso",
     "utc_iso_now",
@@ -18,14 +17,6 @@ __all__ = [
 @dataclass(frozen=True, slots=True)
 class WorkstationDatabase:
     """Nominal workstation database binding selected by the composition root."""
-
-    pool: SQLitePool
-    schema_initialized: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyCompatDatabase:
-    """Ephemeral disposable runtime SQLite pool for retiring pre-local-219 routes."""
 
     pool: SQLitePool
     schema_initialized: bool = False
