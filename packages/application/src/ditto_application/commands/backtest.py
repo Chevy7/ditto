@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Literal, cast
 
 from ditto_kernel.strategy import RunStatus
@@ -41,7 +42,7 @@ from ditto_application.exceptions import (
     AppValidationError,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.strategy.track2_runner import (
+from ditto_application.processes.strategy.spec_resolution import (
     canonical_spec_hex64,
     precompile_strategy_spec_alpha,
     resolve_backtest_clock_cutoff,
@@ -412,6 +413,25 @@ class CancelRunHandler:
         if not callable(deleter):
             raise AppCommandError("configured run store does not support deletion")
         return bool(deleter(run_id))
+
+    def purge_legacy_runs(
+        self,
+        *,
+        archive_path: Path,
+        reason: str,
+        purged_at: str,
+    ) -> dict[str, object]:
+        """Archive and atomically purge pre-5-block legacy backtest rows."""
+        purger = getattr(self._run_service, "purge_legacy_runs", None)
+        if not callable(purger):
+            raise AppCommandError("configured run store does not support legacy purge")
+        return dict(
+            purger(
+                archive_path=archive_path,
+                reason=reason,
+                purged_at=purged_at,
+            )
+        )
 
 
 class RetryRunHandler:

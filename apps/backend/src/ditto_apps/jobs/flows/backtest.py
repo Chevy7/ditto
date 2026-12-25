@@ -25,10 +25,12 @@ from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FA
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )
-from ditto_application.processes.strategy.track2_runner import (
-    Track2RunRequest,
+from ditto_application.processes.strategy.spec_resolution import (
     resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
+)
+from ditto_application.processes.strategy.track2_runner import (
+    Track2RunRequest,
     run_strategy_track2,
 )
 from ditto_application.queries.artifact_utils import compute_total_return

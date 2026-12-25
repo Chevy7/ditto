@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from ditto_kernel.strategy import RunStatus
 
 from ditto_strategy._internal import utc_now
 from ditto_strategy.contracts import BacktestAttemptStore
+from ditto_strategy.errors import StrategyError
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
 
 __all__ = [
@@ -279,6 +281,25 @@ class StrategyRunLifecycleStore:
         if not callable(deleter):
             return False
         return bool(deleter(run_id))
+
+    def purge_legacy_runs(
+        self,
+        *,
+        archive_path: Path,
+        reason: str,
+        purged_at: str,
+    ) -> dict[str, object]:
+        """Archive and atomically delete non-Track-2 legacy backtest rows."""
+        purger = getattr(self._writer, "purge_legacy_runs", None)
+        if not callable(purger):
+            raise StrategyError("configured run writer does not support legacy purge")
+        return dict(
+            purger(
+                archive_path=archive_path,
+                reason=reason,
+                purged_at=purged_at,
+            )
+        )
 
     def update_progress(
         self,

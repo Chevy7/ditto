@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date
 from typing import Literal, Protocol, cast
 
 import numpy as np
@@ -106,18 +105,12 @@ from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
-from ditto_strategy.specs.store import (
-    StrategySpecStorePort,
-    deserialize_strategy_spec,
-    serialize_strategy_spec,
-)
+from ditto_strategy.specs.store import serialize_strategy_spec
 
 from ditto_application.contracts.core import CostConfig
 from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import (
     AppCommandError,
-    AppFieldError,
-    AppNotFoundError,
     AppProcessError,
     AppValidationError,
 )
@@ -141,16 +134,16 @@ from ditto_application.processes.execution.fee_override import (
     build_slippage_model,
 )
 from ditto_application.processes.strategy.inputs import RuleTriggerSummary
+from ditto_application.processes.strategy.spec_resolution import (
+    canonical_spec_hex64,
+    resolve_backtest_clock_cutoff,
+)
 
 __all__ = [
     "RuleTriggerSummary",
     "Track2IsolatedSnapshotRequest",
     "Track2RunOutput",
     "Track2RunRequest",
-    "canonical_spec_hex64",
-    "precompile_strategy_spec_alpha",
-    "resolve_backtest_clock_cutoff",
-    "resolve_strategy_spec",
     "run_strategy_track2",
     "run_strategy_track2_isolated",
     "run_strategy_v3_track2_isolated_snapshot",
@@ -161,7 +154,6 @@ _DEFAULT_STAMP_DUTY = 0.0005
 _DEFAULT_TRANSFER_FEE = 0.00001
 _ONE_WORD_TOL = 1e-9
 _MIN_VOL_FLOOR = 1e-6
-_SHA256_HEX_LEN = 64
 _ISO_MONTH_END = 7
 _STOCK_MIN_COMMISSION = 5.0
 _ETF_MIN_COMMISSION = 0.0
@@ -292,160 +284,6 @@ class _StrategyLakeProvider(LakeBacktestDataProvider):
 def _shift_days_clamped(anchor: date, delta_days: int) -> date:
     max_ord = date.max.toordinal()
     return date.fromordinal(max(1, min(max_ord, anchor.toordinal() + delta_days)))
-
-
-def canonical_spec_hex64(spec_hash: str) -> str:
-    """Return a 64-character lowercase hex digest for a StrategySpec spec_hash."""
-    candidate = spec_hash.rsplit(":", 1)[-1].lower()
-    if len(candidate) == _SHA256_HEX_LEN and all(
-        c in "0123456789abcdef" for c in candidate
-    ):
-        return candidate
-    return hashlib.sha256(spec_hash.encode("utf-8")).hexdigest()
-
-
-def resolve_backtest_clock_cutoff(
-    start_date: date,
-    end_date: date,
-    *,
-    as_of_date: date | None = None,
-    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
-) -> tuple[QueryClock, date]:
-    """Resolve PIT QueryClock and visible trading cutoff without date underflow."""
-    if phase not in {"PRE_OPEN", "POST_CLOSE"}:
-        raise AppValidationError(
-            f"Invalid phase: {phase!r}",
-            error_code="INVALID_QUERY_PHASE",
-            field_errors=(
-                AppFieldError(
-                    pointer="/phase",
-                    code="INVALID_QUERY_PHASE",
-                    detail="Expected PRE_OPEN or POST_CLOSE",
-                ),
-            ),
-        )
-    if start_date > end_date:
-        raise AppValidationError(
-            f"日期范围无效: start_date={start_date} > end_date={end_date}",
-            error_code="INVALID_DATE_RANGE",
-            field_errors=(
-                AppFieldError(
-                    pointer="/end_date",
-                    code="INVALID_DATE_RANGE",
-                    detail="end_date must be on or after start_date",
-                ),
-            ),
-        )
-    effective_as_of = as_of_date or end_date
-    if phase == "PRE_OPEN":
-        if effective_as_of == date.min:
-            raise AppValidationError(
-                "as_of_date/phase cutoff cannot precede start_date",
-                error_code="INVALID_DATE_RANGE",
-                field_errors=(
-                    AppFieldError(
-                        pointer="/as_of_date",
-                        code="INVALID_DATE_RANGE",
-                        detail="PRE_OPEN cutoff precedes minimum representable date",
-                    ),
-                ),
-            )
-        clock = QueryClock.pre_open(effective_as_of)
-        max_visible = effective_as_of - timedelta(days=1)
-    else:
-        clock = QueryClock.post_close(effective_as_of)
-        max_visible = effective_as_of
-    cutoff = min(end_date, max_visible)
-    if cutoff < start_date:
-        raise AppValidationError(
-            "as_of_date/phase cutoff cannot precede start_date",
-            error_code="INVALID_DATE_RANGE",
-            field_errors=(
-                AppFieldError(
-                    pointer="/as_of_date",
-                    code="INVALID_DATE_RANGE",
-                    detail="Visible QueryClock cutoff precedes start_date",
-                ),
-            ),
-        )
-    return clock, cutoff
-
-
-def resolve_strategy_spec(
-    store: StrategySpecStorePort,
-    *,
-    strategy_id: str,
-    strategy_version: int | None = None,
-    strategy_spec_json: str | None = None,
-    expected_spec_hash: str | None = None,
-) -> StrategySpec:
-    """Resolve an active/latest, version-pinned, or snapshotted 5-block StrategySpec."""
-    if strategy_spec_json is not None:
-        spec = deserialize_strategy_spec(strategy_spec_json)
-    elif strategy_version is not None:
-        if type(strategy_version) is not int or strategy_version <= 0:
-            raise AppValidationError(
-                "strategy_version must be a positive integer",
-                error_code="INVALID_STRATEGY_VERSION",
-                details={"field": "strategy_version"},
-            )
-        found = store.get(strategy_id, version=strategy_version)
-        if found is None:
-            raise AppNotFoundError(
-                f"Strategy version not found: {strategy_id} v{strategy_version}",
-                error_code="STRATEGY_VERSION_NOT_FOUND",
-                details={
-                    "strategy_id": strategy_id,
-                    "strategy_version": strategy_version,
-                },
-            )
-        spec = found
-    else:
-        found = store.get_active(strategy_id) or store.get(strategy_id)
-        if found is None:
-            raise AppNotFoundError(
-                f"Strategy not found: {strategy_id}",
-                error_code="STRATEGY_NOT_FOUND",
-                details={"strategy_id": strategy_id},
-            )
-        spec = found
-
-    if expected_spec_hash is not None and expected_spec_hash not in {
-        spec.spec_hash,
-        canonical_spec_hex64(spec.spec_hash),
-    }:
-        raise AppProcessError(
-            f"Pinned strategy spec_hash mismatch for {strategy_id}: "
-            f"expected {expected_spec_hash}, got {spec.spec_hash}"
-        )
-    return spec
-
-
-def precompile_strategy_spec_alpha(
-    spec: StrategySpec,
-    *,
-    compiler: ExpressionCompiler | None = None,
-) -> None:
-    """Validate and precompile a 5-block StrategySpec composite factor expression."""
-    active_compiler = compiler if compiler is not None else ExpressionCompiler()
-    try:
-        active_compiler.get_or_compile(
-            DerivedSpec(
-                id=f"strategy_v3_track2.{spec.strategy_id}",
-                version=spec.version,
-                role=DerivedRole.FACTOR,
-                materialization_profile=MaterializationProfile.SERIES,
-                expression=spec.alpha.composite_expression,
-            ),
-            membership_column=TRADABLE_MASK_COL,
-        )
-    except ExpressionCompileError as exc:
-        err = wrap_compile_error(exc)
-        raise AppValidationError(
-            str(err),
-            error_code=err.error_code,
-            details=err.details,
-        ) from exc
 
 
 def _is_april_date(day_str: str) -> bool:
@@ -1729,8 +1567,21 @@ def _build_track2_participation_frame(
         {
             "instrument_id": [int(r.instrument_id) for r in roster_rows],
             "symbol": [f"{r.ticker}.{r.exchange}" for r in roster_rows],
+            "__list_date__": [
+                r.list_date.isoformat() if r.list_date is not None else None
+                for r in roster_rows
+            ],
+            "__delist_date__": [
+                r.delist_date.isoformat() if r.delist_date is not None else None
+                for r in roster_rows
+            ],
         },
-        schema={"instrument_id": pl.Int64, "symbol": pl.String},
+        schema={
+            "instrument_id": pl.Int64,
+            "symbol": pl.String,
+            "__list_date__": pl.String,
+            "__delist_date__": pl.String,
+        },
     )
     days_df = pl.DataFrame(
         {"trade_date": list(window_dates)},
@@ -1748,6 +1599,21 @@ def _build_track2_participation_frame(
         schema={"trade_date": pl.String, "instrument_id": pl.Int64},
         orient="row",
     ).with_columns(pl.lit(True).alias("__scored__"))
+    status_expr = (
+        pl.when(
+            pl.col("__list_date__").is_not_null()
+            & (pl.col("trade_date") < pl.col("__list_date__"))
+        )
+        .then(pl.lit("not_listed"))
+        .when(
+            pl.col("__delist_date__").is_not_null()
+            & (pl.col("trade_date") >= pl.col("__delist_date__"))
+        )
+        .then(pl.lit("delisted"))
+        .when(pl.col("__scored__").fill_null(False))
+        .then(pl.lit("eligible"))
+        .otherwise(pl.lit("outside_universe"))
+    )
     return (
         roster_df.join(days_df, how="cross")
         .join(scored_df, on=["trade_date", "instrument_id"], how="left")
@@ -1755,10 +1621,7 @@ def _build_track2_participation_frame(
             "instrument_id",
             "symbol",
             "trade_date",
-            pl.when(pl.col("__scored__").fill_null(False))
-            .then(pl.lit("eligible"))
-            .otherwise(pl.lit("excluded"))
-            .alias("status"),
+            status_expr.alias("status"),
             pl.col("__scored__").fill_null(False).alias("requires_quote"),
             pl.lit(True).alias("execution_available"),
             pl.lit(warmup_days, dtype=pl.Int64).alias("warmup_available"),

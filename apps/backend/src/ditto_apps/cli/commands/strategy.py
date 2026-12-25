@@ -8,9 +8,9 @@ from typing import Literal
 
 import typer
 from ditto_application.config import DEFAULT_INITIAL_CASH
+from ditto_application.processes.strategy.spec_resolution import resolve_strategy_spec
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
-    resolve_strategy_spec,
     run_strategy_track2,
 )
 from ditto_kernel.exceptions import DittoError

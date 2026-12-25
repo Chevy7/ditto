@@ -11,6 +11,7 @@ from typing import Any
 
 import polars as pl
 import typer
+from ditto_application.commands.backtest import CancelRunHandler
 from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesCommand,
     ReconcileSourcesHandler,
@@ -33,12 +34,7 @@ from ditto_application.queries.ingestion_status import (
 )
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_kernel.exceptions import DittoError
-from ditto_platform.foundation import (
-    WorkstationDatabase,
-    atomic_bytes_write,
-    get_environment,
-    json_dumps_bytes,
-)
+from ditto_platform.foundation import get_environment
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
     backup_database,
@@ -1008,85 +1004,12 @@ def purge_legacy_backtest_runs(
         archive_path = out_dir / f"legacy_backtest_runs_{stamp}.json"
         container = make_app_container()
         try:
-            db = container.get(WorkstationDatabase)
-            conn = db.pool.get_connection()
-            legacy_runs = [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM backtest_run "
-                    "WHERE COALESCE(json_extract(config_json, '$.engine_track'), '') "
-                    "!= 'track2' "
-                    "ORDER BY started_at ASC, run_id ASC"
-                ).fetchall()
-            ]
-            run_ids = [str(row["run_id"]) for row in legacy_runs]
-            legacy_artifacts: list[dict[str, object]] = []
-            if run_ids:
-                placeholders = ",".join("?" for _ in run_ids)
-                legacy_artifacts = [
-                    dict(row)
-                    for row in conn.execute(
-                        "SELECT * FROM backtest_artifact "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders}) ORDER BY artifact_id ASC",
-                        run_ids,
-                    ).fetchall()
-                ]
-            snapshot_payload = {
-                "purged_at": now.isoformat(),
-                "reason": reason,
-                "purged_run_count": len(legacy_runs),
-                "purged_artifact_count": len(legacy_artifacts),
-                "runs": legacy_runs,
-                "artifacts": legacy_artifacts,
-            }
-            atomic_bytes_write(
-                json_dumps_bytes(snapshot_payload, indent=2, sort_keys=True),
-                archive_path,
+            receipt = container.get(CancelRunHandler).purge_legacy_runs(
+                archive_path=archive_path,
+                reason=reason,
+                purged_at=now.isoformat(),
             )
-            purged_checkpoints = 0
-            purged_audits = 0
-            purged_batches = 0
-            if run_ids:
-                placeholders = ",".join("?" for _ in run_ids)
-                with conn:
-                    conn.execute(
-                        "DELETE FROM backtest_artifact "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders})",
-                        run_ids,
-                    )
-                    purged_checkpoints = conn.execute(
-                        "DELETE FROM backtest_run_checkpoint "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders})",
-                        run_ids,
-                    ).rowcount
-                    purged_batches = conn.execute(
-                        "DELETE FROM backtest_audit_batch "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders})",
-                        run_ids,
-                    ).rowcount
-                    purged_audits = conn.execute(
-                        "DELETE FROM execution_audit "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders})",
-                        run_ids,
-                    ).rowcount
-                    conn.execute(
-                        "DELETE FROM backtest_run "  # noqa: S608
-                        f"WHERE run_id IN ({placeholders})",
-                        run_ids,
-                    )
-            output_json_dict(
-                {
-                    "status": "purged",
-                    "reason": reason,
-                    "purged_at": now.isoformat(),
-                    "archived_snapshot_path": str(archive_path),
-                    "purged_run_count": len(legacy_runs),
-                    "purged_artifact_count": len(legacy_artifacts),
-                    "purged_checkpoint_count": purged_checkpoints,
-                    "purged_audit_batch_count": purged_batches,
-                    "purged_execution_audit_count": purged_audits,
-                }
-            )
+            output_json_dict(receipt)
         except DittoError as exc:
             typer.secho(f"清理失败: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc

@@ -68,9 +68,9 @@ def _seed_etf_lake(state_root: Path) -> list[date]:
     ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     etfs = (
-        (2_001_001, "510300.SH", "510300", "沪深300ETF", 0.0025),
-        (2_001_002, "510500.SH", "510500", "中证500ETF", 0.0040),
-        (2_001_003, "159915.SZ", "159915", "创业板ETF", -0.0015),
+        (2_001_001, "510300.SH", "510300", "沪深300ETF", 0.0025, date(2015, 1, 1)),
+        (2_001_002, "510500.SH", "510500", "中证500ETF", 0.0040, date(2015, 1, 1)),
+        (2_001_003, "159915.SZ", "159915", "创业板ETF", -0.0015, days[22]),
     )
     ref_store.upsert_instruments(
         [
@@ -82,14 +82,14 @@ def _seed_etf_lake(state_root: Path) -> list[date]:
                     name=name,
                     asset_class="etf",
                     exchange="SSE" if ts_code.endswith(".SH") else "SZSE",
-                    list_date=date(2015, 1, 1),
+                    list_date=list_d,
                     is_active=True,
                     etf_category="equity_broad",
                     settlement_cycle=1,
                     price_limit_rate=0.10,
                     nav_lag_days=0,
                 )
-                for iid, ts_code, ticker, name, _drift in etfs
+                for iid, ts_code, ticker, name, _drift, list_d in etfs
             ),
             InstrumentMasterRow(
                 instrument_id=3_000_300,
@@ -105,7 +105,7 @@ def _seed_etf_lake(state_root: Path) -> list[date]:
     )
 
     bar_rows: list[dict[str, object]] = []
-    for iid, _ts, _tk, _nm, drift in etfs:
+    for iid, _ts, _tk, _nm, drift, _list_d in etfs:
         px = 3.50 + (iid % 10) * 0.4
         for idx, d in enumerate(days):
             pre_close = round(px, 3)
@@ -408,12 +408,20 @@ async def test_z3_async_backtest_runs_parity_idempotency_and_zero_legacy_sqlite(
         assert req_view["rerun_available"] is True
         part_summary = req_view["participation_summary"]
         assert part_summary is not None
+        assert "eligible" in part_summary["statuses"]
+        assert {"not_listed", "outside_universe"} & set(part_summary["statuses"])
         part_res = await client.get(
             f"/api/v1/backtests/runs/{run_id}/participation",
             params={"identity": part_summary["identity"]},
         )
         assert part_res.status_code == 200, part_res.text
-        assert part_res.json()["data"]["total"] > 0
+        part_items = part_res.json()["data"]["items"]
+        assert len(part_items) > 0
+        assert {item["status"] for item in part_items} <= {
+            "eligible",
+            "not_listed",
+            "outside_universe",
+        }
 
         # 3. Trigger Strategy Studio full-backtest with same params -> 0 error parity
         studio_res = await client.post(
@@ -573,9 +581,11 @@ async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
         # Also exercise mid-run cooperative EngineLoop cancellation -> _post_process:
         from dataclasses import replace as dc_replace
 
+        from ditto_application.processes.strategy.spec_resolution import (
+            resolve_strategy_spec,
+        )
         from ditto_application.processes.strategy.track2_runner import (
             Track2RunRequest,
-            resolve_strategy_spec,
             run_strategy_track2,
         )
         from ditto_apps.registry.contexts.strategy import create_strategy_bundle
