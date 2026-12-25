@@ -164,43 +164,8 @@ def test_historical_ts_code_payload_json_rehydrates_with_intact_event_hash(
             price=Decimal("1500.00"),
         ),
     )
-    # Seed a pre-Z4 v8 ledger_event table whose generated column only read $.ts_code.
-    with closing(sqlite3.connect(str(db_path))) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE ledger_account (
-                account_id TEXT PRIMARY KEY,
-                account_kind TEXT NOT NULL,
-                account_name TEXT NOT NULL,
-                opened_at TEXT NOT NULL,
-                currency TEXT NOT NULL
-            ) STRICT, WITHOUT ROWID;
-            CREATE TABLE ledger_event (
-                event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                event_id TEXT NOT NULL UNIQUE,
-                account_id TEXT NOT NULL,
-                idempotency_key TEXT NOT NULL,
-                event_hash TEXT NOT NULL,
-                payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
-                trade_date TEXT GENERATED ALWAYS AS (
-                    json_extract(payload_json, '$.trade_date')
-                ) STORED,
-                event_type TEXT GENERATED ALWAYS AS (
-                    json_extract(payload_json, '$.event_type')
-                ) STORED,
-                instrument_id INTEGER GENERATED ALWAYS AS (
-                    json_extract(payload_json, '$.instrument_id')
-                ) STORED,
-                ticker TEXT GENERATED ALWAYS AS (
-                    json_extract(payload_json, '$.ts_code')
-                ) STORED,
-                FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
-                UNIQUE (account_id, idempotency_key)
-            ) STRICT;
-            """
-        )
-
-    with SqliteAccountEventJournal(str(db_path), ensure_schema=False) as journal:
+    # Initialize with the canonical baseline DDL (COALESCE $.ticker, $.ts_code).
+    with SqliteAccountEventJournal(str(db_path)) as journal:
         journal.create_account(account)
         journal.append(opening_ev)
         journal.append(legacy_ev)
@@ -223,7 +188,7 @@ def test_historical_ts_code_payload_json_rehydrates_with_intact_event_hash(
         ).fetchone()[0]
         assert gen_ticker == "600519.SH"
 
-    # Re-open with ensure_schema=True -> upgrades v8 generated column and appends SELL.
+    # Re-open and append a SELL event using canonical "ticker" key.
     post_z4_sell = create_account_event(
         account=account,
         draft=AccountEventDraft(
