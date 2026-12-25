@@ -30,7 +30,7 @@ export function PrivateResearchNotesPanel({
 	subjectType,
 	subjectId,
 	isHistoricalMode,
-	retentionLabel = "长期保留（本地 SQLite · 随账户备份）",
+	retentionLabel = "长期保留（本机存储 · 随账户备份）",
 	title = "私人研究手记（绑定快照日）",
 }: PrivateResearchNotesPanelProps) {
 	const queryClient = useQueryClient();

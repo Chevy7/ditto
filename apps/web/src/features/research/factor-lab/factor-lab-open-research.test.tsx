@@ -211,6 +211,7 @@ describe("Stage N4 Factor Lab: CNE6-Lite neutralization, Fama-MacBeth, Annual IC
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(1));
 		expect(evalSpy.mock.calls[0]?.[0].preprocess?.neutralizationMode).toBe("cne6_lite");
+		fireEvent.click(await screen.findByTestId("factor-view-tab-secondary"));
 
 		// Fama-MacBeth Newey-West HAC card
 		const fmCard = await screen.findByTestId("factor-fama-macbeth-card");
@@ -264,6 +265,7 @@ describe("Stage N4 Factor Lab: CNE6-Lite neutralization, Fama-MacBeth, Annual IC
 		renderWithQuery(<FactorLabPage />);
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(1));
+		fireEvent.click(await screen.findByTestId("factor-view-tab-secondary"));
 
 		expect(screen.getByTestId("factor-regime-source-badge")).toHaveTextContent("真实宏观四象限");
 		expect(screen.queryByTestId("factor-regime-fallback-notice")).toBeNull();

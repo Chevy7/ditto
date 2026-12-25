@@ -45,6 +45,17 @@ const PREVIEW_ROWS = [
 		selected: false,
 	},
 	{
+		code: "688981.SH",
+		name: "中芯国际",
+		note: "电子行业超限",
+		price: "88.20",
+		change: "+0.96%",
+		up: true,
+		status: "超限 +9.1 pp",
+		statusTone: "danger" as const,
+		selected: false,
+	},
+	{
 		code: "688256.SH",
 		name: "寒武纪",
 		note: "科创板 200 股起步",
@@ -73,23 +84,23 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 
 	const densityMeta =
 		density === "ultra-compact"
-			? { label: "极密 (28px)", rowPad: "py-0.5", visibleRows: 8 }
+			? { label: "极密 (28px)", rowHeight: "h-[28px]", visibleRows: 8 }
 			: density === "compact"
-				? { label: "紧凑 (35px)", rowPad: "py-1", visibleRows: 6 }
+				? { label: "紧凑 (35px)", rowHeight: "h-[35px]", visibleRows: 6 }
 				: density === "relaxed"
-					? { label: "宽松 (50px)", rowPad: "py-2.5", visibleRows: 4 }
-					: { label: "标准 (42px)", rowPad: "py-1.5", visibleRows: 5 };
+					? { label: "宽松 (50px)", rowHeight: "h-[50px]", visibleRows: 4 }
+					: { label: "标准 (42px)", rowHeight: "h-[42px]", visibleRows: 5 };
 
 	return (
-		<div className="flex flex-col divide-y divide-(--border-subtle) text-xs">
+		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* Persistent V15 Live Preview */}
 			<section
-				aria-label="V15 活体视觉实时预览"
+				aria-label="界面密度与可读性预览"
 				data-testid="settings-live-corner-preview"
 				className="space-y-3 px-4 py-3"
 			>
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="font-semibold text-(--text-primary)">实时活体预览</h2>
+					<h2 className="text-md font-semibold text-(--text-primary)">界面密度与可读性预览</h2>
 					<span className="font-data text-(--text-tertiary)">
 						{theme === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} ·{" "}
 						{marketRegion === "cn" ? "A 股红涨绿跌" : "国际绿涨红跌"} · {densityMeta.label}（220px 可见{" "}
@@ -128,9 +139,9 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 								<tr
 									key={row.code}
 									data-row-selected={row.selected ? "true" : undefined}
-									className={row.selected ? "bg-(--interaction-selected-bg)" : undefined}
+									className={`${densityMeta.rowHeight} ${row.selected ? "bg-(--interaction-selected-bg)" : ""}`}
 								>
-									<td className={`max-w-56 pr-2 ${densityMeta.rowPad}`}>
+									<td className="max-w-56 pr-2 align-middle">
 										<div className="break-words font-medium text-(--text-primary)">{row.name}</div>
 										<div
 											className={`font-data ${
@@ -140,7 +151,7 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 											{row.code} · {row.note}
 										</div>
 									</td>
-									<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
+									<td className="px-2 align-middle text-right font-data tabular-nums">
 										<span className={row.up === null ? "text-(--status-warn-fg)" : "text-(--text-primary)"}>
 											{row.price}
 										</span>{" "}
@@ -159,14 +170,16 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 										</span>
 									</td>
 									<td
-										className={`pl-2 ${densityMeta.rowPad} text-right font-data ${
+										className={`pl-2 align-middle text-right font-data ${
 											row.statusTone === "accent"
 												? "text-(--brand-accent)"
 												: row.statusTone === "warn"
 													? "text-(--status-warn-fg)"
-													: row.statusTone === "ok"
-														? "text-(--status-ok-fg)"
-														: "text-(--text-secondary)"
+													: row.statusTone === "danger"
+														? "text-(--status-danger-fg)"
+														: row.statusTone === "ok"
+															? "text-(--status-ok-fg)"
+															: "text-(--text-secondary)"
 										}`}
 									>
 										{row.status}

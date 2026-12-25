@@ -674,7 +674,7 @@ export function DittoTable<T extends object>({
 				onScroll={shouldVirtualize ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
 				className={cn("min-w-0 overflow-auto", shouldVirtualize ? maxHeightClass : "")}
 			>
-				<table className="w-full border-collapse text-xs" data-testid={tableTestId} aria-label={tableAriaLabel}>
+				<table className="w-full border-collapse text-sm" data-testid={tableTestId} aria-label={tableAriaLabel}>
 					<caption className="sr-only">{caption}</caption>
 					<thead>
 						<tr className="h-(--density-header-height) border-b border-(--color-border) bg-(--color-surface-strip)">

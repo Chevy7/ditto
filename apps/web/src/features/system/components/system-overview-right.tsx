@@ -108,7 +108,7 @@ export function SystemOverviewRight({
 				{health.databases && health.databases.length > 0 && (
 					<div data-testid="system-databases-card">
 						<div className="flex items-center justify-between gap-2">
-							<h2 className="font-semibold text-(--text-primary)">ADR 0024 三纯净 SQLite 存储</h2>
+							<h2 className="font-semibold text-(--text-primary)">本地数据存储</h2>
 							<StatusBadge
 								label={health.databases.every((db) => db.ok) ? "正常" : "异常"}
 								variant={health.databases.every((db) => db.ok) ? "healthy" : "critical"}
@@ -119,7 +119,7 @@ export function SystemOverviewRight({
 							{health.databases.map((db) => (
 								<li key={db.name} className="flex items-center justify-between gap-2">
 									<span className="text-(--text-primary)">
-										{db.name}.sqlite (v{db.user_version})
+										{db.name} (v{db.user_version})
 									</span>
 									<span>
 										{formatMiB(db.size_bytes)} · {db.ok ? "ok" : "err"}
@@ -185,9 +185,7 @@ export function SystemOverviewRight({
 						{health.latest_backup.error && (
 							<p className="mt-0.5 truncate text-(--status-danger-fg)">错误：{health.latest_backup.error}</p>
 						)}
-						<p className="mt-0.5 text-(--text-tertiary)">
-							注：外部信号目录 &lt;state_root&gt;/external_signals 属用户自管区，不纳入 SQLite 热备。
-						</p>
+						<p className="mt-0.5 text-(--text-tertiary)">注：外部信号目录属用户自管区，不纳入核心热备。</p>
 					</div>
 				)}
 
@@ -272,7 +270,7 @@ export function SystemOverviewRight({
 			{intraday && (
 				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-3">
 					<div className="flex items-center justify-between gap-2">
-						<h2 className="font-semibold text-(--text-primary)">日内通道与 Tier-2 缓存</h2>
+						<h2 className="font-semibold text-(--text-primary)">日内通道与行情缓存</h2>
 						<Button
 							type="button"
 							size="xs"

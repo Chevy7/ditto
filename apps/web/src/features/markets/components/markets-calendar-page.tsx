@@ -185,7 +185,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		onSuccess: (saved) => {
 			setFeedback({
 				kind: "ok",
-				text: editingEventId ? `已更新个人事件「${saved.title}」` : `已添加个人事件「${saved.title}」至本地 SQLite`,
+				text: editingEventId ? `已更新个人事件「${saved.title}」` : `已添加个人事件「${saved.title}」`,
 			});
 			resetForm();
 			setDrawerOpen(false);

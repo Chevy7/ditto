@@ -249,16 +249,19 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(presetBtn);
 
 		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
+		expect(screen.getByTestId("factor-collapsed-summary-bar")).toBeInTheDocument();
 		expect(evalSpy).toHaveBeenCalledTimes(1);
 		expect(mathRandomSpy).not.toHaveBeenCalled();
 		const firstHistory = loadScratchpadHistory();
 		expect(firstHistory).toHaveLength(1);
 		expect(firstHistory[0]?.id).toMatch(/^\d+-[0-9a-f]{8}$/u);
+		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
 		expect(screen.getByTestId("factor-monthly-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(screen.getByTestId("factor-regime-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(document.body.textContent).not.toContain("红正绿负");
 
-		// Click horizon H=10d on decay card -> triggers re-evaluation with holdingPeriod=10
+		// Click horizon H=10d on primary decay card -> triggers re-evaluation with holdingPeriod=10
+		fireEvent.click(screen.getByTestId("factor-view-tab-primary"));
 		fireEvent.click(screen.getByTestId("factor-decay-horizon-10"));
 		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(2));
 		expect(evalSpy.mock.calls[1]?.[0].holdingPeriod).toBe(10);
@@ -267,7 +270,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(updatedHistory[0]?.id).toMatch(/^\d+-[0-9a-f]{8}$/u);
 		expect(updatedHistory[0]?.id).not.toBe(firstHistory[0]?.id);
 
-		// Cross-section Top 20 -> Space opens linked quick-chart split
+		// Cross-section Top 20 (in secondary diagnostics tab) -> Space opens linked quick-chart split
+		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
 		const row = screen.getByText("510300.SH").closest("tr")!;
 		fireEvent.click(row);
 		fireEvent.keyDown(row, { key: " " });
@@ -338,9 +342,10 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		await waitFor(() => expect(screen.getByTestId("factor-dsl-error")).toHaveTextContent("第 1 行，第 12 列"));
 		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 
-		// Re-run succeeds -> run correlation & combiner
+		// Re-run succeeds -> switch to secondary diagnostics tab for correlation & combiner
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
 
 		fireEvent.click(screen.getByTestId("factor-run-correlation"));
 		await waitFor(() => expect(corrSpy).toHaveBeenCalledTimes(1));
@@ -421,6 +426,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(evalSpy.mock.calls[0]?.[0].preprocess?.winsorizeMad).toBe(false);
 
 		await screen.findByTestId("factor-quadrant-diagnostics");
+		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
 		const bottomToggle = screen.queryByRole("button", { name: /Bottom 20/i });
 		if (bottomToggle) fireEvent.click(bottomToggle);
 
@@ -486,6 +492,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.keyDown(document, { key: "Escape" });
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		await screen.findByTestId("factor-quadrant-diagnostics");
+		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
 
 		fireEvent.click(screen.getByTestId("factor-subtab-combiner"));
 		expect(screen.queryByTestId("combiner-pick-etf-slope-r2")).toBeNull();
@@ -542,7 +549,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(insertBtn);
 		fireEvent.click(screen.getByTestId("ext-signal-delete-msw_sig"));
 
-		// Select custom universe in drawer -> add/duplicate/remove member + delete custom universe
+		// Expand editor after evaluation auto-collapse, then select custom universe in drawer
+		fireEvent.click(screen.getByTestId("factor-expand-editor-btn"));
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
 		const chooseBtns = await screen.findAllByRole("button", { name: "选用" });
 		fireEvent.click(chooseBtns[1]!);

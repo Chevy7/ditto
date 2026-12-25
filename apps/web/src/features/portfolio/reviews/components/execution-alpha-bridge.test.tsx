@@ -74,6 +74,9 @@ describe("Stage A3A Execution Bridge UI", () => {
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
+		expect(await screen.findByTestId("portfolio-signals-page")).toBeInTheDocument();
+		expect(screen.queryByTestId("signals-order-basket-bar")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "批量" }));
 		const bar = await screen.findByTestId("signals-order-basket-bar");
 		expect(bar).toHaveTextContent("离线指令篮子导出");
 
@@ -365,6 +368,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
+		await user.click(await screen.findByRole("button", { name: "批量" }));
 		await screen.findByTestId("signals-order-basket-bar");
 		// Select all checkboxes (even if vetoed/hold/fully_booked are checked)
 		for (const cb of screen.queryAllByRole("checkbox")) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cssColorToEngineColor, lookupChartFallbackColor } from "@/lib/oklch";
+import { cssColorToEngineColor, lookupChartFallbackColor, resolveCanvasUiColorFallback } from "@/lib/oklch";
 import type { FreshnessBucket } from "./chart-data";
 
 /**
@@ -50,8 +50,16 @@ const FRESHNESS_TOKENS: Readonly<Record<FreshnessBucket, string>> = {
 	expired: "--data-freshness-expired",
 };
 
+function isDarkThemeActive(): boolean {
+	if (typeof document === "undefined") return false;
+	return document.documentElement.getAttribute("data-theme") === "carbon";
+}
+
 function fallbackFor(cssVar: string): string {
-	return lookupChartFallbackColor(cssVar) ?? lookupChartFallbackColor(`var(${cssVar})`) ?? cssVar;
+	const key = cssVar.startsWith("var(") ? cssVar : `var(${cssVar})`;
+	const uiFallback = resolveCanvasUiColorFallback(key, isDarkThemeActive());
+	if (uiFallback !== undefined) return uiFallback;
+	return lookupChartFallbackColor(cssVar) ?? lookupChartFallbackColor(key) ?? cssVar;
 }
 
 /**
@@ -77,44 +85,52 @@ export const FALLBACK_CHART_THEME: ChartTheme = {
 	resolve: (cssVar) => fallbackFor(cssVar),
 };
 
+let sharedProbeParent: HTMLElement | null = null;
 let sharedProbe: HTMLElement | null = null;
 
 function probeElement(): HTMLElement | null {
 	if (typeof document === "undefined") return null;
+	if (!sharedProbeParent?.isConnected) {
+		sharedProbeParent = document.createElement("div");
+		sharedProbeParent.style.display = "none";
+		document.body.appendChild(sharedProbeParent);
+		sharedProbe = document.createElement("div");
+		sharedProbeParent.appendChild(sharedProbe);
+	}
 	if (!sharedProbe?.isConnected) {
 		sharedProbe = document.createElement("div");
-		sharedProbe.style.display = "none";
-		document.body.appendChild(sharedProbe);
+		sharedProbeParent.appendChild(sharedProbe);
 	}
 	return sharedProbe;
 }
 
 function computesColor(probe: HTMLElement, cssVar: string): string | null {
-	// 与一个必然非法的值对比：token 缺失/环境不支持 var() 时两者同为继承色
-	//（非法赋值被 CSSOM 忽略，内联色保持清除状态，回落到继承色）。
-	probe.style.color = "";
-	probe.style.color = "not-a-color";
-	const inherited = getComputedStyle(probe).color;
+	// Toggle parent color across two distinct sentinels so a token whose computed value
+	// equals document.body's inherited color (e.g. var(--text-primary)) still resolves!
+	const parent = probe.parentElement;
+	if (!parent) return null;
+	parent.style.color = "black";
 	probe.style.color = "";
 	probe.style.color = cssVar;
-	const computed = getComputedStyle(probe).color;
-	if (!computed || computed === inherited) return null;
-	return computed;
+	const first = getComputedStyle(probe).color;
+	parent.style.color = "white";
+	const second = getComputedStyle(probe).color;
+	parent.style.color = "";
+	if (!first || first !== second) return null;
+	return first;
 }
 
-/** 每次主题解析重建的缓存：主题属性变化后旧值不残留。 */
-let colorCache = new Map<string, string>();
-
 function makeResolver(probe: HTMLElement): (cssVar: string) => string {
+	const cache = new Map<string, string>();
 	return (cssVar: string): string => {
-		const cached = colorCache.get(cssVar);
+		const cached = cache.get(cssVar);
 		if (cached !== undefined) return cached;
 		const computed = computesColor(probe, cssVar);
 		// 计算值必须能解析成颜色（jsdom 会把 var() 原样返回，不是颜色）；
 		// 否则走与 :root 对齐的回退表。
 		const color =
 			computed !== null && cssColorToEngineColor(computed) !== null ? toEngineColor(computed) : fallbackFor(cssVar);
-		colorCache.set(cssVar, color);
+		cache.set(cssVar, color);
 		return color;
 	};
 }
@@ -122,7 +138,6 @@ function makeResolver(probe: HTMLElement): (cssVar: string) => string {
 export function resolveChartTheme(): ChartTheme {
 	const probe = probeElement();
 	if (!probe) return FALLBACK_CHART_THEME;
-	colorCache = new Map();
 	const resolve = makeResolver(probe);
 	const freshness = Object.fromEntries(
 		(Object.keys(FRESHNESS_TOKENS) as FreshnessBucket[]).map((bucket) => {
@@ -146,18 +161,27 @@ export function resolveChartTheme(): ChartTheme {
 	};
 }
 
-/** 订阅 html 上 data-theme / data-market-region 变化，主题即时重解析。 */
+/** 订阅 html 上 data-theme / data-market-region 变化及字体就绪，主题即时重解析。 */
 export function useChartTheme(): ChartTheme {
 	const [theme, setTheme] = useState<ChartTheme>(resolveChartTheme);
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
-			setTheme(resolveChartTheme());
-		});
+		const refresh = () => setTheme(resolveChartTheme());
+		const observer = new MutationObserver(refresh);
 		observer.observe(document.documentElement, {
 			attributes: true,
 			attributeFilter: ["data-theme", "data-market-region"],
 		});
-		return () => observer.disconnect();
+		let active = true;
+		const fontsReady = typeof document !== "undefined" ? document.fonts?.ready : undefined;
+		if (fontsReady) {
+			void fontsReady.then(() => {
+				if (active) refresh();
+			});
+		}
+		return () => {
+			active = false;
+			observer.disconnect();
+		};
 	}, []);
 	return theme;
 }

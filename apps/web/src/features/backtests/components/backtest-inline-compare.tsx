@@ -129,7 +129,7 @@ export function BacktestInlineCompare({
 			{isLoading ? (
 				<p className="text-xs text-(--text-tertiary)">正在加载所选运行的净值序列…</p>
 			) : aligned.dates.length === 0 ? (
-				<p className="text-xs text-(--text-secondary)">所选运行尚无已落盘净值序列，完成后自动呈现对比曲线。</p>
+				<p className="text-sm text-(--text-secondary)">所选运行尚无净值序列，完成后自动呈现对比曲线。</p>
 			) : (
 				<>
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: 点击对比曲线位置直接钉住分歧锚点日，下方同步提供键盘按钮组。 */}

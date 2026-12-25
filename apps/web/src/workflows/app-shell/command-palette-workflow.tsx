@@ -251,7 +251,7 @@ export function CommandPaletteWorkflow({
 				id: "action-wave1-refetch",
 				kind: "action",
 				label: "触发 Wave 1 补数",
-				description: "向后端发送真实 eq_bar_daily Wave 1 定点重拉请求",
+				description: "向后端发送定点行情补拉请求",
 				keywords: ["wave1", "refetch", "bushu"],
 				onSelect: () => {
 					void triggerSystemRefetch({ dataset_key: "eq_bar_daily", wave: "wave1" })
@@ -306,7 +306,7 @@ export function CommandPaletteWorkflow({
 				id: "action-doctor",
 				kind: "action",
 				label: "运行系统体检 doctor",
-				description: "执行 SQLite 完整性与 Parquet 黄金湖只读体检",
+				description: "执行本地存储与行情湖只读体检",
 				keywords: ["doctor", "tijian", "health"],
 				onSelect: () => {
 					void runSystemDoctor()
@@ -314,12 +314,12 @@ export function CommandPaletteWorkflow({
 							void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
 							if (!receipt.ok) {
 								onActionFeedback(
-									`系统体检异常：SQLite ${receipt.sqlite_integrity} · Parquet 错误 ${(receipt.parquet_errors ?? []).length} 项`,
+									`系统体检异常：本地库 ${receipt.sqlite_integrity} · 行情错误 ${(receipt.parquet_errors ?? []).length} 项`,
 								);
 								return;
 							}
 							onActionFeedback(
-								`系统体检完成：SQLite ${receipt.sqlite_integrity} · Parquet 检查 ${receipt.parquet_files_checked} 项`,
+								`系统体检完成：本地库 ${receipt.sqlite_integrity} · 行情检查 ${receipt.parquet_files_checked} 项`,
 							);
 						})
 						.catch((err: unknown) => {

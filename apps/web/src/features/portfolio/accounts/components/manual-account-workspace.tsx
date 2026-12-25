@@ -452,20 +452,20 @@ export function ManualAccountWorkspace({
 			)}
 			{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 
-			<ManualHistoryPanel
-				accountId={account.account_id}
-				asOf={effectiveAsOf}
-				ledgerRevision={ledgerQuery.data.ledger_revision}
-				defaultDataVersionIds={availableDataVersionIds}
-				consolidatedManual={isConsolidated}
-			/>
-
 			<PositionsTable
 				snapshot={snapshot}
 				liveQuotes={liveQuotes.quoteByInstrumentId}
 				liveQuotesActive={liveQuotes.isActive}
 				liveQuotesFetching={liveQuotes.isLiveFetching}
 				planByInstrumentId={planByInstrumentId}
+			/>
+
+			<ManualHistoryPanel
+				accountId={account.account_id}
+				asOf={effectiveAsOf}
+				ledgerRevision={ledgerQuery.data.ledger_revision}
+				defaultDataVersionIds={availableDataVersionIds}
+				consolidatedManual={isConsolidated}
 			/>
 
 			<ManualCashFlowPanel

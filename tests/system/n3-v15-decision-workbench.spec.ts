@@ -129,9 +129,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.keyboard.press("Tab");
 		const bookBtn = execPanel.getByTestId("plan-book-leg-btn");
 		await expect(bookBtn).toBeFocused();
-		await expect(bookBtn).toContainText("登记本笔卖出 300 股");
+		await expect(bookBtn).toContainText("登记贵州卖出 300 股");
 
 		// Batch what-if with confirmed 300 fixed + leave-one-out removing ONLY remaining 400 shares on SharedZeroCashAxis
+		await page.getByRole("button", { name: "批量", exact: true }).click();
 		await page.getByTestId("signal-batch-check-sig-n3-exit-700").click();
 		await page.getByTestId("signals-batch-compare-btn").click();
 		await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();

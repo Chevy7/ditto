@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ce46d5fb07ddcec7f39683951f1cbd4428c7bcdbbc167b5367fcd2d7ac0298ac
+ * Schema SHA-256: d06c52491434ae16bd4fc96ae54c463a0fd3320e3d121923a3495c7eb8f36086
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -13559,6 +13559,12 @@ export interface components {
              * @description 证券名称
              */
             name: string;
+            /**
+             * Price Increment
+             * @description 最小变动价位 (如股票 0.01, ETF 0.001)
+             * @default 0.01
+             */
+            price_increment: string;
             /**
              * Ticker
              * @description 裸代码

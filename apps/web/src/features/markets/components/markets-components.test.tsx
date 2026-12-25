@@ -82,7 +82,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	it("自选列表默认为空且明确持久化至 SQLite", async () => {
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		await expect(screen.findByText("尚未添加标的")).resolves.toBeInTheDocument();
-		await expect(screen.findByText(/持久化至本地 SQLite/)).resolves.toBeInTheDocument();
+		await expect(screen.findByText(/保存在本机/)).resolves.toBeInTheDocument();
 	});
 
 	it("按名称检索并加入自选，刷新（重挂载）后按精确身份重开", async () => {
@@ -307,7 +307,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		await expect(within(catalog).findByText("贵州茅台")).resolves.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "批量删除" }));
-		expect(screen.getByRole("dialog", { name: "批量删除自选" })).toHaveTextContent("SQLite");
+		expect(screen.getByRole("dialog", { name: "批量删除自选" })).toHaveTextContent("本机自选清单");
 		await user.click(screen.getByRole("button", { name: "确认清空" }));
 		await expect(screen.findByText("尚未添加标的")).resolves.toBeInTheDocument();
 	});

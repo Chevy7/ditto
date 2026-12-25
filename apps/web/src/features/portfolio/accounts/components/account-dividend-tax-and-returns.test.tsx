@@ -229,6 +229,10 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 			wrapper,
 		});
 
+		const details = screen.getByTestId("pending-corporate-actions-card");
+		expect(details).not.toHaveAttribute("open");
+		const summary = details.querySelector("summary");
+		if (summary) fireEvent.click(summary);
 		expect(screen.getByTestId("pending-ca-row-cash_dividend")).toHaveTextContent("¥1,000.00");
 		expect(screen.getByTestId("pending-ca-row-stock_distribution")).toHaveTextContent("+500 股");
 

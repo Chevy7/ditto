@@ -289,8 +289,16 @@ export function SystemOverviewLeft({
 											key={wave.wave}
 											data-testid={`system-wave-${wave.wave}`}
 											data-row-selected={isSelected ? "true" : undefined}
+											tabIndex={0}
 											onClick={() => onSelectWave(wave.wave)}
-											className={`cursor-pointer ${
+											onKeyDown={(e) => {
+												if (e.target !== e.currentTarget) return;
+												if (e.key === "Enter" || e.key === " ") {
+													e.preventDefault();
+													onSelectWave(wave.wave);
+												}
+											}}
+											className={`cursor-pointer focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 												isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--interaction-hover-subtle-bg)"
 											}`}
 										>

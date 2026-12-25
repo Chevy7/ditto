@@ -109,7 +109,7 @@ export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatu
 	if (health.service_alive === false) {
 		return {
 			headline: "后端服务离线，当前仅可浏览本地缓存界面",
-			detail: "请检查本地 FastAPI 进程与 SQLite 锁状态后刷新。",
+			detail: "请检查本地服务进程与存储锁状态后刷新。",
 			tone: "critical",
 		};
 	}

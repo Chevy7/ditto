@@ -46,3 +46,30 @@ def test_cli_query_metadata_instrument_json_output(
     result = runner.invoke(metadata_cli.app, ["instrument", "1001", "--json"])
     assert result.exit_code == 0
     assert '"ticker": "600519"' in result.stdout
+    assert '"price_increment": "0.01"' in result.stdout
+
+
+@pytest.mark.unit
+def test_output_json_serializes_decimal_price_increment(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``output_json`` serializes ``Decimal`` fields cleanly via ``mode='json'``."""
+    from decimal import Decimal
+
+    from ditto_apps.cli.output import output_json
+    from ditto_apps.models.metadata import to_instrument
+
+    etf = to_instrument(
+        {
+            "instrument_id": 510300,
+            "ticker": "510300",
+            "name": "沪深300ETF",
+            "asset_class": "etf",
+            "exchange": "SSE",
+            "is_active": 1,
+        }
+    )
+    assert etf.price_increment == Decimal("0.001")
+    output_json([etf])
+    out = capsys.readouterr().out
+    assert '"price_increment": "0.001"' in out

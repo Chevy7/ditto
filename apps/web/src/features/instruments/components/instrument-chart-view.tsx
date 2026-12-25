@@ -17,6 +17,7 @@ import {
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
+	resolvePricePrecision,
 	useLiveMicrostructure,
 } from "@/entities/instrument";
 import { type DecisionContextAnomaly, PrivateResearchNotesPanel } from "@/entities/query-clock";
@@ -54,7 +55,7 @@ import { instrumentQueries } from "../queries/instrument-queries";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentChartCanvas } from "./instrument-chart-canvas";
 import { InstrumentChartDecisionRail } from "./instrument-chart-decision-rail";
-import { InstrumentChartStatusBanners } from "./instrument-chart-status-banners";
+import { hasActionableChartDiagnostic, InstrumentChartStatusBanners } from "./instrument-chart-status-banners";
 import {
 	BENCHMARK_OPTIONS,
 	type ChartBenchmarkKey,
@@ -465,7 +466,7 @@ export function InstrumentChartView({
 		},
 		onSuccess: () => {
 			setObservationNote("");
-			setObservationFeedback("已保存观察记录至 SQLite。");
+			setObservationFeedback("已保存观察记录。");
 			void queryClient.invalidateQueries({ queryKey: dualContextKeys.observations(numericInstrumentId) });
 		},
 		onError: (err) => {
@@ -596,14 +597,27 @@ export function InstrumentChartView({
 		[drill],
 	);
 
+	const pricePrecision = useMemo(
+		() =>
+			resolvePricePrecision({
+				priceIncrement: detail.data?.price_increment,
+				assetClass: detail.data?.asset_class,
+			}),
+		[detail.data?.asset_class, detail.data?.price_increment],
+	);
+
 	const mappedIntraday = useMemo(
 		() =>
 			usingIntraday || (layoutMode === "1+2" && hasValidIntradayBars)
-				? mapIntradayBarsToCockpit(intradayQuery.data, {
-						showReferenceLines: intradayToggles.referenceLines,
-						showVwap: intradayToggles.vwap,
-						showStructure: intradayToggles.structure,
-					})
+				? mapIntradayBarsToCockpit(
+						intradayQuery.data,
+						{
+							showReferenceLines: intradayToggles.referenceLines,
+							showVwap: intradayToggles.vwap,
+							showStructure: intradayToggles.structure,
+						},
+						pricePrecision,
+					)
 				: null,
 		[
 			hasValidIntradayBars,
@@ -612,6 +626,7 @@ export function InstrumentChartView({
 			intradayToggles.structure,
 			intradayToggles.vwap,
 			layoutMode,
+			pricePrecision,
 			usingIntraday,
 		],
 	);
@@ -626,13 +641,13 @@ export function InstrumentChartView({
 				id: "lbl-vpoc",
 				label: "VPOC",
 				price: intradayVolumeProfile.vpocPrice,
-				valueText: intradayVolumeProfile.vpocPrice.toFixed(2),
+				valueText: intradayVolumeProfile.vpocPrice.toFixed(pricePrecision.precision),
 				color: "var(--brand-accent)",
 				priority: INTRADAY_LABEL_PRIORITY.vpoc,
 			});
 		}
 		return list;
-	}, [intradayVolumeProfile?.vpocPrice, mappedIntraday?.priceLabels]);
+	}, [intradayVolumeProfile?.vpocPrice, mappedIntraday?.priceLabels, pricePrecision.precision]);
 
 	const activeDisplayBars = mappedIntraday ? mappedIntraday.bars : displayBars;
 	const combinedOverlays = useMemo(() => {
@@ -827,6 +842,7 @@ export function InstrumentChartView({
 					onToggleReplay={barReplay.toggleReplay}
 					onStepReplay={barReplay.step}
 					effectiveAnswer={effectiveAnswer}
+					pricePrecision={pricePrecision}
 					stale={stale}
 					latestPriceDate={query.data?.latest_price_date ?? null}
 					staleReason={query.data?.stale_reason ?? null}
@@ -837,6 +853,18 @@ export function InstrumentChartView({
 					knowledgeCutoff={query.data?.knowledge_cutoff}
 					publicationCutoff={query.data?.publication_cutoff}
 					degradedSource={intradayQuery.data?.degraded_source}
+					anchoredEndDate={anchoredEndDate}
+					availabilityNote={
+						effectiveLatestBar
+							? `价格可得 ${effectiveLatestBar.available_at.slice(0, 10)} · 发布 ${effectiveLatestBar.published_at.slice(0, 10)}`
+							: null
+					}
+					overlayExportNote={overlayShown ? "CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例" : null}
+					hasActionableDiagnostic={hasActionableChartDiagnostic({
+						queryData: query.data,
+						hasEffectiveAnswer: Boolean(effectiveAnswer),
+						navUnavailable,
+					})}
 				/>
 
 				<div
@@ -849,9 +877,6 @@ export function InstrumentChartView({
 							id={id}
 							period={period}
 							drill={drill}
-							anchoredEndDate={anchoredEndDate}
-							endDate={endDate}
-							chartAsOf={chartAsOf}
 							queryData={query.data}
 							queryError={query.error}
 							queryIsLoading={query.isLoading}
@@ -877,6 +902,7 @@ export function InstrumentChartView({
 								id={id}
 								displayName={detail.data?.name ?? id}
 								isEtf={isEtf}
+								pricePrecision={pricePrecision}
 								period={period}
 								dailyQueryPeriod={dailyQueryPeriod}
 								effectiveAdjustment={effectiveAdjustment}

@@ -306,7 +306,7 @@ export function SignalsHeader({
 					)}
 				</div>
 
-				{hasSignals && (
+				{hasSignals && viewMode !== "verify" && (
 					<div data-testid="signals-order-basket-bar" className="flex flex-wrap items-center gap-1.5">
 						<span className="hidden font-medium text-(--text-secondary) md:inline">离线指令篮子导出</span>
 						<span className="font-tabular text-(--text-tertiary)">

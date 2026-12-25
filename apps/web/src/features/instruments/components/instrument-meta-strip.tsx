@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { Metric } from "@/components/data/metric";
+import { type ReactNode, useEffect, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
-import { useLiveQuotes } from "@/entities/instrument";
+import { resolvePricePrecision, useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import {
@@ -28,9 +28,10 @@ type RiskDetailCategory = "share_float" | "holder_trade" | "earnings" | null;
 interface InstrumentMetaStripProps {
 	readonly id: string;
 	readonly observeDate?: string | undefined;
+	readonly trailingActions?: ReactNode | undefined;
 }
 
-export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProps) {
+export function InstrumentMetaStrip({ id, observeDate, trailingActions }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
@@ -105,13 +106,18 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				: null;
 	const displayChangePct =
 		liveQuote?.change_rate != null && Number.isFinite(liveQuote.change_rate) ? liveQuote.change_rate : null;
-	const displayPriceParts = displayPrice !== null ? splitCurrencyParts(displayPrice, { digits: 2 }) : null;
+	const pricePrecision = resolvePricePrecision({
+		priceIncrement: instrument.price_increment,
+		assetClass: instrument.asset_class,
+	});
+	const displayPriceParts =
+		displayPrice !== null ? splitCurrencyParts(displayPrice, { digits: pricePrecision.precision }) : null;
 
 	return (
 		<div className="flex flex-col">
-			{/* Compact Row 1: Identity + Live/Close Price + %chg + Core Metadata + QDII Badge (no raw internal ID) */}
-			<div className="hairline-band flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2">
-				<div className="flex items-baseline gap-2.5">
+			{/* Compact Row 1: Identity + Price + Status + Master Popover + Inline Risk Pills + Trailing Tabs/Actions */}
+			<div className="hairline-band flex min-h-8 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap px-3 py-0.5">
+				<div className="flex shrink-0 items-baseline gap-2">
 					<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">{instrument.name}</h1>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">
 						{instrument.ticker} · {instrument.exchange}
@@ -121,7 +127,7 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				{displayPriceParts && (
 					<div
 						data-testid="instrument-meta-price"
-						className={`flex items-baseline gap-2 font-data tabular-nums ${pctDirectionClass(displayChangePct)}`}
+						className={`flex shrink-0 items-baseline gap-1.5 font-data tabular-nums ${pctDirectionClass(displayChangePct)}`}
 					>
 						<span className="text-lg font-semibold leading-none">
 							<span className="num-currency">¥</span>
@@ -149,22 +155,39 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				{syncedPlan && (
 					<span
 						data-testid="instrument-meta-plan-progress"
-						className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
+						className="shrink-0 rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
 					>
 						今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
 					</span>
 				)}
-				<div className="flex flex-1 flex-wrap items-center gap-x-5 gap-y-1 text-xs">
-					<Metric variant="strip" label="资产类别" value={instrument.asset_class} />
-					<Metric variant="strip" label="交易所" value={instrument.exchange} />
-					<Metric variant="strip" label="上市日期" value={instrument.list_date ?? "未报告"} />
-				</div>
+
+				<Popover>
+					<PopoverTrigger
+						data-testid="instrument-master-popover-trigger"
+						className="h-6 shrink-0 rounded-(--radius-2) border border-(--color-border-subtle) px-2 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)"
+					>
+						主档
+					</PopoverTrigger>
+					<PopoverContent align="start" className="w-60 space-y-1.5 text-xs">
+						<div className="font-semibold text-(--color-foreground)">标的主档信息</div>
+						<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+							<dt className="text-(--color-foreground-tertiary)">资产类别</dt>
+							<dd className="font-data text-(--color-foreground)">{instrument.asset_class}</dd>
+							<dt className="text-(--color-foreground-tertiary)">交易所</dt>
+							<dd className="font-data text-(--color-foreground)">{instrument.exchange}</dd>
+							<dt className="text-(--color-foreground-tertiary)">上市日期</dt>
+							<dd className="font-data text-(--color-foreground)">{instrument.list_date ?? "未报告"}</dd>
+							<dt className="text-(--color-foreground-tertiary)">最小变动价位</dt>
+							<dd className="font-data text-(--color-foreground)">{String(instrument.price_increment ?? "0.01")}</dd>
+						</dl>
+					</PopoverContent>
+				</Popover>
 
 				{/* Cross-border QDII NAV Lag & Premium Badge */}
 				{hasQdiiLag && (
 					<div
 						data-testid="instrument-qdii-lag-badge"
-						className="inline-flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs"
+						className="inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs"
 					>
 						<span className="font-medium text-(--text-warning)">
 							{qdiiLagDays > 0 ? `QDII 滞后 T-${qdiiLagDays}` : "ETF 净值"}
@@ -177,6 +200,71 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 						)}
 					</div>
 				)}
+
+				{/* Inline 30-Day Structured Risk-Minefield Pills */}
+				{risk && (
+					<div
+						data-testid="instrument-risk-pills"
+						className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs"
+					>
+						{shareFloatEvents.length > 0 && (
+							<button
+								type="button"
+								data-testid="risk-pill-share-float"
+								aria-expanded={expandedCategory === "share_float"}
+								onClick={() => toggleCategory("share_float")}
+								className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1.5 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								<span className="font-medium text-(--text-warning)">解禁 {shareFloatEvents.length}</span>
+								<span className="font-data text-(--color-foreground-secondary)">
+									占比 {formatPct(totalUnlockRatio)} · 公告 {shareFloatEvents[0]?.ann_date}
+								</span>
+							</button>
+						)}
+
+						{holderAndBuybackCount > 0 && (
+							<button
+								type="button"
+								data-testid="risk-pill-holder-trade"
+								aria-expanded={expandedCategory === "holder_trade"}
+								onClick={() => toggleCategory("holder_trade")}
+								className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								<span className="font-medium">
+									增减持 {holderTradeEvents.length} / 回购 {repurchaseEvents.length}
+								</span>
+								<span className="font-data text-(--color-foreground-tertiary)">
+									公告 {holderTradeEvents[0]?.ann_date ?? repurchaseEvents[0]?.ann_date}
+								</span>
+							</button>
+						)}
+
+						{earningsEvents.length > 0 && (
+							<button
+								type="button"
+								data-testid="risk-pill-earnings"
+								aria-expanded={expandedCategory === "earnings"}
+								onClick={() => toggleCategory("earnings")}
+								className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								<span className="font-medium">业绩披露 {earningsEvents.length}</span>
+								<span className="font-data text-(--color-foreground-tertiary)">公告 {earningsEvents[0]?.ann_date}</span>
+							</button>
+						)}
+
+						{!hasAnyMinefield && risk.data_available && (
+							<span
+								data-testid="risk-pills-clear"
+								title={`近 ${risk.window_days} 日无解禁 / 减持 / 业绩异常排雷事件`}
+								className="text-xs text-(--color-foreground-tertiary)"
+							>
+								排雷 0
+							</span>
+						)}
+					</div>
+				)}
+
+				{trailingActions && <div className="ml-auto flex shrink-0 items-center gap-2">{trailingActions}</div>}
 			</div>
 
 			{/* Fail-Closed Risk Profile Error Notice (never silently look clean when risk API fails!) */}
@@ -194,67 +282,6 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 					>
 						重试排雷档案
 					</button>
-				</div>
-			)}
-
-			{/* Compact Row 2: 30-Day Structured Risk-Minefield Pills Strip */}
-			{risk && (
-				<div
-					data-testid="instrument-risk-pills"
-					className="flex flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-1 text-xs"
-				>
-					<span className="text-(--color-foreground-tertiary)">近 {risk.window_days} 日排雷：</span>
-
-					{shareFloatEvents.length > 0 && (
-						<button
-							type="button"
-							data-testid="risk-pill-share-float"
-							aria-expanded={expandedCategory === "share_float"}
-							onClick={() => toggleCategory("share_float")}
-							className="inline-flex items-center gap-1.5 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							<span className="font-medium text-(--text-warning)">解禁 {shareFloatEvents.length}</span>
-							<span className="font-data text-(--color-foreground-secondary)">
-								占比 {formatPct(totalUnlockRatio)} · 公告 {shareFloatEvents[0]?.ann_date}
-							</span>
-						</button>
-					)}
-
-					{holderAndBuybackCount > 0 && (
-						<button
-							type="button"
-							data-testid="risk-pill-holder-trade"
-							aria-expanded={expandedCategory === "holder_trade"}
-							onClick={() => toggleCategory("holder_trade")}
-							className="inline-flex items-center gap-1.5 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							<span className="font-medium">
-								增减持 {holderTradeEvents.length} / 回购 {repurchaseEvents.length}
-							</span>
-							<span className="font-data text-(--color-foreground-tertiary)">
-								公告 {holderTradeEvents[0]?.ann_date ?? repurchaseEvents[0]?.ann_date}
-							</span>
-						</button>
-					)}
-
-					{earningsEvents.length > 0 && (
-						<button
-							type="button"
-							data-testid="risk-pill-earnings"
-							aria-expanded={expandedCategory === "earnings"}
-							onClick={() => toggleCategory("earnings")}
-							className="inline-flex items-center gap-1.5 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							<span className="font-medium">业绩披露 {earningsEvents.length}</span>
-							<span className="font-data text-(--color-foreground-tertiary)">公告 {earningsEvents[0]?.ann_date}</span>
-						</button>
-					)}
-
-					{!hasAnyMinefield && risk.data_available && (
-						<span data-testid="risk-pills-clear" className="text-(--color-foreground-tertiary)">
-							近 {risk.window_days} 日无解禁 / 减持 / 业绩异常排雷事件
-						</span>
-					)}
 				</div>
 			)}
 
@@ -373,7 +400,10 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				>
 					<div className="space-y-0.5">
 						<p className="font-medium text-(--text-warning)">
-							复权异常隔离披露（adj_status: {risk?.adj_status ?? "SUSPECT_JUMP"}）
+							复权异常已隔离
+							{risk?.adj_status && risk.adj_status !== "OK" ? (
+								<span className="ml-1.5 font-normal text-(--color-foreground-secondary)">（待复核）</span>
+							) : null}
 						</p>
 						<p className="text-(--color-foreground-secondary)">
 							{openAnomalies.length > 0

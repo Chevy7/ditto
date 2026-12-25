@@ -103,7 +103,7 @@ export function DittoDateInput({
 						commit(draft);
 					}
 				}}
-				className="w-[6.5rem] min-w-0 bg-transparent font-data text-xs text-(--text-primary) focus:outline-none"
+				className="w-[6.5rem] min-w-0 bg-transparent font-data text-sm text-(--text-primary) focus:outline-none"
 			/>
 		</div>
 	);

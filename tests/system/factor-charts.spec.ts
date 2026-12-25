@@ -58,6 +58,8 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		// Run live evaluation via real POST /api/v1/research/factors/evaluate
 		await page.getByTestId("factor-eval-run").click();
 		await expect(page.getByTestId("factor-quadrant-diagnostics")).toBeVisible({ timeout: 20_000 });
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toBeVisible();
+		await page.getByTestId("factor-view-tab-secondary").click();
 
 		// Isolated statistics diverging palette invariant across CN/Intl toggle + real Lake v2 evaluation rows
 		const monthlyHeatmap = page.getByTestId("factor-monthly-ic-heatmap");
@@ -70,15 +72,18 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await expect(page.locator("body")).not.toContainText("红正绿负");
 
 		// Horizon decay click updates holding period
+		await page.getByTestId("factor-view-tab-primary").click();
 		await page.getByTestId("factor-decay-horizon-10").click();
 		await expect(page.getByTestId("factor-horizon-btn-10")).toHaveAttribute("aria-pressed", "true");
 
 		// Scratchpad records evaluated expression
+		await page.getByTestId("factor-view-tab-secondary").click();
 		await page.getByTestId("factor-subtab-scratchpad").click();
 		await expect(page.getByTestId("factor-scratchpad-panel")).toBeVisible();
 		await expect(page.getByTestId("factor-scratchpad-panel")).toContainText("ts_slope(etf.close, 10)");
 
 		// Factor catalog drawer loads seeded factor catalog
+		await page.getByTestId("factor-expand-editor-btn").click();
 		await page.getByTestId("factor-open-catalog-drawer").click();
 		await expect(page.getByRole("dialog")).toBeVisible();
 		await page.keyboard.press("Escape");

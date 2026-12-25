@@ -626,7 +626,7 @@ export function BacktestMultiRunCompare({
 										净值证据读取失败：{describeApiError(navFetchError.cause)}
 									</p>
 									<p className="text-(--text-secondary)">
-										获取失败不会折算为「未发布」或空净值；404 才是未落盘/未发布的业务态。
+										获取失败不会折算为「未发布」或空净值；缺失记录才表示净值报告未生成。
 									</p>
 									<Button type="button" size="sm" variant="outline" onClick={refetchAll}>
 										重试读取所选 run 证据
@@ -646,8 +646,8 @@ export function BacktestMultiRunCompare({
 								>
 									<p>
 										{memberResources.every((item) => item.nav.length === 0)
-											? "所选 run 均未落盘净值证据（无 nav.parquet）。"
-											: "当前可见 run 均未落盘净值证据；隐藏的 run 中仍有数据，点击图例恢复。"}
+											? "所选回测均缺少净值报告。"
+											: "当前可见回测均缺少净值报告；隐藏的回测中仍有数据，点击图例恢复。"}
 									</p>
 									<p>指标差异表仍按各 run report 状态呈现。</p>
 								</div>

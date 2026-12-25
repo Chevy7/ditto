@@ -171,8 +171,9 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
 		expect((await screen.findAllByText(/600519\.SH/)).length).toBeGreaterThanOrEqual(1);
-		// Live reference badge & 5-level depth ladder appear in live session
+		// Live reference badge renders inline; 5-level depth ladder starts collapsed per C4.2
 		expect(await screen.findByTestId("signals-live-reference-badge")).toHaveTextContent("盘中实时参考");
+		fireEvent.click(screen.getByRole("button", { name: /竞价与盘口五档/ }));
 		expect(await screen.findByTestId("order-book-depth-ladder")).toBeInTheDocument();
 
 		// Trigger pre-open auction & liquidity check

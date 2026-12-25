@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -93,7 +93,8 @@ describe("SignalsPage historical live microstructure guard (#18)", () => {
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
-		// In live mode during trading session, live L5 depth ladder renders
+		// In live mode during trading session, L5 depth ladder starts collapsed per C4.2 and opens on click
+		fireEvent.click(await screen.findByRole("button", { name: /竞价与盘口五档/ }));
 		expect(await screen.findByTestId("order-book-depth-ladder")).toBeInTheDocument();
 
 		// Switch QueryClock to historical snapshot -> wait for historical view to settle with selected signal

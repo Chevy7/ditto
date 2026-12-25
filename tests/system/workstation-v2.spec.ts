@@ -211,10 +211,10 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await expect(page.getByTestId("system-proportional-clock-axis")).toBeVisible();
 
 		await page.getByTestId("system-action-doctor").click();
-		await expect(page.getByTestId("system-action-receipt")).toContainText("ditto data doctor 体检回执");
+		await expect(page.getByTestId("system-action-receipt")).toContainText("系统体检回执");
 
 		await page.getByTestId("system-action-backup").click();
-		await expect(page.getByTestId("system-action-receipt")).toContainText("SQLite 热备完成");
+		await expect(page.getByTestId("system-action-receipt")).toContainText("本地热备完成");
 
 		// Intraday telemetry & one-click cache prune
 		const intradayPanel = page.getByTestId("system-intraday-health-panel");

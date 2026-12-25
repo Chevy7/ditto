@@ -137,7 +137,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.tab();
 		const bookBtn = within(execPanel).getByTestId("plan-book-leg-btn");
 		expect(document.activeElement).toBe(bookBtn);
-		expect(bookBtn).toHaveTextContent("登记本笔卖出 400 股");
+		expect(bookBtn).toHaveTextContent("登记贵州卖出 400 股");
 
 		// Test "撤回本笔确认" (draft-only, zero ledger writes)
 		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
@@ -267,6 +267,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.click(exitBatchCb);
 
 		// Run batch simulate & open "逐笔比较" -> fixed confirmed 300 shares + leave-one-out removes ONLY remaining 400 shares
+		await user.click(screen.getByRole("button", { name: "批量" }));
 		await user.click(screen.getByTestId("signals-batch-compare-btn"));
 		const axis = await screen.findByTestId("shared-zero-cash-axis");
 		expect(axis).toBeInTheDocument();

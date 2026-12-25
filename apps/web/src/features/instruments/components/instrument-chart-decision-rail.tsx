@@ -284,7 +284,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						</div>
 
 						<label className="grid gap-1 text-(--text-secondary)">
-							盘面观察记录（落盘 SQLite，不干扰今日计划）
+							盘面观察记录（不干扰今日计划）
 							<textarea
 								data-testid="chart-observation-note-input"
 								rows={3}

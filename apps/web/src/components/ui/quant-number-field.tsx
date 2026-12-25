@@ -102,12 +102,12 @@ export function QuantNumberField({
 					data-testid={testId}
 					placeholder={placeholder}
 					className={cn(
-						"h-full w-24 min-w-0 bg-transparent px-2 text-right font-data text-xs text-(--text-primary) focus:outline-none",
+						"h-full w-24 min-w-0 bg-transparent px-2 text-right font-data text-sm text-(--text-primary) focus:outline-none",
 						breach && "text-(--status-warn-fg) font-semibold",
 						inputClassName,
 					)}
 				/>
-				{suffix && <span className="pr-1.5 text-xs text-(--text-tertiary) select-none">{suffix}</span>}
+				{suffix && <span className="pr-1.5 text-sm text-(--text-tertiary) select-none">{suffix}</span>}
 				{showSteppers && (
 					<BaseNumberField.Increment
 						aria-label={`增加 ${ariaLabel}`}

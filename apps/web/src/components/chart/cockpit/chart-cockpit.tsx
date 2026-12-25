@@ -57,6 +57,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		asOfIsDecisionClock = false,
 		freshnessFade = false,
 		timeVisible = false,
+		pricePrecision,
 		height = 320,
 		nowMs,
 		exportName,
@@ -132,23 +133,26 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	}, [series, identity, asOf, nowMs, chartId, exportName]);
 
 	return (
-		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-3">
-			{showCandleDataWindow && activePriceBar && activePriceBar.close !== null && (
-				<CockpitCandleDataWindow
-					chartId={chartId}
-					activePriceBar={activePriceBar}
-					closePrice={activePriceBar.close}
-					dataWindowChangePct={dataWindowChangePct}
-					timeVisible={timeVisible}
-					pinnedTime={pinnedTime}
-					pinnedAnchorDelta={pinnedAnchorDelta}
-					onUnpin={() => updatePinnedTime(null)}
-				/>
-			)}
+		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-1">
 			<CockpitReadoutToolbar
 				chartId={chartId}
 				theme={theme}
-				showCandleDataWindow={showCandleDataWindow}
+				candleDataWindow={
+					showCandleDataWindow && activePriceBar && activePriceBar.close !== null ? (
+						<CockpitCandleDataWindow
+							inline
+							chartId={chartId}
+							activePriceBar={activePriceBar}
+							closePrice={activePriceBar.close}
+							dataWindowChangePct={dataWindowChangePct}
+							timeVisible={timeVisible}
+							pricePrecision={pricePrecision}
+							pinnedTime={pinnedTime}
+							pinnedAnchorDelta={pinnedAnchorDelta}
+							onUnpin={() => updatePinnedTime(null)}
+						/>
+					) : undefined
+				}
 				pinnedTime={pinnedTime}
 				onUnpin={() => updatePinnedTime(null)}
 				effectiveSeries={effectiveSeries}
@@ -272,8 +276,11 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					</button>
 				)}
 			</div>
-			<div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
-				<p>
+			<div className="mt-0.5 flex flex-nowrap items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+				<p
+					className="min-w-0 truncate"
+					title={`键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 · ${onRangeSelect ? "Shift+拖拽框选对比区间（滚轮缩放不改选区）" : "Shift+拖拽框选缩放"} · 双击复位；断口 = 数据缺失（不插值）`}
+				>
 					键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 ·{" "}
 					{onRangeSelect ? "Shift+拖拽框选对比区间（滚轮缩放不改选区）" : "Shift+拖拽框选缩放"} · 双击复位；断口 =
 					数据缺失（不插值）

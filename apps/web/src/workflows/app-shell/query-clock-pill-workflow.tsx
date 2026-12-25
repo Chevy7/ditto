@@ -19,7 +19,7 @@ function formatUpdatedAtShanghai(tsMs: number): string | null {
 			hour12: false,
 		}).format(new Date(tsMs));
 	} catch {
-		return new Date(tsMs).toISOString().slice(11, 19);
+		return new Date(tsMs + 8 * 60 * 60 * 1000).toISOString().slice(11, 19);
 	}
 }
 

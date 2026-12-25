@@ -50,7 +50,7 @@ export function DittoCheckbox({
 				onClick={onClick}
 				onCheckedChange={(next) => onCheckedChange(Boolean(next))}
 				className={cn(
-					"group inline-flex items-center gap-2 text-xs text-(--text-primary) select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
+					"group inline-flex items-center gap-2 text-sm text-(--text-primary) select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
 					disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
 					className,
 				)}

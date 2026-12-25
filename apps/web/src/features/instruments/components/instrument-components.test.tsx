@@ -57,8 +57,10 @@ describe("InstrumentMetaStrip", () => {
 	});
 
 	it("只显示公开 metadata 合同提供的身份字段", async () => {
+		const user = userEvent.setup();
 		render(<InstrumentMetaStrip id="1000001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("正常上市")).resolves.toBeInTheDocument();
+		await user.click(screen.getByTestId("instrument-master-popover-trigger"));
 		await expect(screen.findByText("2001-08-27")).resolves.toBeInTheDocument();
 		expect(screen.queryByText("白酒")).not.toBeInTheDocument();
 	});
@@ -164,7 +166,7 @@ describe("InstrumentChartView", () => {
 		expect(screen.getByText(/\+3\.90/)).toBeInTheDocument();
 		expect(screen.getByText(/1732\.10–1768\.80/)).toBeInTheDocument();
 		expect(screen.getByText(/快照 bars-exact-1/)).toBeInTheDocument();
-		expect(screen.getByText(/价格可得 2026-03-10T08:00:00Z/)).toBeInTheDocument();
+		expect(screen.getByText(/价格可得 2026-03-10/)).toBeInTheDocument();
 	});
 
 	it.each([true, false])("空行情仍独立显示缺口状态：%s", async (gap) => {

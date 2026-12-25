@@ -156,7 +156,7 @@ export function StrategyStudyDraftPanel({
 					</div>
 					<p className="text-(--text-secondary)">
 						切为「仅验证失效月 2 / 3」时正例月保留在原行并标明「本次未纳入 · 原读数为正」；缺过滤后 IC
-						显示「待对照」绝不填零。
+						缺对照时显示「待对照」，不以零替代。
 					</p>
 				</div>
 

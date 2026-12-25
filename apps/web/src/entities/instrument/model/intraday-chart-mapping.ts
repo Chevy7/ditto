@@ -58,10 +58,14 @@ function isoToUnixSeconds(iso: string | null | undefined): number | null {
 export function mapIntradayBarsToCockpit(
 	response: IntradayBarsResponseModel | null | undefined,
 	toggles: IntradayMappingToggles,
+	pricePrecision?: { readonly precision: number; readonly derivativePrecision?: number },
 ): MappedIntradayChartData {
 	if (!response?.bars || response.bars.length === 0) {
 		return { bars: [], overlays: [], referenceLines: [], priceLabels: [], priceZones: [], markers: [] };
 	}
+	const dp = pricePrecision?.precision ?? 2;
+	const vwapDp = pricePrecision?.derivativePrecision ?? dp + 1;
+	const formatVwap = (value: number) => value.toFixed(vwapDp);
 
 	const bars: CockpitBar[] = [];
 	for (const b of response.bars) {
@@ -95,6 +99,7 @@ export function mapIntradayBarsToCockpit(
 					label: "VWAP",
 					color: "var(--brand-accent)",
 					lineWidth: 2,
+					format: formatVwap,
 					points: sortedBands.map(({ time, pt }) => ({ time, close: pt.vwap, volume: null })),
 				},
 				{
@@ -103,6 +108,7 @@ export function mapIntradayBarsToCockpit(
 					color: "var(--chart-run-3)",
 					lineWidth: 1,
 					lineStyle: "dashed",
+					format: formatVwap,
 					points: sortedBands.map(({ time, pt }) => ({ time, close: pt.upper_1s, volume: null })),
 				},
 				{
@@ -111,6 +117,7 @@ export function mapIntradayBarsToCockpit(
 					color: "var(--chart-run-3)",
 					lineWidth: 1,
 					lineStyle: "dashed",
+					format: formatVwap,
 					points: sortedBands.map(({ time, pt }) => ({ time, close: pt.lower_1s, volume: null })),
 				},
 				{
@@ -119,6 +126,7 @@ export function mapIntradayBarsToCockpit(
 					color: "var(--chart-run-5)",
 					lineWidth: 1,
 					lineStyle: "dotted",
+					format: formatVwap,
 					points: sortedBands.map(({ time, pt }) => ({ time, close: pt.upper_2s, volume: null })),
 				},
 				{
@@ -127,6 +135,7 @@ export function mapIntradayBarsToCockpit(
 					color: "var(--chart-run-5)",
 					lineWidth: 1,
 					lineStyle: "dotted",
+					format: formatVwap,
 					points: sortedBands.map(({ time, pt }) => ({ time, close: pt.lower_2s, volume: null })),
 				},
 			);
@@ -150,7 +159,7 @@ export function mapIntradayBarsToCockpit(
 					id: "lbl-pdh",
 					label: "PDH",
 					price: latestRef.pdh,
-					valueText: latestRef.pdh.toFixed(2),
+					valueText: latestRef.pdh.toFixed(dp),
 					color: "var(--brand-accent)",
 					priority: INTRADAY_LABEL_PRIORITY.prevClose,
 				});
@@ -167,7 +176,7 @@ export function mapIntradayBarsToCockpit(
 					id: "lbl-pdl",
 					label: "PDL",
 					price: latestRef.pdl,
-					valueText: latestRef.pdl.toFixed(2),
+					valueText: latestRef.pdl.toFixed(dp),
 					color: "var(--brand-accent)",
 					priority: INTRADAY_LABEL_PRIORITY.prevClose,
 				});
@@ -184,7 +193,7 @@ export function mapIntradayBarsToCockpit(
 					id: "lbl-pdc",
 					label: "昨收",
 					price: latestRef.pdc,
-					valueText: latestRef.pdc.toFixed(2),
+					valueText: latestRef.pdc.toFixed(dp),
 					color: "var(--chart-axis-text)",
 					priority: INTRADAY_LABEL_PRIORITY.prevClose,
 				});

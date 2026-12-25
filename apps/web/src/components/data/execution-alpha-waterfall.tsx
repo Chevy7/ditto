@@ -312,9 +312,16 @@ export function ExecutionAlphaWaterfall({
 						Model → Paper → Manual 8 步闭合执行 Alpha 瀑布
 					</h3>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						点击任意归因柱联动筛选下方成交表 · 恒等式 ΔManual−Model = {formatSignedPct(totalGap)}
-						{modelBasis ? ` · Model 口径：${modelBasis}` : ""}
+						点击任意归因柱联动筛选证据 · 恒等式 ΔManual−Model = {formatSignedPct(totalGap)}
 					</p>
+					{modelBasis && (
+						<details className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
+							<summary className="cursor-pointer select-none hover:text-(--color-foreground-secondary)">
+								口径与溯源
+							</summary>
+							<span className="font-data">{modelBasis}</span>
+						</details>
+					)}
 				</div>
 				<div className="flex flex-wrap items-center gap-3 font-data text-xs tabular-nums">
 					<span className="inline-flex items-center gap-1 text-(--color-foreground)">
@@ -522,15 +529,20 @@ export function ExecutionAlphaWaterfall({
 			</div>
 
 			{vetoCounterfactualRule && (
-				<div
+				<details
 					data-testid={`${testId}-veto-rule`}
-					className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-xs text-(--color-foreground-secondary)"
+					className="mt-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs text-(--color-foreground-secondary)"
 				>
-					<span>
-						否决反事实口径：<span className="font-data text-(--color-foreground)">{vetoCounterfactualRule}</span>
-					</span>
-					{vetoCoverageText && <span className="font-data">{vetoCoverageText}</span>}
-				</div>
+					<summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 select-none">
+						<span>否决反事实口径与覆盖（展开查看）</span>
+						{vetoCoverageText && <span className="font-data">{vetoCoverageText}</span>}
+					</summary>
+					<p className="mt-1 font-data text-(--color-foreground)">
+						{vetoCounterfactualRule === "next_open_to_hold_horizon"
+							? "按次日开盘至持有期末重算"
+							: vetoCounterfactualRule}
+					</p>
+				</details>
 			)}
 
 			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">

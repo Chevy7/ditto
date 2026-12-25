@@ -53,6 +53,11 @@ export {
 	watchlistItemsKeys,
 } from "./api/watchlist-items";
 export * from "./model/intraday-chart-mapping";
+export {
+	formatTickPrice,
+	type PricePrecisionSpec,
+	resolvePricePrecision,
+} from "./model/price-precision";
 export { useInstrumentSearchOptions } from "./model/use-instrument-search";
 export { useLiveMicrostructure, useLiveQuotes, useTodayLivePulse } from "./model/use-live-quotes";
 export { instrumentEntityQueries } from "./queries/instrument-entity-queries";

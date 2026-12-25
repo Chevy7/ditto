@@ -239,7 +239,7 @@ describe("BacktestMultiRunCompare", () => {
 		cockpitProps.length = 0;
 		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
 
-		const empty = await screen.findByText("所选 run 均未落盘净值证据（无 nav.parquet）。");
+		const empty = await screen.findByText("所选回测均缺少净值报告。");
 		expect(empty.closest("[data-state='nav-empty']")).toBeInTheDocument();
 		// 空态替代空白画布：cockpit 不挂载，图例位保留
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("BacktestMultiRunCompare", () => {
 			expect(screen.getByTestId("chart-cockpit-stub")).toBeInTheDocument();
 		});
 		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText("run-a"));
-		await screen.findByText("当前可见 run 均未落盘净值证据；隐藏的 run 中仍有数据，点击图例恢复。");
+		await screen.findByText("当前可见回测均缺少净值报告；隐藏的回测中仍有数据，点击图例恢复。");
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
 	});
 

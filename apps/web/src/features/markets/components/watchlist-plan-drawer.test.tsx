@@ -117,7 +117,7 @@ describe("WatchlistPage — SQLite Persistence, PriceRuler, Thesis Editing & QDI
 		expect(persisted.map((i) => i.instrument_id)).toEqual([1000001, 1000040]);
 
 		// Boundary panel reflects SQLite persistence
-		expect(screen.getByText(/持久化至本地 SQLite/)).toBeInTheDocument();
+		expect(screen.getByText(/保存在本机/)).toBeInTheDocument();
 
 		// Linked today plan progress synced live on 600519.SH
 		await waitFor(() => {

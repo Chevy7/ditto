@@ -89,6 +89,18 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey] as const,
 			queryFn: () => fetchMarketsCalendar(calendarParams),
+			placeholderData: (previousData, previousQuery) => {
+				if (!previousQuery) return undefined;
+				const prevKey = previousQuery.queryKey as readonly unknown[];
+				const prevParams = prevKey[2] as FetchMarketsCalendarParams | undefined;
+				const prevBoundary = prevKey[3] as string | null | undefined;
+				// Never flash another account's or another QueryClock snapshot's calendar events!
+				if (prevBoundary !== liveBoundaryKey) return undefined;
+				if (prevParams?.accountId !== calendarParams.accountId) return undefined;
+				if (prevParams?.asOfDate !== calendarParams.asOfDate) return undefined;
+				if (prevParams?.phase !== calendarParams.phase) return undefined;
+				return previousData;
+			},
 		}),
 	nextDayPlans: () =>
 		queryOptions({

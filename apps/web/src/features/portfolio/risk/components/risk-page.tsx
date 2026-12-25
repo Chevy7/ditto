@@ -146,7 +146,7 @@ export function RiskPage({
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
 	const [acceptedPlanVersion, setAcceptedPlanVersion] = useState<number | null>(null);
 	const [scenarioMode, setScenarioModeState] = useState<RiskScenarioMode>(initialScenarioMode);
-	const [advancedOpen, setAdvancedOpen] = useState<boolean>(Boolean(initialPlanId));
+	const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
 	const [recomputedScenario, setRecomputedScenario] = useState<PortfolioRiskScenarioRecomputeResponse | null>(null);
 
 	useEffect(() => {

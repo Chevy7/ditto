@@ -123,3 +123,31 @@ export type ChartFallbackToken = keyof typeof CHART_FALLBACK_COLORS;
 export function lookupChartFallbackColor(key: string): string | undefined {
 	return Object.hasOwn(CHART_FALLBACK_COLORS, key) ? CHART_FALLBACK_COLORS[key as ChartFallbackToken] : undefined;
 }
+
+const CANVAS_UI_FALLBACKS_LIGHT: Readonly<Record<string, string>> = {
+	"var(--text-primary)": "#111318",
+	"var(--text-secondary)": "#374151",
+	"var(--text-tertiary)": "#57606e",
+	"var(--action-primary-fg)": "#ffffff",
+	"var(--surface-panel-base)": "#fcfcfd",
+	"var(--chart-bg)": "#fcfcfd",
+};
+
+const CANVAS_UI_FALLBACKS_DARK: Readonly<Record<string, string>> = {
+	"var(--text-primary)": "#f3f4f6",
+	"var(--text-secondary)": "#d1d5db",
+	"var(--text-tertiary)": "#9ca3af",
+	"var(--action-primary-fg)": "#111214",
+	"var(--surface-panel-base)": "#131315",
+	"var(--chart-bg)": "#131315",
+};
+
+/**
+ * Fallback resolver for Canvas 2D UI tokens not tracked in `CHART_FALLBACK_COLORS`
+ * (keeps `scripts/chart-fallback-sync.test.mjs` strictly aligned to `:root` `--chart-*`).
+ */
+export function resolveCanvasUiColorFallback(token: string, isDark: boolean): string | undefined {
+	const key = token.startsWith("var(") ? token : `var(${token})`;
+	const table = isDark ? CANVAS_UI_FALLBACKS_DARK : CANVAS_UI_FALLBACKS_LIGHT;
+	return Object.hasOwn(table, key) ? table[key] : undefined;
+}

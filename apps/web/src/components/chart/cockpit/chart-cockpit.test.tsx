@@ -592,7 +592,7 @@ describe("ChartCockpit 缺口标注", () => {
 		renderCockpit();
 		const chip = screen.getByTestId("chart-gaps-spec-close");
 		expect(chip.textContent).toContain("缺口");
-		expect(chip.textContent).toContain("1970-01-01 00:03");
+		expect(chip.textContent).toContain("1970-01-01 08:03");
 	});
 });
 

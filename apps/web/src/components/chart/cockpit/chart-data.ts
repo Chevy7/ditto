@@ -413,12 +413,13 @@ export function toCsvExport(
 	return [header, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(",")).join("\n");
 }
 
-/** Unix 秒 → `YYYY-MM-DD HH:mm`（UTC），用于图例/读数。 */
-export function formatReadoutTime(unixSeconds: number): string {
-	return new Date(unixSeconds * 1000).toISOString().slice(0, 16).replace("T", " ");
-}
-
 const SHANGHAI_OFFSET_SECONDS = 8 * 60 * 60;
+
+/** Unix 秒 → `YYYY-MM-DD HH:mm`（Asia/Shanghai UTC+8），用于图例/读数。 */
+export function formatReadoutTime(unixSeconds: number): string {
+	if (!Number.isFinite(unixSeconds)) return "";
+	return new Date((unixSeconds + SHANGHAI_OFFSET_SECONDS) * 1000).toISOString().slice(0, 16).replace("T", " ");
+}
 
 /**
  * Unix 秒 → Asia/Shanghai (UTC+8) 读数时间：

@@ -12,11 +12,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import AssetClass
+from ditto_kernel.microstructure import resolve_instrument_microstructure
 from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -66,6 +68,10 @@ class Instrument(BaseModel):
     exchange: str = Field(description="交易所代码")
     list_date: str | None = Field(default=None, description="上市日期")
     is_active: bool = Field(description="是否活跃")
+    price_increment: Decimal = Field(
+        default=Decimal("0.01"),
+        description="最小变动价位 (如股票 0.01, ETF 0.001)",
+    )
 
     model_config = ConfigDict(
         strict=True,
@@ -225,6 +231,12 @@ def to_instrument(row: dict[str, Any]) -> Instrument:
         row["asset_class"]
     )
 
+    micro = resolve_instrument_microstructure(
+        asset_class=raw_asset,
+        ticker=str(row["ticker"]),
+        exchange=str(row["exchange"]),
+    )
+
     return Instrument(
         instrument_id=InstrumentId(row["instrument_id"]),
         ticker=row["ticker"],
@@ -233,6 +245,7 @@ def to_instrument(row: dict[str, Any]) -> Instrument:
         exchange=row["exchange"],
         list_date=row.get("list_date"),
         is_active=is_active,
+        price_increment=micro.price_increment,
     )
 
 

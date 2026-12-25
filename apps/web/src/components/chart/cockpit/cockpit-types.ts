@@ -171,6 +171,8 @@ export type ChartCockpitProps = {
 	/** 实时数据透明度时变（live 1.0 → expired 0.25）；默认关闭，EOD 图表只用水位线 + stale 徽标。 */
 	readonly freshnessFade?: boolean;
 	readonly timeVisible?: boolean;
+	/** 品种最小变动价位精度（如股票 0.01 -> precision=2，ETF 0.001 -> precision=3）。 */
+	readonly pricePrecision?: { readonly precision: number; readonly minMove: number } | undefined;
 	readonly height?: number;
 	/** 注入当前时间（测试固定新鲜度）；默认 Date.now()。 */
 	readonly nowMs?: number;

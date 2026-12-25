@@ -23,6 +23,17 @@ import type {
 import type { ReviewInstrumentLabel } from "../hooks/use-review-cockpit";
 import { fmtReviewSignedMoney, MISSING_COMPARATOR_LABELS } from "../model/review-view-model";
 
+const STEP_FALLBACK_LABELS: Readonly<Record<ExecutionAlphaStepId, string>> = {
+	model: "Model 理论基准",
+	friction: "成交滑点与费用",
+	paper: "Paper 规则模拟",
+	timing: "执行时机偏移",
+	veto: "主动否决",
+	override_exit: "主动干预平仓",
+	unexplained_residual: "未解释残差",
+	manual: "Manual 实盘结果",
+};
+
 const LazyStyleAttributionPanel = lazy(() =>
 	import("./review-style-attribution-panel").then((module) => ({ default: module.ReviewStyleAttributionPanel })),
 );
@@ -39,7 +50,11 @@ export interface ReviewAttributionTabProps {
 	readonly onSelectLeg: (leg: ExecutionAlphaLegId | null) => void;
 	readonly activeWaterfallStepId: ExecutionAlphaStepId;
 	readonly onSelectStep: (step: ExecutionAlphaStepId) => void;
-	readonly activeWaterfallLeg: { readonly label: string; readonly detail_note?: string | null } | null;
+	readonly activeWaterfallLeg: {
+		readonly label: string;
+		readonly detail_note?: string | null;
+		readonly linked_veto_ids?: readonly string[];
+	} | null;
 	readonly evidenceRailTrades: readonly TradeReplayMetricsResponse[];
 	readonly onOpenTradeReplay: (tradeId: string, triggerEl: HTMLElement | null) => void;
 	readonly driftPaperAccountId: string;
@@ -177,128 +192,140 @@ export function ReviewAttributionTab({
 				)}
 			</div>
 
-			{/* Brinson Attribution */}
-			<div className="p-4">
-				<BrinsonAttributionChart
-					portfolioReturn={cockpit.brinson.portfolio_return}
-					benchmarkReturn={cockpit.brinson.benchmark_return}
-					excessReturn={cockpit.brinson.excess_return}
-					totalAllocation={cockpit.brinson.total_allocation}
-					totalSelection={cockpit.brinson.total_selection}
-					totalInteraction={cockpit.brinson.total_interaction}
-					residualError={cockpit.brinson.residual_error}
-					benchmarkIndexCode={cockpit.brinson.benchmark_code}
-					benchmarkCaliber={cockpit.brinson.benchmark_caliber}
-					benchmarkFallbackReason={
-						cockpit.brinson.benchmark_fallback_reason == null
-							? null
-							: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
-					}
-					buckets={cockpit.brinson.buckets.map((b) => ({
-						bucket: b.bucket,
-						avgPortfolioWeight: b.avg_portfolio_weight,
-						avgBenchmarkWeight: b.avg_benchmark_weight,
-						portfolioReturn: b.portfolio_return,
-						benchmarkReturn: b.benchmark_return,
-						allocationEffect: b.allocation_effect,
-						selectionEffect: b.selection_effect,
-						interactionEffect: b.interaction_effect,
-						totalEffect: b.total_effect,
-					}))}
-				/>
-			</div>
+			{/* Secondary Attribution & Calendar Diagnostics (collapsed by default when waterfall present for <= 1.30 scroll ratio & direct Tab->Evidence) */}
+			<details
+				open={!isComparable}
+				data-testid="review-secondary-diagnostics"
+				className="border-t border-(--border-subtle) px-4 py-2"
+			>
+				<summary className="cursor-pointer list-none text-xs font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
+					展开基准 Brinson · 风格归因 · 实盘漂移 · 月度盈亏日历
+				</summary>
+				<div className="divide-y divide-(--border-subtle) pt-2">
+					{/* Brinson Attribution */}
+					<div className="py-3">
+						<BrinsonAttributionChart
+							portfolioReturn={cockpit.brinson.portfolio_return}
+							benchmarkReturn={cockpit.brinson.benchmark_return}
+							excessReturn={cockpit.brinson.excess_return}
+							totalAllocation={cockpit.brinson.total_allocation}
+							totalSelection={cockpit.brinson.total_selection}
+							totalInteraction={cockpit.brinson.total_interaction}
+							residualError={cockpit.brinson.residual_error}
+							benchmarkIndexCode={cockpit.brinson.benchmark_code}
+							benchmarkCaliber={cockpit.brinson.benchmark_caliber}
+							benchmarkFallbackReason={
+								cockpit.brinson.benchmark_fallback_reason == null
+									? null
+									: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
+							}
+							buckets={cockpit.brinson.buckets.map((b) => ({
+								bucket: b.bucket,
+								avgPortfolioWeight: b.avg_portfolio_weight,
+								avgBenchmarkWeight: b.avg_benchmark_weight,
+								portfolioReturn: b.portfolio_return,
+								benchmarkReturn: b.benchmark_return,
+								allocationEffect: b.allocation_effect,
+								selectionEffect: b.selection_effect,
+								interactionEffect: b.interaction_effect,
+								totalEffect: b.total_effect,
+							}))}
+						/>
+					</div>
 
-			{/* CNE6-Lite 6-Style Attribution */}
-			{cockpit.style_attribution && (
-				<div className="p-4">
-					<Suspense
-						fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载 CNE6-Lite 六大风格归因…</div>}
-					>
-						<LazyStyleAttributionPanel styleAttribution={cockpit.style_attribution} />
-					</Suspense>
-				</div>
-			)}
-
-			{/* Live/Paper vs Backtest Daily Drift */}
-			{driftPaperAccountId && (
-				<div className="p-4">
-					{paperAccountsError && (
-						<div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-(--risk-critical-fg)">
-							<span>Paper 账户列表读取失败，无法对账 Paper 与同窗回测的逐日漂移。</span>
-							<Button size="xs" variant="outline" onClick={onRetryPaperAccounts}>
-								重试
-							</Button>
+					{/* CNE6-Lite 6-Style Attribution */}
+					{cockpit.style_attribution && (
+						<div className="p-4">
+							<Suspense
+								fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载 CNE6-Lite 六大风格归因…</div>}
+							>
+								<LazyStyleAttributionPanel styleAttribution={cockpit.style_attribution} />
+							</Suspense>
 						</div>
 					)}
-					{paperAccountsSuccess && strategyCatalogReady && !driftStrategyId && (
-						<p role="status" data-testid="review-drift-needs-strategy" className="text-xs text-(--text-secondary)">
-							{driftBoundStrategyId
-								? `该 Paper 账户绑定的策略「${driftBoundStrategyName ?? driftBoundStrategyId}」已不在策略目录中，`
-								: "该 Paper 账户没有绑定可用的对照策略，"}
-							在「三轨对照」中选择对照策略后，才会对账 Paper 与同窗回测的逐日漂移。
-						</p>
-					)}
-					{liveBacktestDrift && (
-						<Suspense
-							fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载实盘与回测逐日漂移对账…</div>}
-						>
-							<LazyLiveBacktestDriftPanel drift={liveBacktestDrift} />
-						</Suspense>
-					)}
-				</div>
-			)}
 
-			{/* Monthly PnL Calendar Heatmap */}
-			<div className="space-y-2 p-4">
-				<MonthlyPnlCalendarHeatmap
-					year={calendarYm.year}
-					month={calendarYm.month}
-					days={calendarDays.map((d) => ({
-						tradeDate: d.trade_date,
-						realizedPnl: d.realized_pnl,
-						totalPnl: d.total_pnl,
-						fillCount: d.fill_count,
-						structureTagCount: d.structure_tag_count,
-						disciplineViolationCount: d.discipline_violation_count,
-						planCount: d.plan_count,
-						hasReviewNote: d.has_review_note,
-						tags: d.tags,
-					}))}
-					selectedDate={selectedCalendarDate}
-					onSelectDate={onSelectCalendarDate}
-					onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
-				/>
-				{selectedCalendarDate && (
-					<div
-						data-testid="review-calendar-day-detail"
-						className="space-y-1 border-t border-(--border-subtle) pt-2 text-xs"
-					>
-						<p className="font-semibold text-(--text-primary)">{selectedCalendarDate} 当日明细</p>
-						{selectedDayCell ? (
-							<p className="font-tabular text-(--text-secondary)">
-								当日损益 {fmtReviewSignedMoney(selectedDayCell.total_pnl)} 元 · 成交 {selectedDayCell.fill_count} 笔 ·
-								计划 {selectedDayCell.plan_count} 条 · 标签 {selectedDayCell.tags.join("、") || "无"}
-							</p>
-						) : (
-							<p className="text-(--text-tertiary)">该自然日无成交或复盘笔记。</p>
-						)}
-						{selectedDayTrades.length > 0 && (
-							<div className="flex flex-wrap gap-1.5 pt-1">
-								{selectedDayTrades.map((t) => (
-									<button
-										key={t.trade_id}
-										type="button"
-										onClick={(e) => onOpenTradeReplay(t.trade_id, e.currentTarget)}
-										className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-0.5 text-xs text-(--text-link) hover:underline"
-									>
-										回放 {t.ticker} ({fmtReviewSignedMoney(t.net_pnl)})
-									</button>
-								))}
+					{/* Live/Paper vs Backtest Daily Drift */}
+					{driftPaperAccountId && (
+						<div className="p-4">
+							{paperAccountsError && (
+								<div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-(--risk-critical-fg)">
+									<span>Paper 账户列表读取失败，无法对账 Paper 与同窗回测的逐日漂移。</span>
+									<Button size="xs" variant="outline" onClick={onRetryPaperAccounts}>
+										重试
+									</Button>
+								</div>
+							)}
+							{paperAccountsSuccess && strategyCatalogReady && !driftStrategyId && (
+								<p role="status" data-testid="review-drift-needs-strategy" className="text-xs text-(--text-secondary)">
+									{driftBoundStrategyId
+										? `该 Paper 账户绑定的策略「${driftBoundStrategyName ?? driftBoundStrategyId}」已不在策略目录中，`
+										: "该 Paper 账户没有绑定可用的对照策略，"}
+									在「三轨对照」中选择对照策略后，才会对账 Paper 与同窗回测的逐日漂移。
+								</p>
+							)}
+							{liveBacktestDrift && (
+								<Suspense
+									fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载实盘与回测逐日漂移对账…</div>}
+								>
+									<LazyLiveBacktestDriftPanel drift={liveBacktestDrift} />
+								</Suspense>
+							)}
+						</div>
+					)}
+
+					{/* Monthly PnL Calendar Heatmap */}
+					<div className="space-y-2 p-4">
+						<MonthlyPnlCalendarHeatmap
+							year={calendarYm.year}
+							month={calendarYm.month}
+							days={calendarDays.map((d) => ({
+								tradeDate: d.trade_date,
+								realizedPnl: d.realized_pnl,
+								totalPnl: d.total_pnl,
+								fillCount: d.fill_count,
+								structureTagCount: d.structure_tag_count,
+								disciplineViolationCount: d.discipline_violation_count,
+								planCount: d.plan_count,
+								hasReviewNote: d.has_review_note,
+								tags: d.tags,
+							}))}
+							selectedDate={selectedCalendarDate}
+							onSelectDate={onSelectCalendarDate}
+							onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
+						/>
+						{selectedCalendarDate && (
+							<div
+								data-testid="review-calendar-day-detail"
+								className="space-y-1 border-t border-(--border-subtle) pt-2 text-xs"
+							>
+								<p className="font-semibold text-(--text-primary)">{selectedCalendarDate} 当日明细</p>
+								{selectedDayCell ? (
+									<p className="font-tabular text-(--text-secondary)">
+										当日损益 {fmtReviewSignedMoney(selectedDayCell.total_pnl)} 元 · 成交 {selectedDayCell.fill_count} 笔
+										· 计划 {selectedDayCell.plan_count} 条 · 标签 {selectedDayCell.tags.join("、") || "无"}
+									</p>
+								) : (
+									<p className="text-(--text-tertiary)">该自然日无成交或复盘笔记。</p>
+								)}
+								{selectedDayTrades.length > 0 && (
+									<div className="flex flex-wrap gap-1.5 pt-1">
+										{selectedDayTrades.map((t) => (
+											<button
+												key={t.trade_id}
+												type="button"
+												onClick={(e) => onOpenTradeReplay(t.trade_id, e.currentTarget)}
+												className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-0.5 text-xs text-(--text-link) hover:underline"
+											>
+												回放 {t.ticker} ({fmtReviewSignedMoney(t.net_pnl)})
+											</button>
+										))}
+									</div>
+								)}
 							</div>
 						)}
 					</div>
-				)}
-			</div>
+				</div>
+			</details>
 		</div>
 	);
 
@@ -312,11 +339,25 @@ export function ReviewAttributionTab({
 			>
 				<div className="flex items-baseline justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">
-						归因证据 · {activeWaterfallLeg ? activeWaterfallLeg.label : activeWaterfallStepId}
+						归因证据 ·{" "}
+						{activeWaterfallLeg
+							? activeWaterfallLeg.label
+							: activeWaterfallStepId && activeWaterfallStepId in STEP_FALLBACK_LABELS
+								? STEP_FALLBACK_LABELS[activeWaterfallStepId as ExecutionAlphaStepId]
+								: "选中步骤"}
 					</h2>
 					<span className="font-tabular text-(--text-tertiary)">Tab 直达个案</span>
 				</div>
 				{activeWaterfallLeg?.detail_note && <p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>}
+				{activeWaterfallLeg && (activeWaterfallLeg.linked_veto_ids?.length ?? 0) > 0 && (
+					<div
+						data-testid="waterfall-evidence-vetoes"
+						className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5 text-xs text-(--text-secondary)"
+					>
+						关联主动否决 {activeWaterfallLeg.linked_veto_ids?.length ?? 0}{" "}
+						条（含实际记录理由或「未记录理由」反事实对照）
+					</div>
+				)}
 				{evidenceRailTrades.length === 0 ? (
 					<p className="text-(--text-tertiary)">该归因步骤暂无关联个案成交。</p>
 				) : (

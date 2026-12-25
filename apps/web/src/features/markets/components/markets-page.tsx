@@ -186,7 +186,23 @@ export function MarketsPage({
 					{exchangeCounts.length > 0 && (
 						<>
 							<ContextBarSep />
-							<ContextBarItem label="交易所" value={exchangeCounts.map(([ex, cnt]) => `${ex} ${cnt}`).join(" · ")} />
+							<details data-testid="markets-exchange-coverage-capsule" className="relative">
+								<summary className="cursor-pointer list-none rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-0.5 text-xs text-(--text-secondary) hover:text-(--text-primary)">
+									覆盖 {exchangeCounts.length} 个市场
+								</summary>
+								<div className="absolute right-0 top-full z-30 mt-1 max-h-60 w-72 overflow-auto rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) p-2.5 shadow-md">
+									<div className="flex flex-wrap gap-1.5 font-data text-xs text-(--text-secondary)">
+										{exchangeCounts.map(([ex, cnt]) => (
+											<span
+												key={ex}
+												className="rounded-(--radius-2) border border-(--border-subtle) px-1.5 py-0.5 tabular-nums"
+											>
+												{ex} {cnt}
+											</span>
+										))}
+									</div>
+								</div>
+							</details>
 						</>
 					)}
 				</ContextBar>

@@ -59,7 +59,7 @@ export function SegmentedControl<T extends string>({
 							"inline-flex items-center justify-center gap-1 rounded-(--radius-2) font-medium whitespace-nowrap transition-colors",
 							"focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-1",
 							"disabled:pointer-events-none disabled:opacity-45",
-							size === "xs" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-xs",
+							size === "xs" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-sm",
 							active
 								? "bg-(--surface-panel-base) text-(--text-primary) shadow-xs"
 								: "text-(--text-secondary) hover:text-(--text-primary)",

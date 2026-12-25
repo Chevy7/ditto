@@ -357,7 +357,13 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 													className="underline decoration-dotted underline-offset-2 hover:text-(--text-primary)"
 													title="点击快览 K 线"
 												>
-													{row.slope_r2_20d != null ? row.slope_r2_20d.toFixed(2) : "—"}
+													{row.slope_r2_20d != null && Number.isFinite(row.slope_r2_20d)
+														? row.slope_r2_20d === 0
+															? "0"
+															: Math.abs(row.slope_r2_20d) < 0.01
+																? row.slope_r2_20d.toFixed(6)
+																: row.slope_r2_20d.toFixed(4)
+														: "—"}
 												</button>
 											</td>
 										</tr>

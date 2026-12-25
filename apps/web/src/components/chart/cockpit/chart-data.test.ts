@@ -286,8 +286,8 @@ describe("toCsvExport", () => {
 });
 
 describe("formatReadoutTime", () => {
-	it("formats UTC wall time for readouts", () => {
-		expect(formatReadoutTime(Date.UTC(2026, 8, 17, 1, 30) / 1000)).toBe("2026-09-17 01:30");
+	it("formats Asia/Shanghai (UTC+8) wall time for readouts", () => {
+		expect(formatReadoutTime(Date.UTC(2026, 8, 17, 1, 30) / 1000)).toBe("2026-09-17 09:30");
 	});
 });
 
@@ -345,5 +345,12 @@ describe("mergedGapRanges", () => {
 		]);
 		// 单序列退化：与 findGapRanges 一致
 		expect(mergedGapRanges([bars([1, null, 1])])).toEqual([{ from: 200, to: 300 }]);
+	});
+});
+
+describe("formatReadoutTime (C4.3 Shanghai TZ)", () => {
+	it("formats 07:00 UTC as 15:00 Asia/Shanghai", () => {
+		const utcSeconds = Date.parse("2026-12-15T07:00:00Z") / 1000;
+		expect(formatReadoutTime(utcSeconds)).toBe("2026-12-15 15:00");
 	});
 });

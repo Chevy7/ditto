@@ -58,7 +58,9 @@
 	/* ── Typography Scale (integer-aligned rem @ 16px root; hard 0.75rem / 12px floor — PF-3) ── */
 	--font-size-12: 0.75rem;
 	--font-size-13: 0.8125rem;
+	--font-size-13-5: 0.84375rem;
 	--font-size-14: 0.875rem;
+	--font-size-14-5: 0.90625rem;
 	--font-size-15: 0.9375rem;
 	--font-size-16: 1rem;
 	--font-size-18: 1.125rem;

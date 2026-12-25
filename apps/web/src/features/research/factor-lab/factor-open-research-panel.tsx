@@ -72,7 +72,7 @@ export function FactorOpenResearchPanel({
 				last_icir: evalResult?.icIr ?? null,
 			});
 			setFactorName("");
-			setFeedback(`已持久化因子「${saved.name}」至 workstation.sqlite`);
+			setFeedback(`已保存因子「${saved.name}」`);
 		} catch (err) {
 			setFeedback(describeApiError(err, "保存自定义因子失败"));
 		}
@@ -99,7 +99,7 @@ export function FactorOpenResearchPanel({
 				// Skip invalid or duplicate legacy entries cleanly.
 			}
 		}
-		setFeedback(`已迁移 ${imported} 条历史 Scratchpad 配方至 SQLite 因子库`);
+		setFeedback(`已迁移 ${imported} 条历史草稿配方至因子库`);
 	};
 
 	const handleDeleteFactor = async (factorId: string, name: string) => {
@@ -149,15 +149,15 @@ export function FactorOpenResearchPanel({
 	return (
 		<section
 			data-testid="factor-open-research-panel"
-			aria-label="SQLite 持久化因子库与外部 Alpha 信号注册"
+			aria-label="自定义因子库与外部信号注册"
 			className="grid gap-3 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-3 lg:grid-cols-2"
 		>
 			{/* Left: SQLite Persistent Custom Factor Library */}
 			<div className="space-y-2.5">
 				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-1.5">
 					<div>
-						<h2 className="text-xs font-semibold text-(--text-primary)">SQLite 持久化因子库</h2>
-						<p className="text-xs text-(--text-tertiary)">存储于本机 workstation.sqlite（纳入每日 core 热备，RPO=0）</p>
+						<h2 className="text-sm font-semibold text-(--text-primary)">自定义因子库</h2>
+						<p className="text-xs text-(--text-tertiary)">保存在本机并纳入每日核心热备</p>
 					</div>
 					{legacyScratchpad.length > 0 && (
 						<Button
@@ -204,7 +204,7 @@ export function FactorOpenResearchPanel({
 				</div>
 
 				{customFactors.length === 0 ? (
-					<p className="text-xs text-(--text-tertiary)">暂无已保存的 SQLite 自定义因子。</p>
+					<p className="text-sm text-(--text-tertiary)">暂无已保存的自定义因子。</p>
 				) : (
 					<ul className="max-h-44 space-y-1 overflow-y-auto" data-testid="factor-library-list">
 						{customFactors.map((item) => (
@@ -303,8 +303,7 @@ export function FactorOpenResearchPanel({
 
 				{externalSignals.length === 0 ? (
 					<p className="text-xs text-(--text-tertiary)">
-						暂无已注册外部信号。亦可在 Jupyter 中调用{" "}
-						<code className="font-data">from ditto_application.research import open_research_client</code>
+						暂无已注册外部信号。亦可在 Jupyter 中调用 <code className="font-data">通过开放研究接口接入外部信号</code>
 						（外部信号文件须存放于 <code className="font-data">&lt;state_root&gt;/external_signals</code>{" "}
 						用户自管白名单目录）。
 					</p>
