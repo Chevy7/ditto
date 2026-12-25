@@ -295,6 +295,11 @@ def test_etf_rotation_out_of_order_vintages_select_latest_available_date() -> No
         },
     ]
 
+    clock_23 = QueryClock.post_close(date(2026, 12, 23))
+    assert latest_visible_etf_nav(out_of_order_vintages, clock=clock_23) == (
+        date(2026, 12, 22),
+        4.10,
+    )
     clock = QueryClock.post_close(date(2026, 12, 24))
     assert latest_visible_etf_nav(out_of_order_vintages, clock=clock) == (
         date(2026, 12, 22),
@@ -311,3 +316,77 @@ def test_etf_rotation_out_of_order_vintages_select_latest_available_date() -> No
     assert metrics.nav_premium_rate == pytest.approx((4.12 - 4.25) / 4.25)
     # 5-day delta ends with 1.02e9 - 1.005e9 (+1.5e7) replacing 1.006e9 - 1.005e9
     assert metrics.share_change_5d == pytest.approx(4e6 + 1.5e7)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_rotation_without_clock_keeps_all_rows_and_skips_share_only_tail() -> None:
+    """clock=None keeps all NAV/share rows; share-only tail rows skip unit_nav."""
+    bars, navs = _seed_bars_and_nav()
+    navs_with_share_tail = [
+        *navs,
+        {
+            "instrument_id": 510300,
+            "trade_date": date(2026, 12, 23),
+            "available_date": date(2026, 12, 23),
+            "unit_nav": None,
+            "fund_shares": 1.011e9,
+            "share_available_date": date(2026, 12, 25),
+        },
+    ]
+
+    metrics = compute_etf_rotation_item_metrics(
+        instrument_id=510300,
+        meta=_etf_meta(nav_lag_days=0),
+        history=bars,
+        nav_history=navs_with_share_tail,
+        clock=None,
+    )
+    assert metrics.trade_date == date(2026, 12, 22)
+    assert metrics.nav_as_of_date == date(2026, 12, 22)
+    assert metrics.nav_premium_rate == pytest.approx((4.12 - 4.10) / 4.10)
+    # 5-day delta spans the trailing 12-23 share-only row (1.011e9 - 1.002e9).
+    assert metrics.share_change_5d == pytest.approx(9e6)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_rotation_handles_dateless_and_mixed_nav_rows() -> None:
+    """Dateless NAV rows work alone and are ignored when dated rows are present."""
+    bars, navs = _seed_bars_and_nav()
+    clock = QueryClock.post_close(date(2026, 12, 22))
+    meta = _etf_meta(nav_lag_days=0)
+
+    dateless_navs = [
+        {"fund_shares": 1e9 + idx * 1e6, "unit_nav": 4.00} for idx in range(6)
+    ]
+    dateless_metrics = compute_etf_rotation_item_metrics(
+        instrument_id=510300,
+        meta=meta,
+        history=bars,
+        nav_history=dateless_navs,
+        clock=clock,
+    )
+    assert dateless_metrics.nav_as_of_date is None
+    assert dateless_metrics.share_change_5d == pytest.approx(5e6)
+    assert dateless_metrics.net_flow_5d_cny == pytest.approx(2e7)
+
+    baseline = compute_etf_rotation_item_metrics(
+        instrument_id=510300,
+        meta=meta,
+        history=bars,
+        nav_history=navs,
+        clock=clock,
+    )
+    mixed_navs = [
+        {"fund_shares": 9.99e11, "unit_nav": 999.0},
+        *navs,
+    ]
+    mixed_metrics = compute_etf_rotation_item_metrics(
+        instrument_id=510300,
+        meta=meta,
+        history=bars,
+        nav_history=mixed_navs,
+        clock=clock,
+    )
+    assert mixed_metrics == baseline
