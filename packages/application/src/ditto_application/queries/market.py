@@ -17,9 +17,11 @@ from ditto_features.technical_analysis.series import (
 )
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
+from ditto_application.queries._maturity_gate import (
+    assert_query_datasets_allowed,
+    blocked_catalog_datasets,
+)
 from ditto_application.queries.etf_nav import EtfNavDisplay, read_etf_nav_display
 from ditto_application.queries.index_weights import (
     read_index_weight_observations,

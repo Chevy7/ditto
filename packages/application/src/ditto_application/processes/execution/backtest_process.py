@@ -36,7 +36,6 @@ from ditto_backtest.statistics import (
 )
 from ditto_backtest.steps import StepContext
 from ditto_backtest.synchronizer import BacktestSynchronizer
-from ditto_data.lineage.contracts import DataLineageRecorder
 from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.planner import ExecutionPlanner
@@ -78,21 +77,9 @@ from ditto_application.processes.execution.backtest_config_validation import (
     require_resolved_backtest_config,
     require_resolved_strategy_identity,
 )
-from ditto_application.processes.execution.backtest_lineage import (
-    record_backtest_lineage,
-)
-from ditto_application.processes.execution.backtest_process_types import (
-    BacktestLineageConfig,
-)
 from ditto_application.processes.execution.backtest_runtime_metadata import (
     model_name,
     resume_provenance,
-)
-from ditto_application.processes.execution.factor_bridge import (
-    CompiledExpressions,
-    FactorBridge,
-    build_backtest_input_bundle_builder,
-    build_factor_aware_bundle_builder,
 )
 from ditto_application.processes.execution.fee_statement import build_fee_statement
 from ditto_application.processes.execution.strategy_input import (
@@ -332,9 +319,7 @@ class BacktestServiceOptions:
     on_stage: Callable[[str, float], None] | None = None
     checkpoint_writer: StrategyRunCheckpointWriterProtocol | None = None
     checkpoint_interval_days: int = 0
-    compiled_expressions: CompiledExpressions | None = None
     prediction_signals: pl.DataFrame | None = None
-    lineage_recorder: DataLineageRecorder | None = None
     allow_experimental_data: bool = False
     restore_runtime_state: BacktestRuntimeStateSnapshot | None = None
     portfolio_constructor: PortfolioConstructor | None = None
@@ -411,11 +396,17 @@ class BacktestService:
         self._data_feed = data_feed
         self._options = options
         self._last_run_cancelled: bool | None = None
+        self._last_terminal_status: ReportTerminalStatus = "completed"
 
     @property
     def last_run_cancelled(self) -> bool:
         """Report whether the most recent engine run stopped cooperatively."""
         return self._last_run_cancelled is True
+
+    @property
+    def last_terminal_status(self) -> ReportTerminalStatus:
+        """Return the terminal status established before report persistence."""
+        return self._last_terminal_status
 
     def release_frozen_inputs(self) -> None:
         """运行结束后释放冻结 provider 的 scratch 物化（幂等，无则 no-op）。"""
@@ -433,6 +424,7 @@ class BacktestService:
         run_id = self._resolve_run_id()
         run_svc = self._options.run_service
         self._last_run_cancelled = None
+        self._last_terminal_status = "completed"
         # 1. (可选) 创建运行记录（get_or_create 语义，保留 API 预写入的 config_json）
         if run_svc is not None:
             existing = run_svc.get_run(run_id)
@@ -765,19 +757,7 @@ class BacktestService:
         progress_days: list[int] | None = None,
     ) -> EngineOptions:
         """构建 EngineOptions — 含 event_bus/cancel/progress 回调。"""
-        input_bundle_builder = (
-            self._options.input_bundle_builder
-            if self._options.input_bundle_builder is not None
-            else build_backtest_input_bundle_builder(
-                compiled=self._options.compiled_expressions,
-                pipeline=self._pipeline,
-                data_feed=self._data_feed,
-                strategy_id=self._config.strategy_id,
-                run_id=run_id,
-                prediction_signals=self._options.prediction_signals,
-                observed_close_returns=self._config.research_snapshot_id is None,
-            )
-        )
+        input_bundle_builder = self._options.input_bundle_builder
         run_svc = self._options.run_service
         should_stop: Callable[[], bool] | None = None
         external_should_stop = self._options.external_should_stop
@@ -885,10 +865,8 @@ class BacktestService:
             ),
             None,
         )
-        # A recoverable installation is the last filesystem step. Its
-        # presence proves audit and lineage were already written.
+        # A recoverable installation is the last filesystem step.
         self._persist_audit(run_id, report)
-        self._record_lineage(run_id, manifest=engine_result.manifest)
         terminal_status: ReportTerminalStatus = (
             "failed"
             if valuation_failure is not None
@@ -896,6 +874,7 @@ class BacktestService:
             if engine_result.cancelled
             else "completed"
         )
+        self._last_terminal_status = terminal_status
         self._persist_artifact(
             run_id,
             report,
@@ -922,42 +901,6 @@ class BacktestService:
                     run_svc.mark_completed(run_id)
                 except sqlite3.Error as error:
                     raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {error}") from error
-
-    def _build_factor_aware_bundle_builder(
-        self,
-        compiled: CompiledExpressions,
-        *,
-        run_id: str,
-    ) -> Callable[[StepContext], StrategyInputBundle]:
-        """构建含因子信号注入的 input bundle，供兼容调用与测试使用。"""
-        return build_factor_aware_bundle_builder(
-            bridge=FactorBridge(
-                observed_close_returns=self._config.research_snapshot_id is None,
-            ),
-            compiled=compiled,
-            data_feed=self._data_feed,
-            strategy_id=self._config.strategy_id,
-            run_id=run_id,
-        )
-
-    def _record_lineage(
-        self,
-        run_id: str,
-        *,
-        manifest: RunManifest | None,
-    ) -> None:
-        """Record data lineage for a completed backtest run."""
-        record_backtest_lineage(
-            recorder=self._options.lineage_recorder,
-            run_id=run_id,
-            config=BacktestLineageConfig(
-                strategy_id=self._config.strategy_id,
-                strategy_version=self._config.strategy_version,
-                start_date=self._config.start_date,
-                end_date=self._config.end_date,
-            ),
-            manifest=manifest,
-        )
 
     def _resolve_run_id(self) -> str:
         """在进入生命周期编排前固化 run_id。"""

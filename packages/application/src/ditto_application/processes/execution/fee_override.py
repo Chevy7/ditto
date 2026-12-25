@@ -135,22 +135,29 @@ def build_slippage_model(
     - impact_model='volume_share' → VolumeShareSlippage
     - 其他 → AppProcessError
     """
+    eff_price_mode = (
+        cost_config.price_mode
+        if (cost_config is not None and cost_config.price_mode is not None)
+        else "close"
+    )
     if cost_config is None or cost_config.impact_model == "none":
         return FixedBpsSlippage(
             bps=cost_config.slippage_bps if cost_config else 2.0,
-            price_mode=cost_config.price_mode if cost_config else "close",
+            price_mode=eff_price_mode,
         )
     if cost_config.impact_model == "square_root":
         return SquareRootImpactSlippage(
             base_bps=cost_config.slippage_bps,
-            impact_y=cost_config.impact_y,
-            price_mode=cost_config.price_mode,
+            impact_y=(
+                cost_config.impact_y if cost_config.impact_y is not None else 0.25
+            ),
+            price_mode=eff_price_mode,
         )
     if cost_config.impact_model == "volume_share":
         return VolumeShareSlippage(
             base_bps=cost_config.slippage_bps,
             impact_factor=0.1,
-            price_mode=cost_config.price_mode,
+            price_mode=eff_price_mode,
         )
     msg = f"Unknown impact model: {cost_config.impact_model}"
     raise AppProcessError(

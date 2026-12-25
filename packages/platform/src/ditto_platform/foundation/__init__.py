@@ -25,7 +25,6 @@ from ditto_platform.foundation.config import (
 from ditto_platform.foundation.config.providers import DataRootInitProvider
 from ditto_platform.foundation.db import (
     DEFAULT_STATE_SQLITE_BUDGET_BYTES,
-    LegacyCompatDatabase,
     SQLiteDbHandle,
     SQLiteMigration,
     SQLiteMigrationError,
@@ -115,7 +114,6 @@ __all__ = [
     "JsonDict",
     "JsonPrimitive",
     "JsonValue",
-    "LegacyCompatDatabase",
     "LockAcquisitionError",
     "MergeResult",
     "ObservabilityConfig",

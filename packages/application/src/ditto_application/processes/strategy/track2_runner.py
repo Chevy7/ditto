@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date
 from typing import Literal, Protocol, cast
 
 import numpy as np
@@ -34,6 +33,7 @@ from ditto_backtest.lake_provider import (
     load_lake_etf_reference,
     load_lake_etf_share_conversions,
     load_lake_stock_status,
+    resolve_lake_benchmark,
     resolve_lake_roster,
 )
 from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
@@ -105,6 +105,7 @@ from ditto_strategy.macro_regime import evaluate_macro_risk_off_map
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
 from ditto_strategy.specs.models import StrategySpec
+from ditto_strategy.specs.store import serialize_strategy_spec
 
 from ditto_application.contracts.core import CostConfig
 from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
@@ -133,6 +134,10 @@ from ditto_application.processes.execution.fee_override import (
     build_slippage_model,
 )
 from ditto_application.processes.strategy.inputs import RuleTriggerSummary
+from ditto_application.processes.strategy.spec_resolution import (
+    canonical_spec_hex64,
+    resolve_backtest_clock_cutoff,
+)
 
 __all__ = [
     "RuleTriggerSummary",
@@ -149,7 +154,6 @@ _DEFAULT_STAMP_DUTY = 0.0005
 _DEFAULT_TRANSFER_FEE = 0.00001
 _ONE_WORD_TOL = 1e-9
 _MIN_VOL_FLOOR = 1e-6
-_SHA256_HEX_LEN = 64
 _ISO_MONTH_END = 7
 _STOCK_MIN_COMMISSION = 5.0
 _ETF_MIN_COMMISSION = 0.0
@@ -176,6 +180,13 @@ class Track2RunRequest:
     end_date: date
     as_of_date: date | None
     initial_cash: float
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    run_id: str | None = None
+    parent_run_id: str = ""
+    cost_config: CostConfig | None = None
+    code_version: str = ""
+    report_request_hash: str = ""
+    replay_frozen_inputs: bool = False
     paid_rights: tuple[PaidRightsTerms, ...] = ()
     paid_rights_policy: PaidRightsPolicy = PaidRightsPolicy.SUBSCRIBE_AFFORDABLE
 
@@ -242,6 +253,7 @@ class _Track2Env:
     display_map: dict[InstrumentId, str]
     window_dates: tuple[str, ...]
     next_session_map: dict[str, str]
+    benchmark_id: InstrumentId | None = None
 
 
 class _PassThroughWeightStage:
@@ -269,13 +281,9 @@ class _StrategyLakeProvider(LakeBacktestDataProvider):
         )
 
 
-def _canonical_hex64(spec_hash: str) -> str:
-    candidate = spec_hash.rsplit(":", 1)[-1].lower()
-    if len(candidate) == _SHA256_HEX_LEN and all(
-        c in "0123456789abcdef" for c in candidate
-    ):
-        return candidate
-    return hashlib.sha256(spec_hash.encode("utf-8")).hexdigest()
+def _shift_days_clamped(anchor: date, delta_days: int) -> date:
+    max_ord = date.max.toordinal()
+    return date.fromordinal(max(1, min(max_ord, anchor.toordinal() + delta_days)))
 
 
 def _is_april_date(day_str: str) -> bool:
@@ -289,6 +297,7 @@ def _has_prior_identical_run(
     spec_hash: str,
     start_date: date,
     end_date: date,
+    exclude_run_id: str | None = None,
 ) -> bool:
     """Check persisted completed runs so restarts do not inflate DSR N."""
     if not hasattr(run_service, "list_runs"):
@@ -296,7 +305,10 @@ def _has_prior_identical_run(
     lister = cast(_RunListerProtocol, run_service)
     start_s = start_date.isoformat()
     end_s = end_date.isoformat()
+    hex_hash = canonical_spec_hex64(spec_hash)
     for rec in lister.list_runs(strategy_id=strategy_id, status="completed"):
+        if exclude_run_id is not None and rec.run_id == exclude_run_id:
+            continue
         if not rec.config_json:
             continue
         try:
@@ -307,7 +319,10 @@ def _has_prior_identical_run(
             continue
         cfg = cast("dict[str, object]", decoded)
         if (
-            cfg.get("v3_spec_hash") == spec_hash
+            (
+                cfg.get("verified_spec_hash") == spec_hash
+                or cfg.get("spec_hash") in {spec_hash, hex_hash}
+            )
             and cfg.get("start_date") == start_s
             and cfg.get("end_date") == end_s
         ):
@@ -441,7 +456,7 @@ def _build_causal_context(
     industry_by_date = _extract_industry_by_date(in_win)
     breadth_by_date = _extract_breadth_map(hist, close_col=close_col)
     lb_days = _required_lookback(spec, compiled.analysis.lookback)
-    bench_start = start_date - timedelta(days=int(lb_days * 1.6) + 30)
+    bench_start = _shift_days_clamped(start_date, -(int(lb_days * 1.6) + 30))
     bench_map = dual_speed.panel_builder.load_benchmark_close_series(
         clock=clock,
         start_date=bench_start,
@@ -1321,13 +1336,18 @@ def _extend_settlement_calendar(
 ) -> tuple[str, ...]:
     days = list(open_days)
     last_d = date.fromisoformat(days[-1]) if days else end_date
-    cur = max(last_d, end_date) + timedelta(days=1)
+    anchor = max(last_d, end_date)
+    if anchor == date.max:
+        return tuple(days)
+    cur = _shift_days_clamped(anchor, 1)
     added = 0
     while added < _SETTLEMENT_PAD_DAYS:
         if cur.weekday() < _WEEKEND_WEEKDAY:
             days.append(cur.isoformat())
             added += 1
-        cur += timedelta(days=1)
+        if cur == date.max:
+            break
+        cur = _shift_days_clamped(cur, 1)
     return tuple(days)
 
 
@@ -1526,14 +1546,88 @@ def _resolve_track2_calendar_bounds(
     cutoff: date,
 ) -> tuple[date, str]:
     cal_min, cal_max = lake_market.reference_store.calendar_bounds()
-    warmup_start_d = start_date - timedelta(days=45)
+    warmup_start_d = _shift_days_clamped(start_date, -45)
     if cal_min is not None and warmup_start_d < cal_min:
         warmup_start_d = cal_min
     warmup_start_d = min(warmup_start_d, start_date)
-    calendar_end_d = cutoff + timedelta(days=_CALENDAR_BUFFER_DAYS)
+    calendar_end_d = _shift_days_clamped(cutoff, _CALENDAR_BUFFER_DAYS)
     if cal_max is not None and calendar_end_d > cal_max:
         calendar_end_d = cal_max
     return warmup_start_d, max(calendar_end_d, cutoff).isoformat()
+
+
+def _build_track2_participation_frame(
+    *,
+    roster_rows: Sequence[InstrumentMasterRow],
+    window_dates: Sequence[str],
+    scores_by_date: Mapping[str, Mapping[int, float]],
+    warmup_days: int,
+) -> pl.DataFrame:
+    roster_df = pl.DataFrame(
+        {
+            "instrument_id": [int(r.instrument_id) for r in roster_rows],
+            "symbol": [f"{r.ticker}.{r.exchange}" for r in roster_rows],
+            "__list_date__": [
+                r.list_date.isoformat() if r.list_date is not None else None
+                for r in roster_rows
+            ],
+            "__delist_date__": [
+                r.delist_date.isoformat() if r.delist_date is not None else None
+                for r in roster_rows
+            ],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "symbol": pl.String,
+            "__list_date__": pl.String,
+            "__delist_date__": pl.String,
+        },
+    )
+    days_df = pl.DataFrame(
+        {"trade_date": list(window_dates)},
+        schema={"trade_date": pl.String},
+    )
+    win_set = set(window_dates)
+    scored_pairs = [
+        (day_s, int(iid))
+        for day_s, day_scores in scores_by_date.items()
+        if day_s in win_set
+        for iid in day_scores
+    ]
+    scored_df = pl.DataFrame(
+        scored_pairs,
+        schema={"trade_date": pl.String, "instrument_id": pl.Int64},
+        orient="row",
+    ).with_columns(pl.lit(True).alias("__scored__"))
+    status_expr = (
+        pl.when(
+            pl.col("__list_date__").is_not_null()
+            & (pl.col("trade_date") < pl.col("__list_date__"))
+        )
+        .then(pl.lit("not_listed"))
+        .when(
+            pl.col("__delist_date__").is_not_null()
+            & (pl.col("trade_date") >= pl.col("__delist_date__"))
+        )
+        .then(pl.lit("delisted"))
+        .when(pl.col("__scored__").fill_null(False))
+        .then(pl.lit("eligible"))
+        .otherwise(pl.lit("outside_universe"))
+    )
+    return (
+        roster_df.join(days_df, how="cross")
+        .join(scored_df, on=["trade_date", "instrument_id"], how="left")
+        .select(
+            "instrument_id",
+            "symbol",
+            "trade_date",
+            status_expr.alias("status"),
+            pl.col("__scored__").fill_null(False).alias("requires_quote"),
+            pl.lit(True).alias("execution_available"),
+            pl.lit(warmup_days, dtype=pl.Int64).alias("warmup_available"),
+            pl.lit(warmup_days, dtype=pl.Int64).alias("warmup_required"),
+        )
+    )
 
 
 def _build_track2_env(
@@ -1544,8 +1638,10 @@ def _build_track2_env(
     clock: QueryClock,
     initial_cash: float,
     lake_market: LakeMarketReader,
+    cost_config: CostConfig | None = None,
     paid_rights_bundle: tuple[tuple[PaidRightsTerms, ...], PaidRightsPolicy]
     | None = None,
+    participation_scores: Mapping[str, Mapping[int, float]] | None = None,
 ) -> _Track2Env:
     asset_class: Literal["stock", "etf"] = (
         "etf" if spec.universe.asset_class == "etf" else "stock"
@@ -1572,11 +1668,28 @@ def _build_track2_env(
         cutoff.isoformat(),
     )
 
+    cand_bench_id, cand_bench_ticker = resolve_lake_benchmark(lake_market, "000300.SH")
+    bench_id: InstrumentId | None = None
+    bench_ticker: str | None = None
+    if cand_bench_id is not None and cand_bench_ticker is not None:
+        bench_bars = lake_market.lake_query.query(
+            "idx_bar_daily",
+            clock=clock,
+            start_date=start_date,
+            end_date=cutoff,
+            instrument_ids=[int(cand_bench_id)],
+        )
+        if not bench_bars.is_empty():
+            bench_id = cand_bench_id
+            bench_ticker = cand_bench_ticker
+
     provider = _StrategyLakeProvider(
         lake_market=lake_market,
         asset_class=asset_class,
         clock=clock,
         id_map=id_map,
+        benchmark_ticker=bench_ticker,
+        benchmark_id=bench_id,
         default_adj=AdjType.NONE,
     )
     if etf_ids:
@@ -1616,13 +1729,33 @@ def _build_track2_env(
     next_session_map = {
         window_dates[i]: window_dates[i + 1] for i in range(len(window_dates) - 1)
     }
+    eff_comm_rate = (
+        cost_config.commission_rate
+        if cost_config is not None
+        else spec.execution.commission_rate
+    )
+    eff_price_mode: Literal["close", "next_open", "next_vwap"] = (
+        cost_config.price_mode
+        if (cost_config is not None and cost_config.price_mode is not None)
+        else spec.execution.price_mode
+    )
+    eff_max_adv = (
+        cost_config.max_adv_participation
+        if (cost_config is not None and cost_config.max_adv_participation is not None)
+        else spec.execution.max_adv_participation
+    )
+    eff_impact_y = (
+        cost_config.impact_y
+        if (cost_config is not None and cost_config.impact_y is not None)
+        else spec.execution.impact_y
+    )
     rule_provider = _build_track2_rule_provider(
         lake_market=lake_market,
         roster_rows=roster_rows,
         id_map=id_map,
         period=(warmup_start_s, cutoff_s),
         all_trading_days=all_trading_days,
-        commission_rate=spec.execution.commission_rate,
+        commission_rate=eff_comm_rate,
     )
 
     def _rules_getter(iid: InstrumentId, trade_date: str) -> InstrumentRules:
@@ -1632,6 +1765,11 @@ def _build_track2_env(
         return rules[iid]
 
     is_etf = asset_class == "etf"
+    raw_stamp = (
+        cost_config.stamp_duty_rate
+        if cost_config is not None
+        else spec.execution.stamp_duty_rate
+    )
     # Preserve AShareFeeModel's historical date-segmented stamp duty (0.10% pre
     # 2023-08-28 -> 0.05% post) and transfer fee when spec keeps modern defaults.
     custom_stamp = (
@@ -1639,8 +1777,8 @@ def _build_track2_env(
         if is_etf
         else (
             None
-            if abs(spec.execution.stamp_duty_rate - _DEFAULT_STAMP_DUTY) <= _ZERO_TOL
-            else spec.execution.stamp_duty_rate
+            if cost_config is None and abs(raw_stamp - _DEFAULT_STAMP_DUTY) <= _ZERO_TOL
+            else raw_stamp
         )
     )
     custom_transfer = (
@@ -1653,22 +1791,35 @@ def _build_track2_env(
             else spec.execution.transfer_fee_rate
         )
     )
+    eff_min_comm = (
+        cost_config.commission_min
+        if cost_config is not None
+        else (_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION)
+    )
     fee_model = OverrideFeeModel(
         _inner=AShareFeeModel(),
-        _commission_rate=spec.execution.commission_rate,
-        _min_commission=_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION,
+        _commission_rate=eff_comm_rate,
+        _min_commission=eff_min_comm,
         _stamp_duty_rate=custom_stamp,
         _transfer_fee_rate=custom_transfer,
         _etf_instrument_ids=frozenset(etf_ids),
     )
     slippage_model = build_slippage_model(
-        CostConfig(
+        replace(
+            cost_config,
+            impact_y=eff_impact_y,
+            max_adv_participation=eff_max_adv,
+            price_mode=eff_price_mode,
+        )
+        if cost_config is not None
+        else CostConfig(
             commission_rate=spec.execution.commission_rate,
             commission_min=_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION,
             stamp_duty_rate=0.0 if is_etf else spec.execution.stamp_duty_rate,
             slippage_bps=spec.execution.base_slippage_bps,
             impact_model=ImpactModel(spec.execution.impact_model),
             impact_y=spec.execution.impact_y,
+            max_adv_participation=spec.execution.max_adv_participation,
             price_mode=spec.execution.price_mode,
         )
     )
@@ -1718,8 +1869,8 @@ def _build_track2_env(
         order_book=OrderBook(journal=InMemoryOrderEventJournal()),
         model=BrokerageModel(
             fill_model=AShareFillModel(
-                price_mode=spec.execution.price_mode,
-                max_adv_participation=spec.execution.max_adv_participation,
+                price_mode=eff_price_mode,
+                max_adv_participation=eff_max_adv,
             ),
             fee_model=fee_model,
             slippage_model=slippage_model,
@@ -1734,15 +1885,28 @@ def _build_track2_env(
         ),
         record_execution_gaps=True,
     )
+    participation_df = (
+        _build_track2_participation_frame(
+            roster_rows=roster_rows,
+            window_dates=window_dates,
+            scores_by_date=participation_scores,
+            warmup_days=int(spec.universe.min_listing_days),
+        )
+        if participation_scores is not None
+        else None
+    )
     data_feed = ProviderBackedDataFeed(
         provider,
         tickers=tickers,
         start_date=warmup_start_s,
         end_date=cutoff_s,
         id_map=id_map,
+        benchmark_id=bench_id,
         snapshot_providers=SnapshotProviders(
             require_source_snapshot_lineage=True,
             execution_calendar_end=calendar_end_s,
+            participation=participation_df,
+            report_only_benchmark_ticker=bench_ticker,
         ),
     )
     return _Track2Env(
@@ -1754,6 +1918,7 @@ def _build_track2_env(
         display_map=display_map,
         window_dates=window_dates,
         next_session_map=next_session_map,
+        benchmark_id=bench_id,
     )
 
 
@@ -1769,20 +1934,37 @@ def _preregister_track2_run(
     run_svc = backtest_services.run_service
     if run_svc is None:
         return
+    if run_svc.get_run(run_id) is not None:
+        return
     spec = request.spec
     config_json = json_dumps(
         {
             "start_date": request.start_date.isoformat(),
             "end_date": cutoff_s,
+            "as_of_date": (
+                request.as_of_date.isoformat()
+                if request.as_of_date is not None
+                else None
+            ),
+            "phase": request.phase,
             "initial_cash": request.initial_cash,
-            "strategy_version": str(spec.version),
+            "strategy_version": spec.version,
+            "strategy_name": spec.name,
             "base_spec_hash": canonical_hex,
             "spec_hash": canonical_hex,
-            "v3_spec_hash": spec.spec_hash,
+            "verified_spec_hash": spec.spec_hash,
+            "strategy_spec_json": serialize_strategy_spec(spec),
             "parameter_hash": param_hash,
             "engine_track": "track2",
             "rebalance_freq": spec.allocation.rebalance_freq,
-            "price_mode": spec.execution.price_mode,
+            "price_mode": (
+                request.cost_config.price_mode
+                if (
+                    request.cost_config is not None
+                    and request.cost_config.price_mode is not None
+                )
+                else spec.execution.price_mode
+            ),
             "execution_delay": 1,
             "knowledge_lag_days": 0,
         }
@@ -1792,7 +1974,7 @@ def _preregister_track2_run(
         strategy_id=spec.strategy_id,
         strategy_version=str(spec.version),
         mode="backtest",
-        parent_run_id="",
+        parent_run_id=request.parent_run_id,
         config_json=config_json,
     )
 
@@ -1816,13 +1998,13 @@ def _make_post_metrics_evaluator(
     one_word_bars: frozenset[tuple[str, int]],
     dual_speed: DualSpeedBacktestService,
     prior_identical: bool,
-) -> Callable[[BacktestReport], _PostMetrics]:
-    cached: list[_PostMetrics] = []
+) -> Callable[[BacktestReport, bool], _PostMetrics]:
+    cached: dict[bool, _PostMetrics] = {}
     spec = request.spec
 
-    def _evaluate(report: BacktestReport) -> _PostMetrics:
-        if cached:
-            return cached[0]
+    def _evaluate(report: BacktestReport, record_trial: bool) -> _PostMetrics:
+        if record_trial in cached:
+            return cached[record_trial]
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         triggers = _aggregate_rule_triggers(
             report=report, counters=counters, one_word_bars=one_word_bars
@@ -1840,7 +2022,7 @@ def _make_post_metrics_evaluator(
                 start_date=request.start_date,
                 end_date=cutoff,
                 sharpe=vec_res.sharpe,
-                record=True,
+                record=record_trial,
                 already_persisted=prior_identical,
             )
         )
@@ -1857,7 +2039,7 @@ def _make_post_metrics_evaluator(
             incremented,
             trial_note,
         )
-        cached.append(result)
+        cached[record_trial] = result
         return result
 
     return _evaluate
@@ -1873,11 +2055,12 @@ def run_strategy_track2(
     """Execute real Track 2 BacktestService for StrategySpec and persist artifacts."""
     t0 = time.perf_counter()
     spec = request.spec
-    effective_as_of = request.as_of_date or request.end_date
-    cutoff = min(request.end_date, effective_as_of)
-    if cutoff < request.start_date:
-        raise AppCommandError("as_of_date/end_date cannot precede start_date")
-    clock = QueryClock.post_close(effective_as_of)
+    clock, cutoff = resolve_backtest_clock_cutoff(
+        request.start_date,
+        request.end_date,
+        as_of_date=request.as_of_date,
+        phase=request.phase,
+    )
 
     causal = _build_causal_context(
         spec=spec,
@@ -1886,6 +2069,10 @@ def run_strategy_track2(
         start_date=request.start_date,
         cutoff=cutoff,
     )
+    record_participation = (
+        backtest_services.artifact_service is not None
+        and backtest_services.evidence_layout is not None
+    )
     env = _build_track2_env(
         spec=spec,
         start_date=request.start_date,
@@ -1893,15 +2080,17 @@ def run_strategy_track2(
         clock=clock,
         initial_cash=request.initial_cash,
         lake_market=lake_market,
+        cost_config=request.cost_config,
         paid_rights_bundle=(
             (request.paid_rights, request.paid_rights_policy)
             if request.paid_rights
             else None
         ),
+        participation_scores=(causal.scores_by_date if record_participation else None),
     )
 
-    run_id = f"v3-{uuid.uuid4().hex[:8]}"
-    canonical_hex = _canonical_hex64(spec.spec_hash)
+    run_id = request.run_id or f"v3-{uuid.uuid4().hex[:8]}"
+    canonical_hex = canonical_spec_hex64(spec.spec_hash)
     param_hash = canonical_parameter_hash(())
     prior_identical = _has_prior_identical_run(
         backtest_services.run_service,
@@ -1909,6 +2098,7 @@ def run_strategy_track2(
         spec_hash=spec.spec_hash,
         start_date=request.start_date,
         end_date=cutoff,
+        exclude_run_id=run_id,
     )
     _preregister_track2_run(
         backtest_services=backtest_services,
@@ -1937,11 +2127,18 @@ def run_strategy_track2(
         dual_speed=dual_speed,
         prior_identical=prior_identical,
     )
+    service_ref: list[BacktestService] = []
 
     def _extra_report_fields(report: BacktestReport) -> dict[str, object]:
-        triggers, _, trial_count, dsr, incremented, trial_note = compute_post(report)
+        is_completed = bool(
+            service_ref and service_ref[0].last_terminal_status == "completed"
+        )
+        triggers, _, trial_count, dsr, incremented, trial_note = compute_post(
+            report, is_completed
+        )
         return {
             "engine_track": "track2",
+            "rebalance_freq": spec.allocation.rebalance_freq,
             "verified_spec_hash": spec.spec_hash,
             "rule_triggers": triggers.to_dict(),
             "trial_count": trial_count,
@@ -1950,18 +2147,37 @@ def run_strategy_track2(
             "trial_note": trial_note,
         }
 
+    eff_price_mode: Literal["close", "next_open", "next_vwap"] = (
+        request.cost_config.price_mode
+        if (
+            request.cost_config is not None
+            and request.cost_config.price_mode is not None
+        )
+        else spec.execution.price_mode
+    )
+    eff_max_adv = (
+        request.cost_config.max_adv_participation
+        if (
+            request.cost_config is not None
+            and request.cost_config.max_adv_participation is not None
+        )
+        else spec.execution.max_adv_participation
+    )
     service_cfg = BacktestServiceConfig(
         strategy_id=spec.strategy_id,
         strategy_version=str(spec.version),
         run_id=run_id,
+        parent_run_id=request.parent_run_id,
+        code_version=request.code_version,
         start_date=request.start_date.isoformat(),
         end_date=cutoff.isoformat(),
         initial_cash=request.initial_cash,
+        benchmark_id=env.benchmark_id,
         rebalance_freq="daily",
         execution_delay=1,
         knowledge_lag_days=0,
-        price_mode=spec.execution.price_mode,
-        max_adv_participation=spec.execution.max_adv_participation,
+        price_mode=eff_price_mode,
+        max_adv_participation=eff_max_adv,
         spec_hash=canonical_hex,
         base_spec_hash=canonical_hex,
         parameter_hash=param_hash,
@@ -1977,6 +2193,12 @@ def run_strategy_track2(
         display_map=env.display_map,
         input_bundle_builder=bundle_planner,
         extra_report_fields_factory=_extra_report_fields,
+        report_request_hash=(
+            request.report_request_hash or backtest_services.report_request_hash
+        ),
+        replay_frozen_inputs=(
+            request.replay_frozen_inputs or backtest_services.replay_frozen_inputs
+        ),
     )
     pre_trade_checks: list[PreTradeRiskCheck] = [
         PriceValidityCheck(),
@@ -1999,9 +2221,12 @@ def run_strategy_track2(
         data_feed=env.data_feed,
         options=service_opts,
     )
+    service_ref.append(service)
     report = service.run()
 
-    triggers, vec_res, trial_count, dsr, incremented, trial_note = compute_post(report)
+    triggers, vec_res, trial_count, dsr, incremented, trial_note = compute_post(
+        report, service.last_terminal_status == "completed"
+    )
     tearsheet = build_tearsheet_analytics(
         report.nav_series,
         initial_cash=request.initial_cash,
@@ -2063,7 +2288,7 @@ def run_strategy_track2_isolated(
     )
 
     run_id = f"drift-iso-{uuid.uuid4().hex[:8]}"
-    canonical_hex = _canonical_hex64(spec.spec_hash)
+    canonical_hex = canonical_spec_hex64(spec.spec_hash)
     param_hash = canonical_parameter_hash(())
     counters = _StrategyRuleCounters()
     bundle_planner = _StrategyBundlePlanner(

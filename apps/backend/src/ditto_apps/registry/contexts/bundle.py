@@ -1,4 +1,4 @@
-"""上下文组合包定义."""
+"""Single-track 5-block strategy execution context bundle."""
 
 from __future__ import annotations
 
@@ -6,14 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
-from ditto_application.processes.execution.strategy_run_process import StrategyFacade
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+)
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.strategy.seed_bootstrap import SeedStrategyBootstrap
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_strategy.contracts import (
     BacktestAttemptStore,
-    StrategyCatalogReader,
     StrategyRunStatusWriter,
 )
+from ditto_strategy.specs.store import StrategySpecStorePort
 
 __all__ = [
     "StrategyBundle",
@@ -22,13 +27,14 @@ __all__ = [
 
 @dataclass(frozen=True)
 class StrategyBundle:
-    """策略上下文组合包。"""
+    """Single-track 5-block strategy execution context bundle."""
 
-    strategy_facade: StrategyFacade
-    catalog_service: StrategyCatalogReader | None = None
+    strategy_store: StrategySpecStorePort
+    lake_market: LakeMarketReader
+    dual_speed: DualSpeedBacktestService
+    backtest_services: BacktestServiceOptions
     run_service: RunLifecycleService | None = None
     run_writer: StrategyRunStatusWriter | None = None
     recover_report: BacktestReportRecovery | None = None
-    seed_bootstrap: SeedStrategyBootstrap | None = None
     backtest_attempts: BacktestAttemptStore | None = None
     workbench_lock_root: Path | None = None

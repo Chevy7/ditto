@@ -7,8 +7,8 @@ from datetime import date
 from typing import Protocol
 
 from ditto_analysis.research.judgments import ResearchJudgment
+from ditto_strategy.specs.models import StrategySpec
 
-from ditto_application.contracts.core import StrategySpecInfo
 from ditto_application.contracts.research_judgment import (
     JudgmentClock,
     ResearchJudgmentRecorder,
@@ -38,12 +38,12 @@ class RecordResearchJudgmentRequest:
 
 
 class JudgmentStrategyVersionReader(Protocol):
-    """Narrow read port proving a follow-up strategy version exists."""
+    """Narrow read port proving a follow-up 5-block strategy version exists."""
 
-    def get_spec(
-        self, strategy_id: str, version: int | None = None
-    ) -> StrategySpecInfo | None:
-        """Return one cataloged strategy version or ``None`` when absent."""
+    def get(
+        self, strategy_id: str, *, version: int | None = None
+    ) -> StrategySpec | None:
+        """Return one persisted 5-block strategy version or ``None`` when absent."""
         ...
 
 
@@ -125,7 +125,7 @@ class RecordResearchJudgment:
         if strategy_id is None or strategy_version is None:
             return None, None
         if (
-            self._strategy_version_reader.get_spec(strategy_id, strategy_version)
+            self._strategy_version_reader.get(strategy_id, version=strategy_version)
             is None
         ):
             raise AppCommandError(

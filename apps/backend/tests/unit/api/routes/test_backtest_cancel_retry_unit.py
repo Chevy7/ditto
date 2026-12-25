@@ -24,7 +24,11 @@ from ditto_application.commands.backtest import (
     RetryRunCommand,
     RetryRunHandler,
 )
-from ditto_application.exceptions import AppCommandError
+from ditto_application.exceptions import (
+    AppConflictError,
+    AppErrorCategory,
+    AppNotFoundError,
+)
 from ditto_application.queries.backtest import (
     BacktestQueryFacade,
     RunSummary,
@@ -150,39 +154,39 @@ class TestCancelStatusGuard:
         self,
         mock_cancel_handler: MagicMock,
     ) -> None:
-        """status=completed → 409 Conflict."""
-        mock_cancel_handler.handle.side_effect = AppCommandError(
+        """status=completed → 409 AppConflictError."""
+        mock_cancel_handler.handle.side_effect = AppConflictError(
             "Cannot cancel run in 'completed' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_cancel("run003", mock_cancel_handler)
-        assert exc_info.value.status_code == 409
-        assert "completed" in exc_info.value.message
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
+        assert "completed" in str(exc_info.value)
 
     async def test_cancel_failed_rejected(
         self,
         mock_cancel_handler: MagicMock,
     ) -> None:
-        """status=failed → 409 Conflict."""
-        mock_cancel_handler.handle.side_effect = AppCommandError(
+        """status=failed → 409 AppConflictError."""
+        mock_cancel_handler.handle.side_effect = AppConflictError(
             "Cannot cancel run in 'failed' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_cancel("run004", mock_cancel_handler)
-        assert exc_info.value.status_code == 409
-        assert "failed" in exc_info.value.message
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
+        assert "failed" in str(exc_info.value)
 
     async def test_cancel_already_cancelled_rejected(
         self,
         mock_cancel_handler: MagicMock,
     ) -> None:
-        """status=cancelled → 409 Conflict."""
-        mock_cancel_handler.handle.side_effect = AppCommandError(
+        """status=cancelled → 409 AppConflictError."""
+        mock_cancel_handler.handle.side_effect = AppConflictError(
             "Cannot cancel run in 'cancelled' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_cancel("run005", mock_cancel_handler)
-        assert exc_info.value.status_code == 409
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
 
 
 # ---------------------------------------------------------------------------
@@ -197,14 +201,14 @@ class TestCancelNotFound:
         self,
         mock_cancel_handler: MagicMock,
     ) -> None:
-        """取消不存在的 run → 404."""
-        mock_cancel_handler.handle.side_effect = AppCommandError(
+        """取消不存在的 run → 404 AppNotFoundError."""
+        mock_cancel_handler.handle.side_effect = AppNotFoundError(
             "Run not found: missing"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppNotFoundError) as exc_info:
             await _call_cancel("missing", mock_cancel_handler)
-        assert exc_info.value.status_code == 404
-        assert "not found" in exc_info.value.message.lower()
+        assert exc_info.value.category == AppErrorCategory.NOT_FOUND
+        assert "not found" in str(exc_info.value).lower()
 
 
 # ---------------------------------------------------------------------------
@@ -289,52 +293,52 @@ class TestRetryStatusGuard:
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
     ) -> None:
-        """status=running → 409 Conflict."""
-        mock_retry_handler.handle.side_effect = AppCommandError(
+        """status=running → 409 AppConflictError."""
+        mock_retry_handler.handle.side_effect = AppConflictError(
             "Cannot retry run in 'running' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_retry(
                 "run003",
                 mock_query_facade,
                 mock_retry_handler,
             )
-        assert exc_info.value.status_code == 409
-        assert "running" in exc_info.value.message
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
+        assert "running" in str(exc_info.value)
 
     async def test_retry_completed_rejected(
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
     ) -> None:
-        """status=completed → 409 Conflict."""
-        mock_retry_handler.handle.side_effect = AppCommandError(
+        """status=completed (unpinned) → 409 AppConflictError."""
+        mock_retry_handler.handle.side_effect = AppConflictError(
             "Cannot retry run in 'completed' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_retry(
                 "run004",
                 mock_query_facade,
                 mock_retry_handler,
             )
-        assert exc_info.value.status_code == 409
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
 
     async def test_retry_pending_rejected(
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
     ) -> None:
-        """status=pending → 409 Conflict."""
-        mock_retry_handler.handle.side_effect = AppCommandError(
+        """status=pending → 409 AppConflictError."""
+        mock_retry_handler.handle.side_effect = AppConflictError(
             "Cannot retry run in 'pending' status"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppConflictError) as exc_info:
             await _call_retry(
                 "run005",
                 mock_query_facade,
                 mock_retry_handler,
             )
-        assert exc_info.value.status_code == 409
+        assert exc_info.value.category == AppErrorCategory.CONFLICT
 
 
 # ---------------------------------------------------------------------------
@@ -350,18 +354,18 @@ class TestRetryNotFound:
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
     ) -> None:
-        """重试不存在的 run → 404."""
-        mock_retry_handler.handle.side_effect = AppCommandError(
+        """重试不存在的 run → 404 AppNotFoundError."""
+        mock_retry_handler.handle.side_effect = AppNotFoundError(
             "Run not found: missing"
         )
-        with pytest.raises(APIError) as exc_info:
+        with pytest.raises(AppNotFoundError) as exc_info:
             await _call_retry(
                 "missing",
                 mock_query_facade,
                 mock_retry_handler,
             )
-        assert exc_info.value.status_code == 404
-        assert "not found" in exc_info.value.message.lower()
+        assert exc_info.value.category == AppErrorCategory.NOT_FOUND
+        assert "not found" in str(exc_info.value).lower()
 
 
 # ---------------------------------------------------------------------------

@@ -443,8 +443,11 @@ class FactorPanelBuilder:
             if request.asset_class == "cb"
             else request.lookback_days
         )
-        padded_start = request.start_date - timedelta(
-            days=_calendar_pad_days(effective_lookback)
+        padded_start = date.fromordinal(
+            max(
+                1,
+                request.start_date.toordinal() - _calendar_pad_days(effective_lookback),
+            )
         )
         if request.asset_class == "etf":
             panel = self._build_etf_base(request, padded_start, effective_end)

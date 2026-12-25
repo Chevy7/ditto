@@ -71,7 +71,6 @@ from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountEventType
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -905,7 +904,6 @@ class AppLakeProvider(Provider):
         self,
         strategy_run_store: StrategyRunLifecycleStore,
         strategy_artifacts: StrategyArtifactService,
-        strategy_catalog: StrategyCatalogReader,
         strategy_store: SQLiteStrategySpecStore,
         signal_store: SQLiteEodSignalStore,
     ) -> TodayStrategyDeps:
@@ -913,7 +911,6 @@ class AppLakeProvider(Provider):
         return TodayStrategyDeps(
             strategy_run_store=strategy_run_store,
             strategy_artifacts=strategy_artifacts,
-            strategy_catalog=strategy_catalog,
             strategy_store=strategy_store,
             signal_store=signal_store,
         )

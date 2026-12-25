@@ -8,18 +8,16 @@ import pytest
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.config import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
-from ditto_features.config import FeatureArtifactStoreSettings
 from ditto_platform.foundation import ConfigInitError, Environment, InitScope
 
 
-def test_config_provider_init_coordinator_creates_feature_artifact_dirs(
+def test_config_provider_init_coordinator_initializes_workstation_db(
     tmp_path: Path,
 ) -> None:
-    """Startup data-root init includes features-owned artifact directories."""
+    """Startup data-root init initializes workstation DB and risk schema."""
     data_root = tmp_path / "data"
     coordinator = ConfigProvider().init_coordinator(
         DataStoreSettings(data_root=data_root),
-        FeatureArtifactStoreSettings(data_root=data_root),
         DataSourceSettings(tushare_token="resolved-test-token"),
         Environment.TESTING,
     )
@@ -31,8 +29,6 @@ def test_config_provider_init_coordinator_creates_feature_artifact_dirs(
     )
 
     assert results["data_root"].success
-    assert (data_root / "features" / "technical" / "price").is_dir()
-    assert (data_root / "factors" / "factors_narrow").is_dir()
     assert results["data_source_validation"].success
     assert results["workstation_db"].success
     assert results["r4_risk_schema"].success
@@ -60,7 +56,6 @@ def test_config_provider_prevents_readiness_with_production_documentation_token(
     data_root = tmp_path / "data"
     coordinator = ConfigProvider().init_coordinator(
         DataStoreSettings(data_root=data_root),
-        FeatureArtifactStoreSettings(data_root=data_root),
         DataSourceSettings(tushare_token="your_token_here"),
         Environment.PRODUCTION,
     )

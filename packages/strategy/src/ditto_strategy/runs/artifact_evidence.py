@@ -452,6 +452,23 @@ def _file_identity(path: Path, rows: int) -> dict[str, object]:
     return {"file": path.name, "rows": rows, "sha256": sha256_file(path)}
 
 
+def is_track2_rerun_pinned(
+    record: StrategyRunRecord,
+    config: Mapping[str, object],
+) -> bool:
+    """Return whether a 5-block Track 2 backtest run carries an immutable rerun pin."""
+    spec_hash = config.get("spec_hash")
+    return (
+        record.mode == "backtest"
+        and config.get("engine_track") == "track2"
+        and not config.get("resume_from_run_id")
+        and record.strategy_version.isdecimal()
+        and int(record.strategy_version) > 0
+        and isinstance(spec_hash, str)
+        and re.fullmatch(r"[a-f0-9]{64}", spec_hash) is not None
+    )
+
+
 def workbench_rerun_pin(
     record: StrategyRunRecord,
     config: Mapping[str, object],

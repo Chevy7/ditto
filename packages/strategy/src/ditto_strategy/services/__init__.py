@@ -7,9 +7,6 @@ from ditto_strategy.services.backtest_artifact_reader import (
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunCheckpointReaderProtocol,
     StrategyRunCheckpointStore,
@@ -21,7 +18,6 @@ __all__ = [
     "BacktestArtifactReader",
     "BacktestArtifactReaderProtocol",
     "StrategyArtifactService",
-    "StrategyCatalogService",
     "StrategyRunCheckpointReaderProtocol",
     "StrategyRunCheckpointStore",
     "StrategyRunCheckpointWriterProtocol",

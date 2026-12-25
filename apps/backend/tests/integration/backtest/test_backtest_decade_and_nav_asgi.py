@@ -1,15 +1,9 @@
-"""ASGI integration tests sunken from backtest-decade.spec.ts & backtest-nav.spec.ts.
-
-Preserves all 2014-2026 12-ETF decade rotation/trend lifecycle, yearly table
-reconciliation, split continuity, NAV-vs-benchmark partial gap, unconfigured
-benchmark 404, and exact-version preflight blocking assertions without Chromium.
-"""
+"""5-block single-track ASGI tests for 13-year 12-ETF capacity & NAV/benchmark."""
 
 from __future__ import annotations
 
 import json
 import math
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,10 +18,7 @@ from apps.backend.tests.fixtures.retained_payload import (
     publish_fixture_market,
     retain_fixture_payload,
 )
-from apps.backend.tests.integration.backtest._harness import (
-    BacktestAsgiEnv,
-    HistoryPreparation,
-)
+from apps.backend.tests.integration.backtest._harness import BacktestAsgiEnv
 from ditto_application.processes.execution.backtest_audit import (
     ArtifactPersistConfig,
     ArtifactPersistContext,
@@ -74,18 +65,23 @@ from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
+from ditto_strategy.specs.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
 
 # ---------------------------------------------------------------------------
-# 1. Decade 12-ETF rotation & trend (backtest-decade.spec.ts)
+# 1. Decade 12-ETF rotation & trend (@pytest.mark.capacity)
 # ---------------------------------------------------------------------------
 
-_DECADE_UNIVERSE = "etf_decade_fixture"
 _DECADE_RUN_START = date(2014, 1, 1)
 _DECADE_RUN_END = date(2026, 11, 6)
 _DECADE_CALENDAR = (date(2012, 1, 1), date(2027, 6, 30))
@@ -131,6 +127,7 @@ _PINNED = frozenset(
         _SPLIT,
         _HALTED,
         date(2022, 7, 7),
+        date(2022, 7, 11),
         date(2020, 11, 16),
         date(2020, 11, 17),
     }
@@ -163,33 +160,40 @@ def _decade_drift(index: int, day: date) -> float:
     return daily + wobble
 
 
+def _decade_day_price(index: int, ticker: str, day: date, previous: float) -> float:
+    if ticker == "159917.SZ":
+        return (
+            _159917_FINAL[day]
+            if day in _159917_FINAL
+            else round(previous * (1.008 if day >= date(2015, 4, 1) else 1.0005), 3)
+        )
+    if ticker == "159941.SZ":
+        if day >= _SPLIT:
+            return 0.596 if day == _SPLIT else round(previous * 1.006, 3)
+        if date(2022, 4, 1) <= day < _SPLIT:
+            return round(previous * 1.008, 3)
+    if ticker == "159901.SZ" and date(2015, 3, 1) <= day <= _DIV_EX:
+        return (
+            round(previous - _DIV_CASH, 3)
+            if day == _DIV_EX
+            else round(previous * 1.009, 3)
+        )
+    if ticker == "510880.SH" and day == _LIMIT_DAY:
+        return round(previous * 1.1, 3)
+    return round(previous * (1 + _decade_drift(index, day)), 3)
+
+
 def _decade_prices(
     index: int, ticker: str, base: float, days: list[date]
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     previous = base
     for day in days:
-        if ticker == "159917.SZ":
-            price = (
-                _159917_FINAL[day]
-                if day in _159917_FINAL
-                else round(previous * (1.008 if day >= date(2015, 4, 1) else 1.0005), 3)
-            )
-        elif ticker == "159941.SZ":
-            if day >= _SPLIT:
-                price = 0.596 if day == _SPLIT else round(previous * 1.0005, 3)
-            else:
-                price = round(previous * (1 + _decade_drift(index, day)), 3)
-        else:
-            price = round(previous * (1 + _decade_drift(index, day)), 3)
-        if ticker == "159901.SZ" and day == _DIV_EX:
-            price = round(previous - _DIV_CASH, 3)
-        if ticker == "510880.SH" and day == _LIMIT_DAY:
-            price = round(previous * 1.1, 3)
+        price = _decade_day_price(index, ticker, day, previous)
         pre_close = previous
         if ticker == "159941.SZ" and day == _SPLIT:
             pre_close = round(previous / 4, 3)
-        if ticker == "159901.SZ" and day == _DIV_EX:
+        elif ticker == "159901.SZ" and day == _DIV_EX:
             pre_close = price
         halted = ticker == "159941.SZ" and day == _HALTED
         rows.append(
@@ -224,7 +228,9 @@ def _decade_bars() -> tuple[pl.DataFrame, pl.DataFrame]:
     benchmark = _decade_prices(
         0, "000300.SH", 3300.0, _decade_open_days(date(2013, 1, 1), _DECADE_RUN_END)
     )
-    return pl.DataFrame(etf_rows), pl.DataFrame(benchmark)
+    return pl.DataFrame(etf_rows, infer_schema_length=None), pl.DataFrame(
+        benchmark, infer_schema_length=None
+    )
 
 
 def _decade_fund_adj(etfs: pl.DataFrame) -> pl.DataFrame:
@@ -247,7 +253,8 @@ def _decade_fund_adj(etfs: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _seed_decade_fixture(env: BacktestAsgiEnv) -> tuple[pl.DataFrame, str]:
+def _seed_decade_fixture(env: BacktestAsgiEnv) -> None:
+    member_ids = tuple(iid for iid, *_ in _DECADE_ETFS)
     for iid, ticker, exchange, listed, delisted, _ in _DECADE_ETFS:
         env.register_instrument(
             iid,
@@ -261,18 +268,6 @@ def _seed_decade_fixture(env: BacktestAsgiEnv) -> tuple[pl.DataFrame, str]:
                 delist_date=delisted,
             ),
         )
-    env.create_universe(
-        _DECADE_UNIVERSE,
-        "ETF十年窗固定样例",
-        [
-            {
-                "instrument_id": iid,
-                "effective_from": "2014-01-01",
-                "source": "synthetic",
-            }
-            for iid, *_ in _DECADE_ETFS
-        ],
-    )
     cal_days = pl.date_range(_DECADE_CALENDAR[0], _DECADE_CALENDAR[1], eager=True)
     open_set = pl.Series(
         "_open", _decade_open_days(_DECADE_CALENDAR[0], _DECADE_CALENDAR[1])
@@ -288,6 +283,9 @@ def _seed_decade_fixture(env: BacktestAsgiEnv) -> tuple[pl.DataFrame, str]:
     data_end_iso = _DECADE_RUN_END.isoformat()
     env.retain_payload("etf_daily", etfs, period=("2006-01-01", data_end_iso))
     env.retain_payload("index_daily", benchmark, period=("2013-01-01", data_end_iso))
+    env.retain_payload(
+        "fund_adj", _decade_fund_adj(etfs), period=("2006-01-01", data_end_iso)
+    )
     env.retain_payload(
         "etf_dividend",
         pl.DataFrame(
@@ -376,26 +374,68 @@ def _seed_decade_fixture(env: BacktestAsgiEnv) -> tuple[pl.DataFrame, str]:
         period=("2006-01-01", data_end_iso),
         source="config",
     )
-    for strat_id, seed_id, name in (
+    env.publish_lake_history(
+        asset_class="etf",
+        member_ids=member_ids,
+        start="2013-01-01",
+        end=data_end_iso,
+    )
+
+    now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
+    for strat_id, name, expr, top_k in (
         (
             "etf_decade_rotation_fixture",
-            "seed_etf_industry_rotation",
             "ETF轮动十年窗固定样例",
+            "etf.close / ts_delay(etf.close, 4) - 1",
+            3,
         ),
-        ("etf_decade_trend_fixture", "seed_etf_trend_swing", "ETF趋势十年窗固定样例"),
+        (
+            "etf_decade_trend_fixture",
+            "ETF趋势十年窗固定样例",
+            "etf.close / ts_mean(etf.close, 4) - 1",
+            4,
+        ),
     ):
-        base = env.seed_spec_template(seed_id)
-        env.create_and_publish_strategy(
-            strat_id,
-            name,
-            {
-                **base,
-                "strategy_id": strat_id,
-                "name": name,
-                "universe": _DECADE_UNIVERSE,
-            },
+        env.save_strategy_spec(
+            StrategySpec(
+                strategy_id=strat_id,
+                version=1,
+                name=name,
+                description="13-year 12-ETF 5-block capacity fixture",
+                universe=UniverseMaskBlock(
+                    asset_class="etf",
+                    instrument_ids=member_ids,
+                    exclude_st=False,
+                    exclude_suspended=True,
+                    min_listing_days=0,
+                    exclude_one_word_limit=False,
+                    min_adv_20d=0.0,
+                ),
+                alpha=AlphaRankingBlock(
+                    factors=(
+                        AlphaFactorTerm(
+                            name="mom",
+                            expression=expr,
+                            weight=1.0,
+                            direction="desc",
+                        ),
+                    ),
+                    holding_period=5,
+                    top_k=top_k,
+                ),
+                regime=RegimeExitBlock(),
+                allocation=AllocationRebalanceBlock(
+                    allocation_method="equal_weight",
+                    rebalance_freq="monthly",
+                    enter_rank=top_k,
+                    exit_rank=top_k + 1,
+                ),
+                execution=ExecutionAssumptionsBlock(),
+                state="active",
+                created_at=now,
+                updated_at=now,
+            )
         )
-    return etfs, data_end_iso
 
 
 def _assert_decade_yearly_and_events(rep: dict[str, Any]) -> None:
@@ -434,32 +474,15 @@ def _assert_decade_yearly_and_events(rep: dict[str, Any]) -> None:
     )
 
 
-# 13 年双策略全周期容量回测（实测 ~22s），打 capacity 标进专用慢车道。
 @pytest.mark.capacity
 @pytest.mark.asyncio
 async def test_decade_etf_rotation_and_trend_lifecycle_yearly_and_split_continuity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = BacktestAsgiEnv(tmp_path, monkeypatch)
-    etfs, data_end_iso = _seed_decade_fixture(env)
-
-    prep = HistoryPreparation(
-        universe=_DECADE_UNIVERSE,
-        asset_class="etf",
-        start="2013-01-01",
-        trading_from="2014-01-01",
-        end="2026-11-06",
-    )
-    with pytest.raises(ValueError, match="missing retained fund_adj"):
-        env.prepare_history(prep)
-
-    env.retain_payload(
-        "fund_adj", _decade_fund_adj(etfs), period=("2006-01-01", data_end_iso)
-    )
-    version = env.prepare_history(prep)
+    _seed_decade_fixture(env)
 
     async with env.client() as client:
-        # 1. Rotation strategy
         rot_id = await env.submit_and_wait(
             client,
             {
@@ -468,39 +491,13 @@ async def test_decade_etf_rotation_and_trend_lifecycle_yearly_and_split_continui
                 "start_date": "2014-01-01",
                 "end_date": "2026-11-06",
                 "initial_cash": 1_000_000,
-                "historical_reconstruction": True,
-                "data_version_id": version,
             },
         )
-        saved = (await client.get(f"/api/v1/backtests/runs/{rot_id}/request")).json()[
-            "data"
-        ]
-        assert saved["data_version_id"] == version
-        assert len(saved["members"]) == 12
-
-        rows = await env.participation_rows(
-            client, rot_id, saved["participation_summary"]
-        )
-        by_key = {(r["instrument_id"], r["trade_date"]): r for r in rows}
-        assert by_key[(2_008_800, "2020-11-09")]["status"] == "not_listed"
-        assert by_key[(2_008_800, "2020-11-16")]["status"] == "warmup"
-        assert by_key[(2_008_800, "2022-06-01")]["status"] == "eligible"
-        assert by_key[(2_009_941, "2022-07-06")]["status"] == "zero_volume"
-        exited = [
-            r
-            for r in rows
-            if r["instrument_id"] == 2_009_917 and r["status"] == "delisted"
-        ]
-        assert len(exited) > 0
-        assert exited[0]["trade_date"] == "2015-09-01"
-        assert "已终止上市 2015-08-27" in (exited[0]["execution_rule"] or "")
-
         rep = (await client.get(f"/api/v1/backtests/runs/{rot_id}/report")).json()[
             "data"
         ]
         _assert_decade_yearly_and_events(rep)
 
-        # 2. Trend strategy: split/halt NAV continuity
         trend_id = await env.submit_and_wait(
             client,
             {
@@ -509,8 +506,6 @@ async def test_decade_etf_rotation_and_trend_lifecycle_yearly_and_split_continui
                 "start_date": "2014-01-01",
                 "end_date": "2026-11-06",
                 "initial_cash": 1_000_000,
-                "historical_reconstruction": True,
-                "data_version_id": version,
             },
         )
         trend_nav = (await client.get(f"/api/v1/backtests/runs/{trend_id}/nav")).json()[
@@ -548,7 +543,7 @@ async def test_decade_etf_rotation_and_trend_lifecycle_yearly_and_split_continui
 
 
 # ---------------------------------------------------------------------------
-# 2. Backtest NAV, benchmark 5-day gap, 404 no-benchmark, version preflight
+# 2. Backtest NAV, benchmark 5-day gap, 404 no-benchmark
 # ---------------------------------------------------------------------------
 
 
@@ -781,7 +776,7 @@ def _build_nav_synthetic_frames(
                     }
                 )
             prev = close
-        return pl.DataFrame(rows)
+        return pl.DataFrame(rows, infer_schema_length=None)
 
     return pl.concat(
         [
@@ -823,7 +818,7 @@ def _seed_nav_benchmark_runs(
     raw_frames = _build_nav_synthetic_frames(
         trading_days, universe_ids, bench_id, bench_hole
     )
-    pool = SQLitePool(str(env.state / "metadata/metadata.sqlite"))
+    pool = SQLitePool(str(env.state / "workstation/workstation.sqlite"))
     try:
         sql_client = SQLiteClient(pool)
         observed = datetime.now(UTC)
@@ -889,18 +884,6 @@ def _seed_nav_benchmark_runs(
 
     container = make_app_container()
     try:
-        catalog = container.get(StrategyCatalogService)
-        orig_trend = catalog.get_spec("seed_etf_trend_swing", 1)
-        assert orig_trend is not None
-        catalog.save_spec(
-            replace(
-                orig_trend,
-                version=2,
-                parent_version=1,
-                created_at="2026-11-09T00:00:00Z",
-            ),
-            state="draft",
-        )
         run_svc = container.get(StrategyRunLifecycleStore)
         audit_svc = container.get(ExecutionAuditService)
         art_svc = container.get(StrategyArtifactService)
@@ -923,7 +906,7 @@ def _seed_nav_benchmark_runs(
 
 
 @pytest.mark.asyncio
-async def test_backtest_nav_benchmark_gap_404_and_version_preflight(
+async def test_backtest_nav_benchmark_gap_and_missing_benchmark_404(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = BacktestAsgiEnv(tmp_path, monkeypatch)
@@ -932,7 +915,6 @@ async def test_backtest_nav_benchmark_gap_404_and_version_preflight(
     )
 
     async with env.client() as client:
-        # 1. Run with benchmark: NAV + non-interpolated benchmark + drawdown check
         nav_resp = await client.get(f"/api/v1/backtests/runs/{run_with_bench}/nav")
         assert nav_resp.status_code == 200
         nav_pts = nav_resp.json()["data"]
@@ -943,7 +925,6 @@ async def test_backtest_nav_benchmark_gap_404_and_version_preflight(
         )
         assert bench_resp.status_code == 200
         bench_data = bench_resp.json()["data"]
-        # 5-day hole is omitted (not interpolated!)
         assert len(bench_data["dates"]) == 55
         assert len(bench_data["navs"]) == 55
         hole_dates = {trading_days[i].isoformat() for i in bench_hole}
@@ -962,27 +943,8 @@ async def test_backtest_nav_benchmark_gap_404_and_version_preflight(
         assert deepest > 0
         assert abs(deepest - kpi_mdd_pct) <= 0.1
 
-        # 2. Run without configured benchmark: /benchmark returns honest 404
         no_bench_nav = await client.get(f"/api/v1/backtests/runs/{run_no_bench}/nav")
         assert no_bench_nav.status_code == 200
         assert len(no_bench_nav.json()["data"]) == 60
         no_bench = await client.get(f"/api/v1/backtests/runs/{run_no_bench}/benchmark")
         assert no_bench.status_code == 404
-
-        # 3. Exact version preflight without canonical data returns 400 (zero runs)
-        preflight = await client.get(
-            "/api/v1/backtests/historical-coverage",
-            params={
-                "strategy_id": "seed_etf_trend_swing",
-                "strategy_version": 1,
-                "start_date": "2025-01-02",
-                "end_date": "2025-01-31",
-            },
-        )
-        assert preflight.status_code == 400
-        assert "no completed canonical data; prepare data first" in preflight.text
-        runs = await client.get(
-            "/api/v1/backtests/runs", params={"strategy_id": "seed_etf_trend_swing"}
-        )
-        assert runs.status_code == 200
-        assert runs.json()["data"] == []

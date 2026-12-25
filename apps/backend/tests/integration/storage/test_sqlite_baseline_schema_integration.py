@@ -68,7 +68,6 @@ from ditto_data.reference.store import (
     ReferenceStore,
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_features.config import FeatureArtifactStoreSettings
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     ConfigInitError,
@@ -596,7 +595,6 @@ def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
     #    closed without writing singular risk_event or WAL files onto v5 DB.
     coordinator = ConfigProvider().init_coordinator(
         DataStoreSettings(data_root=state_root, state_root=state_root),
-        FeatureArtifactStoreSettings(data_root=state_root),
         DataSourceSettings(tushare_token="test-token"),
         Environment.TESTING,
     )

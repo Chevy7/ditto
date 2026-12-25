@@ -84,6 +84,7 @@ class SnapshotProviders:
     monthly_execution: bool = False
     execution_calendar_end: str | None = None
     restored_benchmark_closes: Callable[[Sequence[str]], dict[str, float]] | None = None
+    report_only_benchmark_ticker: str | None = None
     fast_mode: bool = False
 
 
@@ -577,7 +578,7 @@ class ProviderBackedDataFeed:
         self.restored_benchmark_closes = self._snapshots.restored_benchmark_closes
         self._benchmark_ticker = (
             self._requirements.benchmark_ticker if self._requirements else None
-        )
+        ) or self._snapshots.report_only_benchmark_ticker
         self._require_source_snapshot_lineage = (
             self._snapshots.require_source_snapshot_lineage
         )
@@ -648,7 +649,7 @@ class ProviderBackedDataFeed:
         """Only an attested ordinary strategy can run across a comparison-index gap."""
         if self._requirements is not None and self._requirements.report_only_benchmark:
             return self._requirements.benchmark_ticker
-        return None
+        return self._snapshots.report_only_benchmark_ticker
 
     @property
     def rank_available(self) -> bool:

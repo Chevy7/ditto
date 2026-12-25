@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from functools import partial
-from pathlib import Path
-
 from dishka import Provider, Scope, provide
-from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.lake_market import LakeMarketReader
@@ -14,19 +10,11 @@ from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_features.market_context.service import MarketRegimeService
-from ditto_features.services import (
-    DerivedArtifactReader,
-    DerivedCatalogService,
-    DerivedQueryService,
-)
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
-from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import CapitalProfileQueryFacade
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
-from ditto_application.queries.derived import DerivedQueryFacade
-from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
@@ -128,54 +116,6 @@ class AppMarketQueryProvider(Provider):
     ) -> MarketContextFacade:
         """Resolve Lake v2 QueryClock provenance before market-context evaluation."""
         return MarketContextFacade(lake_market=lake_market, query=query)
-
-    @provide
-    def derived_artifact_reader(
-        self,
-        catalog: DerivedCatalogService,
-        lake_market: LakeMarketReader,
-        settings: DataStoreSettings,
-    ) -> DerivedArtifactReader:
-        """Bind every production factor consumer to live Lake v2 qualification."""
-        return DerivedArtifactReader(
-            catalog_service=catalog,
-            artifact_root=Path(settings.data_root),
-            check_input_version=partial(verify_lake_input_version, lake_market),
-        )
-
-    @provide
-    def derived_query_service(
-        self,
-        derived_catalog_service: DerivedCatalogService,
-        artifact_reader: DerivedArtifactReader,
-    ) -> DerivedQueryService:
-        """衍生查询服务（组合 catalog 服务与 artifact reader）."""
-        return DerivedQueryService(
-            catalog_service=derived_catalog_service,
-            artifact_reader=artifact_reader,
-        )
-
-    @provide
-    def factor_evaluation_facade(
-        self,
-        artifact_reader: DerivedArtifactReader,
-        lake_market: LakeMarketReader,
-    ) -> FactorEvaluationFacade:
-        """因子 IC 评估 facade — 物化 artifact 读取 + 前向收益 + 评估编排."""
-        return FactorEvaluationFacade(
-            artifact_reader=artifact_reader,
-            lake_market=lake_market,
-        )
-
-    @provide
-    def derived_query_facade(
-        self,
-        derived_query_service: DerivedQueryService,
-    ) -> DerivedQueryFacade:
-        """衍生数据查询用例 facade."""
-        return DerivedQueryFacade(
-            service=derived_query_service,
-        )
 
     @provide
     def market_query_facade(

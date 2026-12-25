@@ -13,8 +13,8 @@ from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 
-from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._maturity_gate import blocked_catalog_datasets
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 

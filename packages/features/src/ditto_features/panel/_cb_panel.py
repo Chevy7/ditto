@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
@@ -142,7 +142,9 @@ def build_cb_base_panel(
     ``cb.pure_bond_premium_rate``, ``cb.double_low``, and
     ``cb.call_trigger_days_30d``.
     """
-    padded_start = start_date - timedelta(days=_CALL_LOOKBACK_CALENDAR_PAD_DAYS)
+    padded_start = date.fromordinal(
+        max(1, start_date.toordinal() - _CALL_LOOKBACK_CALENDAR_PAD_DAYS)
+    )
     cb_df = lake.query_bar_spine(
         "cb_bar_daily",
         clock=clock,

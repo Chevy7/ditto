@@ -257,12 +257,9 @@ class TestPerPackageDomainRoots:
         assert issubclass(LateArrivalError, AnalysisError)
 
     def test_app_orphans_use_domain_root(self) -> None:
-        from ditto_application.exceptions import AppError
-        from ditto_application.processes.materialization.types import (
-            MissingDependencyError,
-        )
+        from ditto_application.exceptions import AppError, AppNotFoundError
 
-        assert issubclass(MissingDependencyError, AppError)
+        assert issubclass(AppNotFoundError, AppError)
 
     def test_infra_orphans_use_domain_root(self) -> None:
         from ditto_platform.exceptions import PlatformError

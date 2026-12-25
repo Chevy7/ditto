@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 from ditto_application.contracts.signal_package import compute_signal_package_checksum
@@ -19,11 +20,17 @@ from ditto_execution.paper.session import (
 from ditto_strategy.models import (
     ArtifactKind,
     StrategyArtifactRecord,
-    StrategySpecRecord,
 )
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+from ditto_strategy.specs.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
+from ditto_strategy.specs.store import StrategySpecStorePort
 
 STRATEGY_ID = "stock-selection"
 VERSION = 7
@@ -32,34 +39,29 @@ SESSION_ID = "strategy-paper-one"
 NAMESPACED = f"strategy:{STRATEGY_ID}:v{VERSION}"
 
 
-class _CatalogReader:
-    """Narrow StrategyCatalogReader fake returning registered (strategy, version)."""
+class _StrategyStore:
+    """Narrow StrategySpecStorePort fake returning registered (strategy, version)."""
 
     def __init__(self, known: set[tuple[str, int]]) -> None:
         self._known = known
 
-    def get_spec(
-        self, strategy_id: str, version: int | None = None
-    ) -> StrategySpecRecord | None:
+    def get(
+        self, strategy_id: str, *, version: int | None = None
+    ) -> StrategySpec | None:
         if version is None or (strategy_id, version) not in self._known:
             return None
-        return StrategySpecRecord(
+        now = datetime(2026, 1, 30, 9, 0, tzinfo=UTC)
+        return StrategySpec(
             strategy_id=strategy_id,
-            name=strategy_id,
-            spec_json={},
             version=version,
+            name=strategy_id,
+            universe=UniverseMaskBlock(),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="close"),)
+            ),
+            created_at=now,
+            updated_at=now,
         )
-
-    def get_active_published(self, strategy_id: str) -> StrategySpecRecord | None:
-        del strategy_id
-        return None
-
-    def list_specs(self) -> list[StrategySpecRecord]:
-        return []
-
-    def list_versions(self, strategy_id: str) -> list[StrategySpecRecord]:
-        del strategy_id
-        return []
 
 
 @dataclass
@@ -161,8 +163,9 @@ def _query(
 ) -> StrategySignalSuggestionQuery:
     return StrategySignalSuggestionQuery(
         sessions=store,
-        catalog=_CatalogReader(
-            known if known is not None else {(STRATEGY_ID, VERSION)}
+        strategy_store=cast(
+            StrategySpecStorePort,
+            _StrategyStore(known if known is not None else {(STRATEGY_ID, VERSION)}),
         ),
         artifacts=artifacts,
     )

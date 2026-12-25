@@ -115,12 +115,12 @@ class TestInitConfigCommand:
         with pytest.raises(Exit):
             init.config(mock_ctx, data_root=None, force=False)
 
-    def test_make_coordinator_registers_feature_artifact_dirs(
+    def test_make_coordinator_registers_data_store_dirs_without_retired_v1_factor_dirs(
         self,
         tmp_path: Path,
         mocker: MockerFixture,
     ) -> None:
-        """CLI 初始化协调器包含 features-owned artifact 目录。"""
+        """CLI 初始化协调器仅创建活跃数据目录，不再创建退役 v1 因子物化目录。"""
         from ditto_data.config.data_store import DataStoreSettings
         from ditto_platform.foundation import InitScope
 
@@ -134,8 +134,8 @@ class TestInitConfigCommand:
         results = coordinator.initialize(scope=InitScope.STARTUP, data_root=data_root)
 
         assert results["data_root"].success
-        assert (data_root / "features" / "technical" / "price").is_dir()
-        assert (data_root / "factors" / "factors_narrow").is_dir()
+        assert (data_root / "market" / "stock" / "bars" / "daily").is_dir()
+        assert not (data_root / "factors" / "factors_narrow").exists()
 
 
 @pytest.mark.unit

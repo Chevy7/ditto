@@ -14,9 +14,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
-
-type StrategyCatalogState = Literal["draft", "published", "archived"]
 
 
 class ArtifactKind(StrEnum):
@@ -100,36 +97,6 @@ class MarketState:
 
 
 @dataclass(frozen=True)
-class StrategySpecRecord:
-    """
-    策略 Spec 存储记录（immutable payload，无状态）.
-
-    状态由 governance 唯一管理（draft/review/published/deprecated + active
-    pointer）；spec payload 只保留内容寻址锚点与血缘。
-
-    Attributes:
-        strategy_id: 策略唯一标识.
-        name: 策略名称.
-        spec_json: 策略定义 JSON.
-        spec_hash: spec_json 的 canonical hash（内容寻址锚点）.
-        version: 版本号（默认 1）.
-        parent_version: 父版本（governance 血缘对齐）.
-        created_at: 创建时间.
-        tags: 标签.
-
-    """
-
-    strategy_id: str
-    name: str
-    spec_json: dict[str, object]
-    spec_hash: str = ""
-    version: int = 1
-    parent_version: int | None = None
-    created_at: str = ""
-    tags: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class StrategyArtifactRecord:
     """
     策略产物记录.
@@ -156,46 +123,10 @@ class StrategyArtifactRecord:
     created_at: str = ""
 
 
-@dataclass(frozen=True, slots=True)
-class StrategyActivePointerRecord:
-    """Lightweight active pointer for one strategy_id."""
-
-    strategy_id: str
-    active_version: int
-    pointer_revision: int
-    updated_at: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class StrategyActiveSnapshot:
-    """Atomic snapshot pairing an active pointer with its published spec payload."""
-
-    pointer: StrategyActivePointerRecord
-    record: StrategySpecRecord
-
-
-@dataclass(frozen=True, slots=True)
-class StrategyMutationReceipt:
-    """Durable idempotency receipt bound to one strategy mutation."""
-
-    event_id: str
-    strategy_id: str
-    operation_id: str
-    request_hash: str
-    version: int
-    receipt: dict[str, object]
-    created_at: str
-
-
 __all__ = [
     "ArtifactKind",
     "MarketState",
     "Signal",
     "SignalType",
-    "StrategyActivePointerRecord",
-    "StrategyActiveSnapshot",
     "StrategyArtifactRecord",
-    "StrategyCatalogState",
-    "StrategyMutationReceipt",
-    "StrategySpecRecord",
 ]

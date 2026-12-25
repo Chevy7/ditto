@@ -72,7 +72,6 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         "ditto_data.config.data_source_validation",
         "ditto_data.config.data_store",
         "ditto_data.quality.config",
-        "ditto_features.config",
         "ditto_strategy",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.protocol_adapters"]) == {

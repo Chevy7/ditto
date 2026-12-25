@@ -190,7 +190,7 @@ _ROOT_GATE_PATHS = frozenset(
 ROOT_GATE_PATHS = _ROOT_GATE_PATHS
 _HR_PREFIXES = (
     *_csv("backtest,data,execution,features,portfolio,risk,strategy", "packages/", "/"),
-    *_csv("builders,processes,queries", _D_APP, "/"),
+    *_csv("processes,queries", _D_APP, "/"),
     *_csv(
         "_strategy_mappers,account_ledger,account_review,backtest,factor_lab,"
         "instrument_risk,markets,paper,portfolio_,review_cockpit,risk,"
@@ -208,7 +208,7 @@ _HR_EXACT = frozenset(
         *_csv(
             "account_ledger,backtest,ingestion,"
             "manual_attachments,paper_account,paper_session,"
-            "quality_check,quality_reconciliation,signals,strategy,universe",
+            "quality_check,quality_reconciliation,signals,universe",
             f"{_D_APP}commands/",
             ".py",
         ),
