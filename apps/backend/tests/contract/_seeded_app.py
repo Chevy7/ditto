@@ -39,7 +39,6 @@ from ditto_apps.openapi_contract import (
     create_openapi_app,
 )
 from ditto_apps.registry.container import _get_base_providers
-from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.live import EldtxExQuote, LiveMarketOverviewService
 from ditto_data.services.universe_store import UniverseWriter
@@ -56,6 +55,16 @@ from ditto_platform.foundation import (
     SQLitePool,
     SystemSettings,
 )
+from ditto_strategy.specs.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 from fastapi import FastAPI
 from starlette_testclient import TestClient
 
@@ -279,7 +288,8 @@ def _seed_isolated_runtime(state: Path) -> None:
 
     pool = SQLitePool(str(state / "workstation" / "workstation.sqlite"))
     try:
-        writer = UniverseWriter(SQLiteClient(pool), DataCache())
+        client = SQLiteClient(pool)
+        writer = UniverseWriter(client, DataCache())
         writer.create_universe(
             SEEDED_UNIVERSE_ID,
             "OpenAPI 契约只读种子池",
@@ -300,12 +310,48 @@ def _seed_isolated_runtime(state: Path) -> None:
                 },
             ],
         )
+        seeded_now = datetime(2024, 1, 2, 0, 0, tzinfo=UTC)
+        SQLiteStrategySpecStore(pool).save(
+            StrategySpec(
+                strategy_id=SEEDED_STRATEGY_ID,
+                version=1,
+                name="ETF 行业轮动-契约样例",
+                description="Seeded 5-block strategy for OpenAPI conformance.",
+                universe=UniverseMaskBlock(
+                    asset_class="etf",
+                    exclude_st=False,
+                    exclude_suspended=True,
+                    min_listing_days=0,
+                    exclude_one_word_limit=False,
+                    min_adv_20d=0.0,
+                ),
+                alpha=AlphaRankingBlock(
+                    factors=(
+                        AlphaFactorTerm(
+                            name="mom_5d",
+                            expression="ts_slope(etf.close, 5)",
+                            weight=1.0,
+                            direction="desc",
+                        ),
+                    ),
+                    holding_period=5,
+                    top_k=1,
+                ),
+                regime=RegimeExitBlock(),
+                allocation=AllocationRebalanceBlock(
+                    allocation_method="equal_weight",
+                    rebalance_freq="weekly",
+                    enter_rank=1,
+                    exit_rank=2,
+                ),
+                execution=ExecutionAssumptionsBlock(),
+                state="active",
+                created_at=seeded_now,
+                updated_at=seeded_now,
+            )
+        )
     finally:
         pool.close_all()
-
-    with create_strategy_bundle() as bundle:
-        assert bundle.seed_bootstrap is not None
-        bundle.seed_bootstrap.run()
 
 
 def _build_offline_live_overview_provider(fixed_now: datetime) -> Provider:

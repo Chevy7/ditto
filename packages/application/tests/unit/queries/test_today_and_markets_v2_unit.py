@@ -1748,19 +1748,25 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
     tmp_path: Path,
 ) -> None:
     """TodaySummaryView exposes PIT-visible active_strategy_signals and hides future."""
+    from datetime import UTC, datetime
     from unittest.mock import MagicMock
 
     from ditto_application.queries.today_summary import TodayStrategySignalView
-    from ditto_strategy.contracts import StrategyCatalogReader
     from ditto_strategy.models import (
         ArtifactKind,
         StrategyArtifactRecord,
-        StrategySpecRecord,
     )
     from ditto_strategy.runs.models import StrategyRunRecord
     from ditto_strategy.services.strategy_artifact_service import (
         StrategyArtifactService,
     )
+    from ditto_strategy.specs.models import (
+        AlphaFactorTerm,
+        AlphaRankingBlock,
+        StrategySpec,
+        UniverseMaskBlock,
+    )
+    from ditto_strategy.specs.store import StrategySpecStorePort
 
     store, cat_store, writer, lake_query = _build_lake(tmp_path)
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
@@ -1825,12 +1831,18 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
             },
         ),
     ]
-    catalog = MagicMock(spec=StrategyCatalogReader)
-    catalog.get_spec.return_value = StrategySpecRecord(
+    ts_now = datetime(2026, 6, 1, tzinfo=UTC)
+    strategy_store = MagicMock(spec=StrategySpecStorePort)
+    strategy_store.get.return_value = StrategySpec(
         strategy_id="strat-alpha",
-        name="动量轮动一号",
-        spec_json={},
         version=1,
+        name="动量轮动一号",
+        universe=UniverseMaskBlock(),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="mom", expression="close"),)
+        ),
+        created_at=ts_now,
+        updated_at=ts_now,
     )
 
     svc = TodaySummaryQueryService(
@@ -1840,7 +1852,7 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
         strategy_deps=TodayStrategyDeps(
             strategy_run_store=run_store,
             strategy_artifacts=artifacts,
-            strategy_catalog=catalog,
+            strategy_store=strategy_store,
         ),
     )
     post_d2 = svc.get_summary(clock=QueryClock.post_close(d2))

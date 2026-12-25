@@ -26,7 +26,6 @@ from ditto_platform.foundation.db.sqlite_migrator import (
 )
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.db.workstation import (
-    LegacyCompatDatabase,
     WorkstationDatabase,
     format_utc_iso,
     utc_iso_now,
@@ -34,7 +33,6 @@ from ditto_platform.foundation.db.workstation import (
 
 __all__ = [
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
-    "LegacyCompatDatabase",
     "SQLiteDbHandle",
     "SQLiteMigration",
     "SQLiteMigrationError",

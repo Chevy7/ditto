@@ -64,6 +64,8 @@ __all__ = [
     "SQLiteStrategySpecStore",
     "ScreenerStorePort",
     "StrategySpecStorePort",
+    "deserialize_strategy_spec",
+    "serialize_strategy_spec",
 ]
 
 _STRATEGY_V3_SCHEMA = STRATEGY_SPECS_DDL
@@ -269,6 +271,16 @@ def _deserialize_regime_ratios(
         float(cast(float | int, raw_stop)) if raw_stop is not None else None
     )
     return breadth_min_ratio, trailing_stop_rate
+
+
+def serialize_strategy_spec(spec: StrategySpec) -> str:
+    """Serialize one 5-block StrategySpec into deterministic canonical JSON."""
+    return _serialize_spec(spec)
+
+
+def deserialize_strategy_spec(payload_json: str) -> StrategySpec:
+    """Deserialize one 5-block StrategySpec from canonical JSON."""
+    return _deserialize_spec(payload_json)
 
 
 def _deserialize_spec(payload_json: str) -> StrategySpec:

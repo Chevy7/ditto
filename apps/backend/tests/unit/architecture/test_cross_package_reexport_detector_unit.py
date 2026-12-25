@@ -135,14 +135,6 @@ def test_detector_ignores_function_local_imports(tmp_path: Path) -> None:
 
 def test_removed_runtime_reexport_attrs_are_absent() -> None:
     old_reexports = {
-        "ditto_features.models.derived": [
-            "JsonDict",
-            "JsonValue",
-            "require_bool",
-            "require_int",
-            "require_payload",
-            "require_str",
-        ],
         "ditto_execution.audit.models": ["RiskScope"],
         "ditto_execution.reality.brokerage": ["FeeModel"],
         "ditto_execution.reality.fee": [

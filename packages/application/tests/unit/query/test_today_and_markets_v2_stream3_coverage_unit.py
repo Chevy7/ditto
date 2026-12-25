@@ -47,12 +47,18 @@ from ditto_portfolio.account_ledger import (
 from ditto_strategy.models import (
     ArtifactKind,
     StrategyArtifactRecord,
-    StrategySpecRecord,
 )
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+from ditto_strategy.specs.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    StrategySpec,
+    UniverseMaskBlock,
+)
+from ditto_strategy.specs.store import StrategySpecStorePort
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -131,25 +137,18 @@ class _StubRunStore:
         return self._runs[:limit] if limit is not None else list(self._runs)
 
 
-class _StubStrategyCatalog:
-    def __init__(self, specs: dict[str, StrategySpecRecord]) -> None:
+class _StubStrategySpecStore:
+    def __init__(self, specs: dict[str, StrategySpec]) -> None:
         self._specs = specs
 
-    def get_spec(
-        self, strategy_id: str, version: int | None = None
-    ) -> StrategySpecRecord | None:
+    def get(
+        self, strategy_id: str, *, version: int | None = None
+    ) -> StrategySpec | None:
         del version
         return self._specs.get(strategy_id)
 
-    def list_specs(self) -> list[StrategySpecRecord]:
-        return list(self._specs.values())
-
-    def list_versions(self, strategy_id: str) -> list[StrategySpecRecord]:
-        spec = self._specs.get(strategy_id)
-        return [spec] if spec is not None else []
-
-    def get_active_published(self, strategy_id: str) -> StrategySpecRecord | None:
-        return self._specs.get(strategy_id)
+    def list_active(self) -> tuple[StrategySpec, ...]:
+        return ()
 
 
 def _make_cash_account(account_id: str = "manual-1") -> AccountDefinition:
@@ -799,10 +798,21 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
             metadata={"trade_date": "2026-06-01", "positions": ["bad"]},
         ),
     ]
-    catalog = _StubStrategyCatalog(
+    from typing import cast
+
+    ts_now = datetime(2026, 6, 1, tzinfo=UTC)
+    strategy_store = _StubStrategySpecStore(
         {
-            "s-dedup": StrategySpecRecord(
-                strategy_id="s-dedup", name="动量策略", spec_json={}
+            "s-dedup": StrategySpec(
+                strategy_id="s-dedup",
+                version=1,
+                name="动量策略",
+                universe=UniverseMaskBlock(),
+                alpha=AlphaRankingBlock(
+                    factors=(AlphaFactorTerm(name="mom", expression="close"),)
+                ),
+                created_at=ts_now,
+                updated_at=ts_now,
             )
         }
     )
@@ -813,7 +823,7 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
         strategy_deps=TodayStrategyDeps(
             strategy_run_store=_StubRunStore([runs[0], runs[2]]),
             strategy_artifacts=mock_artifacts,
-            strategy_catalog=catalog,
+            strategy_store=cast(StrategySpecStorePort, strategy_store),
         ),
     )
     art_sigs = svc_with_art.get_summary(

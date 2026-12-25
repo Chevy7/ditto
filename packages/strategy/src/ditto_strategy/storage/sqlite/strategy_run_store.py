@@ -9,11 +9,20 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
-from ditto_platform.foundation import SQLitePool, json_dumps, json_loads, logger
+from ditto_platform.foundation import (
+    SQLitePool,
+    atomic_bytes_write,
+    json_dumps,
+    json_dumps_bytes,
+    json_loads,
+    logger,
+)
 
 from ditto_strategy._internal import utc_now
+from ditto_strategy.errors import StrategyError
 from ditto_strategy.runs.models import (
     BacktestJobAttempt,
     StrategyRunCheckpointRecord,
@@ -468,6 +477,121 @@ class SQLiteStrategyRunWriter:
         )
         self._pool.commit()
         return cursor.rowcount > 0
+
+    def purge_legacy_runs(
+        self,
+        *,
+        archive_path: Path,
+        reason: str,
+        purged_at: str,
+    ) -> dict[str, object]:
+        """Archive and atomically purge pre-Track-2 legacy backtest rows."""
+        conn = self._pool.get_connection()
+        started = False
+        try:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            legacy_runs = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM backtest_run "
+                    "WHERE COALESCE(json_extract(config_json, '$.engine_track'), '') "
+                    "!= 'track2' "
+                    "ORDER BY started_at ASC, run_id ASC"
+                ).fetchall()
+            ]
+            run_ids = [str(row["run_id"]) for row in legacy_runs]
+            artifacts: list[dict[str, object]] = []
+            checkpoints: list[dict[str, object]] = []
+            audit_batches: list[dict[str, object]] = []
+            execution_audits: list[dict[str, object]] = []
+            if run_ids:
+                placeholders = ",".join("?" for _ in run_ids)
+                artifacts = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM backtest_artifact "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders}) ORDER BY artifact_id ASC",
+                        run_ids,
+                    ).fetchall()
+                ]
+                checkpoints = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM backtest_run_checkpoint "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders}) ORDER BY run_id ASC",
+                        run_ids,
+                    ).fetchall()
+                ]
+                audit_batches = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM backtest_audit_batch "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders}) ORDER BY run_id ASC",
+                        run_ids,
+                    ).fetchall()
+                ]
+                execution_audits = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM execution_audit "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders}) ORDER BY id ASC",
+                        run_ids,
+                    ).fetchall()
+                ]
+            snapshot_payload = {
+                "purged_at": purged_at,
+                "reason": reason,
+                "purged_run_count": len(legacy_runs),
+                "purged_artifact_count": len(artifacts),
+                "purged_checkpoint_count": len(checkpoints),
+                "purged_audit_batch_count": len(audit_batches),
+                "purged_execution_audit_count": len(execution_audits),
+                "runs": legacy_runs,
+                "artifacts": artifacts,
+                "checkpoints": checkpoints,
+                "audit_batches": audit_batches,
+                "execution_audits": execution_audits,
+            }
+            atomic_bytes_write(
+                json_dumps_bytes(snapshot_payload, indent=2, sort_keys=True),
+                archive_path,
+            )
+            if run_ids:
+                placeholders = ",".join("?" for _ in run_ids)
+                for table in (
+                    "backtest_artifact",
+                    "backtest_run_checkpoint",
+                    "backtest_audit_batch",
+                    "execution_audit",
+                    "backtest_run",
+                ):
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE run_id IN ({placeholders})",  # noqa: S608
+                        run_ids,
+                    )
+            if started and conn.in_transaction:
+                conn.commit()
+            return {
+                "status": "purged",
+                "reason": reason,
+                "purged_at": purged_at,
+                "archived_snapshot_path": str(archive_path),
+                "purged_run_count": len(legacy_runs),
+                "purged_artifact_count": len(artifacts),
+                "purged_checkpoint_count": len(checkpoints),
+                "purged_audit_batch_count": len(audit_batches),
+                "purged_execution_audit_count": len(execution_audits),
+            }
+        except (sqlite3.Error, OSError) as exc:
+            if started and conn.in_transaction:
+                conn.rollback()
+            raise StrategyError(f"Failed to purge legacy backtest runs: {exc}") from exc
+        except BaseException:
+            if started and conn.in_transaction:
+                conn.rollback()
+            raise
 
     def mark_pending_failed(self, run_id: str, error_message: str = "") -> bool:
         """Fail only an unclaimed pending run, preserving a running owner."""

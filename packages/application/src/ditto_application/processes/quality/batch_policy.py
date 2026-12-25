@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
+from ditto_data.catalog.metadata import dataset_asset_class
+
 from ditto_application.config import get_all_datasets
-from ditto_application.contracts.catalog_maturity import catalog_dataset_asset_class
 from ditto_application.exceptions import AppProcessError
 
 type QualityAssetClass = Literal["stock", "etf", "index", "fx", "commodity"]
@@ -53,4 +54,4 @@ def quality_asset_class(dataset: str) -> QualityAssetClass | None:
     override = _QUALITY_ASSET_CLASS_OVERRIDES.get(dataset)
     if override is not None:
         return override
-    return catalog_dataset_asset_class(dataset)
+    return dataset_asset_class(dataset)

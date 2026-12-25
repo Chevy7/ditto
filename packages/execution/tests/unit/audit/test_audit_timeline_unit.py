@@ -12,11 +12,6 @@ from ditto_execution.audit.models import (
     RepairExecutionPayload,
     TradeFillPayload,
 )
-from ditto_execution.models import BrokerEventRecord
-from ditto_execution.storage.sqlite.broker_events import (
-    BROKER_EVENTS_DDL,
-    BrokerEventWriter,
-)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
 _LEGACY_POSITIONS_DDL = """
@@ -114,32 +109,6 @@ def _repair(order_id: str = "ord-001") -> RepairExecutionPayload:
     )
 
 
-def _broker_event(
-    *,
-    event_id: str = "broker-event-001",
-    run_id: str = "run-001",
-    event_type: str = "order_ack",
-    order_id: str = "ord-001",
-    broker_order_id: str = "broker-001",
-    event_time: str = "2026-06-01T09:31:00+00:00",
-) -> BrokerEventRecord:
-    return BrokerEventRecord(
-        event_id=event_id,
-        run_id=run_id,
-        broker="paper",
-        event_type=event_type,
-        event_time=event_time,
-        order_id=order_id,
-        broker_order_id=broker_order_id,
-        fill_id=None,
-        instrument_id=510300,
-        status="accepted",
-        correlation_id=order_id,
-        payload={"venue_status": "Accepted"},
-        created_at="2026-06-01T09:31:01+00:00",
-    )
-
-
 class TestAuditTimelineLinks:
     """Tests for top-level audit correlation columns."""
 
@@ -204,7 +173,7 @@ class TestAuditTimelineLinks:
             "trade_fill",
         ]
 
-    def test_operating_timeline_includes_positions_accounts_and_broker_events(
+    def test_operating_timeline_includes_positions_and_accounts(
         self,
         timeline_db: tuple[ExecutionAuditService, Path],
     ) -> None:
@@ -213,9 +182,7 @@ class TestAuditTimelineLinks:
         audit_service.save_trade_fill_log("run-001", (_fill(),))
 
         client = SQLiteClient(audit_service._pool)
-        client.executescript(
-            _LEGACY_POSITIONS_DDL + _LEGACY_ACCOUNT_SNAPSHOTS_DDL + BROKER_EVENTS_DDL
-        )
+        client.executescript(_LEGACY_POSITIONS_DDL + _LEGACY_ACCOUNT_SNAPSHOTS_DDL)
         client.execute(
             """
             INSERT INTO actual_positions
@@ -274,14 +241,6 @@ class TestAuditTimelineLinks:
             ),
         )
         client.commit()
-        BrokerEventWriter(client).save(_broker_event())
-        BrokerEventWriter(client).save(
-            _broker_event(
-                event_id="broker-event-002",
-                run_id="run-002",
-                event_time="2026-06-01T09:32:00+00:00",
-            )
-        )
 
         timeline = audit_service.query_operating_timeline(
             "run-001",
@@ -293,18 +252,8 @@ class TestAuditTimelineLinks:
 
         assert "pre_trade_decision" in {entry.record_type for entry in timeline}
         assert "trade_fill" in {entry.record_type for entry in timeline}
-        assert "broker_event" in {entry.record_type for entry in timeline}
         assert "position_snapshot" in {entry.record_type for entry in timeline}
         assert "account_snapshot" in {entry.record_type for entry in timeline}
-
-        broker_events = [e for e in timeline if e.record_type == "broker_event"]
-        assert len(broker_events) == 1
-        assert broker_events[0].run_id == "run-001"
-        assert broker_events[0].order_id == "ord-001"
-        assert broker_events[0].correlation_id == "ord-001"
-        assert broker_events[0].payload["event_type"] == "order_ack"
-        assert broker_events[0].payload["broker_order_id"] == "broker-001"
-        assert broker_events[0].payload["payload"] == {"venue_status": "Accepted"}
 
         positions = [e for e in timeline if e.record_type == "position_snapshot"]
         assert len(positions) == 1
@@ -320,118 +269,3 @@ class TestAuditTimelineLinks:
         assert accounts[0].instrument_scope == "account"
         assert accounts[0].correlation_id == "acct-001"
         assert accounts[0].payload["nav"] == pytest.approx(99_995.0)
-
-    def test_operating_timeline_orders_late_replayed_broker_events_by_event_time(
-        self,
-        timeline_db: tuple[ExecutionAuditService, Path],
-    ) -> None:
-        audit_service, _ = timeline_db
-        client = SQLiteClient(audit_service._pool)
-        client.executescript(BROKER_EVENTS_DDL)
-        client.commit()
-        writer = BrokerEventWriter(client)
-        writer.save(
-            _broker_event(
-                event_id="broker-ack-001",
-                event_type="order_ack",
-                event_time="2026-06-01T09:30:00+00:00",
-            )
-        )
-        writer.save(
-            _broker_event(
-                event_id="broker-error-001",
-                event_type="fill_query_error",
-                event_time="2026-06-01T09:40:00+00:00",
-            )
-        )
-        writer.save(
-            BrokerEventRecord(
-                event_id="broker-fill-001",
-                run_id="run-001",
-                broker="paper",
-                event_type="fill",
-                event_time="2026-06-01T09:31:00+00:00",
-                order_id="ord-001",
-                broker_order_id="broker-001",
-                fill_id="fill-001",
-                instrument_id=510300,
-                status="partially_filled",
-                correlation_id="ord-001",
-                payload={"venue_status": "PartiallyFilled"},
-                created_at="2026-06-01T10:05:00+00:00",
-            )
-        )
-        writer.save(
-            _broker_event(
-                event_id="broker-cancel-001",
-                event_type="cancel",
-                event_time="2026-06-01T10:06:00+00:00",
-            )
-        )
-
-        timeline = audit_service.query_operating_timeline(
-            "run-001",
-            order_id="ord-001",
-            start_date="2026-06-01",
-            end_date="2026-06-01",
-        )
-
-        broker_events = [
-            entry for entry in timeline if entry.record_type == "broker_event"
-        ]
-        assert [entry.payload["event_type"] for entry in broker_events] == [
-            "order_ack",
-            "fill",
-            "fill_query_error",
-            "cancel",
-        ]
-        assert broker_events[1].created_at == "2026-06-01T09:31:00+00:00"
-        assert broker_events[1].payload["created_at"] == "2026-06-01T10:05:00+00:00"
-
-    def test_operating_timeline_filters_broker_events_by_broker_order_id(
-        self,
-        timeline_db: tuple[ExecutionAuditService, Path],
-    ) -> None:
-        audit_service, _ = timeline_db
-        audit_service.save_pre_trade_log(
-            "run-001",
-            (_pre_trade(order_id="unrelated-local-order"),),
-        )
-        client = SQLiteClient(audit_service._pool)
-        client.executescript(BROKER_EVENTS_DDL)
-        client.commit()
-        writer = BrokerEventWriter(client)
-        writer.save(
-            _broker_event(
-                event_id="broker-alpha-ack",
-                order_id="ord-alpha",
-                broker_order_id="broker-alpha",
-                event_type="order_ack",
-                event_time="2026-06-01T09:30:00+00:00",
-            )
-        )
-        writer.save(
-            _broker_event(
-                event_id="broker-beta-ack",
-                order_id="ord-beta",
-                broker_order_id="broker-beta",
-                event_type="order_ack",
-                event_time="2026-06-01T09:31:00+00:00",
-            )
-        )
-
-        timeline = audit_service.query_operating_timeline(
-            "run-001",
-            broker_order_id="broker-alpha",
-            start_date="2026-06-01",
-            end_date="2026-06-01",
-        )
-
-        broker_events = [
-            entry for entry in timeline if entry.record_type == "broker_event"
-        ]
-        assert [entry.record_type for entry in timeline] == ["broker_event"]
-        assert [entry.order_id for entry in broker_events] == ["ord-alpha"]
-        assert [entry.payload["broker_order_id"] for entry in broker_events] == [
-            "broker-alpha"
-        ]

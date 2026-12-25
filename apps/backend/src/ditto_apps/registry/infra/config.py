@@ -19,7 +19,6 @@ from ditto_data.config import (
 from ditto_data.config.data_source_validation import DataSourceValidationProvider
 from ditto_data.config.data_store import DataStoreSettings as _DataStoreSettings
 from ditto_data.quality.config import DQSettings
-from ditto_features.config import FeatureArtifactStoreSettings
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     ConfigLoader,
@@ -105,30 +104,16 @@ def load_data_store_settings(
 
 def data_root_init_directories(
     data_store_settings: _DataStoreSettings,
-    feature_artifact_store_settings: FeatureArtifactStoreSettings,
 ) -> list[str]:
     """返回组合根需要初始化的所有 data-root 相对目录。"""
-    directories: list[str] = []
-    seen: set[str] = set()
-    for directory in (
-        *data_store_settings.all_directories(),
-        *feature_artifact_store_settings.all_directories(),
-    ):
-        if directory in seen:
-            continue
-        seen.add(directory)
-        directories.append(directory)
-    return directories
+    return list(dict.fromkeys(data_store_settings.all_directories()))
 
 
 def data_root_init_directories_from_data_store(
     data_store_settings: _DataStoreSettings,
 ) -> list[str]:
     """从 DataStoreSettings 派生完整 data-root 初始化目录清单。"""
-    return data_root_init_directories(
-        data_store_settings,
-        FeatureArtifactStoreSettings(data_root=data_store_settings.data_root),
-    )
+    return data_root_init_directories(data_store_settings)
 
 
 _RUNTIME_SECRET_REFS = (
@@ -355,19 +340,13 @@ class ConfigProvider(Provider):
     def init_coordinator(
         self,
         data_store_settings: _DataStoreSettings,
-        feature_artifact_store_settings: FeatureArtifactStoreSettings,
         data_source_settings: DataSourceSettings,
         environment: Environment,
     ) -> ConfigInitCoordinator:
         """配置初始化协调器（注册所有 providers）."""
         coordinator = ConfigInitCoordinator()
         coordinator.register(
-            DataRootInitProvider(
-                data_root_init_directories(
-                    data_store_settings,
-                    feature_artifact_store_settings,
-                )
-            )
+            DataRootInitProvider(data_root_init_directories(data_store_settings))
         )
         coordinator.register(
             DataSourceValidationProvider(
@@ -419,14 +398,6 @@ class ConfigProvider(Provider):
         values: dict[str, Any] = load_env_file(config_loader, "intraday_cache")
         values["cache_dir"] = runtime_paths.intraday_cache_root
         return IntradayCacheSettings.model_validate(values)
-
-    @provide
-    def feature_artifact_store_settings(
-        self,
-        data_store_settings: _DataStoreSettings,
-    ) -> FeatureArtifactStoreSettings:
-        """派生 features/factors artifact 存储配置。"""
-        return FeatureArtifactStoreSettings(data_root=data_store_settings.data_root)
 
     @provide
     def data_root(self, settings: _DataStoreSettings) -> Path:

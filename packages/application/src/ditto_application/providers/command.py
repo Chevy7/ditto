@@ -27,14 +27,11 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
+from ditto_strategy.specs.store import StrategySpecStorePort
 
-from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.commands.backtest import (
     BacktestRunHandler,
     CancelRunHandler,
@@ -42,17 +39,11 @@ from ditto_application.commands.backtest import (
 )
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.commands.quality_reconciliation import ReconcileSourcesHandler
-from ditto_application.commands.strategy import (
-    CreateStrategyHandler,
-    PublishStrategyHandler,
-    UpdateStrategyHandler,
-)
 from ditto_application.commands.universe import (
     CreateCustomUniverseHandler,
     DeleteCustomUniverseHandler,
     UpdateCustomUniverseHandler,
 )
-from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 
 __all__ = ["AppCommandProvider"]
@@ -256,43 +247,15 @@ class AppCommandProvider(Provider):
         )
 
     @provide
-    def create_strategy_handler(
-        self,
-        catalog_service: StrategyCatalogService,
-    ) -> CreateStrategyHandler:
-        """策略创建 Handler（append-only catalog）."""
-        return CreateStrategyHandler(catalog_service=catalog_service)
-
-    @provide
-    def update_strategy_handler(
-        self,
-        catalog_service: StrategyCatalogService,
-    ) -> UpdateStrategyHandler:
-        """策略更新 Handler（基于 existing 派生新版本）."""
-        return UpdateStrategyHandler(catalog_service=catalog_service)
-
-    @provide
-    def publish_strategy_handler(
-        self,
-        catalog_service: StrategyCatalogService,
-    ) -> PublishStrategyHandler:
-        """策略激活 Handler（标记 published 并更新 active pointer）."""
-        return PublishStrategyHandler(catalog_service=catalog_service)
-
-    @provide
     def backtest_run_handler(
         self,
-        catalog_service: StrategyCatalogService,
+        strategy_store: StrategySpecStorePort,
         run_service: StrategyRunLifecycleStore,
-        factor_bridge: FactorBridge,
-        runtime_builder: BacktestRuntimeBuilder,
     ) -> BacktestRunHandler:
-        """回测运行触发 Handler."""
+        """Single-track 5-block backtest trigger Handler."""
         return BacktestRunHandler(
-            catalog_service=catalog_service,
+            strategy_store=strategy_store,
             run_service=run_service,
-            factor_bridge=factor_bridge,
-            qualify_publication=runtime_builder.qualify_publication,
         )
 
     @provide

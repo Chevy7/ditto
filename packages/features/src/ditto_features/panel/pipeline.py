@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -538,7 +538,9 @@ class FactorLabService:
             market_daily_returns = self._panel_builder.load_market_daily_returns(
                 clock=request.clock,
                 benchmark_code=request.benchmark_code or "000300.SH",
-                start_date=request.start_date - timedelta(days=_CNE6_CALENDAR_PAD_DAYS),
+                start_date=date.fromordinal(
+                    max(1, request.start_date.toordinal() - _CNE6_CALENDAR_PAD_DAYS)
+                ),
                 end_date=request.end_date,
             )
         preprocessed = apply_factor_preprocessing(
@@ -676,7 +678,9 @@ class FactorLabService:
             self._panel_builder.load_market_daily_returns(
                 clock=clock,
                 benchmark_code="000300.SH",
-                start_date=start_date - timedelta(days=_CNE6_CALENDAR_PAD_DAYS),
+                start_date=date.fromordinal(
+                    max(1, start_date.toordinal() - _CNE6_CALENDAR_PAD_DAYS)
+                ),
                 end_date=end_date,
             )
             if needs_cne6

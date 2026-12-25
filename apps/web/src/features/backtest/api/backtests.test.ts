@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { components } from "@/api/generated/schema";
 import { mockBacktestReport, mockBacktestRuns } from "@/mocks/fixtures/backtest";
 import { capturedRequest, requestPath } from "@/test/request";
 import { backtestReportNotice } from "../types";
@@ -9,7 +8,6 @@ import {
 	createBacktestRun,
 	fetchBacktestAudit,
 	fetchBacktestBenchmark,
-	fetchBacktestHistoricalPreview,
 	fetchBacktestReport,
 	fetchBacktestTradesByDate,
 	mapBacktestReport,
@@ -19,87 +17,34 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("fixed backtest window transport", () => {
-	const request = {
-		strategyId: "momentum",
-		strategyVersion: 1,
-		dataVersionId: "a".repeat(64),
-		startDate: "2026-11-30",
-		endDate: "2026-12-07",
-		historicalReconstruction: true,
-		allowExperimental: false,
-		preview: false,
-	};
-	const suggestion = {
-		start_date: request.startDate,
-		end_date: "2026-12-04",
-		discarded_sessions: [request.endDate],
-	};
-	const refused: components["schemas"]["BacktestHistoricalCoverageResponse"] = {
-		data_version_id: request.dataVersionId,
-		start_date: request.startDate,
-		end_date: suggestion.end_date,
-		eligible: false,
-		preview_only: false,
-		reason: "缺 12 月 7 日开市日",
-		alternatives: [],
-		decision_dates: [],
-		financial_coverage: [],
-		limitations: [],
-		missing_datasets: [],
-		suggested_window: suggestion,
-	};
-
-	it("reads a fully checked shorter window and keeps the original dates and version in the check", async () => {
-		const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ data: refused }));
-		vi.stubGlobal("fetch", fetchMock);
-		await expect(fetchBacktestHistoricalPreview(request)).resolves.toMatchObject({ suggested_window: suggestion });
-		const query = new URL(capturedRequest(fetchMock.mock.calls).url).searchParams;
-		expect(Object.fromEntries(query)).toMatchObject({
-			start_date: request.startDate,
-			end_date: request.endDate,
-			data_version_id: request.dataVersionId,
-			preview: "false",
-		});
-	});
-
-	it.each([
-		{ eligible: true },
-		{ preview_only: true },
-		{ data_version_id: "b".repeat(64) },
-		{ suggested_window: { ...suggestion, start_date: "2026-11-29" } },
-		{ suggested_window: { ...suggestion, end_date: "2026-12-08" } },
-		{ suggested_window: { ...suggestion, discarded_sessions: [] } },
-		{ suggested_window: { ...suggestion, discarded_sessions: ["2026-12-01"] } },
-		{ suggested_window: { ...suggestion, discarded_sessions: ["2026-12-08"] } },
-	])("rejects an unverified or out-of-window suggestion: %j", async (override) => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () => Response.json({ data: { ...refused, ...override } })),
-		);
-		await expect(fetchBacktestHistoricalPreview(request)).rejects.toThrow("规范数据覆盖响应无效");
-	});
-
-	it("submits the confirmed interval with the fixed version, original dates, and retry key", async () => {
+describe("single-track 5-block backtest submission transport", () => {
+	it("submits createBacktestRun with StrategySpec version, QueryClock, and retry key", async () => {
 		const fetchMock = vi.fn<typeof fetch>(async () =>
-			Response.json({ data: { run_id: "run-1", strategy_id: request.strategyId, status: "pending" } }, { status: 202 }),
+			Response.json({ data: { run_id: "run-1", strategy_id: "momentum", status: "pending" } }, { status: 202 }),
 		);
 		vi.stubGlobal("fetch", fetchMock);
 		await expect(
 			createBacktestRun({
-				...request,
+				strategyId: "momentum",
+				strategyVersion: 2,
 				idempotencyKey: "request-key",
+				startDate: "2026-11-30",
+				endDate: "2026-12-07",
+				asOfDate: "2026-12-07",
+				phase: "POST_CLOSE",
 				initialCash: 1_000_000,
-				confirmedWindow: { startDate: suggestion.start_date, endDate: suggestion.end_date },
 			}),
 		).resolves.toEqual({ runId: "run-1", status: "pending" });
 		const sent = capturedRequest(fetchMock.mock.calls);
 		expect(sent.headers.get("Idempotency-Key")).toBe("request-key");
-		await expect(sent.json()).resolves.toMatchObject({
-			start_date: request.startDate,
-			end_date: request.endDate,
-			data_version_id: request.dataVersionId,
-			confirmed_window: { start_date: suggestion.start_date, end_date: suggestion.end_date },
+		await expect(sent.json()).resolves.toEqual({
+			strategy_id: "momentum",
+			strategy_version: 2,
+			start_date: "2026-11-30",
+			end_date: "2026-12-07",
+			as_of_date: "2026-12-07",
+			phase: "POST_CLOSE",
+			initial_cash: 1_000_000,
 		});
 	});
 });
@@ -652,7 +597,7 @@ it("distinguishes audit-confirmed frequency mismatch, missing reports and zero f
 });
 
 describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-date, tearsheet)", () => {
-	it("submits createBacktestRun with full costConfig, confirmedWindow, and dataVersionId and rejects malformed responses", async () => {
+	it("submits createBacktestRun with full costConfig and QueryClock and rejects malformed responses", async () => {
 		let capturedBody: Record<string, unknown> | null = null;
 		vi.stubGlobal(
 			"fetch",
@@ -676,12 +621,10 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 			strategyVersion: 2,
 			startDate: "2024-01-01",
 			endDate: "2024-12-31",
+			asOfDate: "2024-12-31",
+			phase: "PRE_OPEN",
 			initialCash: 1_000_000,
-			allowExperimental: false,
-			historicalReconstruction: true,
 			idempotencyKey: "idem-cost-1",
-			dataVersionId: "snap-1",
-			confirmedWindow: { startDate: "2024-01-02", endDate: "2024-12-31" },
 			costConfig: {
 				commissionRate: 0.00025,
 				commissionMin: 5,
@@ -695,8 +638,8 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 		});
 		expect(created).toEqual({ runId: "bt-cost-1", status: "pending" });
 		expect(capturedBody).toMatchObject({
-			data_version_id: "snap-1",
-			confirmed_window: { start_date: "2024-01-02", end_date: "2024-12-31" },
+			as_of_date: "2024-12-31",
+			phase: "PRE_OPEN",
 			cost_config: {
 				commission_rate: 0.00025,
 				commission_min: 5,
@@ -720,7 +663,6 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 				startDate: "2024-01-01",
 				endDate: "2024-12-31",
 				initialCash: 1_000_000,
-				allowExperimental: false,
 				idempotencyKey: "idem-cost-2",
 			}),
 		).rejects.toThrow("回测提交响应无效");

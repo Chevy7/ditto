@@ -51,8 +51,8 @@ def test_fresh_runtime_creates_all_isolated_current_schemas(tmp_path: Path) -> N
         "paper_session",
     } <= tables
     assert "trade_intents" not in tables
-    assert (data_root / "features" / "technical" / "price").is_dir()
-    assert (data_root / "factors" / "factors_narrow").is_dir()
+    assert (data_root / "market" / "stock" / "bars" / "daily").is_dir()
+    assert not (data_root / "factors" / "factors_narrow").exists()
 
 
 def test_fresh_runtime_refuses_any_preexisting_payload(tmp_path: Path) -> None:

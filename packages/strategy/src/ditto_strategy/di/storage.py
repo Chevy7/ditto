@@ -6,17 +6,12 @@ from pathlib import Path
 
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
-    LegacyCompatDatabase,
     SQLitePool,
     WorkstationDatabase,
 )
 
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
-)
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
 )
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunCheckpointStore,
@@ -46,10 +41,6 @@ from ditto_strategy.storage.sqlite.strategy_run_store import (
     SQLiteStrategyRunReader,
     SQLiteStrategyRunWriter,
 )
-from ditto_strategy.storage.sqlite.strategy_spec_store import (
-    SQLiteStrategySpecReader,
-    SQLiteStrategySpecWriter,
-)
 from ditto_strategy.storage.sqlite.trial_counter import (
     SQLiteStrategyTrialCounterStore,
 )
@@ -65,24 +56,6 @@ class StrategyStorageProvider(Provider):
     """策略存储 Provider — SQLite 读写器与域服务装配."""
 
     scope = Scope.APP
-
-    @provide
-    def strategy_spec_reader(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> SQLiteStrategySpecReader:
-        """Legacy v1 strategy spec reader isolated from ``workstation.sqlite``."""
-        return SQLiteStrategySpecReader(legacy_db.pool)
-
-    @provide
-    def strategy_spec_writer(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> SQLiteStrategySpecWriter:
-        """Legacy v1 strategy spec writer isolated from ``workstation.sqlite``."""
-        writer = SQLiteStrategySpecWriter(legacy_db.pool)
-        writer.init_schema()
-        return writer
 
     @provide
     def strategy_artifact_reader(
@@ -141,26 +114,6 @@ class StrategyStorageProvider(Provider):
         if not workstation_db.schema_initialized:
             writer.init_schema()
         return writer
-
-    @provide
-    def strategy_catalog_service(
-        self,
-        strategy_spec_reader: SQLiteStrategySpecReader,
-        strategy_spec_writer: SQLiteStrategySpecWriter,
-    ) -> StrategyCatalogService:
-        """提供策略目录服务（含轻量状态与 active pointer）."""
-        return StrategyCatalogService(
-            reader=strategy_spec_reader,
-            writer=strategy_spec_writer,
-        )
-
-    @provide
-    def strategy_catalog_reader(
-        self,
-        catalog_service: StrategyCatalogService,
-    ) -> StrategyCatalogReader:
-        """将 StrategyCatalogService 注册为 StrategyCatalogReader Protocol."""
-        return catalog_service
 
     @provide
     def strategy_artifact_service(

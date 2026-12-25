@@ -3,30 +3,14 @@
 from __future__ import annotations
 
 import json
-import re
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 import typer
-from ditto_application.contracts.core import StrategySpecInfo
-from ditto_application.contracts.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
-)
-from ditto_application.exceptions import AppBuilderError
-from ditto_application.processes.materialization.orchestrator import (
-    DerivedMaterializationOrchestrator,
-)
 from ditto_application.processes.quality.types import L3CheckResult
-from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
-from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_apps.cli.commands.ops import app as ops_app
-from ditto_features.derived_types import MaterializationProfile
-from ditto_features.materialization.contracts import DerivedMaterializationResult
-from ditto_features.materialization.models import DerivedRunStatus
-from ditto_features.services import DerivedCatalogService
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
@@ -406,111 +390,6 @@ class TestDQCommand:
 
 
 @pytest.mark.unit
-class TestFactorMaterializeCommand:
-    """Ops factor-materialize 命令测试。"""
-
-    def _container(self, catalog: Any, orchestrator: Any) -> Any:
-        orchestrator._catalog_service = catalog
-        orchestrator.materialize_governed_factor.side_effect = lambda **kwargs: (
-            DerivedMaterializationOrchestrator.materialize_governed_factor(
-                orchestrator, **kwargs
-            )
-        )
-        container = MagicMock()
-        container.get.side_effect = lambda token: (
-            catalog if token is DerivedCatalogService else orchestrator
-        )
-        return container
-
-    def test_factor_materialize_registers_and_runs(
-        self,
-        runner: CliRunner,
-        mocker: MockerFixture,
-    ) -> None:
-        """#418: 注册→物化→JSON 回执；请求窗口绑定 CLI 参数."""
-        catalog = MagicMock()
-        catalog.get_spec.return_value = None
-        orchestrator = MagicMock()
-        orchestrator.materialize.return_value = DerivedMaterializationResult(
-            run_id="drv-test",
-            derived_id="momentum_1m",
-            version=1,
-            profile=MaterializationProfile.SERIES,
-            status=DerivedRunStatus.SUCCESS,
-            rows_written=42,
-            partitions_written=("2026",),
-            coverage_start="2026-06-01",
-            coverage_end="2026-09-30",
-        )
-        mocker.patch(
-            CONTAINER_PATH,
-            return_value=self._container(catalog, orchestrator),
-        )
-
-        result = runner.invoke(
-            app,
-            [
-                "ops",
-                "factor-materialize",
-                "--data-version-id",
-                "1" * 64,
-                "momentum_1m",
-                "--start",
-                "2026-06-01",
-                "--end",
-                "2026-09-30",
-            ],
-        )
-
-        assert result.exit_code == 0
-        payload = json.loads(result.output)
-        registration = payload["registration"]
-        assert registration["derived_id"] == "momentum_1m"
-        assert registration["version"] == 1
-        assert registration["action"] == "registered"
-        assert re.fullmatch(r"[0-9a-f]{64}", registration["spec_hash"])
-        assert payload["run"]["rows_written"] == 42
-        request = orchestrator.materialize.call_args.args[0]
-        assert request.source_snapshot_id == "canonical:" + "1" * 64
-        assert request.derived_id == "momentum_1m"
-        assert request.request_start == "2026-06-01"
-        assert request.request_end == "2026-09-30"
-
-    def test_factor_materialize_domain_error_exits_nonzero(
-        self,
-        runner: CliRunner,
-        mocker: MockerFixture,
-    ) -> None:
-        """注册拒绝（非治理因子）退出码 1 且错误可见."""
-        catalog = MagicMock()
-        catalog.get_spec.return_value = None
-        orchestrator = MagicMock()
-        mocker.patch(
-            CONTAINER_PATH,
-            return_value=self._container(catalog, orchestrator),
-        )
-
-        result = runner.invoke(
-            app,
-            [
-                "ops",
-                "factor-materialize",
-                "--data-version-id",
-                "1" * 64,
-                "momentum_3m",
-                "--start",
-                "2026-06-01",
-                "--end",
-                "2026-09-30",
-            ],
-        )
-
-        assert result.exit_code == 1
-        assert "物化失败" in (result.output + str(result.stderr or ""))
-        orchestrator.materialize.assert_not_called()
-
-
-@pytest.mark.unit
 class TestReconcileCommand:
     """#438：reconcile 数据集门禁（adj_factor 放开, 其它拒绝）."""
 
@@ -551,52 +430,3 @@ class TestReconcileCommand:
             )
             # 门禁通过(进入容器装配阶段, 组装失败即说明未被门禁拒绝)
             assert "暂不支持" not in result.output
-
-
-def test_verify_publications_checks_active_consumers_and_exits_on_gaps(
-    runner: CliRunner, mocker: MockerFixture
-) -> None:
-    day = date(2026, 11, 20)
-    active = [
-        StrategySpecInfo("finance", "Finance", {}, version=2),
-        StrategySpecInfo("etf", "ETF", {}, version=1),
-    ]
-    catalog = mocker.Mock(spec=StrategyQueryFacade)
-    catalog.list_specs.return_value = [*active, StrategySpecInfo("draft", "Draft", {})]
-    catalog.get_active_published.side_effect = {s.strategy_id: s for s in active}.get
-    coverage = mocker.Mock(spec=BacktestHistoricalCoverageQuery)
-    coverage.read.side_effect = [
-        BacktestPublicationCoverage(
-            "a" * 64,
-            "csi_a_share",
-            day,
-            day,
-            reason="required inputs are missing",
-            missing_datasets=("balance_sheet",),
-        ),
-        AppBuilderError("no ETF publication"),
-    ]
-    container = mocker.Mock()
-    container.get.side_effect = {
-        StrategyQueryFacade: catalog,
-        BacktestHistoricalCoverageQuery: coverage,
-    }.get
-    mocker.patch(
-        "ditto_apps.cli.commands.ops.make_app_container", return_value=container
-    )
-    result = runner.invoke(
-        app, ["ops", "verify-publications", "--date", day.isoformat()]
-    )
-    assert result.exit_code == 1
-    payload = json.loads(result.stdout)
-    assert payload["status"] == "blocked"
-    assert [item["strategy_id"] for item in payload["strategies"]] == ["finance", "etf"]
-    assert payload["strategies"][0]["missing_datasets"] == ["balance_sheet"]
-    assert payload["strategies"][1]["reason"] == "no ETF publication"
-    assert [call.args[0] for call in coverage.read.call_args_list] == [
-        BacktestPublicationRequest(
-            s.strategy_id, s.version, start_date=day, end_date=day
-        )
-        for s in active
-    ]
-    container.close.assert_called_once()

@@ -40,8 +40,8 @@ from fastapi.testclient import TestClient
 class _NoStrategyVersions:
     """Reader port stub: this test files no judgment strategy references."""
 
-    def get_spec(self, strategy_id: str, version: int | None = None) -> None:
-        return None
+    def get(self, strategy_id: str, *, version: int | None = None) -> None:
+        del strategy_id, version
 
 
 def _app(path: Path) -> tuple[FastAPI, SQLitePool]:

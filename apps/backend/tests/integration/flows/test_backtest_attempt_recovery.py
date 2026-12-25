@@ -5,8 +5,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 from contextlib import closing
-from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -20,16 +19,22 @@ from ditto_apps.jobs.flows.backtest import BacktestFlowRequest
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.lineage.contracts import DataLineageReader
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import ConfigInitCoordinator, InitScope
-from ditto_strategy.services.strategy_catalog_service import (
-    StrategyCatalogService,
+from ditto_strategy.specs.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpec,
+    UniverseMaskBlock,
 )
+from ditto_strategy.specs.store import StrategySpecStorePort
 from packages.application.tests.lake_v2_test_support import (
     write_etf_bars,
     write_index_bars,
@@ -153,45 +158,73 @@ def _seed_lake_backtest_inputs() -> str:
             ],
         )
 
-        with create_strategy_bundle() as bundle:
-            assert bundle.seed_bootstrap is not None
-            bundle.seed_bootstrap.run()
-        catalog = container.get(StrategyCatalogService)
-        original = catalog.get_spec("seed_etf_industry_rotation", 1)
-        assert original is not None
-        catalog.save_spec(
-            replace(
-                original,
-                version=2,
-                parent_version=1,
-                created_at="2026-11-09T00:00:00Z",
-            ),
-            state="draft",
+        now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
+        spec_store = container.get(StrategySpecStorePort)
+        spec_store.save(
+            StrategySpec(
+                strategy_id="seed_etf_industry_rotation",
+                version=1,
+                name="ETF 行业轮动-恢复验收",
+                description="5-block attempt recovery fixture",
+                universe=UniverseMaskBlock(
+                    asset_class="etf",
+                    instrument_ids=(2_001_001, 2_001_002, 2_001_004),
+                    exclude_st=False,
+                    exclude_suspended=True,
+                    min_listing_days=0,
+                    exclude_one_word_limit=False,
+                    min_adv_20d=0.0,
+                ),
+                alpha=AlphaRankingBlock(
+                    factors=(
+                        AlphaFactorTerm(
+                            name="mom_10d",
+                            expression="ts_slope(etf.close, 10)",
+                            weight=1.0,
+                            direction="desc",
+                        ),
+                    ),
+                    holding_period=5,
+                    top_k=2,
+                ),
+                regime=RegimeExitBlock(),
+                allocation=AllocationRebalanceBlock(
+                    allocation_method="equal_weight",
+                    rebalance_freq="weekly",
+                    enter_rank=2,
+                    exit_rank=3,
+                ),
+                execution=ExecutionAssumptionsBlock(),
+                state="active",
+                created_at=now,
+                updated_at=now,
+            )
         )
         return container.get(LakeMarketReader).version_id("etf_bar_daily")
 
 
 def _execution_facts(run_id: str):
     with closing(make_app_container()) as container:
-        audit = container.get(ExecutionAuditService).query(run_id=run_id)
-        lineage = container.get(DataLineageReader).list_events_for_run(run_id)
-        return audit, lineage
+        return container.get(ExecutionAuditService).query(run_id=run_id)
 
 
 def _assert_relocated_report(
-    root: Path, request: BacktestFlowRequest, version: str, patch: pytest.MonkeyPatch
+    root: Path, request: BacktestFlowRequest, _version: str, patch: pytest.MonkeyPatch
 ) -> None:
     relocated = root / "relocated"
     (root / "state").rename(relocated)
     patch.setenv("DITTO_STATE_ROOT", str(relocated))
-    patch.setenv("SQLITE_PATH", str(relocated / "metadata/metadata.sqlite"))
+    patch.setenv(
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        str(relocated / "workstation/workstation.sqlite"),
+    )
     with closing(make_app_container()) as container:
         product = container.get(BacktestQueryFacade)
         assert product.get_report(request.run_id) is not None
         assert product.get_nav_series(request.run_id)
         saved = product.get_request(request.run_id)
         assert saved is not None
-        assert saved["data_version_id"] == version
+        assert saved["start_date"] == request.start_date
 
 
 def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> None:
@@ -227,8 +260,6 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
             "start_date": "2014-10-13",
             "end_date": "2014-11-07",
             "initial_cash": 250_000.0,
-            "historical_reconstruction": True,
-            "data_version_id": version,
         }
         headers = {"Idempotency-Key": "http-recovery-original"}
         response = client.post("/api/v1/backtests/runs", json=body, headers=headers)
@@ -300,7 +331,11 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
     with TemporaryDirectory(dir="/tmp", prefix="ditto-workbench-attempt-") as root:
         monkeypatch.setenv("DITTO_ACCEPTANCE_DATA_ROOT", root)
         monkeypatch.setenv("DITTO_STATE_ROOT", f"{root}/state")
-        monkeypatch.setenv("SQLITE_PATH", f"{root}/state/metadata/metadata.sqlite")
+        monkeypatch.delenv("SQLITE_PATH", raising=False)
+        monkeypatch.setenv(
+            "DITTO_WORKSTATION_SQLITE_PATH",
+            f"{root}/state/workstation/workstation.sqlite",
+        )
         version = _seed_lake_backtest_inputs()
         context = multiprocessing.get_context("spawn")
         receipt = Path(root) / "http-run-id"
@@ -313,9 +348,8 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
         first = _workbench_attempt(run_id)
         assert first is not None
         assert first.previous_state_id == ""
-        audit, lineage = _execution_facts(run_id)
+        audit = _execution_facts(run_id)
         assert audit
-        assert len(lineage) == 1
 
         expected = "cancelled" if fault == "cancel" else "completed"
         # Simulate two restarts racing to recover the same interrupted run.
@@ -335,7 +369,7 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
         else:
             # An installed report is registered as-is, and cancelled runs stay terminal.
             assert final == first
-        assert _execution_facts(run_id) == (audit, lineage)
+        assert _execution_facts(run_id) == audit
         if expected == "completed":
             original = BacktestFlowRequest(
                 run_id=run_id,

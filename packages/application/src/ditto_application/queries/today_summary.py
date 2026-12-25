@@ -31,7 +31,6 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
 )
 from ditto_portfolio.daily_pnl import compute_daily_pnl_reconciliation
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import (
@@ -361,7 +360,6 @@ class TodayStrategyDeps:
 
     strategy_run_store: _StrategyRunListPort | None = None
     strategy_artifacts: StrategyArtifactService | None = None
-    strategy_catalog: StrategyCatalogReader | None = None
     strategy_store: StrategySpecStorePort | None = None
     signal_store: EodSignalStorePort | None = None
 
@@ -385,7 +383,6 @@ class TodaySummaryQueryService:
         deps = strategy_deps if strategy_deps is not None else TodayStrategyDeps()
         self._strategy_runs = deps.strategy_run_store
         self._strategy_artifacts = deps.strategy_artifacts
-        self._strategy_catalog = deps.strategy_catalog
         self._strategy_store = deps.strategy_store
         self._signal_store = deps.signal_store
         self._exchange = lake_query.exchange
@@ -1134,9 +1131,9 @@ class TodaySummaryQueryService:
         return self._parse_iso_day(raw_date), target_count
 
     def _resolve_strategy_name(self, strategy_id: str) -> str:
-        if self._strategy_catalog is None:
+        if self._strategy_store is None:
             return strategy_id
-        spec = self._strategy_catalog.get_spec(strategy_id)
+        spec = self._strategy_store.get(strategy_id)
         return spec.name if spec is not None and spec.name else strategy_id
 
     @staticmethod

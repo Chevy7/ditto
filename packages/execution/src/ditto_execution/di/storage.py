@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
-    LegacyCompatDatabase,
     SQLiteClient,
     WorkstationDatabase,
 )
@@ -12,7 +11,6 @@ from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.contracts import (
-    BrokerEventDataPort,
     MarketWorkspaceStorePort,
     SignalExecutionPlanStorePort,
 )
@@ -20,10 +18,6 @@ from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_execution.storage.sqlite.broker_events import (
-    BROKER_EVENTS_DDL,
-    SqliteBrokerEventStore,
-)
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.reconciliation import SQLiteRepairWorkflowStore
 from ditto_execution.storage.sqlite.schema import (
@@ -113,18 +107,6 @@ class ExecutionStorageProvider(Provider):
             sqlite_client,
             ensure_schema=not database.schema_initialized,
         )
-
-    @provide
-    def broker_event_data_port(
-        self,
-        legacy_db: LegacyCompatDatabase,
-    ) -> BrokerEventDataPort:
-        """Legacy broker event store isolated from ``workstation.sqlite``."""
-        client = SQLiteClient(legacy_db.pool)
-        if not legacy_db.schema_initialized:
-            client.executescript(BROKER_EVENTS_DDL)
-            client.commit()
-        return SqliteBrokerEventStore(client)
 
     @provide
     def signal_execution_plan_store(

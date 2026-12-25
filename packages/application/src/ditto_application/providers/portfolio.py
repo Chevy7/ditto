@@ -15,7 +15,6 @@ from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_features.panel.pipeline import FactorLabService
 from ditto_portfolio.account_ledger import AccountEventJournalPort
-from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -109,13 +108,13 @@ class AppPortfolioQueryProvider(Provider):
     def strategy_signal_suggestion_query(
         self,
         sessions: PaperSessionStorePort,
-        catalog: StrategyCatalogReader,
+        strategy_store: StrategySpecStorePort,
         artifacts: StrategyArtifactService,
     ) -> StrategySignalSuggestionQuery:
         """Replay one bound strategy version's signals as order suggestions."""
         return StrategySignalSuggestionQuery(
             sessions=sessions,
-            catalog=catalog,
+            strategy_store=strategy_store,
             artifacts=artifacts,
         )
 
