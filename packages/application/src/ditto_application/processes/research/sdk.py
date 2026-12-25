@@ -81,6 +81,7 @@ from ditto_strategy.di.storage import (
 )
 from ditto_strategy.specs.models import StrategySpec
 
+from ditto_application.contracts.core import CostConfig
 from ditto_application.exceptions import AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
@@ -354,11 +355,13 @@ class ResearchWorkspace:
         end_date: date | str,
         as_of_date: date | str | None = None,
         initial_cash: float = 1_000_000.0,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        cost_config: CostConfig | None = None,
     ) -> BacktestReport:
         """Execute an isolated, realistic Track 2 A-share/ETF backtest."""
         start = _parse_date(start_date)
         end = _parse_date(end_date)
-        cutoff = _parse_date(as_of_date) if as_of_date is not None else end
+        parsed_as_of = _parse_date(as_of_date) if as_of_date is not None else None
         dual_speed = DualSpeedBacktestService(
             panel_builder=self._panel_builder,
             trial_counter_store=(
@@ -371,8 +374,10 @@ class ResearchWorkspace:
                 spec=spec,
                 start_date=start,
                 end_date=end,
-                as_of_date=cutoff,
+                as_of_date=parsed_as_of,
                 initial_cash=initial_cash,
+                phase=phase,
+                cost_config=cost_config,
             ),
             lake_market=self._lake_market,
             dual_speed=dual_speed,
@@ -543,6 +548,8 @@ def backtest_track2(
     end_date: date | str,
     as_of_date: date | str | None = None,
     initial_cash: float = 1_000_000.0,
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+    cost_config: CostConfig | None = None,
 ) -> BacktestReport:
     """Convenience wrapper: execute an isolated Track 2 backtest over Lake v2."""
     return open_research_workspace(data_root).backtest_track2(
@@ -551,6 +558,8 @@ def backtest_track2(
         end_date=end_date,
         as_of_date=as_of_date,
         initial_cash=initial_cash,
+        phase=phase,
+        cost_config=cost_config,
     )
 
 

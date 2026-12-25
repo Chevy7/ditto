@@ -350,7 +350,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 | 禁止（静态门禁直接阻断） | 推荐（明确领域职责命名） |
 |---|---|
-| `utils/ticker_utils.py` / `utils/timezone_utils.py` | `ticker_format.py` / `market_timezone.py` |
+| `utils/ticker_utils.py` / `utils/timezone_utils.py` | `identifier.py` / `market_timezone.py` |
 | `models/common.py` | `models/envelope.py` / `models/taxonomy.py` |
 | `tushare/utils/http_utils.py` | `tushare/transport/gateway_response.py` |
 | `helpers/adjustment.py` | `adjustment.py` |

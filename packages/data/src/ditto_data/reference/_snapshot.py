@@ -184,26 +184,13 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
             ),
         )
 
-    inst_cols = {
-        str(r["name"]) for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
-    }
-    inst_sql = (
-        """
+    inst_sql = """
         SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
                board, market_region, currency, par_value,
                list_date, delist_date, is_active
         FROM instrument
         ORDER BY instrument_id ASC
         """
-        if "par_value" in inst_cols
-        else """
-        SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
-               board, market_region, currency, NULL AS par_value,
-               list_date, delist_date, is_active
-        FROM instrument
-        ORDER BY instrument_id ASC
-        """
-    )
     instruments: dict[int, InstrumentMasterRow] = {}
     summaries: dict[int, InstrumentSummary] = {}
     vendor_code_to_id: dict[str, int] = {}

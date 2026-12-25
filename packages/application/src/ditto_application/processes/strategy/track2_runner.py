@@ -1989,6 +1989,23 @@ type _PostMetrics = tuple[
 ]
 
 
+def _resolve_effective_execution_mode(
+    spec: StrategySpec,
+    cost_config: CostConfig | None,
+) -> tuple[Literal["close", "next_open", "next_vwap"], float]:
+    eff_price_mode: Literal["close", "next_open", "next_vwap"] = (
+        cost_config.price_mode
+        if (cost_config is not None and cost_config.price_mode is not None)
+        else spec.execution.price_mode
+    )
+    eff_max_adv = (
+        cost_config.max_adv_participation
+        if (cost_config is not None and cost_config.max_adv_participation is not None)
+        else spec.execution.max_adv_participation
+    )
+    return eff_price_mode, eff_max_adv
+
+
 def _make_post_metrics_evaluator(
     *,
     t0: float,
@@ -2147,21 +2164,8 @@ def run_strategy_track2(
             "trial_note": trial_note,
         }
 
-    eff_price_mode: Literal["close", "next_open", "next_vwap"] = (
-        request.cost_config.price_mode
-        if (
-            request.cost_config is not None
-            and request.cost_config.price_mode is not None
-        )
-        else spec.execution.price_mode
-    )
-    eff_max_adv = (
-        request.cost_config.max_adv_participation
-        if (
-            request.cost_config is not None
-            and request.cost_config.max_adv_participation is not None
-        )
-        else spec.execution.max_adv_participation
+    eff_price_mode, eff_max_adv = _resolve_effective_execution_mode(
+        spec, request.cost_config
     )
     service_cfg = BacktestServiceConfig(
         strategy_id=spec.strategy_id,
@@ -2260,11 +2264,12 @@ def run_strategy_track2_isolated(
 ) -> BacktestReport:
     """Run an isolated in-memory Track 2 backtest with ZERO DB/artifact/trial writes."""
     spec = request.spec
-    effective_as_of = request.as_of_date or request.end_date
-    cutoff = min(request.end_date, effective_as_of)
-    if cutoff < request.start_date:
-        raise AppCommandError("as_of_date/end_date cannot precede start_date")
-    clock = QueryClock.post_close(effective_as_of)
+    clock, cutoff = resolve_backtest_clock_cutoff(
+        request.start_date,
+        request.end_date,
+        as_of_date=request.as_of_date,
+        phase=request.phase,
+    )
 
     causal = _build_causal_context(
         spec=spec,
@@ -2280,6 +2285,7 @@ def run_strategy_track2_isolated(
         clock=clock,
         initial_cash=request.initial_cash,
         lake_market=lake_market,
+        cost_config=request.cost_config,
         paid_rights_bundle=(
             (request.paid_rights, request.paid_rights_policy)
             if request.paid_rights
@@ -2299,18 +2305,24 @@ def run_strategy_track2_isolated(
         causal=causal,
         counters=counters,
     )
+    eff_price_mode, eff_max_adv = _resolve_effective_execution_mode(
+        spec, request.cost_config
+    )
     service_cfg = BacktestServiceConfig(
         strategy_id=spec.strategy_id,
         strategy_version=str(spec.version),
         run_id=run_id,
+        parent_run_id=request.parent_run_id,
+        code_version=request.code_version,
         start_date=request.start_date.isoformat(),
         end_date=cutoff.isoformat(),
         initial_cash=request.initial_cash,
+        benchmark_id=env.benchmark_id,
         rebalance_freq="daily",
         execution_delay=1,
         knowledge_lag_days=0,
-        price_mode=spec.execution.price_mode,
-        max_adv_participation=spec.execution.max_adv_participation,
+        price_mode=eff_price_mode,
+        max_adv_participation=eff_max_adv,
         spec_hash=canonical_hex,
         base_spec_hash=canonical_hex,
         parameter_hash=param_hash,
