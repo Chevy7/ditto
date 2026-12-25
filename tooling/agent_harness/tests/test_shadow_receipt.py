@@ -571,11 +571,52 @@ def test_compaction_preserves_hashing_debt_and_semantic_corruption_invalidates(
     assert s_comp["net_critical_path_saved_ms"] == -9_300
     assert s_comp["promotion_gate_ready"] is False
 
-    # Semantic v1 log corruption (e.g. shadow_hit_confirmed + actual_ok=false or
-    # negative hashing_overhead_ms or compact discrepancy:true) writes durable
-    # sentinel and stays permanently invalidated even across compaction + state delete!
+    # Semantic v1 log corruption (including unhashable list/dict miss_reason,
+    # truncated shadow_hit_confirmed missing scope/miss_reason, execution_skipped=True,
+    # shadow_hit_confirmed + actual_ok=false, negative hashing_overhead_ms, or compact
+    # discrepancy:true) never raises TypeError in summarize_shadow_receipts, never
+    # credits saved_ms/code_hits, writes durable sentinel with non-null reason, and
+    # stays permanently invalidated even across compaction + state delete!
     for idx, bad_record in enumerate(
         (
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "miss_reason": [],
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 0,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "miss_reason": {},
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "scope": "full",
+                "verdict": "shadow_hit_confirmed",
+                "miss_reason": "",
+                "predicted_hit": True,
+                "actual_ok": True,
+                "discrepancy": False,
+                "execution_skipped": True,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
             {
                 "schema": shadow_receipt.SCHEMA,
                 "verdict": "shadow_hit_confirmed",
@@ -609,12 +650,25 @@ def test_compaction_preserves_hashing_debt_and_semantic_corruption_invalidates(
         (sem_cache / "shadow_receipts.jsonl").write_text(
             json.dumps(bad_record, separators=(",", ":")) + "\n", encoding="utf-8"
         )
+        s_before = shadow_receipt.summarize_shadow_receipts(sem_repo)
+        assert s_before["scheme_invalidated"] is True
+        assert s_before["potential_saved_ms"] == 0
+        assert s_before["promotion_gate_ready"] is False
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(shadow_receipt, "_KEEP_TAIL_LINES", 2)
             mp.setattr(shadow_receipt, "_MAX_LOG_BYTES", 1_800)
             for _ in range(5):
                 _observe_run(sem_repo, ok=True, duration_ms=500)
-        assert (sem_cache / "shadow_receipt_invalidated.json").is_file()
+        sentinel_file = sem_cache / "shadow_receipt_invalidated.json"
+        assert sentinel_file.is_file()
+        sentinel_payload = json.loads(sentinel_file.read_text("utf-8"))
+        assert isinstance(sentinel_payload.get("reason"), str)
+        assert sentinel_payload["reason"]
+        state_payload = json.loads(
+            (sem_cache / "shadow_receipt_state.json").read_text("utf-8")
+        )
+        assert isinstance(state_payload.get("invalidated_at"), str)
+        assert isinstance(state_payload.get("invalidated_reason"), str)
         (sem_cache / "shadow_receipt_state.json").unlink(missing_ok=True)
         s_sem = shadow_receipt.summarize_shadow_receipts(sem_repo)
         assert s_sem["scheme_invalidated"] is True

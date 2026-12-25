@@ -699,33 +699,72 @@ def _non_negative_int(val: object) -> tuple[int, bool]:
     return 0, False
 
 
+def _record_envelope_valid(
+    entry: Mapping[str, Any], *, hash_valid: bool, pot_valid: bool
+) -> bool:
+    scope = entry.get("scope")
+    code_d = entry.get("code_digest")
+    return (
+        entry.get("schema") == SCHEMA
+        and isinstance(scope, str)
+        and bool(scope)
+        and isinstance(entry.get("miss_reason"), str)
+        and isinstance(entry.get("predicted_hit"), bool)
+        and isinstance(entry.get("actual_ok"), bool)
+        and isinstance(entry.get("discrepancy"), bool)
+        and entry.get("execution_skipped") is False
+        and (code_d is None or (isinstance(code_d, str) and bool(code_d)))
+        and hash_valid
+        and pot_valid
+    )
+
+
 def _classify_summary_record(entry: Mapping[str, Any]) -> _ClassifiedRecord:
     """Single authoritative validator/classifier for one shadow JSONL record."""
     actual_ok = entry.get("actual_ok")
     discrepancy = entry.get("discrepancy")
+    predicted_hit = entry.get("predicted_hit")
+    verdict = entry.get("verdict")
+    raw_miss = entry.get("miss_reason")
+    eff_miss = raw_miss if isinstance(raw_miss, str) else ""
     hash_ms, hash_valid = _non_negative_int(entry.get("hashing_overhead_ms"))
     pot_ms, pot_valid = _non_negative_int(entry.get("potential_saved_ms"))
-    corrupt = not (
-        isinstance(actual_ok, bool)
-        and isinstance(discrepancy, bool)
-        and hash_valid
-        and pot_valid
-    )
-    verdict = entry.get("verdict")
-    miss_reason = entry.get("miss_reason")
+    env_ok = _record_envelope_valid(entry, hash_valid=hash_valid, pot_valid=pot_valid)
+
     if discrepancy is True or verdict == "shadow_hit_false_positive":
+        fp_ok = (
+            env_ok
+            and verdict == "shadow_hit_false_positive"
+            and actual_ok is False
+            and discrepancy is True
+            and predicted_hit is True
+            and eff_miss == ""
+            and pot_ms == 0
+        )
         return _ClassifiedRecord(
-            "false_positive", hash_ms, 0, None, False, True, corrupt
+            "false_positive", hash_ms, 0, None, False, True, not fp_ok
         )
     if verdict == "shadow_hit_confirmed":
         if actual_ok is not True:
             return _ClassifiedRecord(
                 "false_positive", hash_ms, 0, None, False, True, True
             )
-        kind, saved_ms, resets = "hit", pot_ms, False
+        hit_ok = (
+            env_ok and discrepancy is False and predicted_hit is True and eff_miss == ""
+        )
+        corrupt = not hit_ok
+        kind, saved_ms, resets = "hit", (pot_ms if hit_ok else 0), corrupt
     elif verdict == "miss":
-        is_clean_abort = miss_reason == "aborted" and actual_ok is False
-        invalid_miss = miss_reason in {"corrupt_state", "scheme_invalidated"}
+        miss_ok = (
+            env_ok
+            and discrepancy is False
+            and predicted_hit is False
+            and bool(eff_miss)
+            and pot_ms == 0
+        )
+        corrupt = not miss_ok
+        is_clean_abort = miss_ok and eff_miss == "aborted" and actual_ok is False
+        invalid_miss = eff_miss in {"corrupt_state", "scheme_invalidated"}
         resets = corrupt or invalid_miss or (actual_ok is False and not is_clean_abort)
         kind, saved_ms = "miss", 0
     else:
@@ -738,7 +777,7 @@ def _classify_summary_record(entry: Mapping[str, Any]) -> _ClassifiedRecord:
         and not resets
         and actual_ok is True
         and non_skills
-        and miss_reason not in _NON_CANDIDATE_MISS_REASONS
+        and eff_miss not in _NON_CANDIDATE_MISS_REASONS
         and isinstance(code_d, str)
         and bool(code_d)
     )
@@ -831,6 +870,9 @@ def _has_durable_invalidation(
     cache_dir: Path, state: Mapping[str, Any], state_corrupt: bool
 ) -> bool:
     if state_corrupt or bool(state.get("scheme_invalidated")):
+        return True
+    raw_arch = state.get("archived_totals")
+    if isinstance(raw_arch, dict) and int(raw_arch.get("false_positives", 0)) > 0:
         return True
     if (cache_dir / _INVALIDATED_FILE).exists():
         return True
@@ -1046,7 +1088,8 @@ def _early_miss_reason(ctx: _EvalContext) -> str | None:
 def _mark_invalidated(state: dict[str, Any], ctx: _EvalContext) -> None:
     state["receipts"].clear()
     state["scheme_invalidated"] = True
-    state.setdefault("invalidated_at", ctx.now_iso)
+    if not state.get("invalidated_at"):
+        state["invalidated_at"] = ctx.now_iso
     if not state.get("invalidated_reason"):
         state["invalidated_reason"] = (
             "corrupt persisted shadow state/log"
@@ -1349,11 +1392,12 @@ class ShadowObserver:
                     if rollup.corrupt_or_invalid:
                         state["receipts"].clear()
                         state["scheme_invalidated"] = True
-                        state.setdefault("invalidated_at", now_iso)
-                        state.setdefault(
-                            "invalidated_reason",
-                            "corrupt or discrepant shadow log record",
-                        )
+                        if not state.get("invalidated_at"):
+                            state["invalidated_at"] = now_iso
+                        if not state.get("invalidated_reason"):
+                            state["invalidated_reason"] = (
+                                "corrupt or discrepant shadow log record"
+                            )
                         write_sentinel = True
                 if write_sentinel and not sentinel_path.exists():
                     _atomic_write_json(
@@ -1383,8 +1427,14 @@ def _read_summary_snapshot(
             records, log_corrupt = _scan_log_records(cache_dir / _LOG_FILE)
             sentinel = (cache_dir / _INVALIDATED_FILE).exists()
             return state, state_corrupt, records, log_corrupt, sentinel
-    except (OSError, ValueError, TimeoutError):
-        return _empty_state(invalidated=True), True, [], True, False
+    except (OSError, ValueError, TypeError, TimeoutError):
+        return (
+            _empty_state(invalidated=True, reason="unreadable shadow snapshot"),
+            True,
+            [],
+            True,
+            False,
+        )
 
 
 def _seed_archived_counters(
