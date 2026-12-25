@@ -33,7 +33,12 @@ from ditto_application.queries.ingestion_status import (
 )
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_kernel.exceptions import DittoError
-from ditto_platform.foundation import get_environment
+from ditto_platform.foundation import (
+    WorkstationDatabase,
+    atomic_bytes_write,
+    get_environment,
+    json_dumps_bytes,
+)
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
     backup_database,
@@ -950,6 +955,140 @@ def reset_trial_counters(
             )
         except DittoError as exc:
             typer.secho(f"归零失败: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from exc
+        finally:
+            container.close()
+
+
+@app.command("purge-legacy-backtest-runs")
+def purge_legacy_backtest_runs(
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="覆盖工作站 state_root (默认使用运行时配置)",
+    ),
+    reason: str = typer.Option(
+        "local_228_g2_pre_5block_legacy_purge",
+        "--reason",
+        help="清理审计原因标签 (写入归档快照)",
+    ),
+    archive_dir: Path | None = typer.Option(
+        None,
+        "--archive-dir",
+        help="归档快照输出目录 (默认 <state_root>/backups/legacy_backtest_purges)",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="确认先导出归档快照再原子清理前 5 积木时代的旧 backtest_run/artifact 记录",
+    ),
+) -> None:
+    """归档并原子清空 workstation.sqlite 中非 Track 2 5 积木的旧开发期回测记录（G2）."""
+    if not yes:
+        output_json_dict(
+            {
+                "status": "confirmation_required",
+                "message": "Pass --yes to archive and purge pre-5-block backtest runs.",
+            }
+        )
+        raise typer.Exit(2)
+    scope = (
+        override_state_root(state_root.expanduser().resolve())
+        if state_root is not None
+        else nullcontext()
+    )
+    with scope:
+        resolved_paths = load_runtime_paths(get_environment())
+        out_dir = archive_dir or (
+            resolved_paths.state_root / "backups" / "legacy_backtest_purges"
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.datetime.now(datetime.UTC)
+        stamp = now.strftime("%Y%m%dT%H%M%SZ")
+        archive_path = out_dir / f"legacy_backtest_runs_{stamp}.json"
+        container = make_app_container()
+        try:
+            db = container.get(WorkstationDatabase)
+            conn = db.pool.get_connection()
+            legacy_runs = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM backtest_run "
+                    "WHERE COALESCE(json_extract(config_json, '$.engine_track'), '') "
+                    "!= 'track2' "
+                    "ORDER BY started_at ASC, run_id ASC"
+                ).fetchall()
+            ]
+            run_ids = [str(row["run_id"]) for row in legacy_runs]
+            legacy_artifacts: list[dict[str, object]] = []
+            if run_ids:
+                placeholders = ",".join("?" for _ in run_ids)
+                legacy_artifacts = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM backtest_artifact "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders}) ORDER BY artifact_id ASC",
+                        run_ids,
+                    ).fetchall()
+                ]
+            snapshot_payload = {
+                "purged_at": now.isoformat(),
+                "reason": reason,
+                "purged_run_count": len(legacy_runs),
+                "purged_artifact_count": len(legacy_artifacts),
+                "runs": legacy_runs,
+                "artifacts": legacy_artifacts,
+            }
+            atomic_bytes_write(
+                json_dumps_bytes(snapshot_payload, indent=2, sort_keys=True),
+                archive_path,
+            )
+            purged_checkpoints = 0
+            purged_audits = 0
+            purged_batches = 0
+            if run_ids:
+                placeholders = ",".join("?" for _ in run_ids)
+                with conn:
+                    conn.execute(
+                        "DELETE FROM backtest_artifact "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    )
+                    purged_checkpoints = conn.execute(
+                        "DELETE FROM backtest_run_checkpoint "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).rowcount
+                    purged_batches = conn.execute(
+                        "DELETE FROM backtest_audit_batch "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).rowcount
+                    purged_audits = conn.execute(
+                        "DELETE FROM execution_audit "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).rowcount
+                    conn.execute(
+                        "DELETE FROM backtest_run "  # noqa: S608
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    )
+            output_json_dict(
+                {
+                    "status": "purged",
+                    "reason": reason,
+                    "purged_at": now.isoformat(),
+                    "archived_snapshot_path": str(archive_path),
+                    "purged_run_count": len(legacy_runs),
+                    "purged_artifact_count": len(legacy_artifacts),
+                    "purged_checkpoint_count": purged_checkpoints,
+                    "purged_audit_batch_count": purged_batches,
+                    "purged_execution_audit_count": purged_audits,
+                }
+            )
+        except DittoError as exc:
+            typer.secho(f"清理失败: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc
         finally:
             container.close()

@@ -192,7 +192,6 @@ class TestCostConfigMapping:
             start_date=body.start_date,
             end_date=body.end_date,
             initial_cash=body.initial_cash,
-            parameter_overrides=tuple(body.parameter_overrides),
             cost_config=None,
         )
         assert command.cost_config is None
@@ -219,7 +218,6 @@ class TestCostConfigMapping:
             start_date=body.start_date,
             end_date=body.end_date,
             initial_cash=body.initial_cash,
-            parameter_overrides=tuple(body.parameter_overrides),
             cost_config=CostConfig(
                 commission_rate=cost_cfg.commission_rate,
                 commission_min=cost_cfg.commission_min,
@@ -304,16 +302,16 @@ class TestTriggerBacktestCostConfigRoute:
         command = mock_run_handler.handle.call_args.args[0]
         assert command.strategy_version == 3
         assert command.cost_config is None
-        assert command.allow_experimental_data is False
+        assert command.phase == "POST_CLOSE"
 
     @pytest.mark.asyncio
-    async def test_trigger_with_experimental_data_opt_in_handler_receives_flag(
+    async def test_trigger_with_query_clock_handler_receives_clock(
         self,
         mock_run_handler: MagicMock,
     ) -> None:
-        """显式 maturity opt-in 透传到 backtest run command."""
+        """显式 QueryClock (as_of_date + phase) 透传到 backtest run command."""
         mock_run_handler.handle.return_value = MagicMock(
-            run_id="run-exp",
+            run_id="run-clock",
             strategy_id="stock-research",
             status="pending",
             cost_config=None,
@@ -323,14 +321,16 @@ class TestTriggerBacktestCostConfigRoute:
                 strategy_id="stock-research",
                 start_date="2025-01-01",
                 end_date="2025-01-31",
-                allow_experimental_data=True,
+                as_of_date="2025-01-30",
+                phase="PRE_OPEN",
             ),
             mock_run_handler,
         )
 
-        assert response.data.run_id == "run-exp"
+        assert response.data.run_id == "run-clock"
         command = mock_run_handler.handle.call_args.args[0]
-        assert command.allow_experimental_data is True
+        assert command.as_of_date == "2025-01-30"
+        assert command.phase == "PRE_OPEN"
 
     @pytest.mark.asyncio
     async def test_trigger_with_custom_cost_config_handler_receives_values(

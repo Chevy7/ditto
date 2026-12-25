@@ -219,7 +219,9 @@ class TestBacktestRunHandler:
         config_data = json.loads(call_kwargs["config_json"])
         assert config_data["strategy_version"] == 7
         assert config_data["engine_track"] == "track2"
-        assert config_data["v3_spec_hash"].startswith("strategy-spec-v3:sha256:")
+        assert config_data["verified_spec_hash"].startswith("strategy-spec-v3:sha256:")
+        assert isinstance(config_data["strategy_spec_json"], str)
+        assert "v3_spec_hash" not in config_data
         assert len(config_data["spec_hash"]) == 64
 
     def test_strategy_not_found_raises_404(
@@ -325,10 +327,14 @@ class TestRetryRunHandler:
         assert call_kwargs["parent_run_id"] == "abc123"
 
         run_svc.reset_mock()
+        hex64 = "a" * 64
         run_svc.get_run.return_value = _make_run_record(
             status="completed",
             strategy_version="2",
-            config_json='{"start_date":"2026-11-02","v3_spec_hash":"sha256:abc"}',
+            config_json=(
+                f'{{"start_date":"2026-11-02","engine_track":"track2",'
+                f'"spec_hash":"{hex64}"}}'
+            ),
         )
         child_id = handler.handle(RetryRunCommand(run_id="abc123"))
         assert child_id != "abc123"

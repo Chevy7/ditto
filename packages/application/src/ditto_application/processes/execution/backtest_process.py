@@ -396,11 +396,17 @@ class BacktestService:
         self._data_feed = data_feed
         self._options = options
         self._last_run_cancelled: bool | None = None
+        self._last_terminal_status: ReportTerminalStatus = "completed"
 
     @property
     def last_run_cancelled(self) -> bool:
         """Report whether the most recent engine run stopped cooperatively."""
         return self._last_run_cancelled is True
+
+    @property
+    def last_terminal_status(self) -> ReportTerminalStatus:
+        """Return the terminal status established before report persistence."""
+        return self._last_terminal_status
 
     def release_frozen_inputs(self) -> None:
         """运行结束后释放冻结 provider 的 scratch 物化（幂等，无则 no-op）。"""
@@ -418,6 +424,7 @@ class BacktestService:
         run_id = self._resolve_run_id()
         run_svc = self._options.run_service
         self._last_run_cancelled = None
+        self._last_terminal_status = "completed"
         # 1. (可选) 创建运行记录（get_or_create 语义，保留 API 预写入的 config_json）
         if run_svc is not None:
             existing = run_svc.get_run(run_id)
@@ -867,6 +874,7 @@ class BacktestService:
             if engine_result.cancelled
             else "completed"
         )
+        self._last_terminal_status = terminal_status
         self._persist_artifact(
             run_id,
             report,

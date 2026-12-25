@@ -8,9 +8,9 @@ from typing import Literal
 
 import typer
 from ditto_application.config import DEFAULT_INITIAL_CASH
-from ditto_application.exceptions import AppNotFoundError
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
+    resolve_strategy_spec,
     run_strategy_track2,
 )
 from ditto_kernel.exceptions import DittoError
@@ -78,17 +78,11 @@ def backtest(
 
     try:
         with create_strategy_bundle() as bundle:
-            store = bundle.strategy_store
-            spec = (
-                store.get(strategy_id, version=version)
-                if version is not None
-                else (store.get_active(strategy_id) or store.get(strategy_id))
+            spec = resolve_strategy_spec(
+                bundle.strategy_store,
+                strategy_id=strategy_id,
+                strategy_version=version,
             )
-            if spec is None:
-                raise AppNotFoundError(
-                    f"Strategy not found: {strategy_id}",
-                    error_code="STRATEGY_NOT_FOUND",
-                )
             run_id = f"cli-{uuid.uuid4().hex[:8]}"
             out = run_strategy_track2(
                 Track2RunRequest(

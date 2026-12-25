@@ -39,29 +39,30 @@ class TestCreateBacktestRunRequest:
                 )
 
     def test_default_values(self) -> None:
-        """默认 initial_cash=1M, parameter_overrides=[]."""
+        """默认 initial_cash=1M, phase=POST_CLOSE, as_of_date=None."""
         body = CreateBacktestRunRequest(
             strategy_id="test",
             start_date="2025-01-01",
             end_date="2025-01-31",
         )
         assert body.initial_cash == 1_000_000.0
-        assert body.parameter_overrides == []
-        assert body.allow_experimental_data is False
+        assert body.phase == "POST_CLOSE"
+        assert body.as_of_date is None
 
     def test_custom_values(self) -> None:
-        """自定义 initial_cash 和 parameter_overrides."""
+        """自定义 initial_cash, as_of_date 与 phase."""
         body = CreateBacktestRunRequest(
             strategy_id="my-strategy",
             start_date="2025-01-01",
             end_date="2025-06-30",
+            as_of_date="2025-06-29",
+            phase="PRE_OPEN",
             initial_cash=500_000.0,
-            parameter_overrides=["key1=val1", "key2=val2"],
-            allow_experimental_data=True,
         )
         assert body.initial_cash == 500_000.0
-        assert body.parameter_overrides == ["key1=val1", "key2=val2"]
-        assert body.allow_experimental_data is True
+        assert body.as_of_date is not None
+        assert body.as_of_date.isoformat() == "2025-06-29"
+        assert body.phase == "PRE_OPEN"
 
     def test_empty_strategy_id_rejected(self) -> None:
         """空 strategy_id 被拒绝."""
@@ -98,32 +99,33 @@ class TestBodyToCommandMapping:
             start_date=body.start_date,
             end_date=body.end_date,
             initial_cash=body.initial_cash,
-            parameter_overrides=tuple(body.parameter_overrides),
-            allow_experimental_data=body.allow_experimental_data,
+            phase=body.phase,
         )
         assert command.strategy_id == "momentum-etf"
         assert command.start_date == "2025-01-01"
         assert command.end_date == "2025-03-31"
         assert command.initial_cash == 1_000_000.0
-        assert command.parameter_overrides == ()
-        assert command.allow_experimental_data is False
+        assert command.phase == "POST_CLOSE"
 
-    def test_list_to_tuple_overrides(self) -> None:
-        """parameter_overrides list → tuple 转换."""
-        body = CreateBacktestRunRequest(
-            strategy_id="test",
-            start_date="2025-01-01",
-            end_date="2025-01-31",
-            parameter_overrides=["a=1", "b=2"],
-        )
-        command = BacktestRunCommand(
-            strategy_id=body.strategy_id,
-            start_date=body.start_date,
-            end_date=body.end_date,
-            initial_cash=body.initial_cash,
-            parameter_overrides=tuple(body.parameter_overrides),
-        )
-        assert command.parameter_overrides == ("a=1", "b=2")
+    def test_strict_date_format_rejects_compact_and_numeric_dates(self) -> None:
+        """非 YYYY-MM-DD 格式（如 20250101 或整数 0）在边界拒绝."""
+        with pytest.raises(ValidationError):
+            CreateBacktestRunRequest.model_validate(
+                {
+                    "strategy_id": "test",
+                    "start_date": "20250101",
+                    "end_date": "2025-01-31",
+                }
+            )
+        with pytest.raises(ValidationError):
+            CreateBacktestRunRequest.model_validate(
+                {
+                    "strategy_id": "test",
+                    "start_date": "2025-01-01",
+                    "end_date": "2025-01-31",
+                    "as_of_date": 0,
+                }
+            )
 
 
 class TestResultToResponseMapping:

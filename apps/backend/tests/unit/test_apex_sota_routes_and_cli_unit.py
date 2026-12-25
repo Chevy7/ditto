@@ -356,7 +356,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     assert (
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
     ).data.deleted is True
-    bt_handler.delete_terminal.side_effect = ValueError("running")
+    bt_handler.delete_terminal.side_effect = AppError("running")
     with pytest.raises((HTTPException, APIError, AppError)):
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
 

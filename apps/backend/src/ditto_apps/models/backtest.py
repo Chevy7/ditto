@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from math import isfinite, nan
 from typing import Any, Literal, cast
@@ -256,6 +257,9 @@ class CostConfigRequest(BaseModel):
         return _coerce_impact_model(v)
 
 
+_STRICT_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 class CreateBacktestRunRequest(BaseModel):
     """创建单轨 5 积木异步回测运行请求."""
 
@@ -267,9 +271,8 @@ class CreateBacktestRunRequest(BaseModel):
     )
     start_date: str = Field(..., min_length=1, description="起始日期 (YYYY-MM-DD)")
     end_date: str = Field(..., min_length=1, description="结束日期 (YYYY-MM-DD)")
-    as_of_date: date | None = Field(
+    as_of_date: DateField = Field(
         default=None,
-        strict=False,
         description="业务截止日期 (YYYY-MM-DD); 省略时默认等于 end_date",
     )
     phase: Literal["PRE_OPEN", "POST_CLOSE"] = Field(
@@ -287,6 +290,23 @@ class CreateBacktestRunRequest(BaseModel):
     )
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+
+    @field_validator("start_date", "end_date", mode="after")
+    @classmethod
+    def _validate_strict_iso_date_str(cls, v: str) -> str:
+        if _STRICT_ISO_DATE_RE.fullmatch(v) is None:
+            raise ValueError("Expected canonical YYYY-MM-DD calendar date")
+        date.fromisoformat(v)
+        return v
+
+    @field_validator("as_of_date", mode="before")
+    @classmethod
+    def _validate_strict_as_of_date(cls, v: object) -> object:
+        if v is None or type(v) is date:
+            return v
+        if not isinstance(v, str) or _STRICT_ISO_DATE_RE.fullmatch(v) is None:
+            raise ValueError("Expected canonical YYYY-MM-DD calendar date")
+        return v
 
 
 class BacktestRunTriggerResponse(BaseModel):

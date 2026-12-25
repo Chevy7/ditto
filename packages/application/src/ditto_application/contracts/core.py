@@ -62,9 +62,9 @@ class CostConfig:
     stamp_duty_rate: float = _DEFAULT_STAMP_DUTY_RATE
     slippage_bps: float = DEFAULT_SLIPPAGE_BPS
     impact_model: ImpactModel = ImpactModel.NONE
-    impact_y: float = 0.25
-    max_adv_participation: float = 0.0
-    price_mode: Literal["close", "next_open", "next_vwap"] = "close"
+    impact_y: float | None = None
+    max_adv_participation: float | None = None
+    price_mode: Literal["close", "next_open", "next_vwap"] | None = None
 
 
 __all__ = [

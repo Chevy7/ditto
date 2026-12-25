@@ -13,7 +13,7 @@ import threading
 from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date
 from functools import partial
 from hashlib import sha256
 from typing import Literal, cast
@@ -27,6 +27,7 @@ from ditto_application.processes.execution.backtest_process import (
 )
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
+    resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
     run_strategy_track2,
 )
@@ -68,6 +69,8 @@ class BacktestFlowRequest:
     initial_cash: float = DEFAULT_INITIAL_CASH
     cost_config: dict[str, object] | None = None
     parent_run_id: str = ""
+    strategy_spec_json: str | None = None
+    expected_spec_hash: str | None = None
 
     @classmethod
     def from_mapping(cls, params: Mapping[str, object]) -> BacktestFlowRequest:
@@ -85,6 +88,22 @@ class BacktestFlowRequest:
         end_raw = params.get("requested_end_date") or params.get("end_date")
         if end_raw is None:
             raise ValueError("Missing required backtest flow parameter: end_date")
+        raw_spec_json = params.get("strategy_spec_json")
+        spec_json = (
+            raw_spec_json
+            if isinstance(raw_spec_json, str) and raw_spec_json.strip()
+            else None
+        )
+        raw_hash = (
+            params.get("expected_spec_hash")
+            or params.get("verified_spec_hash")
+            or params.get("spec_hash")
+        )
+        expected_hash = (
+            str(raw_hash).strip()
+            if isinstance(raw_hash, str) and raw_hash.strip()
+            else None
+        )
         return cls(
             run_id=_required_str(params, "run_id"),
             strategy_id=_required_str(params, "strategy_id"),
@@ -96,6 +115,8 @@ class BacktestFlowRequest:
             initial_cash=_float_param(params, "initial_cash", DEFAULT_INITIAL_CASH),
             cost_config=_cost_config_param(params.get("cost_config")),
             parent_run_id=_str_param(params, "parent_run_id"),
+            strategy_spec_json=spec_json,
+            expected_spec_hash=expected_hash,
         )
 
 
@@ -267,11 +288,12 @@ def _execute_backtest(
         if flow_request.as_of_date is not None
         else None
     )
-    eff_as_of = as_of_d or end_d
-    max_visible = (
-        eff_as_of - timedelta(days=1) if flow_request.phase == "PRE_OPEN" else eff_as_of
+    _, cutoff_d = resolve_backtest_clock_cutoff(
+        start_d,
+        end_d,
+        as_of_date=as_of_d,
+        phase=flow_request.phase,
     )
-    cutoff_d = min(end_d, max_visible)
 
     replay_frozen_inputs = False
     if workbench:
@@ -285,12 +307,18 @@ def _execute_backtest(
             run_id=flow_request.run_id,
             parent_run_id=flow_request.parent_run_id,
             code_version=code_version,
-            start_date=flow_request.start_date,
+            start_date=start_d.isoformat(),
             end_date=cutoff_d.isoformat(),
             initial_cash=flow_request.initial_cash,
-            price_mode=cost_cfg.price_mode if cost_cfg is not None else "close",
+            price_mode=(
+                cost_cfg.price_mode
+                if (cost_cfg is not None and cost_cfg.price_mode is not None)
+                else "close"
+            ),
             max_adv_participation=(
-                cost_cfg.max_adv_participation if cost_cfg is not None else 0.0
+                cost_cfg.max_adv_participation
+                if (cost_cfg is not None and cost_cfg.max_adv_participation is not None)
+                else 0.0
             ),
         )
         replay_frozen_inputs = claim_workbench_job(
@@ -309,6 +337,8 @@ def _execute_backtest(
                 if flow_request.strategy_version > 0
                 else None
             ),
+            strategy_spec_json=flow_request.strategy_spec_json,
+            expected_spec_hash=flow_request.expected_spec_hash,
         )
         output = run_strategy_track2(
             Track2RunRequest(
@@ -463,10 +493,22 @@ def _deserialize_cost_config(
         return None
     defaults = CostConfig()
     raw_price_mode = raw.get("price_mode")
-    price_mode: Literal["close", "next_open", "next_vwap"] = (
+    price_mode: Literal["close", "next_open", "next_vwap"] | None = (
         cast(Literal["close", "next_open", "next_vwap"], raw_price_mode)
         if raw_price_mode in {"close", "next_open", "next_vwap"}
-        else defaults.price_mode
+        else None
+    )
+    raw_impact_y = raw.get("impact_y")
+    impact_y = (
+        float(raw_impact_y)
+        if isinstance(raw_impact_y, (int, float)) and not isinstance(raw_impact_y, bool)
+        else None
+    )
+    raw_max_adv = raw.get("max_adv_participation")
+    max_adv = (
+        float(raw_max_adv)
+        if isinstance(raw_max_adv, (int, float)) and not isinstance(raw_max_adv, bool)
+        else None
     )
     return CostConfig(
         commission_rate=_get_float(raw, "commission_rate", defaults.commission_rate),
@@ -474,10 +516,8 @@ def _deserialize_cost_config(
         stamp_duty_rate=_get_float(raw, "stamp_duty_rate", defaults.stamp_duty_rate),
         slippage_bps=_get_float(raw, "slippage_bps", defaults.slippage_bps),
         impact_model=_get_impact_model(raw, "impact_model", defaults.impact_model),
-        impact_y=_get_float(raw, "impact_y", defaults.impact_y),
-        max_adv_participation=_get_float(
-            raw, "max_adv_participation", defaults.max_adv_participation
-        ),
+        impact_y=impact_y,
+        max_adv_participation=max_adv,
         price_mode=price_mode,
     )
 

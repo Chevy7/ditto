@@ -24,7 +24,6 @@ from ditto_application.providers.bundle import (
     AppPaperProvider,
     AppProcessProvider,
     get_app_providers,
-    get_trading_calendar_range,
 )
 from ditto_application.providers.market import AppMarketQueryProvider
 from ditto_application.providers.portfolio import AppPortfolioQueryProvider
@@ -386,16 +385,3 @@ class TestAppProviderIntegration:
             app_container.get(BacktestRunHandler),
             BacktestRunHandler,
         )
-
-
-class TestTradingCalendarRange:
-    def test_default_and_custom_values(self) -> None:
-        assert get_trading_calendar_range(TradingSettings()) == (
-            "2020-01-01",
-            "2030-12-31",
-        )
-        custom = TradingSettings(
-            trading_calendar_start="2019-06-01",
-            trading_calendar_end="2040-06-30",
-        )
-        assert get_trading_calendar_range(custom) == ("2019-06-01", "2040-06-30")

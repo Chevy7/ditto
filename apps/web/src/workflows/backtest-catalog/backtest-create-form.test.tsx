@@ -92,7 +92,9 @@ describe("single-track 5-block BacktestCreateForm", () => {
 		);
 
 		const first = render(<BacktestCreateForm strategyId="seed_etf_industry_rotation" version={3} />, { wrapper });
-		await screen.findByRole("option", { name: "v2 · active" });
+		await screen.findByRole("option", { name: "v3 · active" });
+		expect(screen.getByRole("option", { name: "v2" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "v2 · active" })).not.toBeInTheDocument();
 		await user.selectOptions(screen.getByLabelText("策略版本"), "2");
 		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2025-01-02" } });
 		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2025-01-31" } });

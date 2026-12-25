@@ -29,10 +29,13 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const [strategyVersion, setStrategyVersion] = useState(Number(saved.get("strategyVersion") ?? version));
 	const selectedStrategy = (strategies.data ?? []).find((entry) => entry.strategy_id === strategyId);
 	const availableVersions = selectedStrategy
-		? Array.from({ length: selectedStrategy.version }, (_, idx) => ({
-				version: selectedStrategy.version - idx,
-				lifecycleState: selectedStrategy.state,
-			}))
+		? Array.from({ length: selectedStrategy.version }, (_, idx) => {
+				const ver = selectedStrategy.version - idx;
+				return {
+					version: ver,
+					lifecycleState: ver === selectedStrategy.version ? selectedStrategy.state : null,
+				};
+			})
 		: [];
 	const [startDate, setStartDate] = useState(saved.get("startDate") ?? "");
 	const [endDate, setEndDate] = useState(saved.get("endDate") ?? "");
@@ -172,7 +175,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						) : null}
 						{availableVersions.map((entry) => (
 							<option key={entry.version} value={entry.version}>
-								v{entry.version} · {entry.lifecycleState}
+								{entry.lifecycleState ? `v${entry.version} · ${entry.lifecycleState}` : `v${entry.version}`}
 							</option>
 						))}
 					</select>

@@ -17,6 +17,7 @@ from ditto_strategy.runs.artifact_evidence import (
     ParticipationEvidenceError,
     backtest_report_file,
     backtest_report_source,
+    is_track2_rerun_pinned,
     participation_page,
     participation_summary,
     resolve_artifact,
@@ -206,7 +207,7 @@ def _extract_run_identity(config_json: str) -> _RunIdentity:
     if not isinstance(decoded, dict):
         return _RunIdentity(None, None, None, None, None)
     fields = cast("dict[str, object]", decoded)
-    raw_hash = fields.get("v3_spec_hash") or fields.get("spec_hash")
+    raw_hash = fields.get("verified_spec_hash") or fields.get("spec_hash")
     spec_hash = raw_hash if isinstance(raw_hash, str) and raw_hash else None
     raw_track = fields.get("engine_track")
     engine_track: Literal["track1", "track2"] | None = None
@@ -583,6 +584,18 @@ class BacktestQueryFacade:
             purpose = "strict_snapshot_replay"
         if not config:
             purpose = "unclassified"
+        track2_pinned = is_track2_rerun_pinned(record, config)
+        default_input_status = (
+            "ready"
+            if track2_pinned and record.status == "completed"
+            else (
+                "pending"
+                if (historical or track2_pinned)
+                and record.status in {"pending", "running"}
+                else "unrecorded"
+            )
+        )
+        effective_input_status = metadata.get("input_status", default_input_status)
         return {
             "run_id": run_id,
             "purpose": purpose,
@@ -597,16 +610,14 @@ class BacktestQueryFacade:
             ),
             "initial_cash": config.get("initial_cash"),
             "universe": config.get("universe", ""),
-            "input_status": metadata.get(
-                "input_status",
-                "pending"
-                if historical and record.status in {"pending", "running"}
-                else "unrecorded",
-            ),
+            "input_status": effective_input_status,
             "frozen_at": metadata.get("frozen_at", ""),
             "data_version_id": version_id,
-            "rerun_available": metadata.get("input_status") == "ready"
-            and workbench_rerun_pin(record, config, evidence) is not None,
+            "rerun_available": effective_input_status == "ready"
+            and (
+                (track2_pinned and record.status == "completed")
+                or workbench_rerun_pin(record, config, evidence) is not None
+            ),
             "rebalance_freq": metadata.get("rebalance_freq")
             or config.get("rebalance_freq"),
             "decision_dates": metadata.get(

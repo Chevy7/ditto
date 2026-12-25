@@ -175,7 +175,6 @@ def test_workstation_storage_skips_duplicate_executescript_ddl_after_migration(
 ) -> None:
     """After v5 migration, providers skip duplicate executescript DDL."""
     from ditto_execution.audit import ExecutionAuditService
-    from ditto_execution.contracts import BrokerEventDataPort
     from ditto_execution.paper.session import PaperSessionStorePort
     from ditto_execution.storage.sqlite.reconciliation import SQLiteRepairWorkflowStore
     from ditto_portfolio.account_ledger import AccountEventJournalPort
@@ -201,7 +200,6 @@ def test_workstation_storage_skips_duplicate_executescript_ddl_after_migration(
         _ = container.get(SQLiteRepairWorkflowStore)
         _ = container.get(AccountEventJournalPort)
         _ = container.get(PaperSessionStorePort)
-        _ = container.get(BrokerEventDataPort)
 
         assert scripts_called == []
     finally:

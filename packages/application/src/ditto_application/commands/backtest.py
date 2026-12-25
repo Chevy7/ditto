@@ -7,34 +7,44 @@ authoritative 5-block ``StrategySpecStorePort`` and unified Track 2 execution.
 
 from __future__ import annotations
 
-import hashlib
 import json
+import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from typing import Literal, cast
 
 from ditto_kernel.strategy import RunStatus
 from ditto_platform.foundation import json_dumps
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
-from ditto_strategy.runs.artifact_evidence import workbench_rerun_pin
+from ditto_strategy.runs.artifact_evidence import (
+    is_track2_rerun_pinned,
+    workbench_rerun_pin,
+)
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.specs.store import StrategySpecStorePort
+from ditto_strategy.specs.store import (
+    StrategySpecStorePort,
+    serialize_strategy_spec,
+)
 
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts.core import CostConfig
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
+    AppFieldError,
     AppNotFoundError,
     AppValidationError,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.processes.strategy.track2_runner import (
+    canonical_spec_hex64,
     precompile_strategy_spec_alpha,
+    resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
 )
 from ditto_application.runtime.mutation_idempotency import (
@@ -57,16 +67,8 @@ __all__ = [
     "RetryRunHandler",
 ]
 
-_SHA256_HEX_LEN = 64
-
-
-def _canonical_hex64(spec_hash: str) -> str:
-    candidate = spec_hash.rsplit(":", 1)[-1].lower()
-    if len(candidate) == _SHA256_HEX_LEN and all(
-        c in "0123456789abcdef" for c in candidate
-    ):
-        return candidate
-    return hashlib.sha256(spec_hash.encode("utf-8")).hexdigest()
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_WORKER_SUBMIT_FAILURE_PREFIX = "Failed to submit backtest worker:"
 
 
 @dataclass(frozen=True)
@@ -124,7 +126,7 @@ class BacktestRunHandler:
         if replay is not None:
             return replay
 
-        cutoff = self._validate_dates(
+        start_d, end_d, as_of_d, cutoff = self._validate_dates(
             command.start_date,
             command.end_date,
             as_of_date=command.as_of_date,
@@ -134,6 +136,13 @@ class BacktestRunHandler:
             raise AppValidationError(
                 "initial_cash must be positive",
                 error_code="INVALID_INITIAL_CASH",
+                field_errors=(
+                    AppFieldError(
+                        pointer="/initial_cash",
+                        code="INVALID_INITIAL_CASH",
+                        detail="initial_cash must be strictly positive",
+                    ),
+                ),
             )
 
         spec = resolve_strategy_spec(
@@ -143,25 +152,29 @@ class BacktestRunHandler:
         )
         precompile_strategy_spec_alpha(spec)
 
-        canonical_hex = _canonical_hex64(spec.spec_hash)
+        canonical_hex = canonical_spec_hex64(spec.spec_hash)
         param_hash = canonical_parameter_hash(())
         eff_price_mode = (
             command.cost_config.price_mode
-            if command.cost_config is not None
+            if (
+                command.cost_config is not None
+                and command.cost_config.price_mode is not None
+            )
             else spec.execution.price_mode
         )
         config_data: dict[str, object] = {
-            "start_date": command.start_date,
+            "start_date": start_d.isoformat(),
             "end_date": cutoff.isoformat(),
-            "requested_end_date": command.end_date,
-            "as_of_date": command.as_of_date,
+            "requested_end_date": end_d.isoformat(),
+            "as_of_date": as_of_d.isoformat() if as_of_d is not None else None,
             "phase": command.phase,
             "initial_cash": command.initial_cash,
             "strategy_version": spec.version,
             "strategy_name": spec.name,
             "base_spec_hash": canonical_hex,
             "spec_hash": canonical_hex,
-            "v3_spec_hash": spec.spec_hash,
+            "verified_spec_hash": spec.spec_hash,
+            "strategy_spec_json": serialize_strategy_spec(spec),
             "parameter_hash": param_hash,
             "engine_track": "track2",
             "rebalance_freq": spec.allocation.rebalance_freq,
@@ -254,69 +267,81 @@ class BacktestRunHandler:
             or record.mode != "backtest"
         ):
             raise AppConflictError("Invalid backtest submission receipt")
+        status = record.status
+        if status == RunStatus.FAILED and record.error_message.startswith(
+            _WORKER_SUBMIT_FAILURE_PREFIX
+        ):
+            retry_fn = getattr(self._run_service, "retry_failed", None)
+            if callable(retry_fn) and retry_fn(run_id, config_json=record.config_json):
+                status = RunStatus.PENDING
         frequency = config.get("rebalance_freq")
         return BacktestRunResult(
             run_id=run_id,
             rebalance_freq=frequency if isinstance(frequency, str) else None,
             strategy_id=record.strategy_id,
-            status=record.status,
+            status=status,
             strategy_version=version,
             cost_config=command.cost_config,
         )
 
     @staticmethod
+    def _parse_strict_iso_date(raw: str, *, field_name: str, error_code: str) -> date:
+        if not isinstance(raw, str) or _ISO_DATE_RE.fullmatch(raw) is None:
+            raise AppValidationError(
+                f"日期格式无效: {field_name}='{raw}', 期望 YYYY-MM-DD",
+                error_code=error_code,
+                field_errors=(
+                    AppFieldError(
+                        pointer=f"/{field_name}",
+                        code=error_code,
+                        detail="Expected canonical YYYY-MM-DD calendar date",
+                    ),
+                ),
+            )
+        try:
+            return date.fromisoformat(raw)
+        except ValueError:
+            raise AppValidationError(
+                f"日期格式无效: {field_name}='{raw}', 期望 YYYY-MM-DD",
+                error_code=error_code,
+                field_errors=(
+                    AppFieldError(
+                        pointer=f"/{field_name}",
+                        code=error_code,
+                        detail="Expected valid YYYY-MM-DD calendar date",
+                    ),
+                ),
+            ) from None
+
+    @classmethod
     def _validate_dates(
+        cls,
         start_date: str,
         end_date: str,
         *,
         as_of_date: str | None = None,
         phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
-    ) -> date:
-        if phase not in {"PRE_OPEN", "POST_CLOSE"}:
-            raise AppValidationError(
-                f"Invalid phase: {phase!r}",
-                error_code="INVALID_QUERY_PHASE",
-            )
-        try:
-            start = date.fromisoformat(start_date)
-        except ValueError:
-            raise AppValidationError(
-                f"日期格式无效: start_date='{start_date}', 期望 YYYY-MM-DD",
-                error_code="INVALID_START_DATE",
-            ) from None
-        try:
-            end = date.fromisoformat(end_date)
-        except ValueError:
-            raise AppValidationError(
-                f"日期格式无效: end_date='{end_date}', 期望 YYYY-MM-DD",
-                error_code="INVALID_END_DATE",
-            ) from None
-        if start > end:
-            raise AppValidationError(
-                f"日期范围无效: start_date={start_date} > end_date={end_date}",
-                error_code="INVALID_DATE_RANGE",
-            )
-        effective_as_of = end
-        if as_of_date is not None:
-            try:
-                effective_as_of = date.fromisoformat(as_of_date)
-            except ValueError:
-                raise AppValidationError(
-                    f"日期格式无效: as_of_date='{as_of_date}', 期望 YYYY-MM-DD",
-                    error_code="INVALID_AS_OF_DATE",
-                ) from None
-        max_visible = (
-            effective_as_of - timedelta(days=1)
-            if phase == "PRE_OPEN"
-            else effective_as_of
+    ) -> tuple[date, date, date | None, date]:
+        start = cls._parse_strict_iso_date(
+            start_date, field_name="start_date", error_code="INVALID_START_DATE"
         )
-        cutoff = min(end, max_visible)
-        if cutoff < start:
-            raise AppValidationError(
-                "as_of_date/phase cutoff cannot precede start_date",
-                error_code="INVALID_DATE_RANGE",
+        end = cls._parse_strict_iso_date(
+            end_date, field_name="end_date", error_code="INVALID_END_DATE"
+        )
+        parsed_as_of = (
+            cls._parse_strict_iso_date(
+                as_of_date, field_name="as_of_date", error_code="INVALID_AS_OF_DATE"
             )
-        return cutoff
+            if as_of_date is not None
+            else None
+        )
+        _, cutoff = resolve_backtest_clock_cutoff(
+            start,
+            end,
+            as_of_date=parsed_as_of,
+            phase=phase,
+        )
+        return start, end, parsed_as_of, cutoff
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +428,7 @@ class RetryRunHandler:
 
     def _rerun_config(self, record: StrategyRunRecord) -> str:
         config = _load_config_json(record.config_json)
-        if isinstance(config.get("v3_spec_hash"), str) and record.strategy_version:
+        if is_track2_rerun_pinned(record, config):
             return json_dumps(without_validated_mutation_receipt(config))
         original = (
             self._artifacts.get_artifact(f"{record.run_id}:historical_inputs")
@@ -479,19 +504,38 @@ class RetryRunHandler:
             config_json=config_json,
         )
         if command.idempotency is not None:
-            child = self._run_service.get_run(new_run_id)
-            if child is None or child.parent_run_id != run_id:
-                raise AppCommandError("Retry request was not persisted")
-            saved: object = json.loads(child.config_json)
-            if (
-                not isinstance(saved, dict)
-                or find_mutation_receipt(
-                    [cast("dict[str, object]", saved)], command.idempotency
-                )
-                != expected
-            ):
-                raise AppConflictError("Invalid backtest retry receipt")
+            self._verify_and_recover_retry_child(
+                new_run_id=new_run_id,
+                parent_run_id=run_id,
+                expected=expected,
+                idempotency=command.idempotency,
+            )
         return new_run_id
+
+    def _verify_and_recover_retry_child(
+        self,
+        *,
+        new_run_id: str,
+        parent_run_id: str,
+        expected: Mapping[str, object],
+        idempotency: MutationIdempotency,
+    ) -> None:
+        child = self._run_service.get_run(new_run_id)
+        if child is None or child.parent_run_id != parent_run_id:
+            raise AppCommandError("Retry request was not persisted")
+        saved: object = json.loads(child.config_json)
+        if (
+            not isinstance(saved, dict)
+            or find_mutation_receipt([cast("dict[str, object]", saved)], idempotency)
+            != expected
+        ):
+            raise AppConflictError("Invalid backtest retry receipt")
+        if child.status == RunStatus.FAILED and child.error_message.startswith(
+            _WORKER_SUBMIT_FAILURE_PREFIX
+        ):
+            retry_fn = getattr(self._run_service, "retry_failed", None)
+            if callable(retry_fn):
+                retry_fn(new_run_id, config_json=child.config_json)
 
     def mark_submission_failed(self, run_id: str, error_message: str) -> None:
         """Mark a pending retry run failed when background worker submission fails."""
