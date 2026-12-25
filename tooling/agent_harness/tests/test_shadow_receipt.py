@@ -629,3 +629,59 @@ def test_run_affected_shadow_distinct_selected_and_escalation_isolation(
     assert log_lines[-2]["miss_reason"] == "runtime_escalation"
     assert log_lines[-1]["miss_reason"] == "runtime_escalation"
     assert log_lines[-1]["predicted_hit"] is False
+
+
+def test_shadow_observer_ignores_mutable_runtime_config_in_reused_web_dist(
+    tmp_path: Path,
+) -> None:
+    """Ephemeral port rewrites in ditto-runtime-config.json must not poison hits."""
+    _seed_mini_repo(tmp_path)
+    dist = tmp_path / "apps/web/dist"
+    (dist / "assets").mkdir(parents=True, exist_ok=True)
+    (dist / "index.html").write_text("<html>ok</html>\n", encoding="utf-8")
+    (dist / "ditto-build-metadata.json").write_text("{}\n", encoding="utf-8")
+    (dist / "assets/app.js").write_text("console.log(1);\n", encoding="utf-8")
+    rt_cfg = dist / "ditto-runtime-config.json"
+    rt_cfg.write_text('{"apiOrigin":"http://127.0.0.1:18001"}\n', encoding="utf-8")
+
+    env = {"PATH": os.environ.get("PATH", ""), "DITTO_LOCAL_SYSTEM_WORKERS": "1"}
+    steps = (("task:test-system", ("task", "test-system"), ""),)
+
+    obs1 = shadow_receipt.ShadowObserver.begin(
+        tmp_path, scope="full", steps=steps, event="verify-push", env=env
+    )
+    rt_cfg.write_text('{"apiOrigin":"http://127.0.0.1:18099"}\n', encoding="utf-8")
+    rec1 = obs1.finish(ok=True, duration_ms=1200)
+    assert rec1 is not None
+    assert rec1.verdict == "miss"
+    assert rec1.miss_reason == "no_prior_receipt"
+
+    obs2 = shadow_receipt.ShadowObserver.begin(
+        tmp_path, scope="full", steps=steps, event="verify-push", env=env
+    )
+    rt_cfg.write_text('{"apiOrigin":"http://127.0.0.1:19123"}\n', encoding="utf-8")
+    rec2 = obs2.finish(ok=True, duration_ms=1100)
+    assert rec2 is not None
+    assert rec2.verdict == "shadow_hit_confirmed"
+
+    # Mutating an immutable JS asset mid-run STILL triggers mid_run_mutation.
+    obs3 = shadow_receipt.ShadowObserver.begin(
+        tmp_path, scope="full", steps=steps, event="verify-push", env=env
+    )
+    (dist / "assets/app.js").write_text("console.log(2);\n", encoding="utf-8")
+    rec3 = obs3.finish(ok=True, duration_ms=1100)
+    assert rec3 is not None
+    assert rec3.verdict == "miss"
+    assert rec3.miss_reason == "mid_run_mutation"
+
+    # Symlinked ditto-runtime-config.json fails closed as unhashable_input.
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}\n", encoding="utf-8")
+    rt_cfg.unlink()
+    rt_cfg.symlink_to(outside)
+    obs4 = shadow_receipt.ShadowObserver.begin(
+        tmp_path, scope="full", steps=steps, event="verify-push", env=env
+    )
+    rec4 = obs4.finish(ok=True, duration_ms=100)
+    assert rec4 is not None
+    assert rec4.miss_reason == "unhashable_input"

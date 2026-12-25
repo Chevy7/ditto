@@ -10,11 +10,12 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_PYTEST_NO_TESTS = 5
 _DUMP_ARGS_S = (
     "-m pytest -o addopts= --import-mode=importlib -p no:cacheprovider"
     " -p tooling.quality.pytest_inventory --collect-only -q --no-header"
@@ -58,25 +59,37 @@ def load_marker_dump(path: Path) -> dict[str, list[str]]:
 
 
 def collect_marker_dump(
-    dump_path: Path, *, target_paths: Sequence[str] = ()
+    dump_path: Path,
+    *,
+    target_paths: Sequence[str] = (),
+    root: Path = _REPO_ROOT,
+    env: Mapping[str, str] | None = None,
 ) -> dict[str, list[str]]:
-    """Collect the unfiltered marker dump (or scoped target paths) for this tree."""
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(_REPO_ROOT),
+    """Collect the unfiltered marker dump (or scoped target paths) for ``root``."""
+    src_env = os.environ if env is None else env
+    py_paths = [str(root), str(_REPO_ROOT)]
+    if existing_py := src_env.get("PYTHONPATH"):
+        py_paths.append(existing_py)
+    run_env = {
+        **src_env,
+        "PYTHONPATH": os.pathsep.join(dict.fromkeys(py_paths)),
         "MARKER_DUMP": str(dump_path),
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
     }
     cmd = [sys.executable, *_DUMP_ARGS, *target_paths]
     proc = subprocess.run(  # noqa: S603 - fixed pytest invocation
         cmd,
-        cwd=_REPO_ROOT,
-        env=env,
+        cwd=root,
+        env=run_env,
         capture_output=True,
         text=True,
         timeout=600,
         check=False,
     )
+    if target_paths and proc.returncode == _PYTEST_NO_TESTS:
+        dump_path.parent.mkdir(parents=True, exist_ok=True)
+        dump_path.write_text("{}\n", encoding="utf-8")
+        return {}
     if proc.returncode != 0 or not dump_path.is_file():
         tail = f"{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}"
         raise EvidenceError(f"unfiltered marker collection failed:\n{tail}")
@@ -152,9 +165,9 @@ def _matches_prefix(classname: str, prefix: str) -> bool:
     return classname == prefix or classname.startswith(prefix + ".")
 
 
-def _load_junit_headers(
-    path: Path, prefix: str, expected_tests: int | None
-) -> tuple[ET.Element, int, int]:
+def _parse_junit_suites(
+    path: Path, prefix: str
+) -> tuple[ET.Element, int, int, int, int]:
     try:
         raw_text = path.read_text("utf-8")
     except OSError as err:
@@ -172,7 +185,13 @@ def _load_junit_headers(
     errs = sum(_parse_int_attr(s, "errors") for s in suites)
     fails = sum(_parse_int_attr(s, "failures") for s in suites)
     hskip = sum(_parse_int_attr(s, "skipped") for s in suites)
+    return root, tot, errs, fails, hskip
 
+
+def _load_junit_headers(
+    path: Path, prefix: str, expected_tests: int | None
+) -> tuple[ET.Element, int, int]:
+    root, tot, errs, fails, hskip = _parse_junit_suites(path, prefix)
     if expected_tests is not None and tot != expected_tests:
         msg = f"{prefix}junit invalid ({tot}/{expected_tests}, e={errs}, f={fails})"
         raise EvidenceError(msg)
@@ -312,21 +331,7 @@ def verify_junit_report(
 def verify_empty_junit_report(path: Path, *, label: str = "") -> None:
     """Validate that a pytest exit-5 JUnit report genuinely recorded 0 tests/errors."""
     prefix = f"{label}: " if label else ""
-    try:
-        raw_text = path.read_text("utf-8")
-    except OSError as err:
-        raise EvidenceError(f"{prefix}junit report unreadable ({path}): {err}") from err
-    try:
-        root = ET.fromstring(raw_text)  # noqa: S314 - internal test junit artifact
-    except ET.ParseError as err:
-        raise EvidenceError(f"{prefix}junit report malformed ({path}): {err}") from err
-    suites = list(root.iter("testsuite"))
-    if not suites:
-        raise EvidenceError(f"{prefix}junit report contains no <testsuite> ({path})")
-    tot = sum(_parse_int_attr(s, "tests", required=True) for s in suites)
-    errs = sum(_parse_int_attr(s, "errors") for s in suites)
-    fails = sum(_parse_int_attr(s, "failures") for s in suites)
-    hskip = sum(_parse_int_attr(s, "skipped") for s in suites)
+    root, tot, errs, fails, hskip = _parse_junit_suites(path, prefix)
     cases = list(root.iter("testcase"))
     if tot != 0 or errs != 0 or fails != 0 or hskip != 0 or cases:
         raise EvidenceError(

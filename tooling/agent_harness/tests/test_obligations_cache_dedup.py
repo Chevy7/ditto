@@ -417,6 +417,8 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
             "pyproject.toml": '[project]\nname = "demo"\n',
             "packages/app/src/ditto_app/__init__.py": "",
             "packages/app/src/ditto_app/identity.py": "IDENT = 1\n",
+            "packages/app/src/ditto_app/cf_only.py": "CF = 1\n",
+            "packages/app/tests/conftest.py": ("from ditto_app.cf_only import CF\n"),
             "packages/app/tests/test_identity.py": (
                 "from ditto_app.identity import IDENT\n"
             ),
@@ -463,6 +465,17 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
     sr_body = {k: v for k, v in drifted_sr_doc.items() if k != "payload_sha256"}
     drifted_sr_doc["payload_sha256"] = isc._canonical_cache_digest(sr_body)
 
+    # 5. Forged conftests=[] (subset of files, but missing existing conftest.py).
+    dropped_cf_doc = json.loads(json.dumps(good_doc))
+    dropped_cf_doc["conftests"] = []
+    cf_body = {k: v for k, v in dropped_cf_doc.items() if k != "payload_sha256"}
+    dropped_cf_doc["payload_sha256"] = isc._canonical_cache_digest(cf_body)
+
+    cold_cf_sel = isc.select_affected_tests(
+        g_cold, ["packages/app/src/ditto_app/cf_only.py"]
+    )
+    assert "packages/app/tests/test_identity.py" in cold_cf_sel.selected
+
     for tampered_doc in (
         bad_key_doc,
         forged_key_doc,
@@ -470,6 +483,7 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
         ghost_val_doc,
         trunc_files_doc,
         drifted_sr_doc,
+        dropped_cf_doc,
     ):
         (root / isc.CACHE_REL).write_text(
             json.dumps(tampered_doc, separators=(",", ":")), encoding="utf-8"
@@ -479,6 +493,12 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
             g_recovered, ["packages/app/src/ditto_app/identity.py"]
         )
         assert rec_sel == cold_sel
+        assert (
+            isc.select_affected_tests(
+                g_recovered, ["packages/app/src/ditto_app/cf_only.py"]
+            )
+            == cold_cf_sel
+        )
 
 
 def test_deleted_and_renamed_module_dual_side_and_transitive_init_closure(

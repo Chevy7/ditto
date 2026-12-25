@@ -339,6 +339,7 @@ def test_explicit_base_propagates_to_phase2_fails_closed_and_macos_readme_matche
 
     repo = tmp_path / "hist_repo"
     _init(repo)
+    (repo / ".gitignore").write_text(".cache/\n", encoding="utf-8")
     (repo / "README.md").write_text("# base\n", encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "c0")
@@ -412,17 +413,252 @@ def test_explicit_base_propagates_to_phase2_fails_closed_and_macos_readme_matche
         int_rel,
     )
 
-    # 4. Invalid explicit --base fails closed in BOTH runner (--full) and full_check!
+    # 4. Invalid or option-like explicit --base fails closed across all entrypoints!
     capsys.readouterr()
-    assert (
-        rm.main(["--event", "verify-push", "--full", "--base", "no-such-ref-xyz"]) == 1
-    )
-    assert (
-        fc.main(["--phase", "tests", "--include-pit", "--base", "no-such-ref-xyz"]) == 1
-    )
+    assert rm.main(["--event", "verify-push", "--full", "--base", "no-such-ref"]) == 1
+    for bad_base in ("no-such-ref-xyz", "--independent", "--octopus", "-bad"):
+        if bad_base.startswith("-"):
+            with pytest.raises(SystemExit) as exc_info:
+                rm.main(["--event", "verify-push", "--full", "--base", bad_base])
+            assert exc_info.value.code == 2
+        assert rm.main(["--event", "verify-push", "--full", f"--base={bad_base}"]) == 1
+        assert rm.main(["--event", "verify-push", f"--base={bad_base}"]) == 1
+        assert rm.main(["--event", "pre-push", f"--base={bad_base}"]) == 1
+        assert rm.main(["--event", "check-changed", f"--base={bad_base}"]) == 1
+        assert fc.main(["--phase", "tests", "--include-pit", f"--base={bad_base}"]) == 1
 
     # 5. deploy/macos/README.md matches staged --full commands (no stale $ task pit).
     macos_doc = (REPO_ROOT / "deploy/macos/README.md").read_text(encoding="utf-8")
     assert "task check-static" in macos_doc
     assert "task check-tests -- --include-pit" in macos_doc
     assert "`$ task check`、`$ task test-system`、`$ task pit`" not in macos_doc
+
+
+def test_frozen_paths_env_check_changed_lease_boundary_and_exit5_pit_dedup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Frozen paths reach Phase 2; check-changed --base respects lease boundary."""
+    from tooling.agent_harness.tests._git_helpers import git as _git
+    from tooling.agent_harness.tests._git_helpers import init_repo as _init
+
+    repo = tmp_path / "lease_repo"
+    _init(repo)
+    (repo / ".gitignore").write_text(".cache/\n", encoding="utf-8")
+    (repo / "README.md").write_text("# base\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c0")
+    parent_sha = rm._git_out(repo, "rev-parse", "HEAD")[0]
+
+    # Historical commit modified protected uv.lock + SQL file, now clean on main.
+    sql_rel = "apps/backend/src/ditto_apps/registry/infra/workstation_schema.sql"
+    (repo / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (repo / sql_rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / sql_rel).write_text("SELECT 1;\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c1-lock-and-sql")
+    _git(repo, "branch", "-M", "main")
+    monkeypatch.chdir(repo)
+
+    # 1. check-changed --base <parent_sha> on clean checkout does NOT block on
+    #    historical uv.lock lease; check-changed --full runs full 3-step ladder!
+    assert rm.main(["--event", "check-changed", "--base", parent_sha]) == 0
+    full_ran: list[list[str]] = []
+
+    def _spy_exec(
+        cmds: list[list[str]], _r: Path, _e: dict[str, str], **_kw: object
+    ) -> rm.VerificationResult:
+        full_ran.extend(list(c) for c in cmds)
+        return rm.VerificationResult(True, "", (), "full")
+
+    monkeypatch.setattr(rm, "execute_commands", _spy_exec)
+    assert rm.main(["--event", "check-changed", "--full"]) == 0
+    assert full_ran == [
+        ["task", "check-static"],
+        ["task", "check-tests", "--", "--include-pit"],
+        ["task", "test-system"],
+    ]
+    full_ran.clear()
+    (repo / "README.md").write_text("# dirty docs\n", encoding="utf-8")
+    assert rm.main(["--event", "check-changed", "--full"]) == 0
+    assert full_ran == [
+        ["task", "check-static"],
+        ["task", "check-tests", "--", "--include-pit"],
+        ["task", "test-system"],
+    ]
+    (repo / "README.md").write_text("# base\n", encoding="utf-8")
+
+    # 2. pre-push --base <parent_sha> includes --base <parent_sha> in task check.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    capsys.readouterr()
+    assert rm.main(["--event", "pre-push", "--base", parent_sha]) == 0
+    assert f"task check -- --base {parent_sha}" in capsys.readouterr().err
+
+    # 3. Programmatic verify_paths(repo, [sql_rel], full=True) with base_ref=None
+    #    propagates frozen paths via FROZEN_PATHS_ENV into child Phase 2 env!
+    monkeypatch.undo()
+    monkeypatch.chdir(repo)
+    seen_child_frozen: list[list[str]] = []
+
+    def _fake_run_cmd(
+        cmd: list[str], _cwd: Path, step_env: dict[str, str], _cap: bool
+    ) -> tuple[int, str]:
+        if cmd[:2] == ["task", "check-tests"]:
+            monkeypatch.setenv(rm.FROZEN_PATHS_ENV, step_env[rm.FROZEN_PATHS_ENV])
+            seen_child_frozen.append(fc._resolve_changed_paths(repo, None))
+        return 0, "ok"
+
+    monkeypatch.setattr(rm, "_run_cmd", _fake_run_cmd)
+    assert rm.verify_paths(repo, [sql_rel], full=True) == 0
+    assert seen_child_frozen == [[sql_rel]]
+
+    # 4. execute_commands exit-5 on scoped high-risk fast test escalates once to
+    #    `task check -- --include-pit` and skips duplicate trailing `task pit`.
+    ran_steps: list[list[str]] = []
+
+    def _fake_exit5_hr(
+        cmd: list[str], _cwd: Path, _env: dict[str, str], _cap: bool
+    ) -> tuple[int, str]:
+        ran_steps.append(list(cmd))
+        if cmd[:2] == ["task", "test"]:
+            return 5, "no tests"
+        return 0, "ok"
+
+    monkeypatch.setattr(rm, "_run_cmd", _fake_exit5_hr)
+    res_hr = rm.execute_commands(
+        [
+            ["task", "backend-static"],
+            ["task", "test", "--", "--fast", "packages/risk/tests"],
+            ["task", "pit"],
+        ],
+        repo,
+        {},
+    )
+    assert res_hr.ok is True
+    assert ran_steps == [
+        ["task", "backend-static"],
+        ["task", "test", "--", "--fast", "packages/risk/tests"],
+        ["task", "check", "--", "--include-pit"],
+    ]
+
+
+def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Public run_tests_phase wires upfront_junit, budget log, and single fallback."""
+    from tooling.agent_harness.tests._git_helpers import git as _git
+    from tooling.agent_harness.tests._git_helpers import init_repo as _init
+
+    repo = tmp_path / "phase2_repo"
+    _init(repo)
+    int_rel = "apps/backend/tests/integration/test_only_in_tmp.py"
+    c0, c1, c2 = fc.CONTRACT_CONFORMANCE_FILES
+    for rel in (int_rel, c0, c1, c2):
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("def test_ok(): assert True\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+
+    dump = {
+        f"{int_rel}::test_ser_pit": ["integration", "serial", "pit"],
+        "packages/data/tests/test_p.py::test_rem_pit": ["e2e", "pit"],
+        f"{c0}::test_c0": ["integration"],
+        f"{c1}::test_c1": ["integration"],
+        f"{c2}::test_c2": ["integration"],
+    }
+
+    def _write_xml(path: Path, nodes: list[str]) -> None:
+        cases = []
+        for n in nodes:
+            parts = n.split("::")
+            cn = parts[0].removesuffix(".py").replace("/", ".")
+            cases.append(f'<testcase classname="{cn}" name="{parts[-1]}"/>')
+        path.write_text(
+            f'<testsuites><testsuite tests="{len(cases)}" errors="0" '
+            f'failures="0" skipped="0">{"".join(cases)}</testsuite></testsuites>',
+            encoding="utf-8",
+        )
+
+    phase_labels: list[str] = []
+    mutate_on_contract_rem = False
+
+    def _fake_phase(
+        root_in: Path,
+        steps: list[rm.AffectedStep],
+        _env: object,
+        **_kw: object,
+    ) -> tuple[bool, list[dict[str, object]], dict[str, int]]:
+        for s in steps:
+            phase_labels.append(s.label)
+            j_arg = next(
+                (a.split("=", 1)[1] for a in s.command if a.startswith("--junitxml=")),
+                None,
+            )
+            dump_idx = (
+                list(s.command).index("--dump-to") + 1
+                if "--dump-to" in s.command
+                else None
+            )
+            if dump_idx is not None:
+                Path(s.command[dump_idx]).write_text(json.dumps(dump), encoding="utf-8")
+            elif s.label == "upfront-serial-integration" and j_arg:
+                _write_xml(Path(j_arg), [f"{int_rel}::test_ser_pit"])
+            elif s.label == "test-fast" and j_arg:
+                _write_xml(Path(j_arg), [f"{c0}::test_c0", f"{c1}::test_c1"])
+            elif s.label == "contract-remainder" and j_arg:
+                _write_xml(Path(j_arg), [f"{c2}::test_c2"])
+                if mutate_on_contract_rem:
+                    (
+                        root_in / "apps/backend/tests/integration/test_new_dirty.py"
+                    ).write_text("def test_new(): assert True\n", encoding="utf-8")
+            elif j_arg:
+                _write_xml(Path(j_arg), ["packages/data/tests/test_p.py::test_rem_pit"])
+        return True, [], {}
+
+    monkeypatch.setattr(fc, "run_phase_steps", _fake_phase)
+    budget = compute_concurrency_budget(cpu_count=8, memory_bytes=16 * 1024**3, env={})
+
+    # 1. Stable candidate through public run_tests_phase: upfront_junit is wired
+    #    and system=--workers=2 is printed in the budget banner.
+    assert (
+        fc.run_tests_phase(repo, {}, budget, changed_paths=[int_rel], include_pit=True)
+        is True
+    )
+    out = capsys.readouterr().out
+    assert "system=--workers=2" in out
+    assert "upfront-serial-integration" in phase_labels
+    assert "pit-remainder" in phase_labels
+
+    # 2. Mid-run worktree mutation during contract-remainder runs fallback ONCE
+    #    (not twice!), refreshes newly dirtied serial files, and uses root=repo.
+    phase_labels.clear()
+    mutate_on_contract_rem = True
+    seen_collect_roots: list[tuple[Path, tuple[str, ...]]] = []
+
+    def _fake_collect(
+        dp: Path,
+        *,
+        target_paths: tuple[str, ...] = (),
+        root: Path = REPO_ROOT,
+        env: object = None,
+    ) -> dict[str, list[str]]:
+        _ = (dp, env)
+        seen_collect_roots.append((root, tuple(target_paths)))
+        return {f"{int_rel}::test_ser_pit": ["integration", "serial", "pit"]}
+
+    monkeypatch.setattr(fc, "collect_marker_dump", _fake_collect)
+    assert (
+        fc.run_tests_phase(repo, {}, budget, changed_paths=[int_rel], include_pit=True)
+        is True
+    )
+    assert phase_labels.count("contract-conformance") == 1
+    assert phase_labels.count("pit") == 1
+    assert seen_collect_roots == [
+        (
+            repo,
+            (
+                "apps/backend/tests/integration/test_new_dirty.py",
+                int_rel,
+            ),
+        )
+    ]

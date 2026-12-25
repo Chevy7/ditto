@@ -8,11 +8,12 @@ import sys
 from collections.abc import Mapping
 from typing import NamedTuple
 
-_MIN_PARALLEL_CPUS = 2
-_SMALL_CPU_CEILING = 2
+MIN_PARALLEL_CPUS = 2
+SMALL_CPU_CEILING = 2
 _LOW_MEM_GIB = 12.0
 _DEFAULT_MEM_BYTES = 16 * 1024**3
-_THREAD_CAP_KEYS = (
+_SYSCTL_TIMEOUT_S = 2.0
+THREAD_CAP_KEYS = (
     "POLARS_MAX_THREADS",
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
@@ -33,14 +34,18 @@ class LocalConcurrencyBudget(NamedTuple):
 
 def _detect_memory_bytes() -> int:
     if sys.platform == "darwin":
-        res = subprocess.run(
-            ["/usr/sbin/sysctl", "-n", "hw.memsize"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res.returncode == 0 and res.stdout.strip().isdigit():
-            return int(res.stdout.strip())
+        try:
+            res = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "hw.memsize"],
+                capture_output=True,
+                text=True,
+                timeout=_SYSCTL_TIMEOUT_S,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip().isdigit():
+                return int(res.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         pages = os.sysconf("SC_PHYS_PAGES")
         page_size = os.sysconf("SC_PAGE_SIZE")
@@ -70,7 +75,7 @@ def compute_concurrency_budget(
     mem_gib = round(mem_b / (1024**3), 2)
     src_env = os.environ if env is None else env
 
-    if cpus <= _SMALL_CPU_CEILING:
+    if cpus <= SMALL_CPU_CEILING:
         py_default = 1
         web_default = 1
     else:
@@ -78,8 +83,8 @@ def compute_concurrency_budget(
         if mem_gib < _LOW_MEM_GIB:
             py_default = min(py_default, 2)
         web_default = min(2, max(1, cpus // 4))
-        if py_default + web_default > max(_MIN_PARALLEL_CPUS, cpus - 1):
-            web_default = max(1, max(_MIN_PARALLEL_CPUS, cpus - 1) - py_default)
+        if py_default + web_default > max(MIN_PARALLEL_CPUS, cpus - 1):
+            web_default = max(1, max(MIN_PARALLEL_CPUS, cpus - 1) - py_default)
     sys_default = min(2, max(1, cpus // 4))
 
     py_w = _env_positive_int(src_env, "DITTO_LOCAL_PYTEST_WORKERS") or py_default
@@ -92,5 +97,5 @@ def compute_concurrency_budget(
         pytest_workers=py_w,
         vitest_workers=web_w,
         system_workers=sys_w,
-        thread_cap_env=dict.fromkeys(_THREAD_CAP_KEYS, "1"),
+        thread_cap_env=dict.fromkeys(THREAD_CAP_KEYS, "1"),
     )

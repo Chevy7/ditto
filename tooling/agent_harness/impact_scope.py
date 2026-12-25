@@ -147,7 +147,10 @@ def is_production_source(path: str) -> bool:
 
 
 def diff_paths(root: Path, base: str, head: str) -> list[str]:
-    cmd = ["git", "diff", "--name-only", "--no-renames", base, head]
+    for ref in (base, head):
+        if not ref.strip() or ref.strip().startswith("-"):
+            raise ValueError(f"invalid git ref for diff_paths: {ref!r}")
+    cmd = ["git", "diff", "--name-only", "--no-renames", "--end-of-options", base, head]
     return [
         ln
         for ln in subprocess.check_output(cmd, cwd=root, text=True).splitlines()
@@ -436,14 +439,14 @@ def _parse_verified_cache_doc(
     opaque = frozenset(doc["opaque_modules"])
     pit = frozenset(doc["pit_tests"])
     source_roots = tuple(doc["source_roots"])
+    expected_cfs = frozenset(f for f in files if Path(f).name == "conftest.py")
     subsets_valid = (
         files == expected_files
         and source_roots == expected_source_roots
-        and cfs <= files
+        and cfs == expected_cfs
         and always <= files
         and opaque <= files
         and pit <= files
-        and all(Path(cf).name == "conftest.py" for cf in cfs)
         and all(is_test_path(p) for p in always | pit)
         and not any(is_test_path(p) for p in opaque)
         and all(k in files and set(vs) <= files for k, vs in raw_deps.items())
@@ -624,14 +627,34 @@ def _incomplete_graph(root: Path) -> ModuleGraph:
     )
 
 
-def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
-    """Build a module graph for a historical git ref (deleted/renamed paths)."""
-    resolved = root.resolve()
-    clean_env = pm.clean_git_env()
+def _resolve_ref_roots(
+    resolved: Path, ref: str, clean_env: Mapping[str, str]
+) -> tuple[str, list[str]] | None:
+    cleaned = ref.strip()
+    if not cleaned or cleaned.startswith("-"):
+        return None
+    rev = subprocess.run(
+        [
+            "git",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            f"{cleaned}^{{commit}}",
+        ],
+        cwd=resolved,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit_sha = rev.stdout.strip()
+    if rev.returncode != 0 or not commit_sha:
+        return None
     names = (*SCAN_ROOTS, "conftest.py", "tach.toml")
     try:
         listed = subprocess.run(
-            ["git", "ls-tree", "--name-only", ref, "--", *names],
+            ["git", "ls-tree", "--name-only", commit_sha, "--", *names],
             cwd=resolved,
             env=clean_env,
             capture_output=True,
@@ -639,10 +662,19 @@ def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
             check=False,
         )
     except OSError:
-        return _incomplete_graph(resolved)
+        return None
     roots = [ln for ln in listed.stdout.splitlines() if ln]
-    if listed.returncode != 0 or not roots:
+    return (commit_sha, roots) if (listed.returncode == 0 and roots) else None
+
+
+def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
+    """Build a module graph for a historical git ref (deleted/renamed paths)."""
+    resolved = root.resolve()
+    clean_env = pm.clean_git_env()
+    resolved_ref = _resolve_ref_roots(resolved, ref, clean_env)
+    if resolved_ref is None:
         return _incomplete_graph(resolved)
+    commit_sha, roots = resolved_ref
     try:
         with tempfile.TemporaryDirectory(prefix="ditto-impact-base-") as td:
             td_path = Path(td)
@@ -650,7 +682,7 @@ def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
             tree = td_path / "tree"
             tree.mkdir()
             arch = subprocess.run(
-                ["git", "archive", f"--output={archive}", ref, *roots],
+                ["git", "archive", f"--output={archive}", commit_sha, "--", *roots],
                 cwd=resolved,
                 env=clean_env,
                 capture_output=True,

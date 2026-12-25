@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import tooling.quality.required_suite_evidence as rse
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
     compute_remaining_required_nodes,
@@ -522,3 +523,84 @@ def test_generic_marker_selector_snapshot_capacity_and_cli_guards(
     )
     assert main(["--junit-file", str(cap_xml), "--marker", "capacity"]) == 0
     assert seen_targets == [()]
+
+
+def test_verify_empty_junit_report_and_scoped_collect_marker_dump(
+    tmp_path: Path,
+) -> None:
+    empty_ok = tmp_path / "empty-ok.xml"
+    empty_ok.write_text(
+        '<testsuites><testsuite tests="0" errors="0" failures="0" skipped="0"/>'
+        "</testsuites>",
+        encoding="utf-8",
+    )
+    rse.verify_empty_junit_report(empty_ok, label="upfront")
+
+    with pytest.raises(EvidenceError, match="unreadable"):
+        rse.verify_empty_junit_report(tmp_path / "missing.xml", label="upfront")
+
+    for name, xml_body, match in (
+        ("bad.xml", "<broken", "malformed"),
+        ("nosuite.xml", "<root/>", "no <testsuite>"),
+        (
+            "nonempty.xml",
+            '<testsuite tests="1" errors="0" failures="0" skipped="0">'
+            '<testcase classname="a" name="b"/></testsuite>',
+            "expected empty junit report",
+        ),
+        (
+            "err.xml",
+            '<testsuite tests="0" errors="1" failures="0" skipped="0"/>',
+            "expected empty junit report",
+        ),
+        (
+            "skip.xml",
+            '<testsuite tests="0" errors="0" failures="0" skipped="1"/>',
+            "expected empty junit report",
+        ),
+    ):
+        p = tmp_path / name
+        p.write_text(xml_body, encoding="utf-8")
+        with pytest.raises(EvidenceError, match=match):
+            rse.verify_empty_junit_report(p, label="upfront")
+
+    # Isolated root != _REPO_ROOT collects markers from target root, and scoped
+    # empty test file (pytest exit code 5) returns {} cleanly while unfiltered
+    # exit code 5 fails closed.
+    iso_root = tmp_path / "iso_repo"
+    (iso_root / "apps/backend/tests/integration").mkdir(parents=True)
+    (iso_root / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\nmarkers = ["serial", "pit"]\n',
+        encoding="utf-8",
+    )
+    t_real = iso_root / "apps/backend/tests/integration/test_iso.py"
+    t_real.write_text(
+        "import pytest\n@pytest.mark.serial\ndef test_iso_one(): assert True\n",
+        encoding="utf-8",
+    )
+    t_empty = iso_root / "apps/backend/tests/integration/test_empty.py"
+    t_empty.write_text("# empty file with zero test functions\n", encoding="utf-8")
+
+    dump_real = rse.collect_marker_dump(
+        tmp_path / "dump-real.json",
+        target_paths=("apps/backend/tests/integration/test_iso.py",),
+        root=iso_root,
+    )
+    assert dump_real == {
+        "apps/backend/tests/integration/test_iso.py::test_iso_one": ["serial"]
+    }
+
+    dump_empty = rse.collect_marker_dump(
+        tmp_path / "dump-empty.json",
+        target_paths=("apps/backend/tests/integration/test_empty.py",),
+        root=iso_root,
+    )
+    assert dump_empty == {}
+
+    empty_repo = tmp_path / "empty_repo"
+    empty_repo.mkdir()
+    (empty_repo / "pyproject.toml").write_text(
+        "[tool.pytest.ini_options]\n", encoding="utf-8"
+    )
+    with pytest.raises(EvidenceError, match="unfiltered marker collection failed"):
+        rse.collect_marker_dump(tmp_path / "dump-unfiltered.json", root=empty_repo)

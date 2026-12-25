@@ -43,13 +43,14 @@ from tooling.ci.system_e2e_groups import (
 )
 from tooling.dev import supervisor as sup
 from tooling.dev.toolchain import node_executable, validate_toolchain
-from tooling.quality.concurrency_budget import compute_concurrency_budget
+from tooling.quality.concurrency_budget import (
+    THREAD_CAP_KEYS,
+    compute_concurrency_budget,
+)
 
 _WEB_FINGERPRINT_SCHEMA = "ditto.web-build-fingerprint.v2"
 _MUTABLE_DIST_REL_FILES = frozenset({"ditto-runtime-config.json"})
 _MAX_PORT_ALLOC, _MAX_ATTEMPTS, _FIX_TIMEOUT, _TAIL = 64, 3, 60, 60
-_CAPS_S = "POLARS_MAX_THREADS,OMP_NUM_THREADS,OPENBLAS_NUM_THREADS,MKL_NUM_THREADS"
-_CAPS = _CAPS_S.split(",")
 _PRI_S = "cohort,workstation-v2,outage,timeout,compatibility,restart"
 PRIMARY_SPECS = tuple(f"{n}.spec.ts" for n in _PRI_S.split(","))
 SUPPORTED_PROJECTS = ("chromium", "webkit")
@@ -445,14 +446,14 @@ def _execute_lanes(
     conc, env = eff > 1, dict(ctx.env)
     if conc:
         cap = str(max(1, (os.cpu_count() or 1) // eff))
-        for name in _CAPS:
+        for name in THREAD_CAP_KEYS:
             env.setdefault(name, cap)
     rctx = _RunCtx(ctx.root, ctx.web_root, ctx.node, env, ctx.cancel, conc, ctx.project)
     outcomes: list[_LaneOutcome] = []
     ex = ThreadPoolExecutor(max_workers=eff)
     try:
         futs = (
-            [ex.submit(_run_primary, rctx, primary_ports, isolate=conc)]
+            [ex.submit(_run_primary, rctx, primary_ports, isolate=True)]
             if run_primary
             else []
         )

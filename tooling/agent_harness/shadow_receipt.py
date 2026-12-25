@@ -126,8 +126,13 @@ _ENV_EXACT_KEYS = frozenset(
 )
 _ENV_PREFIXES = ("DITTO_", "PLAYWRIGHT_", "UV_", "VITE_")
 _OBSERVER_TOGGLE_ENV = frozenset(
-    {"DITTO_HARNESS_SHADOW_RECEIPTS", "DITTO_HARNESS_TELEMETRY"}
+    {
+        "DITTO_HARNESS_SHADOW_RECEIPTS",
+        "DITTO_HARNESS_TELEMETRY",
+        "DITTO_VERIFICATION_FROZEN_PATHS",
+    }
 )
+_MUTABLE_DIST_REL_PATHS = frozenset({"apps/web/dist/ditto-runtime-config.json"})
 _TOOL_PROBES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("uv", ("--version",)),
     ("node", ("--version",)),
@@ -413,13 +418,21 @@ def _feed_walk(
     *,
     skip_py: bool = False,
     skip_rel_dirs: frozenset[str] = _SKIP_REL_DIRS,
+    skip_rel_files: frozenset[str] = frozenset(),
 ) -> bool:
     entries, clean = _walk_sorted_files(
         root, subdirs, skip_py=skip_py, skip_rel_dirs=skip_rel_dirs
     )
     if not clean:
         return False
-    return all(_feed_path(hasher, rel, full) for rel, full in entries)
+    for rel, full in entries:
+        if rel in skip_rel_files:
+            if full.is_symlink():
+                return False
+            continue
+        if not _feed_path(hasher, rel, full):
+            return False
+    return True
 
 
 def _hash_env_allowlist(hasher: Any, env: Mapping[str, str]) -> None:
@@ -498,7 +511,13 @@ def _hash_web_inputs(
         return False
     if reuse_dist:
         dist_skip = _SKIP_REL_DIRS - {"apps/web/dist"}
-        if not _feed_walk(root, ("apps/web/dist",), hasher, skip_rel_dirs=dist_skip):
+        if not _feed_walk(
+            root,
+            ("apps/web/dist",),
+            hasher,
+            skip_rel_dirs=dist_skip,
+            skip_rel_files=_MUTABLE_DIST_REL_PATHS,
+        ):
             return False
     return True
 

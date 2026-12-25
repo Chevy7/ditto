@@ -15,12 +15,17 @@ FAST_LANE_EXPR = (
     "not slow and not serial and not e2e"
     " and not snapshot and not sandbox_live and not capacity"
 )
-UPFRONT_SERIAL_EXCLUDED_MARKERS: frozenset[str] = frozenset(
-    {"slow", "snapshot", "sandbox_live", "capacity"}
+UPFRONT_SERIAL_REQUIRED_MARKERS: tuple[str, ...] = ("serial", "e2e")
+_UPFRONT_EXCLUDED_ORDER: tuple[str, ...] = (
+    "slow",
+    "snapshot",
+    "sandbox_live",
+    "capacity",
 )
+UPFRONT_SERIAL_EXCLUDED_MARKERS: frozenset[str] = frozenset(_UPFRONT_EXCLUDED_ORDER)
 UPFRONT_SERIAL_EXPR = (
-    "(serial or e2e) and not slow"
-    " and not snapshot and not sandbox_live and not capacity"
+    f"({' or '.join(UPFRONT_SERIAL_REQUIRED_MARKERS)}) and "
+    + " and ".join(f"not {m}" for m in _UPFRONT_EXCLUDED_ORDER)
 )
 CONTRACT_CONFORMANCE_FILES: tuple[str, ...] = (
     "apps/backend/tests/contract/test_openapi_conformance.py",
@@ -43,7 +48,7 @@ def expected_upfront_serial_nodes(
         if file_part not in targets:
             continue
         mset = set(markers)
-        if ("serial" in mset or "e2e" in mset) and not (
+        if any(m in mset for m in UPFRONT_SERIAL_REQUIRED_MARKERS) and not (
             mset & UPFRONT_SERIAL_EXCLUDED_MARKERS
         ):
             selected.append(nodeid)

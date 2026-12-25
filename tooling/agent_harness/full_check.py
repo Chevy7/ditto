@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -20,6 +21,8 @@ from typing import Any, NamedTuple
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
 from tooling.quality.concurrency_budget import (
+    MIN_PARALLEL_CPUS,
+    SMALL_CPU_CEILING,
     LocalConcurrencyBudget,
     compute_concurrency_budget,
 )
@@ -41,8 +44,6 @@ from tooling.quality.test_selection import (
     expected_upfront_serial_nodes,
 )
 
-_MIN_PARALLEL_CPUS = 2
-_SMALL_CPU_CEILING = 2
 _PYTEST_NO_TESTS = 5
 _MIN_PORCELAIN_REC_LEN = 4
 _PGROUP_TERM_GRACE_S = 2.0
@@ -330,16 +331,31 @@ def _worktree_signature(root: Path) -> str | None:
     return hasher.hexdigest()
 
 
+def _decode_frozen_paths(raw: str) -> list[str]:
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as err:
+        raise RuntimeError(f"malformed {rm.FROZEN_PATHS_ENV}: {err}") from err
+    if not isinstance(parsed, list) or any(not isinstance(x, str) for x in parsed):
+        raise RuntimeError(f"{rm.FROZEN_PATHS_ENV} must be a JSON string list")
+    return list(parsed)
+
+
 def _resolve_changed_paths(root: Path, base_ref: str | None) -> list[str]:
     paths = set(pm.changed_paths(root))
+    raw_frozen = os.environ.get(rm.FROZEN_PATHS_ENV)
+    if raw_frozen is not None:
+        paths.update(_decode_frozen_paths(raw_frozen))
     if base_ref is not None:
         paths.update(rm.branch_changed_paths(root, base_ref))
         return sorted(paths)
+    if raw_frozen is not None:
+        return sorted(paths)
     try:
         default_base = rm.default_base_ref(root)
+        paths.update(rm.branch_changed_paths(root, default_base))
     except RuntimeError:
         return sorted(paths)
-    paths.update(rm.branch_changed_paths(root, default_base))
     return sorted(paths)
 
 
@@ -352,11 +368,37 @@ def run_static_phase(
         root,
         steps,
         env,
-        max_workers=min(6, max(_MIN_PARALLEL_CPUS, budget.cpu_count)),
+        max_workers=min(6, max(MIN_PARALLEL_CPUS, budget.cpu_count)),
         fail_fast=True,
         inherit_env=False,
     )
     return ok
+
+
+def _upfront_serial_step(
+    serial_targets: Sequence[str], junit_path: Path | None = None
+) -> rm.AffectedStep:
+    cmd = [
+        "uv",
+        "run",
+        "--no-sync",
+        "pytest",
+        "--strict-markers",
+        "--strict-config",
+        "--import-mode=importlib",
+        "-q",
+        "-n",
+        "0",
+        "--no-cov",
+        "-p",
+        "no:cacheprovider",
+        "-m",
+        UPFRONT_SERIAL_EXPR,
+    ]
+    if junit_path is not None:
+        cmd.append(f"--junitxml={junit_path}")
+    cmd.extend(serial_targets)
+    return rm.AffectedStep("upfront-serial-integration", cmd, "serial-optional")
 
 
 def build_tests_phase_steps(
@@ -370,33 +412,8 @@ def build_tests_phase_steps(
     upfront: list[rm.AffectedStep] = []
     serial_targets = discover_upfront_serial_integration_tests(root, changed_paths)
     if serial_targets:
-        upfront_cmd = [
-            "uv",
-            "run",
-            "--no-sync",
-            "pytest",
-            "--strict-markers",
-            "--strict-config",
-            "--import-mode=importlib",
-            "-q",
-            "-n",
-            "0",
-            "--no-cov",
-            "-p",
-            "no:cacheprovider",
-            "-m",
-            UPFRONT_SERIAL_EXPR,
-        ]
-        if evidence is not None and evidence.upfront_junit is not None:
-            upfront_cmd.append(f"--junitxml={evidence.upfront_junit}")
-        upfront_cmd.extend(serial_targets)
-        upfront.append(
-            rm.AffectedStep(
-                "upfront-serial-integration",
-                upfront_cmd,
-                "serial-optional",
-            )
-        )
+        j_path = None if evidence is None else evidence.upfront_junit
+        upfront.append(_upfront_serial_step(serial_targets, j_path))
     fast_cmd = [
         "task",
         "test",
@@ -562,7 +579,7 @@ def _run_remainder_suite(
 
 
 def _verify_upfront_serial_report(
-    evidence: EvidencePaths,
+    upfront_junit: Path | None,
     dump: Mapping[str, Sequence[str]],
     serial_targets: Sequence[str],
 ) -> JUnitReport | None:
@@ -570,18 +587,17 @@ def _verify_upfront_serial_report(
     if not serial_targets:
         return None
     expected = expected_upfront_serial_nodes(dump, serial_targets)
-    upfront_path = evidence.upfront_junit
     if not expected:
-        if upfront_path is not None and upfront_path.is_file():
-            verify_empty_junit_report(upfront_path, label="upfront-serial-integration")
+        if upfront_junit is not None:
+            verify_empty_junit_report(upfront_junit, label="upfront-serial-integration")
         return None
-    if upfront_path is None or not upfront_path.is_file():
+    if upfront_junit is None or not upfront_junit.is_file():
         raise EvidenceError(
             "upfront-serial-integration missing junit report for "
             f"{len(expected)} required serial test(s)"
         )
     report = verify_junit_report(
-        upfront_path,
+        upfront_junit,
         label="upfront-serial-integration",
         expected_tests=len(expected),
         allow_skips=False,
@@ -591,6 +607,18 @@ def _verify_upfront_serial_report(
     return report
 
 
+def _refresh_serial_targets(
+    root: Path, prior_targets: Sequence[str]
+) -> tuple[str, ...]:
+    merged = set(prior_targets)
+    try:
+        cur_changed = pm.changed_paths(root)
+    except (RuntimeError, subprocess.SubprocessError):
+        return tuple(sorted(merged))
+    merged.update(discover_upfront_serial_integration_tests(root, cur_changed))
+    return tuple(sorted(merged))
+
+
 def _run_full_required_fallback(
     root: Path,
     env: Mapping[str, str],
@@ -598,36 +626,15 @@ def _run_full_required_fallback(
     scratch: Path,
     include_pit: bool,
     serial_targets: Sequence[str] = (),
+    enforce_sig_stability: bool = False,
 ) -> bool:
     """Run full required suites with zero-skip JUnit enforcement after tree drift."""
+    eff_serial = _refresh_serial_targets(root, serial_targets)
+    fb_pre_sig = _worktree_signature(root) if enforce_sig_stability else None
     fb_steps: list[rm.AffectedStep] = []
     upfront_fb_junit = scratch / "upfront-full-junit.xml"
-    if serial_targets:
-        fb_steps.append(
-            rm.AffectedStep(
-                "upfront-serial-integration",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "pytest",
-                    "--strict-markers",
-                    "--strict-config",
-                    "--import-mode=importlib",
-                    "-q",
-                    "-n",
-                    "0",
-                    "--no-cov",
-                    "-p",
-                    "no:cacheprovider",
-                    "-m",
-                    UPFRONT_SERIAL_EXPR,
-                    f"--junitxml={upfront_fb_junit}",
-                    *serial_targets,
-                ],
-                "serial-optional",
-            )
-        )
+    if eff_serial:
+        fb_steps.append(_upfront_serial_step(eff_serial, upfront_fb_junit))
     con_junit = scratch / "contract-full-junit.xml"
     fb_steps.append(
         rm.AffectedStep(
@@ -670,20 +677,24 @@ def _run_full_required_fallback(
     )
     if not ok_fb:
         return False
+    if enforce_sig_stability and (
+        fb_pre_sig is None or _worktree_signature(root) != fb_pre_sig
+    ):
+        print(
+            "verify: required-suite evidence failed: worktree mutated during fallback",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
     try:
-        if serial_targets:
+        if eff_serial:
             fb_dump = collect_marker_dump(
-                scratch / "markers-full.json", target_paths=serial_targets
+                scratch / "markers-full.json",
+                target_paths=eff_serial,
+                root=root,
+                env=env,
             )
-            _verify_upfront_serial_report(
-                EvidencePaths(
-                    fast_junit=con_junit,
-                    markers_json=scratch / "markers-full.json",
-                    upfront_junit=upfront_fb_junit,
-                ),
-                fb_dump,
-                serial_targets,
-            )
+            _verify_upfront_serial_report(upfront_fb_junit, fb_dump, eff_serial)
         verify_junit_report(
             con_junit,
             label="contract-conformance",
@@ -731,6 +742,7 @@ def _run_required_suites_with_dedup(
             scratch=scratch,
             include_pit=include_pit,
             serial_targets=serial_targets,
+            enforce_sig_stability=pre_sig is not None,
         )
     if not evidence.fast_junit.is_file() or not evidence.markers_json.is_file():
         print(
@@ -743,7 +755,9 @@ def _run_required_suites_with_dedup(
 
     try:
         dump = load_marker_dump(evidence.markers_json)
-        upfront_report = _verify_upfront_serial_report(evidence, dump, serial_targets)
+        upfront_report = _verify_upfront_serial_report(
+            evidence.upfront_junit, dump, serial_targets
+        )
         contract_nodes = required_from_dump(
             dump, pit_marker=False, paths=CONTRACT_CONFORMANCE_FILES
         )
@@ -769,29 +783,30 @@ def _run_required_suites_with_dedup(
         )
         if ok and include_pit:
             if pre_sig is not None and _worktree_signature(root) != pre_sig:
-                ok = _run_full_required_fallback(
+                return _run_full_required_fallback(
                     root,
                     env,
                     scratch=scratch,
                     include_pit=True,
                     serial_targets=serial_targets,
+                    enforce_sig_stability=True,
                 )
-            else:
-                ok = _run_remainder_suite(
-                    root,
-                    env,
-                    label="pit",
-                    required_nodes=pit_nodes,
-                    base_reports=base_reports,
-                    scratch=scratch,
-                )
+            ok = _run_remainder_suite(
+                root,
+                env,
+                label="pit",
+                required_nodes=pit_nodes,
+                base_reports=base_reports,
+                scratch=scratch,
+            )
         if ok and pre_sig is not None and _worktree_signature(root) != pre_sig:
-            ok = _run_full_required_fallback(
+            return _run_full_required_fallback(
                 root,
                 env,
                 scratch=scratch,
                 include_pit=include_pit,
                 serial_targets=serial_targets,
+                enforce_sig_stability=True,
             )
     except EvidenceError as err:
         print(
@@ -847,7 +862,7 @@ def run_tests_phase(
             f"system=--workers={budget.system_workers}",
             flush=True,
         )
-        pool_workers = 1 if budget.cpu_count <= _SMALL_CPU_CEILING else 2
+        pool_workers = 1 if budget.cpu_count <= SMALL_CPU_CEILING else 2
         ok_pool, _, _ = run_phase_steps(
             root,
             pool_steps,
