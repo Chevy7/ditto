@@ -71,7 +71,7 @@ from ditto_features.panel.pipeline import (
     PreprocessConfig,
 )
 from ditto_features.panel.tradable_mask import TradableMaskConfig
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from ditto_platform.foundation import (
     validate_sqlite_schema_version_for_open,
     validate_sqlite_version_bounds,
@@ -355,7 +355,7 @@ class ResearchWorkspace:
         end_date: date | str,
         as_of_date: date | str | None = None,
         initial_cash: float = 1_000_000.0,
-        phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        phase: QueryPhase = "POST_CLOSE",
         cost_config: CostConfig | None = None,
     ) -> BacktestReport:
         """Execute an isolated, realistic Track 2 A-share/ETF backtest."""
@@ -548,7 +548,7 @@ def backtest_track2(
     end_date: date | str,
     as_of_date: date | str | None = None,
     initial_cash: float = 1_000_000.0,
-    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+    phase: QueryPhase = "POST_CLOSE",
     cost_config: CostConfig | None = None,
 ) -> BacktestReport:
     """Convenience wrapper: execute an isolated Track 2 backtest over Lake v2."""

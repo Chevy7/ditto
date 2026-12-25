@@ -1,4 +1,4 @@
-"""PIT & exact nav_as_of_date binding tests for ETF rotation metrics (local-231 E2)."""
+"""PIT & exact nav_as_of_date binding tests for ETF rotation metrics."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _seed_bars_and_nav() -> tuple[list[dict[str, object]], list[dict[str, object
 @pytest.mark.unit
 @pytest.mark.pit
 def test_etf_rotation_pre_open_excludes_future_nav_and_shares() -> None:
-    """E2 main example & adjacent boundary: PRE_OPEN(12-23) vs POST_CLOSE(12-23)."""
+    """PRE_OPEN(12-23) excludes 12-23 NAV/share rows; POST_CLOSE(12-23) includes."""
     bars, navs = _seed_bars_and_nav()
     bars_with_23 = [
         *bars,
@@ -87,11 +87,9 @@ def test_etf_rotation_pre_open_excludes_future_nav_and_shares() -> None:
             "instrument_id": 510300,
             "trade_date": date(2026, 12, 23),
             "available_date": date(2026, 12, 23),
-            "available_phase": "POST_CLOSE",
             "unit_nav": 4.25,
             "fund_shares": 1.506e9,  # +5e8 massive creation
             "share_available_date": date(2026, 12, 23),
-            "share_available_phase": "POST_CLOSE",
         },
     ]
 
@@ -269,3 +267,47 @@ def test_etf_rotation_future_sentinel_and_delayed_share_available_date_invariant
     assert actual_with_delayed_and_future.net_flow_5d_cny != baseline.net_flow_5d_cny
     assert actual_with_delayed_and_future.nav_as_of_date == date(2026, 12, 22)
     assert actual_with_delayed_and_future.nav_premium_rate == baseline.nav_premium_rate
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_rotation_out_of_order_vintages_select_latest_available_date() -> None:
+    """Out-of-order vintages for one trade_date select the latest available_date."""
+    bars, navs = _seed_bars_and_nav()
+    navs_without_last = navs[:-1]
+    out_of_order_vintages = [
+        *navs_without_last,
+        {
+            "instrument_id": 510300,
+            "trade_date": date(2026, 12, 22),
+            "available_date": date(2026, 12, 24),
+            "unit_nav": 4.25,
+            "fund_shares": 1.02e9,
+            "share_available_date": date(2026, 12, 24),
+        },
+        {
+            "instrument_id": 510300,
+            "trade_date": date(2026, 12, 22),
+            "available_date": date(2026, 12, 23),
+            "unit_nav": 4.10,
+            "fund_shares": 1.00e9,
+            "share_available_date": date(2026, 12, 23),
+        },
+    ]
+
+    clock = QueryClock.post_close(date(2026, 12, 24))
+    assert latest_visible_etf_nav(out_of_order_vintages, clock=clock) == (
+        date(2026, 12, 22),
+        4.25,
+    )
+    metrics = compute_etf_rotation_item_metrics(
+        instrument_id=510300,
+        meta=_etf_meta(nav_lag_days=0),
+        history=bars,
+        nav_history=out_of_order_vintages,
+        clock=clock,
+    )
+    assert metrics.nav_as_of_date == date(2026, 12, 22)
+    assert metrics.nav_premium_rate == pytest.approx((4.12 - 4.25) / 4.25)
+    # 5-day delta ends with 1.02e9 - 1.005e9 (+1.5e7) replacing 1.006e9 - 1.005e9
+    assert metrics.share_change_5d == pytest.approx(4e6 + 1.5e7)

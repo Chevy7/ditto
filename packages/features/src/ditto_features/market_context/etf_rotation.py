@@ -64,9 +64,12 @@ def _safe_int(value: object) -> int | None:
     return None
 
 
-_POST_CLOSE_PHASE_LABELS: Final[frozenset[str]] = frozenset(
-    {"POST_CLOSE", "SAME_POST_CLOSE"}
-)
+def _post_close_date_visible(day: date, clock: QueryClock) -> bool:
+    return (
+        day <= clock.as_of_date
+        if clock.phase == "POST_CLOSE"
+        else day < clock.as_of_date
+    )
 
 
 def _bar_row_visible_at_clock(
@@ -76,13 +79,7 @@ def _bar_row_visible_at_clock(
     if clock is None:
         return True
     td = row.get("trade_date")
-    if isinstance(td, date):
-        return (
-            td <= clock.as_of_date
-            if clock.phase == "POST_CLOSE"
-            else td < clock.as_of_date
-        )
-    return True
+    return _post_close_date_visible(td, clock) if isinstance(td, date) else True
 
 
 def _nav_row_visible_at_clock(
@@ -92,26 +89,12 @@ def _nav_row_visible_at_clock(
     if clock is None:
         return True
     nav_d = row.get("nav_as_of_date") or row.get("trade_date")
-    if isinstance(nav_d, date):
-        nav_blocked = (
-            nav_d >= clock.as_of_date
-            if clock.phase == "PRE_OPEN"
-            else nav_d > clock.as_of_date
-        )
-        if nav_blocked:
-            return False
+    if isinstance(nav_d, date) and not _post_close_date_visible(nav_d, clock):
+        return False
     avail_d = row.get("available_date")
+    if isinstance(avail_d, date) and avail_d > clock.as_of_date:
+        return False
     nav_avail = row.get("nav_available_date")
-    avail_phase = row.get("available_phase") or row.get("availability_phase")
-    if isinstance(avail_d, date):
-        if avail_d > clock.as_of_date:
-            return False
-        if (
-            avail_d == clock.as_of_date
-            and clock.phase == "PRE_OPEN"
-            and avail_phase in _POST_CLOSE_PHASE_LABELS
-        ):
-            return False
     return not (
         avail_d is None
         and isinstance(nav_avail, date)
@@ -126,17 +109,36 @@ def _share_visible_at_clock(
     if clock is None:
         return True
     share_avail = row.get("share_available_date")
-    if isinstance(share_avail, date):
-        if share_avail > clock.as_of_date:
-            return False
-        share_phase = row.get("share_available_phase")
-        if (
-            share_avail == clock.as_of_date
-            and clock.phase == "PRE_OPEN"
-            and share_phase in _POST_CLOSE_PHASE_LABELS
-        ):
-            return False
-    return True
+    return not (isinstance(share_avail, date) and share_avail > clock.as_of_date)
+
+
+def _sorted_visible_nav_rows(
+    history: Sequence[Mapping[str, object]],
+    clock: QueryClock | None,
+) -> list[Mapping[str, object]]:
+    visible = [
+        (idx, row)
+        for idx, row in enumerate(history)
+        if _nav_row_visible_at_clock(row, clock)
+    ]
+    has_dates = any(
+        isinstance(r.get("nav_as_of_date") or r.get("trade_date"), date)
+        for _, r in visible
+    )
+    if has_dates:
+
+        def _sort_key(
+            item: tuple[int, Mapping[str, object]],
+        ) -> tuple[date, date, int]:
+            idx, row = item
+            raw_nav_d = row.get("nav_as_of_date") or row.get("trade_date")
+            nav_d = raw_nav_d if isinstance(raw_nav_d, date) else date.min
+            raw_avail = row.get("available_date") or row.get("nav_available_date")
+            avail_d = raw_avail if isinstance(raw_avail, date) else date.min
+            return (nav_d, avail_d, idx)
+
+        visible.sort(key=_sort_key)
+    return [row for _, row in visible]
 
 
 def _latest_unit_nav_for_date(
@@ -197,21 +199,12 @@ def latest_visible_etf_nav(
     clock: QueryClock | None = None,
 ) -> tuple[date | None, float | None]:
     """Scan ETF NAV/bar rows for latest visible ``(nav_date, nav)``."""
-    best_key: tuple[date, int] | None = None
-    best_nav: float | None = None
-    for idx, row in enumerate(history):
-        if not _nav_row_visible_at_clock(row, clock):
-            continue
+    for row in reversed(_sorted_visible_nav_rows(history, clock)):
         nav_d = row.get("nav_as_of_date") or row.get("trade_date")
         unit_nav = _safe_float(row.get("unit_nav"))
         if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
-            key = (nav_d, idx)
-            if best_key is None or key > best_key:
-                best_key = key
-                best_nav = unit_nav
-    if best_key is None or best_nav is None:
-        return None, None
-    return best_key[0], best_nav
+            return nav_d, unit_nav
+    return None, None
 
 
 def resolve_lagged_etf_premium(
@@ -375,9 +368,7 @@ def compute_etf_rotation_item_metrics(
         if clock is not None
         else list(history)
     )
-    visible_nav_history = [
-        r for r in nav_history if _nav_row_visible_at_clock(r, clock)
-    ]
+    visible_nav_history = _sorted_visible_nav_rows(nav_history, clock)
     latest = visible_history[-1] if visible_history else None
     code = (
         meta.vendor_code

@@ -1,4 +1,4 @@
-"""PIT & parity integration tests for isolated vs persisted Track 2 (local-231 E1)."""
+"""PIT & parity integration tests for isolated vs persisted Track 2 backtests."""
 
 from __future__ import annotations
 
@@ -69,9 +69,9 @@ def _trading_days(start: date, end: date) -> list[date]:
 def _make_spec() -> StrategySpec:
     now = datetime(2026, 5, 1, 16, 0, tzinfo=UTC)
     return StrategySpec(
-        strategy_id="strat-e1-parity",
+        strategy_id="strat-isolated-parity",
         version=1,
-        name="E1 Isolated Parity Strategy",
+        name="Isolated Parity Strategy",
         universe=UniverseMaskBlock(
             asset_class="stock",
             min_listing_days=0,
@@ -321,7 +321,7 @@ def _table_row_counts(ws_path: Path) -> dict[str, int]:
 def test_isolated_and_persisted_track2_match_pre_open_post_close_and_custom_cost(
     tmp_path: Path,
 ) -> None:
-    """E1: PRE_OPEN truncation, custom cost_config parity, zero writes, & sentinel."""
+    """PRE_OPEN truncation, custom cost_config parity, zero writes, & sentinel."""
     iso_root = tmp_path / "iso_root"
     persisted_ws_root = tmp_path / "persisted_ws"
     sentinel_root = tmp_path / "sentinel_root"
@@ -393,6 +393,19 @@ def test_isolated_and_persisted_track2_match_pre_open_post_close_and_custom_cost
         phase="PRE_OPEN",
         cost_config=custom_cost,
     )
+    iso_pre_implicit_as_of = run_strategy_track2_isolated(
+        Track2RunRequest(
+            spec=spec,
+            start_date=start,
+            end_date=end,
+            as_of_date=None,
+            initial_cash=initial_cash,
+            phase="PRE_OPEN",
+            cost_config=custom_cost,
+        ),
+        lake_market=lake_market,
+        dual_speed=dual_speed,
+    )
 
     persisted_pool = SQLitePool(str(persisted_ws), synchronous="FULL")
     try:
@@ -428,6 +441,7 @@ def test_isolated_and_persisted_track2_match_pre_open_post_close_and_custom_cost
             )
         )
         assert iso_pre.nav_series == expected_nav
+        assert iso_pre_implicit_as_of.nav_series == expected_nav
         assert rc_pre.nav_series == expected_nav
         assert sdk_pre.nav_series == expected_nav
         assert iso_pre.final_nav == persisted_pre.final_nav

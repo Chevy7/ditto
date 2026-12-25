@@ -28,7 +28,7 @@
 | `package.json` | 根 JS manifest，`packageManager` 钉死 pnpm 10 版本 | `.github/actions/setup-toolchain` 解析 `packageManager`；`toolchain.py` 版本比对 |
 | `.github/codecov.yml` | 覆盖率忽略规则同源配置（权威 4 红线门禁由本地 `tooling/quality/coverage_gate.py` 执行；Codecov SaaS 上传已退役） | `tooling/quality/coverage_gate.py`；`tooling/release/tests/test_codecov_policy.py` |
 | `ty.tests.toml` | 测试代码独立 Astral `ty` 配置（19 个字面测试目录 `include` + `extra-paths`，零 baseline） | `scripts/type.py` 与 `.pre-commit-config.yaml`；`tooling/quality/tests/test_type_gate_coverage.py` |
-| `tach.toml` | Rust `tach` 架构契约（171 模块 + 13 条 `[[interfaces]]`、`exact = true`、跨包 `_private` 封装）：依赖边界的机器权威 | `task tach-check`（`tooling/quality/tach_check.py`） |
+| `tach.toml` | Rust `tach` 架构契约（171 模块 + 24 条 `[[interfaces]]`、`exact = true`、跨包 `_private` 封装）：依赖边界的机器权威 | `task tach-check`（`tooling/quality/tach_check.py`） |
 | `.pre-commit-config.yaml` | pre-commit 钩子：ruff、`ty`（src/tests）、biome、gitleaks、conventional commits、pre-push（外部钩子全部钉死 40 位 commit SHA） | `task pre-commit-install/run/update` |
 | `.gitleaks.toml` | gitleaks 配置（extend 默认规则集） | security workflow 单版本容器扫描；pre-commit gitleaks hook |
 | `.gitleaksignore` | 已审计误报指纹（commit:path:rule:line 精确到行） | security workflow 扫描必须全过；策略测试禁止宽泛排除 |
