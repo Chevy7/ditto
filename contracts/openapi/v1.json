@@ -25374,6 +25374,13 @@
             "title": "Name",
             "type": "string"
           },
+          "price_increment": {
+            "default": "0.01",
+            "description": "最小变动价位 (如股票 0.01, ETF 0.001)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price Increment",
+            "type": "string"
+          },
           "ticker": {
             "description": "裸代码",
             "title": "Ticker",

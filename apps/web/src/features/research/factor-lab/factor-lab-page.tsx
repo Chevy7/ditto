@@ -245,6 +245,23 @@ export function FactorLabPage({
 	const evaluateMutation = useEvaluateFactorMutation();
 	const correlationMutation = useFactorCorrelationMutation();
 	const combineMutation = useFactorCombineMutation();
+	const [editorExpanded, setEditorExpanded] = useState(true);
+	const [longFormulaExpanded, setLongFormulaExpanded] = useState(false);
+	const [lastEvalSignature, setLastEvalSignature] = useState<string | null>(null);
+	const normalizeWindow = useMemo(() => normalizeDateWindow(startDate, endDate), [startDate, endDate]);
+	const currentInputSignature = JSON.stringify([
+		expression.trim(),
+		assetClass,
+		holdingPeriod,
+		normalizeWindow.start,
+		normalizeWindow.end,
+		selectedUniverse?.universeId ?? null,
+		mask,
+		preprocess,
+		regimeDimension,
+	]);
+	const evalInputsStale =
+		evalResult !== null && lastEvalSignature !== null && lastEvalSignature !== currentInputSignature;
 
 	const abortRef = useRef<AbortController | null>(null);
 	const corrAbortRef = useRef<AbortController | null>(null);
@@ -322,6 +339,9 @@ export function FactorLabPage({
 			const nextAsset = override?.assetClass ?? assetClass;
 			const nextHorizon = override?.holdingPeriod ?? holdingPeriod;
 			const nextRegimeDimension = override?.regimeDimension ?? regimeDimension;
+			const reqUniverseId = selectedUniverse?.universeId ?? null;
+			const reqMask = mask;
+			const reqPreprocess = preprocess;
 			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 
 			evaluateMutation.mutate(
@@ -345,6 +365,20 @@ export function FactorLabPage({
 						if (abortRef.current !== controller) return;
 						setEvalResult(res);
 						setErrorLocation(null);
+						setLastEvalSignature(
+							JSON.stringify([
+								expr.trim(),
+								nextAsset,
+								nextHorizon,
+								windowStart,
+								windowEnd,
+								reqUniverseId,
+								reqMask,
+								reqPreprocess,
+								nextRegimeDimension,
+							]),
+						);
+						setEditorExpanded(false);
 						const entry: ScratchpadEntry = {
 							id: `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
 							timestamp: new Date().toISOString(),
@@ -666,53 +700,143 @@ export function FactorLabPage({
 				</div>
 			)}
 
-			<FactorDslEditor
-				expression={expression}
-				onExpressionChange={(next) => {
-					setExpression(next);
-					persistEditorDraft({ expression: next });
-				}}
-				initialSelection={savedEditorDraft?.selection ?? null}
-				onSelectionChange={(sel) => {
-					persistEditorDraft({ selection: sel });
-				}}
-				assetClass={assetClass}
-				onAssetClassChange={(next) => {
-					setAssetClass(next);
-					persistEditorDraft({ assetClass: next });
-				}}
-				holdingPeriod={holdingPeriod}
-				onHoldingPeriodChange={(h) => {
-					setHoldingPeriod(h);
-					persistEditorDraft({ holdingPeriod: h });
-					if (evalResult) runEvaluation({ holdingPeriod: h });
-				}}
-				startDate={startDate}
-				endDate={endDate}
-				onStartDateChange={(next) => {
-					setStartDate(next);
-					persistEditorDraft({ startDate: next });
-				}}
-				onEndDateChange={(next) => {
-					setEndDate(next);
-					persistEditorDraft({ endDate: next });
-				}}
-				clockAsOfDate={effectiveClockCutoff}
-				presets={presetsQuery.data ?? []}
-				dictionary={dictionaryQuery.data}
-				activeUniverseLabel={
-					selectedUniverse
-						? `${selectedUniverse.name} (${universeMembersQuery.isLoading ? "…" : universeMemberIds.length})`
-						: null
-				}
-				evaluating={evaluateMutation.isPending}
-				errorLocation={errorLocation}
-				elapsedMs={evalResult?.elapsedMs ?? null}
-				onEvaluate={runEvaluation}
-				onCancel={() => abortRef.current?.abort()}
-				onOpenUniverseDrawer={() => setUniverseDrawerOpen(true)}
-				onOpenCatalogDrawer={() => setCatalogDrawerOpen(true)}
-			/>
+			{evalResult && !editorExpanded ? (
+				<div
+					data-testid="factor-collapsed-summary-bar"
+					className="flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden border-b border-(--border-subtle) bg-(--surface-canvas) px-4 text-sm"
+				>
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+						<button
+							type="button"
+							onClick={() => setLongFormulaExpanded((v) => !v)}
+							className={`min-w-0 font-data font-medium text-(--text-primary) text-left hover:underline ${
+								longFormulaExpanded ? "break-all" : "max-w-[42vw] truncate"
+							}`}
+							title={expression}
+						>
+							{expression}
+						</button>
+						<span className="text-xs text-(--text-secondary)">
+							{selectedUniverse ? selectedUniverse.name : assetClass === "etf" ? "ETF 池" : "A 股全市场"} ·{" "}
+							{effectiveWindow.start} ~ {effectiveWindow.end} · H={holdingPeriod}d
+						</span>
+						{evalInputsStale && (
+							<span
+								data-testid="factor-stale-inputs-badge"
+								className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 text-xs font-medium text-(--status-warn-fg)"
+							>
+								输入已变更，结果待重算
+							</span>
+						)}
+					</div>
+					<div className="flex shrink-0 items-center gap-1.5">
+						<div className="inline-flex items-center gap-0.5 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) p-0.5">
+							{([1, 5, 10, 20] as const).map((h) => (
+								<button
+									key={h}
+									type="button"
+									aria-pressed={holdingPeriod === h}
+									data-testid={`factor-horizon-btn-${h}`}
+									onClick={() => {
+										setHoldingPeriod(h);
+										persistEditorDraft({ holdingPeriod: h });
+										runEvaluation({ holdingPeriod: h });
+									}}
+									className={`h-6 rounded-(--radius-2) px-1.5 font-data text-xs transition-colors ${
+										holdingPeriod === h
+											? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+											: "text-(--text-secondary) hover:text-(--text-primary)"
+									}`}
+								>
+									{h}d
+								</button>
+							))}
+						</div>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="factor-expand-editor-btn"
+							onClick={() => setEditorExpanded(true)}
+						>
+							展开编辑
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="default"
+							onClick={() => {
+								runEvaluation();
+							}}
+						>
+							{evaluateMutation.isPending ? "评估中…" : "重新评估"}
+						</Button>
+					</div>
+				</div>
+			) : (
+				<div>
+					{evalResult && (
+						<div className="flex items-center justify-end border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1">
+							<Button
+								type="button"
+								size="xs"
+								variant="ghost"
+								data-testid="factor-collapse-editor-btn"
+								onClick={() => setEditorExpanded(false)}
+							>
+								收起编辑器
+							</Button>
+						</div>
+					)}
+					<FactorDslEditor
+						expression={expression}
+						onExpressionChange={(next) => {
+							setExpression(next);
+							persistEditorDraft({ expression: next });
+						}}
+						initialSelection={savedEditorDraft?.selection ?? null}
+						onSelectionChange={(sel) => {
+							persistEditorDraft({ selection: sel });
+						}}
+						assetClass={assetClass}
+						onAssetClassChange={(next) => {
+							setAssetClass(next);
+							persistEditorDraft({ assetClass: next });
+						}}
+						holdingPeriod={holdingPeriod}
+						onHoldingPeriodChange={(h) => {
+							setHoldingPeriod(h);
+							persistEditorDraft({ holdingPeriod: h });
+							if (evalResult) runEvaluation({ holdingPeriod: h });
+						}}
+						startDate={startDate}
+						endDate={endDate}
+						onStartDateChange={(next) => {
+							setStartDate(next);
+							persistEditorDraft({ startDate: next });
+						}}
+						onEndDateChange={(next) => {
+							setEndDate(next);
+							persistEditorDraft({ endDate: next });
+						}}
+						clockAsOfDate={effectiveClockCutoff}
+						presets={presetsQuery.data ?? []}
+						dictionary={dictionaryQuery.data}
+						activeUniverseLabel={
+							selectedUniverse
+								? `${selectedUniverse.name} (${universeMembersQuery.isLoading ? "…" : universeMemberIds.length})`
+								: null
+						}
+						evaluating={evaluateMutation.isPending}
+						errorLocation={errorLocation}
+						elapsedMs={evalResult?.elapsedMs ?? null}
+						onEvaluate={runEvaluation}
+						onCancel={() => abortRef.current?.abort()}
+						onOpenUniverseDrawer={() => setUniverseDrawerOpen(true)}
+						onOpenCatalogDrawer={() => setCatalogDrawerOpen(true)}
+					/>
+				</div>
+			)}
 
 			{maskBarOpen && (
 				<div className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2.5">
@@ -871,9 +995,7 @@ export function FactorLabPage({
 				/>
 			) : (
 				<div className="flex items-center justify-between rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-xs">
-					<span className="text-(--text-secondary)">
-						私人研究手记（绑定快照日 {effectiveWindow.end} · 持久化至 SQLite）
-					</span>
+					<span className="text-(--text-secondary)">私人研究手记（绑定快照日 {effectiveWindow.end}）</span>
 					<Button
 						type="button"
 						size="xs"

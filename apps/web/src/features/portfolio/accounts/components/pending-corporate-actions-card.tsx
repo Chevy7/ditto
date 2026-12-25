@@ -82,19 +82,21 @@ export function PendingCorporateActionsCard({
 	if (items.length === 0) return null;
 
 	return (
-		<section
+		<details
 			aria-label="待确认派息与红利税"
 			data-testid="pending-corporate-actions-card"
 			className={
 				compact
-					? "border-b border-(--border-subtle) bg-(--risk-medium-bg)/40 px-4 py-2 text-xs"
-					: "mx-4 my-2 rounded-(--radius-3) border border-(--risk-medium-fg)/30 bg-(--risk-medium-bg)/30 px-3 py-2 text-xs"
+					? "border-b border-(--border-subtle) bg-(--risk-medium-bg)/40 px-4 py-1.5 text-xs"
+					: "mx-4 my-1.5 rounded-(--radius-3) border border-(--risk-medium-fg)/30 bg-(--risk-medium-bg)/30 px-3 py-1.5 text-xs"
 			}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div className="font-semibold text-(--text-primary)">待确认公司行为与红利税 ({items.length})</div>
-				<span className="text-(--text-tertiary)">派息日 100% 税前入账 · 股票卖出按财税〔2015〕101号 FIFO 补扣</span>
-			</div>
+			<summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 select-none">
+				<span className="font-semibold text-(--text-primary)">
+					待确认公司行为与红利税 ({items.length}) · 点击展开逐项确认
+				</span>
+				<span className="text-(--text-tertiary)">派息日 100% 税前入账 · 卖出按 FIFO 补扣</span>
+			</summary>
 
 			{errorText && (
 				<p role="alert" data-testid="pending-ca-error" className="mt-1 text-(--risk-critical-fg)">
@@ -148,6 +150,6 @@ export function PendingCorporateActionsCard({
 					</div>
 				))}
 			</div>
-		</section>
+		</details>
 	);
 }

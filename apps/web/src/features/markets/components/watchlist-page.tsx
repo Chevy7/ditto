@@ -357,7 +357,7 @@ export function WatchlistPage({
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div data-info-level="l1" data-info-unit="watchlist-summary">
 				<HairlineBand testId="watchlist-summary" className="grid-cols-2 md:grid-cols-3">
-					<HairlineBandCell label="当前清单" meta={liveQuotes.isActive ? "盘中实时参考" : "SQLite 持久化"}>
+					<HairlineBandCell label="当前清单" meta={liveQuotes.isActive ? "盘中实时参考" : "本机保存"}>
 						<div className="flex items-baseline gap-2">
 							<span className="font-tabular text-sm font-semibold text-(--text-primary)">{ids.length} 个自选标的</span>
 							{liveQuotes.isActive && (

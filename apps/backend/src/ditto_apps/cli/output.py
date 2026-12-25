@@ -21,7 +21,7 @@ def output_json(items: Sequence[BaseModel]) -> None:
         items: 包含 model_dump() 方法的对象列表
 
     """
-    data = [item.model_dump() for item in items]
+    data = [item.model_dump(mode="json") for item in items]
     typer.echo(json_dumps(data, indent=2))
 
 
@@ -33,7 +33,7 @@ def output_json_single(item: BaseModel) -> None:
         item: 包含 model_dump() 方法的对象
 
     """
-    typer.echo(json_dumps(item.model_dump(), indent=2))
+    typer.echo(json_dumps(item.model_dump(mode="json"), indent=2))
 
 
 def output_json_dicts(data: list[dict[str, Any]]) -> None:

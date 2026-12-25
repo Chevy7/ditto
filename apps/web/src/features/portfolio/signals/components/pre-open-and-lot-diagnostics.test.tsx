@@ -220,6 +220,9 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
+		expect(await screen.findByTestId("portfolio-signals-page")).toBeInTheDocument();
+		expect(screen.queryByTestId("signals-lot-diagnostics-strip")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "批量" }));
 		const lotStrip = await screen.findByTestId("signals-lot-diagnostics-strip");
 		expect(lotStrip).toHaveTextContent("20.0%");
 		expect(screen.getByTestId("signals-lot-diagnostics-strip-advice")).toHaveTextContent("宽基 ETF");

@@ -532,7 +532,7 @@ export function SignalPlanExecutionPanel({
 				<div className="space-y-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
-						<h2 className="text-sm font-semibold text-(--text-primary)">
+						<h2 className="text-xl font-semibold leading-tight text-(--text-primary)">
 							{signal.ticker} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
 						</h2>
 					</div>
@@ -671,21 +671,35 @@ export function SignalPlanExecutionPanel({
 			>
 				<div className="min-w-0">
 					<div className="truncate">
-						<span className="text-(--text-tertiary)">单票 1R 占比：</span>
+						<span className="text-(--text-tertiary)">单票 1R：</span>
 						<span
 							className={
 								riskEval.exceedsBudget ? "font-semibold text-(--status-danger-fg)" : "font-medium text-(--text-primary)"
 							}
 						>
-							{riskEval.riskPct4dp !== null ? `${riskEval.riskPct4dp.toFixed(4)}%` : "—"}
+							{riskEval.riskPct4dp !== null
+								? `${riskEval.riskPct4dp.toFixed(4)}% / 1% ${riskEval.exceedsBudget ? "超限" : "限内"}`
+								: "—"}
 						</span>
 					</div>
 					<div className="h-4 truncate text-xs text-(--status-danger-fg)">
 						{riskEval.exceedsBudget ? `超预算 +¥${fmtMoney(riskEval.excessCny)}` : "\u00a0"}
 					</div>
 				</div>
-				<div className="truncate text-right text-(--text-secondary)">
-					申万一级 {signal.industry || "未分类"} · 拟占 {riskEval.industryWeightPct.toFixed(1)}%
+				<div className="min-w-0 text-right">
+					<div className="truncate">
+						<span className="text-(--text-secondary)">
+							{signal.industry || "未分类"} {riskEval.industryWeightPct.toFixed(1)}% / 30%
+						</span>{" "}
+						<span
+							className={
+								riskEval.industryWeightPct > 30 ? "font-semibold text-(--status-danger-fg)" : "text-(--status-ok-fg)"
+							}
+						>
+							{riskEval.industryWeightPct > 30 ? `超 ${(riskEval.industryWeightPct - 30).toFixed(1)} pp` : "限内"}
+						</span>
+					</div>
+					<div className="h-4 truncate text-xs text-(--text-tertiary)">申万一级行业限额</div>
 				</div>
 			</div>
 
@@ -748,8 +762,9 @@ export function SignalPlanExecutionPanel({
 							ariaLabel="已成交"
 							label="已成交"
 							checked={hasConfirmedPending}
-							disabled={isHistoricalReadOnly || busy || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
+							disabled={isHistoricalReadOnly || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
 							onCheckedChange={(checked) => {
+								if (busy) return;
 								if (checked) {
 									confirmMutation.mutate();
 								} else {
@@ -787,7 +802,7 @@ export function SignalPlanExecutionPanel({
 					>
 						{bookMutation.isPending
 							? "登记中…"
-							: `登记本笔${sideLabel} ${hasConfirmedPending ? confirmedPendingShares : draftSharesNum} 股`}
+							: `登记${signal.name.slice(0, 2)}${sideLabel} ${hasConfirmedPending ? confirmedPendingShares : draftSharesNum} 股`}
 					</Button>
 				</div>
 
@@ -887,28 +902,47 @@ export function SignalPlanExecutionPanel({
 				)}
 			</div>
 
-			{/* Active & Reversed Booked Legs Audit Trail */}
+			{/* Active & Reversed Booked Legs Audit Trail (target-fill reversal sits inline next to last active leg) */}
 			{(plan?.legs?.length ?? 0) > 0 && (
 				<div className="space-y-1 border-t border-(--border-subtle) pt-2">
 					<p className="font-medium text-(--text-secondary)">已登记分笔流水（不可变账本溯源）</p>
 					<ul className="divide-y divide-(--border-subtle) rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas)">
-						{(plan?.legs ?? []).map((leg) => (
-							<li
-								key={leg.leg_id}
-								className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 font-data text-xs ${
-									leg.status === "reversed" ? "line-through text-(--text-tertiary)" : "text-(--text-primary)"
-								}`}
-							>
-								<span>
-									#{leg.leg_seq} · {leg.shares} 股 @ ¥{leg.price} · {leg.executed_at}
-								</span>
-								<span className="text-(--text-tertiary)">
-									{leg.status === "reversed"
-										? `已冲正 (${leg.reversal_entry_id ?? "reversal"})`
-										: `入账 ${leg.manual_entry_id}`}
-								</span>
-							</li>
-						))}
+						{(plan?.legs ?? []).map((leg) => {
+							const lastActiveLeg = activeLegs[activeLegs.length - 1];
+							const isLastActive = lastActiveLeg?.leg_id === leg.leg_id;
+							const cumAfterUndo = Math.max(0, bookedShares - leg.shares);
+							return (
+								<li
+									key={leg.leg_id}
+									className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 font-data text-xs ${
+										leg.status === "reversed" ? "line-through text-(--text-tertiary)" : "text-(--text-primary)"
+									}`}
+								>
+									<span>
+										#{leg.leg_seq} · {leg.shares} 股 @ ¥{leg.price} · {leg.executed_at}
+									</span>
+									<span className="inline-flex items-center gap-2 text-(--text-tertiary)">
+										<span>
+											{leg.status === "reversed"
+												? `已冲正 (${leg.reversal_entry_id ?? "reversal"})`
+												: `入账 ${leg.manual_entry_id}`}
+										</span>
+										{isLastActive && (
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												disabled={hasConfirmedPending || isHistoricalReadOnly || busy}
+												title={`撤后累计 ${cumAfterUndo} 股`}
+												onClick={() => undoLastLegMutation.mutate()}
+											>
+												撤销第 {leg.leg_seq} 笔 · {leg.shares} 股（撤后 {cumAfterUndo}）
+											</Button>
+										)}
+									</span>
+								</li>
+							);
+						})}
 					</ul>
 				</div>
 			)}

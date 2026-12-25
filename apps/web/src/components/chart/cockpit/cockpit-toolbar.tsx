@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import { type CockpitBar, formatBarTimestamp, formatReadoutTime, type GapRange } from "./chart-data";
@@ -27,9 +28,11 @@ export function CockpitCandleDataWindow(props: {
 	readonly closePrice: number;
 	readonly dataWindowChangePct: number | null;
 	readonly timeVisible: boolean;
+	readonly pricePrecision?: { readonly precision: number; readonly minMove: number } | undefined;
 	readonly pinnedTime: number | null;
 	readonly pinnedAnchorDelta: PinnedAnchorDelta;
 	readonly onUnpin: () => void;
+	readonly inline?: boolean | undefined;
 }) {
 	const {
 		chartId,
@@ -37,23 +40,30 @@ export function CockpitCandleDataWindow(props: {
 		closePrice,
 		dataWindowChangePct,
 		timeVisible,
+		pricePrecision,
 		pinnedTime,
 		pinnedAnchorDelta,
 		onUnpin,
+		inline = false,
 	} = props;
+	const dp = pricePrecision?.precision ?? 2;
 	return (
 		<div
 			data-testid={`chart-data-window-${chartId}`}
 			data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
-			className="mb-1.5 flex items-center gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1.5 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
+			className={
+				inline
+					? "inline-flex shrink-0 items-center gap-x-2 whitespace-nowrap font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
+					: "mb-1 flex items-center gap-x-2 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
+			}
 		>
 			<span className="font-medium text-[var(--color-foreground)]">
 				{timeVisible ? formatBarTimestamp(activePriceBar.time, true) : formatDayLabel(activePriceBar.time)}
 			</span>
-			<span>O {(activePriceBar.open ?? closePrice).toFixed(2)}</span>
-			<span>H {(activePriceBar.high ?? closePrice).toFixed(2)}</span>
-			<span>L {(activePriceBar.low ?? closePrice).toFixed(2)}</span>
-			<span className="font-medium text-[var(--color-foreground)]">C {closePrice.toFixed(2)}</span>
+			<span>O {(activePriceBar.open ?? closePrice).toFixed(dp)}</span>
+			<span>H {(activePriceBar.high ?? closePrice).toFixed(dp)}</span>
+			<span>L {(activePriceBar.low ?? closePrice).toFixed(dp)}</span>
+			<span className="font-medium text-[var(--color-foreground)]">C {closePrice.toFixed(dp)}</span>
 			{dataWindowChangePct !== null && (
 				<span
 					className={
@@ -72,7 +82,7 @@ export function CockpitCandleDataWindow(props: {
 			{activePriceBar.relativeVolume != null && <span>量比 {activePriceBar.relativeVolume.toFixed(2)}x</span>}
 			{activePriceBar.mainNetInflow != null && <span>主力 {formatSignedFlow(activePriceBar.mainNetInflow)}</span>}
 			{pinnedTime !== null && (
-				<span className="ml-auto inline-flex items-center gap-1.5">
+				<span className={inline ? "inline-flex items-center gap-1.5" : "ml-auto inline-flex items-center gap-1.5"}>
 					<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
 						已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 					</span>
@@ -105,7 +115,7 @@ export function CockpitCandleDataWindow(props: {
 export function CockpitReadoutToolbar(props: {
 	readonly chartId: string;
 	readonly theme: ChartTheme;
-	readonly showCandleDataWindow: boolean;
+	readonly candleDataWindow?: ReactNode | undefined;
 	readonly pinnedTime: number | null;
 	readonly onUnpin: () => void;
 	readonly effectiveSeries: readonly CockpitSeriesSpec[];
@@ -137,7 +147,7 @@ export function CockpitReadoutToolbar(props: {
 	const {
 		chartId,
 		theme,
-		showCandleDataWindow,
+		candleDataWindow,
 		pinnedTime,
 		onUnpin,
 		effectiveSeries,
@@ -172,8 +182,9 @@ export function CockpitReadoutToolbar(props: {
 	const firstGap = gaps[0];
 
 	return (
-		<div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
-			{!showCandleDataWindow && pinnedTime !== null && (
+		<div className="mb-0.5 flex min-h-6 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+			{candleDataWindow}
+			{!candleDataWindow && pinnedTime !== null && (
 				<span
 					data-testid={`chart-pinned-badge-${chartId}`}
 					className="inline-flex items-center gap-1.5 font-data text-[var(--brand-accent)]"
@@ -252,7 +263,7 @@ export function CockpitReadoutToolbar(props: {
 					{formatReadoutTime(firstGap.from)} → {formatReadoutTime(firstGap.to)}
 				</span>
 			)}
-			<span className="ml-auto inline-flex flex-wrap items-center gap-1.5">
+			<span className="ml-auto inline-flex shrink-0 flex-nowrap items-center gap-1.5">
 				<fieldset
 					aria-label="价格刻度模式"
 					data-testid={`chart-scale-mode-${chartId}`}

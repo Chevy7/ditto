@@ -186,7 +186,7 @@ export function useSignalsVetoController({
 			setVetoPreviewResult(null);
 			onFeedback({
 				kind: "ok",
-				text: `已记录信号否决 ${saved.ticker || saved.instrument_id}（${saved.veto_reason_code}），将自动计入复盘驾驶舱 Veto Alpha 腿。`,
+				text: `已记录信号否决 ${saved.ticker || saved.instrument_id}（${VETO_REASONS.find((item) => item.code === saved.veto_reason_code)?.label ?? "已记录"}），将自动计入复盘否决归因。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });

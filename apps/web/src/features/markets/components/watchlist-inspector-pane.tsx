@@ -74,7 +74,7 @@ export function WatchlistInspectorPane({
 					data-info-unit="watchlist-boundary"
 					className="border-t border-(--border-subtle) pt-2.5 text-(--text-tertiary)"
 				>
-					自选清单与计划价位已持久化至本地 SQLite，A 股/ETF/QDII 按真实行情日区分。
+					自选清单与计划价位保存在本机，A 股/ETF/QDII 按真实行情日区分。
 				</p>
 			</div>
 		);
@@ -319,7 +319,7 @@ export function WatchlistInspectorPane({
 			)}
 
 			<footer data-info-level="l2" data-info-unit="watchlist-boundary" className="mt-auto p-3 text-(--text-tertiary)">
-				自选与计划已持久化至本地 SQLite（纳入热备）；A 股、ETF 与跨境 QDII 按真实行情日区分，缺报价绝不填 0。
+				自选与计划已保存在本机（纳入日常热备）；A 股、ETF 与跨境 QDII 按真实行情日区分，缺报价时留空待补。
 			</footer>
 		</div>
 	);

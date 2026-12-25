@@ -91,6 +91,7 @@ export function useCockpitLifecycle(params: {
 		asOf = null,
 		freshnessFade = false,
 		timeVisible = false,
+		pricePrecision,
 	} = props;
 	const {
 		hostRef,
@@ -196,6 +197,12 @@ export function useCockpitLifecycle(params: {
 				timeVisible,
 				secondsVisible: false,
 				rightOffset: decisionMargin ? 20 : showRightEndLabels ? 18 : 4,
+				...(timeVisible
+					? {
+							tickMarkFormatter: (time: Time) =>
+								typeof time === "number" ? formatBarTimestamp(time, true) : String(time),
+						}
+					: {}),
 			},
 		});
 		chartRef.current = chart;
@@ -627,6 +634,15 @@ export function useCockpitLifecycle(params: {
 						borderVisible: false,
 						priceLineVisible: false,
 						lastValueVisible: false,
+						...(pricePrecision
+							? {
+									priceFormat: {
+										type: "price" as const,
+										precision: pricePrecision.precision,
+										minMove: pricePrecision.minMove,
+									},
+								}
+							: {}),
 					},
 					0,
 				);
@@ -770,7 +786,7 @@ export function useCockpitLifecycle(params: {
 					id: spec.id,
 					label: spec.label ?? spec.id,
 					value: last.close,
-					valueText: spec.format ? spec.format(last.close) : last.close.toFixed(2),
+					valueText: spec.format ? spec.format(last.close) : last.close.toFixed(pricePrecision?.precision ?? 2),
 					color: theme.resolve(spec.color),
 					priceToCoordinate: (price) =>
 						typeof ownSeries.priceToCoordinate === "function" ? ownSeries.priceToCoordinate(price) : null,
@@ -887,6 +903,7 @@ export function useCockpitLifecycle(params: {
 		initialFocusTime,
 		markers,
 		overlays,
+		pricePrecision,
 		priceZones,
 		primarySeriesRef,
 		publishPaneHeights,

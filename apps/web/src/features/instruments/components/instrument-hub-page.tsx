@@ -101,8 +101,20 @@ export function InstrumentHubPage({
 
 	const handleTabChange = (nextValue: string) => {
 		const nextTab = normalizeTab(nextValue as InstrumentHubSearch["tab"]);
+		const wasChart = activeTab === "chart";
+		const isChart = nextTab === "chart";
 		setLocalTab(nextTab);
 		onTabChange?.(nextTab);
+		// TabsList moves between InstrumentMetaStrip (chart) and ObjectHubLayout.tabs (other tabs),
+		// so restore keyboard focus to the newly mounted active trigger after switching across that seam.
+		if (wasChart !== isChart) {
+			requestAnimationFrame(() => {
+				const activeTrigger = document.querySelector<HTMLElement>(
+					'[data-testid="object-hub-tabs"] [role="tab"][data-state="active"], [data-testid="object-hub-tabs"] [role="tab"][aria-selected="true"]',
+				);
+				activeTrigger?.focus();
+			});
+		}
 	};
 
 	const numericInstrumentId = Number(instrumentId);
@@ -237,22 +249,50 @@ export function InstrumentHubPage({
 				<ObjectHubLayout
 					meta={
 						<div data-info-level="l1" data-info-unit="instrument-meta">
-							<InstrumentMetaStrip id={instrumentId} observeDate={search.observeDate} />
+							<InstrumentMetaStrip
+								id={instrumentId}
+								observeDate={search.observeDate}
+								trailingActions={
+									activeTab === "chart" ? (
+										<div
+											data-testid="object-hub-tabs"
+											data-info-level="l1"
+											data-info-unit="instrument-tabs"
+											className="flex items-center gap-2"
+										>
+											<TabsList>
+												<TabsTrigger value="chart">行情</TabsTrigger>
+												<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
+												<TabsTrigger value="capital">资金</TabsTrigger>
+												<TabsTrigger value="technical">技术证据</TabsTrigger>
+											</TabsList>
+											{feedback && (
+												<span className="max-w-48 truncate text-xs text-(--color-foreground-secondary)">
+													{feedback}
+												</span>
+											)}
+											<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
+										</div>
+									) : undefined
+								}
+							/>
 						</div>
 					}
 					tabs={
-						<div
-							className="hairline-band flex h-9 items-center px-3"
-							data-info-level="l1"
-							data-info-unit="instrument-tabs"
-						>
-							<TabsList>
-								<TabsTrigger value="chart">行情</TabsTrigger>
-								<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
-								<TabsTrigger value="capital">资金</TabsTrigger>
-								<TabsTrigger value="technical">技术证据</TabsTrigger>
-							</TabsList>
-						</div>
+						activeTab === "chart" ? undefined : (
+							<div
+								className="hairline-band flex h-7 items-center justify-between gap-2 px-3"
+								data-info-level="l1"
+								data-info-unit="instrument-tabs"
+							>
+								<TabsList>
+									<TabsTrigger value="chart">行情</TabsTrigger>
+									<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
+									<TabsTrigger value="capital">资金</TabsTrigger>
+									<TabsTrigger value="technical">技术证据</TabsTrigger>
+								</TabsList>
+							</div>
+						)
 					}
 					main={
 						<>
@@ -295,12 +335,14 @@ export function InstrumentHubPage({
 						</>
 					}
 					bottom={
-						<div className="flex h-9 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-0) px-3">
-							<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-tertiary)">
-								{feedback ?? "按查询时钟严格截断 · 按 W 快速加入/移出自选"}
-							</span>
-							<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
-						</div>
+						activeTab === "chart" ? undefined : (
+							<div className="flex h-9 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-0) px-3">
+								<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-tertiary)">
+									{feedback ?? "按查询时钟严格截断 · 按 W 快速加入/移出自选"}
+								</span>
+								<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
+							</div>
+						)
 					}
 				/>
 			</Tabs>

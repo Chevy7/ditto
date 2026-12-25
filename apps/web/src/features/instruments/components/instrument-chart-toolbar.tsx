@@ -98,6 +98,7 @@ export interface InstrumentChartToolbarProps {
 		readonly windowLow: number;
 		readonly windowHigh: number;
 	} | null;
+	readonly pricePrecision?: { readonly precision: number; readonly minMove: number } | undefined;
 	readonly stale: boolean;
 	readonly latestPriceDate: string | null;
 	readonly staleReason: string | null;
@@ -106,6 +107,10 @@ export interface InstrumentChartToolbarProps {
 	readonly knowledgeCutoff?: string | undefined;
 	readonly publicationCutoff?: string | undefined;
 	readonly degradedSource?: string | null | undefined;
+	readonly anchoredEndDate?: string | null | undefined;
+	readonly availabilityNote?: string | null | undefined;
+	readonly overlayExportNote?: string | null | undefined;
+	readonly hasActionableDiagnostic?: boolean | undefined;
 }
 
 /**
@@ -156,6 +161,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		onToggleReplay,
 		onStepReplay,
 		effectiveAnswer,
+		pricePrecision,
 		stale,
 		latestPriceDate,
 		staleReason,
@@ -164,6 +170,10 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		knowledgeCutoff,
 		publicationCutoff,
 		degradedSource,
+		anchoredEndDate = null,
+		availabilityNote = null,
+		overlayExportNote = null,
+		hasActionableDiagnostic = false,
 	} = props;
 
 	const activeIndicatorCount = intradaySelected
@@ -176,12 +186,12 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 			data-info-unit="instrument-chart-toolbar"
 			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-xs"
 		>
-			{/* Row 1 (<= 40px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
+			{/* Row 1 (<= 32px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
 			<div
 				data-testid="instrument-chart-toolbar-row1"
-				className="flex min-h-9 flex-wrap items-center justify-between gap-2 bg-(--surface-strip) px-3 py-1"
+				className="flex min-h-7 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0.5"
 			>
-				<div className="flex flex-wrap items-center gap-2.5">
+				<div className="flex shrink-0 flex-nowrap items-center gap-2.5">
 					{isHalted && (
 						<span
 							data-testid="chart-persistent-halt-indicator"
@@ -194,7 +204,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 					{effectiveAnswer && (
 						<div data-primary-answer className="inline-flex flex-wrap items-baseline gap-2">
 							<span data-answer-metric className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{effectiveAnswer.close.toFixed(2)}
+								{effectiveAnswer.close.toFixed(pricePrecision?.precision ?? 2)}
 							</span>
 							<span
 								data-answer-metric
@@ -206,12 +216,15 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 											: "text-(--text-secondary)"
 								}`}
 							>
-								{effectiveAnswer.change !== null ? formatSigned(effectiveAnswer.change) : "—"}{" "}
+								{effectiveAnswer.change !== null
+									? formatSigned(effectiveAnswer.change, pricePrecision?.precision ?? 2)
+									: "—"}{" "}
 								{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
 							</span>
 							<span data-answer-scope className="font-data text-(--text-tertiary)">
-								{effectiveAnswer.tradeDate} 收盘 · 区间 {effectiveAnswer.windowLow.toFixed(2)}–
-								{effectiveAnswer.windowHigh.toFixed(2)}
+								{effectiveAnswer.tradeDate} 收盘 · 区间{" "}
+								{effectiveAnswer.windowLow.toFixed(pricePrecision?.precision ?? 2)}–
+								{effectiveAnswer.windowHigh.toFixed(pricePrecision?.precision ?? 2)}
 							</span>
 							{(stale || latestPriceDate) && (
 								<span className="inline-flex items-center gap-1 font-data text-(--text-tertiary)">
@@ -223,6 +236,19 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						</div>
 					)}
 
+					{anchoredEndDate && (
+						<span
+							data-state="observe-anchor"
+							data-testid={`observe-anchor-${props.id}`}
+							title={`观察日锚定 ${anchoredEndDate} · 来自观察面（自选/筛选）的同一交易日；${endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"} · ${chartAsOf ? "使用所选信息截止" : "知识截止为服务端当前时钟"}`}
+							className="inline-flex items-center gap-1 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data text-xs text-(--text-secondary)"
+						>
+							<span>锚定 {anchoredEndDate}</span>
+							<span className="text-(--text-tertiary)">
+								· {endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"}
+							</span>
+						</span>
+					)}
 					{hasDualContext && (
 						<span className="text-(--text-secondary)">
 							视角：
@@ -244,7 +270,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 					)}
 				</div>
 
-				<div className="flex flex-wrap items-center gap-1.5">
+				<div className="flex shrink-0 flex-nowrap items-center gap-1.5">
 					<select
 						aria-label="叠加对比基准"
 						data-testid="chart-benchmark-select"
@@ -300,11 +326,11 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 				</div>
 			</div>
 
-			{/* Row 2 (<= 40px): 5 Timeframes, Quick Layer Toggles, Indicators Popover, Range/Adjustment Popover */}
+			{/* Row 2 (<= 32px): 5 Timeframes, Quick Layer Toggles, Indicators Popover, Range/Adjustment Popover */}
 			<div
 				data-testid="instrument-chart-toolbar-row2"
 				data-info-unit="instrument-chart-indicators"
-				className="flex min-h-9 flex-wrap items-center gap-2 px-3 py-1"
+				className="flex min-h-7 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-3 py-0.5"
 			>
 				<div data-testid="chart-周期-control">
 					<SegmentedControl
@@ -473,6 +499,8 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						<div className="border-t border-(--border-subtle) pt-2 text-(--text-tertiary)">
 							<p className="font-data">{sourcesSummary}</p>
 							{sourceIdentities && <p className="mt-0.5 break-all font-data">{sourceIdentities}</p>}
+							{availabilityNote && <p className="mt-0.5 font-data">{availabilityNote}</p>}
+							{overlayExportNote && <p className="mt-0.5">{overlayExportNote}</p>}
 						</div>
 					</PopoverContent>
 				</Popover>
@@ -483,6 +511,8 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 					{knowledgeCutoff ? ` · 可得截止 ${knowledgeCutoff}` : ""}
 					{publicationCutoff ? ` · 发布截止 ${publicationCutoff}` : ""}
 					{sourceIdentities ? ` · ${sourceIdentities}` : ""}
+					{!hasActionableDiagnostic && availabilityNote ? ` · ${availabilityNote}` : ""}
+					{!hasActionableDiagnostic && overlayExportNote ? ` · ${overlayExportNote}` : ""}
 				</span>
 
 				{degradedSource && (

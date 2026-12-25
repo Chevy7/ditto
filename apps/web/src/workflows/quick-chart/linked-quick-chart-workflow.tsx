@@ -22,6 +22,7 @@ import {
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
+	resolvePricePrecision,
 	useInstrumentSearchOptions,
 } from "@/entities/instrument";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
@@ -156,17 +157,29 @@ export function LinkedQuickChartWorkflow({
 		}),
 	);
 
+	const pricePrecision = useMemo(
+		() =>
+			resolvePricePrecision({
+				assetClass: /^(?:51|56|58|15|16)\d{4}/u.test(target?.ticker ?? "") ? "etf" : "stock",
+			}),
+		[target?.ticker],
+	);
+
 	const dailyBars = useMemo(() => (chartQuery.data ? toCockpitBars(chartQuery.data.bars) : []), [chartQuery.data]);
 	const mappedIntraday = useMemo(
 		() =>
 			usingIntraday
-				? mapIntradayBarsToCockpit(intradayQuery.data, {
-						showReferenceLines: showRefLines,
-						showVwap,
-						showStructure: false,
-					})
+				? mapIntradayBarsToCockpit(
+						intradayQuery.data,
+						{
+							showReferenceLines: showRefLines,
+							showVwap,
+							showStructure: false,
+						},
+						pricePrecision,
+					)
 				: null,
-		[intradayQuery.data, showRefLines, showVwap, usingIntraday],
+		[intradayQuery.data, pricePrecision, showRefLines, showVwap, usingIntraday],
 	);
 	const volumeProfile = useMemo(
 		() => (usingIntraday && showVpoc ? mapVolumeProfileToSpec(vpQuery.data) : null),
@@ -230,7 +243,7 @@ export function LinkedQuickChartWorkflow({
 				id: "quick-lbl-stop",
 				label: "止损",
 				price: resolvedStopPrice,
-				valueText: resolvedStopPrice.toFixed(2),
+				valueText: resolvedStopPrice.toFixed(pricePrecision.precision),
 				color: "var(--market-down-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.stop,
 			});
@@ -240,14 +253,14 @@ export function LinkedQuickChartWorkflow({
 				id: "quick-lbl-plan",
 				label: "计划",
 				price: resolvedPlanPrice,
-				valueText: resolvedPlanPrice.toFixed(2),
+				valueText: resolvedPlanPrice.toFixed(pricePrecision.precision),
 				color: "var(--brand-accent)",
 				priority: INTRADAY_LABEL_PRIORITY.plan,
 				solid: true,
 			});
 		}
 		return list;
-	}, [mappedIntraday?.priceLabels, resolvedPlanPrice, resolvedStopPrice]);
+	}, [mappedIntraday?.priceLabels, pricePrecision.precision, resolvedPlanPrice, resolvedStopPrice]);
 	const quickOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
 		if (target?.offsetBracket !== undefined) return target.offsetBracket;
 		if (resolvedPlanPrice === null || latestClose === null || Math.abs(latestClose - resolvedPlanPrice) <= 1e-6) {
@@ -440,6 +453,7 @@ export function LinkedQuickChartWorkflow({
 								priceLabels={quickPriceLabels}
 								offsetBracket={quickOffsetBracket}
 								timeVisible={usingIntraday}
+								pricePrecision={pricePrecision}
 								showVolumePane
 								height={layoutMode === "quad" ? 240 : 340}
 								{...(!usingIntraday && target?.markers && target.markers.length > 0 ? { markers: target.markers } : {})}

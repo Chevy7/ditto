@@ -62,9 +62,7 @@ export function FactorFalsifiedArchiveDrawer({
 			>
 				<SheetHeader>
 					<SheetTitle>已证伪假设档案库</SheetTitle>
-					<SheetDescription>
-						记录已被证伪的因子公式与反例证据（持久化至本地 SQLite 并随 Tier-1 热备）。
-					</SheetDescription>
+					<SheetDescription>记录已被证伪的因子公式与反例证据（保存在本机并纳入热备）。</SheetDescription>
 				</SheetHeader>
 
 				<div className="mt-4 space-y-4 text-xs">

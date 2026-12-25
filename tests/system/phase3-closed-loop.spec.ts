@@ -162,6 +162,10 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		// Signals 1R single-source parity: change total capital to 50,000 in top calculator, verify inline fill matches identically
 		const capitalInput = page.getByLabel("总资金");
+		const calcToggle = page.locator("summary", { hasText: "展开 1R 头寸试算器" });
+		if ((await calcToggle.count()) > 0 && (await calcToggle.isVisible())) {
+			await calcToggle.click();
+		}
 		await capitalInput.fill("50000");
 		await page.getByRole("button", { name: "核算行业集中度" }).click();
 		const topSharesText = (await page.getByTestId("pre-trade-1r-calculator-shares").innerText()).trim();
@@ -333,6 +337,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await expect(tradesSection).toContainText(/（[1-9]\d* 笔）/);
 
+		await page.getByTestId("review-secondary-diagnostics").locator("summary").click();
 		const brinson = page.getByTestId("brinson-attribution-chart");
 		await expect(brinson).toBeVisible();
 		await expect(page.getByTestId("brinson-attribution-chart-identity")).toBeVisible();
@@ -348,6 +353,10 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		// Switch back to Attribution tab for Monthly PnL & Discipline Calendar Heatmap, Next-Day Plans & Trade Replay Drawer
 		await page.getByTestId("review-tab-attribution").click();
+		const secondaryDiag = page.getByTestId("review-secondary-diagnostics");
+		if ((await secondaryDiag.getAttribute("open")) === null) {
+			await secondaryDiag.locator("summary").click();
+		}
 		const calendar = page.getByTestId("monthly-pnl-calendar");
 		await expect(calendar).toBeVisible();
 		await page.getByTestId("monthly-pnl-calendar-day-2026-06-03").click();
@@ -520,6 +529,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const badges = page.getByTestId("auction-precheck-badge");
 		await expect(badges.first()).toBeVisible();
 		await expect(page.getByRole("main")).toContainText("+4.00%");
+		await page.getByRole("button", { name: /竞价与盘口五档/ }).click();
 		await expect(page.getByTestId("order-book-depth-ladder")).toBeVisible();
 
 		// Open manual fill panel and verify executed_at HH:MM:SS input works cleanly

@@ -31,13 +31,31 @@ export function BacktestUsage({ report }: { readonly report: BacktestReport | un
 						))}
 					</ul>
 					<p>原报告策略版本、来源与成本记录：</p>
-					<pre className="whitespace-pre-wrap break-all font-data">
-						{JSON.stringify(report?.strategyPromotion ?? "未记录", null, 2)}
-					</pre>
+					<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-(--color-foreground)">
+						{report?.strategyPromotion && typeof report.strategyPromotion === "object" ? (
+							Object.entries(report.strategyPromotion).map(([key, val]) => (
+								<div key={key} className="contents">
+									<dt className="text-(--color-foreground-tertiary)">{key}</dt>
+									<dd className="break-all font-data">{val == null ? "—" : String(val)}</dd>
+								</div>
+							))
+						) : (
+							<dd className="col-span-2 text-(--color-foreground-tertiary)">未记录</dd>
+						)}
+					</dl>
 					<p>原报告时间守卫（不代表来源认证）：</p>
-					<pre className="whitespace-pre-wrap break-all font-data">
-						{JSON.stringify(report?.pitPolicy ?? "未记录", null, 2)}
-					</pre>
+					<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-(--color-foreground)">
+						{report?.pitPolicy && typeof report.pitPolicy === "object" ? (
+							Object.entries(report.pitPolicy).map(([key, val]) => (
+								<div key={key} className="contents">
+									<dt className="text-(--color-foreground-tertiary)">{key}</dt>
+									<dd className="break-all font-data">{val == null ? "—" : String(val)}</dd>
+								</div>
+							))
+						) : (
+							<dd className="col-span-2 text-(--color-foreground-tertiary)">未记录</dd>
+						)}
+					</dl>
 				</div>
 			</details>
 		</aside>

@@ -53,7 +53,7 @@ export function CalendarPersonalEventDrawer({
 			<SheetContent side="right" className="w-full max-w-[440px]">
 				<SheetHeader>
 					<SheetTitle>{editingEventId ? "编辑个人备忘事件" : "新增个人备忘事件"}</SheetTitle>
-					<SheetDescription>保存在本机 SQLite，自动纳入月历与持仓联动视图。</SheetDescription>
+					<SheetDescription>保存在本机，自动纳入月历与持仓联动视图。</SheetDescription>
 				</SheetHeader>
 				<section
 					aria-label="个人自定义日历事件"

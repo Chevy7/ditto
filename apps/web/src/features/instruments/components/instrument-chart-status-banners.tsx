@@ -11,13 +11,34 @@ import type { EtfNavResponse } from "../api/indicator-overlays";
 import type { InstrumentChart } from "../api/instrument-workspace";
 import type { InstrumentDrillContext } from "../types";
 
+export function hasActionableChartDiagnostic(params: {
+	readonly queryData: InstrumentChart | undefined;
+	readonly hasEffectiveAnswer: boolean;
+	readonly navUnavailable: boolean;
+}): boolean {
+	const { queryData, hasEffectiveAnswer, navUnavailable } = params;
+	if (!queryData) return navUnavailable;
+	const latestWeek = queryData.bars.at(-1)?.week;
+	const emptyWeek = queryData.latest_week?.price_sessions.length === 0 ? queryData.latest_week : null;
+	const stale = queryData.stale_reason != null;
+	const missingSessions = queryData.missing_sessions ?? [];
+	const partial = queryData.bars.some((bar) => bar.partial);
+	return Boolean(
+		missingSessions.length > 0 ||
+			latestWeek ||
+			partial ||
+			(!hasEffectiveAnswer && (stale || queryData.latest_price_date)) ||
+			emptyWeek ||
+			queryData.provisional_adjustment ||
+			queryData.missing_adjustment_sessions?.length ||
+			navUnavailable,
+	);
+}
+
 export interface InstrumentChartStatusBannersProps {
 	readonly id: string;
 	readonly period: BarPeriod;
 	readonly drill?: InstrumentDrillContext | undefined;
-	readonly anchoredEndDate: string | null;
-	readonly endDate: string;
-	readonly chartAsOf: string | null;
 	readonly queryData: InstrumentChart | undefined;
 	readonly queryError: unknown;
 	readonly queryIsLoading: boolean;
@@ -42,9 +63,6 @@ export function InstrumentChartStatusBanners({
 	id,
 	period,
 	drill,
-	anchoredEndDate,
-	endDate,
-	chartAsOf,
 	queryData,
 	queryError,
 	queryIsLoading,
@@ -82,17 +100,18 @@ export function InstrumentChartStatusBanners({
 	const missingSessions = queryData?.missing_sessions ?? [];
 	const partial = queryData?.bars.some((bar) => bar.partial) ?? false;
 
-	const showDiagnosticStrip = Boolean(
-		missingSessions.length > 0 ||
-			effectiveLatestBar ||
-			latestWeek ||
-			partial ||
-			(!hasEffectiveAnswer && queryData && (stale || queryData.latest_price_date)) ||
-			emptyWeek ||
+	const hasActionableDiagnostic = hasActionableChartDiagnostic({
+		queryData,
+		hasEffectiveAnswer,
+		navUnavailable,
+	});
+	const autoOpenDiagnostic = Boolean(
+		partial ||
+			navUnavailable ||
+			missingSessions.length > 0 ||
 			queryData?.provisional_adjustment ||
 			queryData?.missing_adjustment_sessions?.length ||
-			navUnavailable ||
-			overlayShown,
+			(!hasEffectiveAnswer && Boolean(queryData && stale)),
 	);
 
 	return (
@@ -124,102 +143,103 @@ export function InstrumentChartStatusBanners({
 				</div>
 			)}
 
-			{anchoredEndDate && (
-				<div
-					data-state="observe-anchor"
-					data-testid={`observe-anchor-${id}`}
-					className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) px-3 py-1.5 text-xs"
+			{hasActionableDiagnostic && (
+				<details
+					open={autoOpenDiagnostic}
+					className="group border-b border-(--border-subtle) px-3 py-0.5 text-xs text-(--text-tertiary)"
 				>
-					<span className="font-medium text-(--color-foreground)">观察日锚定</span>
-					<span className="font-data text-(--color-foreground-secondary)">{anchoredEndDate}</span>
-					<span className="text-(--color-foreground-tertiary)">
-						来自观察面（自选/筛选）的同一交易日；
-						{endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"} ·{" "}
-						{chartAsOf ? "使用所选信息截止" : "知识截止为服务端当前时钟"}
-					</span>
-				</div>
-			)}
-
-			{showDiagnosticStrip && (
-				<div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-(--border-subtle) px-3 py-1 text-xs text-(--text-tertiary)">
-					{!hasEffectiveAnswer && queryData && (stale || queryData.latest_price_date) && (
-						<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-							{stale && <StaleIndicator isStale />}
-							数据截至 {queryData.latest_price_date ?? "—"}
-							{stale &&
-								` · ${queryData.stale_reason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
-						</span>
-					)}
-					{missingSessions.length > 0 && (
-						<details data-testid={`chart-gaps-${id}`} data-state="bars-partial">
-							<summary className="cursor-pointer list-none underline underline-offset-2">
-								缺失交易日 {missingSessions.length} 天（展开查看）
-							</summary>
-							<span className="tabular-nums break-words">{missingSessions.join("、")}</span>
-						</details>
-					)}
-					{effectiveLatestBar && (
-						<span className="font-data tabular-nums">
-							价格可得 {effectiveLatestBar.available_at} · 发布 {effectiveLatestBar.published_at}
-						</span>
-					)}
-					{latestWeek && (
-						<details>
-							<summary className="cursor-pointer underline underline-offset-2">
-								{latestWeek.status === "closed"
-									? "已收周"
-									: latestWeek.status === "forming"
-										? "本周形成中"
-										: "周线数据不完整"}
+					<summary className="cursor-pointer select-none underline-offset-2 hover:text-(--text-secondary) hover:underline">
+						口径与溯源
+						{missingSessions.length > 0 ? ` · 缺失 ${missingSessions.length} 个交易日` : ""}
+						{stale ? " · 行情待补齐" : ""}
+						{navUnavailable ? " · 净值不可得" : ""}
+						{queryData?.provisional_adjustment ? " · 前复权暂锚" : ""}
+						{queryData?.missing_adjustment_sessions?.length
+							? ` · 复权待证 ${queryData.missing_adjustment_sessions.length} 日`
+							: ""}
+						{emptyWeek ? " · 请求末周无日线" : ""}
+					</summary>
+					<div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 pb-1">
+						{!hasEffectiveAnswer && queryData && (stale || queryData.latest_price_date) && (
+							<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+								{stale && <StaleIndicator isStale />}
+								数据截至 {queryData.latest_price_date ?? "—"}
+								{stale &&
+									` · ${queryData.stale_reason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
+							</span>
+						)}
+						{missingSessions.length > 0 && (
+							<details data-testid={`chart-gaps-${id}`} data-state="bars-partial">
+								<summary className="cursor-pointer list-none underline underline-offset-2">
+									缺失交易日 {missingSessions.length} 天（展开查看）
+								</summary>
+								<span className="tabular-nums break-words">{missingSessions.join("、")}</span>
+							</details>
+						)}
+						{effectiveLatestBar && (
+							<span className="font-data tabular-nums">
+								价格可得 {effectiveLatestBar.available_at.slice(0, 10)} · 发布{" "}
+								{effectiveLatestBar.published_at.slice(0, 10)}
+							</span>
+						)}
+						{latestWeek && (
+							<details>
+								<summary className="cursor-pointer underline underline-offset-2">
+									{latestWeek.status === "closed"
+										? "已收周"
+										: latestWeek.status === "forming"
+											? "本周形成中"
+											: "周线数据不完整"}
+									{" · 最后开市日 "}
+									{latestWeek.last_open_session ?? "待证"}
+									{" · 已含日线 "}
+									{latestWeek.price_sessions.length} 日
+								</summary>
+								<p>日线 {latestWeek.price_sessions.join("、")}</p>
+								{latestWeek.no_trade_sessions.length > 0 && <p>已证无交易 {latestWeek.no_trade_sessions.join("、")}</p>}
+								{latestWeek.uncovered_sessions.length > 0 && <p>未纳入 {latestWeek.uncovered_sessions.join("、")}</p>}
+								{latestWeek.missing_adjustment_sessions.length > 0 && (
+									<p>复权待证 {latestWeek.missing_adjustment_sessions.join("、")}</p>
+								)}
+							</details>
+						)}
+						{partial && (!latestWeek || queryData?.bars.slice(0, -1).some((bar) => bar.partial)) && (
+							<span data-state="bars-partial">部分周期不完整</span>
+						)}
+						{emptyWeek && (
+							<span>
+								请求末周
+								{emptyWeek.status === "forming" ? "形成中" : emptyWeek.status === "no_trades" ? "无交易" : "数据不完整"}
 								{" · 最后开市日 "}
-								{latestWeek.last_open_session ?? "待证"}
-								{" · 已含日线 "}
-								{latestWeek.price_sessions.length} 日
-							</summary>
-							<p>日线 {latestWeek.price_sessions.join("、")}</p>
-							{latestWeek.no_trade_sessions.length > 0 && <p>已证无交易 {latestWeek.no_trade_sessions.join("、")}</p>}
-							{latestWeek.uncovered_sessions.length > 0 && <p>未纳入 {latestWeek.uncovered_sessions.join("、")}</p>}
-							{latestWeek.missing_adjustment_sessions.length > 0 && (
-								<p>复权待证 {latestWeek.missing_adjustment_sessions.join("、")}</p>
-							)}
-						</details>
-					)}
-					{partial && (!latestWeek || queryData?.bars.slice(0, -1).some((bar) => bar.partial)) && (
-						<span data-state="bars-partial">部分周期不完整</span>
-					)}
-					{emptyWeek && (
-						<span>
-							请求末周
-							{emptyWeek.status === "forming" ? "形成中" : emptyWeek.status === "no_trades" ? "无交易" : "数据不完整"}
-							{" · 最后开市日 "}
-							{emptyWeek.last_open_session ?? "待证或休市"}
-							{" · 已含日线 0 日"}
-							{emptyWeek.uncovered_sessions.length > 0 && ` · 未纳入 ${emptyWeek.uncovered_sessions.join("、")}`}
-						</span>
-					)}
-					{queryData?.provisional_adjustment && (
-						<span>
-							{queryData.adjustment_anchor_date
-								? `前复权暂按 ${queryData.adjustment_anchor_date} 已知因子对齐，最新锚尚待证。`
-								: "前复权锚待证。当前没有具备复权依据的日线。"}
-						</span>
-					)}
-					{queryData?.missing_adjustment_sessions?.length ? (
-						<details>
-							<summary className="cursor-pointer underline">
-								复权待证 {queryData.missing_adjustment_sessions.length} 个交易日
-							</summary>
-							<p className="break-words">{queryData.missing_adjustment_sessions.join("、")}</p>
-						</details>
-					) : null}
-					{navUnavailable && (
-						<span data-state="nav-unavailable" title={navUnavailableTitle}>
-							净值数据不可得
-							{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
-						</span>
-					)}
-					{overlayShown && <span>CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例</span>}
-				</div>
+								{emptyWeek.last_open_session ?? "待证或休市"}
+								{" · 已含日线 0 日"}
+								{emptyWeek.uncovered_sessions.length > 0 && ` · 未纳入 ${emptyWeek.uncovered_sessions.join("、")}`}
+							</span>
+						)}
+						{queryData?.provisional_adjustment && (
+							<span>
+								{queryData.adjustment_anchor_date
+									? `前复权暂按 ${queryData.adjustment_anchor_date} 已知因子对齐，最新锚尚待证。`
+									: "前复权锚待证。当前没有具备复权依据的日线。"}
+							</span>
+						)}
+						{queryData?.missing_adjustment_sessions?.length ? (
+							<details>
+								<summary className="cursor-pointer underline">
+									复权待证 {queryData.missing_adjustment_sessions.length} 个交易日
+								</summary>
+								<p className="break-words">{queryData.missing_adjustment_sessions.join("、")}</p>
+							</details>
+						) : null}
+						{navUnavailable && (
+							<span data-state="nav-unavailable" title={navUnavailableTitle}>
+								净值数据不可得
+								{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
+							</span>
+						)}
+						{overlayShown && <span>CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例</span>}
+					</div>
+				</details>
 			)}
 
 			{intradayFallbackActive && (

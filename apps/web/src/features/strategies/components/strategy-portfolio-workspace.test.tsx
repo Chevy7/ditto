@@ -533,7 +533,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		// Wave 2 netted controls: capital, date, persist checkbox -> first error, then warning flags row
 		fireEvent.change(screen.getByLabelText("组合总资金 (¥)"), { target: { value: "2000000" } });
 		fireEvent.change(screen.getByLabelText("信号日（可留空取最新）"), { target: { value: "2026-12-15" } });
-		fireEvent.click(screen.getByLabelText("落盘持久化"));
+		fireEvent.click(screen.getByLabelText("保存合并结果"));
 		fireEvent.click(screen.getByTestId("portfolio-generate-netted-signals"));
 		expect(await screen.findByTestId("portfolio-workspace-feedback")).toHaveTextContent("生成净额轧差信号失败");
 

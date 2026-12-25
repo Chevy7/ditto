@@ -42,7 +42,7 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
-		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation.sqlite (v5)");
+		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation (v5)");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("并发通道 4/4");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("通道正常");
 		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("价量动量策略 A");
@@ -89,12 +89,12 @@ describe("SystemPage v2", () => {
 
 		fireEvent.click(screen.getByTestId("system-action-doctor"));
 		await waitFor(() => {
-			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("ditto data doctor 体检回执");
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("系统体检回执");
 		});
 
 		fireEvent.click(screen.getByTestId("system-action-backup"));
 		await waitFor(() => {
-			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("SQLite 热备完成");
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("本地热备完成");
 		});
 		// SHA-256 digest uses IdentityText (expandable full identity + copy button instead of manual slice).
 		const shaToggle = screen.getByRole("button", { expanded: false });
@@ -272,7 +272,7 @@ describe("SystemPage v2", () => {
 		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("数据湖尚未初始化");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("ditto data bootstrap");
 		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("未初始化");
-		expect(screen.getByText("SQLite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
+		expect(screen.getByText("本地库 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
 		const backupOutlook = screen.getByTestId("system-core-backup-outlook");
 		expect(backupOutlook).toHaveTextContent("核心热备预估 1000.0 MiB · 需空闲 2000.0 MiB · 磁盘可用 1500.0 MiB");
 		expect(backupOutlook).toHaveClass("text-(--status-danger-fg)");
@@ -643,5 +643,45 @@ describe("SystemSettingsPage v15", () => {
 		expect(receipt).toHaveTextContent("macos");
 		expect(receipt).toHaveTextContent("email");
 		expect(receipt).toHaveTextContent("未配置 SMTP");
+	});
+
+	it("selects wave rows via Enter/Space on the row itself and ignores nested button keydown events", async () => {
+		const triggeredWaves: string[] = [];
+		server.use(
+			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+				const body = (await request.json()) as { wave: string };
+				triggeredWaves.push(body.wave);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						wave: body.wave,
+						target_date: "2026-10-16",
+						status: "success",
+						failed_datasets: [],
+						skipped_datasets: [],
+						triggered_downstream_signal: false,
+						backup_created: false,
+						duration_ms: 25,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+
+		const waveRow = await screen.findByTestId("system-wave-wave2");
+		expect(waveRow).toHaveAttribute("tabindex", "0");
+		fireEvent.keyDown(waveRow, { key: "Enter" });
+		await waitFor(() => expect(waveRow).toHaveAttribute("data-row-selected", "true"));
+
+		const wave1Row = screen.getByTestId("system-wave-wave1");
+		fireEvent.keyDown(wave1Row, { key: " " });
+		await waitFor(() => expect(wave1Row).toHaveAttribute("data-row-selected", "true"));
+
+		// Nested button keydown must NOT change row selection (e.target !== e.currentTarget guard)
+		const triggerBtn = screen.getByTestId("system-trigger-wave-wave2");
+		fireEvent.keyDown(triggerBtn, { key: "Enter" });
+		expect(wave1Row).toHaveAttribute("data-row-selected", "true");
+		expect(waveRow).not.toHaveAttribute("data-row-selected");
+		expect(triggeredWaves).toEqual([]);
 	});
 });

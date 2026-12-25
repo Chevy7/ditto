@@ -100,7 +100,7 @@ export function SystemSettingsPage({
 		<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
 			<h1 className="text-sm font-semibold text-(--text-primary)">偏好设置</h1>
 			<span className="text-(--text-tertiary)">
-				左侧调整即时生效 · 右侧常驻实时活体预览 · 上游凭据仅由后端环境变量管理
+				左侧调整即时生效 · 右侧预览界面密度与可读性 · 上游凭据仅由后端环境变量管理
 			</span>
 		</div>
 	);

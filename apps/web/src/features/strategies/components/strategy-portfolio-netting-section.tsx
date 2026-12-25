@@ -218,7 +218,7 @@ export function StrategyPortfolioNettingSection({
 							<DittoDateInput ariaLabel="信号日（可留空取最新）" value={signalDate} onChange={onSignalDateChange} />
 						</div>
 						<div className="flex h-8 items-center">
-							<DittoCheckbox checked={persistNetted} onCheckedChange={onPersistNettedChange} label="落盘持久化" />
+							<DittoCheckbox checked={persistNetted} onCheckedChange={onPersistNettedChange} label="保存合并结果" />
 						</div>
 						<Button
 							type="button"

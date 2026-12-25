@@ -40,6 +40,8 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 
 		await page.getByTestId("factor-eval-run").click();
 		await expect(page.getByTestId("factor-quadrant-diagnostics")).toBeVisible({ timeout: 30_000 });
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toBeVisible();
+		await page.getByTestId("factor-view-tab-secondary").click();
 
 		// Fama-MacBeth Newey-West HAC card
 		const fmCard = page.getByTestId("factor-fama-macbeth-card");
@@ -338,6 +340,10 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		// 2. Bind Paper + Model comparators -> Live-vs-Backtest Drift Reconciliation panel renders real isolated Track 2 comparison!
 		await page.getByLabel("对照 Paper 账户", { exact: true }).selectOption("paper-n4-live");
 		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-n4-mom");
+		const secondaryDiag = page.getByTestId("review-secondary-diagnostics");
+		if ((await secondaryDiag.getAttribute("open")) === null) {
+			await secondaryDiag.locator("summary").click();
+		}
 		const driftPanel = page.getByTestId("review-live-backtest-drift-panel");
 		await expect(driftPanel).toBeVisible({ timeout: 30_000 });
 		await expect(driftPanel.getByTestId("review-drift-nav-chart").locator("polyline").first()).toBeVisible();

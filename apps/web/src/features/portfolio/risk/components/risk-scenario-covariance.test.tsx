@@ -296,6 +296,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 
 		// Separate Stage 1 (MSW overview query settled) from Stage 2 (React.lazy Suspense chunk mount).
 		expect(await screen.findByTestId("risk-account-state-banner")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("risk-advanced-recompute-toggle"));
 		const recomputePanel = await screen.findByTestId("risk-scenario-recompute-panel");
 		expect(recomputePanel).toHaveTextContent("VaR：未重算");
 		expect(recomputePanel).toHaveTextContent("压力测试：未重算");

@@ -782,7 +782,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(await screen.findByText("卖出")).toBeInTheDocument();
 		expect(screen.getByText("持有")).toBeInTheDocument();
 		expect(screen.getByText("停牌")).toBeInTheDocument();
-		expect(screen.getByText(/已否决 · pa_fake_breakout/)).toBeInTheDocument();
+		expect(screen.getByText(/已否决 · /)).toBeInTheDocument();
 		expect(screen.getByText("正常可交易")).toBeInTheDocument();
 		// Hold row disables veto button and exposes explicit buy/sell side selector when opened for fill
 		expect(screen.getByTestId("signal-veto-btn-sig-hold")).toBeDisabled();

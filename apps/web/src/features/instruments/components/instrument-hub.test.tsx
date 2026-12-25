@@ -121,7 +121,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
 
 		const banner = await screen.findByTestId("instrument-quarantine-banner");
-		expect(banner).toHaveTextContent("复权异常隔离披露");
+		expect(banner).toHaveTextContent("复权异常已隔离");
 		expect(banner).toHaveTextContent("2026-12-09");
 		expect(banner).toHaveTextContent("ADJ_FACTOR_UNEXPLAINED_JUMP");
 		expect(screen.getByRole("link", { name: /查看系统隔离表/ })).toHaveAttribute("href", "/system");

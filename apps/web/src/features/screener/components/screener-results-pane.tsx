@@ -346,7 +346,7 @@ export function ScreenerResultsPane({
 		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
 			<div
 				data-testid="screener-dual-temporal-banner"
-				className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-xs"
+				className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-0.5 text-xs"
 			>
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="font-medium text-(--brand-accent-stamp-fg)">

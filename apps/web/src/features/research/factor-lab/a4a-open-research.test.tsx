@@ -226,7 +226,7 @@ describe("Stage A4A FactorOpenResearchPanel (SQLite Custom Factors, External Alp
 		failFactorSave = false;
 		failSignalRegister = false;
 		await user.click(screen.getByTestId("factor-library-migrate-btn"));
-		expect(await screen.findByRole("status")).toHaveTextContent("已迁移 1 条历史 Scratchpad 配方至 SQLite 因子库");
+		expect(await screen.findByRole("status")).toHaveTextContent("已迁移 1 条历史草稿配方至因子库");
 	});
 
 	it("handles custom factor and external signal delete rejections without unhandled promises", async () => {

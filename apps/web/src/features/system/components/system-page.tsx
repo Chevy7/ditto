@@ -238,7 +238,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 								size="sm"
 							/>
 							<span className="font-data tabular-nums text-(--text-tertiary)">
-								SQLite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
+								本地库 {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
 							</span>
 						</div>
 					)}

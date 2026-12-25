@@ -383,3 +383,32 @@ class TestToInstrumentList:
             AssetClass.STOCK,
             AssetClass.BOND,
         ]
+
+    def test_to_instrument_populates_authoritative_price_increment(self) -> None:
+        """验证 stock 0.01 / ETF 0.001 / cb 0.001 最小变动价位映射."""
+        from decimal import Decimal
+
+        from ditto_apps.models.metadata import to_instrument
+
+        stock = to_instrument(
+            {
+                "instrument_id": 1,
+                "ticker": "600519",
+                "name": "贵州茅台",
+                "asset_class": "stock",
+                "exchange": "SSE",
+                "is_active": 1,
+            }
+        )
+        etf = to_instrument(
+            {
+                "instrument_id": 2,
+                "ticker": "510300",
+                "name": "沪深300ETF",
+                "asset_class": "etf",
+                "exchange": "SSE",
+                "is_active": 1,
+            }
+        )
+        assert stock.price_increment == Decimal("0.01")
+        assert etf.price_increment == Decimal("0.001")

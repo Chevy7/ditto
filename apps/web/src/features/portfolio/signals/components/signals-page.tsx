@@ -27,7 +27,7 @@ import {
 	mapTodaySignalsLineageDtoToViewModel,
 	resolveEffectiveDiffStrategyId,
 } from "../model/generation-diff-view-model";
-import { fmtSignalPct, type SignalsViewMode } from "../model/signals-view-model";
+import { fmtSignalPct, type SignalsViewMode, VETO_REASONS } from "../model/signals-view-model";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 import { SignalsEmptyState } from "./signals-empty-state";
@@ -461,7 +461,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 							)}
 							{row.is_vetoed && (
 								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-xs text-(--text-secondary)">
-									已否决 · {row.veto_reason_code}
+									已否决 · {VETO_REASONS.find((item) => item.code === row.veto_reason_code)?.label ?? "已记录否决"}
 								</span>
 							)}
 							{!precheck &&
@@ -555,7 +555,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 			})()
 		: null;
 
-	const showBatchBar = hasSignals && (wb.viewMode === "batch" || batchSelectedIds.length > 0);
+	const showBatchBar = hasSignals && wb.viewMode === "batch";
 	const showRightPane = hasSignals && wb.viewMode !== "browse";
 	const splitColumns = wb.viewMode === "batch" ? "minmax(0, 56fr) minmax(0, 44fr)" : "minmax(0, 48fr) minmax(0, 52fr)";
 
@@ -575,7 +575,16 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 						<span className="text-(--status-danger-fg)">停牌拦截 {wb.preOpenResult.blocked_count}</span>
 					</div>
 					<span className="font-data text-(--text-tertiary)">
-						口径：{wb.preOpenResult.freshness_semantics} · 会话 {wb.preOpenResult.market_session}
+						{wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback" ? "备用行情" : "盘前实时"} ·{" "}
+						{wb.preOpenResult.market_session === "PRE_OPEN"
+							? "盘前竞价"
+							: wb.preOpenResult.market_session === "LIVE"
+								? "盘中交易"
+								: wb.preOpenResult.market_session === "LUNCH_BREAK"
+									? "午间休市"
+									: wb.preOpenResult.market_session === "HISTORICAL"
+										? "历史快照"
+										: "盘后"}
 					</span>
 					{wb.preOpenResult.wave4_status === "pending" && (
 						<span
@@ -658,7 +667,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 				</div>
 			)}
 
-			{hasSignals && (
+			{hasSignals && wb.viewMode !== "verify" && (
 				<LotDiscretizationStrip
 					diagnostics={wb.lotDiagnostics}
 					testId="signals-lot-diagnostics-strip"
@@ -757,6 +766,29 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 		</div>
 	);
 
+	const preTradeCalculatorNode =
+		!selectedHasConfirmedPending && selectedSignal ? (
+			<PreTrade1RCalculator
+				instrumentCode={selectedSignal.ticker}
+				instrumentName={selectedSignal.name}
+				capital={effectiveCapitalStr}
+				onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
+				riskPct={riskPctStr}
+				onRiskPctChange={wb.setRiskPctStr}
+				entryPrice={activePlan.entry}
+				onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
+				stopPrice={activePlan.stop}
+				onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
+				targetPrice={activePlan.target}
+				onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
+				disabledWrite={isHistoricalReadOnly}
+				serverResult={wb.serverSizeResult}
+				isCalculatingServer={wb.sizeMutation.isPending}
+				onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
+				onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+			/>
+		) : null;
+
 	const rightPane =
 		showRightPane && selectedSignal ? (
 			<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
@@ -781,63 +813,59 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 					onFeedback={wb.setFeedback}
 				/>
 
-				{!selectedHasConfirmedPending && (
-					<div ref={calcSectionRef} className="p-3.5">
-						<PreTrade1RCalculator
-							instrumentCode={selectedSignal.ticker}
-							instrumentName={selectedSignal.name}
-							capital={effectiveCapitalStr}
-							onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
-							riskPct={riskPctStr}
-							onRiskPctChange={wb.setRiskPctStr}
-							entryPrice={activePlan.entry}
-							onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
-							stopPrice={activePlan.stop}
-							onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
-							targetPrice={activePlan.target}
-							onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
-							disabledWrite={isHistoricalReadOnly}
-							serverResult={wb.serverSizeResult}
-							isCalculatingServer={wb.sizeMutation.isPending}
-							onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
-							onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-						/>
-					</div>
-				)}
+				{preTradeCalculatorNode &&
+					(wb.viewMode === "verify" ? (
+						<details className="px-4 py-1.5">
+							<summary className="cursor-pointer select-none text-xs font-medium text-(--text-secondary) hover:text-(--text-primary)">
+								展开 1R 头寸试算器
+							</summary>
+							<div ref={calcSectionRef} className="pt-2">
+								{preTradeCalculatorNode}
+							</div>
+						</details>
+					) : (
+						<div ref={calcSectionRef} className="p-3.5">
+							{preTradeCalculatorNode}
+						</div>
+					))}
 
-				{/* Auction & 5-level Order Book Accordion (open automatically when live depth arrives; hidden in historical mode) */}
-				{!isHistoricalReadOnly && (liveMicro.isActive || wb.checkedMicrostructure !== null) && activeMicroItem ? (
-					<div className="p-3.5">
-						<OrderBookDepthLadder
-							buyLevels={activeMicroItem.buy_levels ?? []}
-							sellLevels={activeMicroItem.sell_levels ?? []}
-							spreadBps={activeMicroItem.spread_bps}
-							obi5={activeMicroItem.obi_5}
-							sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
-							plannedOrderCny={active1RNotional ?? null}
-							orderToDepthRatio={
-								active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
-									? active1RNotional / activeMicroItem.same_side_depth_5_cny
-									: activeMicroItem.order_to_depth_ratio
-							}
-							side={selectedSide}
-							warningReasons={activeMicroItem.warning_reasons}
-						/>
-					</div>
-				) : (
-					<div className="px-4 py-1">
-						<Accordion>
-							<AccordionItem value="auction-microstructure">
-								<AccordionTrigger>竞价与盘口（默认收起）</AccordionTrigger>
-								<AccordionContent>
-									{isHistoricalReadOnly
-										? "历史快照只读模式下不展示盘中五档盘口。"
-										: "点击顶部「盘前竞价与 5 档预检」或在盘中交易时段自动拉取当前标的五档流动性。"}
-								</AccordionContent>
-							</AccordionItem>
-						</Accordion>
-					</div>
-				)}
+				{/* Auction & 5-level Order Book Accordion (collapsed by default in verify stage per C4.2) */}
+				<div className="px-4 py-1">
+					<Accordion>
+						<AccordionItem value="auction-microstructure">
+							<AccordionTrigger>
+								{!isHistoricalReadOnly && (liveMicro.isActive || wb.checkedMicrostructure !== null) && activeMicroItem
+									? "竞价与盘口五档（默认收起，点击展开）"
+									: "竞价与盘口（默认收起）"}
+							</AccordionTrigger>
+							<AccordionContent>
+								{!isHistoricalReadOnly &&
+								(liveMicro.isActive || wb.checkedMicrostructure !== null) &&
+								activeMicroItem ? (
+									<OrderBookDepthLadder
+										buyLevels={activeMicroItem.buy_levels ?? []}
+										sellLevels={activeMicroItem.sell_levels ?? []}
+										spreadBps={activeMicroItem.spread_bps}
+										obi5={activeMicroItem.obi_5}
+										sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
+										plannedOrderCny={active1RNotional ?? null}
+										orderToDepthRatio={
+											active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
+												? active1RNotional / activeMicroItem.same_side_depth_5_cny
+												: activeMicroItem.order_to_depth_ratio
+										}
+										side={selectedSide}
+										warningReasons={activeMicroItem.warning_reasons}
+									/>
+								) : isHistoricalReadOnly ? (
+									"历史快照只读模式下不展示盘中五档盘口。"
+								) : (
+									"点击顶部「盘前竞价与 5 档预检」或在盘中交易时段自动拉取当前标的五档流动性。"
+								)}
+							</AccordionContent>
+						</AccordionItem>
+					</Accordion>
+				</div>
 
 				{wb.fillDraft && (
 					<SignalsManualFillPanel

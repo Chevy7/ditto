@@ -57,7 +57,7 @@ export function ScreenerToolbar({
 	onRunScreener,
 }: ScreenerToolbarProps) {
 	return (
-		<header className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5">
+		<header className="flex min-h-10 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-(--border-subtle) px-4 py-1">
 			<div className="flex flex-wrap items-center gap-2.5">
 				<h1 className="text-xl font-semibold text-(--text-primary)">选股器</h1>
 				<SegmentedControl<ScreenerChangeFilter>

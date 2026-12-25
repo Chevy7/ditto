@@ -162,7 +162,17 @@ export function StrategyListPage() {
 				header: "权重 & Buffer",
 				render: (row) => (
 					<span className="font-data text-xs text-(--text-secondary)">
-						{row.allocation.allocation_method} · K1={row.allocation.enter_rank} / K2={row.allocation.exit_rank}
+						{row.allocation.allocation_method === "equal_weight"
+							? "等权分配"
+							: row.allocation.allocation_method === "inverse_vol"
+								? "逆波动率"
+								: row.allocation.allocation_method === "risk_parity" ||
+										row.allocation.allocation_method === "cvxpy_risk_parity"
+									? "风险平价"
+									: row.allocation.allocation_method === "score_weight"
+										? "打分加权"
+										: "优化分配"}{" "}
+						· K1={row.allocation.enter_rank} / K2={row.allocation.exit_rank}
 					</span>
 				),
 			},
@@ -184,7 +194,9 @@ export function StrategyListPage() {
 									: "border-(--border-subtle) text-(--text-secondary) hover:text-(--text-primary)"
 							}`}
 						>
-							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启 · 点击开启"}
+							{row.auto_follow_paper
+								? `已开启（${row.paper_price_mode === "next_open" ? "次日开盘" : "次日 VWAP"}）`
+								: "未开启 · 点击开启"}
 						</button>
 					) : (
 						<Link
@@ -206,7 +218,9 @@ export function StrategyListPage() {
 									: "border-(--border-subtle) text-(--text-secondary)"
 							}`}
 						>
-							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启"}
+							{row.auto_follow_paper
+								? `已开启（${row.paper_price_mode === "next_open" ? "次日开盘" : "次日 VWAP"}）`
+								: "未开启"}
 						</Link>
 					),
 			},
@@ -292,33 +306,42 @@ export function StrategyListPage() {
 							</div>
 						)}
 
-						<section
-							aria-label="内置经典策略配方"
-							className="grid divide-y divide-(--border-subtle) border-y border-(--border-subtle) md:grid-cols-3 md:divide-x md:divide-y-0"
+						<details
+							open={rows.length === 0}
+							data-testid="strategy-recipes-disclosure"
+							className="border-y border-(--border-subtle)"
 						>
-							{CLASSIC_STRATEGY_RECIPES.map((recipe) => (
-								<div
-									key={recipe.id}
-									data-testid={`strategy-recipe-${recipe.id}`}
-									className="flex flex-col justify-between gap-2.5 px-3 py-3 first:md:pl-0 last:md:pr-0"
-								>
-									<div>
-										<h2 className="text-sm font-semibold text-(--text-primary)">{recipe.title}</h2>
-										<p className="mt-1 text-xs text-(--text-secondary)">{recipe.summary}</p>
+							<summary className="cursor-pointer list-none py-2 text-xs font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
+								{rows.length === 0 ? "入门经典策略配方" : `新建参考：经典策略配方 (${CLASSIC_STRATEGY_RECIPES.length})`}
+							</summary>
+							<section
+								aria-label="内置经典策略配方"
+								className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle) md:grid-cols-3 md:divide-x md:divide-y-0"
+							>
+								{CLASSIC_STRATEGY_RECIPES.map((recipe) => (
+									<div
+										key={recipe.id}
+										data-testid={`strategy-recipe-${recipe.id}`}
+										className="flex flex-col justify-between gap-2.5 px-3 py-3 first:md:pl-0 last:md:pr-0"
+									>
+										<div>
+											<h2 className="text-sm font-semibold text-(--text-primary)">{recipe.title}</h2>
+											<p className="mt-1 text-xs text-(--text-secondary)">{recipe.summary}</p>
+										</div>
+										<div>
+											<Button
+												size="xs"
+												variant="outline"
+												disabled={createRecipeMutation.isPending}
+												onClick={() => createRecipeMutation.mutate(recipe.id)}
+											>
+												一键新建草稿
+											</Button>
+										</div>
 									</div>
-									<div>
-										<Button
-											size="xs"
-											variant="outline"
-											disabled={createRecipeMutation.isPending}
-											onClick={() => createRecipeMutation.mutate(recipe.id)}
-										>
-											一键新建草稿
-										</Button>
-									</div>
-								</div>
-							))}
-						</section>
+								))}
+							</section>
+						</details>
 
 						{groupedStudyTopics.length > 0 && (
 							<section

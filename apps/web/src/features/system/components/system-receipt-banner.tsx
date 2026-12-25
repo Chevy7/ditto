@@ -67,8 +67,8 @@ export function SystemReceiptBanner({
 					{receipt.kind === "doctor" && (
 						<>
 							<p className="font-medium">
-								ditto data doctor 体检回执 · SQLite {receipt.data.sqlite_integrity} · 检查{" "}
-								{receipt.data.parquet_files_checked} 个 Parquet 文件 · 耗时 {formatDurationMs(receipt.data.duration_ms)}
+								系统体检回执 · 本地库 {receipt.data.sqlite_integrity} · 检查 {receipt.data.parquet_files_checked} 个
+								Parquet 文件 · 耗时 {formatDurationMs(receipt.data.duration_ms)}
 							</p>
 							<div className="flex flex-wrap gap-2 font-data text-(--text-secondary)">
 								{receipt.data.checks.map((check) => (
@@ -82,7 +82,7 @@ export function SystemReceiptBanner({
 					{receipt.kind === "backup" && (
 						<>
 							<p className="font-medium">
-								SQLite 热备完成 · {receipt.data.integrity_ok ? "完整性校验通过" : "完整性告警"} ·{" "}
+								本地热备完成 · {receipt.data.integrity_ok ? "完整性校验通过" : "完整性告警"} ·{" "}
 								{formatDurationMs(receipt.data.duration_ms)}
 							</p>
 							<p className="font-data text-(--text-secondary)">

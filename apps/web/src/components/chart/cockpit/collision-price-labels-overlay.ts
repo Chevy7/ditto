@@ -8,6 +8,7 @@ import type {
 	Time,
 } from "lightweight-charts";
 import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
+import { resolveCanvasUiColorFallback } from "@/lib/oklch";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
@@ -197,6 +198,18 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 	private renderer(): IPrimitivePaneRenderer {
 		const entries = this.resolvedInputs;
 		const { backgroundColor, textColor, solidTextColor } = this.options;
+		// Canvas 2D silently ignores unparsed CSS expressions like var(--text-primary)
+		// and reuses the previous fillStyle (pill backgroundColor), making glyphs invisible.
+		const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "carbon";
+		const safeBg = /^var\(/iu.test(backgroundColor.trim())
+			? (resolveCanvasUiColorFallback("var(--chart-bg)", isDark) ?? backgroundColor)
+			: backgroundColor;
+		const safeText = /^var\(/iu.test(textColor.trim())
+			? (resolveCanvasUiColorFallback("var(--text-primary)", isDark) ?? textColor)
+			: textColor;
+		const safeSolidText = /^var\(/iu.test(solidTextColor.trim())
+			? (resolveCanvasUiColorFallback("var(--action-primary-fg)", isDark) ?? solidTextColor)
+			: solidTextColor;
 		return {
 			draw: (target: DrawTarget) => {
 				target.useMediaCoordinateSpace((scope: MediaScope) => {
@@ -231,13 +244,13 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 							ctx.stroke();
 						}
 
-						ctx.fillStyle = item.solid ? item.color : backgroundColor;
+						ctx.fillStyle = item.solid ? item.color : safeBg;
 						ctx.fillRect(x, item.top, pillWidth, item.height);
 						ctx.strokeStyle = item.color;
 						ctx.lineWidth = 1;
 						ctx.strokeRect(x + 0.5, item.top + 0.5, pillWidth - 1, item.height - 1);
 
-						ctx.fillStyle = item.solid ? solidTextColor : textColor;
+						ctx.fillStyle = item.solid ? safeSolidText : safeText;
 						ctx.fillText(text, x + 7, item.centerY);
 					}
 					ctx.restore();

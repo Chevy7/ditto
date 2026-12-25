@@ -131,8 +131,12 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 				header: "斜率 R²",
 				numeric: true,
 				accessor: (row) => row.slope_r2_20d,
-				render: (row) =>
-					row.slope_r2_20d !== null && row.slope_r2_20d !== undefined ? row.slope_r2_20d.toFixed(2) : "—",
+				render: (row) => {
+					const val = row.slope_r2_20d;
+					if (val === null || val === undefined || !Number.isFinite(val)) return "—";
+					if (val === 0) return "0";
+					return Math.abs(val) < 0.01 ? val.toFixed(6) : val.toFixed(4);
+				},
 			},
 			{
 				id: "vol_20d",

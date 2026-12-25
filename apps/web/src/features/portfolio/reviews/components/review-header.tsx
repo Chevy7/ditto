@@ -139,7 +139,7 @@ export function ReviewHeader({
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-review-header"
-				className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+				className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5"
 			>
 				<div className="min-w-0 space-y-0.5">
 					<div className="flex flex-wrap items-center gap-2">
