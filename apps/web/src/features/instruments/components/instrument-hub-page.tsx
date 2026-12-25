@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
@@ -61,16 +61,17 @@ export function InstrumentHubPage({
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
 	const detailQuery = useInstrumentDetail(instrumentId);
-	const watchlistQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: () => listWatchlistItems(),
-		staleTime: 30_000,
-	});
 	// Identity is the gate for the whole page: an id missing from the master table
 	// must never fan out into six more 404s from the views below.
 	const unknownInstrument =
 		!hasValidId(instrumentId) || (detailQuery.error instanceof ApiError && detailQuery.error.status === 404);
 	const identityKnown = detailQuery.data !== undefined;
+	const watchlistQuery = useQuery({
+		queryKey: watchlistItemsKeys.list(),
+		queryFn: () => listWatchlistItems(),
+		enabled: identityKnown,
+		staleTime: 30_000,
+	});
 	const instrumentLabel = detailQuery.data
 		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
 		: `标的 #${instrumentId}`;
@@ -93,11 +94,22 @@ export function InstrumentHubPage({
 		onTabChange?.(nextTab);
 	};
 
+	const numericInstrumentId = Number(instrumentId);
+	const serverInWatchlist =
+		Number.isInteger(numericInstrumentId) &&
+		numericInstrumentId > 0 &&
+		(watchlistQuery.data ?? []).some((item) => item.instrument_id === numericInstrumentId);
+	const inWatchlistRef = useRef(serverInWatchlist);
+	useEffect(() => {
+		inWatchlistRef.current = serverInWatchlist;
+	}, [serverInWatchlist]);
+
 	function addWatchlist(): void {
 		const numericId = Number(instrumentId);
 		if (!Number.isInteger(numericId) || numericId <= 0) {
 			setFeedback("标的 identity 无效，未写入本机自选");
 		} else {
+			inWatchlistRef.current = true;
 			void upsertWatchlistItem(numericId, {})
 				.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
 				.catch(() => null);
@@ -110,11 +122,12 @@ export function InstrumentHubPage({
 		if (!identityKnown) return;
 		const numericId = Number(instrumentId);
 		if (!Number.isInteger(numericId) || numericId <= 0) return;
-		const inWatchlist = (watchlistQuery.data ?? []).some((item) => item.instrument_id === numericId);
 		return attachGlobalShortcuts({
 			onListKey: (key) => {
 				if (key !== "w") return;
-				if (!inWatchlist) {
+				const nextAdded = !inWatchlistRef.current;
+				inWatchlistRef.current = nextAdded;
+				if (nextAdded) {
 					void upsertWatchlistItem(numericId, {})
 						.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
 						.catch(() => null);
@@ -123,10 +136,10 @@ export function InstrumentHubPage({
 						.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
 						.catch(() => null);
 				}
-				setFeedback(!inWatchlist ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
+				setFeedback(nextAdded ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
 			},
 		});
-	}, [identityKnown, instrumentId, instrumentLabel, queryClient, watchlistQuery.data]);
+	}, [identityKnown, instrumentId, instrumentLabel, queryClient]);
 
 	// Esc goes back like the button says. Registered at default priority so it joins
 	// the layered unwind: a modal (⌘K) still wins and the shell's trail fallback never runs with it.
