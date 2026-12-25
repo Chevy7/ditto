@@ -279,4 +279,16 @@ describe("BacktestListPage", () => {
 			expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
 		});
 	});
+
+	it("supports default MSW backtest runs query filtering (status, active, search, limit/offset, status-counts)", async () => {
+		server.resetHandlers();
+		const rActive = await fetch("/api/v1/backtests/runs?status=active&limit=10&offset=0");
+		expect(rActive.ok).toBe(true);
+		const rComp = await fetch("/api/v1/backtests/runs?status=completed&search=bt&limit=1&offset=0");
+		expect(rComp.ok).toBe(true);
+		const rCounts = await fetch("/api/v1/backtests/runs/status-counts?search=bt");
+		expect(rCounts.ok).toBe(true);
+		const countsBody = (await rCounts.json()) as { data: Record<string, number> };
+		expect(typeof countsBody.data).toBe("object");
+	});
 });

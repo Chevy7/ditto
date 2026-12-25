@@ -91,7 +91,7 @@ export function useSignals1RSizer({
 			return capitalOverride.value;
 		}
 		if (Number.isFinite(manualLedgerTotalValue) && manualLedgerTotalValue > 0) {
-			return String(Math.round(manualLedgerTotalValue));
+			return String(Number(manualLedgerTotalValue.toFixed(2)));
 		}
 		return String(DEFAULT_1R_CAPITAL);
 	}, [capitalOverride, effectiveManualId, manualLedgerTotalValue]);
@@ -198,12 +198,8 @@ export function useSignals1RSizer({
 			reqSignalDate: signalDate,
 		}),
 		mutationFn: async (input: PreTrade1RCalcInput) => {
-			const serverCapital =
-				effectiveManualId && hasManualLedger && manualLedgerTotalValue > 0
-					? Number(manualLedgerTotalValue.toFixed(2))
-					: input.totalCapital;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
-				total_capital: serverCapital,
+				total_capital: input.totalCapital,
 				risk_rate: input.riskPct,
 				entry_price: input.entryPrice,
 				stop_price: input.stopPrice,

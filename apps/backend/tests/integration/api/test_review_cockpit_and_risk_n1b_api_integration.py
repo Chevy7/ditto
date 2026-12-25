@@ -244,8 +244,8 @@ def _seed_n1b_accounts_strategy_and_signals(
         headers={"Idempotency-Key": "m-open-n1b"},
         json={
             "event_type": "opening_cash",
-            "trade_date": days[10].isoformat(),
-            "settlement_date": days[10].isoformat(),
+            "trade_date": days[0].isoformat(),
+            "settlement_date": days[0].isoformat(),
             "actor": "tester",
             "gross_amount": "100000",
             "net_cash": "100000",

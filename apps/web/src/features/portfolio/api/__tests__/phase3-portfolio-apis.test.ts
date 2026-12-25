@@ -11,6 +11,7 @@ import {
 } from "../review-cockpit";
 import { fetchPortfolioRiskOverview, riskKeys } from "../risk";
 import {
+	deleteSignalVeto,
 	fetchSignalVetoes,
 	fetchTodaySignals,
 	recordSignalVeto,
@@ -97,6 +98,25 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 		expect(signalsKeys.today({ signalDate: "2026-10-15" })).toHaveLength(3);
 		expect(signalsKeys.vetoes()).toHaveLength(3);
 		expect(signalsKeys.vetoes({ startDate: "2026-10-01" })).toHaveLength(3);
+
+		let deletedQuery = "";
+		server.use(
+			http.delete("/api/v1/portfolio/signals/veto", ({ request }) => {
+				deletedQuery = request.url;
+				return HttpResponse.json({ data: { deleted: true, deleted_id: "veto-1" } });
+			}),
+		);
+		const delRes = await deleteSignalVeto({
+			signalDate: "2026-10-15",
+			instrumentId: 1000001,
+			accountId: "manual-a",
+			signalId: "sig-1",
+			strategyId: "strat-1",
+		});
+		expect(delRes.deleted).toBe(true);
+		expect(deletedQuery).toContain("account_id=manual-a");
+		expect(deletedQuery).toContain("signal_id=sig-1");
+		expect(deletedQuery).toContain("strategy_id=strat-1");
 	});
 
 	it("covers all query branches of review-cockpit endpoints and query keys", async () => {

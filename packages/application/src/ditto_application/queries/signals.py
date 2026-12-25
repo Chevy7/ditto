@@ -471,13 +471,11 @@ class SignalsQueryFacade:
                     "account equity must be positive for 1R sizing",
                     code="ACCOUNT_UNFUNDED",
                 )
-            if total_capital.quantize(Decimal("0.01")) != ledger_equity:
-                raise AppQueryError(
-                    "client total_capital conflicts with server ledger equity",
-                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
-                )
-            avail_cash = ledger_cash
-            total_capital = ledger_equity
+            if (
+                avail_cash is None
+                and request.total_capital.quantize(Decimal("0.01")) == ledger_equity
+            ):
+                avail_cash = ledger_cash
             for pos in snap.positions:
                 holdings.append(
                     HoldingIndustryExposure(

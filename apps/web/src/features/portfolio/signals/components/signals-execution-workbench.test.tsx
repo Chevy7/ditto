@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
 import { SignalsPage } from "./signals-page";
 
 function createWrapper() {
@@ -313,5 +314,151 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(riskReadout).toHaveTextContent("0.9980%");
 		expect(riskReadout).not.toHaveTextContent("超预算");
 		expect(Array.from(panelBefore.querySelectorAll("*")).indexOf(priceInput)).toBe(nodesBeforePrice);
+	});
+
+	it("stops remaining unconfirmed shares on a partially booked plan and excludes stopped rows from export", async () => {
+		const user = userEvent.setup();
+		await upsertSignalPlan({
+			plan_id: "plan-stop-700",
+			account_id: "manual-a",
+			signal_id: "sig-exit-700",
+			strategy_id: "strat-v3-1",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60.0,
+			stop_price: 55.0,
+			target_price: 70.0,
+		});
+		await confirmSignalPlanLeg("plan-stop-700", {
+			shares: 400,
+			price: 60.0,
+			executed_at: "10:15:00",
+		});
+		await bookSignalPlanLeg("plan-stop-700", {
+			actor: "trader",
+			trade_date: "2026-10-15",
+			settlement_date: "2026-10-15",
+		});
+
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [EXIT_SIGNAL],
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/signal-plans/:planId/stop-remaining", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						plan_id: String(params["planId"]),
+						account_id: "manual-a",
+						signal_id: "sig-exit-700",
+						strategy_id: "strat-v3-1",
+						signal_date: "2026-10-15",
+						basis_close_date: "2026-10-14",
+						earliest_executable_date: "2026-10-15",
+						instrument_id: 1000001,
+						side: "sell",
+						planned_shares: 700,
+						plan_price: "60.00",
+						stop_price: "55.00",
+						target_price: "70.00",
+						risk_1r: "3500.00",
+						plan_version: 4,
+						status: "partially_booked",
+						confirmed_pending: null,
+						legs: [],
+						stopped_remaining_shares: 300,
+						stopped_remaining_reason: "用户主动停止执行剩余未确认数量",
+						progress: {
+							planned_shares: 700,
+							booked_shares: 400,
+							confirmed_pending_shares: 0,
+							remaining_shares: 300,
+							stopped_remaining_shares: 300,
+							actionable_remaining_shares: 0,
+							active_leg_count: 1,
+							total_leg_count: 1,
+							progress_label: "已登记 400 / 700 股 · 余 300 股已停止",
+							status: "partially_booked",
+						},
+						created_at: "2026-10-15T01:00:00Z",
+						updated_at: "2026-10-15T02:00:00Z",
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		const stopBtn = await screen.findByTestId("plan-stop-remaining-btn");
+		await user.click(stopBtn);
+		expect(await screen.findByTestId("signals-feedback")).toHaveTextContent("已停止执行余量 300 股");
+	});
+
+	it("excludes stopped-remaining and toggleExcludeRemaining rows from offline basket export", () => {
+		const stoppedPlan = {
+			plan_id: "p-stopped",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 603501,
+			side: "sell" as const,
+			planned_shares: 700,
+			plan_price: "60.00",
+			stop_price: "55.00",
+			target_price: "70.00",
+			risk_1r: "3500.00",
+			plan_version: 2,
+			status: "partially_booked" as const,
+			confirmed_pending: null,
+			legs: [],
+			stopped_remaining_shares: 300,
+			progress: {
+				planned_shares: 700,
+				booked_shares: 400,
+				confirmed_pending_shares: 0,
+				remaining_shares: 300,
+				stopped_remaining_shares: 300,
+				actionable_remaining_shares: 0,
+				active_leg_count: 1,
+				total_leg_count: 1,
+				progress_label: "已停止",
+				status: "partially_booked" as const,
+			},
+			created_at: "2026-10-15T01:00:00Z",
+			updated_at: "2026-10-15T02:00:00Z",
+		};
+		const { result } = renderHook(
+			() =>
+				useSignalsBatchBasket({
+					signalDate: "2026-10-15",
+					effectiveManualId: "manual-a",
+					effectiveStartingCash: 250_000,
+					effectiveCapitalNum: 250_000,
+					riskPctStr: "1",
+					signals: [EXIT_SIGNAL as never],
+					selectedSignal: EXIT_SIGNAL as never,
+					selectedPlan: stoppedPlan,
+					getPlanForSignal: () => stoppedPlan,
+					getPlanForRow: () => ({ entry: "60", stop: "55", target: "70" }),
+					onFeedback: () => undefined,
+				}),
+			{ wrapper: createWrapper() },
+		);
+		expect(result.current.exportableBasketRows).toHaveLength(0);
+		expect(result.current.excludedBasketRows[0]?.reason).toContain("无可继续操作余量");
+		act(() => result.current.toggleExcludeRemaining(1000001));
+		expect(result.current.excludedBasketRows[0]?.reason).toContain("暂不执行");
+		act(() => result.current.toggleExcludeRemaining(1000001));
+		expect(result.current.excludeRemainingInstrumentIds).toEqual([]);
 	});
 });

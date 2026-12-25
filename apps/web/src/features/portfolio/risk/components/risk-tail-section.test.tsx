@@ -1,6 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import "@/test/setup-msw";
+import { server } from "@/test/setup-msw";
 import type { PortfolioRiskOverviewResponse } from "../../api/risk";
+import { RiskPage } from "./risk-page";
 import { RiskTailSection } from "./risk-tail-section";
 
 function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRiskOverviewResponse {
@@ -69,5 +74,73 @@ describe("RiskTailSection", () => {
 		render(<RiskTailSection overview={buildOverview([], 0)} />);
 		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("样本不足");
 		expect(screen.queryByTestId("fat-tail-histogram")).toBeNull();
+	});
+
+	it("renders stale plan_version warning banner on RiskPage and clears it when user accepts latest version", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({ data: { accounts: [{ account_id: "manual-main", account_name: "主账户" }] } }),
+			),
+			http.get("/api/v1/portfolio/risk/overview", () =>
+				HttpResponse.json({ data: buildOverview([-0.01, 0.01, 0.02, -0.005, 0.003], 120) }),
+			),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({
+					data: {
+						plans: [
+							{
+								plan_id: "plan-stale-1",
+								account_id: "manual-main",
+								signal_date: "2026-06-05",
+								basis_close_date: "2026-06-04",
+								earliest_executable_date: "2026-06-05",
+								instrument_id: 603501,
+								side: "sell",
+								planned_shares: 700,
+								plan_price: "60.00",
+								stop_price: "55.00",
+								target_price: "70.00",
+								risk_1r: "3500.00",
+								plan_version: 3,
+								status: "partially_booked",
+								confirmed_pending: null,
+								legs: [],
+								stopped_remaining_shares: 0,
+								progress: {
+									planned_shares: 700,
+									booked_shares: 300,
+									confirmed_pending_shares: 0,
+									remaining_shares: 400,
+									stopped_remaining_shares: 0,
+									actionable_remaining_shares: 400,
+									active_leg_count: 1,
+									total_leg_count: 1,
+									progress_label: "已登记 300 / 700 股 · 余 400 股",
+									status: "partially_booked",
+								},
+								created_at: "2026-06-05T01:00:00Z",
+								updated_at: "2026-06-05T02:00:00Z",
+							},
+						],
+					},
+				}),
+			),
+		);
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={qc}>
+				<RiskPage
+					initialAccountId="manual-main"
+					initialSignalDate="2026-06-05"
+					initialPlanId="plan-stale-1"
+					initialPlanVersion={2}
+				/>
+			</QueryClientProvider>,
+		);
+		const banner = await screen.findByTestId("risk-stale-plan-version");
+		expect(banner).toHaveTextContent("v2 已过期");
+		fireEvent.click(screen.getByRole("button", { name: "采用最新版本 v3" }));
+		await waitFor(() => expect(screen.queryByTestId("risk-stale-plan-version")).not.toBeInTheDocument());
+		server.resetHandlers();
 	});
 });
