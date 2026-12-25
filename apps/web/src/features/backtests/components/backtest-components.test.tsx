@@ -25,6 +25,7 @@ import { BacktestListPage } from "./backtest-list-page";
 import { BacktestOverview } from "./backtest-overview";
 import { BacktestReturnsView } from "./backtest-returns-view";
 import { BacktestTrades } from "./backtest-trades";
+import { BacktestUsage } from "./backtest-usage";
 
 function createQueryClient(): QueryClient {
 	return new QueryClient({
@@ -51,6 +52,42 @@ describe("Backtest route page contract handoffs", () => {
 		expect(await screen.findByRole("region", { name: "受控回测目录" })).toBeInTheDocument();
 		expect(screen.getByText("回测记录与绩效对比")).toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toBeInTheDocument();
+	});
+
+	it("renders BacktestUsage cleanly for both undefined and populated metadata dictionaries", () => {
+		const { rerender } = render(<BacktestUsage report={undefined} />);
+		expect(screen.getAllByText("未记录").length).toBeGreaterThanOrEqual(2);
+
+		rerender(
+			<BacktestUsage
+				report={{
+					runId: "bt-usage-1",
+					periodStart: "2025-01-01",
+					periodEnd: "2025-12-31",
+					initialCash: 100000,
+					finalNav: 1.05,
+					rebalanceFreq: "monthly",
+					engineVersion: "2.0",
+					alphaStats: null,
+					tradeStats: null,
+					yearlyPerformance: null,
+					yearlyDroppedRows: 0,
+					usageContext: {
+						intendedUse: "research_protocol",
+						historicalAvailability: "not_certified",
+						samplePool: "recorded_input_union",
+						inputInstrumentIds: [100001],
+						limitations: ["仅限研究"],
+					},
+					strategyPromotion: { strategy_version: "v1.0", note: null },
+					pitPolicy: { cutoff: "POST_CLOSE", certified: null },
+				}}
+			/>,
+		);
+		expect(screen.getByText("strategy_version")).toBeInTheDocument();
+		expect(screen.getByText("v1.0")).toBeInTheDocument();
+		expect(screen.getByText("cutoff")).toBeInTheDocument();
+		expect(screen.getByText("POST_CLOSE")).toBeInTheDocument();
 	});
 });
 

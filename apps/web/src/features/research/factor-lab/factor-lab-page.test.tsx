@@ -270,8 +270,28 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(updatedHistory[0]?.id).toMatch(/^\d+-[0-9a-f]{8}$/u);
 		expect(updatedHistory[0]?.id).not.toBe(firstHistory[0]?.id);
 
-		// Cross-section Top 20 (in secondary diagnostics tab) -> Space opens linked quick-chart split
+		// Collapsed summary bar controls: formula expand, horizon pill, expand/collapse editor, stale badge, re-eval
+		const summaryBar = screen.getByTestId("factor-collapsed-summary-bar");
+		const formulaBtn = summaryBar.querySelector("button")!;
+		fireEvent.click(formulaBtn);
+		expect(formulaBtn.className).toContain("break-all");
+		fireEvent.click(screen.getByTestId("factor-horizon-btn-20"));
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(3));
+		expect(evalSpy.mock.calls[2]?.[0].holdingPeriod).toBe(20);
+
+		fireEvent.click(screen.getByTestId("factor-expand-editor-btn"));
+		fireEvent.click(screen.getByTestId("factor-asset-stock"));
+		fireEvent.click(screen.getByTestId("factor-collapse-editor-btn"));
+		expect(screen.getByTestId("factor-stale-inputs-badge")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "重新评估" }));
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(4));
+		expect(screen.queryByTestId("factor-stale-inputs-badge")).toBeNull();
+
+		// Cross-section Top 20 / Bottom 20 toggle (in secondary diagnostics tab) -> Space opens linked quick-chart split
 		fireEvent.click(screen.getByTestId("factor-view-tab-secondary"));
+		fireEvent.click(screen.getByTestId("factor-cross-bottom-btn"));
+		expect(screen.getByText("512100.SH")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("factor-cross-top-btn"));
 		const row = screen.getByText("510300.SH").closest("tr")!;
 		fireEvent.click(row);
 		fireEvent.keyDown(row, { key: " " });

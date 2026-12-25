@@ -754,7 +754,16 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 		});
 		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-15");
 
-		// Unpin via Escape key on chart host
+		// Unpin via inline data-window unpin button (covers inline CockpitCandleDataWindow onUnpin callback)
+		fireEvent.click(screen.getByTestId("chart-unpin-spec-close"));
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
+
+		// Re-pin t1 and unpin via Escape key on chart host
+		act(() => {
+			for (const handler of clickHandlers) {
+				handler({ time: t1 as Time, point: { x: 10, y: 10 } } as MouseEventParams<Time>);
+			}
+		});
 		const host = screen.getByLabelText("演示收盘价图表（fixture）");
 		fireEvent.keyDown(host, { key: "Escape" });
 		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);

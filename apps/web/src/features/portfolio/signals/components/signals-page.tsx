@@ -766,6 +766,29 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 		</div>
 	);
 
+	const preTradeCalculatorNode =
+		!selectedHasConfirmedPending && selectedSignal ? (
+			<PreTrade1RCalculator
+				instrumentCode={selectedSignal.ticker}
+				instrumentName={selectedSignal.name}
+				capital={effectiveCapitalStr}
+				onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
+				riskPct={riskPctStr}
+				onRiskPctChange={wb.setRiskPctStr}
+				entryPrice={activePlan.entry}
+				onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
+				stopPrice={activePlan.stop}
+				onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
+				targetPrice={activePlan.target}
+				onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
+				disabledWrite={isHistoricalReadOnly}
+				serverResult={wb.serverSizeResult}
+				isCalculatingServer={wb.sizeMutation.isPending}
+				onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
+				onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+			/>
+		) : null;
+
 	const rightPane =
 		showRightPane && selectedSignal ? (
 			<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
@@ -790,55 +813,19 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 					onFeedback={wb.setFeedback}
 				/>
 
-				{!selectedHasConfirmedPending &&
+				{preTradeCalculatorNode &&
 					(wb.viewMode === "verify" ? (
 						<details className="px-4 py-1.5">
 							<summary className="cursor-pointer select-none text-xs font-medium text-(--text-secondary) hover:text-(--text-primary)">
 								展开 1R 头寸试算器
 							</summary>
 							<div ref={calcSectionRef} className="pt-2">
-								<PreTrade1RCalculator
-									instrumentCode={selectedSignal.ticker}
-									instrumentName={selectedSignal.name}
-									capital={effectiveCapitalStr}
-									onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
-									riskPct={riskPctStr}
-									onRiskPctChange={wb.setRiskPctStr}
-									entryPrice={activePlan.entry}
-									onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
-									stopPrice={activePlan.stop}
-									onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
-									targetPrice={activePlan.target}
-									onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
-									disabledWrite={isHistoricalReadOnly}
-									serverResult={wb.serverSizeResult}
-									isCalculatingServer={wb.sizeMutation.isPending}
-									onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
-									onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-								/>
+								{preTradeCalculatorNode}
 							</div>
 						</details>
 					) : (
 						<div ref={calcSectionRef} className="p-3.5">
-							<PreTrade1RCalculator
-								instrumentCode={selectedSignal.ticker}
-								instrumentName={selectedSignal.name}
-								capital={effectiveCapitalStr}
-								onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
-								riskPct={riskPctStr}
-								onRiskPctChange={wb.setRiskPctStr}
-								entryPrice={activePlan.entry}
-								onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
-								stopPrice={activePlan.stop}
-								onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
-								targetPrice={activePlan.target}
-								onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
-								disabledWrite={isHistoricalReadOnly}
-								serverResult={wb.serverSizeResult}
-								isCalculatingServer={wb.sizeMutation.isPending}
-								onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
-								onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-							/>
+							{preTradeCalculatorNode}
 						</div>
 					))}
 

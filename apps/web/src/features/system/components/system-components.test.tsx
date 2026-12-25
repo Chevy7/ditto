@@ -644,4 +644,44 @@ describe("SystemSettingsPage v15", () => {
 		expect(receipt).toHaveTextContent("email");
 		expect(receipt).toHaveTextContent("未配置 SMTP");
 	});
+
+	it("selects wave rows via Enter/Space on the row itself and ignores nested button keydown events", async () => {
+		const triggeredWaves: string[] = [];
+		server.use(
+			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+				const body = (await request.json()) as { wave: string };
+				triggeredWaves.push(body.wave);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						wave: body.wave,
+						target_date: "2026-10-16",
+						status: "success",
+						failed_datasets: [],
+						skipped_datasets: [],
+						triggered_downstream_signal: false,
+						backup_created: false,
+						duration_ms: 25,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+
+		const waveRow = await screen.findByTestId("system-wave-wave2");
+		expect(waveRow).toHaveAttribute("tabindex", "0");
+		fireEvent.keyDown(waveRow, { key: "Enter" });
+		await waitFor(() => expect(waveRow).toHaveAttribute("data-row-selected", "true"));
+
+		const wave1Row = screen.getByTestId("system-wave-wave1");
+		fireEvent.keyDown(wave1Row, { key: " " });
+		await waitFor(() => expect(wave1Row).toHaveAttribute("data-row-selected", "true"));
+
+		// Nested button keydown must NOT change row selection (e.target !== e.currentTarget guard)
+		const triggerBtn = screen.getByTestId("system-trigger-wave-wave2");
+		fireEvent.keyDown(triggerBtn, { key: "Enter" });
+		expect(wave1Row).toHaveAttribute("data-row-selected", "true");
+		expect(waveRow).not.toHaveAttribute("data-row-selected");
+		expect(triggeredWaves).toEqual([]);
+	});
 });
