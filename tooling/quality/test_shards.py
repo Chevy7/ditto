@@ -7,13 +7,17 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+import coverage
 
 from tooling.ci.attempt_artifacts import (
     collect_attempt_directories,
@@ -349,25 +353,66 @@ def _begin_cov(
     return data, rp
 
 
+_SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
+_COV_PID_RE = re.compile(r"\.pid(\d+)\.")
+_FINALIZED_COV_RE = re.compile(r"\.H[A-Za-z0-9]{10}h$")
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _has_inflight_coverage_writer(data: Path) -> bool:
+    for entry in data.parent.glob(f"{data.name}.*"):
+        base_name = entry.name
+        for suffix in _SIDECAR_SUFFIXES:
+            if base_name.endswith(suffix):
+                base_name = base_name.removesuffix(suffix)
+                break
+        if _FINALIZED_COV_RE.search(base_name):
+            continue
+        m = _COV_PID_RE.search(base_name)
+        if m is not None and _pid_is_alive(int(m.group(1))):
+            return True
+    return False
+
+
+def _wait_for_live_coverage_writers(data: Path, timeout_sec: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline and _has_inflight_coverage_writer(data):
+        time.sleep(0.05)
+
+
 def _combine_residual_coverage(data: Path) -> None:
-    """Fold late-flushing subprocess ``.coverage.shard-<i>.*`` files into ``data``."""
-    sidecar_suffixes = ("-journal", "-wal", "-shm")
+    """Await exiting subprocess writers and fold ``.coverage.shard-<i>.*``."""
     for _ in range(2):
+        _wait_for_live_coverage_writers(data)
         extra = [
             p
             for p in sorted(data.parent.glob(f"{data.name}.*"))
             if not p.is_symlink()
             and p.is_file()
-            and not p.name.endswith(sidecar_suffixes)
+            and not p.name.endswith(_SIDECAR_SUFFIXES)
         ]
         if not extra:
             break
-        _run("-m", "coverage", "combine", "--append", "-q", *map(str, extra))
+        cov = coverage.Coverage(data_file=str(data), data_suffix=False)
+        cov.load()
+        cov.combine(strict=False, keep=False)
+        cov.save()
     for sidecar in data.parent.glob(f"{data.name}.*"):
         if (
             not sidecar.is_symlink()
             and sidecar.is_file()
-            and sidecar.name.endswith(sidecar_suffixes)
+            and sidecar.name.endswith(_SIDECAR_SUFFIXES)
         ):
             sidecar.unlink(missing_ok=True)
 

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import coverage
 import pytest
 
 import tooling.quality.test_shards as ts
@@ -336,43 +339,81 @@ def test_run_shard_clamps_parallel_workers_to_host_cpus(
         ts.run_shard(tmp_path / f"s-{cpu_val}", "abc", 0, 1)
         assert seen_nw == [expected]
 
-    # Late-flushing subprocess `.coverage.shard-0.<host>.pid*` fragment left after
-    # pytest finishes must be folded via `coverage combine --append` and deleted
-    # before hashing coverage_sha256 and uploading the shard directory.
-    combine_calls: list[tuple[str, ...]] = []
+    # In-flight child holding un-renamed `.coverage.shard-0.<host>.pid<N>.X*x`
+    # across pytest exit (exact CI race from run 51733763277 where CoverageData.write()
+    # renames `.X*x` -> `.X*x.H*h` ~150ms after pytest exits) must be awaited and
+    # folded in-process via Coverage.combine(strict=False, keep=False) before sealing.
+    sample_mod = tmp_path.resolve() / "late_mod.py"
+    sample_mod.write_text(
+        "def branchy(v):\n    return 'hi' if v > 0 else 'lo'\n", encoding="utf-8"
+    )
+    spawned_children: list[subprocess.Popen[bytes]] = []
 
-    def _fake_run_with_late_fragment(*args: str) -> None:
+    def _fake_run_with_inflight_child(*args: str) -> None:
         if "--inventory-output" in args:
             out_idx = args.index("--inventory-output") + 1
             Path(args[out_idx]).write_text(
                 json.dumps([["a.py::test_par", False]]), encoding="utf-8"
             )
             return
-        if args[:3] == ("-m", "coverage", "combine"):
-            combine_calls.append(args)
-            cov_file = Path(os.environ["COVERAGE_FILE"])
-            for frag in args[5:]:
-                fp = Path(frag)
-                cov_file.write_bytes(cov_file.read_bytes() + b"+" + fp.read_bytes())
-                fp.unlink()
-            return
         cov_file = Path(os.environ["COVERAGE_FILE"])
-        cov_file.write_bytes(b"main-cov")
-        late_frag = cov_file.parent / f"{cov_file.name}.runner.pid4116.XPuE.HNQI"
-        late_frag.write_bytes(b"subproc-cov")
-        (cov_file.parent / f"{late_frag.name}-journal").write_bytes(b"journal")
+        main_cov = coverage.Coverage(
+            data_file=str(cov_file),
+            data_suffix=False,
+            branch=True,
+            source=[str(sample_mod.parent)],
+            config_file=False,
+        )
+        main_cov.start()
+        spec = importlib.util.spec_from_file_location("late_mod_parent", sample_mod)
+        assert spec is not None
+        assert spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert mod.branchy(1) == "hi"
+        main_cov.stop()
+        main_cov.save()
+
+        child_code = (
+            "import coverage, sys, time\n"
+            f"cov = coverage.Coverage(data_file={str(cov_file)!r}, data_suffix=True, "
+            f"branch=True, source=[{str(sample_mod.parent)!r}], config_file=False)\n"
+            "cov.start()\n"
+            f"sys.path.insert(0, {str(sample_mod.parent)!r})\n"
+            "import late_mod; late_mod.branchy(-1)\n"
+            "cov.stop()\n"
+            "cov._data._connect()\n"
+            "time.sleep(0.2)\n"
+            "cov.save()\n"
+        )
+        proc = subprocess.Popen([sys.executable, "-c", child_code])  # noqa: S603
+        spawned_children.append(proc)
+        while not list(cov_file.parent.glob(f"{cov_file.name}.*")):
+            time.sleep(0.01)
+        (cov_file.parent / f"{cov_file.name}.orphan-journal").write_bytes(b"j")
         for arg in args:
             if arg.startswith("--junitxml="):
                 Path(arg.removeprefix("--junitxml=")).write_text(
                     "<testsuites/>\n", encoding="utf-8"
                 )
 
-    monkeypatch.setattr(ts, "_run", _fake_run_with_late_fragment)
+    monkeypatch.setattr(ts, "_run", _fake_run_with_inflight_child)
     att_root = tmp_path / "late-attempts"
-    shard_dir = att_root / "backend-shard-0-51730-a1"
-    ts.run_shard(shard_dir, "sha-late", 0, 1, run_attempt=1)
-    assert len(combine_calls) == 1
-    assert (shard_dir / ".coverage.shard-0").read_bytes() == b"main-cov+subproc-cov"
+    shard_dir = att_root / "backend-shard-0-51733-a1"
+    try:
+        ts.run_shard(shard_dir, "sha-late", 0, 1, run_attempt=1)
+    finally:
+        for proc in spawned_children:
+            proc.wait(timeout=5)
+    combined_cov = coverage.Coverage(
+        data_file=str(shard_dir / ".coverage.shard-0"),
+        data_suffix=False,
+        branch=True,
+        config_file=False,
+    )
+    combined_cov.load()
+    arcs = sorted(combined_cov.get_data().arcs(str(sample_mod)) or [])
+    assert arcs == [(-1, 1), (-1, 2), (1, -1), (2, -1)]
     staged_out = tmp_path / "late-staged"
     assert select_highest_attempt_shards(
         att_root, staged_out, commit="sha-late", count=1, max_attempt=1
