@@ -1032,3 +1032,219 @@ def test_signal_plan_leg_idempotency_guards_and_target_leg_errors(
         assert stopped_data["progress"]["remaining_shares"] == 400
     finally:
         pool.close_all()
+
+
+@pytest.mark.integration
+def test_batch_simulate_account_guards_identity_and_sellable_checks(
+    tmp_path: Path,
+) -> None:
+    """Cover batch-simulate C1 base override, identity & sellable checks."""
+    from datetime import date
+    from unittest.mock import Mock
+
+    from ditto_application.commands.signals import (
+        DeleteSignalVetoCommand,
+        SignalVetoCommandHandler,
+    )
+    from ditto_application.exceptions import AppCommandError
+
+    client, pool, journal = _make_client(tmp_path)
+    try:
+        _upsert_will_plan(client)
+
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-empty",
+                name="Empty Manual",
+                opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            )
+        )
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-2",
+                name="Second Manual",
+                opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            )
+        )
+        ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW).record(
+            RecordManualEventCommand(
+                account_id="manual-2",
+                event=ManualEventInput(
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-12-10",
+                    settlement_date="2026-12-10",
+                    idempotency_key="open-cash-2",
+                    actor="tester",
+                    gross_amount=Decimal("100000.00"),
+                ),
+            )
+        )
+
+        plan_item = {
+            "plan_id": "plan-will-700",
+            "instrument_id": 603501,
+            "ticker": "603501.SH",
+            "name": "韦尔股份",
+            "side": "sell",
+            "planned_shares": 700,
+            "plan_price": 106.90,
+        }
+
+        # Empty account rejected (ACCOUNT_UNFUNDED)
+        r_empty = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={"account_id": "manual-empty", "items": [plan_item]},
+        )
+        assert r_empty.status_code == 422, r_empty.text
+        assert r_empty.json()["error_code"] == "ACCOUNT_UNFUNDED"
+
+        # Holdings & starting_cash_includes_booked overrides forbidden in account mode
+        r_hold = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "holdings": [{"instrument_id": 603501, "market_value": 10000.0}],
+                "items": [],
+            },
+        )
+        assert r_hold.status_code == 409, r_hold.text
+        assert r_hold.json()["error_code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
+
+        r_inc = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "starting_cash_includes_booked": True,
+                "items": [],
+            },
+        )
+        assert r_inc.status_code == 409, r_inc.text
+        assert r_inc.json()["error_code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
+
+        # Plan item identity checks: missing/wrong account, version, iid, side
+        r_no_acct = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "starting_cash": 100000.0,
+                "total_equity": 100000.0,
+                "items": [plan_item],
+            },
+        )
+        assert r_no_acct.status_code == 409, r_no_acct.text
+        assert r_no_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_wrong_acct = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={"account_id": "manual-2", "items": [plan_item]},
+        )
+        assert r_wrong_acct.status_code == 409, r_wrong_acct.text
+        assert r_wrong_acct.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+
+        r_ver = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "expected_plan_version": 999}],
+            },
+        )
+        assert r_ver.status_code == 409, r_ver.text
+        assert r_ver.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+
+        r_iid = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "instrument_id": 688981}],
+            },
+        )
+        assert r_iid.status_code == 409, r_iid.text
+        assert r_iid.json()["error_code"] == "SIGNAL_PLAN_IDENTITY_CONFLICT"
+
+        r_side = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "items": [{**plan_item, "side": "buy"}],
+            },
+        )
+        assert r_side.status_code == 409, r_side.text
+        assert r_side.json()["error_code"] == "SIGNAL_PLAN_IDENTITY_CONFLICT"
+
+        # Sellable availability: before exec date (total) vs on exec date (sellable)
+        for day_iso in ("2026-12-14", "2026-12-15"):
+            r_ok = client.post(
+                "/api/v1/portfolio/signals/batch-simulate",
+                json={
+                    "account_id": "manual-1",
+                    "as_of_date": day_iso,
+                    "phase": "POST_CLOSE",
+                    "items": [plan_item],
+                },
+            )
+            assert r_ok.status_code == 200, f"{day_iso}: {r_ok.text}"
+
+        # Unheld sell plan rejected with INSUFFICIENT_SELLABLE_POSITION
+        r_unheld_plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "plan-unheld-sell",
+                "account_id": "manual-1",
+                "signal_date": "2026-12-14",
+                "basis_close_date": "2026-12-14",
+                "earliest_executable_date": "2026-12-15",
+                "instrument_id": 688981,
+                "side": "sell",
+                "planned_shares": 200,
+                "plan_price": "50.00",
+            },
+        )
+        assert r_unheld_plan.status_code == 200, r_unheld_plan.text
+        r_insuff = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "items": [
+                    {
+                        "plan_id": "plan-unheld-sell",
+                        "instrument_id": 688981,
+                        "ticker": "688981.SH",
+                        "name": "中芯国际",
+                        "side": "sell",
+                        "planned_shares": 200,
+                        "plan_price": 50.0,
+                    }
+                ],
+            },
+        )
+        assert r_insuff.status_code == 409, r_insuff.text
+        assert r_insuff.json()["error_code"] == "INSUFFICIENT_SELLABLE_POSITION"
+
+        # SignalVetoCommandHandler.delete rejects ALL_MANUAL, delegates scoped deletes
+        veto_store = Mock()
+        veto_store.delete_signal_vetoes.return_value = 1
+        veto_handler = SignalVetoCommandHandler(veto_store=veto_store)
+        with pytest.raises(AppCommandError, match="ALL_MANUAL"):
+            veto_handler.delete(
+                DeleteSignalVetoCommand(
+                    signal_date=date(2026, 12, 14),
+                    instrument_id=603501,
+                    signal_id="sig-1",
+                    strategy_id="strat-1",
+                    account_id="ALL_MANUAL",
+                )
+            )
+        deleted = veto_handler.delete(
+            DeleteSignalVetoCommand(
+                signal_date=date(2026, 12, 14),
+                instrument_id=603501,
+                signal_id="sig-1",
+                strategy_id="strat-1",
+                account_id="manual-1",
+            )
+        )
+        assert deleted == 1
+        veto_store.delete_signal_vetoes.assert_called_once()
+    finally:
+        pool.close_all()

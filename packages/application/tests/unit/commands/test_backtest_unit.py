@@ -293,6 +293,21 @@ class TestBacktestRunHandler:
         result = handler.handle(_make_command(cost_config=cost_cfg))
         assert result.cost_config == cost_cfg
 
+    def test_rerun_mode_and_input_diff_persisted_in_config_json(
+        self,
+        handler: BacktestRunHandler,
+        mock_run_service: Mock,
+    ) -> None:
+        handler.handle(
+            _make_command(
+                rerun_mode="modified_rerun",
+                input_diff={"cost_config": "changed"},
+            )
+        )
+        cfg = json.loads(mock_run_service.create_run.call_args.kwargs["config_json"])
+        assert cfg["rerun_mode"] == "modified_rerun"
+        assert cfg["input_diff"] == {"cost_config": "changed"}
+
 
 class TestCancelRunHandler:
     def test_cancel_pending_and_running_runs(self) -> None:
