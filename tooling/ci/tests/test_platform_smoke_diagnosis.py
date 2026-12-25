@@ -73,7 +73,17 @@ def test_classify_platform_smoke_job_starvation_real_failure_and_malformed() -> 
         }
     )
     assert passed.classification == psd.PASSED
+    assert passed.steps_executed == 1
     assert passed.eligible_for_redispatch is False
+
+    # Success with 0 steps or missing steps list must fail closed as UNKNOWN!
+    for empty_success in (
+        {"name": "Platform smoke (macos-arm64)", "conclusion": "success", "steps": []},
+        {"name": "Platform smoke (macos-arm64)", "conclusion": "success"},
+    ):
+        assert (
+            psd.classify_platform_smoke_job(empty_success).classification == psd.UNKNOWN
+        )
 
     skipped = psd.classify_platform_smoke_job(
         {"name": "Platform smoke (macos-arm64)", "conclusion": "skipped", "steps": []}

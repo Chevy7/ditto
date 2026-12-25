@@ -9,7 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
@@ -52,11 +52,57 @@ _PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s+(\d+)\s+tests?")
 
 
 class PlatformManifestTarget(NamedTuple):
-    """One declared platform smoke test entry extracted from Taskfile or Deep CI."""
+    """One declared platform smoke test entry extracted from Taskfile or workflows."""
 
     task_name: str
     kind: Literal["pytest", "system_lane", "python_module"]
     targets: tuple[str, ...]
+
+
+MACOS_SINGLE_THREAD_ENV: dict[str, str] = {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "POLARS_MAX_THREADS": "1",
+    "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+}
+
+MACOS_PLATFORM_SUITE: tuple[PlatformManifestTarget, ...] = (
+    PlatformManifestTarget(
+        task_name="platform-native-test",
+        kind="pytest",
+        targets=(
+            "packages/portfolio/tests/unit/rebalancing/test_cvxpy_optimizer_unit.py",
+            "packages/data/tests/integration/runtime/test_sqlite_pool_integration.py",
+        ),
+    ),
+    PlatformManifestTarget(
+        task_name="platform-backend-unit",
+        kind="pytest",
+        targets=(
+            "packages/kernel/tests/unit/test_identity.py",
+            "apps/backend/tests/unit/test_main_unit.py",
+            "apps/backend/tests/unit/test_loopback_binding_unit.py",
+            "apps/backend/tests/unit/api/test_static_web_unit.py",
+            "apps/backend/tests/unit/cli/commands/test_serve_unit.py",
+            "apps/backend/tests/unit/cli/commands/test_init_unit.py",
+            "packages/platform/tests/unit/util/test_io_unit.py",
+            "packages/platform/tests/unit/util/test_io_bytes_edges_unit.py",
+            "packages/platform/tests/unit/storage/test_parquet_write_unit.py",
+            "packages/platform/tests/unit/storage/test_workstation_backup_unit.py",
+        ),
+    ),
+    PlatformManifestTarget(
+        task_name="platform-api-smoke",
+        kind="python_module",
+        targets=("tooling.dev.platform_smoke",),
+    ),
+    PlatformManifestTarget(
+        task_name="platform-smoke:webkit",
+        kind="system_lane",
+        targets=("today-markets-v2",),
+    ),
+)
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -108,30 +154,47 @@ def _extract_python_module(cmds: Sequence[object]) -> tuple[str, ...]:
     return tuple(modules)
 
 
-def _extract_webkit_lanes(deep_ci: dict[str, Any]) -> tuple[str, ...]:
-    jobs = deep_ci.get("jobs")
-    if not isinstance(jobs, dict):
-        return ()
-    plat = jobs.get("platform-smoke")
-    if not isinstance(plat, dict):
-        return ()
-    steps = plat.get("steps")
-    if not isinstance(steps, list):
-        return ()
+def _lanes_from_command_strings(cmds: Sequence[object]) -> tuple[str, ...]:
     lanes: list[str] = []
-    for step in steps:
-        if not isinstance(step, dict):
+    for entry in cmds:
+        if not isinstance(entry, str) or "tooling.dev.system_tests" not in entry:
             continue
-        run_cmd = step.get("run")
-        if not isinstance(run_cmd, str) or "tooling.dev.system_tests" not in run_cmd:
-            continue
-        tokens = shlex.split(run_cmd)
+        cleaned = entry.replace("{{.CLI_ARGS}}", "")
+        tokens = shlex.split(cleaned)
         for i, tok in enumerate(tokens):
             if tok == "--lane" and i + 1 < len(tokens):
                 lanes.append(tokens[i + 1])
             elif tok.startswith("--lane="):
                 lanes.append(tok.split("=", 1)[1])
     return tuple(lanes)
+
+
+def _extract_webkit_lanes(root: Path, tasks: Mapping[str, Any]) -> tuple[str, ...]:
+    webkit_defn = tasks.get("platform-webkit-smoke")
+    if isinstance(webkit_defn, dict):
+        wk_cmds = webkit_defn.get("cmds", ())
+        if isinstance(wk_cmds, list):
+            from_task = _lanes_from_command_strings(wk_cmds)
+            if from_task:
+                return from_task
+    for wf_rel in (
+        ".github/workflows/platform-macos.yml",
+        ".github/workflows/deep-ci.yml",
+    ):
+        wf_path = root / wf_rel
+        if not wf_path.is_file():
+            continue
+        wf = _load_yaml(wf_path)
+        jobs = wf.get("jobs")
+        plat = jobs.get("platform-smoke") if isinstance(jobs, dict) else None
+        steps = plat.get("steps") if isinstance(plat, dict) else None
+        if not isinstance(steps, list):
+            continue
+        runs = [s.get("run") for s in steps if isinstance(s, dict)]
+        lanes = _lanes_from_command_strings(runs)
+        if lanes:
+            return lanes
+    return ()
 
 
 def extract_platform_targets(root: Path) -> tuple[PlatformManifestTarget, ...]:
@@ -165,12 +228,11 @@ def extract_platform_targets(root: Path) -> tuple[PlatformManifestTarget, ...]:
         )
     )
 
-    deep_ci = _load_yaml(root / ".github/workflows/deep-ci.yml")
     targets.append(
         PlatformManifestTarget(
             task_name="platform-smoke:webkit",
             kind="system_lane",
-            targets=_extract_webkit_lanes(deep_ci),
+            targets=_extract_webkit_lanes(root, tasks),
         )
     )
     return tuple(targets)
@@ -360,6 +422,49 @@ def _check_pytest_entry(
         )
 
 
+def _check_single_source_suite_parity(
+    root: Path,
+    entries: Sequence[PlatformManifestTarget],
+    errors: list[str],
+) -> None:
+    """Enforce zero drift vs ``MACOS_PLATFORM_SUITE`` when Mac workflow exists."""
+    plat_wf = root / ".github/workflows/platform-macos.yml"
+    if not plat_wf.is_file():
+        return
+    if tuple(entries) != MACOS_PLATFORM_SUITE:
+        errors.append(
+            "Taskfile.yml platform targets drifted from MACOS_PLATFORM_SUITE: "
+            f"got {tuple(entries)!r}, expected {MACOS_PLATFORM_SUITE!r}"
+        )
+    tasks = _load_yaml(root / "Taskfile.yml").get("tasks", {})
+    vm_defn = tasks.get("verify-macos") if isinstance(tasks, dict) else None
+    vm_cmds = vm_defn.get("cmds", ()) if isinstance(vm_defn, dict) else ()
+    if "tooling.dev.verify_macos" not in _extract_python_module(
+        vm_cmds if isinstance(vm_cmds, list) else ()
+    ):
+        errors.append("verify-macos: Taskfile must invoke tooling.dev.verify_macos")
+    else:
+        _check_python_modules(
+            root, "verify-macos", ("tooling.dev.verify_macos",), errors
+        )
+    action_path = root / ".github/actions/verify-macos-platform/action.yml"
+    if not action_path.is_file():
+        errors.append("missing .github/actions/verify-macos-platform/action.yml")
+        return
+    action_raw = action_path.read_text("utf-8")
+    if "task verify-macos" not in action_raw:
+        errors.append("verify-macos-platform action must invoke 'task verify-macos'")
+    for wf_rel in (
+        ".github/workflows/platform-macos.yml",
+        ".github/workflows/deep-ci.yml",
+    ):
+        wf_path = root / wf_rel
+        if wf_path.is_file() and "./.github/actions/verify-macos-platform" not in (
+            wf_path.read_text("utf-8")
+        ):
+            errors.append(f"{wf_rel} must delegate to verify-macos-platform action")
+
+
 def validate_platform_manifest(
     root: Path,
     *,
@@ -371,6 +476,7 @@ def validate_platform_manifest(
     errors: list[str] = []
     try:
         entries = extract_platform_targets(root)
+        _check_single_source_suite_parity(root, entries, errors)
     except (FileNotFoundError, OSError, ValueError, yaml.YAMLError) as err:
         return [f"platform manifest load failed: {err}"]
 

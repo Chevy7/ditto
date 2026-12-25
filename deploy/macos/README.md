@@ -9,9 +9,12 @@
    mise install
    task bootstrap
    task web-build
-   # 在游离发布检出（detached HEAD，零 diff）上显式执行完整分阶段验收阶梯：
+   # 在游离发布检出（detached HEAD，零 diff）上显式执行完整分阶段验收阶梯（默认系统浏览器为 Chromium）：
    # 不可只看退出码 0，须核对输出中实际打印并执行了 `$ task check-static`、`$ task check-tests -- --include-pit`、`$ task test-system`
    task verify-push -- --full
+   # 本机切版候选 SHA 原生平台专项验收（单线程数值库 + 独立临时隔离目录，绝不触碰 ~/.local/state/ditto，
+   # 统一顺序实跑 platform-native-test、platform-backend-unit、platform-api-smoke 与 WebKit today-markets-v2 并落盘回执）：
+   task verify-macos -- --receipt build/platform-macos/receipt.json
    ```
 2. 准备独立于仓库 checkout 的持久化目录：
    ```bash

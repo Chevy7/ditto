@@ -1,0 +1,189 @@
+name: macOS Platform
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Execution mode ('always', 'if-unproven', or 'if-changed-since-last-pass')
+        required: false
+        type: string
+        default: always
+  workflow_dispatch: null
+  schedule:
+    - cron: 23 17 * * *
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-macos-${{ github.workflow }}-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  precheck:
+    name: Select macOS platform execution
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      should_run: ${{ steps.decide.outputs.should_run }}
+      reason: ${{ steps.decide.outputs.reason }}
+      existing_proof: ${{ steps.decide.outputs.existing_proof }}
+      proof_run_id: ${{ steps.decide.outputs.proof_run_id }}
+      baseline_sha: ${{ steps.decide.outputs.baseline_sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch main branch reference for release provenance check
+        if: ${{ inputs.mode == 'if-unproven' }}
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+      - name: Decide macOS platform execution
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |-
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python3 -m tooling.ci.macos_platform_proof decide \
+              --mode active-day \
+              --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output "$GITHUB_OUTPUT"
+          elif [ "$INPUT_MODE" = "if-unproven" ]; then
+            python3 -m tooling.ci.macos_platform_proof decide \
+              --mode release \
+              --verify-main-ancestor \
+              --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output "$GITHUB_OUTPUT"
+          elif [ "$INPUT_MODE" = "if-changed-since-last-pass" ]; then
+            python3 -m tooling.ci.macos_platform_proof decide \
+              --mode active-day \
+              --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output "$GITHUB_OUTPUT"
+          else
+            python3 -m tooling.ci.macos_platform_proof decide \
+              --mode always \
+              --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output "$GITHUB_OUTPUT"
+          fi
+
+  platform-smoke:
+    name: Platform smoke (macos-arm64)
+    needs: precheck
+    if: ${{ needs.precheck.outputs.should_run == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      runner_started: ${{ steps.started.outputs.started }}
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      POLARS_MAX_THREADS: '1'
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+    steps:
+      - name: Record macOS runner acquisition
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/verify-macos-platform
+        with:
+          artifact-suffix: ${{ github.run_id }}-a${{ github.run_attempt }}
+          retention-days: '30'
+
+  platform-gate:
+    name: macOS platform gate
+    if: ${{ always() }}
+    needs:
+      - precheck
+      - platform-smoke
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce macOS platform proof or verified skip
+        env:
+          PRECHECK_RESULT: ${{ needs.precheck.result }}
+          SHOULD_RUN: ${{ needs.precheck.outputs.should_run }}
+          DECISION_REASON: ${{ needs.precheck.outputs.reason }}
+          EXISTING_PROOF: ${{ needs.precheck.outputs.existing_proof }}
+          PROOF_RUN_ID: ${{ needs.precheck.outputs.proof_run_id }}
+          SMOKE_RESULT: ${{ needs.platform-smoke.result }}
+          RUNNER_STARTED: ${{ needs.platform-smoke.outputs.runner_started }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+
+          precheck_res = os.environ.get("PRECHECK_RESULT", "")
+          should_run = os.environ.get("SHOULD_RUN", "")
+          reason = os.environ.get("DECISION_REASON", "")
+          existing_proof = os.environ.get("EXISTING_PROOF", "")
+          proof_run_id = os.environ.get("PROOF_RUN_ID", "")
+          smoke_res = os.environ.get("SMOKE_RESULT", "")
+          started = os.environ.get("RUNNER_STARTED", "").strip().lower() == "true"
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+
+          if precheck_res != "success" or should_run not in {"true", "false"}:
+              raise SystemExit(
+                  f"macOS platform gate fail-closed: precheck={precheck_res!r}, "
+                  f"should_run={should_run!r}"
+              )
+          if should_run == "false":
+              if smoke_res != "skipped":
+                  raise SystemExit(
+                      f"macOS platform gate fail-closed: expected skipped smoke, got {smoke_res!r}"
+                  )
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sink:
+                      sink.write(
+                          f"### macOS Platform Gate\n"
+                          f"- outcome: `skipped` (`existing_proof={existing_proof or 'n/a'}`, "
+                          f"`proof_run_id={proof_run_id or 'n/a'}`)\n"
+                          f"- reason: `{reason}`\n"
+                      )
+              raise SystemExit(0)
+
+          if smoke_res == "success":
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sink:
+                      sink.write(
+                          f"### macOS Platform Gate\n"
+                          f"- outcome: `executed-passed`\n"
+                          f"- reason: `{reason}`\n"
+                      )
+              raise SystemExit(0)
+
+          classification = (
+              "INFRA_RUNNER_UNAVAILABLE"
+              if smoke_res == "cancelled" and not started
+              else "TEST_OR_ENV_FAILURE"
+          )
+          diag = {
+              "job": "platform-smoke",
+              "result": smoke_res,
+              "runner_started": started,
+              "classification": classification,
+              "reason": reason,
+          }
+          print(f"platform_smoke_diagnosis={json.dumps(diag, sort_keys=True)}")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sink:
+                  sink.write(
+                      f"### macOS Platform Gate\n"
+                      f"- classification: `{classification}` "
+                      f"(authoritative check via `python3 -m tooling.ci.platform_smoke_diagnosis inspect-run`)\n"
+                      f"- result: `{smoke_res}` (`runner_started={started}`)\n"
+                  )
+          raise SystemExit(
+              f"macOS platform gate fail-closed: smoke={smoke_res!r} [{classification}]"
+          )
+          PYTHON

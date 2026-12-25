@@ -65,9 +65,9 @@
 - 本流程不改变发布身份合同（精确 SHA、重建 Web/OCI、smoke、扫描、
   SBOM、checksum、attestation 仍由 release 流水线强制）。
 
-## 主干收窄与 `platform-smoke` 现行边界
+## 主干收窄与 `platform-macos.yml` 发行平台证明边界
 
-main push 的收窄选择（[ADR 0015](../adr/0015-main-push-evidence-verification.md)）已由三腿机器证据（`MAIN_EVIDENCE` / `DEEP_EVIDENCE`）常驻执行，且 `macos-15` `platform-smoke` 已按 [ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 收敛为仅在非纯文档/非纯技能的 `main` push、周度定时任务或手动 `workflow_dispatch` 上运行（见 [Actions 治理](../../.github/workflows/README.md)）。如需离线诊断历史主干证据链，可执行：
+main push 的收窄选择（[ADR 0015](../adr/0015-main-push-evidence-verification.md)）已由三腿机器证据（`MAIN_EVIDENCE` / `DEEP_EVIDENCE`）常驻执行；自 `local-230` `B3` 起，普通 `main` push 已取消逐提交托管 `macos-15` 排队（`deep-gate` 明确标注未安排托管 macOS 验证、不构成平台发行证明），日常巡检收敛为 `platform-macos.yml` 活跃开发日增量定时任务（仅在较上次实跑通过 Mac SHA 存在非文档/技能代码改动时取机）+ `deep-ci.yml` 周度全量定时任务 + 手动 `workflow_dispatch`。正式发行（`release.yml`）除核验 `ci.yml` 与 `deep-ci.yml` 结论外，还会通过 `platform-proof` 核验**同一精确 `GITHUB_SHA`** 的实跑通过 Mac 证据（`steps > 0` 且无更晚失败/取消尝试），未命中时内联拉起 `platform-macos.yml` 并在通过前硬阻断 `publish-image`（见 [Actions 治理](../../.github/workflows/README.md)）。如需离线诊断历史主干证据链，可执行：
 
 ```bash
 GH_TOKEN=... uv run --no-sync python -m tooling.ci.main_evidence observe --limit 30

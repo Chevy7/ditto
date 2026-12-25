@@ -41,13 +41,15 @@ CI 失败先读取失败 job 日志，记录 SHA、命令和失败原因；确�
 运行全部前端单测或脚本测试）。
 测试通过、覆盖率通过、系统旅程通过分别报告，不能互相替代。
 
-**跨平台测试清单 PR 预检（local-229 V0）**：`tooling/quality/platform_manifest.py` 统一解析
-`Taskfile.yml` 与 `.github/workflows/deep-ci.yml` 中声明的跨平台 `macos-15` 冒烟目标
-（覆盖 pytest 目标与 Playwright WebKit `--list` 收集），由 `task platform-manifest-check`
-在 Linux PR 的 `architecture-harness` 作业（`task harness-check`）与本地 `task check-static`
-实时校验所有声明目标存活且非空收集，避免删除/重命名测试后合并到主干才在 `macos-15` 失败。
-主干 `deep-gate` 与 `notify.yml` 同时严格区分 `INFRA_RUNNER_UNAVAILABLE`（`macos-15` 排队
-超 900s 未分配运行器、0 步骤取消）与 `TEST_OR_ENV_FAILURE`（已启动步骤后真实断言/导航失败）。
+**跨平台测试清单 PR 预检与统一 `task verify-macos` 入口（local-229 V0 / local-230 B3）**：`tooling/quality/platform_manifest.py`
+定义单一权威四项 macOS 平台套件 `MACOS_PLATFORM_SUITE`（`platform-native-test`、`platform-backend-unit`、
+`platform-api-smoke`、WebKit `today-markets-v2 --workers 1`），同时供本地本机切版验收入口 `task verify-macos`
+（`tooling/dev/verify_macos.py`，强制单线程数值库与临时隔离目录，绝不触碰 `~/.local/state/ditto` 真实状态）、
+远端独立可复用工作流 `.github/workflows/platform-macos.yml`（及 `.github/actions/verify-macos-platform`）与
+`Taskfile.yml` 共同消费，并由 `task platform-manifest-check` 在 Linux PR 的 `architecture-harness` 作业
+（`task harness-check`）与本地 `task check-static` 实时校验零漂移、目标存活与非空收集。
+`platform_smoke_diagnosis.py`、`deep-gate` 与 `notify.yml` 共享单源分类逻辑，严格区分 `INFRA_RUNNER_UNAVAILABLE`
+（`macos-15` 排队未分配运行器、0 步骤取消）与 `TEST_OR_ENV_FAILURE`（已分配运行器或启动步骤后失败）。
 
 同一未变化内容上，若送审前的 `task verify-push` 将执行所需完整验证，专项通过后交由该
 入口完成，避免先手动重复运行同套全量检查。明确所需范围仍须执行，hooks 不跳过；内容变化

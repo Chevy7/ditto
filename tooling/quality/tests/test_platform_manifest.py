@@ -70,6 +70,7 @@ def _write_minimal_repo(
 
 def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> None:
     targets = extract_platform_targets(ROOT)
+    assert targets == pm.MACOS_PLATFORM_SUITE
     by_task = {t.task_name: t for t in targets}
     assert "platform-native-test" in by_task
     assert "platform-backend-unit" in by_task
@@ -91,6 +92,25 @@ def test_real_repo_platform_manifest_targets_exist_and_collect_non_empty() -> No
     } <= unit_targets
 
     assert validate_platform_manifest(ROOT, collect=True) == []
+
+
+def test_single_source_suite_parity_rejects_drift_when_platform_macos_present(
+    tmp_path: Path,
+) -> None:
+    _write_minimal_repo(
+        tmp_path,
+        native_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+        unit_cmd="uv run --no-sync pytest tests/test_ok.py -q -n0 --no-cov",
+    )
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests/test_ok.py").write_text("def test_ok(): pass\n", "utf-8")
+    (tmp_path / ".github/workflows/platform-macos.yml").write_text(
+        "name: macOS Platform\njobs:\n  platform-smoke:\n    steps: []\n",
+        encoding="utf-8",
+    )
+    drift_errors = validate_platform_manifest(tmp_path, collect=False)
+    assert any("drifted from MACOS_PLATFORM_SUITE" in err for err in drift_errors)
+    assert any("verify-macos" in err for err in drift_errors)
 
 
 def test_platform_manifest_rejects_missing_files_dirs_nodeids_and_unknown_lane(

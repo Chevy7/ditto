@@ -11,7 +11,9 @@ name: Deep CI
   workflow_dispatch: null
 # ADR 0023 并行深度门：PR 阶段与 CI 快速门并行运行并同时作为主干必需状态检查
 # （`CI gate` + `Deep CI gate`），全局 merge freeze 已正式退役。纯文档/纯技能 PR
-# 仅跑 policy 选择后快速绿灯放行；周度 schedule 强制全量，主干 push 负责 macOS 冒烟。
+# 仅跑 policy 选择后快速绿灯放行；普通 main push 验证同树证据且不排队托管 macOS
+# （日常巡检与正式发行平台证明由 `platform-macos.yml` / `release.yml` 独立承担）；
+# 周度 schedule 与手动 `workflow_dispatch` 强制全量。
 permissions:
   contents: read
 concurrency:
@@ -111,30 +113,10 @@ jobs:
       - name: Record macOS runner acquisition
         id: started
         run: echo "started=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/verify-macos-platform
         with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-      - name: Native wheel behavior
-        run: task platform-native-test
-      - name: macOS backend core unit
-        run: task platform-backend-unit
-      - name: macOS loopback API smoke
-        run: task platform-api-smoke
-      - name: Resolve Playwright version
-        id: pw-ver
-        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright WebKit browser (macOS)
-        id: pw-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/ms-playwright
-          key: playwright-webkit-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
-      - name: Prepare Playwright WebKit browser (macOS)
-        if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
-        run: node node_modules/@playwright/test/cli.js install webkit
-      - name: macOS WebKit smoke
-        run: uv run --no-sync python -m tooling.dev.system_tests --project webkit --lane today-markets-v2 --workers 1
+          artifact-suffix: ${{ github.run_id }}-a${{ github.run_attempt }}
+          retention-days: '14'
   system-e2e:
     needs:
       - repository-policy
@@ -351,6 +333,7 @@ jobs:
     steps:
       - name: Require every selected deep job to succeed
         env:
+          EVENT_NAME: ${{ github.event_name }}
           DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
           NEEDS_DEEP_WEB_BUILD: ${{ needs.repository-policy.outputs.needs-deep-web-build }}
           CODEQL_LANGUAGES: ${{ needs.repository-policy.outputs.codeql-languages }}
@@ -361,8 +344,10 @@ jobs:
           import json
           import os
 
+          event_name = os.environ.get("EVENT_NAME", "")
           deep = json.loads(os.environ["DEEP_JOBS"])
           needs = json.loads(os.environ["NEEDS_JSON"])
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
           if not isinstance(deep, list) or needs.get("repository-policy", {}).get("result") != "success":
               raise SystemExit("Deep CI fail-closed: policy selection missing")
           if "security-full" in deep:
@@ -408,7 +393,6 @@ jobs:
                       "classification": classification,
                   }
                   print(f"platform_smoke_diagnosis={json.dumps(diag, sort_keys=True)}")
-                  summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
                   if summary_path:
                       with open(summary_path, "a", encoding="utf-8") as sink:
                           sink.write(
@@ -420,4 +404,16 @@ jobs:
                           )
               suffix = f" [platform-smoke={classification}]" if classification else ""
               raise SystemExit(f"Deep CI fail-closed: {failures}{suffix}")
+          if event_name == "push" and "platform-smoke" not in expected:
+              note = (
+                  "本次主干推送未安排托管 macOS 验证，不构成平台发行证明"
+                  "（日常巡检与正式发行证明由 platform-macos.yml / release.yml 独立承担）。"
+              )
+              print(note)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sink:
+                      sink.write(
+                          f"### macOS Platform Verification\n"
+                          f"- status: `not_scheduled` — {note}\n"
+                      )
           PYTHON

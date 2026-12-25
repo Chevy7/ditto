@@ -16,6 +16,7 @@ task check                     # 跨栈快速门（并行静态门 + fast tests�
 task type-all                  # Astral ty 生产源码 + ty.tests.toml 测试全量类型检查
 task arch-check                # 原生 tach 边界 + package_hygiene + 架构异味检查
 task test -- --fast            # 快车道测试
+task verify-macos              # 本机切版候选 SHA 隔离执行四项 macOS 原生/环回/WebKit 专项验收
 ```
 
 常规检查始终以只读离线锁校验（`uv lock --check --offline`、`uv sync --check --locked --offline`、`uv run --no-sync`）运行：缺环境、锁漂移或缺包均直接失败，绝不在检查任务中暗自联网安装或改写锁文件。Web 依赖由根 `pnpm-lock.yaml` 与 `pnpm-workspace.yaml`（`onlyBuiltDependencies: []` 零 postinstall 脚本、严格隔离禁止幽灵依赖）锁定；Node 24 直接执行 Vite、Vitest、Playwright、契约 CLI 与 `apps/web/scripts/*`，禁止 `npx` / `pnpm dlx` 在线拉包回退。
