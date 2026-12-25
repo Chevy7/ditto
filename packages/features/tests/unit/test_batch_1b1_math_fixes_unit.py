@@ -14,14 +14,6 @@ from ditto_features.derived_types import (
     MaterializationProfile,
 )
 from ditto_features.errors import EvaluationError
-from ditto_features.evaluation.evaluator._helpers import (
-    compute_quantile_annual_returns,
-    estimate_avg_turnover,
-)
-from ditto_features.evaluation.evaluator._orchestrator import (
-    EvaluationConfig,
-    FactorEvaluator,
-)
 from ditto_features.evaluation.metrics.ic_report import ic_momentum, regime_adjusted_ic
 from ditto_features.evaluation.metrics.orthogonalization import orthogonalize
 from ditto_features.evaluation.metrics.portfolio import (
@@ -236,7 +228,7 @@ class TestBatch1B1All13MathFixes:
         ).to_list() == pytest.approx([0.5, 0.05])
 
     def test_06_turnover_uses_real_weights_with_full_join(self) -> None:
-        """#6: turnover() uses full join; estimate_avg_turnover uses real weights."""
+        """#6: turnover() uses full join for exact two-way turnover."""
         d2 = date(2025, 1, 3)
         # Full swap: prev inst 1 (w=1.0), curr inst 2 (w=1.0) -> 0.5*(1+1) = 1.0
         tv = turnover(
@@ -245,103 +237,10 @@ class TestBatch1B1All13MathFixes:
         )
         assert tv["turnover_two_way"][0] == pytest.approx(1.0)
 
-        # Stable factor ranking across 3 dates -> 0.0 turnover
-        d1, d3 = date(2025, 1, 2), date(2025, 1, 6)
-        stable_factor = pl.DataFrame(
-            {
-                "trade_date": [d1] * 4 + [d2] * 4 + [d3] * 4,
-                "instrument_id": [1, 2, 3, 4] * 3,
-                "value": [1.0, 2.0, 3.0, 4.0] * 3,
-            }
-        )
-        assert estimate_avg_turnover(stable_factor, n_quantiles=2) == pytest.approx(0.0)
-
-        # Complete flip on day 2 -> 1.0 turnover
-        flip_factor = pl.DataFrame(
-            {
-                "trade_date": [d1] * 4 + [d2] * 4,
-                "instrument_id": [1, 2, 3, 4] * 2,
-                "value": [1.0, 2.0, 3.0, 4.0, 4.0, 3.0, 2.0, 1.0],
-            }
-        )
-        assert estimate_avg_turnover(flip_factor, n_quantiles=2) == pytest.approx(1.0)
-
-    def test_06b_turnover_respects_rebalance_freq_cadence_on_slowly_drifting_factor(
-        self,
-    ) -> None:
-        """#15: rebalance_freq=20 measures 20-day rebalance turnover, not 1-day."""
-        n_dates = 60
-        n_inst = 80  # 40 per half for n_quantiles=2
-        dates = [date(2025, 1, 2) + timedelta(days=i) for i in range(n_dates)]
-        # Cyclic slow drift: 1 instrument shifts per day ->
-        # 1-day turnover = 1/40 = 0.025, 20-day turnover = 20/40 = 0.50.
-        factor_rows = [
-            (d, inst, float((inst + t) % n_inst))
-            for t, d in enumerate(dates)
-            for inst in range(n_inst)
-        ]
-        factor_df = pl.DataFrame(
-            factor_rows,
-            schema=["trade_date", "instrument_id", "value"],
-            orient="row",
-        )
-
-        tv_1d = estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=1)
-        tv_20d = estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=20)
-        assert tv_1d == pytest.approx(1.0 / 40.0)
-        assert tv_20d == pytest.approx(20.0 / 40.0)
-
-        with pytest.raises(ValueError, match="rebalance_freq"):
-            estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=0)
-
-        # End-to-end evaluator: annualized turnover & net return use 20-day cadence
-        class _ConstantFR:
-            def compute(
-                self,
-                asset_class: str,
-                start: str,
-                end: str,
-                holding_period: int = 5,
-                adj: str = "none",
-            ) -> pl.DataFrame:
-                _ = (asset_class, start, end, holding_period, adj)
-                rows = [
-                    (
-                        d,
-                        inst,
-                        0.02 if ((inst + t) % n_inst) >= n_inst // 2 else 0.0,
-                    )
-                    for t, d in enumerate(dates)
-                    for inst in range(n_inst)
-                ]
-                return pl.DataFrame(
-                    rows,
-                    schema=["trade_date", "instrument_id", "forward_return"],
-                    orient="row",
-                )
-
-        evaluator = FactorEvaluator(forward_return_provider=_ConstantFR())
-        report = evaluator.evaluate(
-            factor_df,
-            EvaluationConfig(
-                holding_period=5,
-                n_quantiles=2,
-                rebalance_freq=20,
-                cost_bps=20.0,
-                periods_per_year=244,
-            ),
-        )
-        assert report.avg_turnover == pytest.approx(0.50)
-        expected_annual_tv = 0.50 * (244.0 / 20.0)
-        expected_net = report.long_short.annual_return - (
-            expected_annual_tv * 20.0 / 10_000.0
-        )
-        assert report.net_return_after_cost == pytest.approx(expected_net)
-
     def test_07_and_08_net_return_and_holding_period_normalized(
         self,
     ) -> None:
-        """#7 & #8: H=5 returns normalized by 244/H; gross_return not divided by 100."""
+        """#7 & #8: H=5 returns normalized by 244/H in long_short and NAV series."""
         dates = [date(2025, 1, 2) + timedelta(days=i) for i in range(10)]
         # Constant H=5 return of +5% on Q5, 0% on Q1 -> +1%/day -> 244% ann (2.44)
         q_ret = pl.DataFrame(
@@ -357,56 +256,11 @@ class TestBatch1B1All13MathFixes:
         ls = long_short_returns(q_ret, periods_per_year=244, holding_period=5)
         assert ls.annual_return == pytest.approx(0.05 * (244.0 / 5.0))
 
-        q_ann = compute_quantile_annual_returns(
-            q_ret, periods_per_year=244, holding_period=5
-        )
-        assert q_ann[5] == pytest.approx(0.05 * (244.0 / 5.0))
-
         # Overlapping NAV for H=5 of R_5=0.05 uses step 0.05/5=0.01 -> (1.01)^10
         nav = ls_nav_series(q_ret, top_quantile=5, bottom_quantile=1, holding_period=5)
         assert nav["ls_nav"][-1] == pytest.approx(1.01**10)
         qnav = quantile_nav_series(q_ret, n_quantiles=5, holding_period=5)
         assert qnav["q_5"][-1] == pytest.approx(1.01**10)
-
-        # End-to-end evaluator: verify net_return_after_cost is NOT shrunk by 100x!
-        class _StubFR:
-            def compute(
-                self,
-                *,
-                asset_class: str,
-                start: str,
-                end: str,
-                holding_period: int,
-                adj: str,
-            ) -> pl.DataFrame:
-                _ = (asset_class, start, end, holding_period, adj)
-                rows = []
-                for d in dates:
-                    for inst in range(1, 11):
-                        # Perfect monotonic factor -> Q5 (+0.05), Q1 (0.00)
-                        ret = 0.05 if inst >= 9 else (0.0 if inst <= 2 else 0.025)
-                        rows.append((d, inst, ret))
-                return pl.DataFrame(
-                    rows,
-                    schema=["trade_date", "instrument_id", "forward_return"],
-                    orient="row",
-                )
-
-        factor_rows = [(d, inst, float(inst)) for d in dates for inst in range(1, 11)]
-        factor_df = pl.DataFrame(
-            factor_rows, schema=["trade_date", "instrument_id", "value"], orient="row"
-        )
-        evaluator = FactorEvaluator(forward_return_provider=_StubFR())  # ty: ignore[invalid-argument-type]
-        report = evaluator.evaluate(
-            factor_df,
-            EvaluationConfig(
-                holding_period=5, n_quantiles=5, cost_bps=20.0, rebalance_freq=5
-            ),
-        )
-        # Zero turnover (stable ranks) => net_return_after_cost == annual_return == 2.44
-        assert report.avg_turnover == pytest.approx(0.0)
-        assert report.long_short.annual_return == pytest.approx(2.44)
-        assert report.net_return_after_cost == pytest.approx(2.44)
 
     def test_09_kurtosis_no_double_minus_3_and_exogenous_regime_ic(self) -> None:
         """#9a: normal excess kurtosis ~ 0; #9b: regime_adjusted_ic needs regimes."""

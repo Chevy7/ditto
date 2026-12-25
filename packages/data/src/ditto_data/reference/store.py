@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
 import threading
 from bisect import bisect_left, bisect_right
@@ -15,7 +14,6 @@ from pathlib import Path
 from typing import Final
 
 from ditto_kernel.reference import (
-    CN_NON_UNIT_STOCK_PAR_VALUES,
     CBProfileRow,
     ETFProfileRow,
     FuturesProductRow,
@@ -182,67 +180,6 @@ class ReferenceStore:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = FULL")
             run_sqlite_migrations(conn, migrations)
-            self._ensure_v3_par_value_column_and_backfill(conn)
-
-    def _ensure_v3_par_value_column_and_backfill(
-        self,
-        conn: sqlite3.Connection,
-    ) -> None:
-        cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
-        }
-        if "par_value" in cols:
-            return
-        if self._db_path.is_file() and str(self._db_path) != ":memory:":
-            backup_path = self._db_path.with_name(
-                f"{self._db_path.name}.pre_par_value.bak"
-            )
-            if not backup_path.exists():
-                shutil.copy2(self._db_path, backup_path)
-        prev_isolation = conn.isolation_level
-        conn.isolation_level = None
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            locked_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
-            }
-            if "par_value" not in locked_cols:
-                conn.execute(
-                    "ALTER TABLE instrument ADD COLUMN par_value REAL "
-                    "NOT NULL DEFAULT 1.0 CHECK (par_value > 0.0)"
-                )
-                for (
-                    exch,
-                    code_prefix,
-                ), par_val in CN_NON_UNIT_STOCK_PAR_VALUES.items():
-                    suffix = "SH" if exch == "SSE" else exch
-                    conn.execute(
-                        """
-                        UPDATE instrument SET par_value = ?
-                        WHERE asset_class = 'stock'
-                          AND (
-                              vendor_code = ?
-                              OR (exchange = ? AND ticker = ?)
-                          )
-                          AND par_value != ?
-                        """,
-                        (
-                            par_val,
-                            f"{code_prefix}.{suffix}",
-                            exch,
-                            code_prefix,
-                            par_val,
-                        ),
-                    )
-            conn.execute("COMMIT")
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.isolation_level = prev_isolation
 
     def ping(self) -> bool:
         """Return whether ``reference.sqlite`` is reachable."""
@@ -866,12 +803,7 @@ class ReferenceStore:
             offset_val,
         )
         with self._connect(readonly=True) as conn:
-            inst_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
-            }
-            sql = (
-                """
+            sql = """
                 SELECT i.instrument_id, i.vendor_code, i.ticker, i.name,
                        i.asset_class, i.exchange, i.board, i.market_region,
                        i.currency, i.par_value, i.list_date, i.delist_date,
@@ -896,33 +828,6 @@ class ReferenceStore:
                 ORDER BY i.instrument_id ASC
                 LIMIT ? OFFSET ?
                 """
-                if "par_value" in inst_cols
-                else """
-                SELECT i.instrument_id, i.vendor_code, i.ticker, i.name,
-                       i.asset_class, i.exchange, i.board, i.market_region,
-                       i.currency, NULL AS par_value, i.list_date, i.delist_date,
-                       i.is_active, e.etf_category, e.settlement_days,
-                       e.price_limit_rate, e.nav_lag_days
-                FROM instrument AS i
-                LEFT JOIN etf_profile AS e
-                    ON e.instrument_id = i.instrument_id
-                WHERE (? IS NULL OR i.asset_class = ?)
-                  AND (? IS NULL OR i.exchange = ?)
-                  AND (? IS NULL OR i.is_active = ?)
-                  AND (
-                      ? IS NULL
-                      OR i.ticker LIKE ?
-                      OR i.name LIKE ?
-                      OR i.vendor_code LIKE ?
-                  )
-                  AND (
-                      ? IS NULL
-                      OR i.instrument_id IN (SELECT value FROM json_each(?))
-                  )
-                ORDER BY i.instrument_id ASC
-                LIMIT ? OFFSET ?
-                """
-            )
             rows = conn.execute(sql, params).fetchall()
         return [row_to_instrument(row) for row in rows]
 

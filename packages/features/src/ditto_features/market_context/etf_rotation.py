@@ -64,26 +64,144 @@ def _safe_int(value: object) -> int | None:
     return None
 
 
+def _post_close_date_visible(day: date, clock: QueryClock) -> bool:
+    return (
+        day <= clock.as_of_date
+        if clock.phase == "POST_CLOSE"
+        else day < clock.as_of_date
+    )
+
+
+def _bar_row_visible_at_clock(
+    row: Mapping[str, object],
+    clock: QueryClock | None,
+) -> bool:
+    if clock is None:
+        return True
+    td = row.get("trade_date")
+    return _post_close_date_visible(td, clock) if isinstance(td, date) else True
+
+
+def _nav_row_visible_at_clock(
+    row: Mapping[str, object],
+    clock: QueryClock | None,
+) -> bool:
+    if clock is None:
+        return True
+    nav_d = row.get("nav_as_of_date") or row.get("trade_date")
+    if isinstance(nav_d, date) and not _post_close_date_visible(nav_d, clock):
+        return False
+    avail_d = row.get("available_date")
+    if isinstance(avail_d, date) and avail_d > clock.as_of_date:
+        return False
+    nav_avail = row.get("nav_available_date")
+    return not (
+        avail_d is None
+        and isinstance(nav_avail, date)
+        and nav_avail >= clock.as_of_date
+    )
+
+
+def _share_visible_at_clock(
+    row: Mapping[str, object],
+    clock: QueryClock | None,
+) -> bool:
+    if clock is None:
+        return True
+    share_avail = row.get("share_available_date")
+    return not (isinstance(share_avail, date) and share_avail > clock.as_of_date)
+
+
+def _sorted_visible_nav_rows(
+    history: Sequence[Mapping[str, object]],
+    clock: QueryClock | None,
+) -> list[Mapping[str, object]]:
+    visible = [
+        (idx, row)
+        for idx, row in enumerate(history)
+        if _nav_row_visible_at_clock(row, clock)
+    ]
+    has_dates = any(
+        isinstance(r.get("nav_as_of_date") or r.get("trade_date"), date)
+        for _, r in visible
+    )
+    if has_dates:
+
+        def _sort_key(
+            item: tuple[int, Mapping[str, object]],
+        ) -> tuple[date, date, int]:
+            idx, row = item
+            raw_nav_d = row.get("nav_as_of_date") or row.get("trade_date")
+            nav_d = raw_nav_d if isinstance(raw_nav_d, date) else date.min
+            raw_avail = row.get("available_date") or row.get("nav_available_date")
+            avail_d = raw_avail if isinstance(raw_avail, date) else date.min
+            return (nav_d, avail_d, idx)
+
+        visible.sort(key=_sort_key)
+    return [row for _, row in visible]
+
+
+def _latest_unit_nav_for_date(
+    visible_nav_history: Sequence[Mapping[str, object]],
+    target_date: date,
+) -> float | None:
+    for row in reversed(visible_nav_history):
+        nav_d = row.get("nav_as_of_date") or row.get("trade_date")
+        if nav_d != target_date:
+            continue
+        unit_nav = _safe_float(row.get("unit_nav"))
+        if unit_nav is not None and unit_nav > 0.0:
+            return unit_nav
+    return None
+
+
+def _coalesce_nav_share_rows(
+    visible_nav_history: Sequence[Mapping[str, object]],
+    *,
+    clock: QueryClock | None,
+) -> list[tuple[float | None, float | None]]:
+    has_dates = any(
+        isinstance(r.get("nav_as_of_date") or r.get("trade_date"), date)
+        for r in visible_nav_history
+    )
+    if not has_dates:
+        out: list[tuple[float | None, float | None]] = []
+        for r in visible_nav_history:
+            sh = (
+                _safe_float(r.get("fund_shares"))
+                if _share_visible_at_clock(r, clock)
+                else None
+            )
+            nav_v = _safe_float(r.get("unit_nav"))
+            out.append((sh, nav_v if (nav_v is not None and nav_v > 0.0) else None))
+        return out
+    by_date: dict[date, tuple[float | None, float | None]] = {}
+    for r in visible_nav_history:
+        nav_d = r.get("nav_as_of_date") or r.get("trade_date")
+        if not isinstance(nav_d, date):
+            continue
+        prev_sh, prev_nav = by_date.get(nav_d, (None, None))
+        sh = (
+            _safe_float(r.get("fund_shares"))
+            if _share_visible_at_clock(r, clock)
+            else None
+        )
+        nav_v = _safe_float(r.get("unit_nav"))
+        next_sh = sh if sh is not None else prev_sh
+        next_nav = nav_v if (nav_v is not None and nav_v > 0.0) else prev_nav
+        by_date[nav_d] = (next_sh, next_nav)
+    return [by_date[d] for d in sorted(by_date)]
+
+
 def latest_visible_etf_nav(
     history: Sequence[Mapping[str, object]],
     *,
     clock: QueryClock | None = None,
 ) -> tuple[date | None, float | None]:
-    """Reverse-scan ETF NAV/bar rows for latest visible ``(nav_date, nav)``."""
-    for row in reversed(history):
+    """Scan ETF NAV/bar rows for latest visible ``(nav_date, nav)``."""
+    for row in reversed(_sorted_visible_nav_rows(history, clock)):
         nav_d = row.get("nav_as_of_date") or row.get("trade_date")
         unit_nav = _safe_float(row.get("unit_nav"))
-        if clock is not None:
-            avail_d = row.get("available_date")
-            nav_avail = row.get("nav_available_date")
-            if isinstance(avail_d, date) and avail_d > clock.as_of_date:
-                continue
-            if (
-                avail_d is None
-                and isinstance(nav_avail, date)
-                and nav_avail >= clock.as_of_date
-            ):
-                continue
         if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
             return nav_d, unit_nav
     return None, None
@@ -245,7 +363,13 @@ def compute_etf_rotation_item_metrics(
     clock: QueryClock | None = None,
 ) -> ETFRotationItemMetrics:
     """Compute momentum, slope*R^2, vol, 5D share flow & NAV premium for one ETF."""
-    latest = history[-1] if history else None
+    visible_history = (
+        [r for r in history if _bar_row_visible_at_clock(r, clock)]
+        if clock is not None
+        else list(history)
+    )
+    visible_nav_history = _sorted_visible_nav_rows(nav_history, clock)
+    latest = visible_history[-1] if visible_history else None
     code = (
         meta.vendor_code
         if meta is not None
@@ -337,25 +461,24 @@ def compute_etf_rotation_item_metrics(
         str(latest["adj_status"]) if latest.get("adj_status") is not None else None
     )
     is_quarantined = any(
-        str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS for r in history
+        str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS
+        for r in visible_history
     )
 
     dated_adj_prices = (
-        build_consistent_etf_price_series(history) if not is_quarantined else []
+        build_consistent_etf_price_series(visible_history) if not is_quarantined else []
     )
     prices_only = [p for _, p in dated_adj_prices]
 
     share_vals: list[float] = []
     flow_vals: list[float] = []
     prev_share: float | None = None
-    for r in nav_history:
-        sh = _safe_float(r.get("fund_shares"))
+    for sh, nav_v in _coalesce_nav_share_rows(visible_nav_history, clock=clock):
         if sh is None:
             continue
         if prev_share is not None:
             delta = sh - prev_share
             share_vals.append(delta)
-            nav_v = _safe_float(r.get("unit_nav"))
             if nav_v is not None and nav_v > 0.0:
                 flow_vals.append(delta * nav_v)
         prev_share = sh
@@ -363,7 +486,7 @@ def compute_etf_rotation_item_metrics(
     share_vals = share_vals[-_ETF_FLOW_WINDOW:]
 
     nav_as_of_date, lagged_prem = resolve_lagged_etf_premium(
-        nav_history,
+        visible_nav_history,
         latest_close=close_v,
         latest_trade_date=trade_date,
         existing_lagged_premium=None,
@@ -375,13 +498,13 @@ def compute_etf_rotation_item_metrics(
             nav_prem = lagged_prem
             lagged_prem = None
         elif (
-            nav_history
+            visible_nav_history
             and nav_as_of_date is not None
             and trade_date is not None
             and nav_as_of_date == trade_date
             and close_v is not None
         ):
-            latest_nav = _safe_float(nav_history[-1].get("unit_nav"))
+            latest_nav = _latest_unit_nav_for_date(visible_nav_history, nav_as_of_date)
             if latest_nav is not None and latest_nav > 0.0:
                 nav_prem = (close_v - latest_nav) / latest_nav
 

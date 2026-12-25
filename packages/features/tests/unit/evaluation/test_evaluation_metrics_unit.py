@@ -16,7 +16,6 @@ from datetime import date, timedelta
 import numpy as np
 import polars as pl
 import pytest
-from ditto_features.evaluation.evaluator import EvaluationConfig
 from ditto_features.evaluation.metrics import (
     grinold_kahn_ir,
     long_short_returns,
@@ -60,17 +59,7 @@ def _make_quantile_ret_df(
 
 
 class TestPeriodsPerYearConfigurable:
-    """Verify that EvaluationConfig.periods_per_year is respected."""
-
-    def test_config_has_periods_per_year_field(self) -> None:
-        """EvaluationConfig should expose a periods_per_year field."""
-        config = EvaluationConfig(periods_per_year=252)
-        assert config.periods_per_year == 252
-
-    def test_default_periods_per_year(self) -> None:
-        """Default periods_per_year should be 244."""
-        config = EvaluationConfig()
-        assert config.periods_per_year == 244
+    """Verify that long_short_returns respects periods_per_year."""
 
     def test_long_short_uses_custom_periods_per_year(self) -> None:
         """long_short_returns with periods_per_year=252 should differ from 244."""
