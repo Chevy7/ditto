@@ -65,9 +65,9 @@ async function fetchCombinedAccountOptions(): Promise<CombinedAccountsCatalogRes
 	return { options, degraded };
 }
 
-export function combinedAccountOptionsQueryOptions(scope: "home-dashboard" | "system-settings") {
+export function combinedAccountOptionsQueryOptions() {
 	return queryOptions({
-		queryKey: [scope, "accounts"] as const,
+		queryKey: [...tradingKeys.all, "combined-account-options"] as const,
 		queryFn: fetchCombinedAccountOptions,
 		staleTime: 60_000,
 	});
@@ -76,21 +76,26 @@ export function combinedAccountOptionsQueryOptions(scope: "home-dashboard" | "sy
 export function manualAccountsQueryOptions(options?: {
 	readonly enabled?: boolean | undefined;
 	readonly staleTime?: number | undefined;
-	readonly queryKey?: readonly unknown[] | undefined;
 }) {
 	return queryOptions({
-		queryKey: options?.queryKey ?? tradingKeys.manualAccounts(),
+		queryKey: tradingKeys.manualAccounts(),
 		queryFn: fetchManualAccounts,
 		...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});
 }
 
-export function manualLedgerQueryOptions(accountId: string, asOf: string, consolidatedManual: boolean) {
+export function manualLedgerQueryOptions(
+	accountId: string,
+	asOf: string,
+	consolidatedManual: boolean,
+	options?: { readonly staleTime?: number | undefined },
+) {
 	return queryOptions({
 		queryKey: tradingKeys.manualLedger(accountId || "unselected", asOf),
 		queryFn: () => fetchManualAccountLedger(accountId, asOf, undefined, { consolidatedManual }),
 		enabled: Boolean(accountId),
+		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});
 }
 

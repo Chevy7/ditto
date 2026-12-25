@@ -6,33 +6,6 @@ import pytest
 @pytest.mark.unit
 def test_legacy_api_error_imports_preserve_canonical_class_identity() -> None:
     """Compatibility imports must expose the root error classes themselves."""
-    from ditto_apps.api.errors import (
-        APIError as LegacyAPIError,
-    )
-    from ditto_apps.api.errors import (
-        BadRequestError as LegacyBadRequestError,
-    )
-    from ditto_apps.api.errors import (
-        ConflictError as LegacyConflictError,
-    )
-    from ditto_apps.api.errors import (
-        DateRangeError as LegacyDateRangeError,
-    )
-    from ditto_apps.api.errors import (
-        ForbiddenError as LegacyForbiddenError,
-    )
-    from ditto_apps.api.errors import (
-        FutureDateError as LegacyFutureDateError,
-    )
-    from ditto_apps.api.errors import (
-        NotFoundError as LegacyNotFoundError,
-    )
-    from ditto_apps.api.errors import (
-        RateLimitError as LegacyRateLimitError,
-    )
-    from ditto_apps.api.errors import (
-        UnprocessableEntityError as LegacyUnprocessableEntityError,
-    )
     from ditto_apps.errors import (
         APIError,
         BadRequestError,
@@ -43,6 +16,33 @@ def test_legacy_api_error_imports_preserve_canonical_class_identity() -> None:
         NotFoundError,
         RateLimitError,
         UnprocessableEntityError,
+    )
+    from ditto_apps.errors import (
+        APIError as LegacyAPIError,
+    )
+    from ditto_apps.errors import (
+        BadRequestError as LegacyBadRequestError,
+    )
+    from ditto_apps.errors import (
+        ConflictError as LegacyConflictError,
+    )
+    from ditto_apps.errors import (
+        DateRangeError as LegacyDateRangeError,
+    )
+    from ditto_apps.errors import (
+        ForbiddenError as LegacyForbiddenError,
+    )
+    from ditto_apps.errors import (
+        FutureDateError as LegacyFutureDateError,
+    )
+    from ditto_apps.errors import (
+        NotFoundError as LegacyNotFoundError,
+    )
+    from ditto_apps.errors import (
+        RateLimitError as LegacyRateLimitError,
+    )
+    from ditto_apps.errors import (
+        UnprocessableEntityError as LegacyUnprocessableEntityError,
     )
 
     assert LegacyAPIError is APIError
@@ -62,7 +62,7 @@ class TestAPIError:
 
     def test_default_values(self) -> None:
         """验证默认值: status_code=500, code='INTERNAL_ERROR'."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         error = APIError("Something went wrong")
 
@@ -72,7 +72,7 @@ class TestAPIError:
 
     def test_custom_message(self) -> None:
         """验证自定义消息."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         error = APIError("Custom error message")
 
@@ -81,7 +81,7 @@ class TestAPIError:
 
     def test_custom_status_code(self) -> None:
         """验证自定义状态码."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         error = APIError("Not found", status_code=404)
 
@@ -90,7 +90,7 @@ class TestAPIError:
 
     def test_custom_error_code(self) -> None:
         """验证自定义错误码."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         error = APIError("Bad request", error_code="BAD_REQUEST")
 
@@ -99,7 +99,7 @@ class TestAPIError:
 
     def test_all_custom_values(self) -> None:
         """验证所有自定义值."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         error = APIError(
             message="Service unavailable",
@@ -113,7 +113,7 @@ class TestAPIError:
 
     def test_inherits_from_ditto_error(self) -> None:
         """验证继承自 DittoError."""
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
         from ditto_kernel.exceptions import DittoError
 
         error = APIError("test")
@@ -127,7 +127,7 @@ class TestDateRangeError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=400, error_code='DATE_RANGE_ERROR'."""
-        from ditto_apps.api.errors import DateRangeError
+        from ditto_apps.errors import DateRangeError
 
         error = DateRangeError(
             start_date="2024-12-01",
@@ -143,7 +143,7 @@ class TestDateRangeError:
 
     def test_message_format(self) -> None:
         """验证消息格式."""
-        from ditto_apps.api.errors import DateRangeError
+        from ditto_apps.errors import DateRangeError
 
         error = DateRangeError(
             start_date="2025-01-01",
@@ -157,7 +157,7 @@ class TestDateRangeError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, DateRangeError
+        from ditto_apps.errors import APIError, DateRangeError
 
         error = DateRangeError(start_date="2024-12-01", end_date="2024-01-01")
         assert isinstance(error, APIError)
@@ -169,7 +169,7 @@ class TestRateLimitError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=429, error_code='RATE_LIMIT_ERROR'."""
-        from ditto_apps.api.errors import RateLimitError
+        from ditto_apps.errors import RateLimitError
 
         error = RateLimitError(retry_after=60)
 
@@ -180,7 +180,7 @@ class TestRateLimitError:
 
     def test_default_retry_after(self) -> None:
         """验证默认 retry_after=60."""
-        from ditto_apps.api.errors import RateLimitError
+        from ditto_apps.errors import RateLimitError
 
         error = RateLimitError()
 
@@ -189,7 +189,7 @@ class TestRateLimitError:
 
     def test_custom_retry_after(self) -> None:
         """验证自定义 retry_after."""
-        from ditto_apps.api.errors import RateLimitError
+        from ditto_apps.errors import RateLimitError
 
         error = RateLimitError(retry_after=120)
 
@@ -199,7 +199,7 @@ class TestRateLimitError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, RateLimitError
+        from ditto_apps.errors import APIError, RateLimitError
 
         error = RateLimitError(retry_after=30)
         assert isinstance(error, APIError)
@@ -211,7 +211,7 @@ class TestNotFoundError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=404, error_code='NOT_FOUND'."""
-        from ditto_apps.api.errors import NotFoundError
+        from ditto_apps.errors import NotFoundError
 
         error = NotFoundError("Strategy not found: missing")
         assert error.status_code == 404
@@ -220,7 +220,7 @@ class TestNotFoundError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, NotFoundError
+        from ditto_apps.errors import APIError, NotFoundError
 
         assert issubclass(NotFoundError, APIError)
 
@@ -231,7 +231,7 @@ class TestConflictError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=409, error_code='CONFLICT'."""
-        from ditto_apps.api.errors import ConflictError
+        from ditto_apps.errors import ConflictError
 
         error = ConflictError("Cannot cancel run in 'completed' status")
         assert error.status_code == 409
@@ -240,7 +240,7 @@ class TestConflictError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, ConflictError
+        from ditto_apps.errors import APIError, ConflictError
 
         assert issubclass(ConflictError, APIError)
 
@@ -251,7 +251,7 @@ class TestForbiddenError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=403, error_code='FORBIDDEN'."""
-        from ditto_apps.api.errors import ForbiddenError
+        from ditto_apps.errors import ForbiddenError
 
         error = ForbiddenError("Cannot modify preset universe")
         assert error.status_code == 403
@@ -260,7 +260,7 @@ class TestForbiddenError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, ForbiddenError
+        from ditto_apps.errors import APIError, ForbiddenError
 
         assert issubclass(ForbiddenError, APIError)
 
@@ -271,7 +271,7 @@ class TestBadRequestError:
 
     def test_error_properties(self) -> None:
         """验证错误属性: status_code=400, error_code='BAD_REQUEST'."""
-        from ditto_apps.api.errors import BadRequestError
+        from ditto_apps.errors import BadRequestError
 
         error = BadRequestError("Invalid parameter: limit must be positive")
         assert error.status_code == 400
@@ -280,6 +280,6 @@ class TestBadRequestError:
 
     def test_inherits_from_api_error(self) -> None:
         """验证继承自 APIError."""
-        from ditto_apps.api.errors import APIError, BadRequestError
+        from ditto_apps.errors import APIError, BadRequestError
 
         assert issubclass(BadRequestError, APIError)

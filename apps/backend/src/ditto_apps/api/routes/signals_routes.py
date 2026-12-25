@@ -26,8 +26,8 @@ from ditto_application.queries.signals import (
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query, status
 
-from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
+from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.signals import (
     LotDiagnosticsRequest,

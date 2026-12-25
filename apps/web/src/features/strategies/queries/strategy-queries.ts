@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { listStudyDrafts, type QueryClockPhase, researchWorkspaceKeys } from "@/entities/query-clock";
+import { type QueryClockPhase, researchWorkspaceQueries } from "@/entities/query-clock";
 import {
 	adaptStrategyPromotionPrecheck,
 	diffStrategy,
@@ -43,10 +43,7 @@ export function strategyDiffQueryOptions(strategyId: string, enabled = true) {
 }
 
 export function studyDraftsQueryOptions() {
-	return queryOptions({
-		queryKey: researchWorkspaceKeys.studyDrafts(),
-		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-	});
+	return researchWorkspaceQueries.studyDrafts();
 }
 
 export function strategyPortfoliosListQueryOptions() {

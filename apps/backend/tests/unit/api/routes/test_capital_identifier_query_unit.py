@@ -99,7 +99,7 @@ class TestResolveIdentifier:
 
     def test_no_identifier_raises_400(self) -> None:
         """No identifier provided should raise BadRequestError 400."""
-        from ditto_apps.api.errors import BadRequestError
+        from ditto_apps.errors import BadRequestError
 
         mock_meta = MagicMock()
         with pytest.raises(BadRequestError) as exc_info:
@@ -125,7 +125,7 @@ class TestResolveIdentifier:
 
     def test_ambiguous_ticker_raises_400(self) -> None:
         """AmbiguousTickerError should raise BadRequestError 400."""
-        from ditto_apps.api.errors import BadRequestError
+        from ditto_apps.errors import BadRequestError
 
         mock_meta = MagicMock()
         mock_meta.resolve_instrument_identifier.side_effect = AmbiguousTickerError(

@@ -1,15 +1,10 @@
 import { queryOptions } from "@tanstack/react-query";
 import { batchSimulateSignals, type SignalPlanDetailResponse, signalPlanKeys } from "@/entities/account";
-import { fetchManualAccounts } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
+import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { fetchPortfolioRiskOverview, riskKeys } from "../../api/risk";
 
 export const riskQueries = {
-	manualAccounts: () =>
-		queryOptions({
-			queryKey: tradingKeys.manualAccounts(),
-			queryFn: () => fetchManualAccounts(),
-		}),
+	manualAccounts: () => manualAccountsQueryOptions(),
 	overview: (params: {
 		readonly asOfDate: string;
 		readonly accountId?: string | undefined;

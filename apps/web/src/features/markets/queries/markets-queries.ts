@@ -1,15 +1,15 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { type QueryClockKey, type QueryClockPhase, toQueryClockParams } from "@/features/shell";
 import { type FetchMarketsCalendarParams, fetchMarketsCalendar, marketsCalendarKeys } from "../api/calendar";
 import { fetchMarketContext, type MarketContext } from "../api/market-evidence";
 import { fetchEtfRotation, fetchIndustryHeatmap, fetchMacroQuadrants } from "../api/markets";
 import { fetchNextDayPlan, listNextDayPlans } from "../api/next-day-plans";
 import { fetchWatchlistQuotes, type WatchlistQuotesMode } from "../api/watchlist-quotes";
-import type { WatchlistEntryFn } from "../components/market-view-contracts";
+import type { WatchlistEntryFn, WatchlistSearchFn } from "../components/market-view-contracts";
 import { liveOverviewKeys } from "./live-overview";
 
 export const marketsKeys = {
-	all: ["markets-v2"] as const,
+	all: ["markets"] as const,
 	macro: (lookbackYears: number, clock: QueryClockKey) => [...marketsKeys.all, "macro", lookbackYears, clock] as const,
 	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
 	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
@@ -113,6 +113,18 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: ["watchlist-entry", instrumentId] as const,
 			queryFn: () => resolveEntry(instrumentId),
+			retry: false,
+		}),
+	watchlistSearch: (term: string, searchCatalog: WatchlistSearchFn) =>
+		infiniteQueryOptions({
+			queryKey: ["watchlist-search", term] as const,
+			queryFn: ({ pageParam }) => searchCatalog(term, pageParam),
+			initialPageParam: 0,
+			getNextPageParam: (lastPage, allPages) => {
+				const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
+				return loaded < lastPage.total && lastPage.items.length > 0 ? loaded : undefined;
+			},
+			enabled: term.length > 0,
 			retry: false,
 		}),
 	watchlistQuotes: (params: {

@@ -4,7 +4,7 @@ import { combinedAccountOptionsQueryOptions } from "@/features/portfolio";
 import { SystemSettingsPage } from "@/features/system";
 
 export function SystemSettingsWorkflow() {
-	const accountsQuery = useQuery(combinedAccountOptionsQueryOptions("system-settings"));
+	const accountsQuery = useQuery(combinedAccountOptionsQueryOptions());
 	const availableAccounts = useMemo(() => accountsQuery.data?.options ?? [], [accountsQuery.data]);
 	const accountsDegraded = Boolean(accountsQuery.data?.degraded || accountsQuery.isError);
 

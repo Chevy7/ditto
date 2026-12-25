@@ -10,7 +10,7 @@
 
 1. **禁止固化过程代号（Zero Evolutionary Version / Sprint Suffixes）**：
    - 领域包、目录、模块文件、公开类、公开函数、SQLite 表名、Parquet 表/列名、REST 子路径、OpenAPI DTO Schema、 Wire `error_code`、React 组件/Hook/QueryKey 以及测试文件名，**一律以持久业务职责命名，严禁携带 `v2`、`v3`、`new`、`legacy` 或冲刺批次代号（如 `n1c`、`n3a`、`s2b`）**。
-   - **唯一合法例外**：HTTP 顶层版本前缀 `/api/v1/...`（全部历史离线迁移机与过渡导入端点均已于 `local-228` 退役，`package_hygiene.py` 与 `frontend_gates.mjs` 对版本后缀与冲刺代号实行零豁免硬门禁）。
+   - **唯一合法例外**：HTTP 顶层版本前缀 `/api/v1/...`（全部历史离线迁移机与过渡导入端点均已于 `local-228` 退役，`package_hygiene.py` 对生产包公开模块版本后缀/冲刺代号、`frontend_gates.mjs` 对前端冲刺代号文件名均实行零豁免硬门禁）。
 2. **领域通用语言同源（Ubiquitous Language）**：
    - 源码标识符严格对齐 [`CONTEXT.md`](../../CONTEXT.md) 与 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)：五域存储统一使用 `lake`、`reference`、`workstation`、`lake_catalog`、`runtime`（淘汰历史遗留的 `metadata`、`ditto_db`、`trading_db`、`state_control` 混称）；策略统一 `StrategySpec`（3 态 `draft | active | archived`）；三账户统一 `Model | Paper | Manual`；业务查询时钟统一 `QueryClock(as_of_date, phase)`。
 3. **跨栈唯一物理量纲与后缀铁律（对齐 Google AIP-140 / AIP-141）**：
@@ -133,6 +133,6 @@
    - `src/features/` 目录名与产品路由域严格同构：`today`、`markets`、`screener`、`instruments`、`research`、`strategies`、`backtests`、`portfolio`（内部按 `accounts` / `signals` / `risk` / `reviews` 四子域内聚组织，对外保持单一公共 Barrel 与稳定路由）、`system`、`shell`、`navigation`。
    - Zustand 状态库仅承载全局持久偏好与工作台瞬态选择，统一放置于 `<feature>/stores/*-store.ts` 并导出 `use*Store`；可深链视图上下文一律托管于 TanStack Router `validateSearch`。
 2. **TanStack Query v5 `queryOptions()` 工厂、Barrel 封口与务实 ViewModel 准则**：
-   - 全站所有服务端取数 100% 在 `{features,entities}/*/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂（`tooling/quality/frontend_gates.mjs` SWC AST 硬门禁禁止在 `queries/` 与测试文件外编写内联 `useQuery({...})` / `useQueries` 字面量配置）：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；业务 `api/*.ts` 适配层不重复手写已被后端 Pydantic 与 `src/api/transport.ts` 运行时契约覆盖的 Wire 格式正则重验；
+   - 全站所有服务端取数 100% 在 `{features,entities}/**/queries/*.ts` 定义基于 `queryOptions` / `infiniteQueryOptions` 的类型安全查询工厂（`tooling/quality/frontend_gates.mjs` SWC AST 硬门禁禁止在 `queries/` 与测试文件外调用 `queryOptions` / `infiniteQueryOptions` 或向 `useQuery` / `useInfiniteQuery` / `useQueries` / `queryClient.fetchQuery` 传入内联配置，并禁止在 `queries/` 内直接调用 React Query Hooks）：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；业务 `api/*.ts` 适配层不重复手写已被后端 Pydantic 与 `src/api/transport.ts` 运行时契约覆盖的 Wire 格式正则重验；
    - **业务域公共出口（`features/<domain>/index.ts`）严禁向外重导出 `*Request / *Response` 后端传输 DTO 类型**（由 `tooling/quality/frontend_gates.mjs` 静态门禁强制拦截），确保后端字段微调的影响半径严格封装在单一业务域内部；
    - **务实 ViewModel 分层**：传输层 DTO 严格私有封装在所属业务域内部；域内无派生逻辑的只读叶子表格与指标卡可直接消费编译期强类型 DTO（免除零增值的 1:1 字段改名拷贝），凡涉及多接口聚合、单位或空态派生计算、乐观更新及跨业务域公开契约，必须经 `features/<domain>/model/*.ts` 纯函数映射为 `camelCase` ViewModel；单个 `.tsx` 组件文件目标 `<= 400` 行。

@@ -8,7 +8,7 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_kernel import AmbiguousTickerError, NoIdentifierProvidedError
 from ditto_platform.foundation import logger
 
-from ditto_apps.api.errors import APIError, BadRequestError, NotFoundError
+from ditto_apps.errors import APIError, BadRequestError, NotFoundError
 
 
 def resolve_identifier_for_api(

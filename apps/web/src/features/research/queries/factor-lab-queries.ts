@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { getStudyDraft, listFalsifiedHypotheses, researchWorkspaceKeys } from "@/entities/query-clock";
+import { getStudyDraft, researchWorkspaceKeys, researchWorkspaceQueries } from "@/entities/query-clock";
 import { fetchFactorCatalog } from "../api/factor-catalog";
 import {
 	type AssetClassParam,
@@ -25,12 +25,7 @@ export const factorLabQueries = {
 			queryFn: ({ signal }) => getStudyDraft(studyId, signal),
 			enabled: Boolean(studyId),
 		}),
-	falsifiedHypotheses: (enabled: boolean) =>
-		queryOptions({
-			queryKey: researchWorkspaceKeys.falsifiedHypotheses(),
-			queryFn: ({ signal }) => listFalsifiedHypotheses(signal),
-			enabled,
-		}),
+	falsifiedHypotheses: (enabled: boolean) => researchWorkspaceQueries.falsifiedHypotheses({ enabled }),
 	catalog: () =>
 		queryOptions({
 			queryKey: ["research", "factor-catalog"] as const,

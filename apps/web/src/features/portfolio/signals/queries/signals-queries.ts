@@ -1,8 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { QueryClockPhase } from "@/entities/query-clock";
-import { fetchManualAccountLedger, fetchManualAccounts } from "../../api/manual-accounts";
-import { fetchPaperAccounts } from "../../api/paper-accounts";
-import { tradingKeys } from "../../api/query-keys";
+import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
+import { fetchManualAccountLedger } from "../../api/manual-accounts";
 import {
 	adaptLotDiagnosticsToViewModel,
 	diagnoseSignalBasketLots,
@@ -14,16 +13,8 @@ import {
 import { mapStrategyGenerationDiffDtoToViewModel } from "../model/generation-diff-view-model";
 
 export const signalsQueries = {
-	manualAccounts: () =>
-		queryOptions({
-			queryKey: tradingKeys.manualAccounts(),
-			queryFn: fetchManualAccounts,
-		}),
-	paperAccounts: () =>
-		queryOptions({
-			queryKey: tradingKeys.paperAccounts(),
-			queryFn: fetchPaperAccounts,
-		}),
+	manualAccounts: () => manualAccountsQueryOptions(),
+	paperAccounts: () => paperAccountsQueryOptions(),
 	manualLedger: (accountId: string, signalDate: string) =>
 		queryOptions({
 			queryKey: ["signals-manual-equity", accountId, signalDate] as const,

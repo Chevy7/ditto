@@ -36,37 +36,20 @@ import {
 } from "../api/instrument-workspace";
 import { queryTechnicalAnalysis, type TechnicalAnalysisRequest } from "../api/technical-analysis";
 
-const PINYIN_CATALOG_PAGE_LIMIT = 100;
+const CATALOG_PAGE_LIMIT = 100;
 const PINYIN_CATALOG_MAX_PAGES = 60;
-const REVIEW_CATALOG_PAGE_LIMIT = 100;
 const REVIEW_CATALOG_MAX_PAGES = 10;
 
-async function fetchFullPinyinCatalog(): Promise<readonly InstrumentCatalog["items"][number][]> {
+async function fetchPagedInstrumentCatalog(maxPages: number): Promise<readonly InstrumentCatalog["items"][number][]> {
 	const collected: InstrumentCatalog["items"][number][] = [];
-	for (let page = 0; page < PINYIN_CATALOG_MAX_PAGES; page += 1) {
-		const offset = page * PINYIN_CATALOG_PAGE_LIMIT;
-		const res = await fetchInstrumentCatalog({ limit: PINYIN_CATALOG_PAGE_LIMIT, offset });
+	for (let page = 0; page < maxPages; page += 1) {
+		const res = await fetchInstrumentCatalog({ limit: CATALOG_PAGE_LIMIT, offset: page * CATALOG_PAGE_LIMIT });
 		collected.push(...res.items);
-		if (res.items.length < PINYIN_CATALOG_PAGE_LIMIT || collected.length >= res.total) {
+		if (res.items.length < CATALOG_PAGE_LIMIT || collected.length >= res.total) {
 			break;
 		}
 	}
 	return collected;
-}
-
-async function fetchReviewInstrumentLabels(): Promise<readonly InstrumentCatalog["items"][number][]> {
-	const items: InstrumentCatalog["items"][number][] = [];
-	for (let page = 0; page < REVIEW_CATALOG_MAX_PAGES; page += 1) {
-		const res = await fetchInstrumentCatalog({
-			limit: REVIEW_CATALOG_PAGE_LIMIT,
-			offset: page * REVIEW_CATALOG_PAGE_LIMIT,
-		});
-		items.push(...res.items);
-		if (res.items.length < REVIEW_CATALOG_PAGE_LIMIT || items.length >= res.total) {
-			break;
-		}
-	}
-	return items;
 }
 
 export const instrumentKeys = {
@@ -286,7 +269,7 @@ export const instrumentQueries = {
 			] as const,
 			queryFn: async () => {
 				if (isAsciiPinyin) {
-					const items = await fetchFullPinyinCatalog();
+					const items = await fetchPagedInstrumentCatalog(PINYIN_CATALOG_MAX_PAGES);
 					return { items, total: items.length };
 				}
 				return fetchInstrumentCatalog({
@@ -299,7 +282,7 @@ export const instrumentQueries = {
 	reviewCatalogLabels: () =>
 		queryOptions({
 			queryKey: ["portfolio-review-instruments"] as const,
-			queryFn: fetchReviewInstrumentLabels,
+			queryFn: () => fetchPagedInstrumentCatalog(REVIEW_CATALOG_MAX_PAGES),
 			staleTime: 5 * 60_000,
 		}),
 	etfReferenceSnapshots: (cutoffUTC: string) =>

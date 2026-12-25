@@ -12,7 +12,7 @@ export function HomePage({
 	readonly initialSortMode?: "risk" | "pnl";
 	readonly onSortModeChange?: (mode: "risk" | "pnl") => void;
 } = {}) {
-	const accountsQuery = useQuery(combinedAccountOptionsQueryOptions("home-dashboard"));
+	const accountsQuery = useQuery(combinedAccountOptionsQueryOptions());
 	const availableAccounts = useMemo(() => accountsQuery.data?.options ?? [], [accountsQuery.data]);
 	const accountsDegraded = Boolean(accountsQuery.data?.degraded || accountsQuery.isError);
 

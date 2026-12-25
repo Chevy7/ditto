@@ -13,7 +13,6 @@ import { describeApiError } from "@/lib/api-error-text";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	correctManualAccountEvent,
-	fetchManualAccountLedger,
 	isConsolidatedManualAccountId,
 	type ManualAccountEvent,
 	type ManualAccountLedger,
@@ -230,11 +229,9 @@ export function ManualAccountWorkspace({
 		let before = ledgerQuery.data;
 		const correction = activeCorrectionTarget;
 		if (correction && accountId) {
-			before = await queryClient.fetchQuery({
-				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
-				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
-				staleTime: 0,
-			});
+			before = await queryClient.fetchQuery(
+				manualLedgerQueryOptions(accountId, effectiveAsOf, false, { staleTime: 0 }),
+			);
 		}
 		try {
 			if (correction) {
@@ -266,11 +263,9 @@ export function ManualAccountWorkspace({
 		if (!draft) return;
 		let before = ledgerQuery.data;
 		if (accountId) {
-			before = await queryClient.fetchQuery({
-				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
-				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
-				staleTime: 0,
-			});
+			before = await queryClient.fetchQuery(
+				manualLedgerQueryOptions(accountId, effectiveAsOf, false, { staleTime: 0 }),
+			);
 		}
 		try {
 			const receipt = await reversalMutation.mutateAsync({

@@ -15,7 +15,7 @@ from ditto_application.processes.alerts import (
 )
 from fastapi import APIRouter
 
-from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.system_alerts import (
     AlertChannelDeliveryResultResponse,

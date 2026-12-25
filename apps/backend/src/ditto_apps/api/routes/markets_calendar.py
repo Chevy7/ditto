@@ -14,7 +14,7 @@ from ditto_application.processes.markets.calendar_workspace import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError
+from ditto_apps.errors import NotFoundError
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,

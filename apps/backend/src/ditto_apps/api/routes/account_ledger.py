@@ -36,13 +36,13 @@ from ditto_application.queries.portfolio_history import (
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import (
     IdempotencyKeyHeader,
     OptionalIdempotencyKeyHeader,
     clock_daily_end_bound,
     clock_to_shanghai_cutoff,
 )
+from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,

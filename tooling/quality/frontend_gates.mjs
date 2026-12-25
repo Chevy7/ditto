@@ -50,7 +50,40 @@ const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|
 const FEATURE_BARREL_PATH = /^src\/features\/[^/]+\/index\.tsx?$/u;
 const LEAKED_WIRE_DTO_EXPORT = /(?:Request|Response)$/u;
 const QUERY_FACTORY_MODULE = /^src\/(?:entities|features)\/[^/]+\/(?:[^/]+\/)?queries\/[^/]+\.tsx?$/u;
-const QUERY_HOOK_NAMES = new Set(["useQuery", "useSuspenseQuery", "useQueries", "useSuspenseQueries"]);
+const SINGLE_QUERY_HOOKS = new Set([
+	"useQuery",
+	"useSuspenseQuery",
+	"useInfiniteQuery",
+	"useSuspenseInfiniteQuery",
+]);
+const MULTI_QUERY_HOOKS = new Set(["useQueries", "useSuspenseQueries"]);
+const QUERY_FACTORIES = new Set(["queryOptions", "infiniteQueryOptions"]);
+const CLIENT_QUERY_METHODS = new Set([
+	"fetchQuery",
+	"prefetchQuery",
+	"ensureQueryData",
+	"fetchInfiniteQuery",
+	"prefetchInfiniteQuery",
+]);
+const QUERY_GATE_PREFILTER =
+	/(?:@tanstack\/react-query|\b(?:use(?:Suspense)?(?:Infinite)?Quer(?:y|ies)|(?:infinite)?[Qq]ueryOptions|(?:pre)?fetch(?:Infinite)?Query|ensureQueryData)\b)/u;
+const TS_EXPR_WRAPPERS = new Set([
+	"ParenthesisExpression",
+	"TsAsExpression",
+	"TsSatisfiesExpression",
+	"TsTypeAssertion",
+	"TsNonNullExpression",
+	"TsInstantiation",
+	"TsConstAssertion",
+]);
+
+function unwrapSwcExpr(expr) {
+	let cur = expr;
+	while (cur && typeof cur === "object" && TS_EXPR_WRAPPERS.has(cur.type)) {
+		cur = cur.expression;
+	}
+	return cur;
+}
 
 function objectHasInlineQueryConfig(objExpr) {
 	return (objExpr.properties ?? []).some((prop) => {
@@ -63,8 +96,9 @@ function objectHasInlineQueryConfig(objExpr) {
 	});
 }
 
-export function findInlineUseQueryCalls(source, ext = ".ts") {
-	if (!TS_EXTS.has(ext) || !/\buse(?:Suspense)?Quer(?:y|ies)\b/u.test(source)) return [];
+export function findInlineUseQueryCalls(source, ext = ".ts", options = {}) {
+	const inQueryFactoryModule = Boolean(options.inQueryFactoryModule);
+	if (!TS_EXTS.has(ext) || !QUERY_GATE_PREFILTER.test(source)) return [];
 	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
 	const buf = Buffer.from(source, "utf8");
 	const lineStarts = [0];
@@ -80,6 +114,80 @@ export function findInlineUseQueryCalls(source, ext = ".ts") {
 		}
 		return Math.max(1, hi + 1);
 	};
+
+	const aliasMap = new Map();
+	for (const name of [...SINGLE_QUERY_HOOKS, ...MULTI_QUERY_HOOKS, ...QUERY_FACTORIES]) {
+		aliasMap.set(name, name);
+	}
+	const nsSet = new Set();
+	for (const stmt of ast.body ?? []) {
+		if (stmt.type !== "ImportDeclaration" || stmt.source?.value !== "@tanstack/react-query") continue;
+		for (const spec of stmt.specifiers ?? []) {
+			if (spec.type === "ImportNamespaceSpecifier" && spec.local?.value) {
+				nsSet.add(spec.local.value);
+			} else if (spec.type === "ImportSpecifier" && spec.local?.value) {
+				const imported = spec.imported?.value ?? spec.local.value;
+				aliasMap.set(spec.local.value, imported);
+			}
+		}
+	}
+
+	const constBindings = new Map();
+	const collectStack = [ast];
+	while (collectStack.length > 0) {
+		const n = collectStack.pop();
+		if (!n || typeof n !== "object") continue;
+		if (Array.isArray(n)) {
+			collectStack.push(...n);
+			continue;
+		}
+		if (n.type === "VariableDeclarator" && n.id?.type === "Identifier" && n.init) {
+			const list = constBindings.get(n.id.value) ?? [];
+			list.push(unwrapSwcExpr(n.init));
+			constBindings.set(n.id.value, list);
+		}
+		for (const v of Object.values(n)) if (v && typeof v === "object") collectStack.push(v);
+	}
+
+	const resolveExprs = (expr, seen = new Set()) => {
+		const cur = unwrapSwcExpr(expr);
+		if (!cur || typeof cur !== "object") return [];
+		if (cur.type === "Identifier") {
+			if (seen.has(cur.value)) return [];
+			const nextSeen = new Set(seen);
+			nextSeen.add(cur.value);
+			return (constBindings.get(cur.value) ?? []).flatMap((init) => resolveExprs(init, nextSeen));
+		}
+		if (cur.type === "ConditionalExpression") {
+			return [...resolveExprs(cur.consequent, seen), ...resolveExprs(cur.alternate, seen)];
+		}
+		return [cur];
+	};
+
+	const subtreeHasInlineQueryObject = (rootExpr) => {
+		const seenIds = new Set();
+		const subStack = [rootExpr];
+		while (subStack.length > 0) {
+			const raw = subStack.pop();
+			const sub = unwrapSwcExpr(raw);
+			if (!sub || typeof sub !== "object") continue;
+			if (Array.isArray(sub)) {
+				subStack.push(...sub);
+				continue;
+			}
+			if (sub.type === "Identifier" && constBindings.has(sub.value) && !seenIds.has(sub.value)) {
+				seenIds.add(sub.value);
+				subStack.push(...(constBindings.get(sub.value) ?? []));
+				continue;
+			}
+			if (sub.type === "ObjectExpression" && objectHasInlineQueryConfig(sub)) {
+				return sub;
+			}
+			for (const v of Object.values(sub)) if (v && typeof v === "object") subStack.push(v);
+		}
+		return null;
+	};
+
 	const violations = [];
 	const stack = [ast];
 	while (stack.length > 0) {
@@ -90,33 +198,45 @@ export function findInlineUseQueryCalls(source, ext = ".ts") {
 			continue;
 		}
 		if (node.type === "CallExpression") {
-			const calleeName =
-				node.callee?.type === "Identifier"
-					? node.callee.value
-					: node.callee?.type === "MemberExpression" && node.callee.property?.type === "Identifier"
-						? node.callee.property.value
-						: null;
-			const firstArg = node.arguments?.[0]?.expression;
-			if (calleeName && QUERY_HOOK_NAMES.has(calleeName) && firstArg?.type === "ObjectExpression") {
-				if (calleeName === "useQuery" || calleeName === "useSuspenseQuery") {
-					violations.push({ line: lineOf(node.span?.start), hook: calleeName });
-				} else {
-					const queriesProp = (firstArg.properties ?? []).find(
-						(p) => p.type === "KeyValueProperty" && (p.key?.value ?? p.key?.name) === "queries",
-					);
-					const subStack = [queriesProp?.value];
-					while (subStack.length > 0) {
-						const sub = subStack.pop();
-						if (!sub || typeof sub !== "object") continue;
-						if (Array.isArray(sub)) {
-							subStack.push(...sub);
-							continue;
-						}
-						if (sub.type === "ObjectExpression" && objectHasInlineQueryConfig(sub)) {
-							violations.push({ line: lineOf(sub.span?.start), hook: calleeName });
+			let canonical = null;
+			if (node.callee?.type === "Identifier") {
+				canonical = aliasMap.get(node.callee.value) ?? null;
+			} else if (node.callee?.type === "MemberExpression" && node.callee.property?.type === "Identifier") {
+				const prop = node.callee.property.value;
+				const obj = unwrapSwcExpr(node.callee.object);
+				if (obj?.type === "Identifier" && nsSet.has(obj.value)) {
+					canonical = prop;
+				} else if (CLIENT_QUERY_METHODS.has(prop)) {
+					canonical = prop;
+				}
+			}
+
+			if (canonical) {
+				if (inQueryFactoryModule) {
+					if (SINGLE_QUERY_HOOKS.has(canonical) || MULTI_QUERY_HOOKS.has(canonical)) {
+						violations.push({ line: lineOf(node.span?.start), hook: canonical });
+					}
+				} else if (QUERY_FACTORIES.has(canonical)) {
+					violations.push({ line: lineOf(node.span?.start), hook: canonical });
+				} else if (SINGLE_QUERY_HOOKS.has(canonical) || CLIENT_QUERY_METHODS.has(canonical)) {
+					const resolvedArgs = resolveExprs(node.arguments?.[0]?.expression);
+					if (resolvedArgs.some((arg) => arg.type === "ObjectExpression")) {
+						violations.push({ line: lineOf(node.span?.start), hook: canonical });
+					}
+				} else if (MULTI_QUERY_HOOKS.has(canonical)) {
+					for (const arg of resolveExprs(node.arguments?.[0]?.expression)) {
+						if (arg.type !== "ObjectExpression") continue;
+						const queriesProp = (arg.properties ?? []).find(
+							(p) =>
+								(p.type === "KeyValueProperty" && (p.key?.value ?? p.key?.name) === "queries") ||
+								(p.type === "Identifier" && p.value === "queries"),
+						);
+						const target = queriesProp?.type === "KeyValueProperty" ? queriesProp.value : queriesProp;
+						const offending = target ? subtreeHasInlineQueryObject(target) : null;
+						if (offending) {
+							violations.push({ line: lineOf(offending.span?.start ?? node.span?.start), hook: canonical });
 							break;
 						}
-						for (const v of Object.values(sub)) if (v && typeof v === "object") subStack.push(v);
 					}
 				}
 			}
@@ -241,12 +361,12 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 					errors.push(`${loc}: feature public barrel must not re-export wire DTO type '${name}'`);
 				}
 			}
-			if (!QUERY_FACTORY_MODULE.test(rel)) {
-				for (const v of findInlineUseQueryCalls(text, path.extname(file))) {
-					errors.push(
-						`${loc}:${v.line}: inline ${v.hook}({...}) configuration is forbidden outside queries/ factories; pass a queryOptions() factory`,
-					);
-				}
+			const inQueryFactoryModule = QUERY_FACTORY_MODULE.test(rel);
+			for (const v of findInlineUseQueryCalls(text, path.extname(file), { inQueryFactoryModule })) {
+				const detail = inQueryFactoryModule
+					? `React Query hook '${v.hook}' is forbidden inside queries/ factory modules; export queryOptions() / infiniteQueryOptions() factories only`
+					: `inline ${v.hook}({...}) configuration is forbidden outside queries/ factories; pass a queryOptions() factory`;
+				errors.push(`${loc}:${v.line}: ${detail}`);
 			}
 		} catch (e) {
 			errors.push(`${loc}: failed to parse TypeScript AST for inline import() check: ${e instanceof Error ? e.message : String(e)}`);

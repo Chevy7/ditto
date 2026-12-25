@@ -5,8 +5,8 @@ import type { DatasetHealthEntry } from "../api/system";
 export type QueryKeyPrefix = readonly string[];
 
 const TODAY_PREFIX: QueryKeyPrefix = ["today", "summary"];
-const MARKETS_PREFIX: QueryKeyPrefix = ["markets-v2"];
-const MARKETS_LIVE_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets-v2", "live-overview"];
+const MARKETS_PREFIX: QueryKeyPrefix = ["markets"];
+const MARKETS_LIVE_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets", "live-overview"];
 const MARKETS_CALENDAR_PREFIX: QueryKeyPrefix = ["markets-calendar"];
 const MARKET_EVIDENCE_PREFIX: QueryKeyPrefix = ["market-evidence"];
 const INSTRUMENTS_PREFIX: QueryKeyPrefix = ["instruments"];

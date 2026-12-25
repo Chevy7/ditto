@@ -12,7 +12,6 @@ import {
 	EMPTY_OVERLAYS,
 	EMPTY_SUBPANES,
 } from "./cockpit-types";
-import { snapTrialPrice } from "./quant-canvas-utils";
 import { useCockpitInteraction } from "./use-cockpit-interaction";
 import { useCockpitLifecycle } from "./use-cockpit-lifecycle";
 
@@ -70,7 +69,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const {
 		hostRef,
 		chartRef,
-		primarySeriesRef,
 		activeReadout,
 		effectiveSeries,
 		effectiveScaleMode,
@@ -88,6 +86,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		visibleRangeLabel,
 		draggingTrial,
 		setDraggingTrial,
+		applyTrialDragAtClientY,
 		trialCoords,
 		selection,
 		dragSelectArmed,
@@ -212,15 +211,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					onDoubleClick={handleDoubleClick}
 					onMouseDownCapture={beginSelection}
 					onMouseMove={(event) => {
-						if (draggingTrial && trialLevels?.onTrialLevelChange && primarySeriesRef.current) {
-							const bounds = event.currentTarget.getBoundingClientRect();
-							const rawPrice =
-								typeof primarySeriesRef.current.coordinateToPrice === "function"
-									? primarySeriesRef.current.coordinateToPrice(event.clientY - bounds.top)
-									: null;
-							if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
-								trialLevels.onTrialLevelChange(draggingTrial, snapTrialPrice(rawPrice, trialLevels.tickSize ?? 0.01));
-							}
+						if (draggingTrial) {
+							applyTrialDragAtClientY(draggingTrial, event.clientY);
 							return;
 						}
 						moveSelection(event);

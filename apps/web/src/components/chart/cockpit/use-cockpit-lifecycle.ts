@@ -399,7 +399,8 @@ export function useCockpitLifecycle(params: {
 		if (typeof chart.priceScale === "function") {
 			chart.priceScale("right").applyOptions({ mode: toLwcPriceScaleMode(effectiveScaleMode) });
 		}
-	}, [chartRef, theme, effectiveScaleMode, hasLeftPriceScale]);
+		syncTrialCoordsRef.current();
+	}, [chartRef, theme, effectiveScaleMode, hasLeftPriceScale, syncTrialCoordsRef]);
 
 	const effectiveReferenceLines = useMemo(() => {
 		const primaryTail = lastNonNullClose(series[0]?.bars ?? [])?.close ?? null;

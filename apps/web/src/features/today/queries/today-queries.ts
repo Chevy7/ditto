@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { listStudyDrafts, researchWorkspaceKeys } from "@/entities/query-clock";
+import { researchWorkspaceQueries } from "@/entities/query-clock";
 import { type QueryClockKey, toQueryClockParams } from "@/features/shell";
 import { closeReadinessKey, fetchCloseReadiness } from "../api/close-readiness";
 import { fetchTodaySummary } from "../api/today-summary";
@@ -45,10 +45,5 @@ export const todayQueries = {
 				return { stock, etf, commonDate };
 			},
 		}),
-	studyDrafts: () =>
-		queryOptions({
-			queryKey: researchWorkspaceKeys.studyDrafts(),
-			queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-			retry: false,
-		}),
+	studyDrafts: () => researchWorkspaceQueries.studyDrafts(undefined, { retry: false }),
 };

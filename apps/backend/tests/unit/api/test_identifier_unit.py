@@ -3,8 +3,8 @@
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_apps.api.errors import APIError, BadRequestError
 from ditto_apps.api.identifier import resolve_identifier_for_api
+from ditto_apps.errors import APIError, BadRequestError
 from ditto_kernel import AmbiguousTickerError, NoIdentifierProvidedError
 
 

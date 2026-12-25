@@ -15,11 +15,11 @@ from ditto_application.processes.strategy.inputs import (
 from ditto_application.processes.strategy.service import ScreenerService
 from fastapi import APIRouter, Query, status
 
-from ditto_apps.api.errors import NotFoundError
 from ditto_apps.api.routes._strategy_mappers import (
     to_alpha_input,
     to_universe_input,
 )
+from ditto_apps.errors import NotFoundError
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.strategies import (
     RunScreenerRequest,

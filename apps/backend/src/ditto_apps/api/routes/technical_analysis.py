@@ -18,8 +18,8 @@ from ditto_application.queries.technical_analysis import (
 from ditto_kernel.identity import InstrumentId
 from fastapi import APIRouter, Path
 
-from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
+from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.technical_analysis import (
     TechnicalAnalysisRequest,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from ditto_application.commands.backtest import BacktestRunCommand, BacktestRunResult
 from ditto_application.exceptions import AppCommandError, AppProcessError
-from ditto_apps.api.errors import BadRequestError
+from ditto_apps.errors import BadRequestError
 from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
     CreateBacktestRunRequest,

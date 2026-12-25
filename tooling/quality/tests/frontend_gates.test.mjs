@@ -122,12 +122,45 @@ describe("frontend regex gates", () => {
 		);
 		assert.deepEqual(
 			findInlineUseQueryCalls(
-				'// 中文注释\nuseQuery(marketsQueries.overview());\nuseQueries({ queries: ids.map((id) => backtestNavQueryOptions(id)) });\nuseQuery({ queryKey: ["bad"], queryFn: f });\nuseQueries({ queries: ids.map((id) => ({ queryKey: [id], queryFn: f })) });\n',
+				[
+					"// 中文注释",
+					'import { useQuery as useRq, queryOptions as qo } from "@tanstack/react-query";',
+					"useQuery(marketsQueries.overview());",
+					"useQueries({ queries: ids.map((id) => backtestNavQueryOptions(id)) });",
+					'useQuery({ queryKey: ["bad"], queryFn: f });',
+					'useQueries({ queries: ids.map((id) => ({ queryKey: [id], queryFn: f })) });',
+					'useQuery({ queryKey: ["sat"], queryFn: f } satisfies UseQueryOptions);',
+					'useQuery(({ queryKey: ["as"], queryFn: f } as const));',
+					'useRq({ queryKey: ["alias"], queryFn: f });',
+					'qo({ queryKey: ["inline-qo"], queryFn: f });',
+					'useInfiniteQuery({ queryKey: ["inf"], queryFn: f, initialPageParam: 0, getNextPageParam: () => undefined });',
+					'queryClient.fetchQuery({ queryKey: ["fetch"], queryFn: f });',
+					'const localOpts = { queryKey: ["var"], queryFn: f };',
+					"useQuery(localOpts);",
+					'const queries = ids.map((id) => ({ queryKey: [id], queryFn: f }));',
+					"useQueries({ queries });",
+				].join("\n"),
 			),
 			[
-				{ line: 4, hook: "useQuery" },
-				{ line: 5, hook: "useQueries" },
+				{ line: 5, hook: "useQuery" },
+				{ line: 6, hook: "useQueries" },
+				{ line: 7, hook: "useQuery" },
+				{ line: 8, hook: "useQuery" },
+				{ line: 9, hook: "useQuery" },
+				{ line: 10, hook: "queryOptions" },
+				{ line: 11, hook: "useInfiniteQuery" },
+				{ line: 12, hook: "fetchQuery" },
+				{ line: 14, hook: "useQuery" },
+				{ line: 15, hook: "useQueries" },
 			],
+		);
+		assert.deepEqual(
+			findInlineUseQueryCalls(
+				'export const q = () => queryOptions({ queryKey: ["ok"], queryFn: f });\nexport const badHook = () => useQuery(q());\n',
+				".ts",
+				{ inQueryFactoryModule: true },
+			),
+			[{ line: 2, hook: "useQuery" }],
 		);
 		await withFixtureWeb(
 			{
@@ -141,11 +174,14 @@ describe("frontend regex gates", () => {
 					'export const T = () => { useQuery({ queryKey: ["test"], queryFn: f }); return <div />; };\n',
 				"src/features/markets/bad-view.tsx":
 					'export const Bad = () => { useQuery({ queryKey: ["bad"], queryFn: f }); return <div />; };\n',
+				"src/features/markets/queries/bad-queries.ts":
+					'export const useBadInsideQueries = () => useQuery({ queryKey: ["bad"], queryFn: f });\n',
 			},
 			async (root) => {
 				const errs = await runFrontendGates(root);
-				assert.equal(errs.length, 1, JSON.stringify(errs));
-				assert.ok(errs[0].includes("bad-view.tsx:1:") && errs[0].includes("queryOptions() factory"));
+				assert.equal(errs.length, 2, JSON.stringify(errs));
+				assert.ok(errs.some((e) => e.includes("bad-view.tsx:1:") && e.includes("queryOptions() factory")));
+				assert.ok(errs.some((e) => e.includes("bad-queries.ts:1:") && e.includes("forbidden inside queries/")));
 			},
 		);
 	});

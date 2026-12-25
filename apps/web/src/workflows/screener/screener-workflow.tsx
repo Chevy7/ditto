@@ -17,12 +17,7 @@ export function ScreenerWorkflow({
 	readonly onTabChange?: (tab: ScreenerViewTab) => void;
 } = {}) {
 	const navigate = useNavigate();
-	const accountsQuery = useQuery(
-		manualAccountsQueryOptions({
-			queryKey: ["screener-manual-accounts"],
-			staleTime: 60_000,
-		}),
-	);
+	const accountsQuery = useQuery(manualAccountsQueryOptions({ staleTime: 60_000 }));
 
 	return (
 		<ScreenerPage

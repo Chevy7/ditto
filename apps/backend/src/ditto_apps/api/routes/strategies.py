@@ -29,14 +29,14 @@ from ditto_application.queries.lot_diagnostics import (
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.api.errors import (
-    NotFoundError,
-    UnprocessableEntityError,
-)
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.api.routes._strategy_mappers import (
     to_alpha_input,
     to_universe_input,
+)
+from ditto_apps.errors import (
+    NotFoundError,
+    UnprocessableEntityError,
 )
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,

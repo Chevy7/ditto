@@ -61,6 +61,7 @@ export type CockpitInteractionState = {
 	readonly setVisibleRangeLabel: (label: string) => void;
 	readonly draggingTrial: "entry" | "stop" | null;
 	readonly setDraggingTrial: (kind: "entry" | "stop" | null) => void;
+	readonly applyTrialDragAtClientY: (kind: "entry" | "stop", clientY: number) => void;
 	readonly trialCoords: { readonly entryY: number | null; readonly stopY: number | null };
 	readonly syncTrialCoordsRef: MutableRefObject<() => void>;
 	readonly selection: { readonly from: number; readonly to: number } | null;
@@ -285,18 +286,22 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		syncTrialCoords();
 	}, [syncTrialCoords]);
 
+	const applyTrialDragAtClientY = useCallback((kind: "entry" | "stop", clientY: number) => {
+		const host = hostRef.current;
+		const primary = primarySeriesRef.current;
+		const cb = propsRef.current.trialLevels?.onTrialLevelChange;
+		if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
+		const bounds = host.getBoundingClientRect();
+		const rawPrice = primary.coordinateToPrice(clientY - bounds.top);
+		if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+			cb(kind, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
+		}
+	}, []);
+
 	useEffect(() => {
 		if (!draggingTrial) return;
 		const onWindowMouseMove = (event: MouseEvent) => {
-			const host = hostRef.current;
-			const primary = primarySeriesRef.current;
-			const cb = propsRef.current.trialLevels?.onTrialLevelChange;
-			if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
-			const bounds = host.getBoundingClientRect();
-			const rawPrice = primary.coordinateToPrice(event.clientY - bounds.top);
-			if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
-				cb(draggingTrial, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
-			}
+			applyTrialDragAtClientY(draggingTrial, event.clientY);
 		};
 		const onWindowMouseUp = () => setDraggingTrial(null);
 		window.addEventListener("mousemove", onWindowMouseMove);
@@ -305,7 +310,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 			window.removeEventListener("mousemove", onWindowMouseMove);
 			window.removeEventListener("mouseup", onWindowMouseUp);
 		};
-	}, [draggingTrial]);
+	}, [applyTrialDragAtClientY, draggingTrial]);
 
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -445,6 +450,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		setVisibleRangeLabel,
 		draggingTrial,
 		setDraggingTrial,
+		applyTrialDragAtClientY,
 		trialCoords,
 		syncTrialCoordsRef,
 		selection,

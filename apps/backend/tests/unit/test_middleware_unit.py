@@ -141,7 +141,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_not_found_error(self):
         """NotFoundError 应返回 404."""
-        from ditto_apps.api.errors import NotFoundError
+        from ditto_apps.errors import NotFoundError
         from ditto_apps.middleware import api_error_handler
 
         request = create_mock_request()
@@ -152,7 +152,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_conflict_error(self):
         """ConflictError 应返回 409."""
-        from ditto_apps.api.errors import ConflictError
+        from ditto_apps.errors import ConflictError
         from ditto_apps.middleware import api_error_handler
 
         request = create_mock_request()
@@ -163,7 +163,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_bad_request_error(self):
         """BadRequestError 应返回 400."""
-        from ditto_apps.api.errors import BadRequestError
+        from ditto_apps.errors import BadRequestError
         from ditto_apps.middleware import api_error_handler
 
         request = create_mock_request()
@@ -174,7 +174,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_forbidden_error(self):
         """ForbiddenError 应返回 403."""
-        from ditto_apps.api.errors import ForbiddenError
+        from ditto_apps.errors import ForbiddenError
         from ditto_apps.middleware import api_error_handler
 
         request = create_mock_request()
@@ -195,7 +195,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_ditto_error_delegates_api_error_to_api_handler(self):
         """ditto_error_handler 应将 APIError 委托给 api_error_handler."""
-        from ditto_apps.api.errors import NotFoundError
+        from ditto_apps.errors import NotFoundError
         from ditto_apps.middleware import ditto_error_handler
 
         request = create_mock_request()

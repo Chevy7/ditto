@@ -26,7 +26,7 @@ from ditto_application.processes.portfolio.signal_plans import (
 )
 from fastapi import APIRouter, Header, Path, Query, status
 
-from ditto_apps.api.errors import NotFoundError
+from ditto_apps.errors import NotFoundError
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.signal_plans import (
     BatchHoldingRequest,
