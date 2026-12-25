@@ -347,7 +347,6 @@ def test_batch_simulation_service_hydrates_persisted_plan_and_account(
             BatchSimulateAppRequest(
                 account_id="manual-1",
                 as_of_date=date(2026, 12, 15),
-                total_equity=1_000_000.0,
                 items=(
                     BatchSimulateItemRequest(plan_id="plan-will-700", industry="电子"),
                     BatchSimulateItemRequest(
@@ -372,6 +371,21 @@ def test_batch_simulation_service_hydrates_persisted_plan_and_account(
         )
         assert will_opt.fixed_confirmed_shares == 300
         assert will_opt.removable_shares == 400
+
+        with pytest.raises(AppConflictError) as exc_info:
+            sim_svc.simulate(
+                BatchSimulateAppRequest(
+                    account_id="manual-1",
+                    as_of_date=date(2026, 12, 15),
+                    total_equity=1_000_000.0,
+                    items=(
+                        BatchSimulateItemRequest(
+                            plan_id="plan-will-700", industry="电子"
+                        ),
+                    ),
+                )
+            )
+        assert exc_info.value.details["code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
     finally:
         pool.close_all()
 
@@ -521,3 +535,169 @@ def test_hypothesis_multifill_ledger_conservation_and_immutable_reversal(
                 assert pos_qty == Decimal(700 - cur.progress.booked_shares)
         finally:
             pool.close_all()
+
+
+@pytest.mark.integration
+def test_r03_duplicate_undo_and_stop_remaining_and_cross_channel_statement_dedup(
+    tmp_path: Path,
+) -> None:
+    """C1.3/C1.4: Duplicate undo, stop-remaining, and cross-channel dedup."""
+    pool, journal, _plan_store, manual_handler, service = _seed_trading_runtime(
+        tmp_path / "c1_r03.sqlite",
+        initial_cash=Decimal("278000.00"),  # -70000 buy = 208000 cash after seed
+        initial_shares=Decimal("700"),
+        initial_price=Decimal("100.00"),
+    )
+    try:
+        service.upsert_plan(
+            UpsertSignalPlanCommand(
+                plan_id="plan-r03",
+                account_id="manual-1",
+                signal_date="2026-12-15",
+                basis_close_date="2026-12-14",
+                earliest_executable_date="2026-12-15",
+                instrument_id=603501,
+                side="sell",
+                planned_shares=700,
+                plan_price=Decimal("60.00"),
+            )
+        )
+        # Book leg 1 (400 @ 60 -> +24,000 => 232,000)
+        service.confirm_leg(
+            ConfirmLegCommand(
+                plan_id="plan-r03",
+                shares=400,
+                price=Decimal("60.00"),
+                executed_at="10:15:00",
+            )
+        )
+        leg1 = service.book_confirmed_leg(
+            BookConfirmedLegCommand(
+                plan_id="plan-r03",
+                actor="trader",
+                trade_date="2026-12-15",
+                settlement_date="2026-12-15",
+                external_reference="ORD-LEG-1",
+            )
+        ).booked_leg
+        # Book leg 2 (200 @ 60 -> +12,000 => 244,000)
+        service.confirm_leg(
+            ConfirmLegCommand(
+                plan_id="plan-r03",
+                shares=200,
+                price=Decimal("60.00"),
+                executed_at="10:25:00",
+            )
+        )
+        leg2_res = service.book_confirmed_leg(
+            BookConfirmedLegCommand(
+                plan_id="plan-r03",
+                actor="trader",
+                trade_date="2026-12-15",
+                settlement_date="2026-12-15",
+                external_reference="ORD-LEG-2",
+            )
+        )
+        leg2 = leg2_res.booked_leg
+        v_before_undo = leg2_res.plan.plan_version
+
+        # First undo targeting leg2 with stable key -> cash 232,000, booked 400
+        undo1 = service.undo_last_booked_leg(
+            UndoLastBookedLegCommand(
+                plan_id="plan-r03",
+                actor="trader",
+                account_id="manual-1",
+                expected_plan_version=v_before_undo,
+                target_leg_id=leg2.leg_id,
+                idempotency_key="idem-undo-leg2",
+                note="retry-safe undo",
+            )
+        )
+        assert undo1.reversed_leg.leg_id == leg2.leg_id
+        assert undo1.progress.booked_shares == 400
+
+        # Exact duplicate retry with same key & payload replays without reversing leg1!
+        undo2 = service.undo_last_booked_leg(
+            UndoLastBookedLegCommand(
+                plan_id="plan-r03",
+                actor="trader",
+                account_id="manual-1",
+                expected_plan_version=v_before_undo,
+                target_leg_id=leg2.leg_id,
+                idempotency_key="idem-undo-leg2",
+                note="retry-safe undo",
+            )
+        )
+        assert undo2.reversed_leg.leg_id == leg2.leg_id
+        assert undo2.progress.booked_shares == 400
+        assert undo2.plan.legs[0].leg_id == leg1.leg_id
+        assert undo2.plan.legs[0].status == "active"
+
+        acct = journal.get_account("manual-1")
+        assert acct is not None
+        snap = AccountLedgerRebuilder().rebuild(
+            account=acct,
+            events=journal.list_events("manual-1"),
+            as_of="2026-12-15",
+        )
+        assert snap.cash.available == Decimal("232000.00")
+
+        # C1.4 cross-channel statement dedup against leg1 (ORD-LEG-1)
+        csv_dup = (
+            "event_type,trade_date,settlement_date,instrument_id,quantity,price,fees,tax,external_reference\n"
+            "sell,2026-12-15,2026-12-15,603501,400,60.00,0,0,ORD-LEG-1\n"
+        )
+        prev_dup = manual_handler.preview_statement_import(
+            account_id="manual-1",
+            raw_content=csv_dup,
+            actor="importer",
+            parser_format="ditto_csv",
+        )
+        assert prev_dup.duplicate_count == 1
+        assert prev_dup.items[0].status == "duplicate"
+        assert prev_dup.items[0].matched_event_id == leg1.manual_entry_id
+
+        csv_distinct = (
+            "event_type,trade_date,settlement_date,instrument_id,quantity,price,fees,tax,external_reference\n"
+            "sell,2026-12-15,2026-12-15,603501,100,60.00,0,0,ORD-DISTINCT-A\n"
+        )
+        prev_distinct = manual_handler.preview_statement_import(
+            account_id="manual-1",
+            raw_content=csv_distinct,
+            actor="importer",
+            parser_format="ditto_csv",
+        )
+        assert prev_distinct.new_count == 1
+
+        csv_ambig = (
+            "event_type,trade_date,settlement_date,instrument_id,quantity,price,fees,tax,external_reference\n"
+            "sell,2026-12-15,2026-12-15,603501,400,60.00,5.00,0,\n"
+        )
+        prev_ambig = manual_handler.preview_statement_import(
+            account_id="manual-1",
+            raw_content=csv_ambig,
+            actor="importer",
+            parser_format="ditto_csv",
+        )
+        assert prev_ambig.ambiguous_count == 1
+        assert prev_ambig.can_commit is False
+        assert prev_ambig.items[0].fee_diff_cny == Decimal("5.00")
+
+        # Stop remaining preserves planned_shares=700 & actionable_remaining_shares=0
+        from ditto_application.processes.portfolio.signal_plans import (
+            StopRemainingCommand,
+        )
+
+        stopped = service.stop_remaining(
+            StopRemainingCommand(
+                plan_id="plan-r03",
+                reason="收盘前停止余量",
+                account_id="manual-1",
+                expected_plan_version=undo1.plan.plan_version,
+            )
+        )
+        assert stopped.plan.planned_shares == 700
+        assert stopped.progress.stopped_remaining_shares == 300
+        assert stopped.progress.actionable_remaining_shares == 0
+    finally:
+        pool.close_all()

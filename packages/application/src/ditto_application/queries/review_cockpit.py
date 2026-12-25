@@ -126,6 +126,7 @@ __all__ = [
     "ReviewCockpitView",
     "ReviewComparability",
     "ReviewTradesView",
+    "ReviewVetoItem",
     "TradeOverlayBundle",
 ]
 
@@ -221,6 +222,20 @@ class PlanDeviationItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewVetoItem:
+    """Linked period signal veto surfaced in Review Cockpit with honest note."""
+
+    veto_id: str
+    signal_id: str
+    instrument_id: int
+    ticker: str
+    instrument_name: str | None
+    signal_date: date
+    veto_reason_code: str
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewCockpitView:
     """Complete Review Cockpit payload for `/api/v1/portfolio/review/cockpit`."""
 
@@ -241,6 +256,8 @@ class ReviewCockpitView:
     twr_rate: float | None = None
     mwr_xirr_rate: float | None = None
     equity_conservation: SevenTermEquityConservation | None = None
+    mae_mfe_sample_count: int = 0
+    veto_records: tuple[ReviewVetoItem, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +486,13 @@ class ReviewCockpitQueryService:
             period_events=period_events,
         )
         r_count = sum(1 for t in trades if t.realized_r is not None)
+        mae_mfe_count = sum(1 for t in trades if t.mae_rate is not None)
+        veto_records = self._list_period_veto_items(
+            account_id=account_id,
+            start_date=start_date,
+            end_date=end_date,
+            strategy_id=strategy_id,
+        )
         twr_rate = self._strict_period_twr(
             account_id=account_id,
             start_date=start_date,
@@ -508,6 +532,70 @@ class ReviewCockpitQueryService:
             twr_rate=twr_rate,
             mwr_xirr_rate=mwr_xirr_rate,
             equity_conservation=equity_conservation,
+            mae_mfe_sample_count=mae_mfe_count,
+            veto_records=veto_records,
+        )
+
+    def _list_period_veto_items(
+        self,
+        *,
+        account_id: str,
+        start_date: date,
+        end_date: date,
+        strategy_id: str | None,
+    ) -> tuple[ReviewVetoItem, ...]:
+        if self._veto_store is None:
+            return ()
+        if is_consolidated_manual_account_id(account_id):
+            target_ids = self._resolve_target_account_ids(account_id)
+            raw_rows = self._veto_store.list_signal_vetoes(
+                start_date=start_date,
+                end_date=end_date,
+                strategy_id=strategy_id,
+                account_id=None,
+                include_unscoped=True,
+                limit=500,
+            )
+            rows = [
+                row
+                for row in raw_rows
+                if row.account_id is None or row.account_id in target_ids
+            ]
+        else:
+            rows = self._veto_store.list_signal_vetoes(
+                start_date=start_date,
+                end_date=end_date,
+                strategy_id=strategy_id,
+                account_id=account_id,
+                include_unscoped=True,
+                limit=500,
+            )
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
+        return tuple(
+            ReviewVetoItem(
+                veto_id=row.veto_id,
+                signal_id=row.signal_id,
+                instrument_id=row.instrument_id,
+                ticker=(
+                    row.ticker
+                    or (
+                        inst_meta[row.instrument_id].vendor_code
+                        if row.instrument_id in inst_meta
+                        else f"{row.instrument_id:06d}"
+                    )
+                ),
+                instrument_name=(
+                    inst_meta[row.instrument_id].name
+                    if row.instrument_id in inst_meta
+                    else None
+                ),
+                signal_date=row.signal_date,
+                veto_reason_code=row.veto_reason_code,
+                note=row.note,
+            )
+            for row in rows
         )
 
     def _strict_period_twr(
@@ -1487,6 +1575,7 @@ class ReviewCockpitQueryService:
             attachment_refs=tuple(
                 dict.fromkeys((*entry_ev.attachment_refs, *exit_ev.attachment_refs))
             ),
+            note=(exit_ev.note.strip() or entry_ev.note.strip()),
         )
 
     @staticmethod
@@ -1537,6 +1626,7 @@ class ReviewCockpitQueryService:
             tags=entry_ev.tags,
             signal_id=entry_ev.signal_id,
             attachment_refs=entry_ev.attachment_refs,
+            note=entry_ev.note.strip(),
         )
 
     @classmethod

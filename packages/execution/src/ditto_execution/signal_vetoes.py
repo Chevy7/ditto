@@ -79,6 +79,8 @@ class SignalVetoStorePort(Protocol):
         signal_date: date,
         instrument_id: int,
         account_id: str | None = None,
+        signal_id: str | None = None,
+        strategy_id: str | None = None,
     ) -> int:
-        """Delete recorded signal vetoes matching date, instrument, and account."""
+        """Delete recorded signal vetoes matching exact scope."""
         ...

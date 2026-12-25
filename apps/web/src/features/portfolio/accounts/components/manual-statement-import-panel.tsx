@@ -66,6 +66,10 @@ const ROW_STATUS_BADGE: Readonly<
 		label: "冲突需核对",
 		cls: "text-(--color-risk-critical-fg) font-semibold",
 	},
+	ambiguous_match: {
+		label: "疑似重复（待人工确认）",
+		cls: "text-(--color-risk-warning-fg) font-semibold",
+	},
 };
 
 function bytesToBase64(bytes: Uint8Array): string {

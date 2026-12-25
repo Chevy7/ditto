@@ -87,6 +87,8 @@ function recomputePlan(plan: SignalPlanDetailResponse): SignalPlanDetailResponse
 			booked_shares: booked,
 			confirmed_pending_shares: confirmed,
 			remaining_shares: remaining,
+			stopped_remaining_shares: plan.stopped_remaining_shares ?? 0,
+			actionable_remaining_shares: Math.max(0, remaining - (plan.stopped_remaining_shares ?? 0)),
 			active_leg_count: activeLegs.length,
 			total_leg_count: plan.legs.length,
 			progress_label: progressLabel,
@@ -184,11 +186,14 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 				booked_shares: 0,
 				confirmed_pending_shares: 0,
 				remaining_shares: body.planned_shares,
+				stopped_remaining_shares: 0,
+				actionable_remaining_shares: body.planned_shares,
 				active_leg_count: 0,
 				total_leg_count: 0,
 				progress_label: `计划 ${body.planned_shares} 股`,
 				status: "pending",
 			},
+			stopped_remaining_shares: existing?.stopped_remaining_shares ?? 0,
 			created_at: existing?.created_at ?? "2026-10-15T09:00:00Z",
 			updated_at: "2026-10-15T10:00:00Z",
 		};
@@ -414,9 +419,8 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 					(body.focus_instrument_id && it.instrument_id === body.focus_instrument_id),
 			) ?? items[0];
 
-		const cashBasis: "includes_booked" | "pre_booking" = body.starting_cash_includes_booked
-			? "includes_booked"
-			: "pre_booking";
+		const hasBooked = body.starting_cash_includes_booked ?? (focusItem?.booked_shares ?? 0) > 0;
+		const cashBasis: "includes_booked" | "pre_booking" = hasBooked ? "includes_booked" : "pre_booking";
 		const sameOrigin = focusItem
 			? (() => {
 					const side = focusItem.side ?? "sell";
@@ -429,8 +433,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 								: Math.min(300, focusItem.planned_shares ?? 300);
 					const wholeShares = Math.max(
 						legShares,
-						(focusItem.planned_shares ?? 700) -
-							(body.starting_cash_includes_booked ? (focusItem.booked_shares ?? 0) : 0),
+						(focusItem.planned_shares ?? 700) - (hasBooked ? (focusItem.booked_shares ?? 0) : 0),
 					);
 					const legDelta = itemDelta(side, legShares, price);
 					const wholeDelta = itemDelta(side, wholeShares, price);

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, Protocol
 from uuid import uuid4
@@ -23,10 +23,10 @@ from ditto_execution.contracts import (
     SignalPlanFillLegRecord,
 )
 from ditto_execution.errors import SignalPlanConflictError
-from ditto_execution.signal_vetoes import SignalVetoStorePort
-from ditto_kernel.query_clock import QueryClock
+from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoStorePort
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
-from ditto_portfolio.account_ledger import AccountEventJournalPort
+from ditto_portfolio.account_ledger import AccountEvent, AccountEventJournalPort
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     is_consolidated_manual_account_id,
@@ -46,6 +46,7 @@ from ditto_portfolio.signal_execution_plan import (
     confirm_pending_leg,
     create_signal_execution_plan,
     resize_signal_execution_plan,
+    stop_plan_remaining,
     undo_last_active_leg,
     unveto_signal_execution_plan,
     veto_signal_execution_plan,
@@ -86,6 +87,7 @@ __all__ = [
     "SignalBatchSimulationService",
     "SignalExecutionPlanService",
     "SignalPlanView",
+    "StopRemainingCommand",
     "UndoLastBookedLegCommand",
     "UndoLastBookedLegResult",
     "UpsertSignalPlanCommand",
@@ -101,6 +103,10 @@ _CONFLICT_CODES: frozenset[str] = frozenset(
         "NO_ACTIVE_BOOKED_LEG",
         "PLAN_STATUS_CONFLICT",
         "PLAN_HAS_BOOKED_LEGS",
+        "FILL_LEG_ALREADY_REVERSED",
+        "NON_TAIL_LEG_REVERSAL",
+        "SIGNAL_PLAN_VERSION_CONFLICT",
+        "SIGNAL_PLAN_ACCOUNT_MISMATCH",
     }
 )
 
@@ -128,6 +134,7 @@ class ManualBookTradeRequest:
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    external_reference: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +177,12 @@ class ManualLedgerMutationPort(Protocol):
         """Append one immutable AccountEventType.REVERSAL Manual ledger event."""
         ...
 
+    def find_event_by_key(
+        self, account_id: str, idempotency_key: str
+    ) -> AccountEvent | None:
+        """Return an existing committed event for ``(account_id, idempotency_key)``."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class UpsertSignalPlanCommand:
@@ -188,6 +201,8 @@ class UpsertSignalPlanCommand:
     target_price: Decimal | None = None
     risk_1r: Decimal | None = None
     status: Literal["pending", "blocked"] = "pending"
+    signal_id: str | None = None
+    strategy_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +213,8 @@ class ConfirmLegCommand:
     shares: int
     price: Decimal
     executed_at: str
+    account_id: str | None = None
+    expected_plan_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,11 +232,14 @@ class BookConfirmedLegCommand:
     signal_id: str | None = None
     idempotency_key: str | None = None
     executed_at: str | None = None
+    account_id: str | None = None
+    expected_plan_version: int | None = None
+    external_reference: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class UndoLastBookedLegCommand:
-    """Reverse the last active booked leg via immutable Manual ``REVERSAL`` event."""
+    """Reverse the target active booked leg via immutable Manual ``REVERSAL`` event."""
 
     plan_id: str
     actor: str = "trader"
@@ -227,6 +247,32 @@ class UndoLastBookedLegCommand:
     settlement_date: str | None = None
     note: str = ""
     idempotency_key: str | None = None
+    account_id: str | None = None
+    expected_plan_version: int | None = None
+    target_leg_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StopRemainingCommand:
+    """Stop unconfirmed remaining shares without changing planned_shares."""
+
+    plan_id: str
+    reason: str
+    account_id: str | None = None
+    expected_plan_version: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VetoPlanAudit:
+    """Optional atomic signal-veto metadata recorded alongside plan veto."""
+
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    signal_weight: float | None = None
+    veto_reason_code: str | None = None
+    veto_tags: tuple[str, ...] = ()
+    note: str = ""
+    ticker: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +369,11 @@ def _record_to_domain(record: SignalExecutionPlanRecord) -> SignalExecutionPlan:
         legs=legs,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        signal_id=record.signal_id,
+        strategy_id=record.strategy_id,
+        stopped_remaining_shares=record.stopped_remaining_shares,
+        stopped_remaining_reason=record.stopped_remaining_reason,
+        stopped_at=record.stopped_at,
     )
 
 
@@ -371,6 +422,11 @@ def _domain_to_record(plan: SignalExecutionPlan) -> SignalExecutionPlanRecord:
         legs=legs,
         created_at=plan.created_at,
         updated_at=plan.updated_at,
+        signal_id=plan.signal_id,
+        strategy_id=plan.strategy_id,
+        stopped_remaining_shares=plan.stopped_remaining_shares,
+        stopped_remaining_reason=plan.stopped_remaining_reason,
+        stopped_at=plan.stopped_at,
     )
 
 
@@ -416,6 +472,37 @@ class SignalExecutionPlanService:
                 code="SIGNAL_PLAN_NOT_FOUND",
             )
         return _record_to_domain(rec)
+
+    @staticmethod
+    def _verify_plan_guard(
+        plan: SignalExecutionPlan,
+        *,
+        account_id: str | None = None,
+        expected_plan_version: int | None = None,
+    ) -> None:
+        if account_id is not None and account_id.strip():
+            _reject_consolidated_account(account_id.strip())
+            if plan.account_id != account_id.strip():
+                raise AppConflictError(
+                    f"signal plan {plan.plan_id} belongs to account "
+                    f"{plan.account_id}, not {account_id.strip()}",
+                    code="SIGNAL_PLAN_ACCOUNT_MISMATCH",
+                )
+        if (
+            expected_plan_version is not None
+            and plan.plan_version != expected_plan_version
+        ):
+            raise AppConflictError(
+                f"signal plan {plan.plan_id} version conflict: "
+                f"expected {expected_plan_version}, current {plan.plan_version}",
+                code="SIGNAL_PLAN_VERSION_CONFLICT",
+                details={
+                    "code": "SIGNAL_PLAN_VERSION_CONFLICT",
+                    "plan_id": plan.plan_id,
+                    "expected_plan_version": expected_plan_version,
+                    "actual_plan_version": plan.plan_version,
+                },
+            )
 
     def _atomic_tx(self) -> AbstractContextManager[None]:
         atomic_fn = getattr(self._store, "atomic", None)
@@ -498,6 +585,8 @@ class SignalExecutionPlanService:
                         target_price=command.target_price,
                         risk_1r=command.risk_1r,
                         status=command.status,
+                        signal_id=command.signal_id,
+                        strategy_id=command.strategy_id,
                     ),
                     now=now,
                 )
@@ -535,6 +624,11 @@ class SignalExecutionPlanService:
         """Confirm one leg into ``confirmed_pending`` without ledger writes."""
         plan = self._load_plan(command.plan_id)
         _reject_consolidated_account(plan.account_id)
+        self._verify_plan_guard(
+            plan,
+            account_id=command.account_id,
+            expected_plan_version=command.expected_plan_version,
+        )
         try:
             updated = confirm_pending_leg(
                 plan,
@@ -548,10 +642,21 @@ class SignalExecutionPlanService:
             raise
         return self._save_and_view(updated, expected_version=plan.plan_version)
 
-    def withdraw_confirmation(self, plan_id: str) -> WithdrawConfirmationResult:
+    def withdraw_confirmation(
+        self,
+        plan_id: str,
+        *,
+        account_id: str | None = None,
+        expected_plan_version: int | None = None,
+    ) -> WithdrawConfirmationResult:
         """Clear ``confirmed_pending`` ONLY; zero Manual ledger mutations."""
         plan = self._load_plan(plan_id)
         _reject_consolidated_account(plan.account_id)
+        self._verify_plan_guard(
+            plan,
+            account_id=account_id,
+            expected_plan_version=expected_plan_version,
+        )
         try:
             updated, cleared = withdraw_pending_confirmation(
                 plan,
@@ -569,42 +674,184 @@ class SignalExecutionPlanService:
             cleared_executed_at=cleared.executed_at,
         )
 
+    def stop_remaining(self, command: StopRemainingCommand) -> SignalPlanView:
+        """Stop unconfirmed remaining shares without changing planned_shares."""
+        plan = self._load_plan(command.plan_id)
+        _reject_consolidated_account(plan.account_id)
+        self._verify_plan_guard(
+            plan,
+            account_id=command.account_id,
+            expected_plan_version=command.expected_plan_version,
+        )
+        try:
+            updated = stop_plan_remaining(
+                plan,
+                reason=command.reason,
+                updated_at=self._clock(),
+            )
+        except SignalExecutionPlanError as exc:
+            _raise_plan_error(exc)
+            raise
+        return self._save_and_view(updated, expected_version=plan.plan_version)
+
+    def _find_booked_replay_leg(
+        self,
+        plan: SignalExecutionPlan,
+        command: BookConfirmedLegCommand,
+    ) -> SignalPlanFillLeg | None:
+        raw_key = (command.idempotency_key or "").strip()
+        if not raw_key:
+            return None
+        journal_find = getattr(self._manual_ledger, "find_event_by_key", None)
+        if not callable(journal_find):
+            return None
+        existing_event = journal_find(plan.account_id, raw_key)
+        if not isinstance(existing_event, AccountEvent):
+            return None
+        matched = next(
+            (
+                leg
+                for leg in plan.legs
+                if leg.manual_entry_id == existing_event.event_id
+            ),
+            None,
+        )
+        if matched is None:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' already used by another operation",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if (
+            command.executed_at is not None
+            and command.executed_at.strip()
+            and command.executed_at.strip() != matched.executed_at
+        ):
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on executed_at",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if command.fees != existing_event.fees:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on fees",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if command.tax != existing_event.tax:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on tax",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if (
+            command.trade_date is not None
+            and command.trade_date != existing_event.trade_date
+        ):
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on trade_date",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        return matched
+
+    def _find_reversal_replay_leg(
+        self,
+        plan: SignalExecutionPlan,
+        command: UndoLastBookedLegCommand,
+    ) -> SignalPlanFillLeg | None:
+        raw_key = (command.idempotency_key or "").strip()
+        if not raw_key:
+            return None
+        journal_find = getattr(self._manual_ledger, "find_event_by_key", None)
+        if not callable(journal_find):
+            return None
+        existing_event = journal_find(plan.account_id, raw_key)
+        if not isinstance(existing_event, AccountEvent):
+            return None
+        matched = next(
+            (
+                leg
+                for leg in plan.legs
+                if leg.reversal_entry_id == existing_event.event_id
+            ),
+            None,
+        )
+        if matched is None:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' already used by another operation",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if (
+            command.target_leg_id is not None
+            and command.target_leg_id.strip()
+            and command.target_leg_id.strip() != matched.leg_id
+        ):
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on target_leg_id",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if (
+            command.trade_date is not None
+            and command.trade_date != existing_event.trade_date
+        ):
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on trade_date",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        if command.note and command.note != existing_event.note:
+            raise AppConflictError(
+                f"idempotency_key '{raw_key}' payload mismatch on note",
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+            )
+        return matched
+
     def book_confirmed_leg(
         self, command: BookConfirmedLegCommand
     ) -> BookConfirmedLegResult:
         """Book ``confirmed_pending`` to Manual ledger and append an active leg."""
-        plan = self._load_plan(command.plan_id)
-        _reject_consolidated_account(plan.account_id)
-        if plan.confirmed_pending is None:
-            raise AppConflictError(
-                "no confirmed_pending leg exists to book",
-                code="NO_CONFIRMED_PENDING",
-            )
-        pending = plan.confirmed_pending
-        if command.executed_at is not None and command.executed_at.strip():
-            edited_ts = command.executed_at.strip()
-            try:
-                pending = ConfirmedPendingLeg(
-                    shares=pending.shares,
-                    price=pending.price,
-                    executed_at=edited_ts,
-                    confirmed_at=pending.confirmed_at,
-                )
-            except SignalExecutionPlanError as exc:
-                _raise_plan_error(exc)
-                raise
-            plan = replace(plan, confirmed_pending=pending)
-        next_seq = max((leg.leg_seq for leg in plan.legs), default=0) + 1
-        leg_id = f"{plan.plan_id}:leg:{next_seq}"
-        idem_key = (
-            command.idempotency_key.strip()
-            if command.idempotency_key is not None and command.idempotency_key.strip()
-            else f"signal-plan:{plan.plan_id}:leg:{next_seq}:book"
-        )
-        trade_day = command.trade_date or plan.earliest_executable_date
-        settle_day = command.settlement_date or trade_day
-
         with self._atomic_tx():
+            plan = self._load_plan(command.plan_id)
+            _reject_consolidated_account(plan.account_id)
+            if command.account_id is not None and command.account_id.strip():
+                self._verify_plan_guard(plan, account_id=command.account_id)
+            replayed_leg = self._find_booked_replay_leg(plan, command)
+            if replayed_leg is not None:
+                return BookConfirmedLegResult(
+                    plan=plan,
+                    progress=compute_plan_progress(plan),
+                    booked_leg=replayed_leg,
+                )
+            self._verify_plan_guard(
+                plan,
+                account_id=command.account_id,
+                expected_plan_version=command.expected_plan_version,
+            )
+            if plan.confirmed_pending is None:
+                raise AppConflictError(
+                    "no confirmed_pending leg exists to book",
+                    code="NO_CONFIRMED_PENDING",
+                )
+            pending = plan.confirmed_pending
+            if command.executed_at is not None and command.executed_at.strip():
+                edited_ts = command.executed_at.strip()
+                try:
+                    pending = ConfirmedPendingLeg(
+                        shares=pending.shares,
+                        price=pending.price,
+                        executed_at=edited_ts,
+                        confirmed_at=pending.confirmed_at,
+                    )
+                except SignalExecutionPlanError as exc:
+                    _raise_plan_error(exc)
+                    raise
+                plan = replace(plan, confirmed_pending=pending)
+            next_seq = max((leg.leg_seq for leg in plan.legs), default=0) + 1
+            leg_id = f"{plan.plan_id}:leg:{next_seq}"
+            idem_key = (
+                command.idempotency_key.strip()
+                if command.idempotency_key is not None
+                and command.idempotency_key.strip()
+                else f"signal-plan:{plan.plan_id}:leg:{next_seq}:book"
+            )
+            trade_day = command.trade_date or plan.earliest_executable_date
+            settle_day = command.settlement_date or trade_day
+
             receipt = self._manual_ledger.book_trade(
                 ManualBookTradeRequest(
                     account_id=plan.account_id,
@@ -625,7 +872,8 @@ class SignalExecutionPlanService:
                     planned_target=plan.target_price,
                     risk_1r=plan.risk_1r,
                     tags=command.tags,
-                    signal_id=command.signal_id or plan.plan_id,
+                    signal_id=command.signal_id or plan.signal_id or plan.plan_id,
+                    external_reference=command.external_reference,
                 )
             )
 
@@ -651,30 +899,78 @@ class SignalExecutionPlanService:
         self, command: UndoLastBookedLegCommand
     ) -> UndoLastBookedLegResult:
         """
-        Reverse the last active booked leg via immutable Manual ``REVERSAL`` event.
+        Reverse the target active booked leg via immutable Manual ``REVERSAL`` event.
 
+        Replays identical idempotency_key safely without reversing an earlier leg (R03).
         Refused when ``confirmed_pending`` is non-None (confirmation isolation).
         """
-        plan = self._load_plan(command.plan_id)
-        _reject_consolidated_account(plan.account_id)
-        if plan.confirmed_pending is not None:
-            raise AppConflictError(
-                "cannot undo last booked leg while confirmed_pending awaits booking",
-                code="CONFIRMATION_ISOLATION_VIOLATION",
-            )
-        active_legs = [leg for leg in plan.legs if leg.status == "active"]
-        if not active_legs:
-            raise AppConflictError(
-                "no active booked leg exists to undo",
-                code="NO_ACTIVE_BOOKED_LEG",
-            )
-        target_leg = active_legs[-1]
-        idem_key = (
-            command.idempotency_key.strip()
-            if command.idempotency_key is not None and command.idempotency_key.strip()
-            else f"signal-plan:{plan.plan_id}:leg:{target_leg.leg_seq}:reverse"
-        )
         with self._atomic_tx():
+            plan = self._load_plan(command.plan_id)
+            _reject_consolidated_account(plan.account_id)
+            if command.account_id is not None and command.account_id.strip():
+                self._verify_plan_guard(plan, account_id=command.account_id)
+            replayed_leg = self._find_reversal_replay_leg(plan, command)
+            if replayed_leg is not None:
+                rev_id = replayed_leg.reversal_entry_id or ""
+                restored = RestoredLegDraft(
+                    shares=replayed_leg.shares,
+                    price=replayed_leg.price,
+                    executed_at=replayed_leg.executed_at,
+                    reversed_leg_id=replayed_leg.leg_id,
+                    reversal_entry_id=rev_id,
+                )
+                return UndoLastBookedLegResult(
+                    plan=plan,
+                    progress=compute_plan_progress(plan),
+                    reversed_leg=replayed_leg,
+                    restored_draft=restored,
+                )
+            self._verify_plan_guard(
+                plan,
+                account_id=command.account_id,
+                expected_plan_version=command.expected_plan_version,
+            )
+            if plan.confirmed_pending is not None:
+                raise AppConflictError(
+                    "cannot undo last leg while confirmed_pending awaits booking",
+                    code="CONFIRMATION_ISOLATION_VIOLATION",
+                )
+            active_legs = [leg for leg in plan.legs if leg.status == "active"]
+            if command.target_leg_id is not None and command.target_leg_id.strip():
+                target_id = command.target_leg_id.strip()
+                target_candidate = next(
+                    (leg for leg in plan.legs if leg.leg_id == target_id),
+                    None,
+                )
+                if target_candidate is None:
+                    raise AppNotFoundError(
+                        f"fill leg not found: {target_id}",
+                        code="FILL_LEG_NOT_FOUND",
+                    )
+                if target_candidate.status == "reversed":
+                    raise AppConflictError(
+                        f"fill leg already reversed: {target_id}",
+                        code="FILL_LEG_ALREADY_REVERSED",
+                    )
+                if not active_legs or active_legs[-1].leg_id != target_id:
+                    raise AppConflictError(
+                        f"fill leg {target_id} is not the latest active leg",
+                        code="NON_TAIL_LEG_REVERSAL",
+                    )
+                target_leg = target_candidate
+            else:
+                if not active_legs:
+                    raise AppConflictError(
+                        "no active booked leg exists to undo",
+                        code="NO_ACTIVE_BOOKED_LEG",
+                    )
+                target_leg = active_legs[-1]
+            idem_key = (
+                command.idempotency_key.strip()
+                if command.idempotency_key is not None
+                and command.idempotency_key.strip()
+                else f"signal-plan:{plan.plan_id}:leg:{target_leg.leg_seq}:reverse"
+            )
             rev_receipt = self._manual_ledger.reverse_trade(
                 ManualReverseTradeRequest(
                     account_id=plan.account_id,
@@ -691,6 +987,7 @@ class SignalExecutionPlanService:
                     plan,
                     reversal_entry_id=rev_receipt.event_id,
                     updated_at=self._clock(),
+                    target_leg_id=target_leg.leg_id,
                 )
             except SignalExecutionPlanError as exc:
                 _raise_plan_error(exc)
@@ -704,39 +1001,99 @@ class SignalExecutionPlanService:
             restored_draft=restored,
         )
 
-    def veto_plan(self, plan_id: str) -> SignalPlanView:
-        """Whole-plan veto (blocked if confirmed_pending or booked legs exist)."""
-        plan = self._load_plan(plan_id)
-        _reject_consolidated_account(plan.account_id)
-        try:
-            updated = veto_signal_execution_plan(plan, updated_at=self._clock())
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
-        return self._save_and_view(updated, expected_version=plan.plan_version)
-
-    def unveto_plan(self, plan_id: str) -> SignalPlanView:
-        """Restore a vetoed plan to ``pending`` and clear matching signal vetoes."""
-        plan = self._load_plan(plan_id)
-        _reject_consolidated_account(plan.account_id)
-        try:
-            updated = unveto_signal_execution_plan(plan, updated_at=self._clock())
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
-        view = self._save_and_view(updated, expected_version=plan.plan_version)
-        if self._veto_store is not None:
-            self._veto_store.delete_signal_vetoes(
-                signal_date=date.fromisoformat(plan.signal_date),
-                instrument_id=plan.instrument_id,
-                account_id=plan.account_id,
+    def veto_plan(
+        self,
+        plan_id: str,
+        *,
+        account_id: str | None = None,
+        expected_plan_version: int | None = None,
+        audit: VetoPlanAudit | None = None,
+    ) -> SignalPlanView:
+        """Whole-plan veto atomically persisted with optional ``signal_veto`` row."""
+        with self._atomic_tx():
+            plan = self._load_plan(plan_id)
+            _reject_consolidated_account(plan.account_id)
+            self._verify_plan_guard(
+                plan,
+                account_id=account_id,
+                expected_plan_version=expected_plan_version,
             )
+            try:
+                updated = veto_signal_execution_plan(plan, updated_at=self._clock())
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
+            if self._veto_store is not None and audit and audit.veto_reason_code:
+                self._veto_store.record_signal_veto(
+                    SignalVetoInput(
+                        signal_id=audit.signal_id or plan.signal_id or plan.plan_id,
+                        strategy_id=audit.strategy_id or plan.strategy_id or "manual",
+                        signal_date=date.fromisoformat(plan.signal_date),
+                        instrument_id=plan.instrument_id,
+                        ticker=audit.ticker,
+                        direction=plan.side,
+                        signal_weight=(
+                            float(audit.signal_weight)
+                            if audit.signal_weight is not None
+                            else 0.0
+                        ),
+                        reference_price=float(plan.plan_price),
+                        veto_reason_code=audit.veto_reason_code,
+                        veto_tags=audit.veto_tags,
+                        note=audit.note,
+                        account_id=plan.account_id,
+                    )
+                )
         return view
 
-    def delete_plan(self, plan_id: str) -> bool:
+    def unveto_plan(
+        self,
+        plan_id: str,
+        *,
+        account_id: str | None = None,
+        expected_plan_version: int | None = None,
+    ) -> SignalPlanView:
+        """Atomically restore a vetoed plan and clear its exact scoped signal veto."""
+        with self._atomic_tx():
+            plan = self._load_plan(plan_id)
+            _reject_consolidated_account(plan.account_id)
+            self._verify_plan_guard(
+                plan,
+                account_id=account_id,
+                expected_plan_version=expected_plan_version,
+            )
+            try:
+                updated = unveto_signal_execution_plan(plan, updated_at=self._clock())
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
+            if self._veto_store is not None:
+                self._veto_store.delete_signal_vetoes(
+                    signal_date=date.fromisoformat(plan.signal_date),
+                    instrument_id=plan.instrument_id,
+                    account_id=plan.account_id,
+                    signal_id=plan.signal_id,
+                    strategy_id=plan.strategy_id,
+                )
+        return view
+
+    def delete_plan(
+        self,
+        plan_id: str,
+        *,
+        account_id: str | None = None,
+        expected_plan_version: int | None = None,
+    ) -> bool:
         """Delete an unbooked signal execution plan; refuse plans with booked legs."""
         plan = self._load_plan(plan_id)
         _reject_consolidated_account(plan.account_id)
+        self._verify_plan_guard(
+            plan,
+            account_id=account_id,
+            expected_plan_version=expected_plan_version,
+        )
         if plan.legs:
             raise AppConflictError(
                 f"cannot delete signal plan {plan_id} with booked fill legs",
@@ -813,6 +1170,8 @@ class BatchHoldingRequest:
     instrument_id: int
     market_value: float
     industry: str = "Unclassified"
+    total_shares: int | None = None
+    sellable_shares: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -834,6 +1193,8 @@ class BatchSimulateItemRequest:
     industry: str | None = None
     draft_leg_shares: int | None = None
     draft_leg_price: float | None = None
+    exclude_unconfirmed_remaining: bool = False
+    expected_plan_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -843,6 +1204,7 @@ class BatchSimulateAppRequest:
     items: tuple[BatchSimulateItemRequest, ...]
     account_id: str | None = None
     as_of_date: date | None = None
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     starting_cash: float | None = None
     total_equity: float | None = None
     holdings: tuple[BatchHoldingRequest, ...] | None = None
@@ -862,6 +1224,7 @@ class VetoPreviewAppRequest:
     batch_items: tuple[BatchSimulateItemRequest, ...] = ()
     account_id: str | None = None
     as_of_date: date | None = None
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     starting_cash: float | None = None
     total_equity: float | None = None
     holdings: tuple[BatchHoldingRequest, ...] | None = None
@@ -891,27 +1254,33 @@ class SignalBatchSimulationService:
         *,
         account_id: str,
         as_of_date: date | None,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"],
         ind_map: dict[int, str],
-    ) -> tuple[float, float, tuple[BatchHoldingInput, ...]]:
+    ) -> tuple[Decimal, Decimal, tuple[BatchHoldingInput, ...]]:
+        _reject_consolidated_account(account_id)
         account = self._journal.get_account(account_id)
         if account is None:
             raise AppNotFoundError(
                 f"account not found: {account_id}",
                 code="ACCOUNT_NOT_FOUND",
             )
-        events = self._journal.list_events(account_id)
+        all_events = self._journal.list_events(account_id)
+        if not all_events:
+            return Decimal("0.00"), Decimal("0.00"), ()
+        if as_of_date is not None:
+            cutoff_date = (
+                as_of_date - timedelta(days=1) if phase == PRE_OPEN else as_of_date
+            )
+            effective_as_of = cutoff_date.isoformat()
+            events = tuple(e for e in all_events if e.trade_date <= effective_as_of)
+            clock = QueryClock(as_of_date=as_of_date, phase=phase)
+            val_prices = load_close_prices_on(self._lake_query, clock)
+        else:
+            events = all_events
+            effective_as_of = max(evt.trade_date for evt in all_events)
+            val_prices = {}
         if not events:
-            return 0.0, 0.0, ()
-        effective_as_of = (
-            as_of_date.isoformat()
-            if as_of_date is not None
-            else max(evt.trade_date for evt in events)
-        )
-        val_prices = (
-            load_close_prices_on(self._lake_query, QueryClock.post_close(as_of_date))
-            if as_of_date is not None
-            else {}
-        )
+            return Decimal("0.00"), Decimal("0.00"), ()
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
@@ -923,127 +1292,276 @@ class SignalBatchSimulationService:
                 instrument_id=int(pos.instrument_id),
                 market_value=float(pos.market_value),
                 industry=ind_map.get(int(pos.instrument_id), "Unclassified"),
+                total_shares=int(pos.quantity),
+                sellable_shares=int(pos.available_quantity),
             )
             for pos in snap.positions
         )
-        return float(snap.cash.available), float(snap.total_value), snap_holdings
+        return (
+            snap.cash.available.quantize(Decimal("0.01")),
+            snap.total_value.quantize(Decimal("0.01")),
+            snap_holdings,
+        )
+
+    @staticmethod
+    def _validate_account_base_overrides(
+        *,
+        snap_cash: Decimal,
+        snap_equity: Decimal,
+        starting_cash: float | None,
+        total_equity: float | None,
+        holdings: tuple[BatchHoldingRequest, ...] | None,
+        starting_cash_includes_booked: bool | None,
+    ) -> None:
+        if starting_cash is not None:
+            client_cash = Decimal(str(starting_cash)).quantize(Decimal("0.01"))
+            if client_cash != snap_cash:
+                raise AppConflictError(
+                    "client starting_cash conflicts with server ledger cash "
+                    f"(client={client_cash}, ledger={snap_cash})",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                )
+        if total_equity is not None:
+            client_equity = Decimal(str(total_equity)).quantize(Decimal("0.01"))
+            if client_equity != snap_equity:
+                raise AppConflictError(
+                    "client total_equity conflicts with server ledger equity "
+                    f"(client={client_equity}, ledger={snap_equity})",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                )
+        if holdings is not None:
+            raise AppConflictError(
+                "client holdings override is forbidden in account mode",
+                code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+            )
+        if starting_cash_includes_booked is not None:
+            raise AppConflictError(
+                "starting_cash_includes_booked override forbidden in account mode",
+                code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+            )
 
     def _resolve_portfolio_base(
         self,
         *,
         account_id: str | None,
         as_of_date: date | None,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"],
         starting_cash: float | None,
         total_equity: float | None,
         holdings: tuple[BatchHoldingRequest, ...] | None,
+        starting_cash_includes_booked: bool | None = None,
     ) -> tuple[float, float, tuple[BatchHoldingInput, ...], dict[int, str]]:
         ind_map = (
-            load_industry_map(self._lake_query, QueryClock.post_close(as_of_date))
+            load_industry_map(
+                self._lake_query,
+                QueryClock(as_of_date=as_of_date, phase=phase),
+            )
             if as_of_date is not None
             else {}
         )
-        resolved_cash = starting_cash
-        resolved_equity = total_equity
-        resolved_holdings: tuple[BatchHoldingInput, ...] | None = (
+        if account_id is not None and account_id.strip():
+            # Account mode (R01/R10): strictly derive base from server ledger;
+            # compare with exact 2dp Decimal so even a 0.01 conflict is rejected.
+            snap_cash, snap_equity, snap_holdings = self._hydrate_account_snapshot(
+                account_id=account_id.strip(),
+                as_of_date=as_of_date,
+                phase=phase,
+                ind_map=ind_map,
+            )
+            self._validate_account_base_overrides(
+                snap_cash=snap_cash,
+                snap_equity=snap_equity,
+                starting_cash=starting_cash,
+                total_equity=total_equity,
+                holdings=holdings,
+                starting_cash_includes_booked=starting_cash_includes_booked,
+            )
+            if (
+                snap_equity <= Decimal("0.00")
+                and snap_cash <= Decimal("0.00")
+                and not snap_holdings
+            ):
+                raise AppQueryError(
+                    "account has zero equity and cash; fund account before simulating",
+                    code="ACCOUNT_UNFUNDED",
+                )
+            return float(snap_cash), float(snap_equity), snap_holdings, ind_map
+
+        resolved_holdings: tuple[BatchHoldingInput, ...] = (
             tuple(
                 BatchHoldingInput(
                     instrument_id=h.instrument_id,
                     market_value=h.market_value,
                     industry=h.industry,
+                    total_shares=h.total_shares,
+                    sellable_shares=h.sellable_shares,
                 )
                 for h in holdings
             )
             if holdings is not None
-            else None
+            else ()
         )
-
-        if account_id is not None and (
-            resolved_cash is None
-            or resolved_equity is None
-            or resolved_holdings is None
-        ):
-            snap_cash, snap_equity, snap_holdings = self._hydrate_account_snapshot(
-                account_id=account_id,
-                as_of_date=as_of_date,
-                ind_map=ind_map,
-            )
-            resolved_cash = snap_cash if resolved_cash is None else resolved_cash
-            resolved_equity = (
-                snap_equity if resolved_equity is None else resolved_equity
-            )
-            resolved_holdings = (
-                snap_holdings if resolved_holdings is None else resolved_holdings
-            )
-
-        if resolved_cash is None:
+        if starting_cash is None:
             raise AppQueryError(
                 "starting_cash or account_id is required",
                 code="BATCH_SIMULATE_INVALID",
             )
-        final_holdings = () if resolved_holdings is None else resolved_holdings
         final_equity = (
-            resolved_equity
-            if resolved_equity is not None
-            else resolved_cash + sum(h.market_value for h in final_holdings)
+            total_equity
+            if total_equity is not None
+            else starting_cash + sum(h.market_value for h in resolved_holdings)
         )
         if final_equity <= 0.0:
             raise AppQueryError(
                 "total_equity must be positive",
                 code="BATCH_SIMULATE_INVALID",
             )
-        return resolved_cash, final_equity, final_holdings, ind_map
+        return starting_cash, final_equity, resolved_holdings, ind_map
+
+    @staticmethod
+    def _validate_plan_item_identity(
+        item: BatchSimulateItemRequest,
+        rec: SignalExecutionPlanRecord,
+        account_id: str | None,
+    ) -> None:
+        if not (account_id is not None and account_id.strip()):
+            raise AppConflictError(
+                f"persisted signal plan {rec.plan_id} requires matching account_id",
+                code="SIGNAL_PLAN_ACCOUNT_MISMATCH",
+            )
+        if rec.account_id != account_id.strip():
+            raise AppConflictError(
+                f"signal plan {rec.plan_id} belongs to account "
+                f"{rec.account_id}, not {account_id.strip()}",
+                code="SIGNAL_PLAN_ACCOUNT_MISMATCH",
+            )
+        if (
+            item.expected_plan_version is not None
+            and rec.plan_version != item.expected_plan_version
+        ):
+            raise AppConflictError(
+                f"signal plan {rec.plan_id} version conflict: "
+                f"expected {item.expected_plan_version}, actual {rec.plan_version}",
+                code="SIGNAL_PLAN_VERSION_CONFLICT",
+            )
+        if item.instrument_id is not None and item.instrument_id != rec.instrument_id:
+            raise AppConflictError(
+                f"signal plan {rec.plan_id} instrument mismatch",
+                code="SIGNAL_PLAN_IDENTITY_CONFLICT",
+            )
+        if item.side is not None and item.side != rec.side:
+            raise AppConflictError(
+                f"signal plan {rec.plan_id} side mismatch",
+                code="SIGNAL_PLAN_IDENTITY_CONFLICT",
+            )
+
+    @staticmethod
+    def _check_sellable_availability(
+        *,
+        plan: SignalExecutionPlan,
+        eff_unbooked: int,
+        account_id: str | None,
+        as_of_date: date | None,
+        holdings: tuple[BatchHoldingInput, ...],
+    ) -> None:
+        if plan.side != "sell" or eff_unbooked <= 0:
+            return
+        holding = next(
+            (h for h in holdings if h.instrument_id == plan.instrument_id),
+            None,
+        )
+        # EOD evaluation before earliest_executable_date settles T+1.
+        before_exec_date = (
+            as_of_date is not None
+            and as_of_date.isoformat() < plan.earliest_executable_date
+        )
+        if holding is None:
+            avail: int | None = 0
+        elif before_exec_date:
+            avail = holding.total_shares
+        else:
+            avail = holding.sellable_shares
+        if avail is not None and eff_unbooked > avail:
+            raise AppConflictError(
+                f"account {account_id} holds only {avail} sellable shares of "
+                f"instrument {plan.instrument_id}, cannot sell {eff_unbooked}",
+                code="INSUFFICIENT_SELLABLE_POSITION",
+            )
 
     def _hydrate_item(
         self,
         item: BatchSimulateItemRequest,
         *,
+        account_id: str | None,
+        as_of_date: date | None,
+        holdings: tuple[BatchHoldingInput, ...],
         ind_map: dict[int, str],
         inst_meta: dict[int, tuple[str, str]],
     ) -> BatchSignalItemInput:
         if item.plan_id is not None:
             rec = self._plan_store.get_plan(item.plan_id)
-            if rec is not None:
-                plan = _record_to_domain(rec)
-                progress = compute_plan_progress(plan)
-                ts_code, name = inst_meta.get(plan.instrument_id, ("", ""))
-                confirmed_px = (
-                    float(plan.confirmed_pending.price)
-                    if plan.confirmed_pending is not None
-                    else None
+            if rec is None:
+                # R02/R09: NEVER fall back to ad-hoc qty/price on invalid plan_id.
+                raise AppNotFoundError(
+                    f"signal execution plan not found: {item.plan_id}",
+                    code="SIGNAL_PLAN_NOT_FOUND",
                 )
-                return BatchSignalItemInput(
-                    plan_id=plan.plan_id,
-                    instrument_id=plan.instrument_id,
-                    ticker=item.ticker or ts_code,
-                    name=item.name or name,
-                    side=plan.side,
-                    planned_shares=plan.planned_shares,
-                    booked_shares=progress.booked_shares,
-                    confirmed_pending_shares=progress.confirmed_pending_shares,
-                    confirmed_pending_price=confirmed_px,
-                    remaining_unconfirmed_shares=progress.remaining_shares,
-                    plan_price=(
-                        item.plan_price
-                        if item.plan_price is not None
-                        else float(plan.plan_price)
-                    ),
-                    stop_price=(
-                        item.stop_price
-                        if item.stop_price is not None
-                        else (
-                            float(plan.stop_price)
-                            if plan.stop_price is not None
-                            else None
-                        )
-                    ),
-                    industry=(
-                        item.industry
-                        if item.industry is not None
-                        else ind_map.get(plan.instrument_id, "Unclassified")
-                    ),
-                    draft_leg_shares=item.draft_leg_shares,
-                    draft_leg_price=item.draft_leg_price,
-                )
+            self._validate_plan_item_identity(item, rec, account_id)
+            plan = _record_to_domain(rec)
+            progress = compute_plan_progress(plan)
+            eff_unbooked = progress.confirmed_pending_shares + (
+                0
+                if item.exclude_unconfirmed_remaining
+                else progress.actionable_remaining_shares
+            )
+            self._check_sellable_availability(
+                plan=plan,
+                eff_unbooked=eff_unbooked,
+                account_id=account_id,
+                as_of_date=as_of_date,
+                holdings=holdings,
+            )
+            ticker, name = inst_meta.get(plan.instrument_id, ("", ""))
+            confirmed_px = (
+                float(plan.confirmed_pending.price)
+                if plan.confirmed_pending is not None
+                else None
+            )
+            return BatchSignalItemInput(
+                plan_id=plan.plan_id,
+                instrument_id=plan.instrument_id,
+                ticker=item.ticker or ticker,
+                name=item.name or name,
+                side=plan.side,
+                planned_shares=plan.planned_shares,
+                booked_shares=progress.booked_shares,
+                confirmed_pending_shares=progress.confirmed_pending_shares,
+                confirmed_pending_price=confirmed_px,
+                remaining_unconfirmed_shares=progress.remaining_shares,
+                plan_price=(
+                    item.plan_price
+                    if item.plan_price is not None
+                    else float(plan.plan_price)
+                ),
+                stop_price=(
+                    item.stop_price
+                    if item.stop_price is not None
+                    else (
+                        float(plan.stop_price) if plan.stop_price is not None else None
+                    )
+                ),
+                industry=(
+                    item.industry
+                    if item.industry is not None
+                    else ind_map.get(plan.instrument_id, "Unclassified")
+                ),
+                draft_leg_shares=item.draft_leg_shares,
+                draft_leg_price=item.draft_leg_price,
+                exclude_unconfirmed_remaining=(
+                    item.exclude_unconfirmed_remaining
+                    or progress.actionable_remaining_shares == 0
+                ),
+            )
 
         if (
             item.instrument_id is None
@@ -1063,11 +1581,11 @@ class SignalBatchSimulationService:
             if item.remaining_unconfirmed_shares is not None
             else item.planned_shares - booked - confirmed
         )
-        ts_code, name = inst_meta.get(item.instrument_id, ("", ""))
+        ticker, name = inst_meta.get(item.instrument_id, ("", ""))
         return BatchSignalItemInput(
-            plan_id=item.plan_id,
+            plan_id=None,
             instrument_id=item.instrument_id,
-            ticker=item.ticker or ts_code,
+            ticker=item.ticker or ticker,
             name=item.name or name,
             side=item.side,
             planned_shares=item.planned_shares,
@@ -1084,6 +1602,7 @@ class SignalBatchSimulationService:
             ),
             draft_leg_shares=item.draft_leg_shares,
             draft_leg_price=item.draft_leg_price,
+            exclude_unconfirmed_remaining=item.exclude_unconfirmed_remaining,
         )
 
     def _instrument_meta_map(self) -> dict[int, tuple[str, str]]:
@@ -1097,13 +1616,22 @@ class SignalBatchSimulationService:
         cash, equity, holdings, ind_map = self._resolve_portfolio_base(
             account_id=request.account_id,
             as_of_date=request.as_of_date,
+            phase=request.phase,
             starting_cash=request.starting_cash,
             total_equity=request.total_equity,
             holdings=request.holdings,
+            starting_cash_includes_booked=request.starting_cash_includes_booked,
         )
         inst_meta = self._instrument_meta_map()
         hydrated_items = tuple(
-            self._hydrate_item(item, ind_map=ind_map, inst_meta=inst_meta)
+            self._hydrate_item(
+                item,
+                account_id=request.account_id,
+                as_of_date=request.as_of_date,
+                holdings=holdings,
+                ind_map=ind_map,
+                inst_meta=inst_meta,
+            )
             for item in request.items
         )
         try:
@@ -1117,7 +1645,11 @@ class SignalBatchSimulationService:
                     focus_instrument_id=request.focus_instrument_id,
                     single_risk_1r_budget_pct=request.single_risk_1r_budget_pct,
                     max_industry_weight=request.max_industry_weight,
-                    starting_cash_includes_booked=request.starting_cash_includes_booked,
+                    starting_cash_includes_booked=(
+                        None
+                        if request.account_id is not None
+                        else request.starting_cash_includes_booked
+                    ),
                 )
             )
         except ValueError as exc:
@@ -1128,16 +1660,29 @@ class SignalBatchSimulationService:
         cash, equity, holdings, ind_map = self._resolve_portfolio_base(
             account_id=request.account_id,
             as_of_date=request.as_of_date,
+            phase=request.phase,
             starting_cash=request.starting_cash,
             total_equity=request.total_equity,
             holdings=request.holdings,
         )
         inst_meta = self._instrument_meta_map()
         hydrated_target = self._hydrate_item(
-            request.target, ind_map=ind_map, inst_meta=inst_meta
+            request.target,
+            account_id=request.account_id,
+            as_of_date=request.as_of_date,
+            holdings=holdings,
+            ind_map=ind_map,
+            inst_meta=inst_meta,
         )
         hydrated_batch = tuple(
-            self._hydrate_item(item, ind_map=ind_map, inst_meta=inst_meta)
+            self._hydrate_item(
+                item,
+                account_id=request.account_id,
+                as_of_date=request.as_of_date,
+                holdings=holdings,
+                ind_map=ind_map,
+                inst_meta=inst_meta,
+            )
             for item in request.batch_items
         )
         try:

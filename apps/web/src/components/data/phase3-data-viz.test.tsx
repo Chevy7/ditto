@@ -203,7 +203,7 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(mainRes.risk1r).toBeCloseTo(2480, 4);
 		expect(mainRes.rewardRiskRatio).toBeCloseTo(2.5, 4);
 
-		// STAR board 688*: floor 200 (and < 200 rounds to 0)
+		// STAR board 688*: min 200, step 1 (0 when raw < 200; 250 stays 250; 199 -> 0; 201 -> 201)
 		const starRes = computeLocalPreTrade1R({
 			totalCapital: 250_000,
 			riskPct: 0.01,
@@ -213,7 +213,43 @@ describe("Phase 3 semantic data components (B1)", () => {
 		});
 		expect(starRes.isStarBoard).toBe(true);
 		expect(starRes.lotStep).toBe(200);
-		expect(starRes.suggestedShares).toBe(200);
+		expect(starRes.suggestedShares).toBe(250);
+
+		const star199 = computeLocalPreTrade1R({
+			totalCapital: 199_000,
+			riskPct: 0.01,
+			entryPrice: 100,
+			stopPrice: 90,
+			instrumentCode: "688981.SH",
+		});
+		expect(star199.suggestedShares).toBe(0);
+
+		const star200 = computeLocalPreTrade1R({
+			totalCapital: 200_000,
+			riskPct: 0.01,
+			entryPrice: 100,
+			stopPrice: 90,
+			instrumentCode: "688981.SH",
+		});
+		expect(star200.suggestedShares).toBe(200);
+
+		const star201 = computeLocalPreTrade1R({
+			totalCapital: 201_000,
+			riskPct: 0.01,
+			entryPrice: 100,
+			stopPrice: 90,
+			instrumentCode: "688981.SH",
+		});
+		expect(star201.suggestedShares).toBe(201);
+
+		const bse101 = computeLocalPreTrade1R({
+			totalCapital: 101_000,
+			riskPct: 0.01,
+			entryPrice: 50,
+			stopPrice: 40,
+			instrumentCode: "830799.BJ",
+		});
+		expect(bse101.suggestedShares).toBe(101);
 
 		const starZero = computeLocalPreTrade1R({
 			totalCapital: 100_000,
@@ -224,7 +260,7 @@ describe("Phase 3 semantic data components (B1)", () => {
 		});
 		expect(starZero.suggestedShares).toBe(0);
 
-		// STAR CDR 689* also uses 200-share lot step matching backend position_sizing.py
+		// STAR CDR 689* also uses min 200 / step 1 matching backend position_sizing.py
 		const starCdr = computeLocalPreTrade1R({
 			totalCapital: 250_000,
 			riskPct: 0.01,
@@ -234,7 +270,7 @@ describe("Phase 3 semantic data components (B1)", () => {
 		});
 		expect(starCdr.isStarBoard).toBe(true);
 		expect(starCdr.lotStep).toBe(200);
-		expect(starCdr.suggestedShares).toBe(200);
+		expect(starCdr.suggestedShares).toBe(250);
 
 		const onCalculateServer = vi.fn();
 		const onApplyToOrder = vi.fn();

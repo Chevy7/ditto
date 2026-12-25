@@ -653,6 +653,7 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
     @dataclass(frozen=True)
     class _FakeRun:
         strategy_id: str
+        config_json: str = ""
 
     facade = MagicMock()
     facade.get_run.side_effect = lambda rid: _FakeRun(strategy_id=f"s-{rid}")

@@ -43,11 +43,15 @@ __all__ = [
     "SignalPlanListResponse",
     "SignalPlanProgressResponse",
     "SinglePositionRiskCheckResponse",
+    "StopSignalPlanRemainingRequest",
     "UndoLastSignalPlanLegRequest",
     "UndoLastSignalPlanLegResponse",
+    "UnvetoSignalPlanRequest",
     "UpsertSignalPlanRequest",
     "VetoPreviewRequest",
     "VetoPreviewResponse",
+    "VetoSignalPlanRequest",
+    "WithdrawSignalPlanConfirmRequest",
     "WithdrawSignalPlanConfirmResponse",
 ]
 
@@ -108,6 +112,9 @@ class SignalPlanProgressResponse(BaseModel):
     total_leg_count: int
     progress_label: str
     status: SignalPlanStatusLiteral
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    actionable_remaining_shares: int = 0
 
 
 class SignalPlanDetailResponse(BaseModel):
@@ -134,6 +141,11 @@ class SignalPlanDetailResponse(BaseModel):
     progress: SignalPlanProgressResponse
     created_at: datetime = Field(strict=False)
     updated_at: datetime = Field(strict=False)
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    stopped_at: datetime | None = Field(default=None, strict=False)
 
 
 class SignalPlanListResponse(BaseModel):
@@ -162,6 +174,8 @@ class UpsertSignalPlanRequest(BaseModel):
     target_price: Decimal | None = Field(default=None, gt=0, strict=False)
     risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
     status: Literal["pending", "blocked"] = "pending"
+    signal_id: str | None = Field(default=None, min_length=1, max_length=256)
+    strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ConfirmSignalPlanLegRequest(BaseModel):
@@ -172,6 +186,52 @@ class ConfirmSignalPlanLegRequest(BaseModel):
     shares: int = Field(gt=0)
     price: Decimal = Field(gt=0, strict=False)
     executed_at: str = Field(pattern=r"^\d{2}:\d{2}:\d{2}$")
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+
+
+class WithdrawSignalPlanConfirmRequest(BaseModel):
+    """Optional ownership/version guards when withdrawing ``confirmed_pending``."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+
+
+class StopSignalPlanRemainingRequest(BaseModel):
+    """Stop executing unconfirmed remaining shares without changing planned_shares."""
+
+    model_config = _REQUEST_CONFIG
+
+    reason: str = Field(min_length=1, max_length=500)
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+
+
+class VetoSignalPlanRequest(BaseModel):
+    """Optional ownership/version guards & atomic ``signal_veto`` payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+    signal_id: str | None = Field(default=None, min_length=1, max_length=256)
+    strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    signal_weight: float | None = Field(default=None, ge=0.0, strict=False)
+    veto_reason_code: str | None = Field(default=None, min_length=1, max_length=128)
+    veto_tags: list[str] = Field(default_factory=list, max_length=16)
+    note: str = Field(default="", max_length=2000)
+    ticker: str = Field(default="", max_length=32)
+
+
+class UnvetoSignalPlanRequest(BaseModel):
+    """Optional ownership/version guards when unvetoing a signal plan."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
 
 
 class WithdrawSignalPlanConfirmResponse(BaseModel):
@@ -199,6 +259,9 @@ class BookSignalPlanLegRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=16)
     signal_id: str | None = Field(default=None, min_length=1, max_length=256)
     executed_at: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}:\d{2}$")
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+    external_reference: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class BookSignalPlanLegResponse(BaseModel):
@@ -211,7 +274,7 @@ class BookSignalPlanLegResponse(BaseModel):
 
 
 class UndoLastSignalPlanLegRequest(BaseModel):
-    """Reverse the last active booked leg via immutable Manual ``REVERSAL`` event."""
+    """Reverse the target active booked leg via immutable Manual ``REVERSAL`` event."""
 
     model_config = _REQUEST_CONFIG
 
@@ -219,6 +282,9 @@ class UndoLastSignalPlanLegRequest(BaseModel):
     trade_date: date | None = Field(default=None, strict=False)
     settlement_date: date | None = Field(default=None, strict=False)
     note: str = Field(default="", max_length=2000)
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_plan_version: int | None = Field(default=None, ge=1)
+    target_leg_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class RestoredLegDraftResponse(BaseModel):
@@ -367,6 +433,8 @@ class BatchSignalItemRequest(BaseModel):
     industry: str | None = Field(default=None, max_length=128)
     draft_leg_shares: int | None = Field(default=None, ge=0)
     draft_leg_price: float | None = Field(default=None, gt=0.0, strict=False)
+    exclude_unconfirmed_remaining: bool = False
+    expected_plan_version: int | None = Field(default=None, ge=1)
 
 
 class BatchSimulateRequest(BaseModel):
@@ -376,6 +444,7 @@ class BatchSimulateRequest(BaseModel):
 
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
     holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)
@@ -522,6 +591,7 @@ class VetoPreviewRequest(BaseModel):
     )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
     holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)

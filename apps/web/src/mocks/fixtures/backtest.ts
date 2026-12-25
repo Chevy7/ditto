@@ -23,6 +23,7 @@ export const mockBacktestRuns: RunResponse[] = [
 		current_step: "completed",
 		completed_days: 244,
 		total_days: 244,
+		missing_artifacts: [],
 	},
 	{
 		run_id: "bt-002",
@@ -39,6 +40,7 @@ export const mockBacktestRuns: RunResponse[] = [
 		current_step: "walk-forward fold 3",
 		completed_days: 128,
 		total_days: 200,
+		missing_artifacts: [],
 	},
 	{
 		run_id: "bt-003",
@@ -55,6 +57,7 @@ export const mockBacktestRuns: RunResponse[] = [
 		current_step: "data readiness",
 		completed_days: 0,
 		total_days: 244,
+		missing_artifacts: [],
 	},
 ];
 

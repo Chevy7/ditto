@@ -162,12 +162,17 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 
 	const getPlanForSignal = useCallback(
 		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
-			const exact = plansProgress.plans.find(
-				(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date,
+			// C1.1/R02: Strictly match by (instrument_id, signal_date) and strategy when present;
+			// never fall back across dates or sibling strategies.
+			const exactWithStrategy = plansProgress.plans.find(
+				(p) =>
+					p.instrument_id === row.instrument_id &&
+					p.signal_date === row.signal_date &&
+					(!p.strategy_id || p.strategy_id === row.strategy_id),
 			);
-			return exact ?? plansProgress.byInstrumentId.get(row.instrument_id) ?? null;
+			return exactWithStrategy ?? null;
 		},
-		[plansProgress.byInstrumentId, plansProgress.plans],
+		[plansProgress.plans],
 	);
 
 	const selectedSignal = useMemo(
@@ -197,6 +202,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		activeManualAccountName,
 		manualLedgerTotalValue: Number(manualLedgerQuery.data?.snapshot.total_value ?? 0),
 		manualLedgerAvailableCash: Number(manualLedgerQuery.data?.snapshot.cash.available ?? 0),
+		hasManualLedger: Boolean(manualLedgerQuery.data?.snapshot),
 		baseSignals,
 		selectedSignal,
 		onSelectSignalId: setSelectedSignalId,
@@ -430,6 +436,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		handleDownloadBasketCsv: basket.handleDownloadBasketCsv,
 		handleCopyBasketClipboard: basket.handleCopyBasketClipboard,
 		batchSelectedIds: basket.batchSelectedIds,
+		excludeRemainingInstrumentIds: basket.excludeRemainingInstrumentIds,
+		toggleExcludeRemaining: basket.toggleExcludeRemaining,
 		selectedBatchItems: basket.selectedBatchItems,
 		toggleBatchSelection: basket.toggleBatchSelection,
 		buildBatchItemForRow: basket.buildBatchItemForRow,

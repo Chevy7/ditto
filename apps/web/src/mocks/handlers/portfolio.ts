@@ -466,6 +466,7 @@ export const portfolioHandlers: RequestHandler[] = [
 								warnings: [],
 							},
 						],
+				ambiguous_count: 0,
 			} satisfies StatementImportPreviewResponse,
 		});
 	}),
@@ -680,6 +681,10 @@ export const portfolioHandlers: RequestHandler[] = [
 						post_buy_weight: "0.250000",
 					},
 				],
+				asset_class: "stock",
+				min_buy_qty: 100,
+				buy_step_qty: 100,
+				price_increment: "0.01",
 			} satisfies PreTrade1RResponse,
 		});
 	}),
@@ -956,6 +961,8 @@ export const portfolioHandlers: RequestHandler[] = [
 				],
 				trade_count: 1,
 				r_sample_count: 1,
+				mae_mfe_sample_count: 1,
+				veto_records: [],
 			} satisfies ReviewCockpitResponse,
 		});
 	}),
@@ -993,6 +1000,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						signal_id: "sig-20261015-600519",
 						tags: ["PA_BOS_Retest"],
 						attachment_refs: [],
+						note: "",
 					},
 				],
 				overlays_by_instrument: [],
@@ -1433,6 +1441,11 @@ export const portfolioHandlers: RequestHandler[] = [
 						threshold: 3.0,
 					},
 				],
+				funding_state: "funded_positive_cash",
+				available_cash_cny: 44640,
+				ledger_event_count: 3,
+				ledger_hash: "mock-hash",
+				realized_drawdown_min_days: 20,
 			} satisfies PortfolioRiskOverviewResponse,
 		});
 	}),

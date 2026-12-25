@@ -362,7 +362,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
     try:
         buys = [
             {
-                "plan_id": "buy-smic",
                 "instrument_id": 688981,
                 "ticker": "688981.SH",
                 "name": "中芯国际",
@@ -374,7 +373,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "industry": "电子",
             },
             {
-                "plan_id": "buy-other",
                 "instrument_id": 600519,
                 "ticker": "600519.SH",
                 "name": "贵州茅台",
@@ -386,7 +384,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "industry": "食品饮料",
             },
         ]
-        # 95,640 + 159,708 = 255,348 exact V15 total buys
+        # 95,640 + 159,708 = 255,348 V15 total buys (hypothetical, plan_id=None)
         r_sim = client.post(
             "/api/v1/portfolio/signals/batch-simulate",
             json={
@@ -402,7 +400,6 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                 "items": [
                     *buys,
                     {
-                        "plan_id": "plan-will-700",
                         "instrument_id": 603501,
                         "ticker": "603501.SH",
                         "name": "韦尔股份",
@@ -415,7 +412,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                         "industry": "电子",
                     },
                 ],
-                "focus_plan_id": "plan-will-700",
+                "focus_instrument_id": 603501,
             },
         )
         assert r_sim.status_code == 200, r_sim.text
@@ -428,14 +425,14 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         will_opt = next(
             o
             for o in data["leave_one_out_cash_options"]
-            if o["plan_id"] == "plan-will-700"
+            if o["instrument_id"] == 603501
         )
         assert will_opt["removable_shares"] == 400
         assert will_opt["cash_after_removing"] == pytest.approx(29760.0, abs=0.01)
         assert will_opt["is_shortfall"] is False
 
         smic_risk = next(
-            r for r in data["single_position_risks"] if r["plan_id"] == "buy-smic"
+            r for r in data["single_position_risks"] if r["instrument_id"] == 688981
         )
         assert smic_risk["risk_1r_rate"] == pytest.approx(0.010012, abs=1e-7)
         assert float(smic_risk["risk_1r_excess_cny"]) == pytest.approx(12.0, abs=0.01)

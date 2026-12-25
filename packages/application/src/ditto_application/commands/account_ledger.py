@@ -356,7 +356,7 @@ class StatementPreviewRow:
     """One parsed statement item preview with idempotent deduplication status."""
 
     row_numbers: tuple[int, ...]
-    status: Literal["new", "duplicate", "conflict"]
+    status: Literal["new", "duplicate", "conflict", "ambiguous_match"]
     event_type: str
     trade_date: str
     executed_at: str | None
@@ -374,6 +374,8 @@ class StatementPreviewRow:
     business_fingerprint: str
     idempotency_key: str
     warnings: tuple[str, ...] = ()
+    fee_diff_cny: Decimal | None = None
+    matched_event_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +400,7 @@ class StatementImportPreviewResult:
     errors: tuple[CsvImportErrorRow, ...]
     warnings: tuple[str, ...]
     broker_template: BrokerTemplate = "ditto_csv"
+    ambiguous_count: int = 0
 
 
 def _reject_consolidated_write(account_id: str) -> None:
@@ -630,16 +633,116 @@ class ManualAccountCommandHandler:
             reverses_event_id=target.event_id,
         )
 
+    @staticmethod
+    def _match_cross_channel_trade(
+        candidate: AccountEvent,
+        active_events: Sequence[AccountEvent],
+    ) -> tuple[
+        Literal["new", "duplicate", "conflict", "ambiguous_match"],
+        AccountEvent | None,
+        Decimal | None,
+        str | None,
+    ]:
+        if candidate.event_type not in {AccountEventType.BUY, AccountEventType.SELL}:
+            return "new", None, None, None
+        cand_ext = (candidate.external_reference or "").strip()
+        if cand_ext:
+            for existing in active_events:
+                if (existing.external_reference or "").strip() != cand_ext:
+                    continue
+                core_match = (
+                    existing.event_type is candidate.event_type
+                    and existing.trade_date == candidate.trade_date
+                    and existing.instrument_id == candidate.instrument_id
+                    and existing.quantity == candidate.quantity
+                    and existing.price == candidate.price
+                )
+                fee_diff = (candidate.fees + candidate.tax) - (
+                    existing.fees + existing.tax
+                )
+                if core_match:
+                    warn = f"已按 external_reference={cand_ext} 跨渠道去重" + (
+                        f" (税费差 {fee_diff:+.2f} CNY, 请核对)"
+                        if fee_diff != Decimal("0")
+                        else ""
+                    )
+                    return "duplicate", existing, fee_diff, warn
+                return (
+                    "conflict",
+                    existing,
+                    fee_diff,
+                    f"external_reference={cand_ext} 与已有成交核心字段冲突",
+                )
+            return "new", None, None, None
+
+        for existing in active_events:
+            if existing.source is AccountEventSource.FILE_IMPORT:
+                continue
+            if (
+                existing.event_type is candidate.event_type
+                and existing.trade_date == candidate.trade_date
+                and existing.instrument_id == candidate.instrument_id
+                and existing.quantity == candidate.quantity
+                and existing.price == candidate.price
+            ):
+                fee_diff = (candidate.fees + candidate.tax) - (
+                    existing.fees + existing.tax
+                )
+                warn = (
+                    f"疑似与已有非交割单成交 {existing.event_id} 重复 "
+                    f"(缺少 external_reference, 税费差 {fee_diff:+.2f} CNY, "
+                    "请人工确认)"
+                )
+                return "ambiguous_match", existing, fee_diff, warn
+        return "new", None, None, None
+
+    def _resolve_preview_dedup(
+        self,
+        *,
+        ev: AccountEvent,
+        existing: AccountEvent | None,
+        idempotency_key: str,
+        active_events: Sequence[AccountEvent],
+        row_warnings: list[str],
+    ) -> tuple[
+        Literal["new", "duplicate", "conflict", "ambiguous_match"],
+        AccountEvent | None,
+        str | None,
+        str | None,
+        Decimal | None,
+    ]:
+        if existing is not None:
+            if existing.event_hash == ev.event_hash:
+                return "duplicate", None, None, existing.event_id, None
+            conflict_msg = f"idempotency_key payload conflict: {idempotency_key}"
+            row_warnings.append(conflict_msg)
+            return "conflict", None, conflict_msg, existing.event_id, None
+
+        cross_status, matched, fee_diff, cross_warn = self._match_cross_channel_trade(
+            ev, active_events
+        )
+        if cross_warn is not None:
+            row_warnings.append(cross_warn)
+        conflict_msg = (
+            cross_warn if cross_status in {"conflict", "ambiguous_match"} else None
+        )
+        new_ev = ev if cross_status == "new" else None
+        matched_id = matched.event_id if matched is not None else None
+        fee_diff_cny = fee_diff if matched is not None else None
+        return cross_status, new_ev, conflict_msg, matched_id, fee_diff_cny
+
     def _evaluate_preview_item(
         self,
         *,
         account: AccountDefinition,
         item: ParsedStatementItem,
         now: datetime,
+        active_events: Sequence[AccountEvent] = (),
     ) -> tuple[
         StatementPreviewRow | None,
         AccountEvent | None,
         CsvImportErrorRow | None,
+        str | None,
         str | None,
     ]:
         manual_inp = _parsed_to_manual_input(item.event)
@@ -686,23 +789,18 @@ class ManualAccountCommandHandler:
             )
         except (AppCommandError, AccountLedgerError, ValueError) as exc:
             err = CsvImportErrorRow(row_number=item.row_numbers[0], reason=str(exc))
-            return None, None, err, None
+            return None, None, err, None, None
 
         row_warnings = list(item.warnings)
-        conflict_msg: str | None = None
-        new_ev: AccountEvent | None = None
-        if existing is not None:
-            if existing.event_hash == ev.event_hash:
-                row_status: Literal["new", "duplicate", "conflict"] = "duplicate"
-            else:
-                row_status = "conflict"
-                conflict_msg = (
-                    f"idempotency_key payload conflict: {manual_inp.idempotency_key}"
-                )
-                row_warnings.append(conflict_msg)
-        else:
-            row_status = "new"
-            new_ev = ev
+        row_status, new_ev, conflict_msg, matched_event_id, fee_diff_cny = (
+            self._resolve_preview_dedup(
+                ev=ev,
+                existing=existing,
+                idempotency_key=manual_inp.idempotency_key,
+                active_events=active_events,
+                row_warnings=row_warnings,
+            )
+        )
 
         preview_row = StatementPreviewRow(
             row_numbers=item.row_numbers,
@@ -724,8 +822,10 @@ class ManualAccountCommandHandler:
             business_fingerprint=item.business_fingerprint,
             idempotency_key=manual_inp.idempotency_key,
             warnings=tuple(row_warnings),
+            fee_diff_cny=fee_diff_cny,
+            matched_event_id=matched_event_id,
         )
-        return preview_row, new_ev, None, conflict_msg
+        return preview_row, new_ev, None, conflict_msg, matched_event_id
 
     def preview_statement_import(
         self,
@@ -795,15 +895,22 @@ class ManualAccountCommandHandler:
         errors.extend(
             CsvImportErrorRow(row_number=rn, reason=msg) for rn, msg in cb_errors
         )
+        suppressed, _replaced = resolve_control_state(existing_events)
+        active_events = tuple(
+            ev for ev in existing_events if ev.event_id not in suppressed
+        )
         warnings = list(parsed.warnings)
         candidate_new_events: list[AccountEvent] = []
-        counts = {"new": 0, "duplicate": 0, "conflict": 0}
+        counts = {"new": 0, "duplicate": 0, "conflict": 0, "ambiguous_match": 0}
 
         for item in resolved_items:
-            p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
-                account=account,
-                item=item,
-                now=now,
+            p_row, new_ev, err_row, conflict_msg, _matched_id = (
+                self._evaluate_preview_item(
+                    account=account,
+                    item=item,
+                    now=now,
+                    active_events=active_events,
+                )
             )
             if err_row is not None:
                 errors.append(err_row)
@@ -831,7 +938,12 @@ class ManualAccountCommandHandler:
                 rebuild_ok = False
                 warnings.append(f"账本预演校验失败: {exc}")
 
-        can_commit = rebuild_ok and counts["conflict"] == 0 and len(errors) == 0
+        can_commit = (
+            rebuild_ok
+            and counts["conflict"] == 0
+            and counts["ambiguous_match"] == 0
+            and len(errors) == 0
+        )
         return StatementImportPreviewResult(
             account_id=account_id,
             parser_format_used=parsed.parser_name,
@@ -851,6 +963,7 @@ class ManualAccountCommandHandler:
             items=tuple(preview_rows),
             errors=tuple(errors),
             warnings=tuple(dict.fromkeys(warnings)),
+            ambiguous_count=counts["ambiguous_match"],
         )
 
     def import_csv(
@@ -990,18 +1103,26 @@ class ManualAccountCommandHandler:
         candidate_new_events: list[AccountEvent] = []
         replayed_event_ids: list[str] = []
         seen_in_batch: dict[str, AccountEvent] = {}
+        existing_events = tuple(self._journal.list_events(account.account_id))
+        suppressed, _replaced = resolve_control_state(existing_events)
+        active_events = tuple(
+            ev for ev in existing_events if ev.event_id not in suppressed
+        )
 
         for item in resolved_items:
-            p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
-                account=account,
-                item=item,
-                now=now,
+            p_row, new_ev, err_row, conflict_msg, matched_id = (
+                self._evaluate_preview_item(
+                    account=account,
+                    item=item,
+                    now=now,
+                    active_events=active_events,
+                )
             )
             if err_row is not None:
                 errors.append(err_row)
                 continue
             if conflict_msg is not None or (
-                p_row is not None and p_row.status == "conflict"
+                p_row is not None and p_row.status in {"conflict", "ambiguous_match"}
             ):
                 errors.append(
                     CsvImportErrorRow(
@@ -1011,11 +1132,14 @@ class ManualAccountCommandHandler:
                 )
                 continue
             if p_row is not None and p_row.status == "duplicate":
-                existing_ev = self._journal.find_by_idempotency_key(
-                    account.account_id, item.event.idempotency_key
-                )
-                if existing_ev is not None:
-                    replayed_event_ids.append(existing_ev.event_id)
+                if matched_id is not None:
+                    replayed_event_ids.append(matched_id)
+                else:
+                    existing_ev = self._journal.find_by_idempotency_key(
+                        account.account_id, item.event.idempotency_key
+                    )
+                    if existing_ev is not None:
+                        replayed_event_ids.append(existing_ev.event_id)
                 continue
             if new_ev is None:
                 continue

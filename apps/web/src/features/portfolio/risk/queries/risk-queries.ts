@@ -76,9 +76,13 @@ export const riskQueries = {
 				return batchSimulateSignals({
 					account_id: params.effectiveAccountId ?? null,
 					as_of_date: params.asOfDate,
-					starting_cash: params.startingCashForCompare,
-					total_equity: params.totalEquityForCompare,
-					starting_cash_includes_booked: params.hasBookedLegs,
+					...(params.effectiveAccountId
+						? {}
+						: {
+								starting_cash: params.startingCashForCompare,
+								total_equity: params.totalEquityForCompare,
+								starting_cash_includes_booked: params.hasBookedLegs,
+							}),
 					focus_plan_id: focusedPlan.plan_id,
 					focus_instrument_id: focusedPlan.instrument_id,
 					items: [
@@ -95,6 +99,7 @@ export const riskQueries = {
 								? Number(focusedPlan.confirmed_pending.price)
 								: null,
 							remaining_unconfirmed_shares: focusedPlan.progress.remaining_shares,
+							exclude_unconfirmed_remaining: false,
 							draft_leg_shares: draftShares,
 							draft_leg_price: draftPrice,
 							plan_price: planPrice,

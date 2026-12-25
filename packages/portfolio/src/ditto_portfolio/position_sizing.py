@@ -1,11 +1,11 @@
 """
 Pre-trade 1R position sizing & post-buy SW L1 industry concentration calculator.
 
-Board-lot rounding strictly follows the maintainer's confirmed Phase 3 decision
-(Option A):
-- Mainboard / ChiNext / BSE / ETF: ``floor(raw / 100) * 100`` (0 if < 100)
-- STAR board (``688*`` / ``689*`` or ``board == "STAR"``): ``floor(raw / 200) * 200``
-  (0 if < 200)
+Board-lot & price-increment rules delegate to ``ditto_kernel.microstructure``:
+- Mainboard / ChiNext / ETF: min 100, step 100 (stock tick 0.01, ETF tick 0.001)
+- STAR board (``688*`` / ``689*`` or ``board == "STAR"``): min 200, step 1 (0 if < 200)
+- BSE (``43*`` / ``83*`` / ``87*`` / ``92*``): min 100, step 1 (0 if < 100)
+- Odd-lot sell balance below ``min_buy_qty`` sells in full in one shot.
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ class PreTrade1RRequest:
     stop_price: Decimal
     instrument_code: str = ""
     board: str | None = None
+    asset_class: str = "stock"
     target_price: Decimal | None = None
     available_cash: Decimal | None = None
     max_position_weight: Decimal = Decimal("1.0")
@@ -99,6 +100,10 @@ class PreTrade1RResult:
     pre_buy_industry_weight: Decimal
     post_buy_industry_weight: Decimal
     post_buy_industry_breakdown: tuple[IndustryConcentrationItem, ...]
+    min_buy_qty: int = 100
+    buy_step_qty: int = 100
+    price_increment: Decimal = Decimal("0.01")
+    asset_class: str = "stock"
 
 
 def board_lot_step(
@@ -165,7 +170,7 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
     )
 
     micro = resolve_instrument_microstructure(
-        asset_class="stock",
+        asset_class=request.asset_class,
         board=request.board,
         ticker=request.instrument_code,
     )
@@ -253,6 +258,10 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
         pre_buy_industry_weight=pre_ind_w,
         post_buy_industry_weight=post_ind_w,
         post_buy_industry_breakdown=tuple(breakdown),
+        min_buy_qty=micro.min_buy_qty,
+        buy_step_qty=micro.buy_step_qty,
+        price_increment=Decimal(str(micro.price_increment)),
+        asset_class=request.asset_class,
     )
 
 

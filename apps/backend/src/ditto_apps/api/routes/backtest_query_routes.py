@@ -88,6 +88,9 @@ def to_run_response(summary: RunSummary) -> RunResponse:
         max_drawdown=summary.max_drawdown,
         turnover=summary.turnover,
         total_cost=summary.total_cost,
+        report_availability=summary.report_availability,
+        missing_artifacts=summary.missing_artifacts,
+        rerun_mode=summary.rerun_mode,
     )
 
 
@@ -118,6 +121,30 @@ def to_trade_response(record: TradeRecord) -> TradeResponse:
 
 
 @router.get(
+    "/runs/status-counts",
+    response_model=APIResponse[dict[str, int]],
+    operation_id="backtests_get_run_status_counts",
+)
+@inject
+async def get_run_status_counts(
+    facade: Annotated[BacktestQueryFacade, FromComponent()],
+    strategy_id: str | None = Query(None, description="策略 ID"),
+    start_date: str | None = Query(None, description="起始日期(含)"),
+    end_date: str | None = Query(None, description="结束日期(含)"),
+    search: str | None = Query(None, description="搜索 run_id / strategy_id / 名称"),
+) -> APIResponse[dict[str, int]]:
+    """获取全目录按状态聚合的运行计数 (不受当前页分页限制)."""
+    counts = await run_blocking(
+        facade.status_counts,
+        strategy_id=strategy_id,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+    )
+    return APIResponse(data=counts, read_semantics="latest_available")
+
+
+@router.get(
     "/runs",
     response_model=APIResponse[list[RunResponse]],
     operation_id="backtests_list_runs",
@@ -129,6 +156,7 @@ async def list_runs(
     status: str | None = Query(None, description="运行状态筛选"),
     start_date: str | None = Query(None, description="起始日期(含)"),
     end_date: str | None = Query(None, description="结束日期(含)"),
+    search: str | None = Query(None, description="搜索 run_id / strategy_id / 名称"),
     pagination: PaginationRequest = Depends(pagination_params),
 ) -> APIResponse[list[RunResponse]]:
     """列出回测运行记录."""
@@ -138,6 +166,7 @@ async def list_runs(
         status=status,
         start_date=start_date,
         end_date=end_date,
+        search=search,
         limit=pagination.limit,
         offset=pagination.offset,
     )

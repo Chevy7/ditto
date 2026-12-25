@@ -67,7 +67,7 @@ _CORR_ZERO_TOL: Final[float] = 1e-12
 
 _EPS: Final[float] = 1e-6
 _MIN_VOL_DAYS: Final[int] = 2
-_MIN_EQUITY_POINTS: Final[int] = 2
+_MIN_EQUITY_POINTS: Final[int] = 20
 _DEFAULT_SIMULATED_WINDOW_DAYS: Final[int] = 120
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
 _CNY_PER_YI: Final[float] = 100_000_000.0
@@ -173,6 +173,7 @@ class RealizedAccountDrawdownSummary:
     trough_date: date | None
     observation_days: int
     method: str = "flow_adjusted_account_equity"
+    min_observation_days: int = _MIN_EQUITY_POINTS
 
 
 @dataclass(frozen=True, slots=True)

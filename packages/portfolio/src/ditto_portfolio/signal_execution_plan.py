@@ -29,6 +29,7 @@ __all__ = [
     "create_signal_execution_plan",
     "preview_draft_remaining",
     "resize_signal_execution_plan",
+    "stop_plan_remaining",
     "undo_last_active_leg",
     "unveto_signal_execution_plan",
     "veto_signal_execution_plan",
@@ -106,6 +107,11 @@ class SignalExecutionPlan:
     legs: tuple[SignalPlanFillLeg, ...]
     created_at: datetime
     updated_at: datetime
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    stopped_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +131,8 @@ class CreateSignalPlanSpec:
     target_price: Decimal | None = None
     risk_1r: Decimal | None = None
     status: Literal["pending", "blocked"] = "pending"
+    signal_id: str | None = None
+    strategy_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +170,9 @@ class SignalPlanProgress:
     total_leg_count: int
     progress_label: str
     status: SignalPlanStatus
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    actionable_remaining_shares: int = 0
 
 
 def _require_non_empty(value: str, field_name: str) -> str:
@@ -345,6 +356,8 @@ def compute_plan_progress(plan: SignalExecutionPlan) -> SignalPlanProgress:
         plan.confirmed_pending.shares if plan.confirmed_pending is not None else 0
     )
     remaining_shares = plan.planned_shares - booked_shares - confirmed_pending_shares
+    stopped_shares = min(max(0, plan.stopped_remaining_shares), remaining_shares)
+    actionable_remaining = remaining_shares - stopped_shares
 
     if plan.status == "vetoed":
         label = "已否决"
@@ -354,13 +367,18 @@ def compute_plan_progress(plan: SignalExecutionPlan) -> SignalPlanProgress:
         label = f"待登记 {confirmed_pending_shares} 股"
     elif booked_shares > 0 and remaining_shares == 0:
         label = f"已登记 {booked_shares} / {plan.planned_shares} 股 · 已完成"
+    elif stopped_shares > 0 and actionable_remaining == 0:
+        label = (
+            f"已登记 {booked_shares} / {plan.planned_shares} 股 · "
+            f"停执余量 {stopped_shares} 股"
+        )
     elif booked_shares > 0:
         label = (
             f"已登记 {booked_shares} / {plan.planned_shares} 股 · "
-            f"余 {remaining_shares} 股"
+            f"余 {actionable_remaining} 股"
         )
     else:
-        label = f"未登记 0 / {plan.planned_shares} 股 · 余 {remaining_shares} 股"
+        label = f"未登记 0 / {plan.planned_shares} 股 · 余 {actionable_remaining} 股"
 
     return SignalPlanProgress(
         planned_shares=plan.planned_shares,
@@ -371,6 +389,9 @@ def compute_plan_progress(plan: SignalExecutionPlan) -> SignalPlanProgress:
         total_leg_count=len(plan.legs),
         progress_label=label,
         status=plan.status,
+        stopped_remaining_shares=stopped_shares,
+        stopped_remaining_reason=plan.stopped_remaining_reason,
+        actionable_remaining_shares=actionable_remaining,
     )
 
 
@@ -379,15 +400,18 @@ def preview_draft_remaining(
     *,
     draft_shares: int,
 ) -> tuple[int, int]:
-    """Return ``(current_remaining_shares, remaining_after_draft)`` without mutating."""
+    """Return ``(actionable_remaining, remaining_after_draft)`` without mutating."""
     progress = compute_plan_progress(plan)
-    if draft_shares < 0 or draft_shares > progress.remaining_shares:
+    if draft_shares < 0 or draft_shares > progress.actionable_remaining_shares:
         raise SignalExecutionPlanError(
             f"draft_shares {draft_shares} out of bounds "
-            f"[0, {progress.remaining_shares}]",
+            f"[0, {progress.actionable_remaining_shares}]",
             code="DRAFT_SHARES_OUT_OF_RANGE",
         )
-    return progress.remaining_shares, progress.remaining_shares - draft_shares
+    return (
+        progress.actionable_remaining_shares,
+        progress.actionable_remaining_shares - draft_shares,
+    )
 
 
 def create_signal_execution_plan(
@@ -430,6 +454,8 @@ def create_signal_execution_plan(
         legs=(),
         created_at=aware_now,
         updated_at=aware_now,
+        signal_id=spec.signal_id.strip() if spec.signal_id else None,
+        strategy_id=spec.strategy_id.strip() if spec.strategy_id else None,
     )
     assert_share_conservation(plan)
     return plan
@@ -524,9 +550,10 @@ def confirm_pending_leg(
             code="CONFIRMED_PENDING_ALREADY_EXISTS",
         )
     progress = compute_plan_progress(plan)
-    if shares <= 0 or shares > progress.remaining_shares:
+    if shares <= 0 or shares > progress.actionable_remaining_shares:
         raise SignalExecutionPlanError(
-            f"confirmed shares ({shares}) must be in [1, {progress.remaining_shares}]",
+            f"confirmed shares ({shares}) must be in "
+            f"[1, {progress.actionable_remaining_shares}]",
             code="SHARE_CONSERVATION_VIOLATION",
         )
     pending = ConfirmedPendingLeg(
@@ -619,11 +646,13 @@ def undo_last_active_leg(
     *,
     reversal_entry_id: str,
     updated_at: datetime,
+    target_leg_id: str | None = None,
 ) -> tuple[SignalExecutionPlan, SignalPlanFillLeg, RestoredLegDraft]:
     """
-    Mark the last active fill leg as reversed (never deleting rows) and restore draft.
+    Mark the target tail active fill leg as reversed (never deleting rows).
 
     Strictly refused while ``confirmed_pending`` is non-None (confirmation isolation).
+    When ``target_leg_id`` is supplied, it must match the latest active leg.
     """
     assert_share_conservation(plan)
     if plan.confirmed_pending is not None:
@@ -642,6 +671,26 @@ def undo_last_active_leg(
         )
     target_idx = active_indices[-1]
     target_leg = plan.legs[target_idx]
+    if target_leg_id is not None and target_leg.leg_id != target_leg_id:
+        matching = next(
+            (leg for leg in plan.legs if leg.leg_id == target_leg_id),
+            None,
+        )
+        if matching is None:
+            raise SignalExecutionPlanError(
+                f"fill leg not found: {target_leg_id}",
+                code="FILL_LEG_NOT_FOUND",
+            )
+        if matching.status == "reversed":
+            raise SignalExecutionPlanError(
+                f"fill leg already reversed: {target_leg_id}",
+                code="FILL_LEG_ALREADY_REVERSED",
+            )
+        raise SignalExecutionPlanError(
+            f"fill leg {target_leg_id} is not the latest active leg "
+            f"({target_leg.leg_id})",
+            code="NON_TAIL_LEG_REVERSAL",
+        )
     reversed_leg = replace(
         target_leg,
         status="reversed",
@@ -672,6 +721,44 @@ def undo_last_active_leg(
         reversal_entry_id=rev_id,
     )
     return updated, reversed_leg, restored
+
+
+def stop_plan_remaining(
+    plan: SignalExecutionPlan,
+    *,
+    reason: str,
+    updated_at: datetime,
+) -> SignalExecutionPlan:
+    """Stop executing unconfirmed remaining shares without changing planned_shares."""
+    assert_share_conservation(plan)
+    if plan.confirmed_pending is not None:
+        raise SignalExecutionPlanError(
+            "cannot stop remaining shares while a confirmed_pending leg awaits booking",
+            code="CONFIRMATION_ISOLATION_VIOLATION",
+        )
+    if plan.status in {"vetoed", "blocked", "fully_booked"}:
+        raise SignalExecutionPlanError(
+            f"cannot stop remaining shares in status {plan.status!r}",
+            code="PLAN_STATUS_CONFLICT",
+        )
+    progress = compute_plan_progress(plan)
+    if progress.actionable_remaining_shares <= 0:
+        raise SignalExecutionPlanError(
+            "no actionable remaining shares to stop",
+            code="PLAN_STATUS_CONFLICT",
+        )
+    cleaned_reason = _require_non_empty(reason, "reason")
+    aware_updated_at = _require_aware_datetime(updated_at, "updated_at")
+    updated = replace(
+        plan,
+        plan_version=plan.plan_version + 1,
+        stopped_remaining_shares=progress.remaining_shares,
+        stopped_remaining_reason=cleaned_reason,
+        stopped_at=aware_updated_at,
+        updated_at=aware_updated_at,
+    )
+    assert_share_conservation(updated)
+    return updated
 
 
 def veto_signal_execution_plan(

@@ -95,6 +95,8 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 export interface RiskPageProps {
 	readonly initialPlanId?: string | undefined;
 	readonly initialAccountId?: string | undefined;
+	readonly initialSignalDate?: string | undefined;
+	readonly initialPlanVersion?: number | undefined;
 	readonly initialDraftShares?: number | undefined;
 	readonly initialDraftPrice?: number | undefined;
 	readonly initialScenarioMode?: RiskScenarioMode | undefined;
@@ -113,6 +115,8 @@ export interface RiskPageProps {
 export function RiskPage({
 	initialPlanId,
 	initialAccountId,
+	initialSignalDate,
+	initialPlanVersion: _initialPlanVersion,
 	initialDraftShares,
 	initialDraftPrice,
 	initialScenarioMode = "single",
@@ -124,7 +128,11 @@ export function RiskPage({
 	const isHistoricalReadOnly = clockMode === "historical";
 
 	const [asOfDate, setAsOfDate] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
+		initialSignalDate
+			? initialSignalDate
+			: clockMode === "historical" && clockAsOfDate
+				? clockAsOfDate
+				: (clockLiveDate ?? shanghaiTodayIso()),
 	);
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
@@ -188,11 +196,12 @@ export function RiskPage({
 	);
 	const focusedPlan: SignalPlanDetailResponse | null = useMemo(() => {
 		if (selectedPlanId) {
-			const matched = activePlans.find((p) => p.plan_id === selectedPlanId);
-			if (matched) return matched;
+			// C1.1/R02/R09: Never fall back to activePlans[0] when explicit plan_id is missing/mismatched.
+			return activePlans.find((p) => p.plan_id === selectedPlanId) ?? null;
 		}
 		return activePlans[0] ?? null;
 	}, [activePlans, selectedPlanId]);
+	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && activePlans.length >= 0);
 
 	const defaultDraftTrade = useMemo<ScenarioTradeDraftRequest | null>(() => {
 		if (!focusedPlan) return null;
@@ -226,11 +235,14 @@ export function RiskPage({
 	}, [scenarioContextKey]);
 
 	const startingCashForCompare = useMemo(() => {
-		if (!overview || overview.account_state === "missing_account") return 80_885;
-		return Number((overview.total_equity * (overview.cash_weight ?? 0)).toFixed(2));
+		if (!overview || overview.account_state === "missing_account") return 0;
+		if (overview.available_cash_cny != null && Number.isFinite(overview.available_cash_cny)) {
+			return Number(overview.available_cash_cny);
+		}
+		return 0;
 	}, [overview]);
 
-	const totalEquityForCompare = overview && overview.total_equity > 0 ? overview.total_equity : 250_000;
+	const totalEquityForCompare = overview && overview.account_state !== "missing_account" ? overview.total_equity : 0;
 	const hasBookedLegs = (focusedPlan?.progress.booked_shares ?? 0) > 0;
 
 	const sameOriginQuery = useQuery(
@@ -295,6 +307,16 @@ export function RiskPage({
 							</div>
 						);
 					})()}
+					{missingExplicitPlan && (
+						<div
+							role="alert"
+							data-testid="risk-missing-explicit-plan"
+							className="border-b border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-4 py-2 text-xs text-(--status-warn-fg)"
+						>
+							未找到指定计划 {selectedPlanId}
+							（可能已失效或不属于当前账户/日期），已停止回退至其他计划；请返回信号页重新选择。
+						</div>
+					)}
 
 					{/* Single Flat HairlineBand for Primary Account Figures */}
 					<HairlineBand className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">

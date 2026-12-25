@@ -107,10 +107,10 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const execPanel = await screen.findByTestId("signal-plan-execution-panel");
 		expect(execPanel).toHaveTextContent("当前剩余 700 股");
 
-		// Draft 400 shares first -> helper text says "登记后还剩 300 股"
+		// Draft 400 shares first -> helper text says "若登记本笔草稿后余 300 股"
 		const sharesInput = within(execPanel).getByLabelText("本笔成交股数");
 		fireEvent.change(sharesInput, { target: { value: "400" } });
-		expect(execPanel).toHaveTextContent("登记后还剩 300 股");
+		expect(execPanel).toHaveTextContent("若登记本笔草稿后余 300 股");
 
 		// Whole-plan veto & 1R resize are visible BEFORE confirming
 		expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument();
@@ -152,9 +152,9 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(execPanel).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
 		expect(execPanel).toHaveTextContent("10:15:00");
 
-		// Draft leg #2 of 200 -> helper text shows "登记后还剩 100 股"
+		// Draft leg #2 of 200 -> helper text shows "若登记本笔草稿后余 100 股"
 		fireEvent.change(within(execPanel).getByLabelText("本笔成交股数"), { target: { value: "200" } });
-		expect(execPanel).toHaveTextContent("登记后还剩 100 股");
+		expect(execPanel).toHaveTextContent("若登记本笔草稿后余 100 股");
 		fireEvent.change(within(execPanel).getByTestId("plan-executed-at-input"), { target: { value: "10:40:00" } });
 		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
 

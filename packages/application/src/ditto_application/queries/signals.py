@@ -165,6 +165,8 @@ class SignalsQueryFacade:
                 start_date=signal_date,
                 end_date=signal_date,
                 strategy_id=strategy_id,
+                account_id=manual_account_id,
+                include_unscoped=(manual_account_id is None),
             )
             if self._veto_store is not None
             else []
@@ -377,11 +379,36 @@ class SignalsQueryFacade:
         )
         return aggregate, tuple(per_strategy)
 
-    def size_pre_trade_1r(self, request: Size1RQueryRequest) -> PreTrade1RResult:
-        """Compute pre-trade 1R sizing enriched with holdings & SW L1 industry."""
+    def _resolve_sizing_instrument(
+        self,
+        request: Size1RQueryRequest,
+        ind_map: dict[int, str],
+    ) -> tuple[str, str | None, str, str]:
         code = request.instrument_code
         board = request.board
         industry = "Unclassified"
+        asset_class = "stock"
+        if request.instrument_id is None:
+            return code, board, industry, asset_class
+        meta = next(
+            (
+                r
+                for r in self._reference_store.list_instruments()
+                if r.instrument_id == request.instrument_id
+            ),
+            None,
+        )
+        if meta is not None:
+            if not code:
+                code = meta.vendor_code
+            if board is None:
+                board = meta.board
+            asset_class = meta.asset_class
+        industry = ind_map.get(request.instrument_id, "Unclassified")
+        return code, board, industry, asset_class
+
+    def size_pre_trade_1r(self, request: Size1RQueryRequest) -> PreTrade1RResult:
+        """Compute pre-trade 1R sizing enriched with holdings & SW L1 industry."""
         ind_map = (
             load_industry_map(
                 self._lake_query, QueryClock.post_close(request.as_of_date)
@@ -389,56 +416,72 @@ class SignalsQueryFacade:
             if request.as_of_date is not None
             else {}
         )
-
-        if request.instrument_id is not None:
-            inst_rows = {
-                r.instrument_id: r for r in self._reference_store.list_instruments()
-            }
-            meta = inst_rows.get(request.instrument_id)
-            if meta is not None:
-                if not code:
-                    code = meta.vendor_code
-                if board is None:
-                    board = meta.board
-            industry = ind_map.get(request.instrument_id, "Unclassified")
+        code, board, industry, asset_class = self._resolve_sizing_instrument(
+            request, ind_map
+        )
 
         holdings: list[HoldingIndustryExposure] = []
         avail_cash = request.available_cash
+        total_capital = request.total_capital
         if request.account_id is not None and request.as_of_date is not None:
             account = self._journal.get_account(request.account_id)
-            if account is not None:
-                events = self._journal.list_events(account.account_id)
-                val_prices = load_close_prices_on(
-                    self._lake_query, QueryClock.post_close(request.as_of_date)
+            if account is None:
+                raise AppQueryError(
+                    f"account not found: {request.account_id}",
+                    code="ACCOUNT_NOT_FOUND",
                 )
-                snap = self._rebuilder.rebuild(
-                    account=account,
-                    events=events,
-                    as_of=request.as_of_date.isoformat(),
-                    valuation_prices=val_prices,
+            events = tuple(
+                ev
+                for ev in self._journal.list_events(account.account_id)
+                if ev.trade_date <= request.as_of_date.isoformat()
+            )
+            val_prices = load_close_prices_on(
+                self._lake_query, QueryClock.post_close(request.as_of_date)
+            )
+            snap = self._rebuilder.rebuild(
+                account=account,
+                events=events,
+                as_of=request.as_of_date.isoformat(),
+                valuation_prices=val_prices,
+            )
+            ledger_cash = snap.cash.available.quantize(Decimal("0.01"))
+            ledger_equity = snap.total_value.quantize(Decimal("0.01"))
+            if (
+                avail_cash is not None
+                and avail_cash.quantize(Decimal("0.01")) != ledger_cash
+            ):
+                raise AppQueryError(
+                    "client available_cash conflicts with server ledger cash",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
                 )
-                if avail_cash is None:
-                    avail_cash = snap.cash.available
-                for pos in snap.positions:
-                    holdings.append(
-                        HoldingIndustryExposure(
-                            instrument_id=int(pos.instrument_id),
-                            market_value=pos.market_value,
-                            industry=ind_map.get(
-                                int(pos.instrument_id), "Unclassified"
-                            ),
-                        )
+            if total_capital.quantize(
+                Decimal("0.01")
+            ) != ledger_equity and ledger_equity > Decimal("0"):
+                raise AppQueryError(
+                    "client total_capital conflicts with server ledger equity",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                )
+            avail_cash = ledger_cash
+            total_capital = ledger_equity
+            for pos in snap.positions:
+                holdings.append(
+                    HoldingIndustryExposure(
+                        instrument_id=int(pos.instrument_id),
+                        market_value=pos.market_value,
+                        industry=ind_map.get(int(pos.instrument_id), "Unclassified"),
                     )
+                )
 
         try:
             return calculate_pre_trade_1r(
                 PreTrade1RRequest(
-                    total_capital=request.total_capital,
+                    total_capital=total_capital,
                     risk_pct=request.risk_pct,
                     entry_price=request.entry_price,
                     stop_price=request.stop_price,
                     instrument_code=code,
                     board=board,
+                    asset_class=asset_class,
                     target_price=request.target_price,
                     available_cash=avail_cash,
                     max_position_weight=request.max_position_weight,

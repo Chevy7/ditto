@@ -82,7 +82,8 @@ export function buildRealCalendarPathSegments(points: readonly RealCalendarPlotP
 	return segments;
 }
 
-function fmtSignedPp(val: number): string {
+function fmtSignedPp(val: number | null | undefined): string {
+	if (val === null || val === undefined || !Number.isFinite(val)) return "—";
 	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
 	return `${sign}${Math.abs(val).toFixed(2)} pp`;
 }
@@ -453,17 +454,19 @@ export function BacktestDivergencePanel({
 								: (analysis?.summary_sentence ?? "未检测到显著分歧。")}
 					</p>
 				</div>
-				{analysis && !analysis.is_coincident && analysis.first_divergence_date && (
-					<Button
-						type="button"
-						size="xs"
-						variant="outline"
-						data-testid="divergence-jump-first-day"
-						onClick={() => onJumpToDate(analysis.first_divergence_date!)}
-					>
-						定位首分歧日 {analysis.first_divergence_date}
-					</Button>
-				)}
+				{analysis &&
+					(analysis.comparison_status === "divergent" || analysis.comparison_status === "divergent_short_window") &&
+					analysis.first_divergence_date && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="divergence-jump-first-day"
+							onClick={() => onJumpToDate(analysis.first_divergence_date!)}
+						>
+							定位首分歧日 {analysis.first_divergence_date}
+						</Button>
+					)}
 			</header>
 
 			{divergenceQuery.isError && (
@@ -488,7 +491,11 @@ export function BacktestDivergencePanel({
 					>
 						<div className="flex items-baseline justify-between gap-2">
 							<h4 className="font-semibold text-(--text-primary)">分歧当日收益差</h4>
-							<span className="font-data text-(--text-tertiary)">首分歧日 {analysis.first_divergence_date ?? "—"}</span>
+							<span className="font-data text-(--text-tertiary)">
+								{analysis.comparison_status === "incomparable_no_overlap"
+									? "不可比较"
+									: `首分歧日 ${analysis.first_divergence_date ?? "—"}`}
+							</span>
 						</div>
 						<p className="mt-1 font-data text-lg font-semibold text-(--text-primary) tabular-nums">
 							{fmtSignedPp(analysis.same_day_return_diff_pp)}
@@ -505,9 +512,11 @@ export function BacktestDivergencePanel({
 						<div className="flex items-baseline justify-between gap-2">
 							<h4 className="font-semibold text-(--text-primary)">分歧后 5 日持仓影响</h4>
 							<span className="font-data text-(--text-tertiary) tabular-nums">
-								{analysis.post_5d_window_dates.length > 0
-									? `${analysis.post_5d_window_dates[0]} → ${analysis.post_5d_window_dates.at(-1)}`
-									: "无后续窗口"}
+								{analysis.comparison_status === "divergent_short_window"
+									? `仅观察 ${analysis.post_window_observed_days ?? analysis.post_5d_window_dates.length} 日（不足 5 日）`
+									: analysis.post_5d_window_dates.length > 0
+										? `${analysis.post_5d_window_dates[0]} → ${analysis.post_5d_window_dates.at(-1)}`
+										: "无后续窗口"}
 							</span>
 						</div>
 						<p className="font-data text-lg font-semibold text-(--text-primary) tabular-nums">

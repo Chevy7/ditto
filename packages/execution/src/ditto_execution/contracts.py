@@ -81,6 +81,17 @@ class ConfirmedPendingLegRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class SignalPlanMetadataRecord:
+    """Backward-compatible plan metadata persisted in ``confirmed_pending_json``."""
+
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    stopped_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SignalPlanFillLegRecord:
     """Persisted fill leg row in ``signal_plan_fill_legs`` (append + status only)."""
 
@@ -119,6 +130,11 @@ class SignalExecutionPlanRecord:
     created_at: datetime
     updated_at: datetime
     ticker: str = ""
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    stopped_remaining_shares: int = 0
+    stopped_remaining_reason: str | None = None
+    stopped_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ import {
 	fetchBacktestReport,
 	fetchBacktestRequest,
 	fetchBacktestRun,
+	fetchBacktestRunStatusCounts,
 	fetchBacktestRuns,
 	fetchBacktestTrades,
 	fetchBacktestTradesByDate,
@@ -29,15 +30,51 @@ export const backtestKeys = {
 	audit: (runId: string) => [...backtestKeys.run(runId), "audit"] as const,
 };
 
-export function backtestRunsQueryOptions(options?: { readonly pollInProgress?: boolean | undefined }) {
+export function backtestRunsQueryOptions(options?: {
+	readonly pollInProgress?: boolean | undefined;
+	readonly search?: string | undefined;
+	readonly status?: string | undefined;
+	readonly limit?: number | undefined;
+	readonly offset?: number | undefined;
+}) {
 	const pollInProgress = Boolean(options?.pollInProgress);
+	const hasQuery = Boolean(
+		options?.search || options?.status || options?.limit !== undefined || options?.offset !== undefined,
+	);
 	return queryOptions({
-		queryKey: backtestKeys.runs(),
-		queryFn: fetchBacktestRuns,
+		queryKey: hasQuery
+			? ([
+					...backtestKeys.runs(),
+					options?.search ?? "",
+					options?.status ?? "",
+					options?.limit ?? 100,
+					options?.offset ?? 0,
+				] as const)
+			: backtestKeys.runs(),
+		queryFn: () =>
+			hasQuery
+				? fetchBacktestRuns({
+						search: options?.search,
+						status: options?.status,
+						limit: options?.limit,
+						offset: options?.offset,
+					})
+				: fetchBacktestRuns(),
 		refetchInterval: pollInProgress
 			? (query) => ((query.state.data ?? []).some((run) => isBacktestInProgress(run.status)) ? 2000 : false)
 			: false,
 		...(pollInProgress ? {} : { staleTime: 15_000 }),
+	});
+}
+
+export function backtestRunStatusCountsQueryOptions(params?: {
+	readonly strategyId?: string | undefined;
+	readonly search?: string | undefined;
+}) {
+	return queryOptions({
+		queryKey: [...backtestKeys.runs(), "status-counts", params?.strategyId ?? "", params?.search ?? ""] as const,
+		queryFn: () => fetchBacktestRunStatusCounts(params),
+		staleTime: 15_000,
 	});
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { floorSharesToLot, resolveBoardLotRules } from "@/lib/quant-decimal";
 
 export interface PreTrade1RCalcInput {
 	readonly totalCapital: number;
@@ -89,14 +90,14 @@ export interface PreTrade1RCalculatorProps {
 }
 
 /**
- * Pure A-share pre-trade 1R lot calculator (Option A confirmed in plan §0.3.1):
- * - Main / ChiNext / ETF: floor(raw / 100) * 100
- * - STAR board (`688*` or board="STAR"): floor(raw / 200) * 200 (0 when raw < 200)
+ * Pure A-share pre-trade 1R lot calculator:
+ * - Main / ChiNext / ETF: min 100, step 100 (floor to 100s)
+ * - STAR board (`688*`/`689*` or board="STAR"): min 200, step 1 (0 when raw < 200)
+ * - BSE (`8*`/`4*`/`920*`/`.BJ` or board="BSE"): min 100, step 1 (0 when raw < 100)
  */
 export function computeLocalPreTrade1R(input: PreTrade1RCalcInput): PreTrade1RLocalResult {
-	const code = (input.instrumentCode ?? "").trim().toUpperCase();
-	const isStarBoard = (input.board ?? "").toUpperCase() === "STAR" || code.startsWith("688") || code.startsWith("689");
-	const lotStep = isStarBoard ? 200 : 100;
+	const rules = resolveBoardLotRules(input.instrumentCode, input.board);
+	const { isStarBoard, minBuyQty: lotStep, buyStepQty } = rules;
 
 	if (!Number.isFinite(input.totalCapital) || input.totalCapital <= 0) {
 		return invalidResult(lotStep, isStarBoard, "总资金必须大于 0");
@@ -132,7 +133,7 @@ export function computeLocalPreTrade1R(input: PreTrade1RCalcInput): PreTrade1RLo
 		}
 	}
 
-	const suggestedShares = cappedShares < lotStep ? 0 : Math.floor(cappedShares / lotStep) * lotStep;
+	const suggestedShares = floorSharesToLot(cappedShares, lotStep, buyStepQty);
 	const notionalAmount = suggestedShares * input.entryPrice;
 	const positionWeightPct = (notionalAmount / input.totalCapital) * 100;
 	const risk1r = suggestedShares * riskPerShare;

@@ -62,6 +62,8 @@ class BatchHoldingInput:
     instrument_id: int
     market_value: float
     industry: str = "Unclassified"
+    total_shares: int | None = None
+    sellable_shares: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,7 @@ class BatchSignalItemInput:
     industry: str = "Unclassified"
     draft_leg_shares: int | None = None
     draft_leg_price: float | None = None
+    exclude_unconfirmed_remaining: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +328,12 @@ def _resolve_cash_basis(
     return "pre_booking"
 
 
+def _effective_remaining_shares(item: BatchSignalItemInput) -> int:
+    return (
+        0 if item.exclude_unconfirmed_remaining else item.remaining_unconfirmed_shares
+    )
+
+
 def _compute_industry_exposures(
     *,
     holdings: tuple[BatchHoldingInput, ...],
@@ -353,12 +362,11 @@ def _compute_industry_exposures(
             ) + _signed_market_value(
                 item.side, item.confirmed_pending_shares, confirmed_price
             )
-        if item.remaining_unconfirmed_shares > 0:
+        eff_remaining = _effective_remaining_shares(item)
+        if eff_remaining > 0:
             remaining_deltas[ind] = remaining_deltas.get(
                 ind, _ZERO
-            ) + _signed_market_value(
-                item.side, item.remaining_unconfirmed_shares, plan_price
-            )
+            ) + _signed_market_value(item.side, eff_remaining, plan_price)
 
     all_industries = sorted(
         set(pre_values) | set(confirmed_deltas) | set(remaining_deltas)
@@ -406,7 +414,7 @@ def _compute_leave_one_out_options(
     for item, (plan_price, _confirmed_price, _stop) in zip(
         items, item_prices, strict=True
     ):
-        removable = item.remaining_unconfirmed_shares
+        removable = _effective_remaining_shares(item)
         can_remove = removable > 0
         if can_remove:
             rem_cash = _signed_cash(item.side, removable, plan_price)
@@ -447,12 +455,13 @@ def _compute_single_position_risks(
     for item, (plan_price, confirmed_price, stop_price) in zip(
         items, item_prices, strict=True
     ):
-        unbooked = item.confirmed_pending_shares + item.remaining_unconfirmed_shares
+        eff_remaining = _effective_remaining_shares(item)
+        unbooked = item.confirmed_pending_shares + eff_remaining
         eval_shares = unbooked if unbooked > 0 else item.planned_shares
         if unbooked > 0:
             weighted_notional = (
                 Decimal(item.confirmed_pending_shares) * confirmed_price
-                + Decimal(item.remaining_unconfirmed_shares) * plan_price
+                + Decimal(eff_remaining) * plan_price
             )
             eff_price = weighted_notional / Decimal(unbooked)
         else:
@@ -566,14 +575,15 @@ def _build_same_origin_comparison(
     )
 
     # Whole unbooked plan (confirmed_pending + remaining; never double-counts booked)
-    whole_shares = focus.confirmed_pending_shares + focus.remaining_unconfirmed_shares
+    eff_remaining = _effective_remaining_shares(focus)
+    whole_shares = focus.confirmed_pending_shares + eff_remaining
     whole_cash_delta = _signed_cash(
         focus.side, focus.confirmed_pending_shares, confirmed_price
-    ) + _signed_cash(focus.side, focus.remaining_unconfirmed_shares, plan_price)
+    ) + _signed_cash(focus.side, eff_remaining, plan_price)
     whole_ending_cash = starting_cash + whole_cash_delta
     whole_mv_delta = _signed_market_value(
         focus.side, focus.confirmed_pending_shares, confirmed_price
-    ) + _signed_market_value(focus.side, focus.remaining_unconfirmed_shares, plan_price)
+    ) + _signed_market_value(focus.side, eff_remaining, plan_price)
     whole_ind_after = max(_ZERO, base_ind_val + whole_mv_delta)
     whole_price = (
         abs(whole_cash_delta) / Decimal(whole_shares)
@@ -652,11 +662,11 @@ def simulate_signal_batch(request: BatchSimulateInput) -> BatchSimulateResult:
     )
     remaining_cash_delta = sum(
         (
-            _signed_cash(item.side, item.remaining_unconfirmed_shares, plan_price)
+            _signed_cash(item.side, _effective_remaining_shares(item), plan_price)
             for item, (plan_price, _cp, _sp) in zip(
                 request.items, item_prices, strict=True
             )
-            if item.remaining_unconfirmed_shares > 0
+            if _effective_remaining_shares(item) > 0
         ),
         _ZERO,
     )

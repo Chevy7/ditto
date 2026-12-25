@@ -59,6 +59,26 @@ export async function recordSignalVeto(body: RecordSignalVetoRequest): Promise<S
 	return apiClient.post("/api/v1/portfolio/signals/veto", { body });
 }
 
+export async function deleteSignalVeto(params: {
+	readonly signalDate: string;
+	readonly instrumentId: number;
+	readonly accountId?: string | undefined;
+	readonly signalId?: string | undefined;
+	readonly strategyId?: string | undefined;
+}): Promise<{ readonly deleted: boolean; readonly deleted_id: string }> {
+	return apiClient.delete("/api/v1/portfolio/signals/veto", {
+		params: {
+			query: {
+				signal_date: params.signalDate,
+				instrument_id: params.instrumentId,
+				...(params.accountId ? { account_id: params.accountId } : {}),
+				signal_id: params.signalId ?? "",
+				strategy_id: params.strategyId ?? "",
+			},
+		},
+	});
+}
+
 export async function fetchSignalVetoes(params?: {
 	readonly startDate?: string | undefined;
 	readonly endDate?: string | undefined;

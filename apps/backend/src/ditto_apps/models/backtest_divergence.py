@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 __all__ = [
@@ -75,12 +77,21 @@ class BacktestDivergenceAnalysisResponse(BaseModel):
     is_coincident: bool
     summary_sentence: str
     first_divergence_date: str | None
-    same_day_return_diff_pp: float
+    same_day_return_diff_pp: float | None
     post_5d_window_dates: tuple[str, ...]
-    post_5d_cumulative_diff_pp: float
+    post_5d_cumulative_diff_pp: float | None
     post_5d_impact_contributors: tuple[Post5dImpactContributorResponse, ...]
     cost_breakdown: BacktestCostComparisonResponse
     aligned_series: tuple[DivergencePointSeriesItemResponse, ...]
+    comparison_status: Literal[
+        "incomparable_no_overlap",
+        "coincident",
+        "divergent_short_window",
+        "divergent",
+    ] = "coincident"
+    common_date_count: int = 0
+    post_window_observed_days: int = 0
+    missing_trading_days: tuple[str, ...] = ()
 
 
 class BacktestDivergenceComparisonResponse(BaseModel):

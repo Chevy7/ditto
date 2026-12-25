@@ -865,7 +865,6 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
                 instrument_id=1,
                 account_id="manual-val",
                 as_of_date=as_of,
-                available_cash=Decimal("10000"),
             )
         )
         assert float(sized.pre_buy_industry_weight) == pytest.approx(

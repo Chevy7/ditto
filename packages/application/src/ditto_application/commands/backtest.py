@@ -86,6 +86,9 @@ class BacktestRunCommand:
     cost_config: CostConfig | None = None
     idempotency: MutationIdempotency | None = None
     workbench_code_version: str | None = None
+    parent_run_id: str | None = None
+    rerun_mode: Literal["reproduce", "modified_rerun"] | None = None
+    input_diff: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +188,10 @@ class BacktestRunHandler:
             "universe": spec.universe.asset_class,
             "workbench_code_version": command.workbench_code_version,
         }
+        if command.rerun_mode is not None:
+            config_data["rerun_mode"] = command.rerun_mode
+        if command.input_diff:
+            config_data["input_diff"] = command.input_diff
         if command.cost_config is not None:
             config_data["cost_config"] = {
                 "commission_rate": command.cost_config.commission_rate,
@@ -212,6 +219,7 @@ class BacktestRunHandler:
             strategy_id=spec.strategy_id,
             strategy_version=str(spec.version),
             mode="backtest",
+            parent_run_id=command.parent_run_id or "",
             config_json=json_dumps(config_data),
         )
 
@@ -478,6 +486,9 @@ class RetryRunHandler:
 
         if record.status == RunStatus.COMPLETED:
             config_json = self._rerun_config(record)
+            parsed_cfg = _load_config_json(config_json)
+            parsed_cfg["rerun_mode"] = "reproduce"
+            config_json = json_dumps(parsed_cfg)
         elif record.status in _RETRY_ALLOWED:
             config_json = json_dumps(
                 without_validated_mutation_receipt(

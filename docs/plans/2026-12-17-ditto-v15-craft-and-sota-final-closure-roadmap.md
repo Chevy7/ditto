@@ -5,8 +5,8 @@
 - **状态**：`ready-for-agent`
 - **量化与视觉目标水位**：
   - 后端与量化平台：**79 / 100 → 97+ / 100**（**33 张**三层正交单数黄金 Parquet 表 + 4 类时间拓扑 + `AlignedLakeReader` 窄协议 + `C0–C3` 摄取 AIMD/DAG/空洞自愈 + LEAN 双价模态 `raw_close` & 五段式 `StrategyDecisionCore` + Nautilus 式 `InstrumentMicrostructure` + Beancount/PP 式 `PositionLot` 批次账与 TWR/XIRR + 7 项资金守恒 + 三库 **64 张 ISO 11179 单数 `STRICT` SQLite 表** + Google AIP-140 / RFC 9457 零版本套娃 `/api/v1` 契约）
-  - UI/UX V15 六维还原度：**54.70 / 100 → 96+ / 100**（已由 `local-202` / `local-203` 在全 17 路由达成 V15 空间建筑重构与真像素门禁）
-  - UI/UX Nielsen 10 启发式：**17 / 40 → 36+ / 40**（全 17 路由 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx、0 裸 Unicode UI 控件图标、0 裸英文 `error.message`）
+  - UI/UX V15 六维还原度：**54.70 / 100 → 66.60 / 100（2026-12-24 正式制品独立实屏复评实测） → 目标 96+ / 100**（`local-202` / `local-203` 已建立双主题外壳与 17 路由分屏底座，但实测暴露字阶 `12px` 扁平化、首屏核心图离屏、Canvas 空价签与样板硬编码落差，统一由终局收口票 [`local-227`](../tasks/tickets/local-227.md) `C1 → C5` 闭环）
+  - UI/UX Nielsen 10 启发式：**17 / 40 → 21 / 40（2026-12-24 正式制品独立复评实测） → 目标 36+ / 40**（在既有 0 实时 4xx 与 WCAG 自动扫描通过基础上，由 [`local-227`](../tasks/tickets/local-227.md) 补齐跨路由 `DecisionContext` 时点/行位恢复、工程黑话清零与内部滚动面板真视口几何门禁）
 - **已完结阶段与当前活跃终局票据（仓内 Tracker [`docs/tasks/`](../tasks/README.md)）**：
   - **已完成核销阶段**：Stage S1 `local-201`（PR #69）· 数据湖三批加固 `local-212..215` · Phase G1–G3 `local-217` / `local-218` / `local-219`（PR #83/#85/#86）· 前端 Stage S2 `local-202`（PR #90）· 前端 Stage S3 `local-203`（PR #91）
   - **后台全史基线（已完结核销）**：`local-220`（本机 `2010–2026` 16 年 27/27 全史回补已于 `2026-12-22` 圆满收官并随 `G5D` 离线切库核销）
@@ -17,6 +17,7 @@
   - **Stage S4（已完结核销）**：`local-204`（`S4A` PR #115 `c06ad05ec` / `S4B` PR #116 `47ac242c8` / `S4C` 全部合入核销：LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重/债转股结转、`ditto_application.research` 门面与外部信号路径白名单，含 `local-150`/`155`）
   - **Stage S5（已完结核销）**：`local-216`（`S5A` PR #122 `0ea2cc604` / `S5B` PR #124 `603d420a2` / `S5C` 全部合入核销：AST 同源分层数据可信度胶囊、Active 策略代际重算 Diff、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`Paper` 原始价回撤重放 [`local-206` B2]、`09:20` 竞价与 Wave 4 隔夜增量复核及真实净值整手离散化诊断）
   - **Pre-`v0.1.0` 工程封板硬化（已完结核销并完成本机实盘切版）**：`local-225`（`H1` PR #126 `69de4647b` / `H2` PR #127 `94148ef7b` / `H3` PR #128 `d2df365f5` + `launchd` 切版加固 PR #129 `fbb78a4cb` 全部合入核销，并于 2026-12-24 完成本机 Mac mini `:8100` `workstation v8` 实盘切版、试验计数审计归零与 39/39 `doctor` 签收；历史规格原文留存于 `git show 94148ef7b:docs/tasks/tickets/local-225.md`）
+  - **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺终局收口（活跃规格已锁定）**：[`local-227`](../tasks/tickets/local-227.md)（针对 2026-12-24 正式制品复评暴露的 5 组 P0 金融口径/样板硬编码反例与 66.60 分 UI 落差，按 `C1 → C2 → C3 → C4 → C5` 五批次闭环后执行 `5 + 20` 交易日影子跟跑与冷读首见终验，达标后签发 `v0.1.0` Tag）
 
 ---
 

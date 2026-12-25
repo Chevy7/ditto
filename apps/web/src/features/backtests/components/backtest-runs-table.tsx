@@ -48,14 +48,18 @@ export function BacktestRunsTable({
 				widthClass: "w-10",
 				render: (run) => {
 					const inCompare = compareIds.includes(run.runId);
+					const reportUnavailable = Boolean(run.reportAvailability && run.reportAvailability !== "ready");
+					const disabledReason = reportUnavailable
+						? "报告或净值序列不可用，暂不可加入对比"
+						: compareAtCapacity && !inCompare
+							? "对比已达 8 个 run 上限（8 色 run 色板）；取消一个后再选"
+							: undefined;
 					return (
 						<DittoCheckbox
 							ariaLabel={`加入对比 ${run.runId}`}
 							checked={inCompare}
-							title={
-								compareAtCapacity && !inCompare ? "对比已达 8 个 run 上限（8 色 run 色板）；取消一个后再选" : undefined
-							}
-							disabled={!inCompare && compareAtCapacity}
+							title={disabledReason}
+							disabled={(!inCompare && compareAtCapacity) || (!inCompare && reportUnavailable)}
 							onClick={(e) => e.stopPropagation()}
 							onCheckedChange={(checked) => onToggleCompare(run.runId, checked)}
 						/>

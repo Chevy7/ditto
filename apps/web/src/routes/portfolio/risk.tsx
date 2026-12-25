@@ -17,6 +17,8 @@ function parseScenarioMode(raw: unknown): RiskScenarioMode | undefined {
 export interface RiskRouteSearch {
 	readonly plan_id?: string | undefined;
 	readonly account_id?: string | undefined;
+	readonly signal_date?: string | undefined;
+	readonly plan_version?: number | undefined;
 	readonly shares?: number | undefined;
 	readonly price?: number | undefined;
 	readonly scenario?: RiskScenarioMode | undefined;
@@ -26,6 +28,8 @@ export const Route = createFileRoute("/portfolio/risk")({
 	validateSearch: (search: Record<string, unknown>): RiskRouteSearch => ({
 		plan_id: typeof search["plan_id"] === "string" ? search["plan_id"] : undefined,
 		account_id: typeof search["account_id"] === "string" ? search["account_id"] : undefined,
+		signal_date: typeof search["signal_date"] === "string" ? search["signal_date"] : undefined,
+		plan_version: parseOptionalNumber(search["plan_version"]),
 		shares: parseOptionalNumber(search["shares"]),
 		price: parseOptionalNumber(search["price"]),
 		scenario: parseScenarioMode(search["scenario"]),
@@ -40,6 +44,8 @@ function PortfolioRiskRoute() {
 		<RiskPage
 			initialPlanId={search.plan_id}
 			initialAccountId={search.account_id}
+			initialSignalDate={search.signal_date}
+			initialPlanVersion={search.plan_version}
 			initialDraftShares={search.shares}
 			initialDraftPrice={search.price}
 			initialScenarioMode={search.scenario ?? "single"}

@@ -23,6 +23,7 @@ class RunReadModel:
         status: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        search: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[StrategyRunRecord]:
@@ -34,6 +35,7 @@ class RunReadModel:
             end_date=end_date,
             limit=limit,
             offset=offset,
+            **({"search": search} if search is not None else {}),
         )
 
     def list_runs_page(
@@ -45,6 +47,7 @@ class RunReadModel:
         end_date: str | None,
         limit: int,
         offset: int,
+        search: str | None = None,
     ) -> tuple[list[StrategyRunRecord], int]:
         """Read a filtered page and its total from one snapshot."""
         return self._service.list_runs_page(
@@ -54,6 +57,23 @@ class RunReadModel:
             end_date=end_date,
             limit=limit,
             offset=offset,
+            **({"search": search} if search is not None else {}),
+        )
+
+    def count_runs_by_status(
+        self,
+        *,
+        strategy_id: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Count catalog rows grouped by status under non-status filters."""
+        return self._service.count_runs_by_status(
+            strategy_id=strategy_id,
+            start_date=start_date,
+            end_date=end_date,
+            search=search,
         )
 
     def get_run(self, run_id: str) -> StrategyRunRecord | None:

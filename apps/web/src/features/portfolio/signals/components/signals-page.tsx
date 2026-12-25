@@ -127,7 +127,11 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 	).length;
 	const vetoCount = signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0;
 	const bookedCount = baseSignals.filter((s) => (getPlanForSignal(s)?.progress.booked_shares ?? 0) > 0).length;
-	const pendingReviewCount = Math.max(0, baseSignals.length - bookedCount - vetoCount);
+	const completedPlanCount = baseSignals.filter((s) => {
+		const p = getPlanForSignal(s)?.progress;
+		return Boolean(p && p.booked_shares > 0 && p.remaining_shares === 0 && p.confirmed_pending_shares === 0);
+	}).length;
+	const pendingReviewCount = Math.max(0, baseSignals.length - completedPlanCount - vetoCount);
 
 	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
 	const [diffStrategyId, setDiffStrategyId] = useState("");
@@ -640,8 +644,7 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 						batchItems={wb.selectedBatchItems}
 						onRunCompare={() => wb.batchSimulateMutation.mutate(wb.selectedBatchItems)}
 						onExcludeFromBatch={(instrumentId) => {
-							const matched = signals.find((s) => s.instrument_id === instrumentId);
-							if (matched) toggleBatchSelection(matched.signal_id);
+							wb.toggleExcludeRemaining(instrumentId);
 						}}
 						onFeedback={wb.setFeedback}
 					/>

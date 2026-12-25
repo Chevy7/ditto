@@ -5,11 +5,13 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 __all__ = [
     "BacktestCostBreakdown",
     "BacktestCostComparison",
     "BacktestDivergenceAnalysis",
+    "ComparisonStatus",
     "DailyHoldingImpactInput",
     "DivergencePointSeriesItem",
     "NavPointInput",
@@ -18,7 +20,15 @@ __all__ = [
     "analyze_backtest_divergence",
 ]
 
+type ComparisonStatus = Literal[
+    "incomparable_no_overlap",
+    "coincident",
+    "divergent_short_window",
+    "divergent",
+]
+
 _ZERO_TOL = 1e-9
+_MIN_COMMON_DATES = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,12 +122,16 @@ class BacktestDivergenceAnalysis:
     is_coincident: bool
     summary_sentence: str
     first_divergence_date: str | None
-    same_day_return_diff_pp: float
+    same_day_return_diff_pp: float | None
     post_5d_window_dates: tuple[str, ...]
-    post_5d_cumulative_diff_pp: float
+    post_5d_cumulative_diff_pp: float | None
     post_5d_impact_contributors: tuple[Post5dImpactContributor, ...]
     cost_breakdown: BacktestCostComparison
     aligned_series: tuple[DivergencePointSeriesItem, ...]
+    comparison_status: ComparisonStatus = "coincident"
+    common_date_count: int = 0
+    post_window_observed_days: int = 0
+    missing_trading_days: tuple[str, ...] = ()
 
 
 def _summarize_costs(trades: Sequence[TradeCostInput]) -> BacktestCostBreakdown:
@@ -240,8 +254,14 @@ def _build_aligned_series(
         diff_pp = (v_ret_rate - b_ret_rate) * 100.0
         b_cum = ((b_cur / b0) - 1.0) * 100.0 if b0 > 0.0 else 0.0
         v_cum = ((v_cur / v0) - 1.0) * 100.0 if v0 > 0.0 else 0.0
-        if first_div_idx is None and abs(diff_pp) >= significance_threshold_pp:
-            first_div_idx = idx
+        if first_div_idx is None:
+            is_divergent = (
+                abs(diff_pp) > 0.0
+                if significance_threshold_pp == 0.0
+                else abs(diff_pp) >= significance_threshold_pp
+            )
+            if is_divergent:
+                first_div_idx = idx
         aligned.append(
             DivergencePointSeriesItem(
                 trade_date=dt,
@@ -256,6 +276,21 @@ def _build_aligned_series(
     return aligned, first_div_idx
 
 
+def _validate_nav_series(
+    points: Sequence[NavPointInput], label: str
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for pt in points:
+        if not math.isfinite(pt.nav) or pt.nav <= 0.0:
+            raise ValueError(
+                f"{label} contains non-positive or non-finite NAV on {pt.trade_date}"
+            )
+        if pt.trade_date in out:
+            raise ValueError(f"{label} contains duplicate trade_date: {pt.trade_date}")
+        out[pt.trade_date] = pt.nav
+    return out
+
+
 def analyze_backtest_divergence(
     *,
     baseline_nav: Sequence[NavPointInput],
@@ -265,16 +300,26 @@ def analyze_backtest_divergence(
     holding_impacts: Sequence[DailyHoldingImpactInput] = (),
     significance_threshold_pp: float = 0.15,
     post_window_days: int = 5,
+    expected_trading_days: Sequence[str] | None = None,
 ) -> BacktestDivergenceAnalysis:
     """Scan two NAV curves for first divergence day & separate D0 vs post-5d impact."""
-    if significance_threshold_pp < 0.0:
-        raise ValueError("significance_threshold_pp must be >= 0")
+    if not math.isfinite(significance_threshold_pp) or significance_threshold_pp < 0.0:
+        raise ValueError("significance_threshold_pp must be finite and >= 0")
     if post_window_days < 1:
         raise ValueError("post_window_days must be >= 1")
 
-    base_map = {p.trade_date: p.nav for p in baseline_nav if math.isfinite(p.nav)}
-    var_map = {p.trade_date: p.nav for p in variant_nav if math.isfinite(p.nav)}
+    base_map = _validate_nav_series(baseline_nav, "baseline_nav")
+    var_map = _validate_nav_series(variant_nav, "variant_nav")
     common_dates = sorted(set(base_map) & set(var_map))
+    missing_days: tuple[str, ...] = ()
+    if expected_trading_days is not None and len(common_dates) >= _MIN_COMMON_DATES:
+        lo, hi = common_dates[0], common_dates[-1]
+        common_set = set(common_dates)
+        missing_days = tuple(
+            sorted(
+                d for d in expected_trading_days if lo < d < hi and d not in common_set
+            )
+        )
 
     base_costs = _summarize_costs(baseline_trades)
     var_costs = _summarize_costs(variant_trades)
@@ -290,36 +335,78 @@ def analyze_backtest_divergence(
         ),
     )
 
-    if not common_dates:
+    if len(common_dates) < _MIN_COMMON_DATES:
+        msg = (
+            "两版回测缺少共同交易日净值序列, 暂无法定位分歧日。"
+            if not common_dates
+            else (
+                f"两版回测仅有 {len(common_dates)} 个共同交易日 "
+                f"({common_dates[0]}), 至少需要 2 个交易日方可计算收益分歧。"
+            )
+        )
         return BacktestDivergenceAnalysis(
-            is_coincident=True,
-            summary_sentence="两版回测缺少共同交易日净值序列, 暂无法定位分歧日。",
+            is_coincident=False,
+            summary_sentence=msg,
             first_divergence_date=None,
-            same_day_return_diff_pp=0.0,
+            same_day_return_diff_pp=None,
             post_5d_window_dates=(),
-            post_5d_cumulative_diff_pp=0.0,
+            post_5d_cumulative_diff_pp=None,
             post_5d_impact_contributors=(),
             cost_breakdown=cost_cmp,
             aligned_series=(),
+            comparison_status="incomparable_no_overlap",
+            common_date_count=len(common_dates),
+            post_window_observed_days=0,
+            missing_trading_days=missing_days,
+        )
+
+    if missing_days:
+        return BacktestDivergenceAnalysis(
+            is_coincident=False,
+            summary_sentence=(
+                f"共同区间 {common_dates[0]} 至 {common_dates[-1]} 内部缺少 "
+                f"{len(missing_days)} 个必要交易日 ({missing_days[0]} 等), "
+                "禁止跨缺失日压缩计算单日收益, 暂不可比较。"
+            ),
+            first_divergence_date=None,
+            same_day_return_diff_pp=None,
+            post_5d_window_dates=(),
+            post_5d_cumulative_diff_pp=None,
+            post_5d_impact_contributors=(),
+            cost_breakdown=cost_cmp,
+            aligned_series=(),
+            comparison_status="incomparable_no_overlap",
+            common_date_count=len(common_dates),
+            post_window_observed_days=0,
+            missing_trading_days=missing_days,
         )
 
     aligned, first_div_idx = _build_aligned_series(
         common_dates, base_map, var_map, significance_threshold_pp
     )
     if first_div_idx is None:
+        thresh_label = (
+            "严格大于 0.00 pp"
+            if significance_threshold_pp == 0.0
+            else f"均小于 {significance_threshold_pp:.2f} pp"
+        )
         return BacktestDivergenceAnalysis(
             is_coincident=True,
             summary_sentence=(
                 f"共同区间 {common_dates[0]} 至 {common_dates[-1]} 净值走势高度重合"
-                f" (单日收益差均小于 {significance_threshold_pp:.2f} pp)。"
+                f" (单日收益差{thresh_label})。"
             ),
             first_divergence_date=None,
-            same_day_return_diff_pp=0.0,
+            same_day_return_diff_pp=None,
             post_5d_window_dates=(),
-            post_5d_cumulative_diff_pp=0.0,
+            post_5d_cumulative_diff_pp=None,
             post_5d_impact_contributors=(),
             cost_breakdown=cost_cmp,
             aligned_series=tuple(aligned),
+            comparison_status="coincident",
+            common_date_count=len(common_dates),
+            post_window_observed_days=0,
+            missing_trading_days=(),
         )
 
     div_item = aligned[first_div_idx]
@@ -327,15 +414,16 @@ def analyze_backtest_divergence(
     same_day_diff_pp = div_item.daily_return_diff_pp
     post_slice = aligned[first_div_idx + 1 : first_div_idx + 1 + post_window_days]
     post_dates = tuple(item.trade_date for item in post_slice)
+    is_full_window = len(post_dates) >= post_window_days
 
-    if post_slice:
+    if is_full_window:
         b_start, v_start = base_map[div_date], var_map[div_date]
         b_end, v_end = base_map[post_dates[-1]], var_map[post_dates[-1]]
-        b_post = ((b_end / b_start) - 1.0) * 100.0 if b_start > 0.0 else 0.0
-        v_post = ((v_end / v_start) - 1.0) * 100.0 if v_start > 0.0 else 0.0
-        post_5d_cum_diff_pp = round(v_post - b_post, 6)
+        b_post = ((b_end / b_start) - 1.0) * 100.0
+        v_post = ((v_end / v_start) - 1.0) * 100.0
+        post_5d_cum_diff_pp: float | None = round(v_post - b_post, 6)
     else:
-        post_5d_cum_diff_pp = 0.0
+        post_5d_cum_diff_pp = None
 
     contributors = _derive_post_5d_contributors(
         post_dates=post_dates,
@@ -345,11 +433,22 @@ def analyze_backtest_divergence(
         variant_trades=variant_trades,
         baseline_nav_on_d0=base_map[div_date],
     )
-    summary = (
-        f"首个显著分歧日为 {div_date}: 分歧当日收益差 {same_day_diff_pp:+.2f} pp"
-        f" (后续 {len(post_dates)} 个交易日独立累计差 {post_5d_cum_diff_pp:+.2f} pp, "
-        "口径严格分离、不可直接相加)。"
+    status: ComparisonStatus = (
+        "divergent" if is_full_window else "divergent_short_window"
     )
+    if post_5d_cum_diff_pp is not None:
+        summary = (
+            f"首个显著分歧日为 {div_date}: 分歧当日收益差 {same_day_diff_pp:+.2f} pp"
+            f" (后续 {len(post_dates)} 个交易日独立累计差 "
+            f"{post_5d_cum_diff_pp:+.2f} pp, "
+            "口径严格分离、不可直接相加)。"
+        )
+    else:
+        summary = (
+            f"首个显著分歧日为 {div_date}: 分歧当日收益差 {same_day_diff_pp:+.2f} pp"
+            f" (后续仅 {len(post_dates)}/{post_window_days} 个完整交易日, "
+            "完整窗口累计差留空)。"
+        )
     return BacktestDivergenceAnalysis(
         is_coincident=False,
         summary_sentence=summary,
@@ -360,4 +459,8 @@ def analyze_backtest_divergence(
         post_5d_impact_contributors=contributors,
         cost_breakdown=cost_cmp,
         aligned_series=tuple(aligned),
+        comparison_status=status,
+        common_date_count=len(common_dates),
+        post_window_observed_days=len(post_dates),
+        missing_trading_days=(),
     )

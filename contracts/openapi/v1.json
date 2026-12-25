@@ -6001,6 +6001,51 @@
         "title": "APIResponse[WithdrawSignalPlanConfirmResponse]",
         "type": "object"
       },
+      "APIResponse_dict_str__int__": {
+        "properties": {
+          "data": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "响应数据",
+            "title": "Data",
+            "type": "object"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[dict[str, int]]",
+        "type": "object"
+      },
       "APIResponse_list_AccountReviewSummaryResponse__": {
         "properties": {
           "data": {
@@ -8987,6 +9032,22 @@
             "title": "Aligned Series",
             "type": "array"
           },
+          "common_date_count": {
+            "default": 0,
+            "title": "Common Date Count",
+            "type": "integer"
+          },
+          "comparison_status": {
+            "default": "coincident",
+            "enum": [
+              "incomparable_no_overlap",
+              "coincident",
+              "divergent_short_window",
+              "divergent"
+            ],
+            "title": "Comparison Status",
+            "type": "string"
+          },
           "cost_breakdown": {
             "$ref": "#/components/schemas/BacktestCostComparisonResponse"
           },
@@ -9005,9 +9066,24 @@
             "title": "Is Coincident",
             "type": "boolean"
           },
+          "missing_trading_days": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Trading Days",
+            "type": "array"
+          },
           "post_5d_cumulative_diff_pp": {
-            "title": "Post 5D Cumulative Diff Pp",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post 5D Cumulative Diff Pp"
           },
           "post_5d_impact_contributors": {
             "items": {
@@ -9023,9 +9099,21 @@
             "title": "Post 5D Window Dates",
             "type": "array"
           },
+          "post_window_observed_days": {
+            "default": 0,
+            "title": "Post Window Observed Days",
+            "type": "integer"
+          },
           "same_day_return_diff_pp": {
-            "title": "Same Day Return Diff Pp",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same Day Return Diff Pp"
           },
           "summary_sentence": {
             "title": "Summary Sentence",
@@ -10238,6 +10326,23 @@
             ],
             "title": "Draft Leg Shares"
           },
+          "exclude_unconfirmed_remaining": {
+            "default": false,
+            "title": "Exclude Unconfirmed Remaining",
+            "type": "boolean"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          },
           "industry": {
             "anyOf": [
               {
@@ -10432,6 +10537,15 @@
             "maximum": 1.0,
             "title": "Max Industry Weight",
             "type": "number"
+          },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
           },
           "single_risk_1r_budget_rate": {
             "default": 0.01,
@@ -11308,6 +11422,19 @@
         "additionalProperties": false,
         "description": "Book the currently confirmed pending leg into the immutable Manual ledger.",
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "actor": {
             "default": "trader",
             "maxLength": 128,
@@ -11326,6 +11453,31 @@
               }
             ],
             "title": "Executed At"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          },
+          "external_reference": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Reference"
           },
           "fees": {
             "anyOf": [
@@ -14502,10 +14654,35 @@
         "additionalProperties": false,
         "description": "Confirm one executed leg into ``confirmed_pending`` without touching ledger.",
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "executed_at": {
             "pattern": "^\\d{2}:\\d{2}:\\d{2}$",
             "title": "Executed At",
             "type": "string"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
           },
           "price": {
             "anyOf": [
@@ -15266,6 +15443,32 @@
             "title": "Initial Cash",
             "type": "number"
           },
+          "input_diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "相对父运行的参数/区间/成本差异摘要",
+            "title": "Input Diff"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源父运行 ID (复现或改参重跑时传入)",
+            "title": "Parent Run Id"
+          },
           "phase": {
             "default": "POST_CLOSE",
             "description": "业务截止时相 (PRE_OPEN / POST_CLOSE)",
@@ -15275,6 +15478,22 @@
             ],
             "title": "Phase",
             "type": "string"
+          },
+          "rerun_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reproduce",
+                  "modified_rerun"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "重跑模式 (严格复现或改参重跑)",
+            "title": "Rerun Mode"
           },
           "start_date": {
             "description": "起始日期 (YYYY-MM-DD)",
@@ -35398,6 +35617,17 @@
             "title": "As Of Date",
             "type": "string"
           },
+          "available_cash_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash Cny"
+          },
           "cash_weight": {
             "anyOf": [
               {
@@ -35437,6 +35667,16 @@
             "title": "Factor Health",
             "type": "array"
           },
+          "funding_state": {
+            "default": "missing_account",
+            "enum": [
+              "missing_account",
+              "funded_zero_cash",
+              "funded_positive_cash"
+            ],
+            "title": "Funding State",
+            "type": "string"
+          },
           "hhi": {
             "title": "Hhi",
             "type": "number"
@@ -35447,6 +35687,16 @@
             },
             "title": "Industry Exposures",
             "type": "array"
+          },
+          "ledger_event_count": {
+            "default": 0,
+            "title": "Ledger Event Count",
+            "type": "integer"
+          },
+          "ledger_hash": {
+            "default": "",
+            "title": "Ledger Hash",
+            "type": "string"
           },
           "liquidity_days_to_liquidate": {
             "anyOf": [
@@ -35493,6 +35743,11 @@
           },
           "realized_account_observation_days": {
             "title": "Realized Account Observation Days",
+            "type": "integer"
+          },
+          "realized_drawdown_min_days": {
+            "default": 20,
+            "title": "Realized Drawdown Min Days",
             "type": "integer"
           },
           "scenario_var_status": {
@@ -36934,6 +37189,16 @@
             "title": "Actual Risk Rate",
             "type": "string"
           },
+          "asset_class": {
+            "default": "stock",
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "buy_step_qty": {
+            "default": 100,
+            "title": "Buy Step Qty",
+            "type": "integer"
+          },
           "capped_by_cash": {
             "title": "Capped By Cash",
             "type": "boolean"
@@ -36952,6 +37217,11 @@
           },
           "lot_step": {
             "title": "Lot Step",
+            "type": "integer"
+          },
+          "min_buy_qty": {
+            "default": 100,
+            "title": "Min Buy Qty",
             "type": "integer"
           },
           "notional_amount": {
@@ -36979,6 +37249,12 @@
           "pre_buy_industry_weight": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Pre Buy Industry Weight",
+            "type": "string"
+          },
+          "price_increment": {
+            "default": "0.01",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price Increment",
             "type": "string"
           },
           "raw_shares": {
@@ -39316,6 +39592,11 @@
               }
             ]
           },
+          "mae_mfe_sample_count": {
+            "default": 0,
+            "title": "Mae Mfe Sample Count",
+            "type": "integer"
+          },
           "mwr_xirr_rate": {
             "anyOf": [
               {
@@ -39381,6 +39662,14 @@
               }
             ],
             "title": "Twr Rate"
+          },
+          "veto_records": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReviewVetoItemResponse"
+            },
+            "title": "Veto Records",
+            "type": "array"
           }
         },
         "required": [
@@ -39573,6 +39862,63 @@
           "overlays_by_instrument"
         ],
         "title": "ReviewTradesResponse",
+        "type": "object"
+      },
+      "ReviewVetoItemResponse": {
+        "description": "Linked period signal veto surfaced in Review Cockpit.",
+        "properties": {
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "instrument_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Name"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "signal_date": {
+            "format": "date",
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "veto_id": {
+            "title": "Veto Id",
+            "type": "string"
+          },
+          "veto_reason_code": {
+            "title": "Veto Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "veto_id",
+          "signal_id",
+          "instrument_id",
+          "ticker",
+          "instrument_name",
+          "signal_date",
+          "veto_reason_code",
+          "note"
+        ],
+        "title": "ReviewVetoItemResponse",
         "type": "object"
       },
       "RollingCorrelationResponse": {
@@ -39908,6 +40254,15 @@
             "description": "最大回撤 (0..1 小数)",
             "title": "Max Drawdown"
           },
+          "missing_artifacts": {
+            "default": [],
+            "description": "缺失的关键制品文件名列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Artifacts",
+            "type": "array"
+          },
           "mode": {
             "default": "backtest",
             "description": "运行模式",
@@ -39926,6 +40281,26 @@
             "title": "Progress Pct",
             "type": "number"
           },
+          "report_availability": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "missing_nav_series",
+                  "legacy_incompatible",
+                  "corrupted_artifact",
+                  "identity_mismatch",
+                  "transient_read_error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "报告与关键制品可用性分类",
+            "title": "Report Availability"
+          },
           "report_state": {
             "anyOf": [
               {
@@ -39942,6 +40317,22 @@
             ],
             "description": "已完成运行的报告状态",
             "title": "Report State"
+          },
+          "rerun_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reproduce",
+                  "modified_rerun"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "重跑模式 (严格复现/改参重跑)",
+            "title": "Rerun Mode"
           },
           "run_id": {
             "description": "运行唯一标识",
@@ -42036,6 +42427,17 @@
             "title": "Signal Date",
             "type": "string"
           },
+          "signal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
           "status": {
             "$ref": "#/components/schemas/SignalPlanStatusLiteral"
           },
@@ -42050,6 +42452,45 @@
               }
             ],
             "title": "Stop Price"
+          },
+          "stopped_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped At"
+          },
+          "stopped_remaining_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped Remaining Reason"
+          },
+          "stopped_remaining_shares": {
+            "default": 0,
+            "title": "Stopped Remaining Shares",
+            "type": "integer"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
           },
           "target_price": {
             "anyOf": [
@@ -42180,6 +42621,11 @@
       "SignalPlanProgressResponse": {
         "description": "Canonical share conservation decomposition & label shared across all 7 views.",
         "properties": {
+          "actionable_remaining_shares": {
+            "default": 0,
+            "title": "Actionable Remaining Shares",
+            "type": "integer"
+          },
           "active_leg_count": {
             "title": "Active Leg Count",
             "type": "integer"
@@ -42206,6 +42652,22 @@
           },
           "status": {
             "$ref": "#/components/schemas/SignalPlanStatusLiteral"
+          },
+          "stopped_remaining_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped Remaining Reason"
+          },
+          "stopped_remaining_shares": {
+            "default": 0,
+            "title": "Stopped Remaining Shares",
+            "type": "integer"
           },
           "total_leg_count": {
             "title": "Total Leg Count",
@@ -42775,6 +43237,11 @@
             "title": "After Cash Available",
             "type": "string"
           },
+          "ambiguous_count": {
+            "default": 0,
+            "title": "Ambiguous Count",
+            "type": "integer"
+          },
           "before_cash_available": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Before Cash Available",
@@ -42908,6 +43375,18 @@
             ],
             "title": "Executed At"
           },
+          "fee_diff_cny": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Diff Cny"
+          },
           "fees": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Fees",
@@ -42932,6 +43411,17 @@
               }
             ],
             "title": "Instrument Id"
+          },
+          "matched_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Event Id"
           },
           "merged_fill_count": {
             "title": "Merged Fill Count",
@@ -43002,7 +43492,8 @@
             "enum": [
               "new",
               "duplicate",
-              "conflict"
+              "conflict",
+              "ambiguous_match"
             ],
             "title": "Status",
             "type": "string"
@@ -43096,6 +43587,48 @@
           "requested_step"
         ],
         "title": "StepBlindReplayRequest",
+        "type": "object"
+      },
+      "StopSignalPlanRemainingRequest": {
+        "additionalProperties": false,
+        "description": "Stop executing unconfirmed remaining shares without mutating ``planned_shares``.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StopSignalPlanRemainingRequest",
         "type": "object"
       },
       "StrategyBlock2DraftResponse": {
@@ -46801,8 +47334,15 @@
             "type": "boolean"
           },
           "mae_price": {
-            "title": "Mae Price",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae Price"
           },
           "mae_r": {
             "anyOf": [
@@ -46816,12 +47356,26 @@
             "title": "Mae R"
           },
           "mae_rate": {
-            "title": "Mae Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae Rate"
           },
           "mfe_price": {
-            "title": "Mfe Price",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe Price"
           },
           "mfe_r": {
             "anyOf": [
@@ -46835,8 +47389,15 @@
             "title": "Mfe R"
           },
           "mfe_rate": {
-            "title": "Mfe Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe Rate"
           },
           "name": {
             "title": "Name",
@@ -46845,6 +47406,11 @@
           "net_pnl": {
             "title": "Net Pnl",
             "type": "number"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
           },
           "planned_stop": {
             "anyOf": [
@@ -47270,14 +47836,39 @@
       },
       "UndoLastSignalPlanLegRequest": {
         "additionalProperties": false,
-        "description": "Reverse the last active booked leg via immutable Manual ``REVERSAL`` event.",
+        "description": "Reverse the target active booked leg via immutable Manual ``REVERSAL`` event.",
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "actor": {
             "default": "trader",
             "maxLength": 128,
             "minLength": 1,
             "title": "Actor",
             "type": "string"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
           },
           "note": {
             "default": "",
@@ -47296,6 +47887,19 @@
               }
             ],
             "title": "Settlement Date"
+          },
+          "target_leg_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Leg Id"
           },
           "trade_date": {
             "anyOf": [
@@ -47627,6 +48231,39 @@
           "name"
         ],
         "title": "UniverseResponse",
+        "type": "object"
+      },
+      "UnvetoSignalPlanRequest": {
+        "additionalProperties": false,
+        "description": "Optional ownership/version guards when unvetoing a signal plan.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          }
+        },
+        "title": "UnvetoSignalPlanRequest",
         "type": "object"
       },
       "UpdateCalendarCustomEventRequest": {
@@ -48234,6 +48871,19 @@
             "title": "Signal Date",
             "type": "string"
           },
+          "signal_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
           "status": {
             "default": "pending",
             "enum": [
@@ -48258,6 +48908,19 @@
               }
             ],
             "title": "Stop Price"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
           },
           "target_price": {
             "anyOf": [
@@ -48585,6 +49248,15 @@
           "mode": {
             "$ref": "#/components/schemas/VetoPreviewModeLiteral"
           },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
           "single_risk_1r_budget_rate": {
             "default": 0.01,
             "exclusiveMinimum": 0.0,
@@ -48767,6 +49439,110 @@
           "stress_status"
         ],
         "title": "VetoPreviewResponse",
+        "type": "object"
+      },
+      "VetoSignalPlanRequest": {
+        "additionalProperties": false,
+        "description": "Optional ownership/version guards & atomic ``signal_veto`` payload.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "signal_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
+          "signal_weight": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Weight"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "ticker": {
+            "default": "",
+            "maxLength": 32,
+            "title": "Ticker",
+            "type": "string"
+          },
+          "veto_reason_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Veto Reason Code"
+          },
+          "veto_tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Veto Tags",
+            "type": "array"
+          }
+        },
+        "title": "VetoSignalPlanRequest",
         "type": "object"
       },
       "VolumeComparisonPointResponse": {
@@ -49775,6 +50551,39 @@
           "risk_parity"
         ],
         "type": "string"
+      },
+      "WithdrawSignalPlanConfirmRequest": {
+        "additionalProperties": false,
+        "description": "Optional ownership/version guards when withdrawing ``confirmed_pending``.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "expected_plan_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Version"
+          }
+        },
+        "title": "WithdrawSignalPlanConfirmRequest",
+        "type": "object"
       },
       "WithdrawSignalPlanConfirmResponse": {
         "description": "Outcome of clearing ``confirmed_pending`` (zero Manual ledger writes).",
@@ -51640,6 +52449,24 @@
             }
           },
           {
+            "description": "搜索 run_id / strategy_id / 名称",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索 run_id / strategy_id / 名称",
+              "title": "Search"
+            }
+          },
+          {
             "description": "每页数量",
             "in": "query",
             "name": "limit",
@@ -52021,6 +52848,249 @@
           }
         },
         "summary": "Trigger Backtest",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/runs/status-counts": {
+      "get": {
+        "description": "获取全目录按状态聚合的运行计数 (不受当前页分页限制).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_get_run_status_counts",
+        "parameters": [
+          {
+            "description": "策略 ID",
+            "in": "query",
+            "name": "strategy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "策略 ID",
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "description": "起始日期(含)",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "起始日期(含)",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "结束日期(含)",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "结束日期(含)",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "搜索 run_id / strategy_id / 名称",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索 run_id / strategy_id / 名称",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_dict_str__int__"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Get Run Status Counts",
         "tags": [
           "backtests"
         ],
@@ -76290,6 +77360,40 @@
             }
           },
           {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_plan_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Plan Version"
+            }
+          },
+          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -76862,9 +77966,200 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/portfolio/signal-plans/{plan_id}/stop-remaining": {
+      "post": {
+        "description": "Stop executing remaining unconfirmed shares without mutating ``planned_shares``.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_stop_signal_plan_remaining",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopSignalPlanRemainingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SignalPlanDetailResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Stop Signal Plan Remaining",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": {
       "post": {
-        "description": "Append an immutable Manual ``REVERSAL`` event for the last active booked leg.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Append an immutable Manual ``REVERSAL`` event for the target active booked leg.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_undo_last_signal_plan_leg",
         "parameters": [
           {
@@ -77106,6 +78401,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UnvetoSignalPlanRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -77261,7 +78573,7 @@
     },
     "/api/v1/portfolio/signal-plans/{plan_id}/veto": {
       "post": {
-        "description": "Veto an unconfirmed, unbooked execution plan.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Veto an unconfirmed, unbooked execution plan (atomically records veto row).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_veto_signal_plan",
         "parameters": [
           {
@@ -77287,6 +78599,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VetoSignalPlanRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -77468,6 +78797,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WithdrawSignalPlanConfirmRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -78792,6 +80138,237 @@
       }
     },
     "/api/v1/portfolio/signals/veto": {
+      "delete": {
+        "description": "Delete one exact-scope signal veto without affecting sibling strategies/accounts.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_signals_delete_veto",
+        "parameters": [
+          {
+            "description": "信号日期 (YYYY-MM-DD)",
+            "in": "query",
+            "name": "signal_date",
+            "required": true,
+            "schema": {
+              "description": "信号日期 (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Signal Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instrument_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Instrument Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "signal_id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Signal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DeleteReceipt_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Delete Signal Veto",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
       "post": {
         "description": "Persist user PA/ICT/Wyckoff signal veto for Review Cockpit Veto Alpha.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_signals_record_veto",

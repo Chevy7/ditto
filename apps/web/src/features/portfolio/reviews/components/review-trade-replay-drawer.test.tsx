@@ -71,6 +71,7 @@ const SAMPLE_TRADE = {
 	attachment_refs: [],
 	is_closed: true,
 	tags: ["ICT_FVG"],
+	note: "",
 };
 
 describe("TradeReplayDrawer intraday minute drill-down", () => {

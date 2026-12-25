@@ -607,7 +607,7 @@ class StatementPreviewRowResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     row_numbers: tuple[int, ...]
-    status: Literal["new", "duplicate", "conflict"]
+    status: Literal["new", "duplicate", "conflict", "ambiguous_match"]
     event_type: str
     trade_date: str
     executed_at: str | None
@@ -625,6 +625,8 @@ class StatementPreviewRowResponse(BaseModel):
     business_fingerprint: str
     idempotency_key: str
     warnings: tuple[str, ...] = ()
+    fee_diff_cny: Decimal | None = None
+    matched_event_id: str | None = None
 
 
 class StatementImportPreviewResponse(BaseModel):
@@ -657,6 +659,7 @@ class StatementImportPreviewResponse(BaseModel):
     items: tuple[StatementPreviewRowResponse, ...]
     errors: tuple[CsvImportErrorRowResponse, ...]
     warnings: tuple[str, ...]
+    ambiguous_count: int = 0
 
 
 class UploadManualAttachmentRequest(BaseModel):

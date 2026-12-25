@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
@@ -36,6 +37,10 @@ def _make_run_summary(
         strategy_id=strategy_id,
         status=status,
         report_state="missing" if status == "completed" else None,
+        report_availability="missing_nav_series" if status == "completed" else None,
+        missing_artifacts=(
+            ("backtest_report.json", "nav.parquet") if status == "completed" else ()
+        ),
     )
 
 
@@ -1169,3 +1174,109 @@ def test_list_runs_reads_report_when_metadata_only_has_partial_metrics() -> None
     assert summary.total_cost == pytest.approx(45.25)
     assert summary.start_date == "2025-01-02"
     assert summary.end_date == "2026-06-05"
+
+
+def test_report_availability_covers_all_six_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C1.6: Distinguish all 6 report_availability states."""
+    # 1. track1 -> legacy_incompatible (NOT bare 404!)
+    t1 = replace(_make_run_record("r-t1"), config_json='{"engine_track": "track1"}')
+    rm1 = MagicMock(spec=["list_runs", "get_run"])
+    rm1.get_run.return_value = t1
+    f1 = _make_facade(run_model=rm1)
+    s1 = f1.get_run("r-t1")
+    assert s1 is not None
+    assert s1.report_availability == "legacy_incompatible"
+
+    # 2. completed track2 with no artifact -> missing_nav_series
+    t2 = replace(_make_run_record("r-miss"), config_json='{"engine_track": "track2"}')
+    rm2 = MagicMock(spec=["list_runs", "get_run"])
+    rm2.get_run.return_value = t2
+    f2 = _make_facade(run_model=rm2)
+    s2 = f2.get_run("r-miss")
+    assert s2 is not None
+    assert s2.report_availability == "missing_nav_series"
+    assert s2.missing_artifacts == ("backtest_report.json", "nav.parquet")
+
+    # 3. metadata run_id mismatch -> identity_mismatch
+    art_mismatch = replace(
+        _make_artifact_record("r-id", "/run"),
+        metadata={"run_id": "other-run"},
+    )
+    as3 = MagicMock()
+    as3.list_for_runs.return_value = [art_mismatch]
+    rm3 = MagicMock(spec=["list_runs", "get_run"])
+    rm3.get_run.return_value = _make_run_record("r-id")
+    rd3 = MagicMock(spec=["read_json", "read_parquet", "exists"])
+    rd3.exists.return_value = True
+    f3 = _make_facade(run_model=rm3, artifact_service=as3, artifact_reader=rd3)
+    s3 = f3.get_run("r-id")
+    assert s3 is not None
+    assert s3.report_availability == "identity_mismatch"
+
+    # 4. report exists on disk but unreadable JSON -> corrupted_artifact
+    art_bad = _make_artifact_record("r-bad", "/run")
+    as4 = MagicMock()
+    as4.list_for_runs.return_value = [art_bad]
+    rm4 = MagicMock(spec=["list_runs", "get_run"])
+    rm4.get_run.return_value = _make_run_record("r-bad")
+    rd4 = MagicMock(spec=["read_json", "read_parquet", "exists"])
+    rd4.exists.return_value = True
+    rd4.read_json.return_value = None
+    f4 = _make_facade(run_model=rm4, artifact_service=as4, artifact_reader=rd4)
+    s4 = f4.get_run("r-bad")
+    assert s4 is not None
+    assert s4.report_availability == "corrupted_artifact"
+
+    # 5. nav exists on disk but raises OSError -> transient_read_error
+    import hashlib
+
+    run_dir_tr = tmp_path / "r-tr"
+    run_dir_tr.mkdir()
+    rep_bytes = b"{}"
+    nav_bytes = b"PAR1"
+    (run_dir_tr / "backtest_report.json").write_bytes(rep_bytes)
+    (run_dir_tr / "nav.parquet").write_bytes(nav_bytes)
+    rf_meta = {
+        "backtest_report.json": hashlib.sha256(rep_bytes).hexdigest(),
+        "nav.parquet": hashlib.sha256(nav_bytes).hexdigest(),
+    }
+    art_tr = replace(
+        _make_artifact_record("r-tr", str(run_dir_tr)),
+        metadata={"report_files": rf_meta},
+    )
+    as5 = MagicMock()
+    as5.list_for_runs.return_value = [art_tr]
+    rm5 = MagicMock(spec=["list_runs", "get_run"])
+    rm5.get_run.return_value = _make_run_record("r-tr")
+    rd5 = MagicMock(spec=["read_json", "read_parquet", "exists"])
+    rd5.exists.return_value = True
+    f5 = _make_facade(run_model=rm5, artifact_service=as5, artifact_reader=rd5)
+
+    def _raise_os(_report: object) -> list[dict[str, object]]:
+        raise OSError("disk busy")
+
+    monkeypatch.setattr(f5, "_read_nav", _raise_os)
+    s5 = f5.get_run("r-tr")
+    assert s5 is not None
+    assert s5.report_availability == "transient_read_error"
+
+    # 6. ready when report and nav are both readable
+    art_ok = replace(
+        _make_artifact_record("r-ok", str(run_dir_tr)),
+        metadata={"report_files": rf_meta},
+    )
+    as6 = MagicMock()
+    as6.list_for_runs.return_value = [art_ok]
+    rm6 = MagicMock(spec=["list_runs", "get_run"])
+    rm6.get_run.return_value = _make_run_record("r-ok")
+    rd6 = MagicMock(spec=["read_json", "read_parquet", "exists"])
+    rd6.exists.return_value = True
+    rd6.read_parquet.return_value = pl.DataFrame(
+        {"trade_date": ["2026-01-02"], "nav": [1.0]}
+    )
+    f6 = _make_facade(run_model=rm6, artifact_service=as6, artifact_reader=rd6)
+    s6 = f6.get_run("r-ok")
+    assert s6 is not None
+    assert s6.report_availability == "ready"

@@ -82,6 +82,13 @@ export function fmtReviewSignedPct(val: number): string {
 	return `${sign}${(Math.abs(val) * 100).toFixed(2)}%`;
 }
 
+export function fmtReviewSignedPp(val: number): string {
+	const pp = val * 100;
+	if (Math.abs(pp) <= 0.005) return "0.00 pp";
+	const sign = pp > 0 ? "+" : "−";
+	return `${sign}${Math.abs(pp).toFixed(2)} pp`;
+}
+
 export function buildReviewConclusionHeadline(cockpit: ReviewCockpitResponse | undefined): {
 	readonly title: string;
 	readonly subtitle: string;
@@ -96,14 +103,18 @@ export function buildReviewConclusionHeadline(cockpit: ReviewCockpitResponse | u
 	const wf = cockpit.alpha_waterfall;
 	if (wf && cockpit.comparability?.is_comparable) {
 		const diffManualPaper = wf.manual_return - wf.paper_return;
+		const diffPp = diffManualPaper * 100;
 		const mainLeg = [...wf.legs].sort((a, b) => Math.abs(b.delta_return) - Math.abs(a.delta_return))[0];
+		const title =
+			Math.abs(diffPp) <= 0.005
+				? "实盘与模拟持平 0.00 pp"
+				: diffPp > 0
+					? `实盘跑赢模拟 ${fmtReviewSignedPp(diffManualPaper)}`
+					: `实盘跑输模拟 ${fmtReviewSignedPp(diffManualPaper)}`;
 		return {
-			title:
-				diffManualPaper >= 0
-					? `实盘跑赢模拟 ${fmtReviewSignedPct(diffManualPaper)}`
-					: `实盘较模拟回撤 ${fmtReviewSignedPct(diffManualPaper)}`,
+			title,
 			subtitle: mainLeg
-				? `最大偏离来源：${mainLeg.label} (${fmtReviewSignedPct(mainLeg.delta_return)}) · 扣费后净损益 ${fmtReviewSignedMoney(pnl)} 元`
+				? `最大偏离来源：${mainLeg.label} (${fmtReviewSignedPp(mainLeg.delta_return)}) · 扣费后净损益 ${fmtReviewSignedMoney(pnl)} 元`
 				: `周期扣费后净损益 ${fmtReviewSignedMoney(pnl)} 元 · 成交 ${cockpit.trade_count} 笔`,
 		};
 	}
@@ -112,8 +123,8 @@ export function buildReviewConclusionHeadline(cockpit: ReviewCockpitResponse | u
 			pnl > 0
 				? `周期净盈利 ${fmtReviewSignedMoney(pnl)} 元`
 				: pnl < 0
-					? `周期净回撤 ${fmtReviewSignedMoney(pnl)} 元`
-					: "深度复盘与执行归因",
+					? `周期净亏损 ${fmtReviewSignedMoney(pnl)} 元`
+					: "周期盈亏持平 0.00 元",
 		subtitle: `资金恒等式已闭环 · 成交 ${cockpit.trade_count} 笔（有效 1R 样本 ${cockpit.r_sample_count} 笔）`,
 	};
 }
@@ -135,7 +146,7 @@ export function buildReviewMarkdown(params: {
 		`- PIT 口径：账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
 		`- 资金恒等式：期初 ${fmtReviewMoney(ci.opening_equity)} + 净入金 ${fmtReviewSignedMoney(ci.net_external_inflow)} + 扣费后损益 ${fmtReviewSignedMoney(ci.net_pnl_after_fees)} = 期末 ${fmtReviewMoney(ci.ending_equity)}（总变化 ${fmtReviewSignedMoney(ci.total_change)} 元）`,
 		wf
-			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% 至 Paper ${(wf.paper_return * 100).toFixed(2)}% 至 Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${(wf.delta_friction * 100).toFixed(2)}% / 择时 ${(wf.delta_timing * 100).toFixed(2)}% / 否决 ${(wf.delta_veto * 100).toFixed(2)}% / 覆盖与离场 ${(wf.delta_override_exit * 100).toFixed(2)}%）`
+			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% 至 Paper ${(wf.paper_return * 100).toFixed(2)}% 至 Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${fmtReviewSignedPp(wf.delta_friction)} / 择时 ${fmtReviewSignedPp(wf.delta_timing)} / 否决 ${fmtReviewSignedPp(wf.delta_veto)} / 覆盖与离场 ${fmtReviewSignedPp(wf.delta_override_exit)} / 未解释残差 ${fmtReviewSignedPp(wf.delta_unexplained_residual)}）`
 			: "- 执行 Alpha 瀑布：当前缺少独立 Paper 对照或策略信号基线，未满足三轨可比条件",
 		`- Brinson 归因：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
 		"",
@@ -172,8 +183,8 @@ export function buildTradesCsv(
 			t.quantity,
 			t.net_pnl.toFixed(2),
 			t.return_rate.toFixed(4),
-			t.mae_rate.toFixed(4),
-			t.mfe_rate.toFixed(4),
+			t.mae_rate !== null ? t.mae_rate.toFixed(4) : "",
+			t.mfe_rate !== null ? t.mfe_rate.toFixed(4) : "",
 			t.risk_1r ?? "",
 			t.realized_r ?? "",
 			`"${t.tags.join(";")}"`,

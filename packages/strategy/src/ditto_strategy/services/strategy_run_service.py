@@ -41,6 +41,7 @@ class StrategyRunReaderProtocol(Protocol):
         status: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        search: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[StrategyRunRecord]:
@@ -56,8 +57,20 @@ class StrategyRunReaderProtocol(Protocol):
         end_date: str | None,
         limit: int,
         offset: int,
+        search: str | None = None,
     ) -> tuple[list[StrategyRunRecord], int]:
         """Read a filtered page and its total from one snapshot."""
+        ...
+
+    def count_runs_by_status(
+        self,
+        *,
+        strategy_id: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Count runs grouped by status across matching catalog rows."""
         ...
 
     def list_by_parent(self, parent_run_id: str) -> list[StrategyRunRecord]:
@@ -339,6 +352,7 @@ class StrategyRunLifecycleStore:
         status: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        search: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[StrategyRunRecord]:
@@ -350,6 +364,7 @@ class StrategyRunLifecycleStore:
             end_date=end_date,
             limit=limit,
             offset=offset,
+            **({"search": search} if search is not None else {}),
         )
 
     def list_runs_page(
@@ -361,6 +376,7 @@ class StrategyRunLifecycleStore:
         end_date: str | None,
         limit: int,
         offset: int,
+        search: str | None = None,
     ) -> tuple[list[StrategyRunRecord], int]:
         """Read a filtered page and its total from one snapshot."""
         return self._reader.list_runs_page(
@@ -370,6 +386,23 @@ class StrategyRunLifecycleStore:
             end_date=end_date,
             limit=limit,
             offset=offset,
+            **({"search": search} if search is not None else {}),
+        )
+
+    def count_runs_by_status(
+        self,
+        *,
+        strategy_id: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Count runs grouped by status across matching catalog rows."""
+        return self._reader.count_runs_by_status(
+            strategy_id=strategy_id,
+            start_date=start_date,
+            end_date=end_date,
+            search=search,
         )
 
     def list_lineage(self, run_id: str) -> list[StrategyRunRecord]:

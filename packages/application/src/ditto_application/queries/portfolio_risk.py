@@ -89,6 +89,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
+    "AccountFundingState",
     "ExposureBarItem",
     "FactorEvaluatorPort",
     "PortfolioRiskOverviewQueryService",
@@ -105,6 +106,11 @@ type RiskAccountState = Literal[
     "empty_positions",
     "insufficient_history",
     "ready",
+]
+type AccountFundingState = Literal[
+    "missing_account",
+    "funded_zero_cash",
+    "funded_positive_cash",
 ]
 
 _EPS: Final[float] = 1e-6
@@ -199,6 +205,11 @@ class PortfolioRiskOverviewView:
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
     kill_switch_decision: KillSwitchDecision | None = None
     crowding_alerts: tuple[FactorCrowdingAlert, ...] = ()
+    funding_state: AccountFundingState = "missing_account"
+    available_cash_cny: float | None = None
+    ledger_event_count: int = 0
+    ledger_hash: str = ""
+    realized_drawdown_min_days: int = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,10 +407,8 @@ class PortfolioRiskOverviewQueryService:
             )
 
         resolved_id = account_id
-        if resolved_id is None:
-            accounts = self._journal.list_accounts()
-            resolved_id = accounts[0].account_id if accounts else ""
         if not resolved_id:
+            # C1.2: Never auto-select an arbitrary account when unbound.
             return "", None, []
         account = self._journal.get_account(resolved_id)
         if account is None:
@@ -472,6 +481,14 @@ class PortfolioRiskOverviewQueryService:
             )
 
         total_equity = float(snap.total_value)
+        available_cash_dec = snap.cash.available.quantize(Decimal("0.01"))
+        funding_state: AccountFundingState = (
+            "funded_positive_cash"
+            if available_cash_dec > Decimal("0.00")
+            else "funded_zero_cash"
+        )
+        all_stream_events = sum(len(evs) for _, evs in account_streams)
+        ledger_hash_val = snap.ledger_hash
         cash_weight: float | None = None
         risk_positions: list[PositionRiskInput] = []
         weights_by_iid: dict[int, float] = {}
@@ -639,6 +656,11 @@ class PortfolioRiskOverviewQueryService:
             scenario_var_status="uncomputed",
             kill_switch_decision=ks_decision,
             crowding_alerts=crowding_alerts,
+            funding_state=funding_state,
+            available_cash_cny=float(available_cash_dec),
+            ledger_event_count=all_stream_events,
+            ledger_hash=ledger_hash_val,
+            realized_drawdown_min_days=realized_dd.min_observation_days,
         )
 
     def recompute_scenario_risk(

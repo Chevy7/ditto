@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Final, cast
 
 from ditto_analysis.research.backtest_divergence import (
+    BacktestCostBreakdown,
+    BacktestCostComparison,
     BacktestDivergenceAnalysis,
     DailyHoldingImpactInput,
     NavPointInput,
@@ -313,6 +316,86 @@ class BacktestDivergenceQueryService:
                 )
         return tuple(impacts)
 
+    @staticmethod
+    def _empty_incomparable(message: str) -> BacktestDivergenceAnalysis:
+        zero_cost = BacktestCostBreakdown(
+            commission=0.0,
+            stamp_duty=0.0,
+            transfer_fee=0.0,
+            slippage=0.0,
+            total_cost=0.0,
+        )
+        return BacktestDivergenceAnalysis(
+            is_coincident=False,
+            summary_sentence=message,
+            first_divergence_date=None,
+            same_day_return_diff_pp=None,
+            post_5d_window_dates=(),
+            post_5d_cumulative_diff_pp=None,
+            post_5d_impact_contributors=(),
+            cost_breakdown=BacktestCostComparison(
+                baseline=zero_cost, variant=zero_cost, delta=zero_cost
+            ),
+            aligned_series=(),
+            comparison_status="incomparable_no_overlap",
+            common_date_count=0,
+            post_window_observed_days=0,
+            missing_trading_days=(),
+        )
+
+    @staticmethod
+    def _check_caliber_compatibility(
+        baseline_cfg_raw: str, variant_cfg_raw: str
+    ) -> str | None:
+        def _parse(raw: str) -> dict[str, object]:
+            if not raw:
+                return {}
+            try:
+                data = json.loads(raw)
+                return cast("dict[str, object]", data) if isinstance(data, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+
+        b_cfg = _parse(baseline_cfg_raw)
+        v_cfg = _parse(variant_cfg_raw)
+        for key, label in (("currency", "币种"), ("price_mode", "成交价口径")):
+            b_val = b_cfg.get(key)
+            v_val = v_cfg.get(key)
+            if b_val and v_val and b_val != v_val:
+                return (
+                    f"两版回测{label}不一致 ({b_val} vs {v_val}), "
+                    "口径不相容暂不可比较。"
+                )
+        return None
+
+    def _load_optional_nav(self, run_id: str) -> tuple[NavPointInput, ...]:
+        try:
+            return _extract_nav_points(self._backtest_query.get_nav_series(run_id))
+        except (AppNotFoundError, AppQueryError):
+            return ()
+
+    def _resolve_expected_trading_days(
+        self,
+        baseline_nav: tuple[NavPointInput, ...],
+        variant_nav: tuple[NavPointInput, ...],
+    ) -> tuple[str, ...] | None:
+        if self._reference_store is None:
+            return None
+        list_days = getattr(self._reference_store, "list_trading_days", None)
+        if not callable(list_days):
+            return None
+        common_dates = sorted(
+            {p.trade_date for p in baseline_nav if p.nav > 0}
+            & {p.trade_date for p in variant_nav if p.nav > 0}
+        )
+        if len(common_dates) < _MIN_COMMON_DATES:
+            return None
+        raw_days = list_days(
+            start_date=date.fromisoformat(common_dates[0]),
+            end_date=date.fromisoformat(common_dates[-1]),
+        )
+        return tuple(d.isoformat() if isinstance(d, date) else str(d) for d in raw_days)
+
     def compare_runs(
         self,
         *,
@@ -331,12 +414,39 @@ class BacktestDivergenceQueryService:
         if variant is None:
             raise AppNotFoundError(f"variant backtest run not found: {variant_run_id}")
 
-        baseline_nav = _extract_nav_points(
-            self._backtest_query.get_nav_series(baseline_run_id)
+        caliber_err = self._check_caliber_compatibility(
+            baseline.config_json, variant.config_json
         )
-        variant_nav = _extract_nav_points(
-            self._backtest_query.get_nav_series(variant_run_id)
-        )
+        if caliber_err is not None:
+            return BacktestDivergenceComparisonView(
+                baseline_run_id=baseline_run_id,
+                variant_run_id=variant_run_id,
+                baseline_strategy_id=baseline.strategy_id,
+                variant_strategy_id=variant.strategy_id,
+                analysis=self._empty_incomparable(caliber_err),
+            )
+
+        baseline_nav = self._load_optional_nav(baseline_run_id)
+        variant_nav = self._load_optional_nav(variant_run_id)
+        missing_nav_runs = [
+            label
+            for label, nav in (
+                (f"基线 {baseline_run_id}", baseline_nav),
+                (f"变体 {variant_run_id}", variant_nav),
+            )
+            if not nav
+        ]
+        if missing_nav_runs:
+            return BacktestDivergenceComparisonView(
+                baseline_run_id=baseline_run_id,
+                variant_run_id=variant_run_id,
+                baseline_strategy_id=baseline.strategy_id,
+                variant_strategy_id=variant.strategy_id,
+                analysis=self._empty_incomparable(
+                    f"缺少净值序列 ({'、'.join(missing_nav_runs)}), 无法计算收益分歧。"
+                ),
+            )
+
         baseline_trades = _extract_trade_costs(self._backtest_query, baseline_run_id)
         variant_trades = _extract_trade_costs(self._backtest_query, variant_run_id)
         holding_impacts = self._compute_holding_impacts(
@@ -345,6 +455,7 @@ class BacktestDivergenceQueryService:
             baseline_trades=baseline_trades,
             variant_trades=variant_trades,
         )
+        expected_days = self._resolve_expected_trading_days(baseline_nav, variant_nav)
 
         try:
             analysis = analyze_backtest_divergence(
@@ -355,6 +466,7 @@ class BacktestDivergenceQueryService:
                 holding_impacts=holding_impacts,
                 significance_threshold_pp=significance_threshold_pp,
                 post_window_days=post_window_days,
+                expected_trading_days=expected_days,
             )
         except ValueError as exc:
             raise AppQueryError(str(exc), code="BACKTEST_DIVERGENCE_INVALID") from exc

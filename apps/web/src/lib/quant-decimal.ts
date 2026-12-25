@@ -183,7 +183,7 @@ export interface PreTradeRiskSimulation {
 
 /**
  * Deterministic fixed-point 1R pre-trade simulation for A-share equities & ETFs.
- * Rounds allowed shares down to integer multiples of `lotSize` (default 100 shares).
+ * Uses board-aware minimum & increment rules (STAR 200+1, BSE 100+1, Main/ChiNext/ETF 100+100).
  */
 export function simulatePreTrade1R(params: {
 	readonly entryPrice: number | string;
@@ -192,13 +192,19 @@ export function simulatePreTrade1R(params: {
 	readonly navCny: number | string;
 	readonly maxRiskRatio?: number | string;
 	readonly lotSize?: number;
+	readonly buyStepQty?: number;
+	readonly instrumentCode?: string | null | undefined;
+	readonly board?: string | null | undefined;
 }): PreTradeRiskSimulation {
+	const rules =
+		params.instrumentCode || params.board ? resolveBoardLotRules(params.instrumentCode, params.board) : null;
 	const entry = QuantDecimal.from(params.entryPrice);
 	const stop = QuantDecimal.from(params.stopPrice);
 	const qty = QuantDecimal.from(Math.max(0, Math.trunc(params.shares)));
 	const nav = QuantDecimal.from(params.navCny);
 	const maxRatio = QuantDecimal.from(params.maxRiskRatio ?? 0.01);
-	const lotSize = Math.max(1, Math.trunc(params.lotSize ?? 100));
+	const minBuyQty = Math.max(1, Math.trunc(params.lotSize ?? rules?.minBuyQty ?? 100));
+	const stepQty = Math.max(1, Math.trunc(params.buyStepQty ?? rules?.buyStepQty ?? minBuyQty));
 
 	const notional = entry.mul(qty).round(2);
 	const riskPerShare = entry.sub(stop).max(0);
@@ -211,8 +217,8 @@ export function simulatePreTrade1R(params: {
 
 	let maxAllowedShares = 0;
 	if (riskPerShare.gt(0) && budgetCny.gt(0)) {
-		const rawMax = budgetCny.div(riskPerShare);
-		maxAllowedShares = Math.max(0, Math.trunc(rawMax.floorToStep(lotSize).toNumber()));
+		const rawMax = Math.floor(budgetCny.div(riskPerShare).toNumber() + 1e-9);
+		maxAllowedShares = floorSharesToLot(rawMax, minBuyQty, stepQty);
 	}
 
 	return {
@@ -227,9 +233,46 @@ export function simulatePreTrade1R(params: {
 	};
 }
 
-/** Snap a share quantity to the nearest lower valid lot multiple (default 100 shares). */
-export function floorSharesToLot(shares: number, lotSize = 100): number {
-	const safeLot = Math.max(1, Math.trunc(lotSize));
+export interface BoardLotRules {
+	readonly minBuyQty: number;
+	readonly buyStepQty: number;
+	readonly isStarBoard: boolean;
+	readonly isBseBoard: boolean;
+	readonly priceIncrement: number;
+}
+
+/** Exact SSE/SZSE/BSE microstructure rules for minimum buy & incremental step. */
+export function resolveBoardLotRules(instrumentCode?: string | null, board?: string | null): BoardLotRules {
+	const code = (instrumentCode ?? "").trim().toUpperCase();
+	const upperBoard = (board ?? "").trim().toUpperCase();
+	const isStarBoard = upperBoard === "STAR" || code.startsWith("688") || code.startsWith("689");
+	const isBseBoard =
+		upperBoard === "BSE" ||
+		code.endsWith(".BJ") ||
+		code.startsWith("8") ||
+		code.startsWith("4") ||
+		code.startsWith("920");
+	const isEtf = upperBoard === "ETF" || /^(?:51|56|58|15|16)\d{4}(?:\.(?:SH|SZ))?$/u.test(code);
+	if (isStarBoard) {
+		return { minBuyQty: 200, buyStepQty: 1, isStarBoard: true, isBseBoard: false, priceIncrement: 0.01 };
+	}
+	if (isBseBoard) {
+		return { minBuyQty: 100, buyStepQty: 1, isStarBoard: false, isBseBoard: true, priceIncrement: 0.01 };
+	}
+	return {
+		minBuyQty: 100,
+		buyStepQty: 100,
+		isStarBoard: false,
+		isBseBoard: false,
+		priceIncrement: isEtf ? 0.001 : 0.01,
+	};
+}
+
+/** Snap a buy share quantity using board minimum and increment (STAR 200+1, BSE 100+1, else 100+100). */
+export function floorSharesToLot(shares: number, lotSize = 100, buyStepQty?: number): number {
+	const minBuy = Math.max(1, Math.trunc(lotSize));
+	const step = Math.max(1, Math.trunc(buyStepQty ?? minBuy));
 	const safeShares = Math.max(0, Math.trunc(shares));
-	return Math.floor(safeShares / safeLot) * safeLot;
+	if (safeShares < minBuy) return 0;
+	return minBuy + Math.floor((safeShares - minBuy) / step) * step;
 }

@@ -46,6 +46,7 @@ __all__ = [
     "ReviewMarkdownExportResponse",
     "ReviewTagStatsResponse",
     "ReviewTradesResponse",
+    "ReviewVetoItemResponse",
     "ScenarioCovarianceRiskResponse",
     "ScenarioTradeDraftRequest",
     "SegmentReturnSummaryResponse",
@@ -292,6 +293,21 @@ class StyleAttributionResponse(BaseModel):
     styles: tuple[StyleContributionItemResponse, ...]
 
 
+class ReviewVetoItemResponse(BaseModel):
+    """Linked period signal veto surfaced in Review Cockpit."""
+
+    model_config = _RESPONSE_CONFIG
+
+    veto_id: str
+    signal_id: str
+    instrument_id: int
+    ticker: str
+    instrument_name: str | None
+    signal_date: date
+    veto_reason_code: str
+    note: str
+
+
 class ReviewCockpitResponse(BaseModel):
     """Complete Review Cockpit payload for `/api/v1/portfolio/review/cockpit`."""
 
@@ -314,6 +330,8 @@ class ReviewCockpitResponse(BaseModel):
     twr_rate: float | None = None
     mwr_xirr_rate: float | None = None
     equity_conservation: SevenTermEquityConservationResponse | None = None
+    mae_mfe_sample_count: int = 0
+    veto_records: tuple[ReviewVetoItemResponse, ...] = ()
 
 
 class TradeReplayMetricsResponse(BaseModel):
@@ -333,10 +351,10 @@ class TradeReplayMetricsResponse(BaseModel):
     quantity: float
     net_pnl: float
     return_rate: float
-    mae_price: float
-    mfe_price: float
-    mae_rate: float
-    mfe_rate: float
+    mae_price: float | None
+    mfe_price: float | None
+    mae_rate: float | None
+    mfe_rate: float | None
     risk_1r: float | None
     mae_r: float | None
     mfe_r: float | None
@@ -346,6 +364,7 @@ class TradeReplayMetricsResponse(BaseModel):
     tags: tuple[str, ...]
     signal_id: str | None
     attachment_refs: tuple[str, ...]
+    note: str = ""
 
 
 class OhlcBarResponse(BaseModel):
@@ -720,6 +739,15 @@ class PortfolioRiskOverviewResponse(BaseModel):
     liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
     crowding_alerts: tuple[FactorCrowdingAlertResponse, ...] = ()
+    funding_state: Literal[
+        "missing_account",
+        "funded_zero_cash",
+        "funded_positive_cash",
+    ] = "missing_account"
+    available_cash_cny: float | None = None
+    ledger_event_count: int = 0
+    ledger_hash: str = ""
+    realized_drawdown_min_days: int = 20
 
 
 class DataRevisionLogResponse(BaseModel):

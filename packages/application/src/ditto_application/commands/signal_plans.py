@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
+    AccountEvent,
     AccountEventJournalPort,
     AccountEventType,
 )
@@ -39,6 +40,12 @@ class ManualAccountCommandLedgerAdapter:
         self._handler = manual_handler
         self._journal = journal
 
+    def find_event_by_key(
+        self, account_id: str, idempotency_key: str
+    ) -> AccountEvent | None:
+        """Return an existing committed event for ``(account_id, idempotency_key)``."""
+        return self._journal.find_by_idempotency_key(account_id, idempotency_key)
+
     def book_trade(self, request: ManualBookTradeRequest) -> BookedTradeReceipt:
         """Append one immutable BUY or SELL Manual ledger event with plan metadata."""
         event_type = (
@@ -66,6 +73,7 @@ class ManualAccountCommandLedgerAdapter:
                     tags=request.tags,
                     signal_id=request.signal_id,
                     executed_at=request.executed_at,
+                    external_reference=request.external_reference,
                 ),
             )
         )
