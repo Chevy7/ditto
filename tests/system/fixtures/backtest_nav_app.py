@@ -47,11 +47,11 @@ from ditto_backtest.engine import (
     EngineMode,
     EngineOptions,
 )
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
@@ -215,20 +215,9 @@ class _SeededStoreProvider:
         )
         return pl.DataFrame({"trade_date": dates})
 
-    def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
-        """本 fixture 不消费标的元数据查询（协议完备性占位）."""
-        raise NotImplementedError("fixture provider does not serve instrument queries")
-
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> pl.DataFrame:
-        """本 fixture 不消费因子查询（协议完备性占位）."""
-        raise NotImplementedError("fixture provider does not serve factor queries")
+    def get_corporate_actions(self, query: CorporateActionQuery) -> tuple[()]:
+        _ = query
+        return ()
 
 
 _ID_MAP: dict[str, InstrumentId] = {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from ditto_kernel.reference import (
     MarketRegion,
     ReferenceAssetClass,
     TaxonomySectorRow,
+    default_cn_equity_par_value,
 )
 from ditto_platform.foundation.db.workstation import utc_iso_now
 
@@ -48,6 +50,7 @@ class InstrumentRegistrationSpec:
     board: str | None = None
     market_region: MarketRegion = "CN"
     currency: str = "CNY"
+    par_value: float | None = None
     list_date: date | None = None
     delist_date: date | None = None
     is_active: bool = True
@@ -71,6 +74,13 @@ def _clean_optional_str(raw: object) -> str | None:
     return cleaned or None
 
 
+def _validate_positive_finite_par_value(value: float) -> float:
+    if not math.isfinite(value) or value <= 0.0:
+        msg = f"par_value must be a positive finite float, got {value!r}"
+        raise ValueError(msg)
+    return value
+
+
 def _coerce_registration_spec(
     raw: InstrumentRegistrationSpec | Mapping[str, object],
 ) -> InstrumentRegistrationSpec:
@@ -80,8 +90,18 @@ def _coerce_registration_spec(
         ticker = _clean_optional_str(raw.ticker) or vendor_code
         name = _clean_optional_str(raw.name) or ticker
         currency = _clean_optional_str(raw.currency) or "CNY"
+        asset_cls = coerce_asset_class(raw.asset_class)
+        resolved_par = _validate_positive_finite_par_value(
+            float(raw.par_value)
+            if raw.par_value is not None
+            else default_cn_equity_par_value(
+                ticker=ticker,
+                exchange=exchange,
+                asset_class=asset_cls,
+            )
+        )
         return InstrumentRegistrationSpec(
-            asset_class=coerce_asset_class(raw.asset_class),
+            asset_class=asset_cls,
             vendor_code=vendor_code,
             exchange=exchange,
             ticker=ticker,
@@ -89,6 +109,7 @@ def _coerce_registration_spec(
             board=_clean_optional_str(raw.board),
             market_region=coerce_market_region(raw.market_region),
             currency=currency,
+            par_value=resolved_par,
             list_date=raw.list_date,
             delist_date=raw.delist_date,
             is_active=bool(raw.is_active),
@@ -102,8 +123,19 @@ def _coerce_registration_spec(
     raw_region = raw.get("market_region")
     market_region = coerce_market_region("CN" if raw_region is None else raw_region)
     currency = _clean_optional_str(raw.get("currency")) or "CNY"
+    asset_cls = coerce_asset_class(raw["asset_class"])
+    raw_par = raw.get("par_value")
+    resolved_par = _validate_positive_finite_par_value(
+        float(str(raw_par))
+        if raw_par is not None
+        else default_cn_equity_par_value(
+            ticker=ticker,
+            exchange=exchange,
+            asset_class=asset_cls,
+        )
+    )
     return InstrumentRegistrationSpec(
-        asset_class=coerce_asset_class(raw["asset_class"]),
+        asset_class=asset_cls,
         vendor_code=vendor_code,
         exchange=exchange,
         ticker=ticker,
@@ -111,6 +143,7 @@ def _coerce_registration_spec(
         board=_clean_optional_str(raw.get("board")),
         market_region=market_region,
         currency=currency,
+        par_value=resolved_par,
         list_date=parse_optional_date(raw.get("list_date")),
         delist_date=parse_optional_date(raw.get("delist_date")),
         is_active=is_active,
@@ -211,6 +244,7 @@ def upsert_instruments_in_conn(
             row.board,
             row.market_region,
             row.currency,
+            row.par_value,
             row.list_date.isoformat() if row.list_date else None,
             row.delist_date.isoformat() if row.delist_date else None,
             1 if row.is_active else 0,
@@ -234,9 +268,9 @@ def upsert_instruments_in_conn(
             """
             INSERT INTO instrument (
                 instrument_id, vendor_code, ticker, name, asset_class, exchange,
-                board, market_region, currency, list_date, delist_date,
+                board, market_region, currency, par_value, list_date, delist_date,
                 is_active, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(instrument_id) DO UPDATE SET
                 vendor_code = excluded.vendor_code,
                 ticker = excluded.ticker,
@@ -246,6 +280,7 @@ def upsert_instruments_in_conn(
                 board = excluded.board,
                 market_region = excluded.market_region,
                 currency = excluded.currency,
+                par_value = excluded.par_value,
                 list_date = excluded.list_date,
                 delist_date = excluded.delist_date,
                 is_active = excluded.is_active,
@@ -316,6 +351,15 @@ def register_instruments_in_conn(
                         item.board,
                         item.market_region,
                         item.currency,
+                        _validate_positive_finite_par_value(
+                            float(item.par_value)
+                            if item.par_value is not None
+                            else default_cn_equity_par_value(
+                                ticker=item.ticker or item.vendor_code,
+                                exchange=item.exchange,
+                                asset_class=item.asset_class,
+                            )
+                        ),
                         item.list_date.isoformat() if item.list_date else None,
                         item.delist_date.isoformat() if item.delist_date else None,
                         1 if item.is_active else 0,
@@ -328,9 +372,9 @@ def register_instruments_in_conn(
                     """
                     INSERT INTO instrument (
                         instrument_id, vendor_code, ticker, name, asset_class,
-                        exchange, board, market_region, currency, list_date,
-                        delist_date, is_active, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        exchange, board, market_region, currency, par_value,
+                        list_date, delist_date, is_active, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     to_insert,
                 )

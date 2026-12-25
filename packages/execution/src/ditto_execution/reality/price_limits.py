@@ -3,8 +3,8 @@ Authoritative A-share & ETF unadjusted price-limit fallback derivation rules.
 
 Single source of truth shared by execution-reality validation
 (``ditto_execution.reality.ordinary_equity``), historical backtest lake loading
-(``ditto_backtest.lake_provider``), and live Wave 2 / Paper auto-follow execution
-bars.
+(``ditto_application.processes.backtest_lake``), and live Wave 2 / Paper
+auto-follow execution bars.
 """
 
 from __future__ import annotations

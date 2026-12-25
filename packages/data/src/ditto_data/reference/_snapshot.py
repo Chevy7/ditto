@@ -15,6 +15,7 @@ from ditto_kernel.reference import (
     MarketRegion,
     ReferenceAssetClass,
     TaxonomySectorRow,
+    default_cn_equity_par_value,
 )
 
 __all__ = [
@@ -82,13 +83,13 @@ def row_to_instrument(
     etf_profile: ETFProfileRow | None = None,
 ) -> InstrumentMasterRow:
     """Build ``InstrumentMasterRow`` from ``instrument`` (+ optional ETF) row."""
+    keys = set(row.keys())
     if etf_profile is not None:
         etf_category: str | None = etf_profile.etf_category
         settlement_cycle: int | None = etf_profile.settlement_days
         price_limit_rate: float | None = etf_profile.price_limit_rate
         nav_lag_days: int | None = etf_profile.nav_lag_days
     else:
-        keys = set(row.keys())
         etf_category = (
             str(row["etf_category"])
             if "etf_category" in keys and row["etf_category"] is not None
@@ -109,13 +110,25 @@ def row_to_instrument(
             if "nav_lag_days" in keys and row["nav_lag_days"] is not None
             else None
         )
+    ticker = str(row["ticker"])
+    exchange = str(row["exchange"])
+    asset_cls = coerce_asset_class(row["asset_class"])
+    par_value = (
+        float(row["par_value"])
+        if "par_value" in keys and row["par_value"] is not None
+        else default_cn_equity_par_value(
+            ticker=ticker,
+            exchange=exchange,
+            asset_class=asset_cls,
+        )
+    )
     return InstrumentMasterRow(
         instrument_id=int(row["instrument_id"]),
         vendor_code=str(row["vendor_code"]),
-        ticker=str(row["ticker"]),
+        ticker=ticker,
         name=str(row["name"]),
-        asset_class=coerce_asset_class(row["asset_class"]),
-        exchange=str(row["exchange"]),
+        asset_class=asset_cls,
+        exchange=exchange,
         board=str(row["board"]) if row["board"] is not None else None,
         list_date=parse_optional_date(row["list_date"]),
         delist_date=parse_optional_date(row["delist_date"]),
@@ -126,6 +139,7 @@ def row_to_instrument(
         nav_lag_days=nav_lag_days,
         market_region=coerce_market_region(row["market_region"]),
         currency=str(row["currency"]),
+        par_value=par_value,
     )
 
 
@@ -170,17 +184,30 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
             ),
         )
 
-    instruments: dict[int, InstrumentMasterRow] = {}
-    summaries: dict[int, InstrumentSummary] = {}
-    vendor_code_to_id: dict[str, int] = {}
-    for r in conn.execute(
+    inst_cols = {
+        str(r["name"]) for r in conn.execute("PRAGMA table_info(instrument)").fetchall()
+    }
+    inst_sql = (
         """
         SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
-               board, market_region, currency, list_date, delist_date, is_active
+               board, market_region, currency, par_value,
+               list_date, delist_date, is_active
         FROM instrument
         ORDER BY instrument_id ASC
         """
-    ).fetchall():
+        if "par_value" in inst_cols
+        else """
+        SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
+               board, market_region, currency, NULL AS par_value,
+               list_date, delist_date, is_active
+        FROM instrument
+        ORDER BY instrument_id ASC
+        """
+    )
+    instruments: dict[int, InstrumentMasterRow] = {}
+    summaries: dict[int, InstrumentSummary] = {}
+    vendor_code_to_id: dict[str, int] = {}
+    for r in conn.execute(inst_sql).fetchall():
         iid = int(r["instrument_id"])
         inst = row_to_instrument(r, etf_profiles.get(iid))
         instruments[iid] = inst

@@ -7,7 +7,7 @@ from typing import Any
 
 import polars as pl
 from ditto_backtest.data_feed import ProviderBackedDataFeed
-from ditto_data.provider import BarQuery
+from ditto_backtest.market_port import BarQuery
 from ditto_kernel.identity import InstrumentId
 
 # ---------------------------------------------------------------------------
@@ -50,21 +50,12 @@ class _StubProvider:
     def get_bars(self, query: BarQuery) -> Any:
         return self._bars_df
 
-    def get_instruments(self, query: Any) -> Any:
-        return pl.DataFrame()
-
     def get_schedule(self, start: str, end: str) -> Any:
         return pl.DataFrame({"trade_date": []})
 
-    def get_factor(
-        self,
-        name: str,
-        instruments: tuple[str, ...],
-        start: str,
-        end: str,
-        asof: str | None = None,
-    ) -> Any:
-        return pl.DataFrame()
+    def get_corporate_actions(self, query: Any) -> tuple[()]:
+        _ = query
+        return ()
 
 
 def _make_feed(bars_df: pl.DataFrame) -> ProviderBackedDataFeed:

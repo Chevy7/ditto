@@ -493,6 +493,7 @@ def _build_test_harness(
         reference_store=ref_store,
         catalog_store=cat_store,
         fallback_guard=FuyaoEmergencyFallbackGuard(state_root=state_root),
+        backup_service=WorkstationBackupService(ditto_backup_layout(state_root)),
     )
     create_acct_handler = CreateAccountHandler(journal=journal)
     manual_cmd_handler = ManualAccountCommandHandler(

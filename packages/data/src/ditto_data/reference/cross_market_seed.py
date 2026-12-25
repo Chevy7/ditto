@@ -998,6 +998,7 @@ def _reconcile_preexisting_alias_identities(
                     is_active=legacy_row.is_active,
                     market_region=seed.market_region,
                     currency=seed.currency,
+                    par_value=legacy_row.par_value,
                 )
             )
             existing_by_code[seed.vendor_code] = to_canonicalize[-1]

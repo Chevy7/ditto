@@ -10,14 +10,14 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_application.processes.backtest_lake.lake_rules_and_actions import (
+    _asset_bar_expressions,
+)
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
 from ditto_application.processes.execution.paper_auto_follow import (
     PaperAutoFollowExecutor,
-)
-from ditto_backtest.lake_provider import (
-    _asset_bar_expressions,
 )
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore

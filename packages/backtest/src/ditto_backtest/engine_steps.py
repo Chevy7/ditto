@@ -17,13 +17,13 @@ from ditto_execution.trade_builder import TradeBuilder
 from ditto_kernel.clock import Clock
 from ditto_kernel.events import EventBus
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.logger_port import NOOP_LOGGER, LoggerPort
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
-from loguru import logger
 
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.audit.records import DecisionCoverageRecord
@@ -108,6 +108,7 @@ class EngineOptions:
     checkpoint_interval_days: int = 0
     restore_runtime_state: BacktestRuntimeStateSnapshot | None = None
     on_step_complete: Callable[[str, float, bool], None] | None = None
+    logger: LoggerPort = NOOP_LOGGER
 
     def __post_init__(self) -> None:
         """Reject invalid recovery cadence before the engine starts."""
@@ -193,6 +194,8 @@ def is_rebalance_day(
     freq: str,
     trading_days: tuple[str, ...],
     trading_day_index: dict[str, int],
+    *,
+    logger: LoggerPort = NOOP_LOGGER,
 ) -> bool:
     """
     根据配置判断是否为调仓日（纯函数）.
@@ -212,11 +215,10 @@ def is_rebalance_day(
         should_rebalance = idx == 0
     elif idx is None:
         logger.warning(
-            (
-                "is_rebalance_day: date={!r} 不在"
-                " trading_days index 中, fallback 为 daily"
-            ),
-            date,
+            "Rebalance date missing from trading calendar index; falling back to daily",
+            event="backtest_rebalance_date_fallback",
+            trade_date=date,
+            rebalance_freq=freq,
         )
         should_rebalance = True
     elif idx == 0:

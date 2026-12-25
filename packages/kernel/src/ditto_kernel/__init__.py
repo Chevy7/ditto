@@ -21,14 +21,13 @@ from ditto_kernel.market import (
     TimeSpec,
 )
 from ditto_kernel.order import OrderSide, OrderType
+from ditto_kernel.query_clock import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
 from ditto_kernel.strategy import (
     ExecutionPolicy,
     ImpactModel,
     RiskScope,
 )
-from ditto_kernel.synchronizer import Synchronizer, TimeSlice
-from ditto_kernel.time_context import TimeContext
-from ditto_kernel.time_semantics import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
+from ditto_kernel.synchronizer import Synchronizer, TimeContext, TimeSlice
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
     DEFAULT_LOT_SIZE,

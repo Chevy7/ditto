@@ -789,6 +789,48 @@ class LakeQueryService:
         """Classify ``corp_insider_trade_events`` rows into plan/plan_summary/actual."""
         return classify_holder_trade_stage(frame)
 
+    def query_us_macro_vintage_revisions(
+        self,
+        *,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        """Read PIT-visible revised ALFRED vintage rows up to ``clock``."""
+        validated_clock = _require_clock(clock)
+        frame = self._cache.get_dataset("macro_us_indicator_vintages")
+        if frame.is_empty():
+            return frame
+        pit_df = frame.filter(
+            pl.col("is_pit_revised").fill_null(False)
+            & pl.col("obs_date").is_not_null()
+            & pl.col("realtime_start").is_not_null()
+        )
+        if "available_date" in pit_df.columns:
+            pit_df = pit_df.filter(
+                pl.col("available_date").is_not_null()
+                & (pl.col("available_date") <= validated_clock.as_of_date)
+            )
+        if pit_df.is_empty():
+            return pit_df
+        visible_pairs = [
+            (obs_d, rt_d)
+            for obs_d, rt_d in (
+                pit_df.select(["obs_date", "realtime_start"]).unique().iter_rows()
+            )
+            if isinstance(obs_d, date)
+            and isinstance(rt_d, date)
+            and self._is_next_pre_open_visible(max(obs_d, rt_d), validated_clock)
+        ]
+        if not visible_pairs:
+            return pit_df.head(0)
+        allowed = pl.DataFrame(
+            {
+                "obs_date": [p[0] for p in visible_pairs],
+                "realtime_start": [p[1] for p in visible_pairs],
+            },
+            schema={"obs_date": pl.Date, "realtime_start": pl.Date},
+        )
+        return pit_df.join(allowed, on=["obs_date", "realtime_start"], how="semi")
+
     @staticmethod
     def _apply_us_fred_alfred_visibility(
         frame: pl.DataFrame,

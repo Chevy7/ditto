@@ -38,6 +38,10 @@ from ditto_features.panel.strategy_dependencies import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation import logger
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupError,
+    WorkstationBackupService,
+)
 
 __all__ = [
     "BUSINESS_USE_REQUIREMENTS",
@@ -471,6 +475,7 @@ class SystemDataHealthQueryService:
         fred_configured: bool = True,
         lake_reader: LakePartitionReader | None = None,
         strategy_store: _ActiveStrategyStorePort | None = None,
+        backup_service: WorkstationBackupService | None = None,
     ) -> None:
         self._reference_store = reference_store
         self._catalog_store = catalog_store
@@ -479,6 +484,7 @@ class SystemDataHealthQueryService:
         self._fred_configured = fred_configured
         self._lake_reader = lake_reader
         self._strategy_store = strategy_store
+        self._backup_service = backup_service
         self._hole_audit_cache: (
             tuple[
                 tuple[
@@ -490,6 +496,15 @@ class SystemDataHealthQueryService:
             ]
             | None
         ) = None
+
+    def get_core_backup_outlook(self) -> tuple[int | None, int | None, int | None]:
+        """Return ``(estimated_bytes, required_free_bytes, disk_free_bytes)`` safely."""
+        if self._backup_service is None:
+            return None, None, None
+        try:
+            return self._backup_service.core_backup_outlook()
+        except (WorkstationBackupError, OSError):
+            return None, None, None
 
     def _detect_stale_fred_series(
         self,

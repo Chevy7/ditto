@@ -11,13 +11,14 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from ditto_backtest.lake_provider import LakeBacktestMarketPort
+from ditto_application.processes.backtest_lake import LakeBacktestMarketPort
 from ditto_data.lake.protocols import AlignedLakeReader, RawLakeReader
 from ditto_features.panel.ports import FactorLakePort
 
 _GUARDED_DIRS: tuple[Path, ...] = (
     Path("packages/features/src/ditto_features/panel"),
     Path("packages/backtest/src/ditto_backtest"),
+    Path("packages/application/src/ditto_application/processes/backtest_lake"),
 )
 
 _FORBIDDEN_ATTR_CALLS: frozenset[str] = frozenset(

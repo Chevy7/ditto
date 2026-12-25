@@ -44,7 +44,6 @@ from ditto_data.lake.corporate_events import (
     enrich_event_lifecycle_columns,
     filter_implemented_etf_dividends,
 )
-from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -67,6 +66,7 @@ from ditto_data.sources.tushare.client import (
     observe_tushare_field_omissions,
 )
 from ditto_data.sources.tushare.utils.rate_limiter import TushareRateLimitConfig
+from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
@@ -1941,3 +1941,120 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
         trade_dates=(date(2026, 4, 27),),
     )
     assert empty_res.is_empty()
+
+
+@pytest.mark.unit
+def test_master_refresh_preserves_custom_par_value_and_dividends_use_lake_ref_store(
+    tmp_path: Path,
+) -> None:
+    """Wave 0 refresh preserves custom par_value; dividends resolve lake_query.ref."""
+    from ditto_data.config import DataSourceSettings
+    from ditto_data.lake.cache import LakeHotCache
+    from ditto_data.lake.dividends import load_implemented_statutory_dividends
+    from ditto_data.lake.query_service import LakeQueryService
+    from ditto_data.lake.reader import LakePartitionReader
+    from ditto_data.lake.writer import LakePartitionWriter
+    from ditto_data.services.master_refresh import fetch_bootstrap_instruments
+
+    root = tmp_path / "par_preserve"
+    lake_root = root / "lake"
+    lake_root.mkdir(parents=True)
+    ref_store = ReferenceStore(state_root=root)
+    cat_store = LakeCatalogStore(state_root=root)
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 3, 2), True),
+            (date(2026, 3, 5), True),
+        ],
+    )
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                vendor_code="601899.SH",
+                ticker="601899",
+                name="紫金矿业",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+            ),
+            InstrumentMasterRow(
+                instrument_id=102,
+                vendor_code="609999.SH",
+                ticker="609999",
+                name="测试半元股",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                par_value=0.5,
+            ),
+        ]
+    )
+
+    class _RefreshClient:
+        def query(
+            self, api_name: str, _fields: str = "", **params: object
+        ) -> pl.DataFrame:
+            if api_name == "stock_basic" and params.get("list_status") == "L":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["601899.SH", "609999.SH"],
+                        "symbol": ["601899", "609999"],
+                        "name": ["紫金矿业", "测试半元股"],
+                        "exchange": ["SSE", "SSE"],
+                        "market": ["主板", "主板"],
+                        "list_date": ["20080425", "20200102"],
+                        "delist_date": [None, None],
+                        "list_status": ["L", "L"],
+                    }
+                )
+            return pl.DataFrame()
+
+    from contextlib import nullcontext
+
+    refreshed = fetch_bootstrap_instruments(
+        ref_store,
+        DataSourceSettings(),
+        make_tushare_client=lambda _s: nullcontext(
+            cast("TushareClient", _RefreshClient())
+        ),
+        client=cast("TushareClient", _RefreshClient()),
+    )
+    by_code = {r.vendor_code: r for r in refreshed}
+    assert by_code["601899.SH"].par_value == pytest.approx(0.1)
+    assert by_code["609999.SH"].par_value == pytest.approx(0.5)
+
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+    reader = LakePartitionReader(lake_root)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
+    writer.write_partition(
+        "corp_dividend_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [101, 102],
+                "ann_date": [date(2026, 3, 2), date(2026, 3, 2)],
+                "available_date": [date(2026, 3, 2), date(2026, 3, 2)],
+                "event_key": ["div-101", "div-102"],
+                "is_cancelled": [False, False],
+                "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
+                "imp_ann_date": [date(2026, 3, 2), date(2026, 3, 2)],
+                "record_date": [date(2026, 3, 4), date(2026, 3, 4)],
+                "ex_date": [date(2026, 3, 5), date(2026, 3, 5)],
+                "pay_date": [date(2026, 3, 5), date(2026, 3, 5)],
+                "cash_div_per_share_pretax": [0.20, 0.10],
+                "stock_div_per_share": [0.50, 0.40],
+                "bonus_share_ratio": [0.50, 0.40],
+                "transfer_share_ratio": [0.0, 0.0],
+                "stage": ["实施", "实施"],
+            }
+        ),
+    )
+    divs = load_implemented_statutory_dividends(
+        lake_query,
+        clock=QueryClock.post_close(date(2026, 3, 5)),
+    )
+    divs_by_id = {d.instrument_id: d for d in divs}
+    assert divs_by_id[101].par_value == pytest.approx(0.1)
+    assert divs_by_id[102].par_value == pytest.approx(0.5)

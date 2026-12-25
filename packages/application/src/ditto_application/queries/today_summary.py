@@ -19,6 +19,12 @@ from ditto_data.lake.lineage import (
     merge_data_lineage_summaries,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_features.market_context.macro_quadrants import (
+    count_limit_list_on_date,
+    extract_fred_series,
+    normalize_usd_billions,
+    normalize_yield_decimal,
+)
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
@@ -43,13 +49,9 @@ from ditto_strategy.specs.store import (
 
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
 from ditto_application.queries._lake_helpers import (
-    count_limit_list_on_date,
-    extract_fred_series,
     latest_visible_date,
     list_visible_instrument_dq_anomalies,
     load_instrument_master,
-    normalize_usd_billions,
-    normalize_yield_decimal,
     query_recent_with_fallback,
     resolve_default_clock,
     safe_float,

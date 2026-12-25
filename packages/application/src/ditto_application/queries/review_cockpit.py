@@ -62,6 +62,10 @@ from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.trade_tags import (
+    is_discipline_violation_tag,
+    is_early_exit_override_tag,
+)
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -127,8 +131,6 @@ __all__ = [
 
 _EPS: Final[float] = 1e-6
 _CASH_RECONCILE_TOL: Final[float] = 0.05
-_VIOLATION_PREFIX: Final[str] = "违纪_"
-_EARLY_EXIT_TAGS: Final[frozenset[str]] = frozenset({"违纪_提前止盈", "违纪_扛单"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -1017,7 +1019,7 @@ class ReviewCockpitQueryService:
                     )
                 )
             elif (
-                any(tag in _EARLY_EXIT_TAGS for tag in trade.tags)
+                any(is_early_exit_override_tag(tag) for tag in trade.tags)
                 and trade.is_closed
                 and trade.exit_price is not None
             ):
@@ -1390,7 +1392,7 @@ class ReviewCockpitQueryService:
                     note_txt = "周期内未关联该标的成交流水(不臆断为偏差)"
                 else:
                     has_violation = any(
-                        t.startswith(_VIOLATION_PREFIX)
+                        is_discipline_violation_tag(t)
                         for ev in matched
                         for t in ev.tags
                     )

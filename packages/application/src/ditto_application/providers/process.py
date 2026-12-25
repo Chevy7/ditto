@@ -16,6 +16,7 @@ from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit import ExecutionAuditService
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager
 from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.services.strategy_artifact_service import (
@@ -152,6 +153,7 @@ class AppProcessProvider(Provider):
             run_service=run_service,
             evidence_layout=evidence_layout,
             checkpoint_writer=checkpoint_writer,
+            logger=logger,
         )
 
     @provide

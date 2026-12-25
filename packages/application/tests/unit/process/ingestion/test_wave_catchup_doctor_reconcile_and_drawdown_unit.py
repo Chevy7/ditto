@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_application.processes.backtest_lake import load_lake_cash_dividends
 from ditto_application.processes.execution.signal_readiness_gate import (
     _load_daily_closes_by_date,
 )
@@ -17,7 +18,6 @@ from ditto_apps.jobs.scheduler import (
     SchedulerOptions,
     WaveExecutionOutcome,
 )
-from ditto_backtest.lake_provider import load_lake_cash_dividends
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.wave_catchup import (
@@ -388,8 +388,8 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
 ) -> None:
     """Correctness #1, #2, #8, #10 & Spec (a)#3: pledge filter, ETF PRE_OPEN, doctor."""
     from ditto_application.processes.alerts.evaluators import _extract_share_float_rows
-    from ditto_application.queries._lake_helpers import resolve_lagged_etf_premium
     from ditto_application.queries.pledge_history import read_pledge_history
+    from ditto_features.market_context.etf_rotation import resolve_lagged_etf_premium
 
     ref_store = ReferenceStore(tmp_path / "state")
     ref_store.upsert_instruments(
@@ -525,10 +525,10 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     tmp_path: Path,
 ) -> None:
     """Cover remaining Batch B branches in waves, scheduler, doctor, and helpers."""
-    from ditto_application.queries._lake_helpers import latest_visible_etf_nav
     from ditto_apps.jobs.scheduler import _collect_blocked_wave2_dates
     from ditto_data.ingestion.wave_scheduler import WaveSchedulerHooks
     from ditto_data.ingestion.waves import wave1_failure_blocks_wave2
+    from ditto_features.market_context.etf_rotation import latest_visible_etf_nav
 
     # data_lake_waves & scheduler edge inputs
     assert wave1_failure_blocks_wave2(None) is True

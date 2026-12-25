@@ -42,8 +42,7 @@ from ditto_execution.targets import TargetPortfolioLike
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
-from ditto_kernel.synchronizer import TimeSlice
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import TimeContext, TimeSlice
 from ditto_kernel.trading import (
     FeeSchedule,
     InstrumentDefinition,

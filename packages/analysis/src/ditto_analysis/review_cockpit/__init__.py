@@ -55,7 +55,6 @@ from ditto_analysis.review_cockpit.factor_health import (
     compute_factor_ic_health,
 )
 from ditto_analysis.review_cockpit.tag_expectancy import (
-    PRESET_REVIEW_TAGS,
     TagExpectancyRow,
     compute_tag_expectancy,
 )
@@ -73,7 +72,6 @@ from ditto_analysis.review_cockpit.trade_replay import (
 )
 
 __all__ = [
-    "PRESET_REVIEW_TAGS",
     "STYLE_ATTRIBUTION_ORDER",
     "BrinsonAttributionReport",
     "BrinsonBucketAttribution",

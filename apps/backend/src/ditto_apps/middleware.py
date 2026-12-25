@@ -146,6 +146,8 @@ _APP_CATEGORY_STATUS: Final[dict[AppErrorCategory, int]] = {
     AppErrorCategory.FORBIDDEN: status.HTTP_403_FORBIDDEN,
     AppErrorCategory.BAD_REQUEST: status.HTTP_400_BAD_REQUEST,
     AppErrorCategory.UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
+    AppErrorCategory.INSUFFICIENT_STORAGE: status.HTTP_507_INSUFFICIENT_STORAGE,
+    AppErrorCategory.INTERNAL: status.HTTP_500_INTERNAL_SERVER_ERROR,
 }
 
 

@@ -9,9 +9,7 @@ from typing import Literal
 
 import polars as pl
 import pytest
-from ditto_backtest import lake_provider as mod
-from ditto_backtest.errors import BacktestError
-from ditto_backtest.lake_provider import (
+from ditto_application.processes.backtest_lake import (
     LakeBacktestDataProvider,
     assert_lake_version_usable,
     build_lake_etf_instrument_rules,
@@ -27,7 +25,19 @@ from ditto_backtest.lake_provider import (
     resolve_lake_benchmark,
     resolve_lake_roster,
 )
-from ditto_data.provider import BarQuery, InstrumentQuery
+from ditto_application.processes.backtest_lake import (
+    lake_corporate_actions as mod,
+)
+from ditto_application.processes.backtest_lake import lake_market_adapter as adapter_mod
+from ditto_application.processes.backtest_lake import (
+    lake_rules_and_actions as rules_mod,
+)
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.market_port import (
+    BacktestMarketPort,
+    BarQuery,
+    CorporateActionQuery,
+)
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -547,8 +557,8 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
 
 
 def test_rules_builders_and_fallback() -> None:
-    assert mod._etf_board_segment("reit") == "reit_etf"
-    assert mod._etf_board_segment("custom_etf") == "custom_etf"
+    assert rules_mod._etf_board_segment("reit") == "reit_etf"
+    assert rules_mod._etf_board_segment("custom_etf") == "custom_etf"
 
     sz_etf = _master_row(
         200001,
@@ -674,19 +684,19 @@ def test_rules_builders_and_fallback() -> None:
         list_date=date(2028, 1, 1),
     )
 
-    _, bse_tr, _ = mod._fallback_stock_rules(
+    _, bse_tr, _ = rules_mod._fallback_stock_rules(
         bse_row, commission_rate=0.0003, effective_from="2026-01-05"
     )
     assert bse_tr.price_limit_pct == pytest.approx(0.30)
-    _, star_tr, _ = mod._fallback_stock_rules(
+    _, star_tr, _ = rules_mod._fallback_stock_rules(
         star_row, commission_rate=0.0003, effective_from="2026-01-05"
     )
     assert star_tr.price_limit_pct == pytest.approx(0.20)
-    _, st_tr, _ = mod._fallback_stock_rules(
+    _, st_tr, _ = rules_mod._fallback_stock_rules(
         st_row, commission_rate=0.0003, effective_from="2026-01-05", is_st=True
     )
     assert st_tr.price_limit_pct == pytest.approx(0.05)
-    _, main_tr, _ = mod._fallback_stock_rules(
+    _, main_tr, _ = rules_mod._fallback_stock_rules(
         st_row, commission_rate=0.0003, effective_from="2026-01-05", is_st=False
     )
     assert main_tr.price_limit_pct == pytest.approx(0.10)
@@ -1019,7 +1029,10 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
         == ()
     )
     no_ann_df = pl.DataFrame({"instrument_id": [100001]})
-    assert mod._filter_effective_ann_cutoff(no_ann_df, date(2026, 5, 9)).height == 1
+    assert (
+        adapter_mod._filter_effective_ann_cutoff(no_ann_df, date(2026, 5, 9)).height
+        == 1
+    )
 
     provider = LakeBacktestDataProvider(
         lake_market=fx.lake_market,
@@ -1040,22 +1053,28 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     assert empty_bars.is_empty()
     assert "source_snapshot_id" in empty_bars.columns
 
-    # get_factor always returns empty factor schema.
-    empty_factor = provider.get_factor(
-        "mom", ("600001.SH",), "2026-05-04", "2026-05-08"
+    assert isinstance(provider, BacktestMarketPort)
+    assert (
+        provider.get_corporate_actions(
+            CorporateActionQuery(
+                instruments=("UNKNOWN.SH",),
+                start="2026-05-04",
+                end="2026-05-08",
+            )
+        )
+        == ()
     )
-    assert empty_factor.is_empty()
-    assert empty_factor.columns == [
-        "instrument_id",
-        "trade_date",
-        "value",
-    ]
-
-    # get_instruments: empty filter vs matching filter.
-    assert provider.get_instruments(InstrumentQuery(asset_class="etf")).is_empty()
-    inst_df = provider.get_instruments(InstrumentQuery(asset_class="stock"))
-    assert inst_df.height == 2
-    assert set(inst_df["vendor_code"].to_list()) == {"600001.SH", "600002.SH"}
+    assert (
+        provider.get_corporate_actions(
+            CorporateActionQuery(
+                instruments=("600001.SH",),
+                start="2026-05-04",
+                end="2026-05-08",
+                asof="2026-05-08",
+            )
+        )
+        == ()
+    )
 
     # _get_index_bars: empty lake, unmatched code, matched code.
     assert provider.get_bars(
@@ -1346,3 +1365,435 @@ def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
         )
     )
     assert etf_adj_bars.height == 2
+
+
+def test_e5_real_lake_adapter_and_in_memory_fake_port_produce_identical_track2_results(
+    tmp_path: Path,
+) -> None:
+    """E5 Main Example: real LakeBacktestDataProvider == InMemoryFakeMarketPort."""
+    from datetime import UTC
+
+    from ditto_backtest.audit import ExecutionAuditCollector
+    from ditto_backtest.brokerage import BacktestBrokerage
+    from ditto_backtest.config import EngineConfig, EngineMode
+    from ditto_backtest.data_feed import ProviderBackedDataFeed
+    from ditto_backtest.engine import EngineLoop, EngineOptions
+    from ditto_backtest.simulation import BrokerageModel
+    from ditto_backtest.simulation.fill import AShareFillModel
+    from ditto_backtest.simulation.settlement import AShareSettlementModel
+    from ditto_backtest.synchronizer import BacktestSynchronizer
+    from ditto_execution.orders.book import OrderBook
+    from ditto_execution.orders.journal import InMemoryOrderEventJournal
+    from ditto_execution.planner import SimpleExecutionPlanner
+    from ditto_execution.reality import AShareFeeModel
+    from ditto_kernel.clock import SimulatedClock
+    from ditto_portfolio.accounting import Account, CashBook
+    from ditto_risk.pre_trade import (
+        BuyingPowerCheck,
+        CompositePreTradeCheck,
+        LotSizeCheck,
+    )
+    from packages.backtest.tests.unit import (
+        test_in_memory_fake_market_port_track2_unit as fake_port_mod,
+    )
+
+    days = [
+        "2026-03-02",
+        "2026-03-03",
+        "2026-03-04",
+        "2026-03-05",
+        "2026-03-06",
+        "2026-03-09",
+    ]
+    prior_days = [
+        "2026-02-23",
+        "2026-02-24",
+        "2026-02-25",
+        "2026-02-26",
+        "2026-02-27",
+    ]
+    all_cal_days = [*prior_days, *days]
+
+    fx = build_lake_fixture(tmp_path, name="e5_parity_lake")
+    seed_weekday_calendar(fx.reference_store, date(2026, 2, 23), date(2026, 3, 9))
+    zijin = InstrumentMasterRow(
+        instrument_id=1001,
+        vendor_code="601899.SH",
+        ticker="601899",
+        name="紫金矿业",
+        asset_class="stock",
+        exchange="SSE",
+        board="main",
+        list_date=date(2008, 4, 25),
+    )
+    peer = InstrumentMasterRow(
+        instrument_id=1002,
+        vendor_code="600519.SH",
+        ticker="600519",
+        name="贵州茅台",
+        asset_class="stock",
+        exchange="SSE",
+        board="main",
+        list_date=date(2001, 8, 27),
+    )
+    fx.reference_store.upsert_instruments([zijin, peer])
+
+    bar_rows = [
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 2),
+            "open": 10.0,
+            "high": 10.2,
+            "low": 9.9,
+            "close": 10.0,
+            "pre_close": 9.9,
+            "volume": 5_000_000.0,
+            "amount": 50_000_000.0,
+            "up_limit": 10.89,
+            "down_limit": 8.91,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 3),
+            "open": 10.0,
+            "high": 10.3,
+            "low": 9.95,
+            "close": 10.2,
+            "pre_close": 10.0,
+            "volume": 5_000_000.0,
+            "amount": 50_500_000.0,
+            "up_limit": 11.00,
+            "down_limit": 9.00,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 4),
+            "open": 10.2,
+            "high": 10.5,
+            "low": 10.1,
+            "close": 10.4,
+            "pre_close": 10.2,
+            "volume": 5_000_000.0,
+            "amount": 51_500_000.0,
+            "up_limit": 11.22,
+            "down_limit": 9.18,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 5),
+            "open": 6.80,
+            "high": 7.00,
+            "low": 6.75,
+            "close": 6.90,
+            "pre_close": 6.80,
+            "volume": 6_000_000.0,
+            "amount": 41_400_000.0,
+            "up_limit": 7.48,
+            "down_limit": 6.12,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 6),
+            "open": 7.00,
+            "high": 7.10,
+            "low": 6.90,
+            "close": 7.00,
+            "pre_close": 6.90,
+            "volume": 5_800_000.0,
+            "amount": 40_600_000.0,
+            "up_limit": 7.59,
+            "down_limit": 6.21,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1001,
+            "ticker": "601899.SH",
+            "trade_date": date(2026, 3, 9),
+            "open": 7.00,
+            "high": 7.15,
+            "low": 6.95,
+            "close": 7.05,
+            "pre_close": 7.00,
+            "volume": 5_500_000.0,
+            "amount": 38_775_000.0,
+            "up_limit": 7.70,
+            "down_limit": 6.30,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 2),
+            "open": 20.0,
+            "high": 20.2,
+            "low": 19.8,
+            "close": 20.0,
+            "pre_close": 19.9,
+            "volume": 2_000_000.0,
+            "amount": 40_000_000.0,
+            "up_limit": 21.89,
+            "down_limit": 17.91,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 3),
+            "open": 22.0,
+            "high": 22.0,
+            "low": 22.0,
+            "close": 22.0,
+            "pre_close": 20.0,
+            "volume": 50_000.0,
+            "amount": 1_100_000.0,
+            "up_limit": 22.0,
+            "down_limit": 18.0,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 4),
+            "open": 22.0,
+            "high": 22.0,
+            "low": 22.0,
+            "close": 22.0,
+            "pre_close": 22.0,
+            "volume": 0.0,
+            "amount": 0.0,
+            "up_limit": 24.2,
+            "down_limit": 19.8,
+            "is_suspended": True,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 5),
+            "open": 21.5,
+            "high": 21.8,
+            "low": 21.2,
+            "close": 21.6,
+            "pre_close": 22.0,
+            "volume": 2_000_000.0,
+            "amount": 43_200_000.0,
+            "up_limit": 24.2,
+            "down_limit": 19.8,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 6),
+            "open": 21.6,
+            "high": 22.0,
+            "low": 21.4,
+            "close": 21.8,
+            "pre_close": 21.6,
+            "volume": 2_000_000.0,
+            "amount": 43_600_000.0,
+            "up_limit": 23.76,
+            "down_limit": 19.44,
+            "is_suspended": False,
+            "is_st": False,
+        },
+        {
+            "instrument_id": 1002,
+            "ticker": "600519.SH",
+            "trade_date": date(2026, 3, 9),
+            "open": 21.8,
+            "high": 22.1,
+            "low": 21.6,
+            "close": 22.0,
+            "pre_close": 21.8,
+            "volume": 2_000_000.0,
+            "amount": 44_000_000.0,
+            "up_limit": 23.98,
+            "down_limit": 19.62,
+            "is_suspended": False,
+            "is_st": False,
+        },
+    ]
+    from packages.application.tests.lake_v2_test_support import write_equity_bars
+
+    lake_bars_df = pl.DataFrame(bar_rows, infer_schema_length=None)
+    write_equity_bars(fx.writer, lake_bars_df)
+    fx.writer.write_partition(
+        "corp_dividend_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [1001],
+                "ann_date": [date(2026, 3, 2)],
+                "available_date": [date(2026, 3, 2)],
+                "event_key": ["div-zijin-e5"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
+                "imp_ann_date": [date(2026, 3, 2)],
+                "record_date": [date(2026, 3, 4)],
+                "ex_date": [date(2026, 3, 5)],
+                "pay_date": [date(2026, 3, 5)],
+                "share_listing_date": [date(2026, 3, 5)],
+                "cash_div_per_share_pretax": [0.20],
+                "stock_div_per_share": [0.50],
+                "bonus_share_ratio": [0.50],
+                "transfer_share_ratio": [0.0],
+                "stage": ["实施"],
+            }
+        ),
+    )
+
+    z_id = InstrumentId(1001)
+    p_id = InstrumentId(1002)
+    id_map = {"601899.SH": z_id, "600519.SH": p_id}
+    lake_port = LakeBacktestDataProvider(
+        lake_market=fx.lake_market,
+        asset_class="stock",
+        clock=QueryClock.post_close(date(2026, 3, 9)),
+        id_map=id_map,
+    )
+    fake_bars_df = lake_bars_df.with_columns(
+        pl.col("trade_date").dt.to_string("%Y-%m-%d"),
+        pl.col("up_limit").alias("limit_up"),
+        pl.col("down_limit").alias("limit_down"),
+        pl.lit("mem:eq:gen-1").alias("source_snapshot_id"),
+    )
+    fake_port = fake_port_mod.InMemoryFakeMarketPort(
+        bars=fake_bars_df,
+        trading_days=days,
+        masters=(zijin, peer),
+        raw_actions=(
+            fake_port_mod.RawCorporateActionFact(
+                ticker="601899.SH",
+                announcement_date=date(2026, 3, 2),
+                record_date=date(2026, 3, 4),
+                ex_date=date(2026, 3, 5),
+                pay_date=date(2026, 3, 5),
+                cash_div_per_share_pretax=0.20,
+                bonus_share_ratio=0.50,
+            ),
+        ),
+    )
+
+    rule_provider = build_lake_instrument_rules(
+        [zijin, peer],
+        asset_class="stock",
+        start=days[0],
+        end=days[-1],
+        trading_days=all_cal_days,
+        commission_rate=0.0002,
+    )
+    schedule = {
+        "2026-03-02": {z_id: 0.50, p_id: 0.40},
+        "2026-03-03": {z_id: 0.50, p_id: 0.40},
+        "2026-03-04": {z_id: 0.50},
+        "2026-03-05": {z_id: 0.50},
+        "2026-03-06": {},
+        "2026-03-09": {},
+    }
+
+    def _run_with_port(port: BacktestMarketPort) -> tuple[float, dict[str, float], int]:
+        divs = port.get_corporate_actions(
+            CorporateActionQuery(
+                instruments=("601899.SH", "600519.SH"),
+                start=days[0],
+                end=days[-1],
+                asof=days[-1],
+            )
+        )
+        assert len(divs) == 1
+        assert divs[0].taxable_share_income == pytest.approx(0.05)
+        feed = ProviderBackedDataFeed(
+            port,
+            tickers=("601899.SH", "600519.SH"),
+            start_date=days[0],
+            end_date=days[-1],
+            id_map=id_map,
+        )
+        sync = BacktestSynchronizer(
+            data_feed=feed,
+            clock=SimulatedClock(initial=datetime(2026, 3, 2, tzinfo=UTC)),
+            start_date=days[0],
+        )
+        audit = ExecutionAuditCollector()
+        fee_model = AShareFeeModel()
+        brokerage = BacktestBrokerage(
+            account=Account(
+                cash=CashBook(available=100_000.0, settled=100_000.0, frozen=0.0),
+                floor_fractional_shares=True,
+                dividends=divs,
+            ),
+            order_book=OrderBook(journal=InMemoryOrderEventJournal()),
+            model=BrokerageModel(
+                fill_model=AShareFillModel(),
+                settlement_model=AShareSettlementModel(
+                    trading_calendar=tuple(all_cal_days)
+                ),
+                fee_model=fee_model,
+            ),
+            rules_getter=lambda iid, day: rule_provider.get_rules(day, [iid])[iid],
+        )
+        res = EngineLoop(
+            config=EngineConfig(
+                start_date=days[0],
+                end_date=days[-1],
+                initial_cash=100_000.0,
+                spec_hash="a" * 64,
+                base_spec_hash="a" * 64,
+                parameter_hash=(
+                    "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+                ),
+                effective_parameters=(),
+                research_snapshot_id=None,
+                research_snapshot_manifest_hash=None,
+                mode=EngineMode.BACKTEST,
+                strategy_id="e5-parity",
+                strategy_run_id="e5-parity-run",
+                rebalance_freq="daily",
+                execution_delay=1,
+            ),
+            pipeline=fake_port_mod._ScheduledTargetPipeline(schedule),
+            planner=SimpleExecutionPlanner(),
+            brokerage=brokerage,
+            pre_trade_check=CompositePreTradeCheck(
+                (LotSizeCheck(), BuyingPowerCheck())
+            ),
+            data_feed=feed,
+            synchronizer=sync,
+            options=EngineOptions(
+                fee_model=fee_model,
+                rule_provider=rule_provider,
+                audit_collector=audit,
+            ),
+        ).run()
+        snaps = dict(audit.get_daily_snapshots())
+        assert snaps["2026-03-05"].positions[z_id].quantity == 7500
+        return (
+            res.final_nav,
+            {d: s.nav for d, s in snaps.items()},
+            len(res.fills),
+        )
+
+    fake_final, fake_daily_nav, fake_fill_cnt = _run_with_port(fake_port)
+    lake_final, lake_daily_nav, lake_fill_cnt = _run_with_port(lake_port)
+    assert lake_fill_cnt == fake_fill_cnt
+    assert lake_final == pytest.approx(fake_final, abs=1e-9)
+    for d in days:
+        assert lake_daily_nav[d] == pytest.approx(fake_daily_nav[d], abs=1e-9)

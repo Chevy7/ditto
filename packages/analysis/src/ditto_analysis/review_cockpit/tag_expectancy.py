@@ -5,24 +5,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ditto_kernel.trade_tags import is_discipline_violation_tag, is_preset_trade_tag
+
 from ditto_analysis.review_cockpit.trade_replay import TradeReplayMetrics
 
 __all__ = [
-    "PRESET_REVIEW_TAGS",
     "TagExpectancyRow",
     "compute_tag_expectancy",
 ]
-
-PRESET_REVIEW_TAGS: frozenset[str] = frozenset(
-    {
-        "ICT_FVG",
-        "ICT_LiquiditySweep",
-        "Wyckoff_Spring",
-        "Wyckoff_UTAD",
-        "PA_BOS_Retest",
-        "违纪_追高",
-    }
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,8 +98,8 @@ def compute_tag_expectancy(
         rows.append(
             TagExpectancyRow(
                 tag=tag,
-                is_preset=tag in PRESET_REVIEW_TAGS,
-                is_discipline_violation=tag.startswith("违纪_"),
+                is_preset=is_preset_trade_tag(tag),
+                is_discipline_violation=is_discipline_violation_tag(tag),
                 trade_count=count,
                 win_count=win_count,
                 loss_count=loss_count,

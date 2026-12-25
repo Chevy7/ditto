@@ -38,6 +38,8 @@ class AppErrorCategory(StrEnum):
     FORBIDDEN = "forbidden"  # HTTP 403
     BAD_REQUEST = "bad_request"  # HTTP 400
     UNAVAILABLE = "unavailable"  # HTTP 503
+    INSUFFICIENT_STORAGE = "insufficient_storage"  # HTTP 507
+    INTERNAL = "internal"  # HTTP 500
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,23 +15,43 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.markets import (
     IndustryHeatmapConstituentView,
     MarketsQueryFacade,
-    _align_series_backward,
-    _cn_yield_points,
-    _compute_annualized_vol_20d,
-    _compute_log_ols_slope_r2,
-    _compute_trailing_return,
     _compute_weighted_pct,
-    _compute_ytd_return,
-    _fred_normalized_billions_points,
-    _fred_normalized_yield_points,
-    _normalize_etf_asset_group,
-    _pick_first_matching_symbol,
 )
 from ditto_application.queries.today_summary import (
     TodayStrategyDeps,
     TodaySummaryQueryService,
 )
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput
+from ditto_features.market_context.etf_rotation import (
+    compute_annualized_vol_20d as _compute_annualized_vol_20d,
+)
+from ditto_features.market_context.etf_rotation import (
+    compute_log_ols_slope_r2 as _compute_log_ols_slope_r2,
+)
+from ditto_features.market_context.etf_rotation import (
+    compute_trailing_return as _compute_trailing_return,
+)
+from ditto_features.market_context.etf_rotation import (
+    compute_ytd_return as _compute_ytd_return,
+)
+from ditto_features.market_context.macro_quadrants import (
+    align_series_backward as _align_series_backward,
+)
+from ditto_features.market_context.macro_quadrants import (
+    cn_yield_points as _cn_yield_points,
+)
+from ditto_features.market_context.macro_quadrants import (
+    fred_normalized_billions_points as _fred_normalized_billions_points,
+)
+from ditto_features.market_context.macro_quadrants import (
+    fred_normalized_yield_points as _fred_normalized_yield_points,
+)
+from ditto_features.market_context.macro_quadrants import (
+    pick_first_matching_symbol as _pick_first_matching_symbol,
+)
+from ditto_kernel.etf_taxonomy import (
+    resolve_etf_asset_class_group as _normalize_etf_asset_group,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
@@ -997,7 +1017,6 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
-        lake_reader=fx.reader,
     )
 
     # Empty lake fail-closed views
@@ -1173,7 +1192,6 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
-        lake_reader=fx.reader,
     )
 
     fx.reference_store.upsert_instruments(

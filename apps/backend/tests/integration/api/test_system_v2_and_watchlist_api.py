@@ -330,6 +330,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         reference_store=ref_store,
         catalog_store=cat_store,
         fallback_guard=fallback_guard,
+        backup_service=backup,
     )
 
     inst_rows = [

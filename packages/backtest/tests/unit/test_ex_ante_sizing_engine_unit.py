@@ -22,8 +22,7 @@ from ditto_execution.planner import SimpleExecutionPlanner
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide
-from ditto_kernel.synchronizer import Synchronizer, TimeSlice
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import Synchronizer, TimeContext, TimeSlice
 from ditto_kernel.trading import MarketSnapshot, SizingReference
 from ditto_portfolio.accounting import AccountView, CashBook, Position
 from ditto_risk.pre_trade import (

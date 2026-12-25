@@ -6,6 +6,7 @@ import ast
 import re
 import sys
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -102,14 +103,17 @@ _STDLIB_LOGGING_ALLOWED: Final = frozenset(
         "packages/data/src/ditto_data/sources/fred/client.py",
     }
 )
-_DIRECT_LOGURU_ALLOWED: Final = frozenset(
+_LOGURU_FACADE_PATH: Final = (
+    "packages/platform/src/ditto_platform/foundation/_loguru_facade.py"
+)
+_DIRECT_LOGURU_ALLOWED: Final[frozenset[str]] = frozenset()
+_API_ROUTES_PREFIX: Final = "apps/backend/src/ditto_apps/api/routes/"
+_ALLOWED_ROUTE_PLATFORM_OBSERVABILITY_SYMBOLS: Final = frozenset(
     {
-        # Single zero-dep leaf exposing Loguru singleton to ditto_platform.
-        "packages/platform/src/ditto_platform/foundation/_loguru_facade.py",
-        # Bridge #2 forbids ditto_backtest from depending on ditto_platform.
-        "packages/backtest/src/ditto_backtest/engine.py",
-        "packages/backtest/src/ditto_backtest/engine_steps.py",
-        "packages/backtest/src/ditto_backtest/manifest_build.py",
+        "bind_request_id",
+        "current_request_id",
+        "failure_detail",
+        "logger",
     }
 )
 
@@ -124,18 +128,33 @@ class CrossPackageExport(NamedTuple):
     source_package: str
 
 
+@lru_cache(maxsize=4096)
+def _parse_py_file(path: Path, mtime_ns: int, size: int) -> ast.Module | Exception:
+    _ = (mtime_ns, size)
+    try:
+        return ast.parse(path.read_text("utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return exc
+
+
 def _src_trees(root: Path) -> Iterator[tuple[str, str, ast.Module | Exception]]:
-    dirs = [*(root / "packages").glob("*/src"), root / "apps/backend/src"]
+    resolved_root = root.resolve()
+    dirs = [
+        *(resolved_root / "packages").glob("*/src"),
+        resolved_root / "apps/backend/src",
+    ]
     for src in sorted(d for d in dirs if d.is_dir()):
         own = "apps" if src.parent.name == "backend" else src.parent.name
         for p in sorted(src.rglob("*.py")):
             if "__pycache__" in p.parts:
                 continue
-            rel = p.relative_to(root).as_posix()
+            rel = p.relative_to(resolved_root).as_posix()
             try:
-                yield rel, own, ast.parse(p.read_text("utf-8"))
-            except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+                st = p.stat()
+            except OSError as exc:
                 yield rel, own, exc
+                continue
+            yield rel, own, _parse_py_file(p, st.st_mtime_ns, st.st_size)
 
 
 def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
@@ -293,6 +312,67 @@ def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
     return errs
 
 
+def _is_allowed_route_observability_module(mod: str) -> bool:
+    return mod == "ditto_platform.foundation.observability" or mod.startswith(
+        "ditto_platform.foundation.observability."
+    )
+
+
+def _route_platform_import_violations(rel: str, node: ast.AST) -> Iterator[str]:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            is_plat = alias.name == "ditto_platform" or alias.name.startswith(
+                "ditto_platform."
+            )
+            if is_plat and not _is_allowed_route_observability_module(alias.name):
+                yield (
+                    f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+                    f"import platform/storage module {alias.name!r} "
+                    "(route through ditto_application)"
+                )
+    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        mod = node.module
+        if (
+            mod != "ditto_platform" and not mod.startswith("ditto_platform.")
+        ) or _is_allowed_route_observability_module(mod):
+            return
+        if mod == "ditto_platform.foundation":
+            for alias in node.names:
+                if alias.name not in _ALLOWED_ROUTE_PLATFORM_OBSERVABILITY_SYMBOLS:
+                    yield (
+                        f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+                        "import physical storage/platform symbol "
+                        f"{f'{mod}.{alias.name}'!r} (route through ditto_application)"
+                    )
+            return
+        yield (
+            f"{rel}:{node.lineno}: ditto_apps.api.routes must not "
+            f"import physical storage/platform module {mod!r} "
+            "(route through ditto_application)"
+        )
+
+
+def _check_route_and_backtest_isolation(
+    rel: str, own: str, tree: ast.Module, mods: set[str]
+) -> list[str]:
+    errs: list[str] = []
+    if own == "backtest" and "ditto_data" in mods:
+        errs.append(
+            f"{rel}: ditto_backtest must not import ditto_data "
+            "(use consumer-owned BacktestMarketPort)"
+        )
+    if not rel.startswith(_API_ROUTES_PREFIX):
+        return errs
+    if "ditto_data" in mods:
+        errs.append(
+            f"{rel}: ditto_apps.api.routes must not import ditto_data "
+            "(route through ditto_application)"
+        )
+    for node in ast.walk(tree):
+        errs.extend(_route_platform_import_violations(rel, node))
+    return errs
+
+
 def check_dependency_isolation(root: Path = ROOT) -> list[str]:
     """Enforce ditto_kernel zero-I/O allowlist and cvxpy/scipy/logging isolation."""
     errs: list[str] = []
@@ -300,8 +380,14 @@ def check_dependency_isolation(root: Path = ROOT) -> list[str]:
         if not isinstance(tree, ast.Module):
             errs.append(f"{rel}: unparseable Python source ({tree})")
             continue
-        errs.extend(_check_module_imports(rel, own, _collect_imported_modules(tree)))
-        if rel not in _DIRECT_LOGURU_ALLOWED and _has_runtime_loguru_import(tree):
+        mods = _collect_imported_modules(tree)
+        errs.extend(_check_module_imports(rel, own, mods))
+        errs.extend(_check_route_and_backtest_isolation(rel, own, tree, mods))
+        if (
+            rel != _LOGURU_FACADE_PATH
+            and rel not in _DIRECT_LOGURU_ALLOWED
+            and _has_runtime_loguru_import(tree)
+        ):
             errs.append(
                 f"{rel}: direct loguru import is forbidden "
                 "(use ditto_platform.foundation.logger)"

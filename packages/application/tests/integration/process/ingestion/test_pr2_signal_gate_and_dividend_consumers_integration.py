@@ -11,13 +11,13 @@ import pytest
 from ditto_application.processes.alerts.evaluators import (
     evaluate_upcoming_corporate_events_3d,
 )
+from ditto_application.processes.backtest_lake import (
+    load_lake_cash_dividends,
+)
 from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
 )
 from ditto_application.queries.fundamental import FundamentalQueryFacade
-from ditto_backtest.lake_provider import (
-    load_lake_cash_dividends,
-)
 from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
     LakeCatalogStore,

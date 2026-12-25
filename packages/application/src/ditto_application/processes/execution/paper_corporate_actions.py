@@ -202,6 +202,7 @@ class PaperCorporateActionsBooker:
                 cash_div_per_share_pretax=Decimal(str(r.cash_div_per_share_pretax)),
                 bonus_share_ratio=Decimal(str(r.bonus_share_ratio)),
                 transfer_share_ratio=Decimal(str(r.transfer_share_ratio)),
+                par_value_cny=Decimal(str(r.par_value)),
             )
             for r in div_records
         )
@@ -328,6 +329,9 @@ class PaperCorporateActionsBooker:
                 cash_div_per_share_pretax=Decimal(str(cash_div)),
                 bonus_share_ratio=Decimal(str(bonus_ratio)),
                 transfer_share_ratio=Decimal(str(transfer_ratio)),
+                par_value_cny=Decimal(
+                    str(meta.par_value if meta is not None else rec.par_value)
+                ),
             ),
         )
         if dist.eligible_shares <= Decimal("0"):

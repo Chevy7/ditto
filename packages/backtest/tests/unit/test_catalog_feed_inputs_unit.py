@@ -9,7 +9,7 @@ from ditto_backtest.data_feed import (
     ProviderBackedDataFeed,
     SnapshotProviders,
 )
-from ditto_data.provider import BarQuery
+from ditto_backtest.market_port import BarQuery
 from ditto_kernel.identity import InstrumentId
 from packages.backtest.tests.unit.test_provider_data_feed_unit import _StubProvider
 

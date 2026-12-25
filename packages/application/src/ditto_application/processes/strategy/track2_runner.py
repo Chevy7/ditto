@@ -24,18 +24,6 @@ from ditto_analysis.validation.deflated_sharpe import (
 )
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
-from ditto_backtest.lake_provider import (
-    LakeBacktestDataProvider,
-    build_lake_etf_instrument_rules,
-    build_lake_instrument_rules,
-    build_lake_mixed_instrument_rules,
-    load_lake_cash_dividends,
-    load_lake_etf_reference,
-    load_lake_etf_share_conversions,
-    load_lake_stock_status,
-    resolve_lake_benchmark,
-    resolve_lake_roster,
-)
 from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
 from ditto_backtest.simulation import BrokerageModel, SlippageModel
 from ditto_backtest.simulation.fill import AShareFillModel
@@ -113,6 +101,18 @@ from ditto_application.exceptions import (
     AppCommandError,
     AppProcessError,
     AppValidationError,
+)
+from ditto_application.processes.backtest_lake import (
+    LakeBacktestDataProvider,
+    build_lake_etf_instrument_rules,
+    build_lake_instrument_rules,
+    build_lake_mixed_instrument_rules,
+    load_lake_cash_dividends,
+    load_lake_etf_reference,
+    load_lake_etf_share_conversions,
+    load_lake_stock_status,
+    resolve_lake_benchmark,
+    resolve_lake_roster,
 )
 from ditto_application.processes.execution.backtest_process import (
     BacktestService,

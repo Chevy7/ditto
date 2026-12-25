@@ -917,3 +917,119 @@ def test_pre_z4_v8_workstation_upgrades_ledger_event_ticker_column_with_backup(
         (ws_dir / "pre_migration_backups").glob("workstation_v8_to_v8_*.sqlite")
     )
     assert len(backups) == 1
+
+
+def test_pre_z5_v3_reference_sqlite_handles_readonly_and_backfills_par_value(
+    tmp_path: Path,
+) -> None:
+    """Z5/G1: pre-Z5 v3 reference.sqlite opens read-only & upgrades par_value."""
+    state_root = tmp_path / "pre_z5_ref"
+    ref_dir = state_root / "reference"
+    ref_dir.mkdir(parents=True)
+    ref_db = ref_dir / "reference.sqlite"
+
+    # Build a pre-Z5 v3 reference.sqlite whose `instrument` table lacks `par_value`
+    from pathlib import Path as _Path
+
+    schema_sql = (
+        _Path("packages/data/src/ditto_data/reference/reference_schema.sql")
+        .read_text(encoding="utf-8")
+        .replace(
+            "    par_value REAL NOT NULL DEFAULT 1.0 CHECK (par_value > 0.0),\n",
+            "",
+        )
+    )
+    with closing(sqlite3.connect(ref_db)) as conn:
+        conn.executescript(schema_sql)
+        conn.executemany(
+            """
+            INSERT INTO instrument (
+                instrument_id, vendor_code, ticker, name, asset_class, exchange,
+                board, market_region, currency, list_date, delist_date,
+                is_active, updated_at
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?,
+                'CN', 'CNY', '2010-01-04', NULL, 1, '2026-01-01T00:00:00Z'
+            )
+            """,
+            [
+                (101, "601899.SH", "601899", "紫金矿业", "stock", "SSE", "main"),
+                (102, "603993.SH", "603993", "洛阳钼业", "stock", "SSE", "main"),
+                (103, "600519.SH", "600519", "贵州茅台", "stock", "SSE", "main"),
+            ],
+        )
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+
+    # 1. Read-only open on un-upgraded v3 file succeeds and derives statutory par_value
+    ro_store = ReferenceStore(state_root=state_root, read_only=True)
+    inst_101 = ro_store.get_instrument(101)
+    assert inst_101 is not None
+    assert inst_101.par_value == pytest.approx(0.1)
+    assert [r.par_value for r in ro_store.list_instruments()] == [
+        pytest.approx(0.1),
+        pytest.approx(0.2),
+        pytest.approx(1.0),
+    ]
+
+    # 2. Read-write open creates backup, adds par_value column & backfills keeping v3
+    rw_store = ReferenceStore(state_root=state_root)
+    assert rw_store.user_version() == 3
+    assert (ref_dir / "reference.sqlite.pre_par_value.bak").is_file()
+    with closing(sqlite3.connect(ref_db)) as conn:
+        rows = conn.execute(
+            "SELECT vendor_code, par_value FROM instrument ORDER BY instrument_id"
+        ).fetchall()
+    assert rows == [
+        ("601899.SH", pytest.approx(0.1)),
+        ("603993.SH", pytest.approx(0.2)),
+        ("600519.SH", pytest.approx(1.0)),
+    ]
+
+    # 3. Explicit par_value=1.0 override on 601899.SH survives reopen (NOOP_READY)
+    from ditto_data.reference import InstrumentRegistrationSpec
+
+    rw_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                vendor_code="601899.SH",
+                ticker="601899",
+                name="紫金矿业",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                par_value=1.0,
+            )
+        ]
+    )
+    reopened = ReferenceStore(state_root=state_root)
+    reopened_101 = reopened.get_instrument(101)
+    assert reopened_101 is not None
+    assert reopened_101.par_value == pytest.approx(1.0)
+
+    # 4. Non-finite par_value (+inf / NaN) rejected fail-closed without poisoning DB
+    for bad_par in (float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="par_value"):
+            reopened.register_instruments(
+                [
+                    InstrumentRegistrationSpec(
+                        asset_class="stock",
+                        vendor_code="600000.SH",
+                        exchange="SSE",
+                        par_value=bad_par,
+                    )
+                ]
+            )
+        with pytest.raises(ValueError, match="par_value"):
+            reopened.register_instruments(
+                [
+                    {
+                        "asset_class": "stock",
+                        "vendor_code": "600000.SH",
+                        "exchange": "SSE",
+                        "par_value": str(bad_par),
+                    }
+                ]
+            )
+    assert len(reopened.list_instruments()) == 3

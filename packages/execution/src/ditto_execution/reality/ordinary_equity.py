@@ -19,6 +19,9 @@ from ditto_kernel.microstructure import (
 from ditto_kernel.microstructure import (
     resolve_instrument_microstructure as _resolve_instrument_microstructure,
 )
+from ditto_kernel.reference import (
+    default_cn_equity_par_value as _default_cn_equity_par_value,
+)
 from ditto_kernel.trading import (
     FeeSchedule as _FeeSchedule,
 )
@@ -85,6 +88,7 @@ class CashEquityListing:
     exchange: str
     list_date: str
     delist_date: str | None
+    par_value: float | None = None
 
 
 def is_mainboard_stock(asset_class: str, exchange: str, ticker: str) -> bool:
@@ -170,8 +174,15 @@ def _stock_fee_history(
     listing: CashEquityListing, *, commission_rate: float
 ) -> tuple[_FeeSchedule, ...]:
     """CSDC charges excluding broker retention; assumptions in #757 evidence."""
-    # Issuer statements establish these non-CNY-1 denominations for 2014–2015.
-    nominal = {"601899": 0.1, "603993": 0.2}.get(listing.ticker, 1.0)
+    nominal = (
+        listing.par_value
+        if listing.par_value is not None
+        else _default_cn_equity_par_value(
+            ticker=listing.ticker,
+            exchange=listing.exchange,
+            asset_class=listing.asset_class,
+        )
+    )
     early_shanghai = listing.exchange == "SSE"
     return tuple(
         _FeeSchedule(

@@ -3,7 +3,7 @@ DataFeed — 市场数据切片协议 + 数据容器.
 
 MarketSnapshot 是 kernel trading 类型，仅用于数据容器字段。
 Slice 是某日所有标的的聚合视图, 由 DataFeed 提供.
-ProviderBackedDataFeed 通过 DataProvider Protocol 获取数据.
+ProviderBackedDataFeed 通过消费者拥有的 BacktestMarketPort 获取数据.
 """
 
 from __future__ import annotations
@@ -16,13 +16,13 @@ from re import fullmatch
 from typing import Protocol, overload, runtime_checkable
 
 import polars as pl
-from ditto_data.provider import BarQuery, DataProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot as _MarketSnapshot
 from ditto_kernel.trading import SizingReference
 
 from ditto_backtest._json_codec import backtest_json_dumps_bytes
 from ditto_backtest.manifest_types import InputRef
+from ditto_backtest.market_port import BacktestMarketPort, BarQuery
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 
 __all__ = [
@@ -513,18 +513,17 @@ def _validate_input_rows(
 
 class ProviderBackedDataFeed:
     """
-    DataFeed backed by DataProvider Protocol.
+    DataFeed backed by consumer-owned ``BacktestMarketPort``.
 
-    通过 DataProvider.get_bars() 加载全量行情数据，
-    通过 DataProvider.get_schedule() 获取交易日历。
-    适用于 ServiceBackedDataProvider 等实现。
+    通过 ``BacktestMarketPort.get_bars()`` 加载全量行情数据，
+    通过 ``BacktestMarketPort.get_schedule()`` 获取交易日历。
 
-    构造参数由 app 层注入。
+    构造参数由外层适配与编排层注入。
     """
 
     def __init__(
         self,
-        provider: DataProvider,
+        provider: BacktestMarketPort,
         *,
         tickers: tuple[str, ...],
         start_date: str,

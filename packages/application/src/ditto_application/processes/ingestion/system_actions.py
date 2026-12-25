@@ -43,11 +43,13 @@ from ditto_data.ingestion.waves import WaveName
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.services.lake_runtime import CANONICAL_BOOTSTRAP_DATASETS
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupError,
     WorkstationBackupReceipt,
     WorkstationBackupService,
+    WorkstationBackupSpaceError,
 )
 
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppErrorCategory, AppProcessError
 
 __all__ = [
     "REGISTERED_LAKE_DATASETS",
@@ -336,7 +338,20 @@ class SystemOperatorActions:
 
     def backup_sqlite(self) -> WorkstationBackupReceipt:
         """Execute verified tiered core hot backup via ``WorkstationBackupService``."""
-        return self._backup.backup(profile="core")
+        try:
+            return self._backup.backup(profile="core")
+        except WorkstationBackupSpaceError as exc:
+            raise AppProcessError(
+                str(exc),
+                category=AppErrorCategory.INSUFFICIENT_STORAGE,
+                error_code="WORKSTATION_BACKUP_LOW_DISK_SPACE",
+            ) from exc
+        except WorkstationBackupError as exc:
+            raise AppProcessError(
+                str(exc),
+                category=AppErrorCategory.INTERNAL,
+                error_code="WORKSTATION_BACKUP_FAILED",
+            ) from exc
 
     def set_fallback_source(
         self,

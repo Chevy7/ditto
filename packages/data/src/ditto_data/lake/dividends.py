@@ -36,7 +36,7 @@ from typing import Final, Literal, Protocol
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import ReferenceReaderPort
+from ditto_kernel.reference import ReferenceReaderPort, default_cn_equity_par_value
 from ditto_platform.foundation import logger
 
 _NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
@@ -1224,6 +1224,7 @@ class ImplementedDividendRecord:
     cash_div_per_share_pretax: float
     bonus_share_ratio: float
     transfer_share_ratio: float
+    par_value: float = 1.0
 
 
 def _load_active_events_safe(
@@ -1290,14 +1291,29 @@ def _extract_stock_dividend_records(
         if bonus == 0.0 and transfer == 0.0 and stk_div > 0.0:
             transfer = stk_div
         if cash > 0.0 or bonus > 0.0 or transfer > 0.0:
+            iid_int = int(iid_raw)
+            inst_row = (
+                reference_store.get_instrument(iid_int)
+                if reference_store is not None
+                else None
+            )
+            par_val = (
+                inst_row.par_value
+                if inst_row is not None
+                else default_cn_equity_par_value(
+                    ticker=str(row.get("ticker") or ""),
+                    asset_class="stock",
+                )
+            )
             records.append(
                 ImplementedDividendRecord(
-                    instrument_id=int(iid_raw),
+                    instrument_id=iid_int,
                     asset_class="stock",
                     ex_date=ex_d,
                     cash_div_per_share_pretax=cash,
                     bonus_share_ratio=bonus,
                     transfer_share_ratio=transfer,
+                    par_value=par_val,
                 )
             )
     return records
@@ -1355,6 +1371,11 @@ def load_implemented_statutory_dividends(
     Strictly enforces ``~is_cancelled`` and ``stage == '实施'`` (plus ruling-table
     resolution via :func:`resolve_implemented_dividends` for stocks).
     """
+    effective_ref = (
+        reference_store
+        if reference_store is not None
+        else getattr(lake_query, "reference_store", None)
+    )
     iids = list(instrument_ids) if instrument_ids is not None else None
     corp_raw = _load_active_events_safe(
         lake_query, "corp_dividend_events", clock=clock, instrument_ids=iids
@@ -1365,7 +1386,7 @@ def load_implemented_statutory_dividends(
     records = _extract_stock_dividend_records(
         corp_raw,
         clock=clock,
-        reference_store=reference_store,
+        reference_store=effective_ref,
         instrument_ids=iids,
         ex_date_eq=ex_date_eq,
     )

@@ -137,9 +137,10 @@ class ExDateDistributionInput:
     cash_div_per_share_pretax: Decimal = _ZERO
     bonus_share_ratio: Decimal = _ZERO
     transfer_share_ratio: Decimal = _ZERO
+    par_value_cny: Decimal = _PAR_VALUE_CNY
 
     def __post_init__(self) -> None:
-        """Validate non-negative finite distribution parameters."""
+        """Validate non-negative distribution parameters and positive par value."""
         for field_name, val in (
             ("cash_div_per_share_pretax", self.cash_div_per_share_pretax),
             ("bonus_share_ratio", self.bonus_share_ratio),
@@ -148,6 +149,9 @@ class ExDateDistributionInput:
             if not val.is_finite() or val < _ZERO:
                 msg = f"{field_name} must be finite and non-negative, got {val}"
                 raise ValueError(msg)
+        if not self.par_value_cny.is_finite() or self.par_value_cny <= _ZERO:
+            msg = f"par_value_cny must be finite and positive, got {self.par_value_cny}"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,11 +209,12 @@ def apply_ex_date_distribution_to_lots(
     )
     total_new_shares = bonus_shares + transfer_shares
 
-    # Statutory tax base: stock cash dividend + bonus share par value (1.00 CNY).
+    # Statutory tax base: stock cash dividend + bonus share par value.
     # Capital-reserve transfers and public ETF dividends are strictly tax-exempt (0).
     if event.asset_class == "stock":
         taxable_per_old_share = (
-            event.cash_div_per_share_pretax + event.bonus_share_ratio * _PAR_VALUE_CNY
+            event.cash_div_per_share_pretax
+            + event.bonus_share_ratio * event.par_value_cny
         )
     else:
         taxable_per_old_share = _ZERO
@@ -345,6 +350,15 @@ class StatutoryDividendEvent:
     cash_div_per_share_pretax: Decimal = _ZERO
     bonus_share_ratio: Decimal = _ZERO
     transfer_share_ratio: Decimal = _ZERO
+    par_value_cny: Decimal = _PAR_VALUE_CNY
+
+    def __post_init__(self) -> None:
+        """Reject non-positive or non-finite statutory share par values."""
+        if not self.par_value_cny.is_finite() or self.par_value_cny <= _ZERO:
+            msg = (
+                f"par_value_cny must be positive and finite, got {self.par_value_cny!r}"
+            )
+            raise ValueError(msg)
 
 
 def _effective_event_type(ev: AccountEvent) -> AccountEventType:
@@ -377,7 +391,7 @@ def _apply_ex_date_dividends_for_day(
             if (apply_unbooked_dividends or split_booked) and (
                 div.bonus_share_ratio > _ZERO
             ):
-                taxable_per_old += div.bonus_share_ratio * _PAR_VALUE_CNY
+                taxable_per_old += div.bonus_share_ratio * div.par_value_cny
 
         if taxable_per_old > _ZERO:
             updated = tuple(

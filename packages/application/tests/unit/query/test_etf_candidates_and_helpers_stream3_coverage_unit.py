@@ -13,18 +13,12 @@ from ditto_application.queries._lake_helpers import (
     _coerce_dq_disposition,
     _coerce_dq_severity,
     _coerce_optional_date,
-    count_limit_list_on_date,
-    extract_fred_series,
     get_instrument_master,
     latest_visible_date,
-    latest_visible_etf_nav,
     list_visible_instrument_dq_anomalies,
     load_instrument_master,
-    normalize_usd_billions,
-    normalize_yield_decimal,
     query_recent_with_fallback,
     resolve_default_clock,
-    resolve_lagged_etf_premium,
     resolve_latest_watermark_clock,
     safe_float,
     safe_int,
@@ -46,6 +40,16 @@ from ditto_application.queries.etf_candidates import (
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.services.metadata_service import MetadataService
+from ditto_features.market_context.etf_rotation import (
+    latest_visible_etf_nav,
+    resolve_lagged_etf_premium,
+)
+from ditto_features.market_context.macro_quadrants import (
+    count_limit_list_on_date,
+    extract_fred_series,
+    normalize_usd_billions,
+    normalize_yield_decimal,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool

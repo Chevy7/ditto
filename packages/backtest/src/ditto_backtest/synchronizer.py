@@ -10,8 +10,7 @@ from collections.abc import Iterator
 from datetime import timedelta
 
 from ditto_kernel.clock import Clock, SimulatedClock
-from ditto_kernel.synchronizer import TimeSlice
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import TimeContext, TimeSlice
 
 from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 

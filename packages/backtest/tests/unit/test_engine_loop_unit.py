@@ -34,8 +34,7 @@ from ditto_execution.trade_builder import (
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
-from ditto_kernel.synchronizer import Synchronizer, TimeSlice
-from ditto_kernel.time_context import TimeContext
+from ditto_kernel.synchronizer import Synchronizer, TimeContext, TimeSlice
 from ditto_kernel.trading import MarketSnapshot, SizingReference
 from ditto_portfolio.accounting import (
     AccountView,
@@ -1376,7 +1375,6 @@ class TestStepChainFailureLogging:
 
     def test_step_failure_logs_warning(self) -> None:
         """Step 失败时 logger.warning 被调用."""
-        from unittest.mock import patch
 
         from ditto_backtest.steps import StepResult
 
@@ -1393,6 +1391,7 @@ class TestStepChainFailureLogging:
 
         pre_trade_check = Mock()
         fee_model = Mock()
+        mock_logger = Mock()
 
         clock = _make_clock()
         loop = EngineLoop(
@@ -1403,7 +1402,7 @@ class TestStepChainFailureLogging:
             pre_trade_check=pre_trade_check,
             data_feed=data_feed,
             synchronizer=_make_synchronizer(data_feed, config, clock),
-            options=EngineOptions(fee_model=fee_model),
+            options=EngineOptions(fee_model=fee_model, logger=mock_logger),
         )
 
         # 让 step 失败
@@ -1411,19 +1410,19 @@ class TestStepChainFailureLogging:
         mock_step.execute.return_value = StepResult.fail("test error msg")
         loop._steps = (mock_step,)
 
-        with patch("ditto_backtest.engine.logger") as mock_logger:
-            result = loop.run()
+        result = loop.run()
 
         assert result.skipped_dates == ("2026-03-01",)
-        # _step 中的 warning: logger.warning(
-        #   "Step {} failed on {}: {}", step_name, date, errors)
-        step_warning_call = mock_logger.warning.call_args_list[0]
-        # args: ("Step {} failed on {}: {}", step_name, date, errors)
-        assert step_warning_call[0][2] == "2026-03-01"
-        assert "test error msg" in step_warning_call[0][3]
-        # run 结尾的 skipped_dates 摘要
+        step_call = mock_logger.warning.call_args_list[0]
+        assert step_call.args[0] == "Backtest step execution failed"
+        assert step_call.kwargs["event"] == "backtest_step_failed"
+        assert step_call.kwargs["trade_date"] == "2026-03-01"
+        assert "test error msg" in step_call.kwargs["error_detail"]
         summary_call = mock_logger.warning.call_args_list[-1]
-        assert summary_call[0][0] == "StepChain skipped {} date(s): {}"
+        assert summary_call.args[0] == "Backtest step chain skipped trading days"
+        assert summary_call.kwargs["event"] == "backtest_days_skipped"
+        assert summary_call.kwargs["skipped_count"] == 1
+        assert summary_call.kwargs["skipped_dates"] == ("2026-03-01",)
 
     def test_multiple_failures_all_recorded(self) -> None:
         """多个日期失败 → 全部出现在 skipped_dates."""

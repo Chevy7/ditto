@@ -15,11 +15,6 @@ from ditto_application.processes.ingestion.system_actions import (
 )
 from ditto_application.queries.intraday import IntradayOpsQueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
-from ditto_platform.foundation.storage.workstation_backup import (
-    WorkstationBackupError,
-    WorkstationBackupService,
-    WorkstationBackupSpaceError,
-)
 from fastapi import APIRouter, Request, status
 
 from ditto_apps.api.errors import APIError, UnprocessableEntityError
@@ -146,17 +141,6 @@ async def _build_database_summaries(
     ]
 
 
-def _build_storage_outlook(
-    backup_service: WorkstationBackupService,
-) -> tuple[int | None, int | None, int | None]:
-    """Estimated core hot-backup size, the free space it needs, and what is free."""
-    try:
-        return backup_service.core_backup_outlook()
-    except (WorkstationBackupError, OSError):
-        # An unusable DITTO_BACKUP_ENABLED_DBS fails the nightly backup itself.
-        return None, None, None
-
-
 async def _build_intraday_health(
     ops: IntradayOpsQueryService | None,
 ) -> IntradaySystemHealthResponse | None:
@@ -240,7 +224,6 @@ async def get_system_data_health(
     request: Request,
     service: Annotated[SystemDataHealthQueryService, FromComponent()],
     intraday_ops: Annotated[IntradayOpsQueryService | None, FromComponent()],
-    backup_service: Annotated[WorkstationBackupService, FromComponent()],
 ) -> APIResponse[SystemDataHealthResponse]:
     """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
@@ -251,7 +234,7 @@ async def get_system_data_health(
     databases = await _build_database_summaries(request)
     intraday_health = await _build_intraday_health(intraday_ops)
     estimated, required_free, disk_free = await asyncio.to_thread(
-        _build_storage_outlook, backup_service
+        service.get_core_backup_outlook
     )
 
     return APIResponse(
@@ -589,20 +572,7 @@ async def action_backup_sqlite(
     actions: Annotated[SystemOperatorActions, FromComponent()],
 ) -> APIResponse[BackupSqliteReceiptResponse]:
     """Create a verified online SQLite hot backup and return exact receipt."""
-    try:
-        receipt = await asyncio.to_thread(actions.backup_sqlite)
-    except WorkstationBackupSpaceError as exc:
-        raise APIError(
-            str(exc),
-            status_code=507,
-            error_code="WORKSTATION_BACKUP_LOW_DISK_SPACE",
-        ) from exc
-    except WorkstationBackupError as exc:
-        raise APIError(
-            str(exc),
-            status_code=500,
-            error_code="WORKSTATION_BACKUP_FAILED",
-        ) from exc
+    receipt = await asyncio.to_thread(actions.backup_sqlite)
     ok = receipt.succeeded
     raw_sha = receipt.archive_sha256 or receipt.combined_logical_sha256
     return APIResponse(

@@ -13,10 +13,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.markets import (
-    CANONICAL_ETF_ASSET_CLASSES,
-    MarketsQueryFacade,
-)
+from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.today_summary import (
     TodayStrategyDeps,
     TodaySummaryQueryService,
@@ -30,6 +27,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.etf_taxonomy import CANONICAL_ETF_ASSET_CLASSES
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
@@ -2012,3 +2010,133 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
     assert vint.previous_value == pytest.approx(158_000.0)
     assert vint.revised_value == pytest.approx(158_250.0)
     assert vint.revision_delta == pytest.approx(250.0)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_alfred_future_obs_date_and_etf_rotation_dual_phase_pit_sentinels(
+    tmp_path: Path,
+) -> None:
+    """E5 Invariant: PRE_OPEN vs POST_CLOSE ETF rotation & ALFRED obs_date sentinel."""
+    from packages.application.tests.lake_v2_test_support import build_lake_fixture
+
+    fx = build_lake_fixture(tmp_path, name="pit_dual_phase")
+    store = fx.reference_store
+    cat_store = fx.catalog_store
+    writer = fx.writer
+    lake_query = fx.lake_query
+    store.upsert_trading_calendar(
+        "SSE",
+        [
+            (d, True)
+            for d in (
+                date(2026, 6, 1),
+                date(2026, 6, 2),
+                date(2026, 6, 3),
+                date(2026, 6, 4),
+                date(2026, 6, 30),
+                date(2026, 7, 1),
+                date(2026, 7, 2),
+            )
+        ],
+    )
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=200300,
+                vendor_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                price_limit_rate=0.10,
+                nav_lag_days=0,
+                list_date=date(2020, 1, 1),
+            )
+        ]
+    )
+
+    # Period-end stamped ALFRED indicator where obs_date (2026-06-30) > realtime_start
+    # (2026-06-01/02) and available_date is 2026-07-01: MUST remain invisible on 06-03!
+    writer.write_partition(
+        "macro_us_indicator_vintages",
+        pl.DataFrame(
+            {
+                "indicator_code": ["US_IND", "US_IND"],
+                "series_id": ["USIND", "USIND"],
+                "obs_date": [date(2026, 6, 30), date(2026, 6, 30)],
+                "realtime_start": [date(2026, 6, 1), date(2026, 6, 2)],
+                "available_date": [date(2026, 7, 1), date(2026, 7, 2)],
+                "value": [100.0, 105.0],
+                "is_pit_revised": [True, True],
+                "frequency": ["monthly", "monthly"],
+                "unit": ["index", "index"],
+            }
+        ),
+    )
+    assert lake_query.query_us_macro_vintage_revisions(
+        clock=QueryClock.pre_open(date(2026, 6, 3))
+    ).is_empty()
+    assert lake_query.query_us_macro_vintage_revisions(
+        clock=QueryClock.post_close(date(2026, 6, 3))
+    ).is_empty()
+    assert (
+        lake_query.query_us_macro_vintage_revisions(
+            clock=QueryClock.pre_open(date(2026, 7, 2))
+        ).height
+        == 2
+    )
+
+    # ETF rotation dual-phase: 06-03 bar visible at POST_CLOSE(06-03),
+    # NOT PRE_OPEN(06-03), and 06-04 future sentinel (close=999.0) invisible!
+    writer.write_yearly_frame(
+        "etf_bar_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [200300, 200300, 200300, 200300],
+                "ticker": ["510300.SH"] * 4,
+                "trade_date": [
+                    date(2026, 6, 1),
+                    date(2026, 6, 2),
+                    date(2026, 6, 3),
+                    date(2026, 6, 4),
+                ],
+                "open": [4.0, 4.05, 4.10, 999.0],
+                "high": [4.05, 4.12, 4.25, 999.0],
+                "low": [3.98, 4.02, 4.08, 999.0],
+                "close": [4.00, 4.10, 4.20, 999.0],
+                "pre_close": [3.98, 4.00, 4.10, 4.20],
+                "volume": [1e7, 1e7, 1.2e7, 9e9],
+                "amount": [4e7, 4.1e7, 5.04e7, 9e10],
+                "adj_factor": [1.0, 1.0, 1.0, 1.0],
+                "adj_status": ["OK"] * 4,
+            }
+        ),
+    )
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
+    pre_rot = svc.get_etf_rotation(clock=QueryClock.pre_open(date(2026, 6, 3)))
+    post_rot = svc.get_etf_rotation(clock=QueryClock.post_close(date(2026, 6, 3)))
+    assert pre_rot.trade_date == date(2026, 6, 2)
+    assert post_rot.trade_date == date(2026, 6, 3)
+    pre_item = next(
+        it for g in pre_rot.groups for it in g.items if it.instrument_id == 200300
+    )
+    post_item = next(
+        it for g in post_rot.groups for it in g.items if it.instrument_id == 200300
+    )
+    assert pre_item.close == pytest.approx(4.10)
+    assert post_item.close == pytest.approx(4.20)
+    assert post_item.pct_change == pytest.approx((4.20 - 4.10) / 4.10)
+
+    quad_june3 = svc.get_macro_quadrants(
+        clock=QueryClock.pre_open(date(2026, 6, 3)), lookback_years=1
+    )
+    assert quad_june3.q4_futures_sentiment.alfred_vintages == ()
+    quad_july2 = svc.get_macro_quadrants(
+        clock=QueryClock.pre_open(date(2026, 7, 2)), lookback_years=1
+    )
+    assert len(quad_july2.q4_futures_sentiment.alfred_vintages) == 1

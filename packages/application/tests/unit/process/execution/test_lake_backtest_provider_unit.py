@@ -7,11 +7,11 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_backtest.errors import BacktestError
-from ditto_backtest.lake_provider import (
+from ditto_application.processes.backtest_lake import (
     assert_lake_version_usable,
     load_lake_cash_dividends,
 )
+from ditto_backtest.errors import BacktestError
 from ditto_kernel.query_clock import QueryClock
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
@@ -141,7 +141,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
     """Holiday announcement is visible on next open; later holiday day never leaks."""
     from datetime import timedelta
 
-    from ditto_backtest.lake_provider import (
+    from ditto_application.processes.backtest_lake import (
         LakeBacktestDataProvider,
     )
     from ditto_kernel.identity import InstrumentId
@@ -292,7 +292,7 @@ def test_load_lake_etf_share_conversions_respects_fixture_precedence_and_pit(
     tmp_path: Path,
 ) -> None:
     """Fixture conversions override config JSON and exclude future announcements."""
-    from ditto_backtest.lake_provider import (
+    from ditto_application.processes.backtest_lake import (
         load_lake_etf_share_conversions,
     )
     from ditto_kernel.identity import InstrumentId
@@ -357,14 +357,14 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
     tmp_path: Path,
 ) -> None:
     """Verify backward carry valuation, STAR/ETF dated rules, and limit conflicts."""
-    from ditto_backtest.lake_provider import (
+    from ditto_application.processes.backtest_lake import (
         LakeBacktestDataProvider,
         attach_ordinary_rule_descriptions,
         build_lake_etf_instrument_rules,
         build_lake_instrument_rules,
         build_lake_market_transform,
     )
-    from ditto_data.provider import BarQuery
+    from ditto_backtest.market_port import BarQuery
     from ditto_kernel.identity import InstrumentId
     from ditto_kernel.reference import InstrumentMasterRow
 
