@@ -173,18 +173,25 @@ def test_refresh_prune_and_verify_manifests_fail_closed(tmp_path: Path) -> None:
 def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\nmarkers=["serial: iso", "capacity: slow"]\n'
-        '[tool.coverage.run]\nbranch=true\nsource=["calc"]\n',
+        '[tool.coverage.run]\nbranch=true\npatch=["subprocess"]\nsource=["calc"]\n',
         "utf-8",
     )
     (tmp_path / "calc.py").write_text(
-        'def classify(n):\n    return "pos" if n > 0 else "other"\n', "utf-8"
+        "def classify(n):\n"
+        '    if n > 0:\n        return "pos"\n'
+        '    if n < 0:\n        return "neg"\n'
+        '    return "zero"\n',
+        "utf-8",
     )
     (tmp_path / "test_calc.py").write_text(
-        "import os, pytest\nfrom calc import classify\n"
-        'def test_pos(): assert classify(1) == "pos"\n'
+        "import os, subprocess, sys, pytest\nfrom calc import classify\n"
+        "def test_pos():\n"
+        '    assert classify(1) == "pos"\n'
+        "    code = \"from calc import classify; assert classify(-1) == 'neg'\"\n"
+        '    subprocess.run([sys.executable, "-c", code], check=True)\n'
         "@pytest.mark.serial\ndef test_ser():\n"
         '    assert "PYTEST_XDIST_WORKER" not in os.environ\n'
-        '    assert classify(0) == "other"\n'
+        '    assert classify(0) == "zero"\n'
         '@pytest.mark.capacity\ndef test_cap(): assert classify(2) == "pos"\n',
         "utf-8",
     )
@@ -198,19 +205,44 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
         "PYTEST_PLUGINS": "pytest_cov.plugin,xdist.plugin",
     }
     sh_flags = "-m tooling.quality.test_shards"
-    sh_tail = "--count 2 --commit cur --output build/shards"
-    for mode, idx in (("run", 0), ("run", 1), ("combine", 0)):
+    for idx in (0, 1):
+        out_a1 = f"build/attempts/backend-shard-{idx}-777-a1"
         c = [
             sys.executable,
             *sh_flags.split(),
-            mode,
+            "run",
             "--index",
             str(idx),
-            *sh_tail.split(),
+            "--count",
+            "2",
+            "--commit",
+            "cur",
+            "--run-attempt",
+            "1",
+            "--output",
+            out_a1,
         ]
         subprocess.run(  # noqa: S603 - isolated synthetic suite
             c, cwd=tmp_path, env=env, check=True, capture_output=True, text=True
         )
+    combine_cmd = [
+        sys.executable,
+        *sh_flags.split(),
+        "combine",
+        "--attempts-dir",
+        "build/attempts",
+        "--output",
+        "build/shards",
+        "--count",
+        "2",
+        "--commit",
+        "cur",
+        "--max-attempt",
+        "1",
+    ]
+    subprocess.run(  # noqa: S603 - isolated synthetic suite
+        combine_cmd, cwd=tmp_path, env=env, check=True, capture_output=True, text=True
+    )
     rep = json.loads((tmp_path / "coverage.json").read_text("utf-8"))
     assert (rep["totals"]["missing_lines"], rep["totals"]["missing_branches"]) == (0, 0)
 
@@ -303,6 +335,48 @@ def test_run_shard_clamps_parallel_workers_to_host_cpus(
         monkeypatch.setattr(os, "cpu_count", lambda v=cpu_val: v)
         ts.run_shard(tmp_path / f"s-{cpu_val}", "abc", 0, 1)
         assert seen_nw == [expected]
+
+    # Late-flushing subprocess `.coverage.shard-0.<host>.pid*` fragment left after
+    # pytest finishes must be folded via `coverage combine --append` and deleted
+    # before hashing coverage_sha256 and uploading the shard directory.
+    combine_calls: list[tuple[str, ...]] = []
+
+    def _fake_run_with_late_fragment(*args: str) -> None:
+        if "--inventory-output" in args:
+            out_idx = args.index("--inventory-output") + 1
+            Path(args[out_idx]).write_text(
+                json.dumps([["a.py::test_par", False]]), encoding="utf-8"
+            )
+            return
+        if args[:3] == ("-m", "coverage", "combine"):
+            combine_calls.append(args)
+            cov_file = Path(os.environ["COVERAGE_FILE"])
+            for frag in args[5:]:
+                fp = Path(frag)
+                cov_file.write_bytes(cov_file.read_bytes() + b"+" + fp.read_bytes())
+                fp.unlink()
+            return
+        cov_file = Path(os.environ["COVERAGE_FILE"])
+        cov_file.write_bytes(b"main-cov")
+        late_frag = cov_file.parent / f"{cov_file.name}.runner.pid4116.XPuE.HNQI"
+        late_frag.write_bytes(b"subproc-cov")
+        (cov_file.parent / f"{late_frag.name}-journal").write_bytes(b"journal")
+        for arg in args:
+            if arg.startswith("--junitxml="):
+                Path(arg.removeprefix("--junitxml=")).write_text(
+                    "<testsuites/>\n", encoding="utf-8"
+                )
+
+    monkeypatch.setattr(ts, "_run", _fake_run_with_late_fragment)
+    att_root = tmp_path / "late-attempts"
+    shard_dir = att_root / "backend-shard-0-51730-a1"
+    ts.run_shard(shard_dir, "sha-late", 0, 1, run_attempt=1)
+    assert len(combine_calls) == 1
+    assert (shard_dir / ".coverage.shard-0").read_bytes() == b"main-cov+subproc-cov"
+    staged_out = tmp_path / "late-staged"
+    assert select_highest_attempt_shards(
+        att_root, staged_out, commit="sha-late", count=1, max_attempt=1
+    ) == {0: 1}
 
 
 def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(

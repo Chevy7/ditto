@@ -337,12 +337,39 @@ def _begin_cov(
     out: Path, cov: str, rep_n: str, rep: dict[str, object]
 ) -> tuple[Path, Path]:
     out.mkdir(parents=True, exist_ok=True)
-    data = out.resolve() / cov
+    res_out = out.resolve()
+    data = res_out / cov
     data.unlink(missing_ok=True)
+    for stale in res_out.glob(f"{cov}.*"):
+        if not stale.is_symlink() and stale.is_file():
+            stale.unlink(missing_ok=True)
     os.environ["COVERAGE_FILE"] = str(data)
     rp = out / rep_n
     _wjson(rp, rep)
     return data, rp
+
+
+def _combine_residual_coverage(data: Path) -> None:
+    """Fold late-flushing subprocess ``.coverage.shard-<i>.*`` files into ``data``."""
+    sidecar_suffixes = ("-journal", "-wal", "-shm")
+    for _ in range(2):
+        extra = [
+            p
+            for p in sorted(data.parent.glob(f"{data.name}.*"))
+            if not p.is_symlink()
+            and p.is_file()
+            and not p.name.endswith(sidecar_suffixes)
+        ]
+        if not extra:
+            break
+        _run("-m", "coverage", "combine", "--append", "-q", *map(str, extra))
+    for sidecar in data.parent.glob(f"{data.name}.*"):
+        if (
+            not sidecar.is_symlink()
+            and sidecar.is_file()
+            and sidecar.name.endswith(sidecar_suffixes)
+        ):
+            sidecar.unlink(missing_ok=True)
 
 
 def run_shard(
@@ -403,6 +430,10 @@ def run_shard(
             _wjson(rp, rep)
             return
         _need(ran and data.is_file(), "shard produced no coverage")
+        _combine_residual_coverage(data)
+        allowed = _allowed_shard_filenames(index)
+        stray = sorted(p.name for p in output.iterdir() if p.name not in allowed)
+        _need(not stray, f"unexpected files after shard {index} run: {stray}")
         rep.update(status="passed", coverage_sha256=_sha256(data))
         _wjson(rp, rep)
 
