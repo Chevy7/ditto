@@ -38,7 +38,6 @@ from ditto_features.evaluation.report import (
     ICSummary,
     LongShortResult,
     TailRiskMetrics,
-    factor_diagnostics_content_hash,
     factor_diagnostics_projection_hash,
     project_factor_diagnostics,
 )
@@ -109,9 +108,9 @@ def test_r3_projection_hash_has_a_public_versioned_contract() -> None:
     provenance = _diagnostic_provenance()
 
     assert FACTOR_DIAGNOSTICS_SCHEMA_VERSION == 1
-    assert factor_diagnostics_projection_hash(source, provenance=provenance) == (
-        factor_diagnostics_content_hash(source, provenance=provenance)
-    )
+    digest = factor_diagnostics_projection_hash(source, provenance=provenance)
+    assert len(digest) == 64
+    assert int(digest, 16) > 0
 
 
 def test_r3_projection_hash_binds_factor_provenance() -> None:

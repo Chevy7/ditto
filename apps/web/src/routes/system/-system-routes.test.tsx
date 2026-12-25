@@ -8,7 +8,7 @@ describe("system routes", () => {
 	it("mounts /system/settings directly while retired /settings no longer redirects", async () => {
 		const history = createMemoryHistory({ initialEntries: ["/system/settings"] });
 		const router = createRouter({ routeTree, history });
-		render(
+		const view = render(
 			<QueryProvider>
 				<RouterProvider router={router} />
 			</QueryProvider>,
@@ -16,5 +16,16 @@ describe("system routes", () => {
 
 		expect(await screen.findByTestId("settings-alerts-panel")).toBeInTheDocument();
 		await waitFor(() => expect(router.state.location.pathname).toBe("/system/settings"));
+		view.unmount();
+
+		const retiredHistory = createMemoryHistory({ initialEntries: ["/settings"] });
+		const retiredRouter = createRouter({ routeTree, history: retiredHistory });
+		render(
+			<QueryProvider>
+				<RouterProvider router={retiredRouter} />
+			</QueryProvider>,
+		);
+		await waitFor(() => expect(retiredRouter.state.location.pathname).toBe("/settings"));
+		expect(screen.queryByTestId("settings-alerts-panel")).not.toBeInTheDocument();
 	});
 });

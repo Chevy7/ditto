@@ -82,7 +82,7 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
         # CB_SAFE: bond=108, underlying=10, conv=10 -> val=100, prem=8%, dl=116
         rows.append(
             {
-                "ts_code": "110001.SH",
+                "ticker": "110001.SH",
                 "trade_date": td,
                 "bond_price": 108.0,
                 "underlying_close": 10.0,
@@ -93,7 +93,7 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
         # CB_CALL: underlying >= 13.5 (>= 130% of 10.0) every day -> CRITICAL at day 15!
         rows.append(
             {
-                "ts_code": "110002.SH",
+                "ticker": "110002.SH",
                 "trade_date": td,
                 "bond_price": 102.0,  # artificially cheap double-low but call risk!
                 "underlying_close": 13.5,
@@ -104,7 +104,7 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
         # CB_ANNOUNCED: explicit call announcement
         rows.append(
             {
-                "ts_code": "110003.SH",
+                "ticker": "110003.SH",
                 "trade_date": td,
                 "bond_price": 105.0,
                 "underlying_close": 11.0,
@@ -116,7 +116,7 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
     metrics = compute_convertible_bond_metrics(frame)
 
     safe_row = metrics.filter(
-        (pl.col("ts_code") == "110001.SH") & (pl.col("trade_date") == days[18])
+        (pl.col("ticker") == "110001.SH") & (pl.col("trade_date") == days[18])
     ).row(0, named=True)
     assert safe_row["conv_value"] == pytest.approx(100.0)
     assert safe_row["conv_premium_rate"] == pytest.approx(0.08)
@@ -125,13 +125,13 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
 
     # CB_CALL: day 9 (10th day) -> WARNING, day 14 (15th day) -> CRITICAL
     call_warn = metrics.filter(
-        (pl.col("ts_code") == "110002.SH") & (pl.col("trade_date") == days[9])
+        (pl.col("ticker") == "110002.SH") & (pl.col("trade_date") == days[9])
     ).row(0, named=True)
     assert call_warn["call_trigger_days_30d"] == 10
     assert call_warn["call_warning_level"] == "WARNING"
 
     call_crit = metrics.filter(
-        (pl.col("ts_code") == "110002.SH") & (pl.col("trade_date") == days[14])
+        (pl.col("ticker") == "110002.SH") & (pl.col("trade_date") == days[14])
     ).row(0, named=True)
     assert call_crit["call_trigger_days_30d"] == 15
     assert call_crit["call_warning_level"] == "CRITICAL"
@@ -142,7 +142,7 @@ def test_convertible_bond_double_low_and_causal_call_trigger_pit() -> None:
         as_of_date=days[18],
         exclude_call_risk=True,
     )
-    assert screened["ts_code"].to_list() == ["110001.SH"]
+    assert screened["ticker"].to_list() == ["110001.SH"]
     assert screened["trade_date"].max() == days[18]
 
 

@@ -40,7 +40,10 @@ from ditto_portfolio.account_ledger import (
     ledger_hash_from_event_hashes,
 )
 
-from ditto_execution._schema import LEDGER_DDL
+from ditto_execution._schema import (
+    LEDGER_DDL,
+    ensure_ledger_event_ticker_generated_column,
+)
 from ditto_execution.errors import ExecutionError
 
 __all__ = [
@@ -141,6 +144,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
             connection = client.conn
             connection.executescript(LEDGER_DDL)
             connection.commit()
+            ensure_ledger_event_ticker_generated_column(connection)
         self._client = client
         self._owned_pool = owned_pool
 

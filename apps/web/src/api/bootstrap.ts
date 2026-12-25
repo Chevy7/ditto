@@ -40,17 +40,16 @@ function setLatestCompatibilityResult(next: CompatibilityResult): void {
 	for (const listener of compatibilityListeners) listener();
 }
 
-export async function verifyBackendCompatibility(options: {
-	readonly release: boolean;
+export async function verifyBackendCompatibility(options?: {
 	readonly client?: Pick<ApiClient, "get">;
 	readonly build?: WebBuildMetadata;
 	readonly onWarning?: (message: string) => void;
 }): Promise<CompatibilityResult> {
-	const build = options.build ?? readWebBuildMetadata();
-	const client = options.client ?? getApiClient();
+	const build = options?.build ?? readWebBuildMetadata();
+	const client = options?.client ?? getApiClient();
 	const payload = await client.get("/api/v1/system/status");
-	const result = evaluateCompatibility(parseSystemStatus(payload), build, { release: options.release });
+	const result = evaluateCompatibility(parseSystemStatus(payload), build);
 	setLatestCompatibilityResult(result);
-	for (const warning of result.warnings) options.onWarning?.(warning);
+	for (const warning of result.warnings) options?.onWarning?.(warning);
 	return result;
 }

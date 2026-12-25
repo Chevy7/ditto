@@ -63,7 +63,7 @@ function StatusBarWithQuery() {
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const connection = useQuery({
 		queryKey: ["shell", "api-connection"],
-		queryFn: () => verifyBackendCompatibility({ release: import.meta.env.PROD }),
+		queryFn: () => verifyBackendCompatibility(),
 		enabled: !mock,
 		retry: false,
 		networkMode: "always",

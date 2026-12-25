@@ -39,6 +39,15 @@ def list_c0_lake_datasets() -> list[str]:
 
 type CatalogFreshnessStatus = Literal["fresh", "stale", "missing", "not_applicable"]
 
+_LAKE_WAVE_SLA_HOURS: dict[str, int] = {
+    "wave1": 96,
+    "wave2": 96,
+    "wave3": 96,
+    "wave4": 96,
+    "weekly": 192,
+    "monthly": 840,
+}
+
 _LEGACY_TO_LAKE_KEY: dict[str, str] = {
     "stock_daily": "eq_bar_daily",
     "adj_factor": "eq_bar_daily",
@@ -236,7 +245,20 @@ class IngestionStatusQueryFacade:
             )
 
             freshness_status: CatalogFreshnessStatus
-            sla_hours = metadata.freshness_sla_hours if metadata is not None else None
+            lake_spec = LAKE_DATASET_SPECS.get(lake_key)
+            if metadata is not None:
+                sla_hours = metadata.freshness_sla_hours
+                resolved_maturity: str | None = metadata.maturity
+            elif lake_spec is not None:
+                sla_hours = (
+                    int(lake_spec.max_staleness.total_seconds() // 3600)
+                    if lake_spec.max_staleness is not None
+                    else _LAKE_WAVE_SLA_HOURS.get(lake_spec.wave, 96)
+                )
+                resolved_maturity = "production"
+            else:
+                sla_hours = None
+                resolved_maturity = None
             freshness_at: datetime | None = None
             storage_uri: str | None = None
             schema_hash: str | None = None
@@ -253,7 +275,7 @@ class IngestionStatusQueryFacade:
                 storage_uri = f"lake://{lake_key}"
                 schema_hash = f"gen-{wm.lake_generation_id}"
                 catalog_row_count = wm.row_count
-            elif sla_hours is None and metadata is not None:
+            elif sla_hours is None and (metadata is not None or lake_spec is not None):
                 freshness_status = "not_applicable"
             else:
                 freshness_status = "missing"
@@ -263,9 +285,7 @@ class IngestionStatusQueryFacade:
                     dataset=dataset,
                     latest_date=latest_date,
                     latest_status=latest_status,
-                    dataset_maturity=(
-                        metadata.maturity if metadata is not None else None
-                    ),
+                    dataset_maturity=resolved_maturity,
                     dataset_maturity_warning=_dataset_maturity_warning(metadata),
                     record_count=record_count,
                     last_attempt=last_attempt,

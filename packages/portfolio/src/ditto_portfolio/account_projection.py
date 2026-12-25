@@ -40,12 +40,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventType,
     AccountKind,
     AccountLedgerError,
-)
-from ditto_portfolio.account_ledger import (
-    ledger_event_hash as _event_hash,
-)
-from ditto_portfolio.account_ledger import (
-    ledger_event_values as _event_values,
+    verify_account_event_hash,
 )
 from ditto_portfolio.account_ledger import (
     ledger_hash as _ledger_hash,
@@ -338,7 +333,7 @@ class AccountLedgerRebuilder:
                 raise AccountLedgerError(
                     f"duplicate idempotency_key: {event.idempotency_key}"
                 )
-            if event.event_hash != _event_hash(_event_values(event)):
+            if not verify_account_event_hash(event):
                 raise AccountLedgerError(f"event hash mismatch: {event.event_id}")
             AccountLedgerRebuilder._validate_control_target(event, prior, prefix)
             event_ids.add(event.event_id)

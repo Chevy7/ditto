@@ -509,12 +509,32 @@ describe("InstrumentHubPage overlays", () => {
 		);
 	});
 
-	it("can add the exact instrument identity to the local watchlist", async () => {
+	it("persists the exact instrument identity to the workstation watchlist", async () => {
+		let upsertedId: string | null = null;
+		server.use(
+			http.put("/api/v1/markets/watchlist/items/:instrumentId", ({ params }) => {
+				upsertedId = String(params["instrumentId"]);
+				return HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						ticker: "600519",
+						name: "贵州茅台",
+						asset_class: "stock",
+						exchange: "SSE",
+						group_tag: "核心观察",
+						sort_order: 1,
+						added_at: "2026-03-10T08:00:00Z",
+						updated_at: "2026-03-10T08:00:00Z",
+					},
+				});
+			}),
+		);
 		const user = userEvent.setup();
 		render(<InstrumentHubPage />, { wrapper: createWrapper() });
 		await user.click(await screen.findByRole("button", { name: "加入自选" }));
 		expect(screen.getByRole("dialog", { name: "加入自选" })).toHaveTextContent("1000001");
 		await user.click(screen.getByRole("button", { name: "确认加入本机自选" }));
-		expect(localStorage.getItem("ditto.market-watchlist.v1")).toBe("[1000001]");
+		await expect(screen.findByText(/已加入自选股/)).resolves.toBeInTheDocument();
+		expect(upsertedId).toBe("1000001");
 	});
 });

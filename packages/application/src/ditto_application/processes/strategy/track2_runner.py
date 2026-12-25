@@ -1448,7 +1448,7 @@ def _report_to_vectorized_result(
         total_turnover=alpha.total_turnover,
         total_fees=alpha.total_fees,
         total_slippage=alpha.total_slippage,
-        cost_drag_rate=alpha.cost_drag,
+        cost_drag_rate=alpha.cost_drag / 100.0,
         blocked_buys=blocked_total,
         blocked_sells=0,
         adv_capped_orders=triggers.adv_capped_orders,

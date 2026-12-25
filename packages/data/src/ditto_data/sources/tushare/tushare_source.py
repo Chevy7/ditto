@@ -401,12 +401,12 @@ class TushareSource:
 
     def fetch_adj_factor_by_ticker(
         self,
-        ts_code: str,
+        ticker: str,
         start_date: str,
         end_date: str,
     ) -> pl.DataFrame:
         """Fetch stock adj factors by ticker. 委托给 stock_source."""
-        return fetch_adj_factor_by_ticker(self._stock, ts_code, start_date, end_date)
+        return fetch_adj_factor_by_ticker(self._stock, ticker, start_date, end_date)
 
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         """Fetch stock limit up/down prices. 委托给 stock_source.fetch_stock_limit."""
@@ -418,28 +418,28 @@ class TushareSource:
 
     def fetch_st_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """Fetch ST status change history. 委托给 stock_source.fetch_st_history."""
         return fetch_st_history(
             self._stock,
-            ts_code=ts_code,
+            ts_code=ticker,
             start_date=start_date,
             end_date=end_date,
         )
 
     def fetch_name_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """Fetch name change history. 委托给 stock_source.fetch_name_history."""
         return fetch_name_history(
             self._stock,
-            ts_code=ts_code,
+            ts_code=ticker,
             start_date=start_date,
             end_date=end_date,
         )

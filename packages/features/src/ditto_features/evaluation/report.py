@@ -30,7 +30,6 @@ __all__ = [
     "PerformanceAttributionResult",
     "RegimeICResult",
     "TailRiskMetrics",
-    "factor_diagnostics_content_hash",
     "factor_diagnostics_projection_hash",
     "project_factor_diagnostics",
 ]
@@ -126,15 +125,6 @@ def project_factor_diagnostics(
         computed_metrics=tuple(values),
         values=values,
     )
-
-
-def factor_diagnostics_content_hash(
-    source: Mapping[str, object] | FactorEvaluationReport,
-    *,
-    provenance: FactorDiagnosticsProvenance,
-) -> str:
-    """Compatibility alias for :func:`factor_diagnostics_projection_hash`."""
-    return factor_diagnostics_projection_hash(source, provenance=provenance)
 
 
 def factor_diagnostics_projection_hash(

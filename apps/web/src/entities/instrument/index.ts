@@ -42,7 +42,6 @@ export {
 } from "./api/intraday";
 export {
 	type BatchUpsertWatchlistItemInput,
-	type BatchUpsertWatchlistItemRequest,
 	batchUpsertWatchlistItems,
 	type DeleteWatchlistItemResponse,
 	deleteWatchlistItem,

@@ -94,6 +94,8 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
     assert probe_tushare_points("   ") == (None, "missing Tushare token")
 
     def _transport_2000(req: httpx.Request) -> httpx.Response:
+        assert req.url.scheme == "https"
+        assert req.url.host == "api.tushare.pro"
         body = json.loads(req.content)
         if body["api_name"] == "daily_basic":
             return httpx.Response(

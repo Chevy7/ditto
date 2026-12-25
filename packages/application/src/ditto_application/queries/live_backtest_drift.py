@@ -601,12 +601,16 @@ class LiveBacktestDriftQueryService:
             ):
                 iid = int(ev.instrument_id)
                 meta = inst_meta.get(iid)
-                ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
+                ticker_code = (
+                    meta.vendor_code
+                    if meta is not None and meta.vendor_code
+                    else (ev.ticker or f"{iid:06d}")
+                )
                 paper_fills.append(
                     DriftTradeFill(
                         trade_date=d,
                         instrument_id=iid,
-                        ticker=ts_code,
+                        ticker=ticker_code,
                         side="buy" if eff_type is AccountEventType.BUY else "sell",
                         quantity=float(ev.quantity),
                         price=float(ev.price),
@@ -748,12 +752,16 @@ class LiveBacktestDriftQueryService:
                     or getattr(res, "status", "blocked")
                 )
                 meta = inst_meta.get(iid)
-                ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
+                ticker_code = (
+                    meta.vendor_code
+                    if meta is not None and meta.vendor_code
+                    else f"{iid:06d}"
+                )
                 blocked.append(
                     DriftBlockedOrder(
                         trade_date=td,
                         instrument_id=iid,
-                        ticker=ts_code,
+                        ticker=ticker_code,
                         side=side,
                         target_quantity=qty,
                         reason=reason,

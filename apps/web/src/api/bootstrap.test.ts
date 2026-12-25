@@ -35,7 +35,6 @@ describe("compatibility bootstrap", () => {
 		const get = vi.fn().mockResolvedValue(status);
 		await expect(
 			verifyBackendCompatibility({
-				release: true,
 				build,
 				client: { get: get as ApiClient["get"] },
 			}),
@@ -52,7 +51,6 @@ describe("compatibility bootstrap", () => {
 	it("records mismatch banner state when backend api_contract_sha256 differs", async () => {
 		const get = vi.fn().mockResolvedValue({ ...status, api_contract_sha256: "c".repeat(64) });
 		const result = await verifyBackendCompatibility({
-			release: true,
 			build,
 			client: { get: get as ApiClient["get"] },
 		});
@@ -69,7 +67,7 @@ describe("compatibility bootstrap", () => {
 		const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: status }));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(verifyBackendCompatibility({ release: true })).resolves.toEqual({
+		await expect(verifyBackendCompatibility()).resolves.toEqual({
 			versionMismatch: false,
 			contractShaMismatch: false,
 			bannerMessage: null,

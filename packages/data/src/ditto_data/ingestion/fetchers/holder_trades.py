@@ -323,7 +323,7 @@ def _fetch_holder_number_batched(
         adapter = SmartMoneyTushareAdapter(settings=settings, _client=worker)
         try:
             frame = adapter.fetch_holder_number(
-                ts_code=",".join(batch_codes),
+                ticker=",".join(batch_codes),
                 start_date=c_start,
                 end_date=c_end,
                 limit=_HOLDER_NUMBER_SINGLE_PAGE_LIMIT,
@@ -352,7 +352,7 @@ def _fetch_holder_number_batched(
         single_code = batch_codes[0]
         return _fetch_holder_range_resilient(
             lambda s, e: adapter.fetch_holder_number(
-                ts_code=single_code,
+                ticker=single_code,
                 start_date=s.strftime("%Y%m%d"),
                 end_date=e.strftime("%Y%m%d"),
             ),

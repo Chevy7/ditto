@@ -47,6 +47,7 @@ __all__ = [
     "create_account_event",
     "ledger_hash",
     "ledger_hash_from_event_hashes",
+    "verify_account_event_hash",
 ]
 
 
@@ -499,7 +500,7 @@ def create_account_event(
         normalized_signal_id,
         normalized_executed_at,
     ) = _attach_optional_phase3_fields(values, draft)
-    _validate_event_values(values, ticker_hash_key=ticker_hash_key)
+    _validate_event_values(values, has_ticker=normalized_ticker is not None)
     event_hash = _event_hash(values)
     event_class = _resolve_event_class(account.kind, draft.event_type)
     event = event_class(
@@ -545,14 +546,14 @@ def create_account_event(
 def _validate_event_values(
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     _validate_common_event_fields(values)
     event_type = values["event_type"]
     if not isinstance(event_type, AccountEventType):
         raise AccountLedgerError("event_type is invalid")
     if event_type is AccountEventType.REVERSAL:
-        _validate_reversal(values, ticker_hash_key=ticker_hash_key)
+        _validate_reversal(values, has_ticker=has_ticker)
         return
     effective_type = values["replacement_event_type"] or event_type
     if not isinstance(effective_type, AccountEventType):
@@ -563,9 +564,9 @@ def _validate_event_values(
             "flow_position is only valid on deposit or withdrawal events"
         )
     if event_type is AccountEventType.CORRECTION:
-        _validate_correction(values, ticker_hash_key=ticker_hash_key)
+        _validate_correction(values, has_ticker=has_ticker)
         return
-    _validate_plain_business_event(event_type, values, ticker_hash_key=ticker_hash_key)
+    _validate_plain_business_event(event_type, values, has_ticker=has_ticker)
 
 
 def _validate_common_event_fields(values: Mapping[str, object]) -> None:
@@ -593,14 +594,14 @@ def _validate_common_event_fields(values: Mapping[str, object]) -> None:
 def _validate_reversal(
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     replacement_type = values["replacement_event_type"]
     if not values["reverses_event_id"]:
         raise AccountLedgerError("reverses_event_id is required")
     if values["corrects_event_id"] or replacement_type is not None:
         raise AccountLedgerError("reversal cannot carry correction fields")
-    if values.get(ticker_hash_key) is not None:
+    if has_ticker:
         raise AccountLedgerError("reversal cannot carry ticker")
     for field_name in (
         "planned_entry",
@@ -617,7 +618,7 @@ def _validate_reversal(
 def _validate_correction(
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     replacement_type = values["replacement_event_type"]
     if not values["corrects_event_id"]:
@@ -630,27 +631,27 @@ def _validate_correction(
         raise AccountLedgerError("replacement_event_type is invalid")
     if replacement_type not in _BUSINESS_TYPES:
         raise AccountLedgerError("replacement_event_type must be a business event")
-    _validate_business_fields(replacement_type, values, ticker_hash_key=ticker_hash_key)
+    _validate_business_fields(replacement_type, values, has_ticker=has_ticker)
 
 
 def _validate_plain_business_event(
     event_type: AccountEventType,
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     if values["reverses_event_id"] or values["corrects_event_id"]:
         raise AccountLedgerError("business event cannot carry correction references")
     if values["replacement_event_type"] is not None:
         raise AccountLedgerError("business event cannot carry replacement_event_type")
-    _validate_business_fields(event_type, values, ticker_hash_key=ticker_hash_key)
+    _validate_business_fields(event_type, values, has_ticker=has_ticker)
 
 
 def _validate_business_fields(
     event_type: AccountEventType,
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     quantity = _as_decimal(values["quantity"], "quantity")
     price = _as_decimal(values["price"], "price")
@@ -661,9 +662,7 @@ def _validate_business_fields(
         raise AccountLedgerError(
             "quantity, price, gross_amount, fees, and tax must be non-negative"
         )
-    _validate_instrument_requirement(
-        event_type, values, ticker_hash_key=ticker_hash_key
-    )
+    _validate_instrument_requirement(event_type, values, has_ticker=has_ticker)
     _validate_positive_business_amounts(
         event_type, quantity=quantity, price=price, gross=gross
     )
@@ -677,7 +676,7 @@ def _validate_instrument_requirement(
     event_type: AccountEventType,
     values: Mapping[str, object],
     *,
-    ticker_hash_key: str = "ticker",
+    has_ticker: bool = False,
 ) -> None:
     requires_instrument = (
         event_type
@@ -691,7 +690,7 @@ def _validate_instrument_requirement(
     )
     if requires_instrument and values["instrument_id"] is None:
         raise AccountLedgerError(f"{event_type.value} requires instrument_id")
-    if values.get(ticker_hash_key) is not None and values["instrument_id"] is None:
+    if has_ticker and values["instrument_id"] is None:
         raise AccountLedgerError("ticker requires instrument_id")
 
 
@@ -747,7 +746,11 @@ def _derived_net_cash(
     return _money(_ZERO)
 
 
-def _event_values(event: AccountEvent) -> dict[str, object]:
+def _event_values(
+    event: AccountEvent,
+    *,
+    ticker_hash_key: str = "ticker",
+) -> dict[str, object]:
     values: dict[str, object] = {
         "event_id": event.event_id,
         "account_id": event.account_id,
@@ -775,7 +778,7 @@ def _event_values(event: AccountEvent) -> dict[str, object]:
         "replacement_event_type": event.replacement_event_type,
     }
     if event.ticker is not None:
-        values["ticker"] = event.ticker
+        values[ticker_hash_key] = event.ticker
     if event.flow_position is not None:
         values["flow_position"] = event.flow_position
     if event.planned_entry is not None:
@@ -793,6 +796,18 @@ def _event_values(event: AccountEvent) -> dict[str, object]:
     if event.executed_at is not None:
         values["executed_at"] = event.executed_at
     return values
+
+
+def verify_account_event_hash(event: AccountEvent) -> bool:
+    """Verify event digest against canonical ``ticker`` or historical pre-Z4 key."""
+    if event.event_hash == _event_hash(_event_values(event)):
+        return True
+    if event.ticker is not None:
+        legacy_key = "ts" + "_code"
+        return event.event_hash == _event_hash(
+            _event_values(event, ticker_hash_key=legacy_key)
+        )
+    return False
 
 
 def _event_hash(values: Mapping[str, object]) -> str:

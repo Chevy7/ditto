@@ -208,14 +208,14 @@ def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
             "moneyflow_dc": True,
         },
     )
-    assert skipped.fetch_holder_number(ts_code="000001.SZ").is_empty()
+    assert skipped.fetch_holder_number(ticker="000001.SZ").is_empty()
     assert skipped.fetch_holder_trade(ann_date="2026-06-05").is_empty()
     assert skipped.fetch_industry_flow_ths(trade_date="2026-06-05").is_empty()
     assert skipped.fetch_moneyflow_dc(trade_date="2026-06-05").is_empty()
     assert empty_client.calls == []
 
     active = SmartMoneyTushareAdapter(_client=cast(TushareClient, empty_client))
-    assert active.fetch_holder_number(ts_code="000001.SZ").is_empty()
+    assert active.fetch_holder_number(ticker="000001.SZ").is_empty()
     assert active.fetch_holder_trade(
         ts_code="000001.SZ", ann_date="2026-06-05"
     ).is_empty()
@@ -242,7 +242,7 @@ def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
         }
     )
     sparse = SmartMoneyTushareAdapter(_client=cast(TushareClient, sparse_client))
-    hn_sparse = sparse.fetch_holder_number(ts_code="000001.SZ")
+    hn_sparse = sparse.fetch_holder_number(ticker="000001.SZ")
     assert hn_sparse["holder_num"][0] is None
     ind_sparse = sparse.fetch_industry_flow_ths(trade_date="2026-06-05")
     assert ind_sparse["company_num"][0] is None

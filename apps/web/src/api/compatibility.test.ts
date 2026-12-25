@@ -24,7 +24,7 @@ const status = {
 
 describe("single-commit backend compatibility", () => {
 	it("accepts an exact single-commit identity silently", () => {
-		expect(evaluateCompatibility(parseSystemStatus(status), web, { release: true })).toEqual({
+		expect(evaluateCompatibility(parseSystemStatus(status), web)).toEqual({
 			versionMismatch: false,
 			contractShaMismatch: false,
 			bannerMessage: null,
@@ -33,9 +33,7 @@ describe("single-commit backend compatibility", () => {
 	});
 
 	it("surfaces the deterministic refresh banner when api_contract_sha256 differs", () => {
-		const result = evaluateCompatibility(parseSystemStatus({ ...status, api_contract_sha256: "f".repeat(64) }), web, {
-			release: true,
-		});
+		const result = evaluateCompatibility(parseSystemStatus({ ...status, api_contract_sha256: "f".repeat(64) }), web);
 		expect(result.versionMismatch).toBe(true);
 		expect(result.contractShaMismatch).toBe(true);
 		expect(result.bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
@@ -46,9 +44,7 @@ describe("single-commit backend compatibility", () => {
 		["product_version", "0.1.1", "build identity drift (product version)"],
 		["git_sha", "f".repeat(40), "build identity drift (Git SHA)"],
 	] as const)("surfaces the refresh banner when %s differs", (field, value, expectedWarning) => {
-		const result = evaluateCompatibility(parseSystemStatus({ ...status, [field]: value }), web, {
-			release: true,
-		});
+		const result = evaluateCompatibility(parseSystemStatus({ ...status, [field]: value }), web);
 		expect(result.versionMismatch).toBe(true);
 		expect(result.contractShaMismatch).toBe(false);
 		expect(result.bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
@@ -56,18 +52,15 @@ describe("single-commit backend compatibility", () => {
 	});
 
 	it("fails closed on any incompatible API contract version in every environment", () => {
-		expect(() =>
-			evaluateCompatibility(parseSystemStatus({ ...status, api_contract_version: "v2" }), web, { release: false }),
-		).toThrow(/API contract version/i);
-		expect(() =>
-			evaluateCompatibility(parseSystemStatus({ ...status, api_contract_version: "v2" }), web, { release: true }),
-		).toThrow(/API contract version/i);
+		expect(() => evaluateCompatibility(parseSystemStatus({ ...status, api_contract_version: "v2" }), web)).toThrow(
+			/API contract version/i,
+		);
 	});
 
 	it("fails closed when Web build metadata itself contains an invalid API version", () => {
-		expect(() =>
-			evaluateCompatibility(parseSystemStatus(status), { ...web, apiContractVersion: "latest" }, { release: false }),
-		).toThrow(/invalid API contract version latest/u);
+		expect(() => evaluateCompatibility(parseSystemStatus(status), { ...web, apiContractVersion: "latest" })).toThrow(
+			/invalid API contract version latest/u,
+		);
 	});
 
 	it.each([

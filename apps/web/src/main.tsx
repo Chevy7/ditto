@@ -34,9 +34,7 @@ async function bootstrap(): Promise<void> {
 			await worker.start({ onUnhandledRequest: "error" });
 		} else {
 			stage = "backend_compatibility";
-			await verifyBackendCompatibility({
-				release: import.meta.env.PROD,
-			});
+			await verifyBackendCompatibility();
 		}
 		stage = "application_render";
 		createRoot(document.getElementById("root")!).render(

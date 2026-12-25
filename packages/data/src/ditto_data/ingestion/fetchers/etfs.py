@@ -62,7 +62,7 @@ class _EtfAdjRefetcher:
         raw = worker.query(
             api_name="fund_adj",
             fields="ts_code,trade_date,adj_factor",
-            ts_code=ticker,
+            **tushare_code_params(ticker),
         )
         if raw.is_empty() or not {"trade_date", "adj_factor"}.issubset(raw.columns):
             return pl.DataFrame(

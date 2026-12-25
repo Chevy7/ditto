@@ -149,7 +149,7 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
         *,
         start_date: str | None = None,
         end_date: str | None = None,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         limit: int | None = None,
     ) -> pl.DataFrame:
         """Fetch shareholder count disclosures (``stk_holdernumber``)."""
@@ -157,8 +157,8 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
             logger.info("Skipping stk_holdernumber per optional_skip map")
             return pl.DataFrame(schema=_HOLDER_NUMBER_SCHEMA)
         params: dict[str, str | int] = {}
-        if ts_code:
-            params["ts_code"] = ts_code
+        if ticker:
+            params["ts_code"] = ticker
         if start_date:
             params["start_date"] = _compact_date(start_date) or ""
         if end_date:

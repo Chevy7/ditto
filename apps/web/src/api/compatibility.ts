@@ -47,11 +47,7 @@ export function parseSystemStatus(value: unknown): SystemStatus {
 	return value as SystemStatus;
 }
 
-export function evaluateCompatibility(
-	server: SystemStatus,
-	web: unknown,
-	_options?: { readonly release?: boolean },
-): CompatibilityResult {
+export function evaluateCompatibility(server: SystemStatus, web: unknown): CompatibilityResult {
 	const checkedWeb = validateWebBuildMetadata(web);
 	if (server.api_contract_version !== checkedWeb.apiContractVersion) {
 		throw new CompatibilityError(

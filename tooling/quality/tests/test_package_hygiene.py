@@ -68,7 +68,11 @@ def test_vendor_ts_code_isolation_allows_tushare_and_blocks_domain(
         "class BadDto:\n"
         "    @property\n"
         "    def ts_code(self) -> str:\n"
-        "        return '600519.SH'\n",
+        "        return '600519.SH'\n"
+        "    def leak(self, meta: object) -> str:\n"
+        "        self.ts_code = '600519.SH'\n"
+        "        dict(ts_code='600519.SH')\n"
+        "        return str(getattr(meta, 'ts_code', ''))\n",
         encoding="utf-8",
     )
 
@@ -84,6 +88,13 @@ def test_vendor_ts_code_isolation_allows_tushare_and_blocks_domain(
         "bad_event.py:4:" in e and "dict literal key 'ts_code'" in e for e in errs
     )
     assert any("bad_dto.py:3:" in e and "method/property 'ts_code'" in e for e in errs)
+    assert any(
+        "bad_dto.py:6:" in e and "attribute assignment 'ts_code'" in e for e in errs
+    )
+    assert any("bad_dto.py:7:" in e and "call keyword 'ts_code'" in e for e in errs)
+    assert any(
+        "bad_dto.py:8:" in e and "getattr attribute 'ts_code'" in e for e in errs
+    )
 
 
 def test_catches_sprint_codename_modules(tmp_path: Path) -> None:
@@ -230,6 +241,11 @@ def test_catches_opentelemetry_stdlib_logging_and_bare_loguru(tmp_path: Path) ->
     bad_orjson = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_orjson.py"
     bad_orjson.write_text("import orjson\n", encoding="utf-8")
 
+    bad_jinja2 = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_jinja2.py"
+    bad_jinja2.write_text(
+        "from jinja2.sandbox import SandboxedEnvironment\n", encoding="utf-8"
+    )
+
     bad_logging = (
         tmp_path / "packages" / "execution" / "src" / "ditto_execution" / "bad_log.py"
     )
@@ -311,6 +327,7 @@ def test_catches_opentelemetry_stdlib_logging_and_bare_loguru(tmp_path: Path) ->
     )
 
     errors = check_dependency_isolation(tmp_path)
+    assert any("bad_jinja2.py" in e and "jinja2" in e for e in errors)
     assert any("bad_otel.py" in e and "opentelemetry" in e for e in errors)
     assert any("sub_otel.py" in e and "opentelemetry" in e for e in errors)
     assert any("bad_orjson.py" in e and "orjson" in e for e in errors)

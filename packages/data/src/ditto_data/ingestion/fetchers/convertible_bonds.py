@@ -13,6 +13,7 @@ from ditto_kernel.reference import CBProfileRow, ReferenceReaderPort
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 from ditto_data.reference.cross_market_seed import seed_exchange_repo_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -552,13 +553,13 @@ def fetch_rate_exchange_repo_daily_dates(
         and not (
             df := client.query(
                 api_name="repo_daily",
-                ts_code=code,
                 start_date=start_s,
                 end_date=end_s,
                 fields=(
                     "ts_code,trade_date,repo_maturity,pre_close,open,high,low,"
                     "close,weight,weight_r,amount,num"
                 ),
+                **tushare_code_params(code),
             )
         ).is_empty()
     ]

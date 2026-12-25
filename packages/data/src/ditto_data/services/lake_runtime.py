@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any, Final, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
-import httpx
 import polars as pl
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
@@ -890,7 +889,7 @@ def run_readonly_proxy_probe(
 def probe_tushare_points(
     token: str,
     *,
-    transport: httpx.BaseTransport | None = None,
+    transport: object | None = None,
     timeout: float = 8.0,
 ) -> tuple[int | None, str | None]:
     """Delegate Tushare points tier probe through the data service seam."""

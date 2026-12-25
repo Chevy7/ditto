@@ -42,7 +42,7 @@ __all__ = [
     "probe_tushare_points",
 ]
 
-_TUSHARE_HTTP_URL: Final[str] = "http://api.tushare.pro"
+_TUSHARE_HTTP_URL: Final[str] = "https://api.tushare.pro"
 _POINTS_PRO: Final[int] = 5000
 _POINTS_STANDARD: Final[int] = 2000
 _POINTS_FREE: Final[int] = 120
@@ -51,13 +51,17 @@ _POINTS_FREE: Final[int] = 120
 def probe_tushare_points(
     token: str,
     *,
-    transport: httpx.BaseTransport | None = None,
+    transport: object | None = None,
     timeout: float = 8.0,
 ) -> tuple[int | None, str | None]:
     """Probe effective Tushare tier (120 / 2000 / 5000 pts) via minimal API calls."""
     cleaned = token.strip()
     if not cleaned:
         return None, "missing Tushare token"
+    if transport is not None and not isinstance(transport, httpx.BaseTransport):
+        msg = "transport must be an httpx.BaseTransport instance"
+        raise TypeError(msg)
+    resolved_transport: httpx.BaseTransport | None = transport
 
     probes: tuple[tuple[int, str, dict[str, str]], ...] = (
         (_POINTS_PRO, "cyq_perf", {"ts_code": "000001.SZ", "limit": "1"}),
@@ -69,7 +73,7 @@ def probe_tushare_points(
         with httpx.Client(
             base_url=_TUSHARE_HTTP_URL,
             timeout=timeout,
-            transport=transport,
+            transport=resolved_transport,
         ) as client:
             for tier_pts, api_name, params in probes:
                 resp = client.post(

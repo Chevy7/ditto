@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-import httpx
 from ditto_data.config import DataSourceSettings
 from ditto_data.di.sources import build_lake_source_registry
 from ditto_data.ingestion.bootstrap import (
@@ -78,7 +77,7 @@ __all__ = [
 def probe_tushare_points(
     token: str,
     *,
-    transport: httpx.BaseTransport | None = None,
+    transport: object | None = None,
     timeout: float = 8.0,
 ) -> tuple[int | None, str | None]:
     """Delegate Tushare points tier probe to the Tushare source adapter."""

@@ -414,8 +414,9 @@ def check_sprint_codename_modules(root: Path = ROOT) -> list[str]:
             if "__pycache__" not in p.parts
         )
     for rel in rel_paths:
-        stem = Path(rel).stem
-        if _SPRINT_CODENAME_STEM_RE.search(stem):
+        path_obj = Path(rel)
+        segments = (*path_obj.parts[:-1], path_obj.stem)
+        if any(_SPRINT_CODENAME_STEM_RE.search(seg) for seg in segments):
             errs.append(
                 f"{rel}: sprint/batch codename module stem is forbidden; "
                 "name modules by durable domain responsibility"
@@ -464,8 +465,25 @@ def _func_ts_code_violations(
             yield _ts_code_err(rel, arg.lineno, "parameter")
 
 
+_ATTR_LOOKUP_MIN_ARGS: Final[int] = 2
+
+
+def _call_ts_code_violations(rel: str, node: ast.Call) -> Iterator[str]:
+    for kw in node.keywords:
+        if kw.arg == "ts_code":
+            yield _ts_code_err(rel, kw.lineno, "call keyword")
+    if (
+        isinstance(node.func, ast.Name)
+        and node.func.id in {"getattr", "hasattr", "setattr"}
+        and len(node.args) >= _ATTR_LOOKUP_MIN_ARGS
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "ts_code"
+    ):
+        yield _ts_code_err(rel, node.args[1].lineno, f"{node.func.id} attribute")
+
+
 def check_vendor_ts_code_isolation(root: Path = ROOT) -> list[str]:
-    """Forbid vendor `ts_code` fields, params, or dict keys outside Tushare."""
+    """Forbid vendor `ts_code` fields, params, kwargs, or dict keys outside Tushare."""
     errs: list[str] = []
     for rel, _own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module) or rel.startswith(_TUSHARE_ADAPTER_PREFIX):
@@ -481,6 +499,14 @@ def check_vendor_ts_code_isolation(root: Path = ROOT) -> list[str]:
                     for key in node.keys
                     if isinstance(key, ast.Constant) and key.value == "ts_code"
                 )
+            elif isinstance(node, ast.Call):
+                errs.extend(_call_ts_code_violations(rel, node))
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.ctx, ast.Store)
+                and node.attr == "ts_code"
+            ):
+                errs.extend([_ts_code_err(rel, node.lineno, "attribute assignment")])
     return sorted(errs)
 
 
