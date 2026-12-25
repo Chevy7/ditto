@@ -270,8 +270,13 @@ describe("BacktestListPage", () => {
 				return HttpResponse.json({ data: status === "completed" ? completedRows : completedRows });
 			}),
 		);
-		render(<BacktestListPage initialStatus="completed" />, { wrapper });
+		const user = userEvent.setup();
+		render(<BacktestListPage />, { wrapper });
 		expect(await screen.findByRole("button", { name: "选择回测 bt-done-1" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "下一页" })).toBeInTheDocument();
+		await user.selectOptions(screen.getByLabelText("按状态筛选回测"), "completed");
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+		});
 	});
 });
