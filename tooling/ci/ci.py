@@ -14,6 +14,7 @@ from pathlib import Path
 from tooling.agent_harness.policy import (
     CONTRACT_PROVIDER_PATHS,
     classify_diff,
+    clean_git_env,
     compute_obligations,
     is_doc_or_skill_path,
 )
@@ -161,13 +162,18 @@ def diff_paths_with_modes(
     if bad:
         return [], True
     git = shutil.which("git") or "git"
-    proc = subprocess.run(  # noqa: S603 - fixed git diff command
-        [git, "diff", "--raw", "-z", "--no-renames", base_sha, head_sha],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed git diff command
+            [git, "diff", "--raw", "-z", "--no-renames", base_sha, head_sha],
+            cwd=cwd,
+            env=clean_git_env() if cwd is not None else None,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return [], True
     if proc.returncode != 0:
         return [], True
     paths, full, raw = [], False, proc.stdout.split("\0")

@@ -51,6 +51,25 @@ class DiagnosisApiError(RuntimeError):
     """GitHub API lookup or redispatch failed."""
 
 
+def classify_gate_job_result(result: str, *, runner_started: bool) -> str:
+    """
+    Preliminary gate hint from zero-permission ``needs.platform-smoke`` context.
+
+    Zero-permission gate jobs (``permissions: {}``) cannot query the GitHub
+    Actions Jobs API for ``runner_id`` or ``steps``; they always fail closed on
+    any non-``success`` result and defer authoritative redispatch eligibility to
+    :func:`classify_platform_smoke_job` / ``inspect-run`` / ``notify-event``.
+    """
+    norm = result.strip().lower()
+    if norm == "success":
+        return PASSED
+    if norm == "skipped":
+        return SKIPPED
+    if norm == "cancelled" and not runner_started:
+        return INFRA_RUNNER_UNAVAILABLE
+    return TEST_OR_ENV_FAILURE
+
+
 def classify_platform_smoke_job(job: Mapping[str, Any]) -> PlatformSmokeDiagnosis:
     """Classify a GitHub Actions job object for macOS platform-smoke."""
     conclusion = str(job.get("conclusion") or "").strip().lower()
@@ -124,34 +143,99 @@ def _blocking_sibling_jobs(
     ]
 
 
+def _workflow_file_for_run(
+    run: Mapping[str, Any], *, default: str = "deep-ci.yml"
+) -> str:
+    raw_path = str(run.get("path") or "").strip()
+    if raw_path.endswith(".yml"):
+        return Path(raw_path).name
+    wf_name = str(run.get("name") or "").strip()
+    return _WORKFLOW_FILE_BY_NAME.get(wf_name, default)
+
+
+def _sibling_run_macos_outcome(
+    sibling: Mapping[str, Any],
+    *,
+    sibling_jobs_lookup: Callable[[int], Sequence[Mapping[str, Any]]] | None,
+) -> str:
+    """Return ``'skipped'``, ``'passed'``, ``'attempted'``, or ``'error'``."""
+    run_ok = str(sibling.get("conclusion") or "").strip().lower() == "success"
+    sib_jobs: Sequence[Mapping[str, Any]] | None = None
+    inline_jobs = sibling.get("jobs")
+    if isinstance(inline_jobs, list):
+        sib_jobs = [j for j in inline_jobs if isinstance(j, dict)]
+    elif sibling_jobs_lookup is not None:
+        rid = int(sibling.get("id") or 0)
+        if rid <= 0:
+            return "error"
+        try:
+            sib_jobs = sibling_jobs_lookup(rid)
+        except DiagnosisApiError:
+            return "error"
+    if sib_jobs is None:
+        return "passed" if run_ok else "attempted"
+    plat = find_platform_smoke_job(sib_jobs)
+    diag = classify_platform_smoke_job(plat) if plat is not None else None
+    if diag is None or diag.classification == SKIPPED:
+        return "skipped"
+    return "passed" if (run_ok and diag.classification == PASSED) else "attempted"
+
+
 def _check_sha_run_history(
     run: Mapping[str, Any],
     sha_runs: Sequence[Mapping[str, Any]],
     *,
     max_attempts: int,
+    sibling_jobs_lookup: Callable[[int], Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[bool, int, str]:
+    current_id = int(run.get("id") or 0)
     main_runs = [
         r
         for r in sha_runs
         if str(r.get("head_branch", "")) == "main"
         and str(r.get("event", "")) in _REDISPATCH_EVENTS
     ]
-    if any(str(r.get("conclusion") or "").lower() == "success" for r in main_runs):
-        return (
-            False,
-            sum(int(r.get("run_attempt") or 1) for r in main_runs),
-            "another main Deep CI run on this SHA already succeeded",
-        )
-    if any(str(r.get("status") or "").lower() in _ACTIVE_STATUSES for r in main_runs):
-        return (
-            False,
-            sum(int(r.get("run_attempt") or 1) for r in main_runs),
-            "another main Deep CI run on this SHA is already active",
-        )
+    executed_runs: list[Mapping[str, Any]] = []
+    saw_current = False
+    for r in main_runs:
+        rid = int(r.get("id") or 0)
+        is_self = r is run or (current_id > 0 and rid == current_id)
+        if is_self:
+            saw_current = True
+            executed_runs.append(r)
+            continue
+        outcome = _sibling_run_macos_outcome(r, sibling_jobs_lookup=sibling_jobs_lookup)
+        if outcome == "error":
+            return (
+                False,
+                int(run.get("run_attempt") or 1),
+                "failed to inspect sibling run jobs (fail-closed)",
+            )
+        if outcome == "skipped":
+            continue
+        status = str(r.get("status") or "").strip().lower()
+        if status in _ACTIVE_STATUSES:
+            return (
+                False,
+                int(run.get("run_attempt") or 1),
+                "another main macOS run on this SHA is already active",
+            )
+        if outcome == "passed":
+            attempts = sum(
+                int(x.get("run_attempt") or 1) for x in [*executed_runs, r]
+            ) + (0 if saw_current else int(run.get("run_attempt") or 1))
+            return (
+                False,
+                attempts,
+                "another main run on this SHA already passed macOS platform-smoke",
+            )
+        executed_runs.append(r)
+
     run_attempt = int(run.get("run_attempt") or 1)
-    total_attempts = max(
-        run_attempt, sum(int(r.get("run_attempt") or 1) for r in main_runs)
+    total_attempts = sum(int(r.get("run_attempt") or 1) for r in executed_runs) + (
+        0 if saw_current else run_attempt
     )
+    total_attempts = max(run_attempt, total_attempts)
     max_total = max(1, max_attempts + 1)
     if total_attempts >= max_total:
         return (
@@ -186,8 +270,9 @@ def evaluate_redispatch_eligibility(
     *,
     sha_runs: Sequence[Mapping[str, Any]],
     max_attempts: int = DEFAULT_MAX_REDISPATCH_ATTEMPTS,
+    sibling_jobs_lookup: Callable[[int], Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[bool, PlatformSmokeDiagnosis, int, str]:
-    """Decide if a completed main Deep CI run qualifies for bounded infra redispatch."""
+    """Decide if a completed main macOS run qualifies for bounded infra redispatch."""
     plat_job = find_platform_smoke_job(jobs)
     if plat_job is None:
         diag = PlatformSmokeDiagnosis(
@@ -200,17 +285,12 @@ def evaluate_redispatch_eligibility(
     if err := _run_precondition_error(run, jobs, plat_job):
         return False, diag, 0, err
     ok, total_attempts, reason = _check_sha_run_history(
-        run, sha_runs, max_attempts=max_attempts
+        run,
+        sha_runs,
+        max_attempts=max_attempts,
+        sibling_jobs_lookup=sibling_jobs_lookup,
     )
     return ok, diag, total_attempts, reason
-
-
-def _workflow_file_for_run(run: Mapping[str, Any]) -> str:
-    raw_path = str(run.get("path") or "").strip()
-    if raw_path.endswith(".yml"):
-        return Path(raw_path).name
-    wf_name = str(run.get("name") or "").strip()
-    return _WORKFLOW_FILE_BY_NAME.get(wf_name, "deep-ci.yml")
 
 
 def _http_gh_api(
@@ -304,8 +384,17 @@ def inspect_run(
         )
         sha_runs = [r for r in wf_runs if isinstance(r, dict)]
 
+    def _fetch_jobs(rid: int) -> list[dict[str, Any]]:
+        doc = _gh_api(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+        raw = doc.get("jobs", []) if isinstance(doc, dict) else []
+        return [j for j in raw if isinstance(j, dict)]
+
     eligible, diag, total_attempts, detail = evaluate_redispatch_eligibility(
-        run, jobs, sha_runs=sha_runs, max_attempts=max_attempts
+        run,
+        jobs,
+        sha_runs=sha_runs,
+        max_attempts=max_attempts,
+        sibling_jobs_lookup=_fetch_jobs,
     )
     redispatched = False
     if redispatch and eligible:
@@ -367,8 +456,17 @@ def _classify_notify_platform_smoke(
                 "platform_smoke_steps_executed": diag.steps_executed,
                 "infra_redispatch_eligible": False,
             }
+
+    def _fetch_sibling_jobs(rid: int) -> list[dict[str, Any]]:
+        doc = api_get(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+        raw = doc.get("jobs", []) if isinstance(doc, dict) else []
+        return [j for j in raw if isinstance(j, dict)]
+
     eligible, diag, _, _ = evaluate_redispatch_eligibility(
-        run, jobs, sha_runs=sha_runs or [dict(run)]
+        run,
+        jobs,
+        sha_runs=sha_runs or [dict(run)],
+        sibling_jobs_lookup=_fetch_sibling_jobs,
     )
     return {
         "platform_smoke_classification": diag.classification,

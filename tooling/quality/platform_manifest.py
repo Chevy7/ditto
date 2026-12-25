@@ -169,14 +169,7 @@ def _lanes_from_command_strings(cmds: Sequence[object]) -> tuple[str, ...]:
     return tuple(lanes)
 
 
-def _extract_webkit_lanes(root: Path, tasks: Mapping[str, Any]) -> tuple[str, ...]:
-    webkit_defn = tasks.get("platform-webkit-smoke")
-    if isinstance(webkit_defn, dict):
-        wk_cmds = webkit_defn.get("cmds", ())
-        if isinstance(wk_cmds, list):
-            from_task = _lanes_from_command_strings(wk_cmds)
-            if from_task:
-                return from_task
+def _extract_webkit_lanes(root: Path, _tasks: Mapping[str, Any]) -> tuple[str, ...]:
     for wf_rel in (
         ".github/workflows/platform-macos.yml",
         ".github/workflows/deep-ci.yml",
@@ -194,6 +187,11 @@ def _extract_webkit_lanes(root: Path, tasks: Mapping[str, Any]) -> tuple[str, ..
         lanes = _lanes_from_command_strings(runs)
         if lanes:
             return lanes
+    action_path = root / ".github/actions/verify-macos-platform/action.yml"
+    if action_path.is_file() and "task verify-macos" in action_path.read_text("utf-8"):
+        for item in MACOS_PLATFORM_SUITE:
+            if item.kind == "system_lane":
+                return item.targets
     return ()
 
 
@@ -426,15 +424,18 @@ def _check_single_source_suite_parity(
     root: Path,
     entries: Sequence[PlatformManifestTarget],
     errors: list[str],
+    *,
+    expected_suite: Sequence[PlatformManifestTarget] | None = None,
 ) -> None:
-    """Enforce zero drift vs ``MACOS_PLATFORM_SUITE`` when Mac workflow exists."""
+    """Enforce fail-closed zero drift vs ``MACOS_PLATFORM_SUITE`` and Mac workflows."""
+    target_suite = MACOS_PLATFORM_SUITE if expected_suite is None else expected_suite
     plat_wf = root / ".github/workflows/platform-macos.yml"
     if not plat_wf.is_file():
-        return
-    if tuple(entries) != MACOS_PLATFORM_SUITE:
+        errors.append("missing .github/workflows/platform-macos.yml")
+    if tuple(entries) != tuple(target_suite):
         errors.append(
             "Taskfile.yml platform targets drifted from MACOS_PLATFORM_SUITE: "
-            f"got {tuple(entries)!r}, expected {MACOS_PLATFORM_SUITE!r}"
+            f"got {tuple(entries)!r}, expected {tuple(target_suite)!r}"
         )
     tasks = _load_yaml(root / "Taskfile.yml").get("tasks", {})
     vm_defn = tasks.get("verify-macos") if isinstance(tasks, dict) else None
@@ -471,12 +472,14 @@ def validate_platform_manifest(
     collect: bool = False,
     python_executable: str | None = None,
     playwright_cli: Path | None = None,
+    check_suite_parity: bool = True,
 ) -> list[str]:
     """Verify all platform smoke targets exist and optionally collect > 0 tests."""
     errors: list[str] = []
     try:
         entries = extract_platform_targets(root)
-        _check_single_source_suite_parity(root, entries, errors)
+        if check_suite_parity:
+            _check_single_source_suite_parity(root, entries, errors)
     except (FileNotFoundError, OSError, ValueError, yaml.YAMLError) as err:
         return [f"platform manifest load failed: {err}"]
 

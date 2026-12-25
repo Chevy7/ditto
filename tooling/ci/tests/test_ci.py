@@ -635,13 +635,23 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
                 {
                     "workflow_runs": [
                         {
+                            "id": 100,
+                            "name": "Deep CI",
+                            "head_branch": "main",
+                            "event": "push",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                        },
+                        {
                             "id": 101,
+                            "name": "Deep CI",
                             "head_branch": "main",
                             "event": "schedule",
                             "status": "completed",
                             "conclusion": "failure",
                             "run_attempt": 1,
-                        }
+                        },
                     ]
                 }
             ).encode("utf-8"),
@@ -652,12 +662,52 @@ def test_notify_workflow_classifies_starvation_mixed_failures_and_http_errors(
                 {
                     "workflow_runs": [
                         {
+                            "id": 106,
+                            "name": "macOS Platform",
+                            "head_branch": "main",
+                            "event": "schedule",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                        },
+                        {
                             "id": 105,
+                            "name": "macOS Platform",
                             "head_branch": "main",
                             "event": "schedule",
                             "status": "completed",
                             "conclusion": "failure",
                             "run_attempt": 3,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/100/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {"name": "Repository policy (deep)", "conclusion": "success"},
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "skipped",
+                            "steps": [],
+                        },
+                        {"name": "Deep CI gate", "conclusion": "success"},
+                    ]
+                }
+            ).encode("utf-8"),
+        ),
+        "/repos/Chevy7/ditto/actions/runs/106/jobs?per_page=100": (
+            200,
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "Platform smoke (macos-arm64)",
+                            "conclusion": "skipped",
+                            "steps": [],
                         }
                     ]
                 }

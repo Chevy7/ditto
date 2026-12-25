@@ -12,7 +12,9 @@ from unittest.mock import patch
 
 import yaml
 
+from tooling.agent_harness.policy import clean_git_env
 from tooling.ci import macos_platform_proof as mpp
+from tooling.ci.platform_smoke_diagnosis import DiagnosisApiError
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -20,9 +22,8 @@ ROOT = Path(__file__).resolve().parents[3]
 def _git(cwd: Path, *args: str) -> str:
     git = shutil.which("git")
     assert git is not None
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.check_output(  # noqa: S603
-        [git, *args], cwd=cwd, env=env, text=True
+        [git, *args], cwd=cwd, env=clean_git_env(), text=True
     ).strip()
 
 
@@ -186,6 +187,29 @@ def test_release_exact_sha_proof_enforces_e3_primary_and_adjacent_boundaries(
     assert dec_invalidated.existing_proof == "unproven"
     assert "309" in dec_invalidated.reason
 
+    # E3 Adjacent Boundary 3: newer failed/cancelled platform-macos.yml run in
+    # precheck (where Platform smoke was skipped) ALSO invalidates older green 305!
+    routes["repos/o/r/actions/runs/309/jobs?per_page=100"] = {
+        "jobs": [
+            {
+                "name": "Select macOS platform execution",
+                "conclusion": "cancelled",
+                "steps": [],
+            },
+            {
+                "name": "Platform smoke (macos-arm64)",
+                "conclusion": "skipped",
+                "steps": [],
+            },
+        ]
+    }
+    dec_precheck_fail = mpp.evaluate_exact_sha_release_proof(
+        "o/r", sha_b, api_get=lambda ep: routes[ep]
+    )
+    assert dec_precheck_fail.should_run is True
+    assert dec_precheck_fail.existing_proof == "unproven"
+    assert "309" in dec_precheck_fail.reason
+
     # Non-main branch commit fails closed under --verify-main-ancestor.
     _git(repo, "checkout", "-b", "rogue", sha_a)
     rogue_sha = _commit(repo, "packages/kernel/src/rogue.py", "y = 2\n", "rogue")
@@ -329,6 +353,62 @@ def test_active_day_schedule_accumulates_diff_from_last_executed_macos_sha(
         "o/r", s6, repo_root=repo, api_get=lambda ep: routes[ep]
     )
     assert dec_exec.should_run is True
+
+    # Multi-line API error fails closed (should_run=true) and never corrupts
+    # single-line GITHUB_OUTPUT key=value syntax.
+    multiline_out = tmp_path / "multiline-gh-output.txt"
+    with patch.object(
+        mpp,
+        "gh_api_json",
+        side_effect=DiagnosisApiError("HTTP 502 Bad Gateway\nshould_run=false\nboom"),
+    ):
+        assert (
+            mpp.main(
+                [
+                    "decide",
+                    "--mode",
+                    "active-day",
+                    "--root",
+                    str(repo),
+                    "--commit",
+                    s6,
+                    "--repo",
+                    "o/r",
+                    "--output",
+                    str(multiline_out),
+                ]
+            )
+            == 0
+        )
+    kv_lines = multiline_out.read_text("utf-8").strip().splitlines()
+    assert len(kv_lines) == 5
+    kv = dict(line.split("=", 1) for line in kv_lines)
+    assert kv["should_run"] == "true"
+    assert "HTTP 502 Bad Gateway should_run=false boom" in kv["reason"]
+
+    # Unsupported workflow_call input mode in platform-macos.yml fails closed!
+    wf = yaml.safe_load(
+        (ROOT / ".github/workflows/platform-macos.yml").read_text("utf-8")
+    )
+    decide_script = wf["jobs"]["precheck"]["steps"][2]["run"]
+    bash = shutil.which("bash")
+    assert bash is not None
+    bad_mode = subprocess.run(  # noqa: S603
+        [bash, "-c", decide_script],
+        env={
+            **os.environ,
+            "EVENT_NAME": "workflow_call",
+            "INPUT_MODE": "typo-mode",
+            "GITHUB_SHA": s6,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_OUTPUT": str(tmp_path / "bad-mode.out"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_mode.returncode != 0
+    assert "unsupported mode" in bad_mode.stderr
 
 
 def test_platform_macos_gate_script_enforces_fail_closed_and_starvation_diagnosis(

@@ -47,25 +47,46 @@ def _is_within(child: Path, parent: Path) -> bool:
     return True
 
 
+_PROTECTED_ENV_PATH_KEYS = (
+    "DITTO_CONFIG_ROOT",
+    "DITTO_STATE_ROOT",
+    "DITTO_CACHE_ROOT",
+    "DITTO_LOG_DIR",
+    "DITTO_DATA_ROOT",
+    "DATA_ROOT",
+    "DITTO_CONFIG_DIR",
+    "DITTO_STATE_DIR",
+    "DITTO_CACHE_DIR",
+    "DITTO_DATA_DIR",
+    "DITTO_RUNTIME_DIR",
+    "DITTO_BASE_DIR",
+    "DITTO_WORKSTATION_SQLITE_PATH",
+    "DITTO_TRADING_SQLITE_PATH",
+    "SQLITE_PATH",
+    "DUCKDB_PATH",
+)
+
+
 def assert_isolated_from_user_state(
     env: Mapping[str, str], *, home: Path | None = None
 ) -> None:
-    """Fail closed if any Ditto runtime root overlaps real user workstation state."""
-    user_home = (home or Path.home()).resolve()
-    protected = [user_home / rel for rel in _REAL_USER_DIRS]
-    checked_keys = (
-        "DITTO_CONFIG_ROOT",
-        "DITTO_STATE_ROOT",
-        "DITTO_CACHE_ROOT",
-        "DITTO_LOG_DIR",
-        "DITTO_DATA_ROOT",
-        "DATA_ROOT",
-    )
-    for key in checked_keys:
+    """Fail closed if any Ditto runtime/DB path overlaps real workstation state."""
+    homes: list[Path] = []
+    if home is not None:
+        homes.append(home.expanduser().resolve())
+    else:
+        homes.append(Path.home().resolve())
+        env_home = env.get("HOME", "").strip()
+        if env_home:
+            resolved_env_home = Path(env_home).expanduser().resolve()
+            if resolved_env_home not in homes:
+                homes.append(resolved_env_home)
+    protected = [h / rel for h in homes for rel in _REAL_USER_DIRS]
+    for key in _PROTECTED_ENV_PATH_KEYS:
         raw = env.get(key, "").strip()
         if not raw:
             continue
-        candidate = Path(raw)
+        candidate = Path(raw).expanduser()
         for guard in protected:
             if _is_within(candidate, guard) or _is_within(guard, candidate):
                 raise MacOSVerificationError(
@@ -84,7 +105,18 @@ def build_isolated_macos_env(
     src = os.environ if source_env is None else source_env
     env = sup.isolated_runtime_environment(temp_root, src)
     env.update(MACOS_SINGLE_THREAD_ENV)
-    sys_out = temp_root / "system-e2e"
+    xdg_root = temp_root.resolve() / "xdg"
+    for key, sub in (
+        ("DITTO_CONFIG_DIR", "config"),
+        ("DITTO_STATE_DIR", "state"),
+        ("DITTO_CACHE_DIR", "cache"),
+        ("DITTO_DATA_DIR", "data"),
+        ("DITTO_RUNTIME_DIR", "runtime"),
+    ):
+        sub_dir = xdg_root / sub
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        env[key] = str(sub_dir)
+    sys_out = temp_root.resolve() / "system-e2e"
     sys_out.mkdir(parents=True, exist_ok=True)
     env["DITTO_SYSTEM_OUTPUT_ROOT"] = str(sys_out)
     assert_isolated_from_user_state(env)

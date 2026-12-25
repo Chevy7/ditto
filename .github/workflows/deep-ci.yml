@@ -103,12 +103,6 @@ jobs:
     timeout-minutes: 45
     outputs:
       runner_started: ${{ steps.started.outputs.started }}
-    env:
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      POLARS_MAX_THREADS: '1'
-      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
     steps:
       - name: Record macOS runner acquisition
         id: started

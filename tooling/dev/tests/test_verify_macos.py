@@ -44,6 +44,11 @@ def test_build_isolated_macos_env_scrubs_secrets_and_protects_user_state(
         "GH_TOKEN": "gh-secret",
         "DITTO_DATA_ROOT": str(real_state),
         "DATA_ROOT": str(real_state),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(
+            real_state / "workstation/workstation.sqlite"
+        ),
+        "DITTO_STATE_DIR": str(real_state),
+        "DITTO_CONFIG_DIR": str(fake_home / ".config/ditto"),
     }
     env = vm.build_isolated_macos_env(tmp_path / "sandbox", ambient)
     for secret_key in (
@@ -52,13 +57,28 @@ def test_build_isolated_macos_env_scrubs_secrets_and_protects_user_state(
         "GH_TOKEN",
         "DITTO_DATA_ROOT",
         "DATA_ROOT",
+        "DITTO_WORKSTATION_SQLITE_PATH",
     ):
         assert secret_key not in env
+    assert Path(env["DITTO_STATE_DIR"]).is_relative_to((tmp_path / "sandbox").resolve())
+    assert Path(env["DITTO_CONFIG_DIR"]).is_relative_to(
+        (tmp_path / "sandbox").resolve()
+    )
     for thread_key, expected_val in MACOS_SINGLE_THREAD_ENV.items():
         assert env[thread_key] == expected_val
     assert env["DITTO_ALLOW_REAL_DATA"] == "0"
     vm.assert_isolated_from_user_state(env, home=fake_home)
 
+    # Validates against env["HOME"] even when home=None and HOME != Path.home().
+    with pytest.raises(vm.MacOSVerificationError, match="overlaps protected"):
+        vm.assert_isolated_from_user_state(
+            {
+                **env,
+                "DITTO_WORKSTATION_SQLITE_PATH": str(
+                    real_state / "workstation/workstation.sqlite"
+                ),
+            }
+        )
     with pytest.raises(vm.MacOSVerificationError, match="overlaps protected"):
         vm.assert_isolated_from_user_state(
             {**env, "DITTO_STATE_ROOT": str(real_state / "sub")},

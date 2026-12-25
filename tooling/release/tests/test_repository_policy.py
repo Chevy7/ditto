@@ -309,6 +309,8 @@ def test_deep_ci_platform_smoke_macos_only() -> None:
     assert "libomp" not in action_raw.lower()
     assert "tooling.dev.platform_smoke" in _cmd(tasks["platform-api-smoke"])
     assert "tooling.dev.verify_macos" in _cmd(tasks["verify-macos"])
+    assert "python-environment-check" in set(tasks["verify-macos"].get("deps", ()))
+    assert "platform-webkit-smoke" not in tasks
     assert pm_wf["jobs"]["platform-gate"]["permissions"] == {}
 
 
@@ -321,6 +323,11 @@ def test_merge_freeze_retired_and_notify_optional_with_timeouts() -> None:
         raw = (WORKFLOWS / wf_name).read_text("utf-8")
         assert "DITTO_AGENT_PAT" not in raw, wf_name
     notify = _wf("notify.yml")
+    notify_checkout = notify["jobs"]["notify"]["steps"][0]
+    assert (
+        notify_checkout["with"]["ref"]
+        == "${{ github.event.repository.default_branch }}"
+    )
     dispatch_step = next(
         s
         for s in notify["jobs"]["notify"]["steps"]

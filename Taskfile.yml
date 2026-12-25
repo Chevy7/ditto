@@ -301,15 +301,10 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.dev.platform_smoke {{.CLI_ARGS}}
-  platform-webkit-smoke:
-    desc: Run serial macOS WebKit Playwright smoke lane (today-markets-v2)
-    preconditions:
-    - sh: 'test -f "{{.VENV_PYTHON}}"'
-      msg: Python environment is missing; run task python-install explicitly.
-    cmds:
-    - uv run --no-sync python -m tooling.dev.system_tests --project webkit --lane today-markets-v2 --workers 1 {{.CLI_ARGS}}
   verify-macos:
     desc: Run isolated 4-check macOS native, loopback, and WebKit platform acceptance
+    deps:
+    - python-environment-check
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.

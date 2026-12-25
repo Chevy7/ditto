@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from tooling.agent_harness.policy import classify_diff
+from tooling.agent_harness.policy import classify_diff, clean_git_env
 from tooling.ci.ci import diff_paths_with_modes
 from tooling.ci.platform_smoke_diagnosis import (
     ACTIVE_STATUSES,
@@ -65,13 +65,18 @@ def _is_git_ancestor(cwd: Path, ancestor: str, descendant: str) -> bool:
     if not (_FULL_SHA_RE.fullmatch(ancestor) and _FULL_SHA_RE.fullmatch(descendant)):
         return False
     git = shutil.which("git") or "git"
-    proc = subprocess.run(  # noqa: S603 - fixed git merge-base probe
-        [git, "merge-base", "--is-ancestor", ancestor, descendant],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed git merge-base probe
+            [git, "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=cwd,
+            env=clean_git_env(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
     return proc.returncode == 0
 
 
@@ -81,13 +86,20 @@ def _verify_main_ancestor(
     if not _FULL_SHA_RE.fullmatch(commit):
         raise MacPlatformProofError(f"invalid 40-char commit SHA: {commit!r}")
     git = shutil.which("git") or "git"
-    proc = subprocess.run(  # noqa: S603 - fixed git merge-base probe
-        [git, "merge-base", "--is-ancestor", commit, main_ref],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed git merge-base probe
+            [git, "merge-base", "--is-ancestor", commit, main_ref],
+            cwd=cwd,
+            env=clean_git_env(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as err:
+        raise MacPlatformProofError(
+            f"git merge-base failed for {commit} against {main_ref}: {err}"
+        ) from err
     if proc.returncode != 0:
         raise MacPlatformProofError(f"commit {commit} is not an ancestor of {main_ref}")
 
@@ -103,22 +115,33 @@ def _inspect_run_macos_attempt(
     workflow: str,
     run: Mapping[str, Any],
     *,
-    api_get: Callable[[str], object] = gh_api_json,
+    api_get: Callable[[str], object] | None = None,
 ) -> ExecutedMacAttempt | None:
+    fetch = gh_api_json if api_get is None else api_get
     rid = int(run.get("id") or 0)
     sha = str(run.get("head_sha") or "").strip()
     if rid <= 0 or not _FULL_SHA_RE.fullmatch(sha):
         return None
-    jobs_doc = api_get(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+    jobs_doc = fetch(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
     raw_jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
     jobs = [j for j in raw_jobs if isinstance(j, dict)]
+    run_conclusion = str(run.get("conclusion") or "").strip().lower()
+    run_ok = run_conclusion == "success"
     plat = find_platform_smoke_job(jobs)
-    if plat is None:
+    diag = classify_platform_smoke_job(plat) if plat is not None else None
+    if diag is None or diag.classification == SKIPPED:
+        if workflow == "platform-macos.yml" and not run_ok:
+            label = f"WORKFLOW_{run_conclusion.upper() or 'FAILED'}"
+            return ExecutedMacAttempt(
+                sort_key=_run_sort_key(run),
+                workflow=workflow,
+                run_id=rid,
+                head_sha=sha,
+                passed=False,
+                classification=label,
+                steps_executed=0,
+            )
         return None
-    diag = classify_platform_smoke_job(plat)
-    if diag.classification == SKIPPED:
-        return None
-    run_ok = str(run.get("conclusion") or "").strip().lower() == "success"
     passed = run_ok and diag.classification == PASSED and diag.steps_executed > 0
     return ExecutedMacAttempt(
         sort_key=_run_sort_key(run),
@@ -172,7 +195,7 @@ def evaluate_exact_sha_release_proof(
     target_sha: str,
     *,
     current_run_id: int = 0,
-    api_get: Callable[[str], object] = gh_api_json,
+    api_get: Callable[[str], object] | None = None,
 ) -> MacPlatformDecision:
     """
     Decide whether ``target_sha`` already has valid exact-SHA macOS proof (`E3`).
@@ -183,6 +206,7 @@ def evaluate_exact_sha_release_proof(
     currently active, AND the chronologically latest executed Mac attempt on
     ``target_sha`` passed. Never borrows parent or child commit green status.
     """
+    fetch = gh_api_json if api_get is None else api_get
     sha = target_sha.strip().lower()
     if not _FULL_SHA_RE.fullmatch(sha):
         raise MacPlatformProofError(f"invalid target SHA: {target_sha!r}")
@@ -190,7 +214,7 @@ def evaluate_exact_sha_release_proof(
     executed: list[ExecutedMacAttempt] = []
     for wf in _TRUSTED_RELEASE_WORKFLOWS:
         wf_attempts, active_reason = _collect_workflow_macos_attempts(
-            repo, wf, sha, current_run_id=current_run_id, api_get=api_get
+            repo, wf, sha, current_run_id=current_run_id, api_get=fetch
         )
         if active_reason is not None:
             return MacPlatformDecision(True, active_reason, "unproven", None, "")
@@ -227,11 +251,12 @@ def _find_latest_passing_main_macos_sha(
     repo: str,
     *,
     current_run_id: int = 0,
-    api_get: Callable[[str], object] = gh_api_json,
+    api_get: Callable[[str], object] | None = None,
 ) -> tuple[str, int] | None:
+    fetch = gh_api_json if api_get is None else api_get
     candidates: list[tuple[tuple[str, int], str, dict[str, Any]]] = []
     for wf in _TRUSTED_ACTIVE_DAY_WORKFLOWS:
-        doc = api_get(
+        doc = fetch(
             f"repos/{repo}/actions/workflows/{wf}/runs"
             f"?branch=main&status=success&per_page=25"
         )
@@ -250,7 +275,7 @@ def _find_latest_passing_main_macos_sha(
 
     candidates.sort(key=lambda item: item[0], reverse=True)
     for _, wf, run in candidates:
-        attempt = _inspect_run_macos_attempt(repo, wf, run, api_get=api_get)
+        attempt = _inspect_run_macos_attempt(repo, wf, run, api_get=fetch)
         if attempt is not None and attempt.passed:
             return attempt.head_sha, attempt.run_id
     return None
@@ -262,7 +287,7 @@ def evaluate_active_day_schedule(
     *,
     repo_root: Path,
     current_run_id: int = 0,
-    api_get: Callable[[str], object] = gh_api_json,
+    api_get: Callable[[str], object] | None = None,
 ) -> MacPlatformDecision:
     """
     Decide whether active-day scheduled patrol needs a macOS runner (`B3.2` / `D2`).
@@ -273,6 +298,7 @@ def evaluate_active_day_schedule(
     regular-mode ``docs`` or ``skills`` paths (or zero diff). Fails closed
     (``should_run=True``) on API error, missing history, or any code/mode diff.
     """
+    fetch = gh_api_json if api_get is None else api_get
     sha = target_sha.strip().lower()
     if not _FULL_SHA_RE.fullmatch(sha):
         return MacPlatformDecision(
@@ -280,7 +306,7 @@ def evaluate_active_day_schedule(
         )
     try:
         prior = _find_latest_passing_main_macos_sha(
-            repo, current_run_id=current_run_id, api_get=api_get
+            repo, current_run_id=current_run_id, api_get=fetch
         )
     except DiagnosisApiError as err:
         return MacPlatformDecision(
@@ -324,13 +350,17 @@ def evaluate_active_day_schedule(
     )
 
 
+def _sanitize_output_value(value: object) -> str:
+    return " ".join(str(value).replace("\0", " ").splitlines()).strip()
+
+
 def _write_decision(decision: MacPlatformDecision, output: Path | None) -> None:
     lines = (
         f"should_run={str(decision.should_run).lower()}\n"
-        f"reason={decision.reason}\n"
-        f"existing_proof={decision.existing_proof}\n"
-        f"proof_run_id={decision.proof_run_id or ''}\n"
-        f"baseline_sha={decision.baseline_sha}\n"
+        f"reason={_sanitize_output_value(decision.reason)}\n"
+        f"existing_proof={_sanitize_output_value(decision.existing_proof)}\n"
+        f"proof_run_id={_sanitize_output_value(decision.proof_run_id or '')}\n"
+        f"baseline_sha={_sanitize_output_value(decision.baseline_sha)}\n"
     )
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)

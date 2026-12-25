@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: Execution mode ('always', 'if-unproven', or 'if-changed-since-last-pass')
+        description: Execution mode ('always' or 'if-unproven')
         required: false
         type: string
         default: always
@@ -55,6 +55,12 @@ jobs:
               --commit "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY" \
               --output "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$INPUT_MODE" = "always" ]; then
+            python3 -m tooling.ci.macos_platform_proof decide \
+              --mode always \
+              --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output "$GITHUB_OUTPUT"
           elif [ "$INPUT_MODE" = "if-unproven" ]; then
             python3 -m tooling.ci.macos_platform_proof decide \
               --mode release \
@@ -62,18 +68,9 @@ jobs:
               --commit "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY" \
               --output "$GITHUB_OUTPUT"
-          elif [ "$INPUT_MODE" = "if-changed-since-last-pass" ]; then
-            python3 -m tooling.ci.macos_platform_proof decide \
-              --mode active-day \
-              --commit "$GITHUB_SHA" \
-              --repo "$GITHUB_REPOSITORY" \
-              --output "$GITHUB_OUTPUT"
           else
-            python3 -m tooling.ci.macos_platform_proof decide \
-              --mode always \
-              --commit "$GITHUB_SHA" \
-              --repo "$GITHUB_REPOSITORY" \
-              --output "$GITHUB_OUTPUT"
+            echo "platform-macos fail-closed: unsupported mode='${INPUT_MODE}' for event='${EVENT_NAME}'" >&2
+            exit 1
           fi
 
   platform-smoke:
@@ -84,12 +81,6 @@ jobs:
     timeout-minutes: 45
     outputs:
       runner_started: ${{ steps.started.outputs.started }}
-    env:
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      POLARS_MAX_THREADS: '1'
-      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
     steps:
       - name: Record macOS runner acquisition
         id: started
