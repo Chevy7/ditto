@@ -386,7 +386,8 @@ def test_active_day_schedule_accumulates_diff_from_last_executed_macos_sha(
     assert kv["should_run"] == "true"
     assert "HTTP 502 Bad Gateway should_run=false boom" in kv["reason"]
 
-    # Unsupported workflow_call input mode in platform-macos.yml fails closed!
+    # Unsupported workflow_call input mode in platform-macos.yml fails closed
+    # even when caller event_name is workflow_dispatch (reusable workflow_call)!
     wf = yaml.safe_load(
         (ROOT / ".github/workflows/platform-macos.yml").read_text("utf-8")
     )
@@ -397,7 +398,7 @@ def test_active_day_schedule_accumulates_diff_from_last_executed_macos_sha(
         [bash, "-c", decide_script],
         env={
             **os.environ,
-            "EVENT_NAME": "workflow_call",
+            "EVENT_NAME": "workflow_dispatch",
             "INPUT_MODE": "typo-mode",
             "GITHUB_SHA": s6,
             "GITHUB_REPOSITORY": "o/r",
@@ -409,6 +410,29 @@ def test_active_day_schedule_accumulates_diff_from_last_executed_macos_sha(
     )
     assert bad_mode.returncode != 0
     assert "unsupported mode" in bad_mode.stderr
+
+    # Reusable workflow_call from workflow_dispatch release.yml (INPUT_MODE=if-unproven)
+    # MUST run --mode release --verify-main-ancestor (rejecting non-main commits)
+    # rather than falling through to standalone workflow_dispatch --mode always!
+    _git(repo, "update-ref", "refs/remotes/origin/main", s5)
+    non_main_release = subprocess.run(  # noqa: S603
+        [bash, "-c", decide_script],
+        cwd=repo,
+        env={
+            **clean_git_env(),
+            "PYTHONPATH": str(ROOT),
+            "EVENT_NAME": "workflow_dispatch",
+            "INPUT_MODE": "if-unproven",
+            "GITHUB_SHA": s6,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_OUTPUT": str(tmp_path / "release-dispatch.out"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert non_main_release.returncode != 0
+    assert "not an ancestor of origin/main" in non_main_release.stderr
 
 
 def test_platform_macos_gate_script_enforces_fail_closed_and_starvation_diagnosis(

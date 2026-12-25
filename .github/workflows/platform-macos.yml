@@ -49,27 +49,38 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_MODE: ${{ inputs.mode }}
         run: |-
-          if [ "$EVENT_NAME" = "schedule" ]; then
+          if [ -n "$INPUT_MODE" ]; then
+            if [ "$INPUT_MODE" = "always" ]; then
+              python3 -m tooling.ci.macos_platform_proof decide \
+                --mode always \
+                --commit "$GITHUB_SHA" \
+                --repo "$GITHUB_REPOSITORY" \
+                --output "$GITHUB_OUTPUT"
+            elif [ "$INPUT_MODE" = "if-unproven" ]; then
+              python3 -m tooling.ci.macos_platform_proof decide \
+                --mode release \
+                --verify-main-ancestor \
+                --commit "$GITHUB_SHA" \
+                --repo "$GITHUB_REPOSITORY" \
+                --output "$GITHUB_OUTPUT"
+            else
+              echo "platform-macos fail-closed: unsupported mode='${INPUT_MODE}' for event='${EVENT_NAME}'" >&2
+              exit 1
+            fi
+          elif [ "$EVENT_NAME" = "schedule" ]; then
             python3 -m tooling.ci.macos_platform_proof decide \
               --mode active-day \
               --commit "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY" \
               --output "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$INPUT_MODE" = "always" ]; then
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             python3 -m tooling.ci.macos_platform_proof decide \
               --mode always \
               --commit "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY" \
               --output "$GITHUB_OUTPUT"
-          elif [ "$INPUT_MODE" = "if-unproven" ]; then
-            python3 -m tooling.ci.macos_platform_proof decide \
-              --mode release \
-              --verify-main-ancestor \
-              --commit "$GITHUB_SHA" \
-              --repo "$GITHUB_REPOSITORY" \
-              --output "$GITHUB_OUTPUT"
           else
-            echo "platform-macos fail-closed: unsupported mode='${INPUT_MODE}' for event='${EVENT_NAME}'" >&2
+            echo "platform-macos fail-closed: unsupported event='${EVENT_NAME}' without inputs.mode" >&2
             exit 1
           fi
 

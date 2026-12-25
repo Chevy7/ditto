@@ -153,12 +153,21 @@ def _workflow_file_for_run(
     return _WORKFLOW_FILE_BY_NAME.get(wf_name, default)
 
 
+def _extract_jobs_list(doc: object) -> list[dict[str, Any]]:
+    if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), list):
+        raise DiagnosisApiError(
+            "malformed jobs payload: missing 'jobs' list (fail-closed)"
+        )
+    return [j for j in doc["jobs"] if isinstance(j, dict)]
+
+
 def _sibling_run_macos_outcome(
     sibling: Mapping[str, Any],
     *,
+    is_active: bool,
     sibling_jobs_lookup: Callable[[int], Sequence[Mapping[str, Any]]] | None,
 ) -> str:
-    """Return ``'skipped'``, ``'passed'``, ``'attempted'``, or ``'error'``."""
+    """Classify sibling run as skipped, active, passed, attempted, or error."""
     run_ok = str(sibling.get("conclusion") or "").strip().lower() == "success"
     sib_jobs: Sequence[Mapping[str, Any]] | None = None
     inline_jobs = sibling.get("jobs")
@@ -173,11 +182,13 @@ def _sibling_run_macos_outcome(
         except DiagnosisApiError:
             return "error"
     if sib_jobs is None:
-        return "passed" if run_ok else "attempted"
+        return "active" if is_active else ("passed" if run_ok else "attempted")
     plat = find_platform_smoke_job(sib_jobs)
     diag = classify_platform_smoke_job(plat) if plat is not None else None
-    if diag is None or diag.classification == SKIPPED:
+    if diag is not None and diag.classification == SKIPPED:
         return "skipped"
+    if is_active or diag is None:
+        return "active" if is_active else "skipped"
     return "passed" if (run_ok and diag.classification == PASSED) else "attempted"
 
 
@@ -204,7 +215,10 @@ def _check_sha_run_history(
             saw_current = True
             executed_runs.append(r)
             continue
-        outcome = _sibling_run_macos_outcome(r, sibling_jobs_lookup=sibling_jobs_lookup)
+        is_active = str(r.get("status") or "").strip().lower() in _ACTIVE_STATUSES
+        outcome = _sibling_run_macos_outcome(
+            r, is_active=is_active, sibling_jobs_lookup=sibling_jobs_lookup
+        )
         if outcome == "error":
             return (
                 False,
@@ -213,8 +227,7 @@ def _check_sha_run_history(
             )
         if outcome == "skipped":
             continue
-        status = str(r.get("status") or "").strip().lower()
-        if status in _ACTIVE_STATUSES:
+        if outcome == "active":
             return (
                 False,
                 int(run.get("run_attempt") or 1),
@@ -367,9 +380,9 @@ def inspect_run(
     """Inspect a Deep CI or macOS Platform run, classify, and optionally rerun."""
     run_raw = _gh_api(f"repos/{repo}/actions/runs/{run_id}")
     run = run_raw if isinstance(run_raw, dict) else {}
-    jobs_raw = _gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
-    jobs_list = jobs_raw.get("jobs", []) if isinstance(jobs_raw, dict) else []
-    jobs = [j for j in jobs_list if isinstance(j, dict)]
+    jobs = _extract_jobs_list(
+        _gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+    )
 
     head_sha = str(run.get("head_sha") or "").strip()
     wf_file = _workflow_file_for_run(run)
@@ -385,9 +398,9 @@ def inspect_run(
         sha_runs = [r for r in wf_runs if isinstance(r, dict)]
 
     def _fetch_jobs(rid: int) -> list[dict[str, Any]]:
-        doc = _gh_api(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
-        raw = doc.get("jobs", []) if isinstance(doc, dict) else []
-        return [j for j in raw if isinstance(j, dict)]
+        return _extract_jobs_list(
+            _gh_api(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+        )
 
     eligible, diag, total_attempts, detail = evaluate_redispatch_eligibility(
         run,
@@ -425,14 +438,14 @@ def _classify_notify_platform_smoke(
     if not repo or run_id <= 0:
         return {}
     try:
-        jobs_doc = api_get(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+        jobs = _extract_jobs_list(
+            api_get(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+        )
     except DiagnosisApiError:
         return {
             "platform_smoke_classification": UNKNOWN,
             "infra_redispatch_eligible": False,
         }
-    raw_jobs = jobs_doc.get("jobs", []) if isinstance(jobs_doc, dict) else []
-    jobs = [j for j in raw_jobs if isinstance(j, dict)]
     if find_platform_smoke_job(jobs) is None:
         return {}
     head_sha = str(run.get("head_sha") or "").strip()
@@ -458,9 +471,9 @@ def _classify_notify_platform_smoke(
             }
 
     def _fetch_sibling_jobs(rid: int) -> list[dict[str, Any]]:
-        doc = api_get(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
-        raw = doc.get("jobs", []) if isinstance(doc, dict) else []
-        return [j for j in raw if isinstance(j, dict)]
+        return _extract_jobs_list(
+            api_get(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+        )
 
     eligible, diag, _, _ = evaluate_redispatch_eligibility(
         run,

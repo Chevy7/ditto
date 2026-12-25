@@ -198,7 +198,9 @@ def test_evaluate_redispatch_eligibility_guards_provenance_completion_and_bounds
     assert ok_after_skip is True
     assert attempts_after_skip == 1
 
-    # Active in-progress main run on same SHA blocks duplicate redispatch.
+    # Active in-progress main run on same SHA blocks duplicate redispatch,
+    # INCLUDING when sibling_jobs_lookup is used and precheck is still running
+    # (so Platform smoke has not materialized in /jobs yet)!
     active_sibling = {
         "id": 1003,
         "event": "workflow_dispatch",
@@ -208,10 +210,33 @@ def test_evaluate_redispatch_eligibility_guards_provenance_completion_and_bounds
         "run_attempt": 1,
     }
     ok_act, _, _, reason_act = psd.evaluate_redispatch_eligibility(
-        main_run, starved_jobs, sha_runs=[main_run, active_sibling], max_attempts=2
+        main_run,
+        starved_jobs,
+        sha_runs=[main_run, active_sibling],
+        max_attempts=2,
+        sibling_jobs_lookup=lambda _rid: [
+            {
+                "name": "Select macOS platform execution",
+                "status": "in_progress",
+                "conclusion": None,
+            }
+        ],
     )
     assert ok_act is False
     assert "active" in reason_act
+
+    # Malformed sibling /jobs payload fails closed via _extract_jobs_list.
+    with pytest.raises(psd.DiagnosisApiError, match="malformed jobs payload"):
+        psd._extract_jobs_list({"unexpected": "shape"})
+    ok_err, _, _, reason_err = psd.evaluate_redispatch_eligibility(
+        main_run,
+        starved_jobs,
+        sha_runs=[main_run, green_sibling],
+        max_attempts=2,
+        sibling_jobs_lookup=lambda _rid: psd._extract_jobs_list({}),
+    )
+    assert ok_err is False
+    assert "fail-closed" in reason_err
 
     # Summed run_attempt across main runs enforces bound (2 + 1 == 3 >= max_total=3).
     prior_retried = {**main_run, "id": 1000, "run_attempt": 2}
