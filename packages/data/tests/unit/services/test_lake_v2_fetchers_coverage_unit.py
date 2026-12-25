@@ -10,7 +10,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _opt_float,
     _opt_str,
     _safe_query,

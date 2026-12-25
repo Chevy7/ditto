@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.queries._lake_helpers import (
+from ditto_application.queries._lake_frames import (
     query_recent_with_fallback,
     shift_date_clamped,
     subtract_years,

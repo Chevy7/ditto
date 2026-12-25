@@ -46,7 +46,7 @@ from ditto_strategy.specs.store import (
 
 from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
 from ditto_application.exceptions import AppQueryError, AppValidationError
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.backtest import BacktestQueryFacade
 
 __all__ = [

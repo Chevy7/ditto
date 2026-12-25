@@ -21,7 +21,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.errors.network import OffsetLimitExceededError
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _attach_available_date_offset,
     _collect_daily_parts,
     _DailyCollectOptions,

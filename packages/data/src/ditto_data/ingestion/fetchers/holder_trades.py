@@ -23,7 +23,7 @@ from ditto_data.errors.network import (
     PaginationCorruptionError,
     SourceFetchError,
 )
-from ditto_data.ingestion.fetchers._common import (
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _bisect_date_range,
     _concat_non_empty_parts,
     _instrument_lookup_df,

@@ -1,6 +1,6 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CHART_FALLBACK_COLORS, cssColorToEngineColor, withAlpha } from "@/lib/oklch";
+import { CHART_FALLBACK_COLORS, type ChartFallbackToken, cssColorToEngineColor, withAlpha } from "@/lib/oklch";
 import { cn } from "@/lib/utils";
 import { computeSquarifiedLayout, type TreemapLayoutCell, type TreemapNode } from "./squarify";
 
@@ -30,25 +30,25 @@ interface ResolvedPalette {
 	readonly textMuted: string;
 }
 
-function resolveCssToken(styles: CSSStyleDeclaration | null, token: string, fallbackKey: string): string {
+function resolveCssToken(styles: CSSStyleDeclaration | null, token: string, fallbackKey: ChartFallbackToken): string {
 	const raw = styles?.getPropertyValue(token).trim() ?? "";
 	const resolved = raw ? cssColorToEngineColor(raw) : null;
 	if (resolved) return resolved;
-	return CHART_FALLBACK_COLORS[fallbackKey] ?? CHART_FALLBACK_COLORS["var(--chart-series-neutral)"]!;
+	return CHART_FALLBACK_COLORS[fallbackKey];
 }
 
 function readPalette(): ResolvedPalette {
 	if (typeof document === "undefined" || typeof window === "undefined") {
 		return {
-			up: CHART_FALLBACK_COLORS["var(--chart-series-up)"]!,
-			down: CHART_FALLBACK_COLORS["var(--chart-series-down)"]!,
-			neutral: CHART_FALLBACK_COLORS["var(--chart-series-neutral)"]!,
-			bg: CHART_FALLBACK_COLORS["var(--chart-bg)"]!,
-			surfaceMuted: CHART_FALLBACK_COLORS["var(--chart-bg)"]!,
-			border: CHART_FALLBACK_COLORS["var(--chart-axis-line)"]!,
-			focusBorder: CHART_FALLBACK_COLORS["var(--chart-axis-text)"]!,
-			textPrimary: CHART_FALLBACK_COLORS["var(--chart-axis-text)"]!,
-			textMuted: CHART_FALLBACK_COLORS["var(--chart-axis-text)"]!,
+			up: CHART_FALLBACK_COLORS["var(--chart-series-up)"],
+			down: CHART_FALLBACK_COLORS["var(--chart-series-down)"],
+			neutral: CHART_FALLBACK_COLORS["var(--chart-series-neutral)"],
+			bg: CHART_FALLBACK_COLORS["var(--chart-bg)"],
+			surfaceMuted: CHART_FALLBACK_COLORS["var(--chart-bg)"],
+			border: CHART_FALLBACK_COLORS["var(--chart-axis-line)"],
+			focusBorder: CHART_FALLBACK_COLORS["var(--chart-axis-text)"],
+			textPrimary: CHART_FALLBACK_COLORS["var(--chart-axis-text)"],
+			textMuted: CHART_FALLBACK_COLORS["var(--chart-axis-text)"],
 		};
 	}
 	const styles = window.getComputedStyle(document.documentElement);

@@ -12,7 +12,9 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import PaginationCorruptionError
-from ditto_data.ingestion.fetchers._common import _query_range_with_bisection
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
+    _query_range_with_bisection,
+)
 from ditto_data.ingestion.fetchers.cn_macro import (
     CN_MACRO_INDICATOR_METADATA,
     fetch_cn_macro_series_range,
@@ -2101,7 +2103,9 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     tmp_path: Path,
 ) -> None:
     """Verify undated ETFs, 2015 suspension wave, pre-BSE OTC, and ipo_44pct fixes."""
-    from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+    from ditto_data.ingestion.fetchers._fetcher_primitives import (
+        assert_exchange_coverage,
+    )
     from ditto_data.ingestion.fetchers.equities import (
         fetch_equity_daily_basic_dates,
         fetch_equity_daily_dates,
@@ -2408,7 +2412,9 @@ def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
     exchange limits and BSE exchange coverage fail-closed.
     """
     from ditto_data.errors.integrity import CompanionCoverageError
-    from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+    from ditto_data.ingestion.fetchers._fetcher_primitives import (
+        assert_exchange_coverage,
+    )
     from ditto_data.ingestion.fetchers.equities_pit import (
         _assert_equity_companion_coverage,
     )

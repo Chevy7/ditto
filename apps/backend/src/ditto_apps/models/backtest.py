@@ -20,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from ditto_apps.models._date_helpers import DateField
+from ditto_apps.models._iso_dates import DateField
 from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
 
 # Local defaults avoid repeated literal magic numbers.
@@ -33,7 +33,7 @@ _DEFAULT_STAMP_DUTY_RATE: float = 0.001
 _DEFAULT_SLIPPAGE_BPS: float = 1.0
 
 # Compile-time guard: values must stay in sync with ditto_kernel.trading constants.
-assert _DEFAULT_COMMISSION_RATE == 0.0003  # noqa: S101, PLR2004
+assert _DEFAULT_COMMISSION_RATE == 0.0003  # noqa: S101
 
 
 class BacktestFinancialCoverage(BaseModel):

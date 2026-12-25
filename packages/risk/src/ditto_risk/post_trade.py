@@ -97,10 +97,10 @@ class BarSlice(Protocol):
     """Bar 数据窄协议 — risk 规则仅消费 close / prev_close."""
 
     @property
-    def close(self) -> float: ...  # noqa: D102
+    def close(self) -> float: ...
 
     @property
-    def prev_close(self) -> float: ...  # noqa: D102
+    def prev_close(self) -> float: ...
 
 
 class SliceView(Protocol):
@@ -111,7 +111,7 @@ class SliceView(Protocol):
     """
 
     @property
-    def bars(self) -> Mapping[InstrumentId, BarSlice]: ...  # noqa: D102
+    def bars(self) -> Mapping[InstrumentId, BarSlice]: ...
 
 
 # ---------------------------------------------------------------------------

@@ -9,8 +9,6 @@ ADR: RiskGate 定义回测与模拟盘共用的风控门控契约。
 具体实现由 backtest / paper-trading runtime 各自提供。
 """
 
-# ruff: noqa: D102 — Protocol stubs don't need docstrings
-
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable

@@ -9,7 +9,6 @@ macro vintage revision pairing) over pre-queried PIT-visible frames.
 
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from datetime import date
 from typing import Final
 
 import polars as pl
+from ditto_kernel.scalars import finite_float as _safe_float
 
 __all__ = [
     "CSI300_CODE",
@@ -80,15 +80,6 @@ _PERCENT_DIVISOR: Final[float] = 100.0
 _MILLIONS_PER_BILLION: Final[float] = 1000.0
 _BILLIONS_PER_TRILLION: Final[float] = 1000.0
 _MAX_ALFRED_VINTAGE_DATES: Final[int] = 30
-
-
-def _safe_float(value: object) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        converted = float(value)
-        return converted if math.isfinite(converted) else None
-    return None
 
 
 def normalize_yield_decimal(value: float, unit: str | None = None) -> float:

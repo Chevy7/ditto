@@ -8,7 +8,7 @@ from typing import Literal
 
 import polars as pl
 
-from ditto_platform.foundation.util.json_codec import json_dumps_bytes
+from ditto_platform.foundation.primitives.json_codec import json_dumps_bytes
 
 ParquetCompression = Literal["lz4", "uncompressed", "snappy", "gzip", "brotli", "zstd"]
 

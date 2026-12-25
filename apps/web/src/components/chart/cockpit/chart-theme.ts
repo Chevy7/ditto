@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cssColorToEngineColor, CHART_FALLBACK_COLORS as FALLBACK_COLORS } from "@/lib/oklch";
+import { cssColorToEngineColor, lookupChartFallbackColor } from "@/lib/oklch";
 import type { FreshnessBucket } from "./chart-data";
 
 /**
@@ -51,7 +51,7 @@ const FRESHNESS_TOKENS: Readonly<Record<FreshnessBucket, string>> = {
 };
 
 function fallbackFor(cssVar: string): string {
-	return FALLBACK_COLORS[cssVar] ?? FALLBACK_COLORS[`var(${cssVar})`] ?? cssVar;
+	return lookupChartFallbackColor(cssVar) ?? lookupChartFallbackColor(`var(${cssVar})`) ?? cssVar;
 }
 
 /**

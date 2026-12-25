@@ -33,7 +33,7 @@ from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
     run_strategy_track2,
 )
-from ditto_application.queries.artifact_utils import compute_total_return
+from ditto_application.queries.artifact_readers import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
 from ditto_platform.foundation import (
     configure_worker_logging,

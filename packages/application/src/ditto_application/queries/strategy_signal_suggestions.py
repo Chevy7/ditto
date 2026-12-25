@@ -195,7 +195,7 @@ class StrategySignalSuggestionQuery:
         )
 
 
-def _project_intents(  # noqa: PLR0911 - malformed evidence fails closed
+def _project_intents(
     artifact: StrategyArtifactRecord,
 ) -> tuple[StrategySignalSuggestion, ...] | None:
     metadata = canonical_signal_package_metadata(artifact.metadata)

@@ -17,7 +17,7 @@ import polars as pl
 from ditto_kernel.market import MacroCategory, MacroFrequency
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from ditto_apps.models._date_helpers import DateField
+from ditto_apps.models._iso_dates import DateField
 
 
 def _parse_category(v: str | MacroCategory | None) -> MacroCategory | None:

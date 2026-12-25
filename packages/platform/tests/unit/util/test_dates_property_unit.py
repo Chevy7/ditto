@@ -6,7 +6,7 @@ Uses Hypothesis to generate random inputs and verify invariants.
 
 from datetime import date, datetime
 
-from ditto_platform.foundation.util.dates import normalize_date
+from ditto_platform.foundation.primitives.dates import normalize_date
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 

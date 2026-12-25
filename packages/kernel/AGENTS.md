@@ -17,6 +17,7 @@
 - 双时相业务时钟：`QueryClock`、`QueryPhase`、`PRE_OPEN`、`POST_CLOSE`（`ditto_kernel.query_clock`，仅叶模块导入）。定义全序关系 `PRE_OPEN(D) < POST_CLOSE(D) < PRE_OPEN(D+1)`，缺省或非法参数 fail-closed、禁止隐式回退本机 `date.today()`。提供者为 `ditto_apps` HTTP/CLI 入口与工作台前端查询参数；消费者为 `ditto_data.lake.query_service`、`ditto_application` 查询/调度服务与回测/因子 PIT 读取边界。
 - 标的微观交易结构与手数离散化：`InstrumentMicrostructure`、`round_order_quantity`、`resolve_instrument_microstructure`（`ditto_kernel.microstructure`）。唯一定义主板/创业板（`100+100`）、科创板（`200+1`）、北交所（`100+1`）、ETF（`100+100`）与可转债（`10+10`）的最小买单量、递增步长、零股清零与最小价位；消费者覆盖 `ditto_risk`、`ditto_execution`、`ditto_backtest` 与 `ditto_application`。
 - 只读证券主档、静态档案与交易日历协议：`ReferenceReaderPort`、`InstrumentMasterRow`、`InstrumentSummary`、`ReferenceAssetClass`（10 类正交品类）、`MarketRegion`、`ETFProfileRow`、`CBProfileRow`、`FuturesProductRow`、`TaxonomySectorRow`（`ditto_kernel.reference`，仅叶模块导入）。提供者为 `ditto_data.reference.ReferenceStore`（`reference.sqlite v3`）；`first_trading_day_strictly_after` 与 `O(1)` 主档/扩展档案快照只读方法供 `ditto_data`、`ditto_features`、`ditto_backtest`、`ditto_application` 与 `ditto_apps` 只读注入，无需感知数据湖水位或主档写入接口（依赖边界由 `tach.toml` 强制校验）。
+- 跨领域纯标量与时间不变量校验原语：`finite_float`、`require_unpadded_text`、`require_utc_datetime`、`require_calendar_date`（`ditto_kernel.scalars`，仅叶模块导入）。纯标准库零 I/O 边界校验（拒绝 `bool` 伪装数值、超大整数溢出、无偏移伪时区 `tzinfo` 与 `datetime` 子类混充日历日），供 `ditto_analysis`、`ditto_features` 与 `ditto_application` 跨包复用。
 
 ## 验证与参考
 

@@ -112,8 +112,10 @@ export function resolveCollisionPriceLabels(
 		},
 	);
 
+	const maxTop = Math.max(minTop, maxBottom - LABEL_HEIGHT_PX);
 	return sorted.map((entry, idx) => {
-		const top = tops[idx]!;
+		const clampedDesiredTop = Math.max(minTop, Math.min(maxTop, entry.rawY - LABEL_HEIGHT_PX / 2));
+		const top = tops[idx] ?? clampedDesiredTop;
 		const offscreen: "above" | "below" | null = entry.rawY < minTop ? "above" : entry.rawY > maxBottom ? "below" : null;
 		return {
 			id: entry.id,

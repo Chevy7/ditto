@@ -1,7 +1,7 @@
-"""工具函数模块."""
+"""平台基础日期规范化、原子文件 I/O 与 JSON 编解码原语."""
 
-from ditto_platform.foundation.util.dates import DateInput, normalize_date
-from ditto_platform.foundation.util.io import (
+from ditto_platform.foundation.primitives.dates import DateInput, normalize_date
+from ditto_platform.foundation.primitives.io import (
     ParquetCompression,
     atomic_bytes_write,
     atomic_write,
@@ -10,7 +10,7 @@ from ditto_platform.foundation.util.io import (
     sha256_file,
     writer_unique_tmp,
 )
-from ditto_platform.foundation.util.json_codec import (
+from ditto_platform.foundation.primitives.json_codec import (
     json_dumps,
     json_dumps_bytes,
     json_loads,

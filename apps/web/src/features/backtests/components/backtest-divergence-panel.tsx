@@ -163,12 +163,13 @@ function RealCalendarDualSvg({
 	const hasAnyBenchmark = benchmarkVals.some((v) => v !== null && Number.isFinite(v));
 	const missingBenchBands: { readonly date: string; readonly x: number; readonly width: number }[] = [];
 	if (hasAnyBenchmark) {
-		for (let i = 0; i < dates.length; i += 1) {
+		for (const [i, dateIso] of dates.entries()) {
 			if (benchmarkVals[i] === null) {
-				const dateIso = dates[i]!;
 				const cx = toX(dateIso);
-				const prevX = i > 0 ? toX(dates[i - 1]!) : Math.max(PAD_X, cx - 10);
-				const nextX = i < dates.length - 1 ? toX(dates[i + 1]!) : Math.min(SVG_W - PAD_X, cx + 10);
+				const prevDate = i > 0 ? dates[i - 1] : undefined;
+				const nextDate = i < dates.length - 1 ? dates[i + 1] : undefined;
+				const prevX = prevDate !== undefined ? toX(prevDate) : Math.max(PAD_X, cx - 10);
+				const nextX = nextDate !== undefined ? toX(nextDate) : Math.min(SVG_W - PAD_X, cx + 10);
 				const left = (prevX + cx) / 2;
 				const right = (cx + nextX) / 2;
 				missingBenchBands.push({ date: dateIso, x: left, width: Math.max(6, right - left) });
@@ -179,7 +180,8 @@ function RealCalendarDualSvg({
 	const hlX1 = highlightStart ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightStart))) : null;
 	const hlX2 = highlightEnd ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightEnd))) : null;
 	const cursorIdx = cursorDate ? dates.indexOf(cursorDate) : -1;
-	const cursorX = cursorIdx >= 0 ? toX(dates[cursorIdx]!) : null;
+	const cursorDateValue = cursorIdx >= 0 ? dates[cursorIdx] : undefined;
+	const cursorX = cursorDateValue !== undefined ? toX(cursorDateValue) : null;
 	const resolvedCursorIdx = cursorIdx >= 0 ? cursorIdx : Math.max(0, dates.length - 1);
 
 	const svgElement = (
@@ -420,16 +422,14 @@ export function BacktestDivergencePanel({
 	}, [analysis?.aligned_series, benchMap]);
 
 	const zoomCalendarData = useMemo(() => {
-		const indices = fullCalendarData.dates
-			.map((d, idx) => ({ d, idx }))
-			.filter(({ d }) => (!zoomStart || d >= zoomStart) && (!zoomEnd || d <= zoomEnd))
-			.map(({ idx }) => idx);
-		const target = indices.length > 0 ? indices : fullCalendarData.dates.map((_, idx) => idx);
+		const indexedDates = fullCalendarData.dates.map((d, idx) => ({ d, idx }));
+		const filtered = indexedDates.filter(({ d }) => (!zoomStart || d >= zoomStart) && (!zoomEnd || d <= zoomEnd));
+		const target = filtered.length > 0 ? filtered : indexedDates;
 		return {
-			dates: target.map((i) => fullCalendarData.dates[i]!),
-			baselineVals: target.map((i) => fullCalendarData.baselineVals[i] ?? null),
-			variantVals: target.map((i) => fullCalendarData.variantVals[i] ?? null),
-			benchmarkVals: target.map((i) => fullCalendarData.benchmarkVals[i] ?? null),
+			dates: target.map(({ d }) => d),
+			baselineVals: target.map(({ idx }) => fullCalendarData.baselineVals[idx] ?? null),
+			variantVals: target.map(({ idx }) => fullCalendarData.variantVals[idx] ?? null),
+			benchmarkVals: target.map(({ idx }) => fullCalendarData.benchmarkVals[idx] ?? null),
 		};
 	}, [fullCalendarData, zoomEnd, zoomStart]);
 
@@ -453,17 +453,21 @@ export function BacktestDivergencePanel({
 								: (analysis?.summary_sentence ?? "未检测到显著分歧。")}
 					</p>
 				</div>
-				{analysis && !analysis.is_coincident && analysis.first_divergence_date && (
-					<Button
-						type="button"
-						size="xs"
-						variant="outline"
-						data-testid="divergence-jump-first-day"
-						onClick={() => onJumpToDate(analysis.first_divergence_date!)}
-					>
-						定位首分歧日 {analysis.first_divergence_date}
-					</Button>
-				)}
+				{(() => {
+					const firstDivDate = analysis && !analysis.is_coincident ? analysis.first_divergence_date : null;
+					if (!firstDivDate) return null;
+					return (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="divergence-jump-first-day"
+							onClick={() => onJumpToDate(firstDivDate)}
+						>
+							定位首分歧日 {firstDivDate}
+						</Button>
+					);
+				})()}
 			</header>
 
 			{divergenceQuery.isError && (

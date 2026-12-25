@@ -14,7 +14,9 @@ from ditto_data.errors.network import (
     SourceFetchError,
     SourceRateLimitError,
 )
-from ditto_data.ingestion.fetchers._common import _query_range_with_bisection
+from ditto_data.ingestion.fetchers._fetcher_primitives import (
+    _query_range_with_bisection,
+)
 from ditto_data.ingestion.fetchers.cn_macro import fetch_cn_macro_series_range
 from ditto_data.ingestion.guards import DEFAULT_PROVIDER_PAGE_CAPS
 from ditto_data.services.market_adjustment import apply_lake_adjustment

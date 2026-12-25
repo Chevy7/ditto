@@ -13,7 +13,7 @@ from ditto_data.services.market_types import AdjType
 from ditto_features.market_context.contracts import MarketRegimeInput
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.market_context import (
     MarketContextFacts,
     MarketContextMetric,

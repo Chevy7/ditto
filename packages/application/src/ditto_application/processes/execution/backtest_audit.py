@@ -40,7 +40,7 @@ from ditto_platform.foundation import (
     json_loads,
     logger,
 )
-from ditto_platform.foundation.util.io import sha256_file
+from ditto_platform.foundation.primitives.io import sha256_file
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.artifact_evidence import (

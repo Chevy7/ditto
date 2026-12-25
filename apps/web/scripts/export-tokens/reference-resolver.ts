@@ -174,10 +174,12 @@ export function resolveThemeOverrides(
 		const resolved = resolveParsedValue(parsed, token, refMap, resolvedMap);
 
 		const themeKey = token.selector;
-		if (!result.has(themeKey)) {
-			result.set(themeKey, new Map());
+		let themeMap = result.get(themeKey);
+		if (!themeMap) {
+			themeMap = new Map();
+			result.set(themeKey, themeMap);
 		}
-		result.get(themeKey)!.set(dtcgPath, resolved);
+		themeMap.set(dtcgPath, resolved);
 	}
 
 	return result;

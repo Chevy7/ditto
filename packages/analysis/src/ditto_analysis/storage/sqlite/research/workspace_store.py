@@ -8,6 +8,21 @@ from datetime import datetime
 from typing import cast
 
 from ditto_platform.foundation import SQLiteClient, format_utc_iso
+from ditto_platform.foundation.storage.row_codec import (
+    row_float as _req_float,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_int as _req_int,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_opt_float as _opt_float,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_opt_str as _opt_str,
+)
+from ditto_platform.foundation.storage.row_codec import (
+    row_str as _req_str,
+)
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_analysis.errors import AnalysisError
@@ -44,117 +59,118 @@ def _decode_ticker(raw: object) -> str:
     return "" if text.startswith("UNKNOWN:") else text
 
 
-def _opt_str(value: object) -> str | None:
-    if value is None:
-        return None
-    return str(value)
-
-
-def _opt_float(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return float(str(value))
-
-
-def _req_int(value: object) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return int(str(value))
-
-
-def _req_float(value: object) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return float(str(value))
-
-
 def _row_to_study_draft(row: Mapping[str, object]) -> ResearchStudyDraftRecord:
-    return ResearchStudyDraftRecord(
-        study_id=str(row["study_id"]),
-        preset_key=str(row["preset_key"]),
-        formula=str(row["formula"]),
-        universe_scope=str(row["universe_scope"]),
-        date_start=str(row["date_start"]),
-        date_end=str(row["date_end"]),
-        cost_bps=_req_float(row["cost_bps"]),
-        question_type=cast(StudyQuestionType, str(row["question_type"])),
-        regime_highlight=_opt_str(row["regime_highlight"]),
-        validation_scope=cast(StudyValidationScope, str(row["validation_scope"])),
-        ablated_months_json=str(row["ablated_months_json"]),
-        observation_months_json=str(row["observation_months_json"]),
-        active_month=_opt_str(row["active_month"]),
-        trial_max_weight=_opt_float(row["trial_max_weight"]),
-        checked_at=_opt_str(row["checked_at"]),
-        origin_snapshot_json=str(row["origin_snapshot_json"]),
-        updated_at=datetime.fromisoformat(str(row["updated_at"])),
-    )
+    try:
+        return ResearchStudyDraftRecord(
+            study_id=_req_str(row["study_id"]),
+            preset_key=_req_str(row["preset_key"]),
+            formula=_req_str(row["formula"]),
+            universe_scope=_req_str(row["universe_scope"]),
+            date_start=_req_str(row["date_start"]),
+            date_end=_req_str(row["date_end"]),
+            cost_bps=_req_float(row["cost_bps"]),
+            question_type=cast(StudyQuestionType, _req_str(row["question_type"])),
+            regime_highlight=_opt_str(row["regime_highlight"]),
+            validation_scope=cast(
+                StudyValidationScope, _req_str(row["validation_scope"])
+            ),
+            ablated_months_json=_req_str(row["ablated_months_json"]),
+            observation_months_json=_req_str(row["observation_months_json"]),
+            active_month=_opt_str(row["active_month"]),
+            trial_max_weight=_opt_float(row["trial_max_weight"]),
+            checked_at=_opt_str(row["checked_at"]),
+            origin_snapshot_json=_req_str(row["origin_snapshot_json"]),
+            updated_at=datetime.fromisoformat(_req_str(row["updated_at"])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResearchWorkspaceStorageError(
+            f"Corrupt research_study_draft row: {exc}"
+        ) from exc
 
 
 def _row_to_falsified_hypothesis(
     row: Mapping[str, object],
 ) -> FalsifiedHypothesisRecord:
-    return FalsifiedHypothesisRecord(
-        hypothesis_id=str(row["hypothesis_id"]),
-        formula=str(row["formula"]),
-        universe_scope=str(row["universe_scope"]),
-        evidence_summary=str(row["evidence_summary"]),
-        archived_date=str(row["archived_date"]),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-    )
+    try:
+        return FalsifiedHypothesisRecord(
+            hypothesis_id=_req_str(row["hypothesis_id"]),
+            formula=_req_str(row["formula"]),
+            universe_scope=_req_str(row["universe_scope"]),
+            evidence_summary=_req_str(row["evidence_summary"]),
+            archived_date=_req_str(row["archived_date"]),
+            created_at=datetime.fromisoformat(_req_str(row["created_at"])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResearchWorkspaceStorageError(
+            f"Corrupt falsified_hypothesis row: {exc}"
+        ) from exc
 
 
 def _row_to_comparison_evidence(
     row: Mapping[str, object],
 ) -> SavedComparisonEvidenceRecord:
-    return SavedComparisonEvidenceRecord(
-        evidence_id=str(row["evidence_id"]),
-        baseline_run_id=str(row["baseline_run_id"]),
-        variant_run_id=str(row["variant_run_id"]),
-        active_tab=str(row["active_tab"]),
-        cursor_date=_opt_str(row["cursor_date"]),
-        zoom_start=_opt_str(row["zoom_start"]),
-        zoom_end=_opt_str(row["zoom_end"]),
-        snapshot_readings_json=str(row["snapshot_readings_json"]),
-        user_judgment=(
-            str(row["user_judgment"]) if row["user_judgment"] is not None else ""
-        ),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-    )
+    try:
+        return SavedComparisonEvidenceRecord(
+            evidence_id=_req_str(row["evidence_id"]),
+            baseline_run_id=_req_str(row["baseline_run_id"]),
+            variant_run_id=_req_str(row["variant_run_id"]),
+            active_tab=_req_str(row["active_tab"]),
+            cursor_date=_opt_str(row["cursor_date"]),
+            zoom_start=_opt_str(row["zoom_start"]),
+            zoom_end=_opt_str(row["zoom_end"]),
+            snapshot_readings_json=_req_str(row["snapshot_readings_json"]),
+            user_judgment=_opt_str(row["user_judgment"]) or "",
+            created_at=datetime.fromisoformat(_req_str(row["created_at"])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResearchWorkspaceStorageError(
+            f"Corrupt comparison_evidence row: {exc}"
+        ) from exc
 
 
 def _row_to_private_note(row: Mapping[str, object]) -> PrivateResearchNoteRecord:
-    return PrivateResearchNoteRecord(
-        note_id=str(row["note_id"]),
-        snapshot_as_of_date=str(row["snapshot_as_of_date"]),
-        subject_type=str(row["subject_type"]),
-        subject_id=str(row["subject_id"]),
-        content=str(row["content"]),
-        updated_at=datetime.fromisoformat(str(row["updated_at"])),
-    )
+    try:
+        return PrivateResearchNoteRecord(
+            note_id=_req_str(row["note_id"]),
+            snapshot_as_of_date=_req_str(row["snapshot_as_of_date"]),
+            subject_type=_req_str(row["subject_type"]),
+            subject_id=_req_str(row["subject_id"]),
+            content=_req_str(row["content"]),
+            updated_at=datetime.fromisoformat(_req_str(row["updated_at"])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResearchWorkspaceStorageError(
+            f"Corrupt private_research_note row: {exc}"
+        ) from exc
 
 
 def _row_to_blind_replay(row: Mapping[str, object]) -> BlindReplaySessionRecord:
-    raw_caliber = _opt_str(row["judgment_caliber"])
-    caliber = cast(BlindReplayCaliber, raw_caliber) if raw_caliber is not None else None
-    return BlindReplaySessionRecord(
-        session_id=str(row["session_id"]),
-        account_id=str(row["account_id"]),
-        trade_ref=str(row["trade_ref"]),
-        instrument_id=_req_int(row["instrument_id"]),
-        ticker=_decode_ticker(row["ticker"]),
-        entry_bar_index=_req_int(row["entry_bar_index"]),
-        replay_seen_watermark=_req_int(row["replay_seen_watermark"]),
-        step_drafts_json=str(row["step_drafts_json"]),
-        locked_decision_json=_opt_str(row["locked_decision_json"]),
-        judgment_caliber=caliber,
-        revealed_outcome_json=_opt_str(row["revealed_outcome_json"]),
-        bars_snapshot_json=str(row["bars_snapshot_json"]),
-        attempt_number=_req_int(row["attempt_number"]),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-        updated_at=datetime.fromisoformat(str(row["updated_at"])),
-    )
+    try:
+        raw_caliber = _opt_str(row["judgment_caliber"])
+        caliber = (
+            cast(BlindReplayCaliber, raw_caliber) if raw_caliber is not None else None
+        )
+        return BlindReplaySessionRecord(
+            session_id=_req_str(row["session_id"]),
+            account_id=_req_str(row["account_id"]),
+            trade_ref=_req_str(row["trade_ref"]),
+            instrument_id=_req_int(row["instrument_id"]),
+            ticker=_decode_ticker(row["ticker"]),
+            entry_bar_index=_req_int(row["entry_bar_index"]),
+            replay_seen_watermark=_req_int(row["replay_seen_watermark"]),
+            step_drafts_json=_req_str(row["step_drafts_json"]),
+            locked_decision_json=_opt_str(row["locked_decision_json"]),
+            judgment_caliber=caliber,
+            revealed_outcome_json=_opt_str(row["revealed_outcome_json"]),
+            bars_snapshot_json=_req_str(row["bars_snapshot_json"]),
+            attempt_number=_req_int(row["attempt_number"]),
+            created_at=datetime.fromisoformat(_req_str(row["created_at"])),
+            updated_at=datetime.fromisoformat(_req_str(row["updated_at"])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResearchWorkspaceStorageError(
+            f"Corrupt blind_replay_session row: {exc}"
+        ) from exc
 
 
 class SqliteResearchWorkspaceStore:

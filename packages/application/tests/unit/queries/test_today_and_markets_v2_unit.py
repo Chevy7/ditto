@@ -1495,7 +1495,7 @@ def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
     """get_instrument_master / load_instrument_master never open raw sqlite3."""
     from unittest.mock import MagicMock
 
-    from ditto_application.queries._lake_helpers import (
+    from ditto_application.queries._lake_frames import (
         get_instrument_master,
         load_instrument_master,
     )

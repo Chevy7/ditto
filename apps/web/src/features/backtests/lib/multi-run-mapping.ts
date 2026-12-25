@@ -22,7 +22,7 @@ const RUN_COLOR_TOKENS = [
 	"--chart-run-8",
 ] as const;
 
-const RUN_LINE_STYLES: readonly CockpitLineStyle[] = ["solid", "dashed", "dotted"];
+const RUN_LINE_STYLES: readonly [CockpitLineStyle, ...CockpitLineStyle[]] = ["solid", "dashed", "dotted"];
 
 export const MAX_COMPARE_RUNS = RUN_COLOR_TOKENS.length;
 
@@ -31,7 +31,7 @@ export function runColor(index: number): string {
 }
 
 export function runLineStyle(index: number): CockpitLineStyle {
-	return RUN_LINE_STYLES[index % RUN_LINE_STYLES.length]!;
+	return RUN_LINE_STYLES[index % RUN_LINE_STYLES.length] ?? RUN_LINE_STYLES[0];
 }
 
 export type RunNavInput = {
@@ -82,11 +82,11 @@ export function multiRunSeries(
 		const validDateSets = runs
 			.map((run) => new Set(run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0).map((pt) => pt.tradeDate)))
 			.filter((set) => set.size > 0);
-		if (validDateSets.length >= 2) {
-			const [firstSet, ...restSets] = validDateSets;
-			const common = [...firstSet!].filter((d) => restSets.every((s) => s.has(d))).sort();
-			if (common.length > 0) {
-				effectiveRebaseDate = common[0]!;
+		const [firstSet, ...restSets] = validDateSets;
+		if (firstSet && restSets.length >= 1) {
+			const common = [...firstSet].filter((d) => restSets.every((s) => s.has(d))).sort();
+			if (common[0] !== undefined) {
+				effectiveRebaseDate = common[0];
 			}
 		}
 	}
@@ -94,9 +94,10 @@ export function multiRunSeries(
 	const normalized = runs.map((run) => {
 		if (!useBase100) return normalizedNavPoints(run.nav);
 		const valid = run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0);
-		if (valid.length === 0) return [];
+		const firstValid = valid[0];
+		if (!firstValid) return [];
 		const anchor =
-			(effectiveRebaseDate ? valid.find((pt) => pt.tradeDate >= effectiveRebaseDate) : valid[0]) ?? valid[0]!;
+			(effectiveRebaseDate ? valid.find((pt) => pt.tradeDate >= effectiveRebaseDate) : firstValid) ?? firstValid;
 		return valid.map<CockpitBar>((pt) => ({
 			time: dateToUnix(pt.tradeDate),
 			close: (pt.nav * 100) / anchor.nav,
@@ -106,21 +107,23 @@ export function multiRunSeries(
 
 	const unionTimes = [...new Set(normalized.flat().map((bar) => bar.time))].sort((left, right) => left - right);
 	const aligned = normalized.map((bars) => {
-		if (bars.length === 0) return bars;
+		const firstBar = bars[0];
+		const lastBar = bars.at(-1);
+		if (!firstBar || !lastBar) return bars;
 		const byTime = new Map(bars.map((bar) => [bar.time, bar]));
-		const first = bars[0]!.time;
-		const last = bars[bars.length - 1]!.time;
+		const first = firstBar.time;
+		const last = lastBar.time;
 		return unionTimes
 			.filter((time) => time >= first && time <= last)
 			.map((time) => byTime.get(time) ?? { time, close: null, volume: null });
 	});
 
-	return aligned.map((bars, index) => {
-		const slot = runs[index]!.slot ?? index;
+	return runs.map((run, index) => {
+		const slot = run.slot ?? index;
 		return {
-			id: runs[index]!.runId,
-			label: runs[index]!.label ?? runs[index]!.runId,
-			bars,
+			id: run.runId,
+			label: run.label ?? run.runId,
+			bars: aligned[index] ?? [],
 			color: runColor(slot),
 			lineStyle: runLineStyle(slot),
 			format: useBase100 ? formatBase100 : formatNav,
@@ -141,15 +144,19 @@ export function variantMinusBaselinePointSeries(
 		variantNav.filter((p) => Number.isFinite(p.nav) && p.nav > 0).map((p) => [p.tradeDate, p.nav]),
 	);
 	const commonDates = [...baseMap.keys()].filter((d) => varMap.has(d)).sort();
-	if (commonDates.length === 0) return [];
-	const anchorDate = (rebaseDate ? commonDates.find((d) => d >= rebaseDate) : commonDates[0]) ?? commonDates[0]!;
+	const firstCommonDate = commonDates[0];
+	if (!firstCommonDate) return [];
+	const anchorDate = (rebaseDate ? commonDates.find((d) => d >= rebaseDate) : firstCommonDate) ?? firstCommonDate;
 	const base0 = baseMap.get(anchorDate);
 	const var0 = varMap.get(anchorDate);
 	if (!base0 || !var0) return [];
-	return commonDates.map((d) => {
-		const b100 = (baseMap.get(d)! / base0) * 100;
-		const v100 = (varMap.get(d)! / var0) * 100;
-		return { time: dateToUnix(d), close: v100 - b100, volume: null };
+	return commonDates.flatMap((d) => {
+		const baseVal = baseMap.get(d);
+		const varVal = varMap.get(d);
+		if (baseVal === undefined || varVal === undefined) return [];
+		const b100 = (baseVal / base0) * 100;
+		const v100 = (varVal / var0) * 100;
+		return [{ time: dateToUnix(d), close: v100 - b100, volume: null }];
 	});
 }
 
@@ -202,11 +209,14 @@ export function computeIntervalComparison(
 	if (!varStart || !varEnd || varSlice.length < 2) missingParts.push("变体在所选区间内缺端点");
 
 	const alignedEndpoints =
-		Boolean(baseStart && baseEnd && varStart && varEnd) &&
+		baseStart !== undefined &&
+		baseEnd !== undefined &&
+		varStart !== undefined &&
+		varEnd !== undefined &&
 		baseSlice.length >= 2 &&
 		varSlice.length >= 2 &&
-		baseStart!.tradeDate === varStart!.tradeDate &&
-		baseEnd!.tradeDate === varEnd!.tradeDate;
+		baseStart.tradeDate === varStart.tradeDate &&
+		baseEnd.tradeDate === varEnd.tradeDate;
 
 	if (
 		baseStart &&

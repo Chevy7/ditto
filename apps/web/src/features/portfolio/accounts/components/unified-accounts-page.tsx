@@ -369,12 +369,14 @@ export function UnifiedAccountsPage({
 		if (autoLandedRef.current || activeTab !== undefined || userSelectedTab) return;
 		if (manualAccountsQuery.isLoading || paperAccountsQuery.isLoading) return;
 		autoLandedRef.current = true;
-		if (realManualAccounts.length > 0) {
+		const firstManual = realManualAccounts[0];
+		const firstPaper = paperAccounts[0];
+		if (firstManual) {
 			setInternalTab("manual");
-			if (!selectedManualAccountId) setSelectedManualAccountId(realManualAccounts[0]!.account_id);
-		} else if (paperAccounts.length > 0) {
+			if (!selectedManualAccountId) setSelectedManualAccountId(firstManual.account_id);
+		} else if (firstPaper) {
 			setInternalTab("paper");
-			if (!selectedPaperAccountId) setSelectedPaperAccountId(paperAccounts[0]!.account_id);
+			if (!selectedPaperAccountId) setSelectedPaperAccountId(firstPaper.account_id);
 		}
 	}, [
 		activeTab,

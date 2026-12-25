@@ -18,7 +18,7 @@ from typing import Any
 
 from ditto_platform.foundation._loguru_facade import logger as _logger
 from ditto_platform.foundation.config.environment import Environment
-from ditto_platform.foundation.util.json_codec import json_dumps
+from ditto_platform.foundation.primitives.json_codec import json_dumps
 
 from .config import ObservabilityConfig
 
