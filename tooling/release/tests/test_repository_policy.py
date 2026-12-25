@@ -86,8 +86,11 @@ def _assert_ci_quick_and_deep_hygiene(
     assert jobs["security-quick"]["permissions"] == {"contents": "read"}
     assert "upload-artifact" not in str(jobs["web-build"]["steps"])
     assert jobs["web-quality"]["steps"][0]["with"]["fetch-depth"] == 0
-    rp_steps = str(jobs["repository-policy"]["steps"])
-    assert jobs["repository-policy"]["steps"][0]["with"]["fetch-depth"] == 0
+    rp_steps_list = jobs["repository-policy"]["steps"]
+    rp_steps = str(rp_steps_list)
+    assert rp_steps_list[0]["with"]["fetch-depth"] == 0
+    assert rp_steps_list[-1]["name"] == "Upload tested commit evidence"
+    assert rp_steps_list[-1]["with"].get("overwrite") is True
     assert "tooling.ci.gitleaksignore --require-full-history" in rp_steps
     assert 'git diff --check "$base" "$GITHUB_SHA"' in rp_steps
     e2e_s = str(djobs["system-e2e"]["steps"])
@@ -102,11 +105,20 @@ def _assert_ci_quick_and_deep_hygiene(
         g.name for g in SYSTEM_E2E_GROUPS
     ]
     assert "--group" in e2e_s
-    assert "system-e2e-manifest-" in e2e_s
+    e2e_att = "${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}"
+    assert f"system-e2e-manifest-{e2e_att}" in e2e_s
+    assert f"system-e2e-manifest-debug-{e2e_att}" in e2e_s
     assert "if-no-files-found" in e2e_s
     sev = djobs["system-e2e-verify"]
     assert set(sev["needs"]) >= {"repository-policy", "system-e2e"}
+    sev_dl = next(
+        s
+        for s in sev["steps"]
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    )
+    assert sev_dl["with"].get("merge-multiple") is False
     assert "tooling.ci.system_e2e_groups verify" in str(sev["steps"])
+    assert "--attempts-dir" in str(sev["steps"])
     cap_s = str(djobs["backend-capacity"]["steps"])
     assert "pytest -m capacity" in cap_s
     assert "tooling.quality.required_suite_evidence" in cap_s
@@ -145,6 +157,17 @@ def test_ci_and_deep_ci_gate_wiring_and_job_dependencies() -> None:
             if n in {"system-e2e", "container-smoke"}:
                 assert "deep-web-build" in ns
     _assert_ci_quick_and_deep_hygiene(jobs, djobs)
+    for wf_name in ("ci.yml", "deep-ci.yml", "security.yml"):
+        for jname, job in _wf(wf_name)["jobs"].items():
+            for step in job.get("steps", ()):
+                if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                    w = step.get("with", {})
+                    aname = str(w.get("name", ""))
+                    rerun_safe = (
+                        "${{ github.run_attempt }}" in aname
+                        or w.get("overwrite") is True
+                    )
+                    assert rerun_safe, f"{wf_name}:{jname}:{aname} is not rerun-safe"
 
 
 def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
@@ -152,11 +175,25 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
     assert jobs["backend-shards"]["strategy"]["matrix"]["index"] == [0, 1, 2, 3, 4, 5]
     be_s = str(jobs["backend-tests"]["steps"])
     be_req = (
-        "--count 6|tooling.quality.coverage_gate|required_suite_evidence|"
-        "--pit-marker|test_openapi_conformance.py|junit-snapshot.xml|"
-        "--marker snapshot|markers.json"
+        "--count 6|--attempts-dir|tooling.quality.coverage_gate|"
+        "required_suite_evidence|--pit-marker|--contract-conformance|"
+        "junit-snapshot.xml|--marker snapshot|markers.json"
     )
     assert all(f in be_s for f in be_req.split("|"))
+    assert "test_openapi_conformance.py" not in be_s
+    be_dl = next(
+        s
+        for s in jobs["backend-tests"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    )
+    assert be_dl["with"].get("merge-multiple") is False
+    bs_upload = next(
+        s
+        for s in jobs["backend-shards"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert bs_upload.get("if") == "${{ success() }}"
+    assert "-a${{ github.run_attempt }}" in bs_upload["with"]["name"]
     assert "task test -- --snapshot" not in be_s
     assert ("backend-capacity-" in be_s, "slow_test_gate" in be_s) == (False, False)
     gs_s = str(jobs["golden-snapshot"]["steps"])
@@ -187,10 +224,10 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
             "--junitxml=",
             "tooling.quality.required_suite_evidence",
             "--junit-file",
-            "test_openapi_conformance.py",
-            "test_validation_error_compatibility.py",
+            "--contract-conformance",
         )
     )
+    assert "test_openapi_conformance.py" not in ac_s
     assert "tooling.release.compatibility_policy" in _cmd(
         tasks["cohort-compatibility-check"]
     )
@@ -202,6 +239,9 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
         for f in (
             "test:coverage:shard",
             "verify-web-shards.mjs record",
+            "--results-file",
+            "summarize-web-shard-failures.mjs",
+            "web-shard-debug-",
             "--blobs-dir apps/web/.vitest-reports",
             "--manifests-dir apps/web/.vitest-manifests",
         )
@@ -211,15 +251,24 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
         for s in jobs["web-shards"]["steps"]
         if str(s.get("uses", "")).startswith("actions/upload-artifact@")
     )
+    assert ws_upload.get("if") == "${{ success() }}"
+    assert "-a${{ github.run_attempt }}" in ws_upload["with"]["name"]
     assert ws_upload["with"].get("include-hidden-files") is True
     assert ws_upload["with"].get("if-no-files-found") == "error"
     assert set(jobs["web-quality"]["needs"]) >= {"repository-policy", "web-shards"}
+    wq_dl = next(
+        s
+        for s in jobs["web-quality"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    )
+    assert wq_dl["with"].get("merge-multiple") is False
     web_s = str(jobs["web-quality"]["steps"])
     assert all(
         f in web_s
         for f in (
             "tooling.quality.coverage_gate",
             "verify-web-shards.mjs verify-shards",
+            "--attempts-dir",
             "--blobs-dir apps/web/.vitest-reports",
             "--manifests-dir apps/web/.vitest-manifests",
             "test:coverage:merge",

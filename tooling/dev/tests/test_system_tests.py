@@ -465,7 +465,9 @@ def test_system_e2e_groups_partition_isolation_and_fail_fast_annotations(
         "lanes": ["primary"],
         "passed": ["primary"],
         "project": "chromium",
+        "run_attempt": 1,
         "schema": "ditto.system-e2e-group.v1",
+        "status": "passed",
         "workers": 1,
     }
     # If _prepare_web_build raises, reserved ports must be released from _RESERVED.
@@ -568,3 +570,13 @@ def test_system_tests_consumes_local_concurrency_budget_and_preserves_group_isol
     assert len(outcomes) == 1
     assert outcomes[0].error is None
     assert seen_isolate == [True]
+
+    # GITHUB_RUN_ATTEMPT propagates into group manifest and invalid values fail closed.
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    assert st.main(["--group", "primary", "--commit", "cafebabe"]) == 0
+    manifest = json.loads(
+        (fr / "build/system-e2e/manifest-primary.json").read_text("utf-8")
+    )
+    assert manifest["run_attempt"] == 2
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "bad")
+    assert st.main(["--group", "primary", "--commit", "cafebabe"]) == 1
