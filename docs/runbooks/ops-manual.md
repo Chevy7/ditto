@@ -1,6 +1,6 @@
 # Ditto 项目运维手册
 
-**最后更新：2026-12-24**
+**最后更新：2026-12-25**
 
 > 本文档覆盖单进程本地优先架构与五域存储布局（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) / [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）：`uv` + `pnpm 10` + `Node 24` 工具链、Granian `--workers 1` 单进程服务（`ditto serve`）、嵌入式 APScheduler 3.11 调度器、五域三纯净 SQLite `PRAGMA user_version` 顺序迁移器，以及分级核心热备与 `/system` 原生可观测性闭环。
 
@@ -40,8 +40,9 @@ task check                     # 全栈快速质量门禁
 | `task arch-check` | 原生 `tach` 模块边界 + 包卫生 + 架构异味检查 |
 | `task pit` | Point-in-Time 防前视哨兵测试集 |
 | `task deploy-macos -- --mode precheck --release-dir <dir>` | Mac mini 常驻部署只读预检、可验证切版（`cutover --yes`）与防盲退回滚（`rollback --yes`） |
+| `task verify-macos [-- --receipt <path>]` | 本机切版候选 SHA 原生平台专项验收（单线程数值库 + 独立临时隔离目录，顺序实跑 `platform-native-test`、`platform-backend-unit`、`platform-api-smoke` 与 WebKit `today-markets-v2` 并落盘回执） |
 | `uv run --no-sync ditto ops reset-trial-counters --yes` | 封板/发版前显式归零开发期 DSR 试验计数与去重表（自动留存归零前 `core` 热备快照与审计日志） |
-| `task verify-push -- --full` | 发布前/游离发布检出完整验收阶梯（须核对输出实际执行 `$ task check`、`$ task test-system`、`$ task pit`，不可只看退出码 0；空 diff 不带 `-- --full` 时会提示 `no checks were run`） |
+| `task verify-push -- --full` | 发布前/游离发布检出完整三阶段验收阶梯（须核对输出实际执行 `$ task check-static`、`$ task check-tests -- --include-pit`、`$ task test-system`，不可只看退出码 0；空 diff 不带 `-- --full` 时会提示 `no checks were run`） |
 | `task clean` | 清理本地测试与构建缓存 |
 
 ---
