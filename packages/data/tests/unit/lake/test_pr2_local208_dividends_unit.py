@@ -58,7 +58,7 @@ def _seed_stock(store: ReferenceStore, iid: int, ts_code: str) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=iid,
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=f"Stock-{iid}",
                 asset_class="stock",
@@ -200,7 +200,7 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
 
     res = resolve_implemented_dividends(pl.DataFrame(rows))
     by_key = {(row["ticker"], row["ex_date"]): row for row in res.frame.to_dicts()}
-    conflict_keys = {(c.ts_code, c.ex_date) for c in res.unresolved_conflicts}
+    conflict_keys = {(c.ticker, c.ex_date) for c in res.unresolved_conflicts}
 
     # Every one of the 19 groups is either cleanly resolved (1 row) or explicitly
     # recorded as excluded_unruled (300325.SZ).
@@ -318,7 +318,7 @@ def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
     res = resolve_implemented_dividends(ambiguous)
     assert res.frame.is_empty()
     assert len(res.unresolved_conflicts) == 1
-    assert res.unresolved_conflicts[0].ts_code == "600999.SH"
+    assert res.unresolved_conflicts[0].ticker == "600999.SH"
 
     # Unruled distinct non-null period rows (e.g. annual + Q1) sum cleanly (Rule 3).
     distinct_periods = ambiguous.with_columns(
@@ -511,7 +511,7 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
     recs = adapter.fetch_capital_changes(symbols)
     assert [len(b) for b in batches_seen] == [75, 5]
     # Only category_raw == 1 is retained (category 5 filtered out).
-    assert all(r.ts_code == "600519.SH" and r.cash_per_10_shares == 250.0 for r in recs)
+    assert all(r.ticker == "600519.SH" and r.cash_per_10_shares == 250.0 for r in recs)
 
     # Reconcile: 1 matched, 1 exempted, 1 cash mismatch, 1 missing in Tushare.
     exempt_code, exempt_date = next(
@@ -527,22 +527,22 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
     )
     tdx_records = (
         EldtxCapitalChangeRecord(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             ex_date=date(2026, 6, 20),
             cash_per_10_shares=250.0,
         ),
         EldtxCapitalChangeRecord(
-            ts_code=exempt_code,
+            ticker=exempt_code,
             ex_date=exempt_date,
             cash_per_10_shares=4.85,  # differs, but exempted
         ),
         EldtxCapitalChangeRecord(
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             ex_date=date(2026, 6, 20),
             cash_per_10_shares=8.0,  # unexempt mismatch vs 5.0/10sh!
         ),
         EldtxCapitalChangeRecord(
-            ts_code="000002.SZ",
+            ticker="000002.SZ",
             ex_date=date(2026, 6, 20),
             cash_per_10_shares=3.5,  # missing in Tushare!
         ),
@@ -556,7 +556,7 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
     assert report.passed is False
     assert report.matched_count == 1
     assert report.exempted_count == 1
-    kinds = {(d.ts_code, d.kind) for d in report.discrepancies}
+    kinds = {(d.ticker, d.kind) for d in report.discrepancies}
     assert kinds == {
         ("000001.SZ", "cash_mismatch"),
         ("000002.SZ", "missing_in_tushare"),
@@ -591,7 +591,7 @@ def test_correctness_ruling_visibility_fails_closed_on_missing_calendar_and_none
 
     weekend_ruling = {
         ("001323.SZ", date(2025, 6, 9)): DividendRuling(
-            ts_code="001323.SZ",
+            ticker="001323.SZ",
             ex_date=date(2025, 6, 9),
             action="inject_missing",
             cash_div_tax=1.0,

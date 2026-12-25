@@ -481,8 +481,7 @@ def workbench_rerun_pin(
         or inputs is None
         or inputs.strategy_id != record.strategy_id
         or inputs.metadata.get("input_status") != "ready"
-        or inputs.metadata.get("purpose")
-        not in ("ordinary_backtest", "historical_reconstruction")
+        or inputs.metadata.get("purpose") != "ordinary_backtest"
         or config.get("resume_from_run_id")
         or config.get("research_snapshot_id")
         or "data_catalog_identities" in config
@@ -496,7 +495,7 @@ def workbench_rerun_pin(
         or not isinstance(data_version, str)
         or (
             re.fullmatch(r"[a-f0-9]{64}", data_version) is None
-            and re.fullmatch(r"lake-v2:[a-z0-9_]+:gen-[0-9]+", data_version) is None
+            and re.fullmatch(r"lake:[a-z0-9_]+:gen-[0-9]+", data_version) is None
         )
         or config.get("data_version_id") not in (None, data_version)
     ):

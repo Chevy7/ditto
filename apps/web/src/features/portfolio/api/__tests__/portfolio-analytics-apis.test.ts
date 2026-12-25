@@ -71,7 +71,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
-						data_version_ids: ["lake-v2:eq_bar_daily:g1"],
+						data_version_ids: ["lake:eq_bar_daily:g1"],
 						data_limitations: [],
 						result_id: "manual-history:sha256:all-manual-1",
 						account_id: String(params["accountId"]),
@@ -130,7 +130,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 				end_date: "2026-08-31",
 				knowledge_cutoff: "2026-08-31T15:00:00+08:00",
 				publication_cutoff: "2026-08-31T15:00:00+08:00",
-				data_version_ids: ["lake-v2:eq_bar_daily:g1"],
+				data_version_ids: ["lake:eq_bar_daily:g1"],
 				ledger_event_count: 2,
 				ledger_hash: "account-ledger:sha256:all",
 			},

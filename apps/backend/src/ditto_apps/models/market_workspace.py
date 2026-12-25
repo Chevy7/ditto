@@ -6,21 +6,18 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
+    "BatchUpsertWatchlistItemRequest",
     "BatchUpsertWatchlistRequest",
     "CreateObservationRequest",
     "DualContextCandidateResponse",
     "DualContextPlanProgressResponse",
     "DualContextTemporalTriadResponse",
     "DualContextTodayPlanResponse",
-    "ImportLegacyWatchlistItemRequest",
-    "ImportLegacyWatchlistRequest",
-    "ImportLegacyWatchlistResponse",
     "InstrumentDualContextResponse",
     "InstrumentObservationListResponse",
     "InstrumentObservationResponse",
@@ -70,11 +67,6 @@ class WatchlistItemResponse(BaseModel):
     updated_at: datetime = Field(strict=False)
     today_plan_progress: DualContextPlanProgressResponse | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
-
 
 class WatchlistItemListResponse(BaseModel):
     """List of persisted SQLite watchlist items."""
@@ -97,8 +89,8 @@ class UpsertWatchlistItemRequest(BaseModel):
     invalidation_condition: str = Field(default="", max_length=2000)
 
 
-class ImportLegacyWatchlistItemRequest(BaseModel):
-    """One browser ``localStorage`` watchlist item for idempotent migration."""
+class BatchUpsertWatchlistItemRequest(BaseModel):
+    """One watchlist item entry for batch upsert and sort-order persistence."""
 
     model_config = _REQUEST_CONFIG
 
@@ -116,27 +108,7 @@ class BatchUpsertWatchlistRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    items: list[ImportLegacyWatchlistItemRequest] = Field(min_length=1, max_length=500)
-
-
-class ImportLegacyWatchlistRequest(BaseModel):
-    """Payload for idempotent browser ``localStorage`` -> SQLite migration."""
-
-    model_config = _REQUEST_CONFIG
-
-    items: list[ImportLegacyWatchlistItemRequest] = Field(
-        default_factory=list, max_length=500
-    )
-
-
-class ImportLegacyWatchlistResponse(BaseModel):
-    """Receipt of idempotent legacy watchlist import."""
-
-    model_config = _RESPONSE_CONFIG
-
-    imported_count: int
-    skipped_count: int
-    items: tuple[WatchlistItemResponse, ...]
+    items: list[BatchUpsertWatchlistItemRequest] = Field(min_length=1, max_length=500)
 
 
 class CreateObservationRequest(BaseModel):

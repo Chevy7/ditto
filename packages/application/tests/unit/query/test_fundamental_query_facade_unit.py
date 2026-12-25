@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_kernel.query_clock import QueryClock
@@ -53,7 +52,6 @@ class TestFundamentalQueryFacadeStatements:
         result = facade.get_balance_sheet(
             1,
             date(2024, 1, 15),
-            allow_experimental_data=True,
         )
 
         assert result is not None
@@ -68,7 +66,6 @@ class TestFundamentalQueryFacadeStatements:
         result = facade.get_balance_sheet(
             999,
             date(2024, 1, 15),
-            allow_experimental_data=True,
         )
 
         assert result is None
@@ -78,41 +75,16 @@ class TestFundamentalQueryFacadeStatements:
         stub = _StubFundamentalStore(financial_raw=frame)
         facade = FundamentalQueryFacade(fundamental_store=cast(FundamentalStore, stub))
 
-        inc = facade.get_income_statement(
-            1, date(2024, 1, 15), allow_experimental_data=True
-        )
-        cf = facade.get_cash_flow(1, date(2024, 1, 15), allow_experimental_data=True)
+        inc = facade.get_income_statement(1, date(2024, 1, 15))
+        cf = facade.get_cash_flow(1, date(2024, 1, 15))
 
         assert inc is not None
         assert cf is not None
         assert [c[1]["statement_type"] for c in stub.calls] == ["income", "cashflow"]
 
 
-class TestFundamentalQueryFacadeMaturityGate:
-    """FundamentalQueryFacade explicit dataset maturity read gate."""
-
-    @pytest.mark.parametrize(
-        ("method_name", "dataset_id", "args"),
-        [
-            ("get_cash_flow", "cash_flow", (1, date(2026, 6, 1))),
-            ("get_dividend", "dividend", (1, date(2026, 6, 1))),
-        ],
-    )
-    def test_experimental_datasets_require_explicit_research_opt_in(
-        self,
-        method_name: str,
-        dataset_id: str,
-        args: tuple[object, ...],
-    ) -> None:
-        store = MagicMock(spec=["get_financial_raw", "get_dividend"])
-        facade = FundamentalQueryFacade(fundamental_store=store)
-
-        with pytest.raises(AppQueryError, match="allow_experimental_data=True") as exc:
-            getattr(facade, method_name)(*args)
-
-        store.get_financial_raw.assert_not_called()
-        store.get_dividend.assert_not_called()
-        assert dataset_id in str(exc.value)
+class TestFundamentalQueryFacadeDelegation:
+    """FundamentalQueryFacade direct delegation."""
 
     @pytest.mark.parametrize(
         ("method_name", "stmt_type", "frame"),
@@ -153,7 +125,7 @@ class TestFundamentalQueryFacadeDividendAndActions:
         stub = _StubFundamentalStore(dividend=div)
         facade = FundamentalQueryFacade(fundamental_store=cast(FundamentalStore, stub))
 
-        result = facade.get_dividend(1, date(2024, 1, 15), allow_experimental_data=True)
+        result = facade.get_dividend(1, date(2024, 1, 15))
 
         assert result is not None
         assert len(result) == 1
@@ -168,7 +140,6 @@ class TestFundamentalQueryFacadeDividendAndActions:
             date(2024, 1, 1),
             date(2024, 12, 31),
             as_of_date=date(2024, 6, 30),
-            allow_experimental_data=True,
         )
 
         assert len(result) == 1

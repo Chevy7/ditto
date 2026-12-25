@@ -282,7 +282,7 @@ def test_paper_history_live_fixture_replays_session_bound_series(
             "DITTO_CACHE_ROOT": root / "cache",
             "DITTO_LOG_DIR": root / "logs",
             "SQLITE_PATH": root / "metadata/metadata.sqlite",
-            "DITTO_TRADING_SQLITE_PATH": root / "trading/trading.sqlite",
+            "DITTO_WORKSTATION_SQLITE_PATH": root / "trading/trading.sqlite",
         }.items():
             monkeypatch.setenv(name, str(path))
         monkeypatch.setenv("ENVIRONMENT", "testing")

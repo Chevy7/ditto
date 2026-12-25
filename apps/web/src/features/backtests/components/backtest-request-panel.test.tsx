@@ -26,7 +26,7 @@ const run: BacktestRun = {
 };
 const request = {
 	run_id: run.runId,
-	purpose: "historical_reconstruction",
+	purpose: "ordinary_backtest",
 	start_date: "2014-10-13",
 	end_date: "2014-11-07",
 	initial_cash: 1000000,

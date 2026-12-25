@@ -607,23 +607,21 @@ test.describe
 			}
 		});
 
-		test("persists Stage N3 SQLite Watchlist (import-legacy), personal Calendar event, Observation, Study Draft, Private Note & Blind Replay before restart", async ({
+		test("persists Stage N3 SQLite Watchlist, personal Calendar event, Observation, Study Draft, Private Note & Blind Replay before restart", async ({
 			page,
 			request,
 		}) => {
 			const browserErrors = captureBrowserErrors(page);
 
-			// 1. SQLite Watchlist import-legacy from localStorage
-			await page.addInitScript(() => {
-				if (!window.sessionStorage.getItem("__n3_legacy_seeded")) {
-					window.sessionStorage.setItem("__n3_legacy_seeded", "1");
-					window.localStorage.setItem("ditto.market-watchlist.v1", JSON.stringify([600519]));
-				}
-			});
+			// 1. SQLite Watchlist persisted directly via batch upsert
+			await expectJson(
+				await request.put(`${apiOrigin}/api/v1/markets/watchlist/items`, {
+					headers: contractHeaders,
+					data: { items: [{ instrument_id: 600519, sort_order: 0 }] },
+				}),
+				200,
+			);
 			await page.goto("/markets/watchlist", { waitUntil: "networkidle" });
-			await expect
-				.poll(async () => page.evaluate(() => window.localStorage.getItem("ditto.market-watchlist.v1")))
-				.toBeNull();
 			const wlRes = await expectJson(
 				await request.get(`${apiOrigin}/api/v1/markets/watchlist/items`, { headers: contractHeaders }),
 				200,

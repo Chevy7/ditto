@@ -56,7 +56,6 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardResponse,
 )
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.unit_normalization import pct_to_rate, pct_to_rate_required
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
@@ -71,8 +70,8 @@ def _to_tearsheet_response(
         monthly_returns=[
             MonthlyReturnRowResponse(
                 year=m.year,
-                months={str(k): pct_to_rate(v) for k, v in m.months.items()},
-                ytd_rate=pct_to_rate_required(m.ytd_pct),
+                months={str(k): v for k, v in m.months.items()},
+                ytd_rate=m.ytd_rate,
             )
             for m in ts.monthly_returns
         ],
@@ -164,7 +163,7 @@ async def run_fast_screen(
             total_turnover=res.total_turnover,
             total_fees=res.total_fees,
             total_slippage=res.total_slippage,
-            cost_drag_rate=pct_to_rate_required(res.cost_drag_pct),
+            cost_drag_rate=res.cost_drag_rate,
             adv_capped_orders=res.adv_capped_orders,
             blocked_orders=res.blocked_buys + res.blocked_sells,
             nav_series=list(zip(res.dates, res.nav, strict=True)),
@@ -361,12 +360,8 @@ async def run_walk_forward(
                     test_end=f.test_end,
                     in_sample_sharpe=f.in_sample_sharpe,
                     out_of_sample_sharpe=f.out_of_sample_sharpe,
-                    out_of_sample_annual_return_rate=pct_to_rate_required(
-                        f.out_of_sample_annual_return_pct
-                    ),
-                    out_of_sample_max_drawdown_rate=pct_to_rate_required(
-                        f.out_of_sample_max_drawdown_pct
-                    ),
+                    out_of_sample_annual_return_rate=f.out_of_sample_annual_return_rate,
+                    out_of_sample_max_drawdown_rate=f.out_of_sample_max_drawdown_rate,
                     best_params=dict(f.best_params),
                 )
                 for f in s.folds
@@ -375,7 +370,7 @@ async def run_walk_forward(
             oos_sharpe_median=s.oos_sharpe_median,
             oos_positive_fold_ratio=s.oos_positive_fold_ratio,
             is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
-            combined_oos_return_rate=pct_to_rate_required(s.combined_oos_return_pct),
+            combined_oos_return_rate=s.combined_oos_return_rate,
             combined_oos_sharpe=s.combined_oos_sharpe,
             dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
                 update={

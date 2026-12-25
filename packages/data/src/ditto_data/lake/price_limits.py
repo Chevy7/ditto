@@ -97,14 +97,14 @@ class PriceLimitDivergence:
     """Single row where exchange limit diverged from local rule by > 1 tick."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     trade_date: date
     limit_rule: str
     exchange_up_limit: float
     rule_up_limit: float
 
 
-def normalize_cn_equity_board(raw_market: str | None, ts_code: str) -> BoardCode:
+def normalize_cn_equity_board(raw_market: str | None, ticker: str) -> BoardCode:
     """Normalize raw Tushare/Chinese market label and code prefix to canonical board."""
     cleaned = (raw_market or "").strip()
     mapped = _EXPLICIT_BOARD_MAP.get(cleaned) or _EXPLICIT_BOARD_MAP.get(
@@ -112,7 +112,7 @@ def normalize_cn_equity_board(raw_market: str | None, ts_code: str) -> BoardCode
     )
     if mapped is not None:
         return mapped
-    code = ts_code.strip().upper()
+    code = ticker.strip().upper()
     if code.endswith(".BJ"):
         return "bse"
     if code.startswith(("688", "689")):
@@ -277,7 +277,7 @@ def resolve_stock_limit_rule(
 
 def resolve_etf_limit_rule(
     *,
-    ts_code: str,
+    ticker: str,
     trade_date: date,
     master_limit_pct: float | None,
 ) -> tuple[str, float]:
@@ -292,7 +292,7 @@ def resolve_etf_limit_rule(
     if raw_pct >= _ETF_30PCT_THRESHOLD:
         return "etf_30pct", 0.30
     if raw_pct >= _ETF_20PCT_THRESHOLD:
-        code = ts_code.strip().upper()
+        code = ticker.strip().upper()
         effective_start = STAR_START if code.startswith("588") else CHINEXT_20PCT_START
         if trade_date >= effective_start:
             return "etf_20pct", 0.20
@@ -439,7 +439,7 @@ def _evaluate_stock_limit_row(
             if abs(final_up - rule_up) > tick_float + 1e-9:
                 divergence = PriceLimitDivergence(
                     instrument_id=iid,
-                    ts_code=ticker,
+                    ticker=ticker,
                     trade_date=t_date,
                     limit_rule=rule_name,
                     exchange_up_limit=final_up,
@@ -576,7 +576,7 @@ def _evaluate_etf_limit_row(
         else row.get("limit_pct")
     )
     rule_name, rule_pct = resolve_etf_limit_rule(
-        ts_code=ticker,
+        ticker=ticker,
         trade_date=t_date,
         master_limit_pct=master_pct,
     )
@@ -611,7 +611,7 @@ def _evaluate_etf_limit_row(
             if abs(final_up - rule_up) > tick_float + 1e-9:
                 divergence = PriceLimitDivergence(
                     instrument_id=iid,
-                    ts_code=ticker,
+                    ticker=ticker,
                     trade_date=t_date,
                     limit_rule=rule_name,
                     exchange_up_limit=final_up,

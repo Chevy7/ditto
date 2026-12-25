@@ -1,14 +1,12 @@
 """
 Notification 组件注册 (DI Provider).
 
-提供 AlertManager 及其依赖的 TemplateEngine 和 NotificationSender 实例。
+提供 AlertManager 及其依赖的 NotificationSender 实例。
 """
 
 from __future__ import annotations
 
 import smtplib
-from importlib.resources import files
-from pathlib import Path
 from urllib.parse import urlparse
 
 from dishka import Provider, Scope, provide
@@ -20,7 +18,6 @@ from ditto_platform.services import (
     NotificationSender,
     NotificationSettings,
     TelegramSender,
-    TemplateEngine,
     WebhookSender,
 )
 
@@ -38,39 +35,9 @@ def _mask_webhook_url(url: str) -> str:
 
 
 class NotificationProvider(Provider):
-    """
-    Notification 组件 Provider.
-
-    职责：
-        1. 提供 TemplateEngine
-        2. 提供配置的 NotificationSender 列表
-        3. 提供 AlertManager（组合以上组件）
-
-    模板路径：
-        ditto_apps.registry.infra.notification_templates
-
-    """
+    """Notification 组件 Provider（提供 NotificationSender 列表与 AlertManager）."""
 
     scope = Scope.APP
-
-    @provide
-    def template_engine(self) -> TemplateEngine:
-        """
-        模板引擎（应用级单例）.
-
-        Returns:
-            TemplateEngine: 配置好的模板引擎实例
-
-        """
-        templates = files("ditto_apps.registry.infra.notification_templates")
-        template_path = Path(str(templates))
-
-        logger.debug(
-            "Template engine initialized",
-            path=str(template_path),
-        )
-
-        return TemplateEngine([template_path])
 
     @provide
     def notification_senders(
@@ -150,23 +117,7 @@ class NotificationProvider(Provider):
     @provide
     def alert_manager(
         self,
-        template_engine: TemplateEngine,
         notification_senders: list[NotificationSender],
     ) -> AlertManager:
-        """
-        Alert 管理器（应用级单例）.
-
-        组合 TemplateEngine 和 NotificationSenders 提供通知能力。
-
-        Args:
-            template_engine: 模板引擎
-            notification_senders: 发送器列表
-
-        Returns:
-            AlertManager: Alert 管理器实例
-
-        """
-        return AlertManager(
-            template_engine=template_engine,
-            senders=notification_senders,
-        )
+        """Alert 管理器（应用级单例）。"""
+        return AlertManager(senders=notification_senders)

@@ -81,7 +81,7 @@ class EodSignalItem:
 
     signal_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -1091,7 +1091,7 @@ class SQLiteScreenerStore:
             "candidates": [
                 {
                     "instrument_id": c.instrument_id,
-                    "ts_code": c.ts_code,
+                    "ticker": c.ticker,
                     "name": c.name,
                     "rank": c.rank,
                     "score": c.score,
@@ -1257,7 +1257,7 @@ def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
     candidates = tuple(
         ScreenerCandidate(
             instrument_id=int(cast(int, c["instrument_id"])),
-            ts_code=str(c["ts_code"]),
+            ticker=str(c.get("ticker") or c["ts_code"]),
             name=str(c["name"]),
             rank=int(cast(int, c["rank"])),
             score=float(cast(float | int, c["score"])),
@@ -1401,7 +1401,7 @@ class SQLiteEodSignalStore:
                 {
                     "signal_id": i.signal_id,
                     "instrument_id": i.instrument_id,
-                    "ts_code": i.ts_code,
+                    "ticker": i.ticker,
                     "name": i.name,
                     "direction": i.direction,
                     "target_weight": i.target_weight,
@@ -1529,7 +1529,7 @@ def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackage:
         EodSignalItem(
             signal_id=str(i["signal_id"]),
             instrument_id=int(cast(int, i["instrument_id"])),
-            ts_code=str(i["ts_code"]),
+            ticker=str(i.get("ticker") or i["ts_code"]),
             name=str(i["name"]),
             direction=cast(Literal["buy", "sell", "hold"], str(i["direction"])),
             target_weight=float(cast(float | int, i["target_weight"])),

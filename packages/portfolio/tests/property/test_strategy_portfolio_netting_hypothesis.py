@@ -123,7 +123,7 @@ def test_exact_offsetting_buy_and_sell_produces_zero_net_turnover() -> None:
     assert res.net_turnover == pytest.approx(0.0, abs=1e-12)
     assert res.saved_turnover == pytest.approx(1.6, abs=1e-12)
     assert res.netting_saved_cny == pytest.approx(1_600_000.0, abs=1e-6)
-    assert res.netting_efficiency_pct == pytest.approx(100.0, abs=1e-9)
+    assert res.netting_efficiency_ratio == pytest.approx(1.0, abs=1e-9)
     for detail in res.symbol_details:
         assert detail.net_delta_weight == pytest.approx(0.0, abs=1e-12)
         assert detail.offset_weight == pytest.approx(0.4, abs=1e-12)

@@ -80,7 +80,7 @@ def test_cb_dsl_double_low_and_causal_call_trigger_waiver_pit(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -89,7 +89,7 @@ def test_cb_dsl_double_low_and_causal_call_trigger_waiver_pit(
             ),
             InstrumentMasterRow(
                 instrument_id=5001,
-                ts_code="110099.SH",
+                vendor_code="110099.SH",
                 ticker="110099",
                 name="茅台转债",
                 asset_class="cb",
@@ -279,7 +279,7 @@ def test_joint_cash_backtest_consumes_real_exchange_repo_daily_rates(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -373,7 +373,7 @@ def test_joint_cash_backtest_consumes_real_exchange_repo_daily_rates(
             signal_store=sig_store,
             reference_store=ref_store,
             lake_query=lake_query,
-            strategy_v3_service=MagicMock(),
+            strategy_service=MagicMock(),
             wave2_automation=MagicMock(),
         )
     )
@@ -403,7 +403,7 @@ def _seed_cb_statement_handler(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -412,7 +412,7 @@ def _seed_cb_statement_handler(
             ),
             InstrumentMasterRow(
                 instrument_id=1002,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -421,7 +421,7 @@ def _seed_cb_statement_handler(
             ),
             InstrumentMasterRow(
                 instrument_id=5001,
-                ts_code="110099.SH",
+                vendor_code="110099.SH",
                 ticker="110099",
                 name="茅台转债",
                 asset_class="cb",
@@ -790,7 +790,7 @@ def test_cb_call_trigger_waived_without_date_and_holiday_30d_lookback_not_trunca
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -800,7 +800,7 @@ def test_cb_call_trigger_waived_without_date_and_holiday_30d_lookback_not_trunca
             ),
             InstrumentMasterRow(
                 instrument_id=5001,
-                ts_code="110099.SH",
+                vendor_code="110099.SH",
                 ticker="110099",
                 name="茅台转债",
                 asset_class="cb",
@@ -921,7 +921,7 @@ def test_repo_rates_empty_master_returns_empty_not_all_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=9907,
-                ts_code="204007.SH",
+                vendor_code="204007.SH",
                 ticker="204007",
                 name="GC007",
                 asset_class="repo",
@@ -979,7 +979,7 @@ def test_cb_conversion_multi_cb_inverted_ids_intraday_order_and_back_import_fifo
         [
             InstrumentMasterRow(
                 instrument_id=100,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -989,7 +989,7 @@ def test_cb_conversion_multi_cb_inverted_ids_intraday_order_and_back_import_fifo
             ),
             InstrumentMasterRow(
                 instrument_id=200,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -999,7 +999,7 @@ def test_cb_conversion_multi_cb_inverted_ids_intraday_order_and_back_import_fifo
             ),
             InstrumentMasterRow(
                 instrument_id=501,
-                ts_code="110001.SH",
+                vendor_code="110001.SH",
                 ticker="110001",
                 name="茅台转债",
                 asset_class="cb",
@@ -1009,7 +1009,7 @@ def test_cb_conversion_multi_cb_inverted_ids_intraday_order_and_back_import_fifo
             ),
             InstrumentMasterRow(
                 instrument_id=502,
-                ts_code="110002.SH",
+                vendor_code="110002.SH",
                 ticker="110002",
                 name="平安转债",
                 asset_class="cb",

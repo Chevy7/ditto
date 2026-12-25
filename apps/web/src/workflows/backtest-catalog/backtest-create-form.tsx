@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { createBacktestRun } from "@/features/backtest";
+import { createBacktestRun } from "@/features/backtests";
 import { listStrategies, strategyKeys } from "@/features/strategies";
 import { describeApiError } from "@/lib/api-error-text";
 

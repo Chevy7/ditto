@@ -722,7 +722,7 @@ def _seed_macro_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 exchange="SZSE",
                 asset_class="stock",
@@ -731,7 +731,7 @@ def _seed_macro_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 exchange="SZSE",
                 asset_class="stock",
@@ -740,7 +740,7 @@ def _seed_macro_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=900300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 exchange="SSE",
                 asset_class="index",
@@ -748,7 +748,7 @@ def _seed_macro_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=910010,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 exchange="CFETS",
                 asset_class="rate",
@@ -756,7 +756,7 @@ def _seed_macro_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=910011,
-                ts_code="US10Y",
+                vendor_code="US10Y",
                 ticker="US10Y",
                 exchange="FRED",
                 asset_class="rate",

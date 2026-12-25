@@ -16,13 +16,11 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
-from collections.abc import Generator, Hashable
+from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import date
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
-import yaml
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from tooling.contracts.generate_web_schema import (
@@ -44,132 +42,14 @@ _GIT = shutil.which("git")
 _TAG_S = "tag --merged HEAD --sort=-version:refname --list v[0-9]*"
 _TAG_ARGS = _TAG_S.split()
 _REV_ARGS = ["rev-parse", "--verify", "--end-of-options"]
-REGISTRY_SCHEMA = "ditto.approved-breaks.v1"
-_FP_RE = re.compile(r"^[0-9a-f]{6,32}$")
-_RULE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
-_REQ_KEYS = ("fingerprint", "id", "approved-by", "added")
-_ALLOWED_KEYS = frozenset((*_REQ_KEYS, "note"))
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    def construct_mapping(
-        self, node: yaml.MappingNode, deep: bool = False
-    ) -> dict[Hashable, Any]:
-        seen: set[Hashable] = set()
-        for kn, _ in node.value:
-            key: Any = self.construct_object(kn, deep=deep)
-            try:
-                dup = key in seen
-            except TypeError as err:
-                m = f"unhashable {key!r}"
-                raise yaml.constructor.ConstructorError(
-                    None, node.start_mark, m, kn.start_mark
-                ) from err
-            if dup:
-                m = f"duplicate {key!r}"
-                raise yaml.constructor.ConstructorError(
-                    None, node.start_mark, m, kn.start_mark
-                )
-            seen.add(key)
-        return super().construct_mapping(node, deep)
-
-
-class ApprovedBreaksError(RuntimeError):
-    """The approved-breaks registry is malformed."""
-
-
-class ApprovedBreak(NamedTuple):
-    """One registered exemption: an exact (rule id, fingerprint) pair."""
-
-    fingerprint: str
-    rule_id: str
-    approved_by: str
-    added: str
-    note: str
 
 
 class Finding(NamedTuple):
-    """One oasdiff breaking/warning finding subject to approval matching."""
+    """One advisory oasdiff breaking/warning finding."""
 
     rule_id: str
     fingerprint: str
     text: str
-
-
-def _parse_entry(raw: object, pos: int) -> ApprovedBreak:
-    if not isinstance(raw, dict):
-        raise ApprovedBreaksError(f"entry #{pos} must be a mapping")
-    if unk := frozenset(raw) - _ALLOWED_KEYS:
-        raise ApprovedBreaksError(f"entry #{pos} unknown keys: {sorted(unk)}")
-    if any(not isinstance(raw.get(k), str) or not raw[k].strip() for k in _REQ_KEYS):
-        raise ApprovedBreaksError(f"entry #{pos} missing required string fields")
-    fp, rid, added = raw["fingerprint"], raw["id"], raw["added"]
-    if not (_FP_RE.fullmatch(fp) and _RULE_RE.fullmatch(rid)):
-        raise ApprovedBreaksError(f"entry #{pos} bad fp/id: {fp!r}/{rid!r}")
-    try:
-        if date.fromisoformat(added).isoformat() != added:
-            raise ValueError(added)
-    except ValueError:
-        raise ApprovedBreaksError(f"entry #{pos} bad date: {added!r}") from None
-    if not isinstance(note := raw.get("note", ""), str):
-        raise ApprovedBreaksError(f"entry #{pos} note must be a string")
-    return ApprovedBreak(fp, rid, raw["approved-by"], added, note)
-
-
-def parse_registry(payload: str) -> list[ApprovedBreak]:
-    """Parse and strictly validate the approved-breaks YAML registry."""
-    try:
-        doc = yaml.load(payload, Loader=_UniqueKeyLoader)  # noqa: S506 - SafeLoader
-    except yaml.YAMLError as err:
-        raise ApprovedBreaksError(f"registry invalid YAML: {err}") from err
-    bad = (
-        not isinstance(doc, dict)
-        or frozenset(map(str, doc)) - {"schema", "breaks"}
-        or doc.get("schema") != REGISTRY_SCHEMA
-    )
-    if bad:
-        raise ApprovedBreaksError(f"registry schema invalid ({REGISTRY_SCHEMA!r})")
-    if (raw_list := doc.get("breaks")) is None:
-        return []
-    if not isinstance(raw_list, list):
-        raise ApprovedBreaksError("registry 'breaks' must be a list")
-    entries, seen = [], set()
-    for pos, raw in enumerate(raw_list):
-        e = _parse_entry(raw, pos)
-        if (k := (e.rule_id, e.fingerprint)) in seen:
-            raise ApprovedBreaksError(f"entry #{pos} duplicates {k}")
-        seen.add(k)
-        entries.append(e)
-    return entries
-
-
-def load_registry(path: Path) -> list[ApprovedBreak]:
-    """Load the registry; a missing file means no exemptions exist."""
-    if not path.is_file():
-        return []
-    try:
-        return parse_registry(path.read_bytes().decode("utf-8"))
-    except UnicodeDecodeError as err:
-        raise ApprovedBreaksError(f"registry invalid UTF-8: {err}") from err
-
-
-def unapproved(findings: list[Finding], entries: list[ApprovedBreak]) -> list[Finding]:
-    """Return findings not covered exactly by a registry entry (injective)."""
-    rem = {(e.rule_id, e.fingerprint) for e in entries}
-    return [
-        f
-        for f in findings
-        if (k := (f.rule_id, f.fingerprint)) not in rem or bool(rem.discard(k))
-    ]
-
-
-def approval_line(entry: ApprovedBreak) -> str:
-    """Render one consumed exemption for gate output (auditable)."""
-    note = f" — {entry.note}" if entry.note else ""
-    return (
-        f"approved versioned break: {entry.rule_id} fingerprint={entry.fingerprint} "
-        f"approved-by={entry.approved_by} added={entry.added}{note}"
-    )
 
 
 class OasdiffError(RuntimeError):

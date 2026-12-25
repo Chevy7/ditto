@@ -63,7 +63,7 @@ function StatusBarWithQuery() {
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const connection = useQuery({
 		queryKey: ["shell", "api-connection"],
-		queryFn: () => verifyBackendCompatibility({ release: import.meta.env.PROD }),
+		queryFn: () => verifyBackendCompatibility(),
 		enabled: !mock,
 		retry: false,
 		networkMode: "always",
@@ -73,6 +73,7 @@ function StatusBarWithQuery() {
 		refetchOnReconnect: true,
 	});
 
+	const versionMismatchBanner = connection.data?.versionMismatch ? connection.data.bannerMessage : null;
 	const label = mock
 		? "样例模式 · 未检查 API"
 		: connection.isFetching
@@ -81,12 +82,14 @@ function StatusBarWithQuery() {
 				? connection.error instanceof CompatibilityError
 					? "API 兼容性检查未通过"
 					: "API 连接失败"
-				: connection.isSuccess
-					? `API 最近检查通过 · ${formatTime(new Date(connection.dataUpdatedAt))} 本地时间`
-					: "API 尚未检查";
+				: versionMismatchBanner
+					? versionMismatchBanner
+					: connection.isSuccess
+						? `API 最近检查通过 · ${formatTime(new Date(connection.dataUpdatedAt))} 本地时间`
+						: "API 尚未检查";
 
 	const dotClass =
-		clockMode === "historical"
+		clockMode === "historical" || versionMismatchBanner
 			? "bg-(--status-warn-fg)"
 			: !mock && connection.isError
 				? "bg-(--status-danger-fg)"

@@ -49,7 +49,7 @@ def _seed_calendar_and_stock(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -175,14 +175,14 @@ def test_cb_basic_profile_sync_cb_bar_daily_and_causal_call_pit(
     assert ref_store.user_version() == 3
 
     cb_inst = ref_store.list_instruments(asset_class="cb")[0]
-    assert cb_inst.ts_code == "110099.SH"
+    assert cb_inst.vendor_code == "110099.SH"
     prof = ref_store.get_cb_profile(cb_inst.instrument_id)
     assert prof is not None
     assert prof.underlying_instrument_id == 1001
     assert prof.convert_start_date == days[2]
     assert prof.redeem_trigger_ratio == pytest.approx(1.30)
 
-    repo_codes = {r.ts_code for r in ref_store.list_instruments(asset_class="repo")}
+    repo_codes = {r.vendor_code for r in ref_store.list_instruments(asset_class="repo")}
     assert {"204001.SH", "131810.SZ"} <= repo_codes
 
     frame = fetch_cb_bar_daily_dates(
@@ -345,7 +345,7 @@ def test_cb_and_repo_fetcher_empty_degraded_and_fallback_branches(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -354,7 +354,7 @@ def test_cb_and_repo_fetcher_empty_degraded_and_fallback_branches(
             ),
             InstrumentMasterRow(
                 instrument_id=2002,
-                ts_code="830001.BJ",
+                vendor_code="830001.BJ",
                 ticker="830001",
                 name="北交测试",
                 asset_class="stock",
@@ -584,7 +584,7 @@ def test_bootstrap_sync_aliases_populates_cb_profiles_and_repo_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -635,12 +635,12 @@ def test_bootstrap_sync_aliases_populates_cb_profiles_and_repo_instruments(
     written = fetchers.alias_syncer()
     assert written >= 1
     cb_rows = ref_store.list_instruments(asset_class="cb")
-    assert any(r.ts_code == "110099.SH" for r in cb_rows)
-    cb_row = next(r for r in cb_rows if r.ts_code == "110099.SH")
+    assert any(r.vendor_code == "110099.SH" for r in cb_rows)
+    cb_row = next(r for r in cb_rows if r.vendor_code == "110099.SH")
     prof = ref_store.get_cb_profile(cb_row.instrument_id)
     assert prof is not None
     assert prof.underlying_instrument_id == 101
-    repo_codes = {r.ts_code for r in ref_store.list_instruments(asset_class="repo")}
+    repo_codes = {r.vendor_code for r in ref_store.list_instruments(asset_class="repo")}
     assert {"204001.SH", "131810.SZ"}.issubset(repo_codes)
 
 
@@ -655,7 +655,7 @@ def test_cb_and_repo_fetchers_use_explicit_schema_past_infer_length(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",

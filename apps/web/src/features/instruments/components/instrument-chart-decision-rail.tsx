@@ -266,7 +266,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 									tab: "manual",
 									...(activeTodayPlanAccountId ? { account_id: activeTodayPlanAccountId } : {}),
 									draft_instrument_id: numericInstrumentId,
-									draft_ts_code: ticker,
+									draft_ticker: ticker,
 									draft_name: name,
 									draft_side: activeTodayPlanMeta?.side ?? "buy",
 									draft_price: activeTodayPlanMeta ? Number(activeTodayPlanMeta.plan_price) : undefined,

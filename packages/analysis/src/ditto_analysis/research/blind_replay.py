@@ -58,8 +58,8 @@ class BlindReplayOutcome:
     final_price: float
     max_favorable_price: float
     max_adverse_price: float
-    subsequent_return_pct: float
-    action_return_pct: float
+    subsequent_return_rate: float
+    action_return_rate: float
     future_bars: tuple[BlindReplayBar, ...]
 
 
@@ -175,17 +175,15 @@ def lock_blind_replay_decision(
     max_fav = max((b.high for b in future_bars), default=decision_price)
     max_adv = min((b.low for b in future_bars), default=decision_price)
 
-    subsequent_ret_pct = (
-        ((final_price - decision_price) / decision_price) * 100.0
-        if decision_price > 0.0
-        else 0.0
+    subsequent_ret_rate = (
+        (final_price - decision_price) / decision_price if decision_price > 0.0 else 0.0
     )
     if action == "hold":
-        action_ret_pct = subsequent_ret_pct
+        action_ret_rate = subsequent_ret_rate
     elif action == "trim_half":
-        action_ret_pct = 0.5 * subsequent_ret_pct
+        action_ret_rate = 0.5 * subsequent_ret_rate
     else:
-        action_ret_pct = 0.0
+        action_ret_rate = 0.0
 
     outcome = BlindReplayOutcome(
         decision_step=decision_step,
@@ -193,8 +191,8 @@ def lock_blind_replay_decision(
         final_price=round(final_price, 6),
         max_favorable_price=round(max_fav, 6),
         max_adverse_price=round(max_adv, 6),
-        subsequent_return_pct=round(subsequent_ret_pct, 6),
-        action_return_pct=round(action_ret_pct, 6),
+        subsequent_return_rate=round(subsequent_ret_rate, 8),
+        action_return_rate=round(action_ret_rate, 8),
         future_bars=future_bars,
     )
     return decision, caliber, outcome, new_watermark

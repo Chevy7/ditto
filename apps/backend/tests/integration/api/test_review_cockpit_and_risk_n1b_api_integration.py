@@ -54,7 +54,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600001.SH",
+                vendor_code="600001.SH",
                 ticker="600001",
                 name="BankOne",
                 asset_class="stock",
@@ -65,7 +65,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600002.SH",
+                vendor_code="600002.SH",
                 ticker="600002",
                 name="TechTwo",
                 asset_class="stock",
@@ -76,7 +76,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
             ),
             InstrumentMasterRow(
                 instrument_id=300300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -188,7 +188,6 @@ def n1b_client(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
         str(state / "workstation" / "workstation.sqlite"),
@@ -336,7 +335,7 @@ def _seed_n1b_accounts_strategy_and_signals(
                     EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=1,
-                        ts_code="600001.SH",
+                        ticker="600001.SH",
                         name="BankOne",
                         direction="buy",
                         target_weight=0.50,
@@ -361,7 +360,7 @@ def _seed_n1b_accounts_strategy_and_signals(
                     EodSignalItem(
                         signal_id="sig-2",
                         instrument_id=2,
-                        ts_code="600002.SH",
+                        ticker="600002.SH",
                         name="TechTwo",
                         direction="buy",
                         target_weight=0.60,

@@ -558,7 +558,7 @@ class FactorPanelBuilder:
         if resolved is not None:
             return int(resolved)
         for row in self._reference_store.list_instruments(search=code, limit=5):
-            if code in {row.ts_code, row.ticker}:
+            if code in {row.vendor_code, row.ticker}:
                 return int(row.instrument_id)
         return None
 
@@ -1237,8 +1237,8 @@ class FactorPanelBuilder:
         meta_rows = [
             {
                 "instrument_id": inst.instrument_id,
-                "_ref_ticker": inst.ts_code,
-                "_ref_name": inst.name or inst.ts_code,
+                "_ref_ticker": inst.vendor_code,
+                "_ref_name": inst.name or inst.vendor_code,
                 "_ref_board": inst.board or "main",
                 "_ref_list_date": inst.list_date,
             }

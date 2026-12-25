@@ -40,7 +40,7 @@ class InstrumentMasterRow:
     """Stable instrument identity row in ``reference.sqlite`` (``instrument``)."""
 
     instrument_id: int
-    ts_code: str
+    vendor_code: str
     ticker: str
     name: str
     asset_class: ReferenceAssetClass
@@ -55,11 +55,6 @@ class InstrumentMasterRow:
     nav_lag_days: int | None = None
     market_region: MarketRegion = "CN"
     currency: str = "CNY"
-
-    @property
-    def vendor_code(self) -> str:
-        """Canonical vendor code stored in ``reference.instrument.vendor_code``."""
-        return self.ts_code
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +241,7 @@ class ReferenceReaderPort(Protocol):
         """Query ``instrument`` with optional filters and pagination."""
         ...
 
-    def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
+    def get_tickers_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
         """Map ``instrument_id -> vendor_code`` for a batch of instruments."""
         ...
 

@@ -88,7 +88,7 @@ def _seed_synthetic_lake(
         masters.append(
             InstrumentMasterRow(
                 instrument_id=i,
-                ts_code=f"60000{i}.SH",
+                vendor_code=f"60000{i}.SH",
                 ticker=f"60000{i}",
                 name=f"Stock{i}",
                 asset_class="stock",

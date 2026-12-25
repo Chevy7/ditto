@@ -150,7 +150,7 @@ class _FakePreOpenService:
             items=tuple(
                 PreOpenCheckItemView(
                     instrument_id=it.instrument_id,
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     name="贵州茅台",
                     side=it.side,
                     planned_order_cny=it.planned_order_cny,

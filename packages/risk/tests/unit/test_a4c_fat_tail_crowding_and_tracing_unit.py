@@ -36,21 +36,21 @@ def test_fat_tail_cvar_cornish_fisher_var_and_crowding_alerts() -> None:
         adjusted_closes_by_instrument={101: closes},
         window_days=120,
     )
-    assert tail.var_95_daily_pct is not None
-    assert tail.cvar_95_daily_pct is not None
-    assert tail.var_99_daily_pct is not None
-    assert tail.cvar_99_daily_pct is not None
-    assert tail.cornish_fisher_var_95_pct is not None
+    assert tail.var_95_daily_rate is not None
+    assert tail.cvar_95_daily_rate is not None
+    assert tail.var_99_daily_rate is not None
+    assert tail.cvar_99_daily_rate is not None
+    assert tail.cornish_fisher_var_95_rate is not None
     assert tail.return_skewness is not None
     assert tail.return_excess_kurtosis is not None
 
     # Expected Shortfall (CVaR) must be <= VaR (more severe left tail)
-    assert tail.cvar_95_daily_pct <= tail.var_95_daily_pct
-    assert tail.cvar_99_daily_pct <= tail.var_99_daily_pct
+    assert tail.cvar_95_daily_rate <= tail.var_95_daily_rate
+    assert tail.cvar_99_daily_rate <= tail.var_99_daily_rate
     assert tail.return_skewness < -1.0
     assert tail.return_excess_kurtosis > 3.0
     # Fat-tail Cornish-Fisher VaR is more severe than naive -1.645 * sigma
-    assert tail.cornish_fisher_var_95_pct < -3.0
+    assert tail.cornish_fisher_var_95_rate < -0.03
 
     # Crowding alerts fire across correlation, fat-tail kurtosis, and IC inversion
     corr = HoldingsCorrelationMatrix(

@@ -644,7 +644,7 @@ def _resolve_repo_instrument_ids(
     repo_rows = reference_store.list_instruments(asset_class="repo")
     if isinstance(repo_rows, Sequence):
         for row in repo_rows:
-            code = row.ts_code.upper()
+            code = row.vendor_code.upper()
             if code == "204001.SH":
                 preferred_iid = row.instrument_id
             elif code == "131810.SZ":

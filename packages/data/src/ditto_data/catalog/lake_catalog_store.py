@@ -74,7 +74,7 @@ type DQSeverity = Literal[
 ]
 type DQDisposition = Literal["open", "quarantined", "resolved", "ignored"]
 
-_BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
+_BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_checkpoint.json"
 _DELIVERED_ALERT_STATUSES: Final[tuple[str, ...]] = (
     "sent",
     "smtp_accepted",
@@ -305,7 +305,7 @@ class LakeCatalogStore:
 
     Owns ``lake_generation``, ``dataset_watermark``, ``ingestion_run``,
     ``dq_anomaly``, ``historical_drift_log``, ``alert_dispatch_log``, and
-    the resumable ``bootstrap_v2_checkpoint.json`` marker.
+    the resumable ``bootstrap_checkpoint.json`` marker.
     """
 
     def __init__(
@@ -352,7 +352,7 @@ class LakeCatalogStore:
 
     @property
     def checkpoint_path(self) -> Path:
-        """Return the resumable ``catalog/bootstrap_v2_checkpoint.json`` path."""
+        """Return the resumable ``catalog/bootstrap_checkpoint.json`` path."""
         return self._checkpoint_path
 
     @property

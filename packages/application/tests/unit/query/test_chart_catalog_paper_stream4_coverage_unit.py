@@ -8,7 +8,6 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries import market_chart as mc_mod
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
     MarketChartRequest,
@@ -39,7 +38,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 9),
                     period="quarterly",
                     adjustment="none",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
                 )
             )
@@ -53,7 +51,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 9),
                     period="daily",
                     adjustment="raw",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
                 )
             )
@@ -67,7 +64,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 5),
                     period="daily",
                     adjustment="none",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
                 )
             )
@@ -81,7 +77,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 1),
                     period="daily",
                     adjustment="none",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
                 )
             )
@@ -95,7 +90,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 9),
                     period="daily",
                     adjustment="none",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 10, 12, 0),
                 )
             )
@@ -137,7 +131,6 @@ class TestMarketChartQueryFacadeCoverage:
                 end_date=date(2026, 1, 9),
                 period="daily",
                 adjustment="none",
-                allow_experimental_data=False,
                 now=datetime(2026, 1, 10, 12, 0, tzinfo=UTC),
                 listed_on=date(2026, 2, 1),
             )
@@ -153,7 +146,6 @@ class TestMarketChartQueryFacadeCoverage:
                 end_date=date(2026, 1, 9),
                 period="weekly",
                 adjustment="none",
-                allow_experimental_data=False,
                 now=datetime(2026, 1, 8, 1, 0, tzinfo=UTC),
                 clock=QueryClock.pre_open(date(2026, 1, 8)),
             )
@@ -192,38 +184,10 @@ class TestMarketChartQueryFacadeCoverage:
                 end_date=date(2026, 1, 5),
                 period="daily",
                 adjustment="qfq",
-                allow_experimental_data=False,
                 now=datetime(2026, 1, 6, 12, 0, tzinfo=UTC),
             )
         )
         assert len(etf_view.bars) == 1
-
-        monkeypatch.setattr(
-            mc_mod,
-            "blocked_catalog_datasets",
-            lambda _datasets, *, allow_experimental_data: ("etf_daily=experimental",),
-        )
-        with pytest.raises(
-            AppQueryError, match="requires experimental dataset maturity"
-        ):
-            facade.get_chart(
-                MarketChartRequest(
-                    instrument_id=10,
-                    asset_class="etf",
-                    start_date=date(2026, 1, 5),
-                    end_date=date(2026, 1, 5),
-                    period="daily",
-                    adjustment="none",
-                    allow_experimental_data=False,
-                    now=datetime(2026, 1, 6, 12, 0, tzinfo=UTC),
-                )
-            )
-
-        monkeypatch.setattr(
-            mc_mod,
-            "blocked_catalog_datasets",
-            lambda _datasets, *, allow_experimental_data: (),
-        )
 
         def _boom(**_kwargs: object) -> pl.DataFrame:
             raise OSError("disk read error")
@@ -238,7 +202,6 @@ class TestMarketChartQueryFacadeCoverage:
                     end_date=date(2026, 1, 5),
                     period="daily",
                     adjustment="none",
-                    allow_experimental_data=False,
                     now=datetime(2026, 1, 6, 12, 0, tzinfo=UTC),
                 )
             )

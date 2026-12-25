@@ -1778,47 +1778,6 @@
         "title": "APIResponse[HistoryComparisonResponse]",
         "type": "object"
       },
-      "APIResponse_ImportLegacyWatchlistResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/ImportLegacyWatchlistResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[ImportLegacyWatchlistResponse]",
-        "type": "object"
-      },
       "APIResponse_IndicatorSeriesResponse_": {
         "properties": {
           "data": {
@@ -9691,7 +9650,7 @@
           },
           "purpose": {
             "enum": [
-              "historical_reconstruction",
+              "ordinary_backtest",
               "limited_historical_research",
               "strict_snapshot_replay",
               "unclassified"
@@ -10619,13 +10578,83 @@
         "title": "BatchSimulateResponse",
         "type": "object"
       },
+      "BatchUpsertWatchlistItemRequest": {
+        "additionalProperties": false,
+        "description": "One watchlist item entry for batch upsert and sort-order persistence.",
+        "properties": {
+          "instrument_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "invalidation_condition": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Invalidation Condition",
+            "type": "string"
+          },
+          "planned_entry": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Entry"
+          },
+          "planned_stop": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Stop"
+          },
+          "planned_target": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Target"
+          },
+          "sort_order": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "thesis": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Thesis",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id"
+        ],
+        "title": "BatchUpsertWatchlistItemRequest",
+        "type": "object"
+      },
       "BatchUpsertWatchlistRequest": {
         "additionalProperties": false,
         "description": "Batch upsert / sort-order update for watchlist items.",
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ImportLegacyWatchlistItemRequest"
+              "$ref": "#/components/schemas/BatchUpsertWatchlistItemRequest"
             },
             "maxItems": 500,
             "minItems": 1,
@@ -24134,119 +24163,6 @@
         "title": "ImpactModel",
         "type": "string"
       },
-      "ImportLegacyWatchlistItemRequest": {
-        "additionalProperties": false,
-        "description": "One browser ``localStorage`` watchlist item for idempotent migration.",
-        "properties": {
-          "instrument_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Instrument Id",
-            "type": "integer"
-          },
-          "invalidation_condition": {
-            "default": "",
-            "maxLength": 2000,
-            "title": "Invalidation Condition",
-            "type": "string"
-          },
-          "planned_entry": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Planned Entry"
-          },
-          "planned_stop": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Planned Stop"
-          },
-          "planned_target": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Planned Target"
-          },
-          "sort_order": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Sort Order",
-            "type": "integer"
-          },
-          "thesis": {
-            "default": "",
-            "maxLength": 2000,
-            "title": "Thesis",
-            "type": "string"
-          }
-        },
-        "required": [
-          "instrument_id"
-        ],
-        "title": "ImportLegacyWatchlistItemRequest",
-        "type": "object"
-      },
-      "ImportLegacyWatchlistRequest": {
-        "additionalProperties": false,
-        "description": "Payload for idempotent browser ``localStorage`` -> SQLite migration.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ImportLegacyWatchlistItemRequest"
-            },
-            "maxItems": 500,
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "title": "ImportLegacyWatchlistRequest",
-        "type": "object"
-      },
-      "ImportLegacyWatchlistResponse": {
-        "description": "Receipt of idempotent legacy watchlist import.",
-        "properties": {
-          "imported_count": {
-            "title": "Imported Count",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/WatchlistItemResponse"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "skipped_count": {
-            "title": "Skipped Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "imported_count",
-          "skipped_count",
-          "items"
-        ],
-        "title": "ImportLegacyWatchlistResponse",
-        "type": "object"
-      },
       "ImportManualCsvRequest": {
         "additionalProperties": false,
         "description": "Idempotent broker statement CSV/TSV/Tonghuashun import request.",
@@ -24384,12 +24300,6 @@
       "IndicatorRequest": {
         "description": "宏观指标查询参数模型.\n\nAttributes:\n    indicators: 指标 ID 或代码列表 (可选)\n    start_date: 开始日期 (可选)\n    end_date: 结束日期 (可选)\n    category: 类别过滤 (可选)\n    frequency: 频率过滤 (可选)",
         "properties": {
-          "allow_experimental_data": {
-            "default": false,
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "title": "Allow Experimental Data",
-            "type": "boolean"
-          },
           "category": {
             "anyOf": [
               {
@@ -55256,18 +55166,6 @@
             }
           },
           {
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集进入研究态查询",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -55500,18 +55398,6 @@
               "$ref": "#/components/schemas/Adjustment",
               "default": "none",
               "description": "复权类型 (none/qfq/hfq)"
-            }
-          },
-          {
-            "description": "显式允许 experimental 数据集",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
             }
           },
           {
@@ -56268,18 +56154,6 @@
             }
           },
           {
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集进入研究态查询",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -56509,18 +56383,6 @@
               "$ref": "#/components/schemas/Adjustment",
               "default": "none",
               "description": "复权类型 (none/qfq/hfq)"
-            }
-          },
-          {
-            "description": "显式允许 experimental 数据集",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
             }
           },
           {
@@ -60383,7 +60245,7 @@
     },
     "/api/v1/markets/macro/indicators": {
       "post": {
-        "description": "查询宏观指标数据（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\nmacro_indicators 为 partial 覆盖（见 GET /datasets/coverage）；空结果\n与不覆盖经覆盖注册表区分，受限研究不包装为严格 PIT.\n\nArgs:\n    query: 查询参数\n        - indicators: 指标 ID 或代码列表 (可选)\n        - start_date: 开始日期 (可选)\n        - end_date: 结束日期 (可选)\n        - category: 类别过滤 (economic/interest_rate/exchange_rate/money_supply)\n        - frequency: 频率过滤 (daily/monthly/quarterly)\n    facade: MacroQueryFacade 依赖注入\n\nReturns:\n    APIResponse 包含宏观指标数据列表\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "查询宏观指标数据（latest_available：库内现存行，#628 标注）。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "markets_query_macro_indicators",
         "parameters": [
           {
@@ -60564,7 +60426,7 @@
     },
     "/api/v1/markets/macro/indicators/metadata": {
       "get": {
-        "description": "获取指标元数据列表.\n\nArgs:\n    facade: MacroQueryFacade 依赖注入\n    start_date: 开始日期 (YYYY-MM-DD)\n    end_date: 结束日期 (YYYY-MM-DD)\n    category: 类别过滤 (可选)\n    allow_experimental_data: 显式允许 experimental 数据集进入研究态查询\n\nReturns:\n    APIResponse 包含宏观指标数据列表\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "获取指标元数据列表。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "markets_get_macro_indicators_metadata",
         "parameters": [
           {
@@ -60605,18 +60467,6 @@
               ],
               "description": "类别过滤",
               "title": "Category"
-            }
-          },
-          {
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集进入研究态查询",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
             }
           },
           {
@@ -63977,187 +63827,6 @@
           }
         },
         "summary": "Get Members",
-        "tags": [
-          "markets"
-        ],
-        "x-ditto-maturity": "initial-focus"
-      }
-    },
-    "/api/v1/markets/watchlist/import-legacy": {
-      "post": {
-        "description": "Idempotently migrate browser localStorage watchlist items into SQLite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
-        "operationId": "markets_import_legacy_watchlist",
-        "parameters": [
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImportLegacyWatchlistRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_ImportLegacyWatchlistResponse_"
-                }
-              }
-            },
-            "description": "Successful Response",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error",
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Trace-ID": {
-                "$ref": "#/components/headers/X-Trace-ID"
-              }
-            }
-          }
-        },
-        "summary": "Import Legacy Watchlist",
         "tags": [
           "markets"
         ],

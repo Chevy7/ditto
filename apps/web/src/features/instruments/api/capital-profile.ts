@@ -9,7 +9,6 @@ export type TopInstRow = components["schemas"]["TopInstRow"];
 export type CapitalProfileRange = {
 	readonly startDate: string;
 	readonly endDate: string;
-	readonly allowExperimental: boolean;
 };
 
 export function fetchCapitalProfile(instrumentId: number, range: CapitalProfileRange): Promise<CapitalProfile> {
@@ -17,7 +16,6 @@ export function fetchCapitalProfile(instrumentId: number, range: CapitalProfileR
 		params: {
 			path: { instrument_id: instrumentId },
 			query: {
-				allow_experimental_data: range.allowExperimental,
 				end_date: range.endDate,
 				start_date: range.startDate,
 			},

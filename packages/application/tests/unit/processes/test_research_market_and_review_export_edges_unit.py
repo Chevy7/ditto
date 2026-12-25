@@ -22,7 +22,6 @@ from ditto_application.processes.markets.calendar_workspace import (
 )
 from ditto_application.processes.markets.market_workspace import (
     CreateObservationCommand,
-    LegacyWatchlistItemInput,
     MarketWorkspaceService,
     UpsertWatchlistItemCommand,
 )
@@ -171,8 +170,6 @@ def _exercise_market_workspace_edges(
         mw.batch_upsert_watchlist_items([UpsertWatchlistItemCommand(instrument_id=0)])
     with pytest.raises(AppNotFoundError):
         mw.delete_watchlist_item(999999)
-    with pytest.raises(AppCommandError, match="positive"):
-        mw.import_legacy_watchlist([LegacyWatchlistItemInput(instrument_id=0)])
     with pytest.raises(AppCommandError, match="positive"):
         mw.create_observation(
             CreateObservationCommand(
@@ -474,7 +471,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
         [
             InstrumentMasterRow(
                 instrument_id=600519,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",

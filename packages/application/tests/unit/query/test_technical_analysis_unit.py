@@ -22,7 +22,7 @@ from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId
 
 _AS_OF = datetime(2026, 8, 31, 7, tzinfo=UTC)
-_SNAP = "lake-v2:equity_daily:gen-1"
+_SNAP = "lake:equity_daily:gen-1"
 
 
 def _bar(day: int, close: float) -> TechnicalBar:
@@ -130,7 +130,7 @@ def test_query_auto_resolves_lake_version_when_snapshot_ids_omitted() -> None:
 
 def test_query_maps_source_lineage_drift_to_application_error() -> None:
     drifted = _Source(
-        (replace(_bar(1, 100), source_snapshot_id="lake-v2:equity_daily:other"),),
+        (replace(_bar(1, 100), source_snapshot_id="lake:equity_daily:other"),),
         [],
     )
 

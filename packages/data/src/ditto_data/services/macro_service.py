@@ -216,7 +216,7 @@ class MacroService:
             int(i)
             for i in df.get_column("instrument_id").drop_nulls().unique().to_list()
         ]
-        id_to_vc = ref.get_ts_codes_by_ids(ids)
+        id_to_vc = ref.get_tickers_by_ids(ids)
         if not id_to_vc:
             return None
         map_df = pl.DataFrame(

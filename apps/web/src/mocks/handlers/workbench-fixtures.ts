@@ -18,7 +18,7 @@ type CalendarEventItemResponse = components["schemas"]["CalendarEventItemRespons
 type MarketsCalendarResponse = components["schemas"]["MarketsCalendarResponse"];
 type WatchlistItemResponse = components["schemas"]["WatchlistItemResponse"];
 type UpsertWatchlistItemRequest = components["schemas"]["UpsertWatchlistItemRequest"];
-type ImportLegacyWatchlistRequest = components["schemas"]["ImportLegacyWatchlistRequest"];
+type BatchUpsertWatchlistRequest = components["schemas"]["BatchUpsertWatchlistRequest"];
 type InstrumentDualContextResponse = components["schemas"]["InstrumentDualContextResponse"];
 type InstrumentObservationResponse = components["schemas"]["InstrumentObservationResponse"];
 type CreateObservationRequest = components["schemas"]["CreateObservationRequest"];
@@ -763,7 +763,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 	}),
 
 	http.put("/api/v1/markets/watchlist/items", async ({ request }) => {
-		const body = (await request.json()) as ImportLegacyWatchlistRequest;
+		const body = (await request.json()) as BatchUpsertWatchlistRequest;
 		for (const raw of body.items ?? []) {
 			const saved = buildWatchlistItem(raw.instrument_id, raw, watchlistStore.get(raw.instrument_id));
 			watchlistStore.set(raw.instrument_id, saved);
@@ -784,28 +784,6 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 		const instrumentId = Number(params["instrumentId"]);
 		watchlistStore.delete(instrumentId);
 		return HttpResponse.json({ data: { deleted_id: String(instrumentId), deleted: true } });
-	}),
-
-	http.post("/api/v1/markets/watchlist/import-legacy", async ({ request }) => {
-		const body = (await request.json()) as ImportLegacyWatchlistRequest;
-		let importedCount = 0;
-		let skippedCount = 0;
-		for (const raw of body.items ?? []) {
-			if (watchlistStore.has(raw.instrument_id)) {
-				skippedCount += 1;
-				continue;
-			}
-			watchlistStore.set(raw.instrument_id, buildWatchlistItem(raw.instrument_id, raw));
-			importedCount += 1;
-		}
-		const items = [...watchlistStore.values()].sort((a, b) => a.sort_order - b.sort_order);
-		return HttpResponse.json({
-			data: {
-				imported_count: importedCount,
-				skipped_count: skippedCount,
-				items,
-			},
-		});
 	}),
 ];
 

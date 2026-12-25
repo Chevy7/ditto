@@ -90,9 +90,9 @@ __all__ = ["IntradayCompositionProvider", "IntradayProvider"]
 def _active_listed_symbols(reference_store: ReferenceReaderPort) -> frozenset[str]:
     rows = reference_store.list_instruments(is_active=True)
     return frozenset(
-        row.ts_code.strip().upper()
+        row.vendor_code.strip().upper()
         for row in rows
-        if row.delist_date is None and row.ts_code.strip()
+        if row.delist_date is None and row.vendor_code.strip()
     )
 
 
@@ -233,9 +233,9 @@ def _append_watchlist_item_targets(
             continue
         meta = reference_store.get_instrument(iid)
         ts_code = (
-            meta.ts_code.upper()
-            if meta is not None and meta.ts_code
-            else (item.ts_code.upper() if item.ts_code else "")
+            meta.vendor_code.upper()
+            if meta is not None and meta.vendor_code
+            else (item.ticker.upper() if item.ticker else "")
         )
         if not ts_code:
             continue
@@ -245,7 +245,7 @@ def _append_watchlist_item_targets(
             targets.append(
                 WatchlistEntryTarget(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     name=name,
                     entry_price=float(planned_entry),
                     direction="above",
@@ -256,7 +256,7 @@ def _append_watchlist_item_targets(
             targets.append(
                 WatchlistEntryTarget(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     name=name,
                     entry_price=float(planned_stop),
                     direction="below",
@@ -294,7 +294,7 @@ def _append_plan_watchlist_targets(
             targets.append(
                 WatchlistEntryTarget(
                     instrument_id=iid,
-                    ts_code=meta.ts_code.upper(),
+                    ticker=meta.vendor_code.upper(),
                     name=meta.name,
                     entry_price=entry_px,
                     direction="above",
@@ -634,12 +634,12 @@ class IntradayCompositionProvider(Provider):
         def _load_5m_bars(
             *,
             instrument_id: int,
-            ts_code: str,
+            ticker: str,
             start_date: date | None,
             end_date: date | None,
             as_of_date: date,
         ) -> tuple[BlindReplayBar, ...]:
-            _ = ts_code
+            _ = ticker
             frame = bar_store.read_cached_5m_bars(
                 instrument_id=instrument_id,
                 as_of_date=as_of_date,
@@ -693,7 +693,7 @@ class IntradayCompositionProvider(Provider):
             )
             return tuple(
                 IntradayStopBreachCandidate(
-                    ts_code=f.ts_code,
+                    ticker=f.ticker,
                     name=f.name,
                     last_price=f.last_price,
                     stop_price=f.stop_price,
@@ -718,7 +718,7 @@ class IntradayCompositionProvider(Provider):
             )
             return tuple(
                 WatchlistBreakoutCandidate(
-                    ts_code=f.ts_code,
+                    ticker=f.ticker,
                     name=f.name,
                     last_price=f.last_price,
                     entry_price=f.entry_price,
@@ -757,7 +757,7 @@ class IntradayCompositionProvider(Provider):
             )
             return tuple(
                 PreopenAuctionAnomaly(
-                    ts_code=f.ts_code,
+                    ticker=f.ticker,
                     name=f.name,
                     is_one_word_limit=f.is_one_word_limit,
                     is_suspended=f.is_suspended,

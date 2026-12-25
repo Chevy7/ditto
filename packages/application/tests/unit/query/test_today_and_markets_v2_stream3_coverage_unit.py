@@ -907,11 +907,11 @@ def test_markets_v2_pure_stat_alignment_and_classification_helpers() -> None:
     assert _compute_ytd_return([(d1, 10.0), (d2, 12.0)]) == pytest.approx(0.2)
 
     assert (
-        _normalize_etf_asset_group(None, ts_code="518880.SH", name="黄金ETF")
+        _normalize_etf_asset_group(None, ticker="518880.SH", name="黄金ETF")
         == "gold_commodity"
     )
     assert (
-        _normalize_etf_asset_group("mystery", ts_code="511010.SH", name="国债ETF")
+        _normalize_etf_asset_group("mystery", ticker="511010.SH", name="国债ETF")
         == "bond"
     )
 

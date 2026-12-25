@@ -234,7 +234,6 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
                 params={
                     "start_date": "2026-10-26",
                     "end_date": "2026-10-28",
-                    "allow_experimental_data": "true",
                 },
             )
         assert response.status_code == 200, response.text
@@ -258,7 +257,9 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
 
 
 @pytest.mark.asyncio
-async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> None:
+async def test_capital_profile_succeeds_without_experimental_flag(
+    tmp_path: Path,
+) -> None:
     capital_store, fx = _make_store(tmp_path, "stored")
     profile_facade = CapitalProfileQueryFacade(
         capital=CapitalQueryFacade(
@@ -271,19 +272,9 @@ async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> Non
             instrument_id=1,
             start=date(2026, 10, 26),
             end=date(2026, 10, 28),
-            allow_experimental_data=True,
         )
     )
-    with pytest.raises(Exception, match="experimental") as exc_info:
-        profile_facade.get_profile(
-            CapitalProfileRequest(
-                instrument_id=1,
-                start=date(2026, 10, 26),
-                end=date(2026, 10, 28),
-            )
-        )
     assert result.moneyflow.latest_trade_date == "2026-10-26"
-    assert "experimental" in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -309,7 +300,6 @@ async def test_capital_profile_window_validation(tmp_path: Path) -> None:
                 params={
                     "start_date": "2026-10-28",
                     "end_date": "2026-10-26",
-                    "allow_experimental_data": "true",
                 },
             )
         assert response.status_code in (400, 422), response.text

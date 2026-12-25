@@ -8,10 +8,10 @@ from typing import ClassVar
 import pytest
 from ditto_data.catalog.dataset_spec import DatasetSpec
 from ditto_data.catalog.metadata import (
+    _ALL_DATASET_IDS,
     DatasetMetadata,
     default_dataset_metadata,
 )
-from ditto_data.models.common import Dataset
 
 
 def _spec(metadata: DatasetMetadata) -> DatasetSpec:
@@ -162,25 +162,24 @@ class TestMetadataFieldValidation:
 
 
 class TestDefaultMetadataCoverage:
-    """default_dataset_metadata must cover every Dataset enum member."""
+    """default_dataset_metadata must cover every registered dataset ID."""
 
     def test_covers_all_datasets(self) -> None:
         registry = default_dataset_metadata()
-        for dataset in Dataset:
-            assert dataset.value in registry, (
-                f"Dataset.{dataset.name} ({dataset.value}) "
-                "missing from default_dataset_metadata()"
+        for dataset_id in _ALL_DATASET_IDS:
+            assert dataset_id in registry, (
+                f"{dataset_id!r} missing from default_dataset_metadata()"
             )
 
     def test_no_extra_entries(self) -> None:
         registry = default_dataset_metadata()
-        known_ids = {d.value for d in Dataset}
+        known_ids = set(_ALL_DATASET_IDS)
         extra = set(registry) - known_ids
         assert extra == set(), f"Extra dataset IDs in registry: {extra}"
 
-    def test_registry_size_matches_enum(self) -> None:
+    def test_registry_size_matches_known_ids(self) -> None:
         registry = default_dataset_metadata()
-        assert len(registry) == len(Dataset)
+        assert len(registry) == len(_ALL_DATASET_IDS)
 
 
 class TestDefaultMetadataScheduleAssignments:

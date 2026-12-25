@@ -88,7 +88,7 @@ class InstrumentStoreProtocol(Protocol):
 class ReferenceCodeLookupProtocol(Protocol):
     """Narrow consumer-defined port mapping ``instrument_id -> vendor_code``."""
 
-    def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
+    def get_tickers_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
         """Map ``instrument_id -> vendor_code`` for a batch of instruments."""
         ...
 

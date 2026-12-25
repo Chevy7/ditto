@@ -3,25 +3,24 @@ import { describe, expect, it } from "vitest";
 import {
 	batchUpsertWatchlistItems,
 	deleteWatchlistItem,
-	importLegacyWatchlist,
 	listWatchlistItems,
 	upsertWatchlistItem,
 	watchlistItemsKeys,
 } from "./watchlist-items";
 
 describe("watchlist-items SQLite API adapter", () => {
-	it("builds keys and performs CRUD + idempotent legacy import", async () => {
+	it("builds keys and performs CRUD + batch upsert", async () => {
 		expect(watchlistItemsKeys.list()).toEqual(["watchlist-items", "list", ""]);
 		expect(watchlistItemsKeys.list("manual-a")).toEqual(["watchlist-items", "list", "manual-a"]);
 
 		const empty = await listWatchlistItems();
 		expect(empty).toEqual([]);
 
-		const imported = await importLegacyWatchlist([
+		const seeded = await batchUpsertWatchlistItems([
 			{ instrument_id: 1000001, sort_order: 0 },
 			{ instrument_id: 1000004, sort_order: 1 },
 		]);
-		expect(imported.imported_count).toBe(2);
+		expect(seeded).toHaveLength(2);
 
 		const upserted = await upsertWatchlistItem(1000001, {
 			planned_entry: 1700,

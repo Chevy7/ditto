@@ -116,6 +116,112 @@ def workstation_sqlite_migrations() -> tuple[SQLiteMigration, ...]:
     )
 
 
+_LEDGER_EVENT_V8_REBUILD_DDL: Final[str] = """
+CREATE TABLE _ledger_event_z4_rebuild (
+    event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    account_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    event_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    trade_date TEXT GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.trade_date')
+    ) STORED,
+    event_type TEXT GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.event_type')
+    ) STORED,
+    instrument_id INTEGER GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.instrument_id')
+    ) STORED,
+    ticker TEXT GENERATED ALWAYS AS (
+        COALESCE(
+            json_extract(payload_json, '$.ticker'),
+            json_extract(payload_json, '$.ts_code')
+        )
+    ) STORED,
+    FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
+    UNIQUE (account_id, idempotency_key)
+) STRICT;
+"""
+
+
+def _ensure_v8_ledger_event_ticker_column(
+    pool: SQLitePool, conn: sqlite3.Connection
+) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ledger_event'"
+    ).fetchone()
+    if row is None or "$.ticker" in str(row[0]):
+        return
+    if str(pool.db_path) != ":memory:" and pool.db_path.is_file():
+        create_pre_migration_online_backup(
+            pool.db_path,
+            from_version=WORKSTATION_BASELINE_VERSION,
+            to_version=WORKSTATION_BASELINE_VERSION,
+        )
+    prev_seq_row = conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'ledger_event'"
+    ).fetchone()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executescript(_LEDGER_EVENT_V8_REBUILD_DDL)
+            conn.execute(
+                """
+                INSERT INTO _ledger_event_z4_rebuild (
+                    event_seq, event_id, account_id, idempotency_key,
+                    event_hash, payload_json
+                )
+                SELECT
+                    event_seq, event_id, account_id, idempotency_key,
+                    event_hash, payload_json
+                FROM ledger_event
+                ORDER BY event_seq ASC
+                """
+            )
+            conn.execute("DROP TABLE ledger_event")
+            conn.execute("ALTER TABLE _ledger_event_z4_rebuild RENAME TO ledger_event")
+            if prev_seq_row is not None and prev_seq_row[0] is not None:
+                conn.execute(
+                    """
+                    UPDATE sqlite_sequence
+                    SET seq = MAX(seq, ?)
+                    WHERE name = 'ledger_event'
+                    """,
+                    (int(prev_seq_row[0]),),
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_seq "
+                "ON ledger_event(account_id, event_seq)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_trade_date "
+                "ON ledger_event(account_id, trade_date, event_seq)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_instrument "
+                "ON ledger_event(account_id, instrument_id, trade_date)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_type "
+                "ON ledger_event(account_id, event_type, trade_date)"
+            )
+            fk_issues = conn.execute(
+                "PRAGMA foreign_key_check(ledger_event)"
+            ).fetchall()
+            if fk_issues:
+                msg = f"ledger_event foreign_key_check failed: {fk_issues}"
+                raise SQLiteMigrationError(msg)
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def initialize_workstation_storage(pool: SQLitePool) -> None:
     """Apply the single-step STRICT baseline (and future upgrades) to workstation DB."""
     migrations = workstation_sqlite_migrations()
@@ -136,6 +242,7 @@ def initialize_workstation_storage(pool: SQLitePool) -> None:
             to_version=target_version,
         )
     run_sqlite_migrations(conn, migrations)
+    _ensure_v8_ledger_event_ticker_column(pool, conn)
 
 
 class WorkstationStorageProvider(Provider):

@@ -29,7 +29,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **`lake`** | `lake/` | Tier 1 Golden Parquet 数据湖（39 张分品类正交表，Zstd level 3，`row_group_size = 131_072`，`statistics="full"` + `data_page_size = 65_536`）；可由上游重拉重建 |
 | **`reference`** | `reference/reference.sqlite` | `v3` `STRICT` 7 张单数主数据表（`instrument` [10 类正交 `asset_class`]、`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`、`instrument_alias` [含外键前导索引]、`trading_calendar`，其中 5 张紧凑表启用 `WITHOUT ROWID`）；**RPO=0，纳入每日 Wave 3 `--profile core` 强制热备**，确保 `instrument_id` 跨湖重建永不漂移 |
 | **`workstation`** | `workstation/workstation.sqlite` + `attachments/` | 单事件溯源三账户账本（`Model`/`Paper`/`Manual`）、策略/信号/组合/复盘/告警偏好；**RPO=0，纳入每日 `--profile core` 强制热备** |
-| **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_v2_checkpoint.json` | `v2` `STRICT` 6 张单数运维表：数据湖分区代际（`lake_generation`）、水位（`dataset_watermark` `WITHOUT ROWID`）、摄取记录（`ingestion_run`）、DQ 隔离台账（`dq_anomaly`，仅保留 `instrument_id` 并带 `WHERE disposition = 'open'` 部分索引）、历史回写漂移日志（`historical_drift_log` 含 `json_valid`）与告警去重日志（`alert_dispatch_log`）；可重建 |
+| **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_checkpoint.json` | `v2` `STRICT` 6 张单数运维表：数据湖分区代际（`lake_generation`）、水位（`dataset_watermark` `WITHOUT ROWID`）、摄取记录（`ingestion_run`）、DQ 隔离台账（`dq_anomaly`，仅保留 `instrument_id` 并带 `WHERE disposition = 'open'` 部分索引）、历史回写漂移日志（`historical_drift_log` 含 `json_valid`）与告警去重日志（`alert_dispatch_log`）；可重建 |
 | **`runtime`** | `runtime/` | 进程/波次/冷启动文件锁（`.server.lock`、`wave_*.lock`、`.bootstrap.lock`）、调度器运行态（`scheduler_state.json`）与应急源开关（`fallback_source_state.json`）；瞬态不备份 |
 
 ### 1.2 全局物理量纲不变量（入湖前必须在 Fetcher/Adapter 完成换算）

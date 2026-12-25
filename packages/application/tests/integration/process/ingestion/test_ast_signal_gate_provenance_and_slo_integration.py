@@ -88,7 +88,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="PingAn",
                 asset_class="stock",
@@ -97,7 +97,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="HS300ETF",
                 asset_class="etf",
@@ -106,7 +106,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="CSI300",
                 asset_class="index",
@@ -612,7 +612,7 @@ def test_c0_eltdx_emergency_provenance_5d_slo_and_new_q11_alerts(
             EodSignalItem(
                 signal_id="s1",
                 instrument_id=1,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 name="PingAn",
                 direction="buy",
                 target_weight=1.0,

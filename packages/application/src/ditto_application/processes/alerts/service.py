@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any, Final, Literal, Protocol
+from typing import Final, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -79,22 +79,6 @@ class AlertChannelTransport(Protocol):
         """Deliver a structured notification to the selected channels."""
         ...
 
-    def extra_legacy_channels(self) -> frozenset[str]:
-        """Return configured legacy channels outside ``macos``/``email``."""
-        ...
-
-    def send_legacy_template(
-        self,
-        template: str,
-        context: dict[str, Any],
-        level: NotificationLevel,
-        timestamp: datetime | None = None,
-        *,
-        channels: Collection[str] | None = None,
-    ) -> dict[str, bool]:
-        """Dispatch a legacy Jinja2 template to secondary channels if configured."""
-        ...
-
 
 class AlertManagerTransport:
     """Concrete ``AlertChannelTransport`` adapter backed by ``AlertManager``."""
@@ -143,28 +127,6 @@ class AlertManagerTransport:
             channels=channels,
             subtitle=subtitle,
             sound=sound,
-        )
-
-    def extra_legacy_channels(self) -> frozenset[str]:
-        """Return non-primary legacy channels (e.g. webhook, telegram)."""
-        return self._manager.configured_channels() - _PRIMARY_CHANNELS
-
-    def send_legacy_template(
-        self,
-        template: str,
-        context: dict[str, Any],
-        level: NotificationLevel,
-        timestamp: datetime | None = None,
-        *,
-        channels: Collection[str] | None = None,
-    ) -> dict[str, bool]:
-        """Forward legacy template rendering for webhook/telegram compatibility."""
-        return self._manager.send_alert(
-            template=template,
-            context=context,
-            level=level,
-            timestamp=timestamp,
-            channels=channels,
         )
 
 
@@ -255,7 +217,7 @@ class Wave2SignalSummary:
 class PreopenAuctionAnomaly:
     """One pre-open 09:24 auction check candidate for a pending signal."""
 
-    ts_code: str
+    ticker: str
     name: str
     is_one_word_limit: bool = False
     is_suspended: bool = False
@@ -270,7 +232,7 @@ class PreopenAuctionAnomaly:
 class IntradayStopBreachCandidate:
     """Intraday quote check for one holding against its preset 1R stop price."""
 
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     stop_price: float
@@ -283,7 +245,7 @@ class IntradayStopBreachCandidate:
 class WatchlistBreakoutCandidate:
     """Intraday quote check for one watchlist symbol against its entry trigger."""
 
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     entry_price: float
@@ -309,7 +271,7 @@ def _degraded_marks(source: str | None, reason: str | None) -> tuple[str, str]:
 class UpcomingCorporateEvent:
     """PIT-visible corporate event for a current holding within 3 trading days."""
 
-    ts_code: str
+    ticker: str
     name: str
     event_type: Literal["share_unlock", "dividend_ex_date", "earnings_event"]
     event_date: date
@@ -783,7 +745,7 @@ class TieredAlertService:
                 flags.append(f"Gap_ATR={item.gap_atr:+.2f}")
             if item.reason:
                 flags.append(item.reason)
-            parts.append(f"{item.ts_code} {item.name} ({'/'.join(flags)})")
+            parts.append(f"{item.ticker} {item.name} ({'/'.join(flags)})")
         overflow = (
             f" 等共 {len(qualifying)} 只"
             if len(qualifying) > _MAX_PREOPEN_PREVIEW_ITEMS
@@ -874,12 +836,12 @@ class TieredAlertService:
         return self.dispatch(
             AlertEvent(
                 rule_key="decision_intraday_1r_stop_breach",
-                subject_key=candidate.ts_code.strip().upper(),
+                subject_key=candidate.ticker.strip().upper(),
                 trade_date=day_iso,
-                title=f"Ditto 1R 止损预警: {candidate.ts_code} {candidate.name}",
+                title=f"Ditto 1R 止损预警: {candidate.ticker} {candidate.name}",
                 subtitle=subtitle,
                 body=(
-                    f"{candidate.ts_code} {candidate.name}{acct_note} "
+                    f"{candidate.ticker} {candidate.name}{acct_note} "
                     f"现价 {candidate.last_price:.2f} 已跌破预设 1R 止损价 "
                     f"{candidate.stop_price:.2f}。{degraded_note}"
                 ),
@@ -909,7 +871,7 @@ class TieredAlertService:
         op_label = "突破" if is_above else "跌破"
         level_label = "计划入场线" if is_above else "计划止损/下沿位"
         title_prefix = "Ditto 自选入场提醒" if is_above else "Ditto 自选止损提醒"
-        base_subject = candidate.ts_code.strip().upper()
+        base_subject = candidate.ticker.strip().upper()
         subject_key = base_subject if is_above else f"{base_subject}:below"
         degraded_suffix, degraded_note = _degraded_marks(
             candidate.degraded_source, candidate.degraded_reason
@@ -923,10 +885,10 @@ class TieredAlertService:
                 rule_key="decision_watchlist_entry_breakout",
                 subject_key=subject_key,
                 trade_date=day_iso,
-                title=f"{title_prefix}: {candidate.ts_code} {candidate.name}",
+                title=f"{title_prefix}: {candidate.ticker} {candidate.name}",
                 subtitle=subtitle,
                 body=(
-                    f"自选股 {candidate.ts_code} {candidate.name} 现价 "
+                    f"自选股 {candidate.ticker} {candidate.name} 现价 "
                     f"{candidate.last_price:.2f} 已{op_label}{level_label} "
                     f"{candidate.entry_price:.2f}。{degraded_note}"
                 ),
@@ -954,7 +916,7 @@ class TieredAlertService:
         for ev in events:
             ev_label = labels.get(ev.event_type, ev.event_type)
             ev_day = ev.event_date.isoformat()
-            subject_key = f"{ev.ts_code.strip().upper()}:{ev.event_type}:{ev_day}"
+            subject_key = f"{ev.ticker.strip().upper()}:{ev.event_type}:{ev_day}"
             detail_suffix = f" ({ev.detail})" if ev.detail else ""
             outcomes.append(
                 self.dispatch(
@@ -962,10 +924,10 @@ class TieredAlertService:
                         rule_key="decision_upcoming_corporate_events_3d",
                         subject_key=subject_key,
                         trade_date=day_iso,
-                        title=f"Ditto 持仓事件前瞻: {ev.ts_code} {ev.name}",
+                        title=f"Ditto 持仓事件前瞻: {ev.ticker} {ev.name}",
                         subtitle=f"{ev_label} · {ev_day}",
                         body=(
-                            f"持仓标的 {ev.ts_code} {ev.name} 将于 "
+                            f"持仓标的 {ev.ticker} {ev.name} 将于 "
                             f"{ev_day} 迎来{ev_label}{detail_suffix}。"
                         ),
                         now=now,

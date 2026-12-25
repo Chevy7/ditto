@@ -186,7 +186,7 @@ async def record_signal_veto(
             signal_weight=body.signal_weight,
             reference_price=body.reference_price,
             veto_reason_code=body.veto_reason_code,
-            ts_code=body.ticker,
+            ticker=body.ticker,
             veto_tags=tuple(body.veto_tags),
             note=body.note,
             account_id=body.account_id,

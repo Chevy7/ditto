@@ -148,7 +148,7 @@ def _seed_state_with_all_watermarks(
         [
             InstrumentMasterRow(
                 instrument_id=600519,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -185,7 +185,6 @@ def test_per_database_sqlite_synchronous_policy_verified_across_threads(
     for env_var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(env_var, raising=False)
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))

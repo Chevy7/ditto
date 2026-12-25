@@ -15,7 +15,6 @@ const FAR_STOCK_NAME = "目录样本股115";
 const WATCH_ETF_NAME = "样本ETF观察";
 const DELISTED_ID = 3_000_121;
 const DELISTED_NAME = "已退市样本";
-const WATCHLIST_STORAGE_KEY = "ditto.market-watchlist.v1";
 
 async function openAddOverlay(page: Page): Promise<void> {
 	await page.goto(`${webOrigin}/markets/watchlist`);
@@ -110,15 +109,18 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(evidence).toContainText("共 120 项 · 已加载 40");
 		await page.keyboard.press("Escape");
 
-		// Stage N3B: Automatic one-time import-legacy from localStorage into SQLite + unknown/delisted handling
-		await page.evaluate(
-			([key, ids]: [string, string]) => window.localStorage.setItem(key, ids),
-			[WATCHLIST_STORAGE_KEY, JSON.stringify([9999999, DELISTED_ID])] as [string, string],
-		);
+		// Stage N3B: SQLite batch watchlist persistence + unknown/delisted handling
+		const seedBatch = await page.request.put(`${apiOrigin}/api/v1/markets/watchlist/items`, {
+			headers: { "X-Ditto-API-Contract-Version": "v1" },
+			data: {
+				items: [
+					{ instrument_id: 9999999, sort_order: 10 },
+					{ instrument_id: DELISTED_ID, sort_order: 11 },
+				],
+			},
+		});
+		expect(seedBatch.status()).toBe(200);
 		await page.reload();
-		await expect
-			.poll(async () => page.evaluate((key: string) => window.localStorage.getItem(key), WATCHLIST_STORAGE_KEY))
-			.toBeNull();
 		const unknownRow = page.locator('[data-info-unit="watchlist-row"][data-row-state="unknown"]');
 		await expect(unknownRow).toBeVisible();
 		await expect(unknownRow).toContainText("目录中未找到");

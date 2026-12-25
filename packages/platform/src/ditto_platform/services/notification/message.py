@@ -1,9 +1,6 @@
 """通知消息类型."""
 
-from dataclasses import dataclass
-from datetime import datetime
 from enum import StrEnum
-from typing import Any
 
 
 class NotificationLevel(StrEnum):
@@ -45,28 +42,6 @@ class NotificationLevel(StrEnum):
         return self == other or self > other
 
 
-@dataclass(frozen=True)
-class Notification:
-    """
-    Structure notification message (format-agnostic).
-
-    The actual content is rendered by template engine in each channel.
-
-    Args:
-        template: Template name (e.g., "system_alert")
-        context: Template variables for rendering
-        level: Notification severity level
-        timestamp: Optional timestamp for the notification
-
-    """
-
-    template: str
-    context: dict[str, Any]
-    level: NotificationLevel
-    timestamp: datetime | None = None
-
-
 __all__ = [
-    "Notification",
     "NotificationLevel",
 ]

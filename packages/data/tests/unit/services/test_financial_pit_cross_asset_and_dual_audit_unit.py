@@ -109,7 +109,7 @@ def _seed_stores_and_calendar(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -119,7 +119,7 @@ def _seed_stores_and_calendar(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -129,7 +129,7 @@ def _seed_stores_and_calendar(
             ),
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -1020,7 +1020,7 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
             if "000001.SZ" in symbols:
                 out.append(
                     EldtxXdxrRecord(
-                        ts_code="000001.SZ",
+                        ticker="000001.SZ",
                         ex_date=date(2026, 4, 21),
                         category=1,
                         category_label="dividend_split",
@@ -1031,7 +1031,7 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
             if "510300.SH" in symbols:
                 out.append(
                     EldtxXdxrRecord(
-                        ts_code="510300.SH",
+                        ticker="510300.SH",
                         ex_date=date(2026, 4, 21),
                         category=11,
                         category_label="share_split_or_consolidation",
@@ -1110,12 +1110,12 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
         reference_store=ref_store,
     )
     assert report.suspect_count == 3
-    cls_map = {f.ts_code: f.classification for f in report.classified_events}
+    cls_map = {f.ticker: f.classification for f in report.classified_events}
     assert cls_map == {
         "000001.SZ": "RIGHTS_ISSUE",
         "510300.SH": "ETF_SHARE_CONVERSION",
     }
-    assert [f.ts_code for f in report.unexplained_events] == ["600519.SH"]
+    assert [f.ticker for f in report.unexplained_events] == ["600519.SH"]
     assert refetched_codes == ["600519.SH"]
 
     sample_report = audit_market_sample_with_eltdx(
@@ -1128,7 +1128,7 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
     )
     assert sample_report.bars_checked == 4
     assert any(
-        mm.ts_code == "600519.SH" and mm.field == "close"
+        mm.ticker == "600519.SH" and mm.field == "close"
         for mm in sample_report.quote_mismatches
     )
     assert sample_report.active_count_mismatch is True
@@ -1267,7 +1267,7 @@ def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="退市海润",
                 asset_class="stock",
@@ -1469,7 +1469,7 @@ def test_cn_schedule_pmi_pre_open_offset_echo_and_priority_audit(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1664,7 +1664,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
         [
             InstrumentMasterRow(
                 instrument_id=10,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -1673,7 +1673,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
             ),
             InstrumentMasterRow(
                 instrument_id=11,
-                ts_code="510500.SH",
+                vendor_code="510500.SH",
                 ticker="510500",
                 name="中证500ETF",
                 asset_class="etf",
@@ -1732,7 +1732,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
             _ = symbols
             return (
                 EldtxXdxrRecord(
-                    ts_code="510300.SH",
+                    ticker="510300.SH",
                     ex_date=d2,
                     category=11,
                     category_label="扩股/缩股",
@@ -2060,7 +2060,7 @@ def test_t35_index_ohlc_envelope_and_causal_tsf_yoy(tmp_path: Path) -> None:
         end_date=date(2015, 5, 4),
         reference_store=ref_store,
     )
-    sw_codes = ref_store.get_ts_codes_by_ids(sw_daily["instrument_id"].to_list())
+    sw_codes = ref_store.get_tickers_by_ids(sw_daily["instrument_id"].to_list())
     assert [sw_codes[int(i)] for i in sw_daily["instrument_id"].to_list()] == [
         "802611.SI"
     ]
@@ -2120,7 +2120,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     dated_etfs = [
         InstrumentMasterRow(
             instrument_id=1000 + i,
-            ts_code=f"510{i:03d}.SH",
+            vendor_code=f"510{i:03d}.SH",
             ticker=f"510{i:03d}",
             name=f"ETF-{i}",
             asset_class="etf",
@@ -2133,7 +2133,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     undated_pending = [
         InstrumentMasterRow(
             instrument_id=2000 + i,
-            ts_code=f"589{i:03d}.SH",
+            vendor_code=f"589{i:03d}.SH",
             ticker=f"589{i:03d}",
             name=f"Pending-ETF-{i}",
             asset_class="etf",
@@ -2148,7 +2148,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     etf_frame = pl.DataFrame(
         {
             "trade_date": [day_2014] * 33,
-            "ticker": [r.ts_code for r in dated_etfs[:33]],
+            "ticker": [r.vendor_code for r in dated_etfs[:33]],
         }
     )
     assert_exchange_coverage(
@@ -2162,7 +2162,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     etf_illiquid = pl.DataFrame(
         {
             "trade_date": [day_2014] * 23,
-            "ticker": [r.ts_code for r in dated_etfs[:23]],
+            "ticker": [r.vendor_code for r in dated_etfs[:23]],
         }
     )
     assert_exchange_coverage(
@@ -2177,7 +2177,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
             pl.DataFrame(
                 {
                     "trade_date": [day_2014] * 7,
-                    "ticker": [r.ts_code for r in dated_etfs[:7]],
+                    "ticker": [r.vendor_code for r in dated_etfs[:7]],
                 }
             ),
             dataset_key="etf_bar_daily",
@@ -2192,7 +2192,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     sz_stocks = [
         InstrumentMasterRow(
             instrument_id=3000 + i,
-            ts_code=f"002{i:03d}.SZ",
+            vendor_code=f"002{i:03d}.SZ",
             ticker=f"002{i:03d}",
             name=f"SZ-{i}",
             asset_class="stock",
@@ -2204,7 +2204,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     ]
     bse_stock = InstrumentMasterRow(
         instrument_id=4001,
-        ts_code="920476.BJ",
+        vendor_code="920476.BJ",
         ticker="920476",
         name="海能技术",
         asset_class="stock",
@@ -2247,7 +2247,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
             if api_name == "daily_basic":
                 return pl.DataFrame(
                     {
-                        "ts_code": [r.ts_code for r in sz_stocks[:30]],
+                        "ts_code": [r.vendor_code for r in sz_stocks[:30]],
                         "trade_date": ["20150708"] * 30,
                         "pe": [15.0] * 30,
                         "total_mv": [1000.0] * 30,
@@ -2308,7 +2308,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
             dataset_key="eq_valuation_daily",
             reference_store=ref_store,
             asset_class="stock",
-            excluded_codes_by_date={day_2015: {r.ts_code for r in sz_stocks[30:]}},
+            excluded_codes_by_date={day_2015: {r.vendor_code for r in sz_stocks[30:]}},
         )
 
     # 3. Pre-listing BSE/NEEQ OTC row (trade_date < list_date) is excluded.
@@ -2495,7 +2495,7 @@ def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
     sse_rows = [
         InstrumentMasterRow(
             instrument_id=1000 + i,
-            ts_code=f"600{i:03d}.SH",
+            vendor_code=f"600{i:03d}.SH",
             ticker=f"600{i:03d}",
             name=f"SH{i}",
             asset_class="stock",
@@ -2508,7 +2508,7 @@ def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
     bse_rows = [
         InstrumentMasterRow(
             instrument_id=2000 + i,
-            ts_code=f"920{i:03d}.BJ",
+            vendor_code=f"920{i:03d}.BJ",
             ticker=f"920{i:03d}",
             name=f"BJ{i}",
             asset_class="stock",
@@ -2523,7 +2523,7 @@ def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
     pre_bse_daily_basic = pl.DataFrame(
         {
             "trade_date": [pre_bse_day] * 36,
-            "ticker": [*(r.ts_code for r in sse_rows), bse_rows[0].ts_code],
+            "ticker": [*(r.vendor_code for r in sse_rows), bse_rows[0].vendor_code],
         }
     )
     assert_exchange_coverage(
@@ -2536,7 +2536,7 @@ def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
     launch_day_missing_bse = pl.DataFrame(
         {
             "trade_date": [launch_day] * 36,
-            "ticker": [*(r.ts_code for r in sse_rows), bse_rows[0].ts_code],
+            "ticker": [*(r.vendor_code for r in sse_rows), bse_rows[0].vendor_code],
         }
     )
     with pytest.raises(EmptySuspectError, match="Half-market sync detected on BSE"):

@@ -260,7 +260,7 @@ class TestCapitalStoreCoverage:
             [
                 InstrumentMasterRow(
                     instrument_id=3_000_001,
-                    ts_code="000300.SH",
+                    vendor_code="000300.SH",
                     ticker="000300",
                     name="沪深300",
                     asset_class="index",
@@ -269,7 +269,7 @@ class TestCapitalStoreCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=3_000_002,
-                    ts_code="000905.SH",
+                    vendor_code="000905.SH",
                     ticker="000905",
                     name="中证500",
                     asset_class="index",
@@ -388,7 +388,7 @@ class TestMarketServiceCoverage:
             [
                 InstrumentMasterRow(
                     instrument_id=3_000_001,
-                    ts_code="000300.SH",
+                    vendor_code="000300.SH",
                     ticker="000300",
                     name="沪深300",
                     asset_class="index",
@@ -397,7 +397,7 @@ class TestMarketServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=3_000_002,
-                    ts_code="000905.SH",
+                    vendor_code="000905.SH",
                     ticker="000905",
                     name="中证500",
                     asset_class="index",
@@ -406,7 +406,7 @@ class TestMarketServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=5_000_001,
-                    ts_code="IF",
+                    vendor_code="IF",
                     ticker="IF",
                     name="沪深300股指期货",
                     asset_class="futures",
@@ -415,7 +415,7 @@ class TestMarketServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=5_000_002,
-                    ts_code="IC",
+                    vendor_code="IC",
                     ticker="IC",
                     name="中证500股指期货",
                     asset_class="futures",
@@ -424,7 +424,7 @@ class TestMarketServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=6_000_001,
-                    ts_code="USDCNY",
+                    vendor_code="USDCNY",
                     ticker="USDCNY",
                     name="美元人民币",
                     asset_class="fx",
@@ -433,7 +433,7 @@ class TestMarketServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=7_000_001,
-                    ts_code="XAUUSD",
+                    vendor_code="XAUUSD",
                     ticker="XAUUSD",
                     name="现货黄金",
                     asset_class="commodity",
@@ -642,7 +642,7 @@ class TestMetadataServiceCoverage:
         id_active = bare_svc.register_instrument(
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -657,7 +657,7 @@ class TestMetadataServiceCoverage:
                 # Same bare ticker prefix in name exercises row.ticker != ticker
                 InstrumentMasterRow(
                     instrument_id=1_000_002,
-                    ts_code="000002.SZ",
+                    vendor_code="000002.SZ",
                     ticker="000002",
                     name="000001关联ST公司",
                     asset_class="stock",
@@ -667,7 +667,7 @@ class TestMetadataServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=1_000_003,
-                    ts_code="000001.SH",
+                    vendor_code="000001.SH",
                     ticker="000001",
                     name="老退市公司",
                     asset_class="stock",
@@ -678,7 +678,7 @@ class TestMetadataServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=1_000_004,
-                    ts_code="000001.BJ",
+                    vendor_code="000001.BJ",
                     ticker="000001",
                     name="未来上市同码",
                     asset_class="stock",
@@ -688,7 +688,7 @@ class TestMetadataServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=2_000_001,
-                    ts_code="510300.SH",
+                    vendor_code="510300.SH",
                     ticker="510300",
                     name="沪深300ETF",
                     asset_class="etf",
@@ -698,7 +698,7 @@ class TestMetadataServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=2_000_002,
-                    ts_code="518880.SH",
+                    vendor_code="518880.SH",
                     ticker="518880",
                     name="黄金ETF",
                     asset_class="etf",
@@ -763,7 +763,7 @@ class TestMetadataServiceCoverage:
 
         # ETF reference category filter & snapshots
         broad = bare_svc.instrument.find_etf_reference(category="broad_index")
-        assert broad["ts_code"].to_list() == ["510300.SH"]
+        assert broad["vendor_code"].to_list() == ["510300.SH"]
         snaps = bare_svc.instrument.list_etf_reference_snapshots()
         assert len(snaps) == 1
         assert snaps[0]["instrument_count"] == 2
@@ -780,7 +780,7 @@ class TestMetadataServiceCoverage:
             [
                 InstrumentMasterRow(
                     instrument_id=1_000_001,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -789,7 +789,7 @@ class TestMetadataServiceCoverage:
                 ),
                 InstrumentMasterRow(
                     instrument_id=1_000_002,
-                    ts_code="000002.SZ",
+                    vendor_code="000002.SZ",
                     ticker="000002",
                     name="*ST测试",
                     asset_class="stock",

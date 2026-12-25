@@ -81,7 +81,7 @@ def _setup_etf_env(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -94,7 +94,7 @@ def _setup_etf_env(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
-                ts_code="510500.SH",
+                vendor_code="510500.SH",
                 ticker="510500",
                 name="中证500ETF",
                 asset_class="etf",
@@ -107,7 +107,7 @@ def _setup_etf_env(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_003,
-                ts_code="510999.SH",
+                vendor_code="510999.SH",
                 ticker="510999",
                 name="已退市ETF",
                 asset_class="etf",
@@ -512,7 +512,7 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         empty_bars = query.list_candidates(
             asof="2026-05-20",
             cutoff="2026-05-21T08:00:00Z",
-            source_snapshot_id="lake-v2:etf_bar_daily:gen-1",
+            source_snapshot_id="lake:etf_bar_daily:gen-1",
             search="510300",
         )
         assert [c.ticker for c in empty_bars] == ["510300"]
@@ -558,7 +558,7 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         )
         snaps = query.snapshots(cutoff="2026-05-21T08:00:00Z")
         assert snaps
-        assert snaps[0].startswith("lake-v2:etf_bar_daily:gen-")
+        assert snaps[0].startswith("lake:etf_bar_daily:gen-")
 
         lake_cands = query.list_candidates(
             asof="2026-05-20",

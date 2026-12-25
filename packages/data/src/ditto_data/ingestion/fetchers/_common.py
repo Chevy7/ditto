@@ -48,6 +48,7 @@ from ditto_data.lake.calendar_fallback import (
 )
 from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
 from ditto_data.reference.store import InstrumentRegistrationSpec
+from ditto_data.sources.tushare import build_tushare_instrument_lookup_df
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
@@ -98,41 +99,13 @@ def _instrument_lookup_df(
     rows: list[InstrumentMasterRow] = reference_store.list_instruments(
         asset_class=asset_class
     )
-    schema = {
-        "ts_code": pl.String,
-        "instrument_id": pl.Int64,
-        "name": pl.String,
-        "board": pl.String,
-        "list_date": pl.Date,
-        "delist_date": pl.Date,
-        "etf_category": pl.String,
-        "settlement_cycle": pl.Int64,
-        "price_limit_rate": pl.Float64,
-        "nav_lag_days": pl.Int64,
-    }
-    if not rows:
-        return pl.DataFrame(schema=schema)
-    return pl.DataFrame(
-        {
-            "ts_code": [r.ts_code for r in rows],
-            "instrument_id": [r.instrument_id for r in rows],
-            "name": [r.name for r in rows],
-            "board": [r.board for r in rows],
-            "list_date": [r.list_date for r in rows],
-            "delist_date": [r.delist_date for r in rows],
-            "etf_category": [r.etf_category for r in rows],
-            "settlement_cycle": [r.settlement_cycle for r in rows],
-            "price_limit_rate": [r.price_limit_rate for r in rows],
-            "nav_lag_days": [r.nav_lag_days for r in rows],
-        },
-        schema=schema,
-    )
+    return build_tushare_instrument_lookup_df(rows)
 
 
-def _is_b_share_ts_code(ts_code: str) -> bool:
+def _is_b_share_ticker(ticker: str) -> bool:
     """Return True for Shanghai/Shenzhen B-shares outside the A-share master."""
-    return (ts_code.startswith("900") and ts_code.endswith(".SH")) or (
-        ts_code.startswith("200") and ts_code.endswith(".SZ")
+    return (ticker.startswith("900") and ticker.endswith(".SH")) or (
+        ticker.startswith("200") and ticker.endswith(".SZ")
     )
 
 
@@ -178,7 +151,7 @@ def _normalize_ts_codes_with_aliases(
         unmapped_codes = sorted(
             set(unmapped_df.get_column("ts_code").drop_nulls().to_list())
         )
-        non_b_codes = [c for c in unmapped_codes if not _is_b_share_ts_code(c)]
+        non_b_codes = [c for c in unmapped_codes if not _is_b_share_ticker(c)]
         if non_b_codes:
             non_b_rows = unmapped_df.filter(pl.col("ts_code").is_in(non_b_codes)).height
             sample = ", ".join(non_b_codes[:10])
@@ -269,7 +242,7 @@ def _active_codes_for_exchange(
     excluded: set[str],
 ) -> set[str]:
     return {
-        r.ts_code.strip().upper()
+        r.vendor_code.strip().upper()
         for r in rows
         if (
             (r.list_date is not None and r.list_date <= day)
@@ -315,7 +288,7 @@ def assert_exchange_coverage(
     master_rows = reference_store.list_instruments(asset_class=asset_class)
     if not master_rows:
         return
-    id_to_code = {r.instrument_id: r.ts_code.strip().upper() for r in master_rows}
+    id_to_code = {r.instrument_id: r.vendor_code.strip().upper() for r in master_rows}
     by_exchange: dict[str, list[InstrumentMasterRow]] = {
         ex: [] for ex in _CANONICAL_EXCHANGES
     }
@@ -393,10 +366,12 @@ def _safe_query(
     fields: str,
     *,
     propagate_permission: bool = False,
+    extra_params: Mapping[str, str] | None = None,
     **params: str,
 ) -> pl.DataFrame:
+    merged_params = {**extra_params, **params} if extra_params is not None else params
     try:
-        return client.query(api_name=api_name, fields=fields, **params)
+        return client.query(api_name=api_name, fields=fields, **merged_params)
     except (SourceAuthenticationError, SourceRateLimitError):
         raise
     except Exception as exc:
@@ -822,7 +797,7 @@ def _collect_daily_parts(
                 api_name,
                 fields,
                 propagate_permission=opts.propagate_permission,
-                **params,
+                extra_params=params,
             )
 
         if opts.check_single_date and not part.is_empty():

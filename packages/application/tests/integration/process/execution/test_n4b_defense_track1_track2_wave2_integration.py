@@ -263,7 +263,7 @@ def _seed_cross_asset_lake(
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"60000{i}.SH",
+            vendor_code=f"60000{i}.SH",
             ticker=f"60000{i}",
             name=f"Stock{i}",
             asset_class="stock",
@@ -277,7 +277,7 @@ def _seed_cross_asset_lake(
     masters.append(
         InstrumentMasterRow(
             instrument_id=_DEF_ETF_ID,
-            ts_code="511010.SH",
+            vendor_code="511010.SH",
             ticker="511010",
             name="国债ETF",
             asset_class="etf",

@@ -44,7 +44,7 @@ __all__ = [
 type FuturesHedgeProduct = Literal["IF", "IC", "IM", "IH"]
 
 CB_DAILY_REQUIRED_COLUMNS: Final[tuple[str, ...]] = (
-    "ts_code",
+    "ticker",
     "trade_date",
     "bond_price",
     "underlying_close",
@@ -89,7 +89,7 @@ def compute_convertible_bond_metrics(
             pl.lit("SAFE", dtype=pl.String).alias("call_warning_level"),
         )
 
-    df = frame.sort(["ts_code", "trade_date"])
+    df = frame.sort(["ticker", "trade_date"])
     bond_px = pl.col("bond_price").cast(pl.Float64, strict=False)
     und_px = pl.col("underlying_close").cast(pl.Float64, strict=False)
     conv_px = pl.col("convert_price").cast(pl.Float64, strict=False)
@@ -130,7 +130,7 @@ def compute_convertible_bond_metrics(
         pl.col("is_call_trigger_day")
         .cast(pl.Int64)
         .rolling_sum(window_size=max(1, int(call_window_days)), min_samples=1)
-        .over("ts_code")
+        .over("ticker")
         .alias("call_trigger_days_30d"),
     )
 
@@ -179,7 +179,7 @@ def screen_double_low_convertible_bonds(
         )
     if max_double_low is not None:
         cross = cross.filter(pl.col("double_low") <= float(max_double_low))
-    return cross.sort(["double_low", "ts_code"]).head(max(1, int(top_k)))
+    return cross.sort(["double_low", "ticker"]).head(max(1, int(top_k)))
 
 
 # ── 2. GC001 Idle-Cash Repo Yield Accounting ─────────────────────────

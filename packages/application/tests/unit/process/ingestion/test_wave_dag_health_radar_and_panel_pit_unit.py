@@ -78,7 +78,7 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -88,7 +88,7 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="低价老股",
                 asset_class="stock",
@@ -581,7 +581,7 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -593,7 +593,7 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -605,7 +605,7 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="万科A",
                 asset_class="stock",
@@ -755,7 +755,7 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
         [
             InstrumentMasterRow(
                 instrument_id=10,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -834,7 +834,7 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -846,7 +846,7 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -858,7 +858,7 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="万科A",
                 asset_class="stock",

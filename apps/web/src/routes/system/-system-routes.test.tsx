@@ -5,20 +5,27 @@ import { QueryProvider } from "@/providers";
 import { routeTree } from "@/routeTree.gen";
 
 describe("system routes", () => {
-	it("redirects the legacy /settings bookmark to /system/settings and lets Back skip the dead entry", async () => {
-		const history = createMemoryHistory({ initialEntries: ["/", "/settings"] });
+	it("mounts /system/settings directly while retired /settings no longer redirects", async () => {
+		const history = createMemoryHistory({ initialEntries: ["/system/settings"] });
 		const router = createRouter({ routeTree, history });
-		render(
+		const view = render(
 			<QueryProvider>
 				<RouterProvider router={router} />
 			</QueryProvider>,
 		);
 
 		expect(await screen.findByTestId("settings-alerts-panel")).toBeInTheDocument();
-		expect(router.state.location.pathname).toBe("/system/settings");
+		await waitFor(() => expect(router.state.location.pathname).toBe("/system/settings"));
+		view.unmount();
 
-		// Back returns to where the bookmark was opened from instead of bouncing off /settings.
-		history.back();
-		await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+		const retiredHistory = createMemoryHistory({ initialEntries: ["/settings"] });
+		const retiredRouter = createRouter({ routeTree, history: retiredHistory });
+		render(
+			<QueryProvider>
+				<RouterProvider router={retiredRouter} />
+			</QueryProvider>,
+		);
+		await waitFor(() => expect(retiredRouter.state.location.pathname).toBe("/settings"));
+		expect(screen.queryByTestId("settings-alerts-panel")).not.toBeInTheDocument();
 	});
 });

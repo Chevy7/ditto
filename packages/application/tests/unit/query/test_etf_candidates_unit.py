@@ -27,7 +27,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -40,7 +40,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="跨境纳指ETF",
                 asset_class="etf",
@@ -291,8 +291,8 @@ def test_recorded_reference_tracking_and_lake_fallback(tmp_path: Path) -> None:
         assert domestic[0].tracking is not None
         assert domestic[0].tracking.status == "reference_only"
         assert domestic[0].tracking.reason == "RECORDED_REFERENCE_ONLY"
-        assert domestic[0].tracking.tracking_deviation_pct == pytest.approx(0.0)
-        assert domestic[0].tracking.tracking_error_pct == pytest.approx(0.0)
+        assert domestic[0].tracking.tracking_deviation_rate == pytest.approx(0.0)
+        assert domestic[0].tracking.tracking_error_rate == pytest.approx(0.0)
 
         cross_border = query.list_candidates(
             asof="2026-05-20",

@@ -128,7 +128,7 @@ class MarketService:
             int(i)
             for i in frame.get_column("instrument_id").drop_nulls().unique().to_list()
         ]
-        id_map = ref.get_ts_codes_by_ids(ids)
+        id_map = ref.get_tickers_by_ids(ids)
         if not id_map:
             return frame
         map_df = pl.DataFrame(

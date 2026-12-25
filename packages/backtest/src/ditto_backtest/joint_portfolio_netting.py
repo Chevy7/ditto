@@ -136,7 +136,7 @@ class JointCashBacktestResult:
     gross_turnover: float
     net_turnover: float
     saved_turnover: float
-    netting_efficiency_pct: float
+    netting_efficiency_ratio: float
     unnetted_total_cost_cny: float
     netted_total_cost_cny: float
     realized_netting_savings_cny: float
@@ -657,8 +657,8 @@ def _build_result(
     hedge_active: bool,
 ) -> JointCashBacktestResult:
     saved_turnover = max(0.0, state.gross_turnover_sum - state.net_turnover_sum)
-    efficiency_pct = (
-        (saved_turnover / state.gross_turnover_sum) * 100.0
+    efficiency_ratio = (
+        saved_turnover / state.gross_turnover_sum
         if state.gross_turnover_sum > _ZERO_TOL
         else 0.0
     )
@@ -683,7 +683,7 @@ def _build_result(
         gross_turnover=state.gross_turnover_sum,
         net_turnover=state.net_turnover_sum,
         saved_turnover=saved_turnover,
-        netting_efficiency_pct=efficiency_pct,
+        netting_efficiency_ratio=efficiency_ratio,
         unnetted_total_cost_cny=state.unnetted_total_cost,
         netted_total_cost_cny=state.net_total_cost,
         realized_netting_savings_cny=state.unnetted_total_cost - state.net_total_cost,

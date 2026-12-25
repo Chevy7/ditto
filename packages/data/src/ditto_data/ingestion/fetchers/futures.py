@@ -24,6 +24,7 @@ from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
 from ditto_data.sources.protocols import YahooChartClientPort
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -291,7 +292,7 @@ def _fetch_cn_dominant_mapping(
         "ts_code,trade_date,mapping_ts_code",
         start_date=start_date,
         end_date=end_date,
-        extra_params={"ts_code": continuous_ts_code},
+        extra_params=tushare_code_params(continuous_ts_code),
     )
     if raw.is_empty() or not {"trade_date", "mapping_ts_code"}.issubset(raw.columns):
         return pl.DataFrame(
@@ -362,7 +363,7 @@ def _fetch_single_cn_futures_product(
         _FUT_DAILY_FIELDS,
         start_date=fetch_start,
         end_date=end_date,
-        extra_params={"ts_code": spec.tushare_ts_code},
+        extra_params=tushare_code_params(spec.tushare_ts_code),
     )
     if raw.is_empty() or "trade_date" not in raw.columns:
         return None

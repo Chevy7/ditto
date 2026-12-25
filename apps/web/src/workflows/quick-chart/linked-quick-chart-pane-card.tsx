@@ -65,7 +65,6 @@ export function LinkedQuickChartPaneCard({
 		String(activeInstrumentId),
 		{
 			adjustment: "none",
-			allowExperimental: false,
 			startDate,
 			endDate: effectiveEndDate,
 			period: intradaySelected ? "daily" : period,

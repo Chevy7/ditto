@@ -250,7 +250,7 @@ def _model_bar(day: str, close: float, snapshot_id: str) -> TechnicalBar:
 
 
 def _model_fixture() -> tuple[GetModelHistoryQuery, SimpleNamespace]:
-    snapshot = SimpleNamespace(snapshot_id="lake-v2:eq_bars_daily:gen-1")
+    snapshot = SimpleNamespace(snapshot_id="lake:eq_bars_daily:gen-1")
     records = []
     for artifact_id, signal_date, weights in (
         ("model-route-a", "2026-08-31", {"600519": 0.6, "510300": 0.4}),

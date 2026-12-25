@@ -11,7 +11,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useSignalPlansProgress } from "@/entities/account";
 import {
 	deleteWatchlistItem,
-	importLegacyWatchlist,
 	listWatchlistItems,
 	type UpsertWatchlistItemInput,
 	upsertWatchlistItem,
@@ -22,7 +21,6 @@ import {
 import { useNavigationTrailStore } from "@/features/navigation";
 import { selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { LOCAL_WATCHLIST_STORAGE_KEY, readLocalWatchlist } from "@/lib/local-watchlist";
 import { fetchWatchlistQuotes, type WatchlistQuoteItem, type WatchlistQuotesMode } from "../api/watchlist-quotes";
 import type {
 	MarketCatalogInstrument,
@@ -96,12 +94,8 @@ export function WatchlistPage({
 }) {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
-	const [pendingLegacyIds, setPendingLegacyIds] = useState<readonly number[]>(readLocalWatchlist);
-	const [isMigratingLegacy, setIsMigratingLegacy] = useState<boolean>(() => readLocalWatchlist().length > 0);
-	const [migratedNote, setMigratedNote] = useState<string | null>(null);
-	const migrationAttemptedRef = useRef(false);
 	const [mode, setMode] = useState<WatchlistQuotesMode>(readStoredMode);
-	const [selectedId, setSelectedId] = useState<number | null>(() => readStoredSelectedId(readLocalWatchlist()));
+	const [selectedId, setSelectedId] = useState<number | null>(() => readStoredSelectedId([]));
 	const [editingPlanInInspector, setEditingPlanInInspector] = useState(false);
 	const [nextDayPlanDrawerOpen, setNextDayPlanDrawerOpen] = useState<boolean>(() =>
 		Boolean(sourceJudgmentId || returnReviewId),
@@ -128,40 +122,9 @@ export function WatchlistPage({
 	const sqliteItemsQuery = useQuery({
 		queryKey: watchlistItemsKeys.list(),
 		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
-		enabled: !isMigratingLegacy,
 		retry: false,
 	});
 	const signalPlansProgress = useSignalPlansProgress();
-
-	useEffect(() => {
-		if (migrationAttemptedRef.current) return;
-		const legacy = readLocalWatchlist();
-		if (legacy.length === 0) {
-			migrationAttemptedRef.current = true;
-			setIsMigratingLegacy(false);
-			return;
-		}
-		migrationAttemptedRef.current = true;
-		void importLegacyWatchlist(legacy.map((instrumentId, idx) => ({ instrument_id: instrumentId, sort_order: idx })))
-			.then(async (res) => {
-				await queryClient.cancelQueries({ queryKey: watchlistItemsKeys.all });
-				queryClient.setQueryData(watchlistItemsKeys.list(), res.items);
-				try {
-					localStorage.removeItem(LOCAL_WATCHLIST_STORAGE_KEY);
-				} catch {
-					// Ignore restricted localStorage
-				}
-				setPendingLegacyIds([]);
-				if (res.imported_count > 0) {
-					setMigratedNote(`已自动迁移 ${res.imported_count} 只旧版浏览器自选至 SQLite 持久化表。`);
-				}
-				setIsMigratingLegacy(false);
-				void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
-			})
-			.catch(() => {
-				setIsMigratingLegacy(false);
-			});
-	}, [queryClient]);
 
 	const sqliteItemById = useMemo(() => {
 		const map = new Map<number, WatchlistItemResponse>();
@@ -178,14 +141,8 @@ export function WatchlistPage({
 				ordered.push(item.instrument_id);
 			}
 		}
-		for (const legacyId of pendingLegacyIds) {
-			if (!seen.has(legacyId)) {
-				seen.add(legacyId);
-				ordered.push(legacyId);
-			}
-		}
 		return ordered;
-	}, [pendingLegacyIds, sqliteItemsQuery.data]);
+	}, [sqliteItemsQuery.data]);
 
 	useEffect(() => {
 		if (ids.length === 0) {
@@ -206,8 +163,7 @@ export function WatchlistPage({
 
 	const deleteMutation = useMutation({
 		mutationFn: (instrumentId: number) => deleteWatchlistItem(instrumentId),
-		onSuccess: (_res, removedId) => {
-			setPendingLegacyIds((prev) => prev.filter((id) => id !== removedId));
+		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
 		},
 	});
@@ -215,14 +171,8 @@ export function WatchlistPage({
 	const clearAllMutation = useMutation({
 		mutationFn: async (targetIds: readonly number[]) => {
 			await Promise.all(targetIds.map((id) => deleteWatchlistItem(id).catch(() => null)));
-			try {
-				localStorage.removeItem(LOCAL_WATCHLIST_STORAGE_KEY);
-			} catch {
-				// Ignore restricted localStorage
-			}
 		},
 		onSuccess: () => {
-			setPendingLegacyIds([]);
 			setActiveOverlay(null);
 			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
 		},
@@ -445,16 +395,6 @@ export function WatchlistPage({
 					</HairlineBandCell>
 				</HairlineBand>
 			</div>
-
-			{migratedNote && (
-				<p
-					role="status"
-					data-testid="watchlist-legacy-migrated-note"
-					className="border-b border-(--border-subtle) bg-(--surface-strip) px-4 py-1.5 text-xs text-(--text-secondary)"
-				>
-					{migratedNote}
-				</p>
-			)}
 
 			<div
 				className="min-h-0 flex-1 overflow-y-auto"

@@ -98,15 +98,15 @@ class BlockBootstrapResult:
     n_samples: int
     n_observations: int
     initial_nav: float
-    observed_max_drawdown_pct: float
-    observed_terminal_return_pct: float
+    observed_max_drawdown_rate: float
+    observed_terminal_return_rate: float
     observed_terminal_nav: float
     observed_sharpe: float
     observed_lag1_autocorr: float
     bootstrap_mean_lag1_autocorr: float
     prob_loss: float
-    max_drawdown_pct: BootstrapQuantiles
-    terminal_return_pct: BootstrapQuantiles
+    max_drawdown_rate: BootstrapQuantiles
+    terminal_return_rate: BootstrapQuantiles
     terminal_nav: BootstrapQuantiles
     sharpe: BootstrapQuantiles
 
@@ -118,15 +118,15 @@ class CostSensitivityPoint:
     multiplier: float
     base_slippage_bps: float
     impact_y: float
-    total_return_pct: float
-    annual_return_pct: float
+    total_return_rate: float
+    annual_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
+    max_drawdown_rate: float
     calmar: float
     total_turnover: float
     total_fees: float
     total_slippage: float
-    cost_drag_pct: float
+    cost_drag_rate: float
     nav_preview: tuple[float, ...]
 
 
@@ -147,10 +147,10 @@ class RebalanceTimingSlotResult:
 
     slot_index: int
     weekday_label: str
-    annual_return_pct: float
-    total_return_pct: float
+    annual_return_rate: float
+    total_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
+    max_drawdown_rate: float
     calmar: float
     total_turnover: float
     rebalance_count: int
@@ -167,10 +167,10 @@ class RebalanceTimingSensitivityResult:
     sharpe_min: float
     sharpe_max: float
     sharpe_range: float
-    annual_return_mean_pct: float
-    annual_return_std_pct: float
-    annual_return_range_pct: float
-    max_drawdown_worst_pct: float
+    annual_return_mean_rate: float
+    annual_return_std_rate: float
+    annual_return_range_rate: float
+    max_drawdown_worst_rate: float
     best_slot_index: int
     worst_slot_index: int
     robustness_grade: RobustnessGrade
@@ -259,11 +259,9 @@ def run_block_bootstrap(
     obs_factors = np.maximum(1.0 + rets, 1e-9)
     obs_nav = initial_nav * np.cumprod(obs_factors)
     obs_peak = np.maximum.accumulate(np.concatenate(([initial_nav], obs_nav)))[1:]
-    obs_dd_pct = float(
-        np.max((obs_peak - obs_nav) / np.maximum(obs_peak, _ZERO_TOL)) * 100.0
-    )
+    obs_dd_rate = float(np.max((obs_peak - obs_nav) / np.maximum(obs_peak, _ZERO_TOL)))
     obs_term_nav = float(obs_nav[-1])
-    obs_term_ret_pct = float((obs_term_nav / initial_nav - 1.0) * 100.0)
+    obs_term_ret_rate = float(obs_term_nav / initial_nav - 1.0)
     obs_std = float(np.std(rets, ddof=1))
     obs_sharpe = (
         float(math.sqrt(TRADING_DAYS_PER_YEAR) * float(np.mean(rets)) / obs_std)
@@ -286,12 +284,10 @@ def run_block_bootstrap(
     peaks = np.maximum.accumulate(
         np.concatenate((init_col, nav_paths), axis=1), axis=1
     )[:, 1:]
-    dd_paths_pct = (
-        np.max((peaks - nav_paths) / np.maximum(peaks, _ZERO_TOL), axis=1) * 100.0
-    )
+    dd_paths_rate = np.max((peaks - nav_paths) / np.maximum(peaks, _ZERO_TOL), axis=1)
 
     term_navs = nav_paths[:, -1]
-    term_rets_pct = (term_navs / initial_nav - 1.0) * 100.0
+    term_rets_rate = term_navs / initial_nav - 1.0
     row_means = np.mean(sampled_rets, axis=1)
     row_stds = np.std(sampled_rets, axis=1, ddof=1)
     sharpes = np.where(
@@ -301,7 +297,7 @@ def run_block_bootstrap(
         / np.where(row_stds > _ZERO_TOL, row_stds, 1.0),
         0.0,
     )
-    prob_loss = float(np.mean(term_rets_pct < 0.0))
+    prob_loss = float(np.mean(term_rets_rate < 0.0))
     boot_ac1 = _lag1_autocorr_rows(sampled_rets)
 
     return BlockBootstrapResult(
@@ -311,15 +307,15 @@ def run_block_bootstrap(
         n_samples=int(n_samples),
         n_observations=n_obs,
         initial_nav=float(initial_nav),
-        observed_max_drawdown_pct=round(obs_dd_pct, 4),
-        observed_terminal_return_pct=round(obs_term_ret_pct, 4),
+        observed_max_drawdown_rate=round(obs_dd_rate, 6),
+        observed_terminal_return_rate=round(obs_term_ret_rate, 6),
         observed_terminal_nav=round(obs_term_nav, 6),
         observed_sharpe=round(obs_sharpe, 4),
         observed_lag1_autocorr=round(obs_ac1, 4),
         bootstrap_mean_lag1_autocorr=round(boot_ac1, 4),
         prob_loss=round(prob_loss, 4),
-        max_drawdown_pct=_quantiles_from_array(dd_paths_pct),
-        terminal_return_pct=_quantiles_from_array(term_rets_pct),
+        max_drawdown_rate=_quantiles_from_array(dd_paths_rate),
+        terminal_return_rate=_quantiles_from_array(term_rets_rate),
         terminal_nav=_quantiles_from_array(term_navs),
         sharpe=_quantiles_from_array(sharpes),
     )
@@ -403,21 +399,21 @@ def run_cost_sensitivity(
                 multiplier=mult,
                 base_slippage_bps=round(scaled_slip, 4),
                 impact_y=round(scaled_impact, 4),
-                total_return_pct=round(res.total_return * 100.0, 4),
-                annual_return_pct=round(res.annual_return * 100.0, 4),
+                total_return_rate=round(res.total_return, 6),
+                annual_return_rate=round(res.annual_return, 6),
                 sharpe=round(res.sharpe, 4),
-                max_drawdown_pct=round(res.max_drawdown * 100.0, 4),
+                max_drawdown_rate=round(res.max_drawdown, 6),
                 calmar=round(res.calmar, 4),
                 total_turnover=round(res.total_turnover, 4),
                 total_fees=round(res.total_fees, 2),
                 total_slippage=round(res.total_slippage, 2),
-                cost_drag_pct=round(res.cost_drag_pct, 4),
+                cost_drag_rate=round(res.cost_drag_rate, 6),
                 nav_preview=_downsample_nav(res.nav),
             )
         )
 
     be_val, be_status = interpolate_breakeven_multiplier(
-        [(p.multiplier, p.annual_return_pct) for p in points]
+        [(p.multiplier, p.annual_return_rate) for p in points]
     )
     baseline_sharpe = points[0].sharpe
     worst_sharpe = min(p.sharpe for p in points)
@@ -489,10 +485,10 @@ def run_rebalance_timing_sensitivity(
             RebalanceTimingSlotResult(
                 slot_index=s,
                 weekday_label=WEEKDAY_LABELS[s],
-                annual_return_pct=round(res.annual_return * 100.0, 4),
-                total_return_pct=round(res.total_return * 100.0, 4),
+                annual_return_rate=round(res.annual_return, 6),
+                total_return_rate=round(res.total_return, 6),
                 sharpe=round(res.sharpe, 4),
-                max_drawdown_pct=round(res.max_drawdown * 100.0, 4),
+                max_drawdown_rate=round(res.max_drawdown, 6),
                 calmar=round(res.calmar, 4),
                 total_turnover=round(res.total_turnover, 4),
                 rebalance_count=int(np.count_nonzero(rebal_mask)),
@@ -501,7 +497,9 @@ def run_rebalance_timing_sensitivity(
         )
 
     sharpes = np.asarray([r.sharpe for r in slot_results], dtype=np.float64)
-    ann_rets = np.asarray([r.annual_return_pct for r in slot_results], dtype=np.float64)
+    ann_rets = np.asarray(
+        [r.annual_return_rate for r in slot_results], dtype=np.float64
+    )
     sharpe_mean = float(np.mean(sharpes))
     sharpe_std = float(np.std(sharpes, ddof=1)) if sharpes.size > 1 else 0.0
     sharpe_min = float(np.min(sharpes))
@@ -511,10 +509,10 @@ def run_rebalance_timing_sensitivity(
     ann_mean = float(np.mean(ann_rets))
     ann_std = float(np.std(ann_rets, ddof=1)) if ann_rets.size > 1 else 0.0
     ann_range = float(np.max(ann_rets) - np.min(ann_rets))
-    worst_dd = min(r.max_drawdown_pct for r in slot_results)
+    worst_dd = min(r.max_drawdown_rate for r in slot_results)
 
-    best_slot = max(slot_results, key=lambda r: (r.sharpe, r.annual_return_pct))
-    worst_slot = min(slot_results, key=lambda r: (r.sharpe, r.annual_return_pct))
+    best_slot = max(slot_results, key=lambda r: (r.sharpe, r.annual_return_rate))
+    worst_slot = min(slot_results, key=lambda r: (r.sharpe, r.annual_return_rate))
     grade, note = _assess_timing_robustness(
         sharpe_std=sharpe_std,
         sharpe_range=sharpe_range,
@@ -526,10 +524,10 @@ def run_rebalance_timing_sensitivity(
         sharpe_min=round(sharpe_min, 4),
         sharpe_max=round(sharpe_max, 4),
         sharpe_range=round(sharpe_range, 4),
-        annual_return_mean_pct=round(ann_mean, 4),
-        annual_return_std_pct=round(ann_std, 4),
-        annual_return_range_pct=round(ann_range, 4),
-        max_drawdown_worst_pct=round(worst_dd, 4),
+        annual_return_mean_rate=round(ann_mean, 6),
+        annual_return_std_rate=round(ann_std, 6),
+        annual_return_range_rate=round(ann_range, 6),
+        max_drawdown_worst_rate=round(worst_dd, 6),
         best_slot_index=best_slot.slot_index,
         worst_slot_index=worst_slot.slot_index,
         robustness_grade=grade,

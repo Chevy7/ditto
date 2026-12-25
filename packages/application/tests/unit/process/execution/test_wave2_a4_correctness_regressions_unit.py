@@ -149,7 +149,7 @@ def test_eod_signal_generator_persists_once_after_kill_switch_and_reuses_waterma
                     EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=101,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="茅台",
                         direction="buy",
                         target_weight=0.5,
@@ -236,7 +236,7 @@ def test_pre_open_clock_excludes_same_day_fills_and_rejects_mismatched_clock(
                     actor="system",
                     source=AccountEventSource.PAPER_ENGINE,
                     instrument_id=InstrumentId(101),
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     quantity=Decimal("100"),
                     price=Decimal("100"),
                     gross_amount=Decimal("10000"),

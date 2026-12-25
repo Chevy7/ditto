@@ -162,7 +162,6 @@ export function InstrumentChartView({
 	const [showPlanLines, setShowPlanLines] = useState(true);
 	const [trialOverride, setTrialOverride] = useState<{ readonly entry?: number; readonly stop?: number } | null>(null);
 	const [adjustment, setAdjustment] = useState<BarAdjustment>("none");
-	const [includeExperimental, setIncludeExperimental] = useState(false);
 	const [startDate, setStartDate] = useState(() =>
 		anchoredEndDate ? dateYearsBefore(anchoredEndDate, 1) : dateDaysAgo(365),
 	);
@@ -248,7 +247,6 @@ export function InstrumentChartView({
 	const dailyQueryPeriod: "daily" | "weekly" | "monthly" = intradaySelected ? "daily" : period;
 	const query = useInstrumentChart(id, {
 		adjustment: effectiveAdjustment,
-		allowExperimental: includeExperimental,
 		endDate: effectiveEndDate,
 		startDate: effectiveStartDate,
 		period: dailyQueryPeriod,
@@ -327,7 +325,6 @@ export function InstrumentChartView({
 		watchlistCompareId ?? (resolvedBenchmarkInstrument ? String(resolvedBenchmarkInstrument.instrument_id) : "");
 	const benchmarkChartQuery = useInstrumentChart(benchmarkInstrumentId, {
 		adjustment: "none",
-		allowExperimental: false,
 		endDate: effectiveEndDate,
 		startDate: effectiveStartDate,
 		period: "daily",
@@ -510,7 +507,6 @@ export function InstrumentChartView({
 	const indicatorsEnabled = period === "daily" && indicatorKinds.length > 0;
 	const indicatorQuery = useIndicatorSeries(id, {
 		adjustment: effectiveAdjustment,
-		allowExperimental: includeExperimental,
 		endDate: effectiveEndDate,
 		indicators: indicatorKinds,
 		startDate: effectiveStartDate,
@@ -519,7 +515,6 @@ export function InstrumentChartView({
 	const capitalQuery = useCapitalProfile(period === "daily" && toggles.smartMoney ? id : "", {
 		startDate: effectiveStartDate,
 		endDate: effectiveEndDate,
-		allowExperimental: includeExperimental,
 	});
 
 	const bars = useMemo(() => (query.data ? toCockpitBars(query.data.bars) : []), [query.data]);
@@ -597,9 +592,6 @@ export function InstrumentChartView({
 			isEtf ? "ETF 份额 / 主力净流" : "主力大单净流",
 		);
 	}, [capitalQuery.data?.moneyflow?.rows, isEtf, period, toggles.smartMoney]);
-
-	const experimentalBlocked =
-		query.isError && String((query.error as Error | null)?.message ?? "").includes("experimental");
 
 	const drillTime = drill ? tradeDateToUnix(drill.date) : null;
 	const drillMarkers = useMemo<readonly CockpitMarker[]>(
@@ -798,8 +790,6 @@ export function InstrumentChartView({
 					onPeriodChange={handlePeriodChange}
 					adjustment={effectiveAdjustment}
 					onAdjustmentChange={setAdjustment}
-					includeExperimental={includeExperimental}
-					onIncludeExperimentalChange={setIncludeExperimental}
 					startDate={startDate}
 					onStartDateChange={setStartDate}
 					endDate={endDate}
@@ -886,7 +876,6 @@ export function InstrumentChartView({
 							intradayError={intradayQuery.error}
 							onRetryIntraday={() => void intradayQuery.refetch()}
 							usingIntraday={usingIntraday}
-							experimentalBlocked={experimentalBlocked}
 						/>
 
 						{(usingIntraday || query.data) && (

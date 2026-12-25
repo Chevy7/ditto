@@ -1562,14 +1562,6 @@ class EmbeddedWaveScheduler:
         """Render and send a concise operational alert through configured channels."""
         now = self._now()
         sent_at = now.isoformat()
-        context: dict[str, Any] = {
-            "category": category,
-            "summary": summary,
-            "detail": detail,
-            "wave": wave,
-            "target_date": target_date,
-            "timestamp": sent_at,
-        }
         channels: dict[str, bool] = {}
         if self._alert_service is not None:
             outcome = await asyncio.to_thread(
@@ -1586,25 +1578,17 @@ class EmbeddedWaveScheduler:
                 channels = {
                     ch: result.ok for ch, result in outcome.channel_results.items()
                 }
-                extra_channels = self._alert_service.transport.extra_legacy_channels()
-                if extra_channels and outcome.suppressed_reason is None:
-                    legacy_results = await asyncio.to_thread(
-                        self._alert_service.transport.send_legacy_template,
-                        "system_ops_alert",
-                        context,
-                        level,
-                        now,
-                        channels=extra_channels,
-                    )
-                    channels.update(legacy_results)
         elif self._alert_manager is not None:
-            channels = await asyncio.to_thread(
-                self._alert_manager.send_alert,
-                "system_ops_alert",
-                context,
-                level,
-                now,
+            mgr = self._alert_manager
+            direct_results = await asyncio.to_thread(
+                lambda: mgr.send_direct(
+                    title=f"[Ditto] {summary}",
+                    body=detail,
+                    level=level,
+                    subtitle=f"{category} · {target_date}",
+                )
             )
+            channels = {ch: result.ok for ch, result in direct_results.items()}
 
         receipt = AlertDispatchReceipt(
             category=category,

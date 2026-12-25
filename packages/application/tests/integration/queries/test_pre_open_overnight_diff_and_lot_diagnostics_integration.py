@@ -135,7 +135,7 @@ class _StubFallbackQuotes:
                 open_price=q.open_price,
                 high_price=q.high_price,
                 low_price=q.low_price,
-                change_pct=q.change_pct,
+                change_rate=q.change_rate,
                 volume_shares=q.volume_shares,
                 amount_cny=q.amount_cny,
                 inside_dish_shares=q.inside_dish_shares,
@@ -162,7 +162,7 @@ def _setup_s5c_lake(tmp_path: Path):
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -173,7 +173,7 @@ def _setup_s5c_lake(tmp_path: Path):
             ),
             InstrumentMasterRow(
                 instrument_id=201,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -184,7 +184,7 @@ def _setup_s5c_lake(tmp_path: Path):
             ),
             InstrumentMasterRow(
                 instrument_id=301,
-                ts_code="688981.SH",
+                vendor_code="688981.SH",
                 ticker="688981",
                 name="中芯国际",
                 asset_class="stock",
@@ -195,7 +195,7 @@ def _setup_s5c_lake(tmp_path: Path):
             ),
             InstrumentMasterRow(
                 instrument_id=9001,
-                ts_code="NDX.GI",
+                vendor_code="NDX.GI",
                 ticker="NDX",
                 name="纳斯达克100",
                 asset_class="index",
@@ -243,7 +243,7 @@ def _make_quote(sym: str, *, pre_close: float, price: float) -> LiveFullQuote:
         open_price=price,
         high_price=price,
         low_price=price,
-        change_pct=(price - pre_close) / pre_close if pre_close > 0 else 0.0,
+        change_rate=(price - pre_close) / pre_close if pre_close > 0 else 0.0,
         volume_shares=100_000.0,
         amount_cny=price * 100_000.0,
         inside_dish_shares=50_000.0,
@@ -360,7 +360,7 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
                 EodSignalItem(
                     signal_id="sig-101",
                     instrument_id=101,
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     name="贵州茅台",
                     target_weight=0.5,
                     score=1.0,
@@ -392,7 +392,7 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
             trade_date=date(2026, 6, 9),
             pre_close=100.0,
             open_price=109.60,
-            open_change_pct=0.096,
+            open_change_rate=0.096,
             open_volume_shares=200_000.0,
             open_amount_cny=21_920_000.0,
             scale_normalized=True,
@@ -805,7 +805,7 @@ def test_lot_size_diagnostics_service_promotion_and_real_account_nav(
         [
             InstrumentMasterRow(
                 instrument_id=401,
-                ts_code="113050.SH",
+                vendor_code="113050.SH",
                 ticker="113050",
                 name="南银转债",
                 asset_class="cb",

@@ -10,19 +10,9 @@ from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.pledge_history import read_pledge_history
 
 __all__ = ["CapitalQueryFacade"]
-
-_MARGIN_TRADING_DATASET = "margin_trading"
-_PLEDGE_RATIO_DATASET = "pledge_ratio"
-_VALUATION_METRICS_DATASET = "valuation_metrics"
-_MONEYFLOW_DATASET = "moneyflow"
-_CYQ_PERF_DATASET = "cyq_perf"
-_TOP_LIST_DATASET = "top_list"
-_TOP_INST_DATASET = "top_inst"
-_INDEX_VALUATION_DATASET = "index_valuation"
 
 
 class CapitalQueryFacade:
@@ -46,14 +36,9 @@ class CapitalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询单标的 PIT 融资融券数据（D+1 PRE_OPEN 可见性由 Lake 层强制）。"""
-        self._assert_dataset_allowed(
-            _MARGIN_TRADING_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = clock or QueryClock.post_close(as_of_date)
         return self._service.get_margin_trading(
             clock=effective_clock,
@@ -68,14 +53,9 @@ class CapitalQueryFacade:
         end: str,
         as_of_date: date | None = None,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的两融窗口读（显式 clock/as_of_date 为 PIT，None 时按水位截断）。"""
-        self._assert_dataset_allowed(
-            _MARGIN_TRADING_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = (
             clock
             if clock is not None
@@ -93,14 +73,9 @@ class CapitalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询单标的 PIT 质押比例历史（``smart_pledge_margin`` 质押行）。"""
-        self._assert_dataset_allowed(
-            _PLEDGE_RATIO_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = clock or QueryClock.post_close(as_of_date)
         if self._lake_market is not None:
             return read_pledge_history(
@@ -130,14 +105,9 @@ class CapitalQueryFacade:
         *,
         start: str,
         end: str,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询全市场资金流向帧（``equity_moneyflow``，单位人民币元）。"""
-        self._assert_dataset_allowed(
-            _MONEYFLOW_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._service.get_moneyflow(clock=clock, start=start, end=end)
 
     def get_moneyflow(
@@ -146,14 +116,9 @@ class CapitalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的资金流窗口读（``equity_moneyflow``）。"""
-        self._assert_dataset_allowed(
-            _MONEYFLOW_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._service.get_moneyflow(
             clock=clock,
             instrument_ids=[instrument_id],
@@ -166,14 +131,9 @@ class CapitalQueryFacade:
         *,
         start: str,
         end: str,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询全市场每日筹码及胜率帧（``equity_cyq_perf``）。"""
-        self._assert_dataset_allowed(
-            _CYQ_PERF_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._service.get_cyq_perf(clock=clock, start=start, end=end)
 
     def get_top_list(
@@ -182,14 +142,9 @@ class CapitalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的龙虎榜窗口读（``smart_top_list_inst``）。"""
-        self._assert_dataset_allowed(
-            _TOP_LIST_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._service.get_top_list_inst(
             clock=clock,
             instrument_ids=[instrument_id],
@@ -203,14 +158,9 @@ class CapitalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的龙虎榜机构席位窗口读（``smart_top_list_inst``）。"""
-        self._assert_dataset_allowed(
-            _TOP_INST_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._service.get_top_list_inst(
             clock=clock,
             instrument_ids=[instrument_id],
@@ -223,14 +173,9 @@ class CapitalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询单标的 PIT 每日估值指标（``equity_daily_basic``）。"""
-        self._assert_dataset_allowed(
-            _VALUATION_METRICS_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = clock or QueryClock.post_close(as_of_date)
         return self._service.get_valuation_metrics(
             clock=effective_clock,
@@ -244,35 +189,18 @@ class CapitalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐指数估值窗口读（``index_valuation``，市值单位元）。"""
-        self._assert_dataset_allowed(
-            _INDEX_VALUATION_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         index_codes: list[str] | None = None
         if self._lake_market is not None:
             master = self._lake_market.reference_store.get_instrument(instrument_id)
             if master is None:
                 raise AppQueryError(f"unknown index instrument_id={instrument_id}")
-            index_codes = [master.ts_code]
+            index_codes = [master.vendor_code]
         return self._service.get_index_valuation(
             clock=clock,
             index_codes=index_codes,
             start=start,
             end=end,
-        )
-
-    def _assert_dataset_allowed(
-        self,
-        dataset_id: str,
-        *,
-        allow_experimental_data: bool,
-    ) -> None:
-        assert_query_datasets_allowed(
-            (dataset_id,),
-            allow_experimental_data=allow_experimental_data,
-            context=f"capital query {dataset_id}",
         )

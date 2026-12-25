@@ -291,17 +291,10 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
     (root / "apps/web/src").mkdir(parents=True)
     (root / "apps/web/dist").mkdir(parents=True)
     (root / "contracts/openapi").mkdir(parents=True)
-    (root / "contracts/cohorts").mkdir(parents=True)
 
     (root / "package.json").write_text('{"version":"1.0.0"}\n', "utf-8")
     (root / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", "utf-8")
     (root / "contracts/openapi/v1.json").write_text('{"openapi":"3.1.0"}\n', "utf-8")
-    policy_bytes = b'{"minVersion":"1.0.0"}\n'
-    policy_sha = sha256(policy_bytes).hexdigest()
-    (root / "contracts/cohorts/compatibility-policy.json").write_bytes(policy_bytes)
-    (root / "contracts/cohorts/compatibility-policy.sha256").write_text(
-        f"{policy_sha}  compatibility-policy.json\n", "utf-8"
-    )
     src_file = root / "apps/web/src/index.tsx"
     src_file.write_text("export const v = 1;\n", "utf-8")
 
@@ -316,7 +309,6 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
         "productVersion": cohort["DITTO_PRODUCT_VERSION"],
         "apiContractVersion": cohort["DITTO_API_CONTRACT_VERSION"],
         "apiContractSha256": cohort["DITTO_API_CONTRACT_SHA256"],
-        "compatibilityPolicy": {"policySha256": policy_sha},
     }
 
     build_calls: list[list[str]] = []
@@ -364,18 +356,19 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
     st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
     assert len(build_calls) == 4
 
-    # Policy file drift fails cohort check even when 4 base keys match.
-    (root / "contracts/cohorts/compatibility-policy.json").write_text(
-        '{"minVersion":"2.0.0"}\n', "utf-8"
+    # Contract SHA drift fails cohort check even when other identity keys match.
+    assert (
+        st.web_build_matches_cohort(
+            root, {**cohort, "DITTO_API_CONTRACT_SHA256": "c" * 64}
+        )
+        is False
     )
-    assert st.web_build_matches_cohort(root, cohort) is False
 
     # Missing/empty keys never falsely match None == None.
     assert st.web_build_matches_cohort(root, {"DITTO_GIT_SHA": ""}) is False
 
     # Re-establish clean auto-reusable baseline, then verify full dist tree checks.
     monkeypatch.setenv("DITTO_REUSE_WEB_BUILD", "auto")
-    (root / "contracts/cohorts/compatibility-policy.json").write_bytes(policy_bytes)
     st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
     assert st.web_build_reusable(root, cohort) is True
 

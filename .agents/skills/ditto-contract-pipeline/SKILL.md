@@ -9,7 +9,7 @@ description: Use for Ditto HTTP or OpenAPI changes, generated Web API bindings, 
 
 `FastAPI routes & models -> side-effect-free export_openapi -> contracts/openapi/v1.json -> Redocly + oasdiff -> openapi-typescript + operation-contracts -> typed transport -> feature adapter -> view model UI`
 
-Read [references/pipeline-checklist.md](references/pipeline-checklist.md) when touching lease-protected surfaces, resolving `oasdiff` / `approved-breaks.yaml` compatibility gates, or debugging generator/runtime transport checks.
+Read [references/pipeline-checklist.md](references/pipeline-checklist.md) when touching lease-protected surfaces, reviewing `oasdiff` diff output, or debugging generator/runtime transport checks.
 
 ## Match workflow to change scope
 
@@ -46,5 +46,5 @@ Read [references/pipeline-checklist.md](references/pipeline-checklist.md) when t
 ## HTTP contract completion criteria
 
 - `contracts/openapi/v1.json`, `apps/web/src/api/generated/schema.d.ts`, and `apps/web/src/api/generated/operation-contracts.ts` match generator output byte-for-byte.
-- `task check-contract`, `task web-quality` and `task check-changed` pass. Verify production-mode system E2E for the committed range, as required by [the contract guide](../../../contracts/AGENTS.md). Confirm any approved break in `contracts/openapi/approved-breaks.yaml` has exact `(id, fingerprint)` parity with zero unconsumed leftovers (see [OpenAPI compatibility](../../../contracts/openapi/README.md)).
+- `task check-contract`, `task web-quality` and `task check-changed` pass. Verify production-mode system E2E for the committed range, as required by [the contract guide](../../../contracts/AGENTS.md). Review any advisory `oasdiff` diff output to ensure all in-repo Web consumers were updated atomically (see [OpenAPI compatibility](../../../contracts/openapi/README.md)).
 - Integrator lease is released after working-tree verification completes, with zero untracked temp artifacts.

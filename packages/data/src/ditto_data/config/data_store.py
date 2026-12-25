@@ -330,10 +330,6 @@ class DataStoreSettings(BaseModel):
         default=None,
         description="遗留 SQLite 路径覆盖 (别名, 指向 workstation.sqlite)",
     )
-    trading_sqlite_path: Path | None = Field(
-        default=None,
-        description="遗留 Trading SQLite 路径覆盖 (别名, 指向 workstation.sqlite)",
-    )
 
     # ========== 其他路径覆盖 (Docker 部署用) ==========
     logs_path_override: Path | None = Field(
@@ -371,9 +367,7 @@ class DataStoreSettings(BaseModel):
     @property
     def resolved_workstation_sqlite_path(self) -> Path:
         """解析后的 Workstation RPO=0 SQLite 路径（唯一真源）。"""
-        override = (
-            self.workstation_sqlite_path or self.trading_sqlite_path or self.sqlite_path
-        )
+        override = self.workstation_sqlite_path or self.sqlite_path
         if override is not None:
             return override.expanduser()
         return (
@@ -425,11 +419,6 @@ class DataStoreSettings(BaseModel):
     def resolved_sqlite_path(self) -> Path:
         """解析后的主业务 SQLite 路径 (ADR 0024 统一指向 workstation.sqlite)."""
         return self.resolved_workstation_sqlite_path
-
-    @property
-    def resolved_trading_sqlite_path(self) -> Path:
-        """兼容别名：指向 ``resolved_workstation_sqlite_path``。"""
-        return self.resolved_workstation_sqlite_path.resolve(strict=False)
 
     # ========== 路径访问说明 ==========
 

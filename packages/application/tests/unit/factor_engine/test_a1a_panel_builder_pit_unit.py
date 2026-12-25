@@ -37,7 +37,7 @@ def _seed_store(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -46,7 +46,7 @@ def _seed_store(
             ),
             InstrumentMasterRow(
                 instrument_id=201,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -55,7 +55,7 @@ def _seed_store(
             ),
             InstrumentMasterRow(
                 instrument_id=301,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -64,7 +64,7 @@ def _seed_store(
             ),
             InstrumentMasterRow(
                 instrument_id=401,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10年期国债收益率",
                 asset_class="rate",

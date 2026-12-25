@@ -21,7 +21,7 @@ def reference_store(tmp_path: Path) -> ReferenceStore:
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -31,7 +31,7 @@ def reference_store(tmp_path: Path) -> ReferenceStore:
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -159,7 +159,7 @@ class TestResolveInstrumentIdentifier:
             [
                 InstrumentMasterRow(
                     instrument_id=1_000_003,
-                    ts_code="000001_NEW.SZ",
+                    vendor_code="000001_NEW.SZ",
                     ticker="000001_NEW",
                     name="更名标的",
                     asset_class="stock",
@@ -208,7 +208,7 @@ class TestResolveInstrumentIdentifier:
             [
                 InstrumentMasterRow(
                     instrument_id=3_000_001,
-                    ts_code="000001.SH",
+                    vendor_code="000001.SH",
                     ticker="000001",
                     name="上证指数",
                     asset_class="index",

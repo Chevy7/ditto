@@ -50,7 +50,7 @@ class ConcentrationAblationCurvePoint:
     month: str
     full_q5_nav: float
     ablated_q5_nav: float
-    q5_return_pct: float
+    q5_return_rate: float
     is_ablated: bool
 
 
@@ -60,10 +60,10 @@ class ConcentrationAblationResult:
 
     top_k: int
     ablated_months: tuple[str, ...]
-    full_total_return_pct: float
-    ablated_total_return_pct: float
+    full_total_return_rate: float
+    ablated_total_return_rate: float
     return_reduction_pp: float
-    concentration_share_pct: float | None
+    concentration_share_ratio: float | None
     curve_points: tuple[ConcentrationAblationCurvePoint, ...]
 
 
@@ -72,8 +72,8 @@ class Q4Q5InversionPair:
     """One month where Q4 strictly outperformed Q5 (inversion anomaly)."""
 
     month: str
-    q4_return_pct: float
-    q5_return_pct: float
+    q4_return_rate: float
+    q5_return_rate: float
     inversion_gap_pp: float
     rank_ic: float | None = None
     regime: str | None = None
@@ -131,10 +131,10 @@ def compute_top_k_concentration_ablation(
         return ConcentrationAblationResult(
             top_k=top_k,
             ablated_months=(),
-            full_total_return_pct=0.0,
-            ablated_total_return_pct=0.0,
+            full_total_return_rate=0.0,
+            ablated_total_return_rate=0.0,
             return_reduction_pp=0.0,
-            concentration_share_pct=None,
+            concentration_share_ratio=None,
             curve_points=(),
         )
 
@@ -164,27 +164,27 @@ def compute_top_k_concentration_ablation(
                 month=p.month,
                 full_q5_nav=round(full_nav, 8),
                 ablated_q5_nav=round(ablated_nav, 8),
-                q5_return_pct=round(ret * 100.0, 6),
+                q5_return_rate=round(ret, 8),
                 is_ablated=is_ablated,
             )
         )
 
-    full_ret_pct = (full_nav - 1.0) * 100.0
-    ablated_ret_pct = (ablated_nav - 1.0) * 100.0
-    reduction_pp = full_ret_pct - ablated_ret_pct
-    share_pct: float | None = (
-        round((reduction_pp / full_ret_pct) * 100.0, 4)
-        if abs(full_ret_pct) > _ZERO_TOL
+    full_ret_rate = full_nav - 1.0
+    ablated_ret_rate = ablated_nav - 1.0
+    reduction_pp = (full_ret_rate - ablated_ret_rate) * 100.0
+    share_ratio: float | None = (
+        round((full_ret_rate - ablated_ret_rate) / full_ret_rate, 6)
+        if abs(full_ret_rate * 100.0) > _ZERO_TOL
         else None
     )
 
     return ConcentrationAblationResult(
         top_k=len(ablated_months) if explicit_ablated_months is not None else top_k,
         ablated_months=ablated_months,
-        full_total_return_pct=round(full_ret_pct, 6),
-        ablated_total_return_pct=round(ablated_ret_pct, 6),
+        full_total_return_rate=round(full_ret_rate, 8),
+        ablated_total_return_rate=round(ablated_ret_rate, 8),
         return_reduction_pp=round(reduction_pp, 6),
-        concentration_share_pct=share_pct,
+        concentration_share_ratio=share_ratio,
         curve_points=tuple(curve_points),
     )
 
@@ -206,8 +206,8 @@ def detect_q4_q5_inversions(
             inversions.append(
                 Q4Q5InversionPair(
                     month=p.month,
-                    q4_return_pct=round(p.q4_return * 100.0, 6),
-                    q5_return_pct=round(p.q5_return * 100.0, 6),
+                    q4_return_rate=round(p.q4_return, 8),
+                    q5_return_rate=round(p.q5_return, 8),
                     inversion_gap_pp=round(gap * 100.0, 6),
                     rank_ic=p.rank_ic,
                     regime=p.regime,

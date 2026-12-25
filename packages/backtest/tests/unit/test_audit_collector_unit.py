@@ -549,8 +549,8 @@ class TestAggregatedTradeStatistics:
         assert stats.median_holding_days == pytest.approx(5.0)
         assert stats.best_trade == pytest.approx(195.0)
         assert stats.worst_trade == pytest.approx(-85.0)
-        assert stats.avg_trade_return_pct == pytest.approx(
-            (2.0 + 4.0 - 1.6 + 1.0 - 0.6) / 5,
+        assert stats.avg_trade_return_rate == pytest.approx(
+            (2.0 + 4.0 - 1.6 + 1.0 - 0.6) / 5 / 100.0,
         )
 
     def test_all_wins(self) -> None:
@@ -630,7 +630,7 @@ class TestAggregatedTradeStatistics:
             median_holding_days=0.0,
             best_trade=0.0,
             worst_trade=0.0,
-            avg_trade_return_pct=0.0,
+            avg_trade_return_rate=0.0,
         )
         with pytest.raises(AttributeError):
             stats.total_trades = 5  # ty: ignore[invalid-assignment]
@@ -944,7 +944,7 @@ class TestBacktestReport:
                 median_holding_days=0.0,
                 best_trade=0.0,
                 worst_trade=0.0,
-                avg_trade_return_pct=0.0,
+                avg_trade_return_rate=0.0,
             ),
             alpha_stats=AlphaStatistics(
                 annualized_return=0.0,

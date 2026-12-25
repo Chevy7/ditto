@@ -17,7 +17,7 @@ from ditto_application.processes.strategy.portfolio_service import (
 from ditto_application.processes.strategy.track2_runner import (
     Track2IsolatedSnapshotRequest,
     Track2RunRequest,
-    run_strategy_v3_track2_isolated_snapshot,
+    run_strategy_track2_isolated_snapshot,
 )
 from ditto_application.queries.live_backtest_drift import (
     DriftBacktestBackends,
@@ -86,7 +86,7 @@ def _make_spec(
     )
 
 
-def test_strategy_spec_v3_store_get_active_version_and_spec_hash(
+def test_strategy_spec_store_get_active_version_and_spec_hash(
     tmp_path: Path,
 ) -> None:
     """Regression (#16): store exposes get_active, get_version, get_by_spec_hash."""
@@ -204,7 +204,7 @@ def test_strategy_portfolio_analytics_uses_active_version_never_draft_v2(
                 signal_store=sig_store,
                 reference_store=control,
                 lake_query=MagicMock(),
-                strategy_v3_service=mock_v3,
+                strategy_service=mock_v3,
                 wave2_automation=MagicMock(),
             ),
             clock_fn=lambda: NOW,
@@ -238,7 +238,7 @@ def _seed_versioned_history(
                 EodSignalItem(
                     signal_id="sig-v1-1",
                     instrument_id=1,
-                    ts_code="510300.SH",
+                    ticker="510300.SH",
                     name="HS300 ETF",
                     direction="buy",
                     target_weight=0.5,
@@ -433,8 +433,8 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
             _fake_isolated,
         )
         fake_market = MagicMock()
-        fake_market.reference_store.get_ts_codes_by_ids.return_value = {1: "510300.SH"}
-        snap = run_strategy_v3_track2_isolated_snapshot(
+        fake_market.reference_store.get_tickers_by_ids.return_value = {1: "510300.SH"}
+        snap = run_strategy_track2_isolated_snapshot(
             Track2IsolatedSnapshotRequest(
                 strategy_id="s-hist",
                 version=1,

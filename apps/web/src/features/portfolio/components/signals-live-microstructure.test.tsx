@@ -21,7 +21,7 @@ const LIVE_SIGNAL = {
 	signal_date: "2026-10-15",
 	intended_trade_date: "2026-10-15",
 	instrument_id: 1000001,
-	ts_code: "600519.SH",
+	ticker: "600519.SH",
 	name: "贵州茅台",
 	industry: "食品饮料",
 	direction: "buy" as const,
@@ -76,7 +76,7 @@ describe("SignalsPage historical live microstructure guard (#18)", () => {
 						items: [
 							{
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								buy_levels: [{ price: 1499.9, volume: 1000 }],
 								sell_levels: [{ price: 1500.1, volume: 1200 }],
 								spread_bps: 1.33,

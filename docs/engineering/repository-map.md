@@ -53,7 +53,7 @@
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
-| `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
+| `contracts/` | 跨栈契约：`openapi/v1.json` 唯一权威快照（单提交 `apiContractSha256` 精确身份匹配） | `task check-contract`；Web 构建内嵌单提交身份 |
 | `tooling/` | 内部工具包：`agent_harness`（含 `policy.py`、`impact_scope.py`、`full_check.py`、`runner.py`、`shadow_receipt.py`）/ `ci`（含 `attempt_artifacts.py`、`ci.py`、`macos_platform_proof.py`、`main_evidence.py`、`platform_smoke_diagnosis.py`、`playwright_linux_deps.py`、`system_e2e_groups.py`）/ `contracts` / `dev`（含 `supervisor.py`、`system_tests.py`、`platform_smoke.py`、`verify_macos.py`）/ `quality`（含 `tach_check.py`、`package_hygiene.py`、`concurrency_budget.py`、`coverage_gate.py`、`platform_manifest.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |

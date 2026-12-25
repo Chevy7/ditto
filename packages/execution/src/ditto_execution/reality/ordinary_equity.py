@@ -134,7 +134,7 @@ def stock_rule_history(
         commission_rate=commission_rate,
         start=start,
         end=end,
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     trading = stock_trading_history(
         listing,
@@ -535,15 +535,15 @@ def ordinary_equity_rules(
     commission_rate: float,
     start: str,
     end: str,
-    historical_reconstruction: bool = False,
+    dated_stock_history: bool = False,
 ) -> _InstrumentRules:
     """Reject unknown coverage/exit periods; retain seed commission assumptions."""
     key = (listing.asset_class, listing.exchange, listing.ticker)
     board = cash_stock_board(*key)
-    historical_stock = historical_reconstruction and board is not None
+    historical_stock = dated_stock_history and board is not None
     if key not in _COVERAGE and not historical_stock:
         raise ValueError(f"missing ordinary asset rule: {listing.instrument_id} {key}")
-    if historical_reconstruction and listing.asset_class == "etf":
+    if dated_stock_history and listing.asset_class == "etf":
         raise ValueError("ETF history requires retained dated declarations")
     effective_from = "2014-01-01" if historical_stock else RULES_EFFECTIVE_FROM
     # The dated historical rules remain effective until superseded by an exchange

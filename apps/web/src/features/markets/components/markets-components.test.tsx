@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { batchUpsertWatchlistItems } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { WatchlistPage } from "@/workflows/market-pages";
@@ -103,7 +104,10 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	});
 
 	it("未知对象与已退出对象均保留明确标注", async () => {
-		localStorage.setItem("ditto.market-watchlist.v1", "[9999999, 1000005]");
+		await batchUpsertWatchlistItems([
+			{ instrument_id: 9999999, sort_order: 0 },
+			{ instrument_id: 1000005, sort_order: 1 },
+		]);
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		await expect(screen.findByText(/目录中未找到/)).resolves.toBeInTheDocument();
 		await expect(screen.findByText("退市示例")).resolves.toBeInTheDocument();
@@ -216,7 +220,11 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 			}),
 		);
 
-		localStorage.setItem("ditto.market-watchlist.v1", "[1000001, 1000004, 1000005]");
+		await batchUpsertWatchlistItems([
+			{ instrument_id: 1000001, sort_order: 0 },
+			{ instrument_id: 1000004, sort_order: 1 },
+			{ instrument_id: 1000005, sort_order: 2 },
+		]);
 		const user = userEvent.setup();
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
@@ -247,7 +255,10 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	});
 
 	it("supports J/K cursor selection, Space quick-chart split toggle, and Esc close restoring focus", async () => {
-		localStorage.setItem("ditto.market-watchlist.v1", "[1000001, 1000004]");
+		await batchUpsertWatchlistItems([
+			{ instrument_id: 1000001, sort_order: 0 },
+			{ instrument_id: 1000004, sort_order: 1 },
+		]);
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
 		const catalog = screen.getByTestId("watchlist-catalog");
@@ -276,7 +287,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		server.use(
 			http.post("/api/v1/markets/watchlist/quotes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
 		);
-		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
+		await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
 		const user = userEvent.setup();
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		const catalog = screen.getByTestId("watchlist-catalog");
@@ -289,7 +300,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	});
 
 	it("移除与批量删除 overlay 正常工作", async () => {
-		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
+		await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
 		const user = userEvent.setup();
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		const catalog = screen.getByTestId("watchlist-catalog");
@@ -340,7 +351,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 				}),
 			),
 		);
-		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
+		await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
 		const catalog = screen.getByTestId("watchlist-catalog");

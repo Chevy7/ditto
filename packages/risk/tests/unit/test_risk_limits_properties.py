@@ -284,13 +284,7 @@ def test_concentration_monotonicity_hhi_bounds_and_exposure_conservation(
 
     conc = compute_portfolio_concentration(positions, total_equity=total_equity)
     assert conc.position_count == len(positions)
-    assert (
-        0.0
-        <= conc.top1_weight_pct
-        <= conc.top3_weight_pct
-        <= conc.top5_weight_pct
-        <= 100.01
-    )
+    assert 0.0 <= conc.top1_weight <= conc.top3_weight <= conc.top5_weight <= 1.0001
     assert 0.0 <= conc.hhi <= 1.000001
 
     ind_bars, cap_bars = compute_exposure_bars(positions, total_equity=total_equity)

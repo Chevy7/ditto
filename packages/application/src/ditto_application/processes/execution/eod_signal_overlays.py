@@ -321,7 +321,7 @@ def build_equity_signal_item(
             spec.strategy_id, spec.version, signal_date, data.iid, data.direction
         ),
         instrument_id=data.iid,
-        ts_code=data.meta.ts_code if data.meta is not None else f"{data.iid:06d}",
+        ticker=data.meta.vendor_code if data.meta is not None else f"{data.iid:06d}",
         name=data.meta.name if data.meta is not None else f"Instrument-{data.iid}",
         direction=data.direction,
         target_weight=round(data.target_weight, 6),

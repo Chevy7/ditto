@@ -1,15 +1,15 @@
-import {
-	type CohortCompatibilityPolicy,
-	type CohortIdentity,
-	validateWebBuildMetadata,
-	type WebBuildMetadata,
-} from "./build-metadata";
+import { validateWebBuildMetadata } from "./build-metadata";
 import type { components } from "./generated/schema";
 import { booleanValue, hashValue, recordValue, stringValue } from "./validation";
 
 export type SystemStatus = components["schemas"]["SystemStatusResponse"];
 
+export const CONTRACT_MISMATCH_BANNER_MESSAGE = "工作台版本已更新，请刷新页面以同步最新接口契约";
+
 export type CompatibilityResult = {
+	readonly versionMismatch: boolean;
+	readonly contractShaMismatch: boolean;
+	readonly bannerMessage: string | null;
 	readonly warnings: readonly string[];
 };
 
@@ -47,11 +47,7 @@ export function parseSystemStatus(value: unknown): SystemStatus {
 	return value as SystemStatus;
 }
 
-export function evaluateCompatibility(
-	server: SystemStatus,
-	web: unknown,
-	options: { readonly release: boolean },
-): CompatibilityResult {
+export function evaluateCompatibility(server: SystemStatus, web: unknown): CompatibilityResult {
 	const checkedWeb = validateWebBuildMetadata(web);
 	if (server.api_contract_version !== checkedWeb.apiContractVersion) {
 		throw new CompatibilityError(
@@ -62,74 +58,30 @@ export function evaluateCompatibility(
 		);
 	}
 
+	const contractShaMismatch = server.api_contract_sha256 !== checkedWeb.apiContractSha256;
 	const differences = [
 		server.product_version === checkedWeb.productVersion ? undefined : "product version",
 		server.git_sha === checkedWeb.gitSha ? undefined : "Git SHA",
-		server.api_contract_sha256 === checkedWeb.apiContractSha256 ? undefined : "API contract hash",
+		contractShaMismatch ? "API contract hash" : undefined,
 	].filter((value): value is string => value !== undefined);
-	if (options.release) {
-		return evaluateReleaseCompatibility(server, checkedWeb);
+
+	if (differences.length === 0) {
+		return {
+			versionMismatch: false,
+			contractShaMismatch: false,
+			bannerMessage: null,
+			warnings: [],
+		};
 	}
 
 	return {
+		versionMismatch: true,
+		contractShaMismatch,
+		bannerMessage: CONTRACT_MISMATCH_BANNER_MESSAGE,
 		warnings: differences.map((field) =>
 			field === "API contract hash"
 				? `API contract hash drift: Web=${checkedWeb.apiContractSha256}, backend=${server.api_contract_sha256}`
-				: `development cohort drift (${field})`,
+				: `build identity drift (${field})`,
 		),
 	};
-}
-
-function evaluateReleaseCompatibility(server: SystemStatus, web: WebBuildMetadata): CompatibilityResult {
-	const backendIdentity: CohortIdentity = {
-		productVersion: server.product_version,
-		gitSha: server.git_sha,
-		apiContractVersion: "v1",
-		apiContractSha256: server.api_contract_sha256,
-	};
-	const webRole = cohortRole(web.compatibilityPolicy, web);
-	const backendRole = cohortRole(web.compatibilityPolicy, backendIdentity);
-	if (!webRole) {
-		throw new CompatibilityError("Web release identity is absent from its compatibility policy");
-	}
-	if (!backendRole) {
-		throw new CompatibilityError(
-			`release cohort mismatch: backend ${describeCohort(backendIdentity)} is not explicitly allowed`,
-		);
-	}
-	if (cohortEquals(web, backendIdentity)) return { warnings: [] };
-	if (webRole === backendRole) {
-		throw new CompatibilityError("release cohort mismatch: different identities claim the same policy role");
-	}
-	return {
-		warnings: [
-			"rollback/rolling-upgrade compatibility: " +
-				webRole +
-				" Web " +
-				describeCohort(web) +
-				" is connected to explicitly allowed " +
-				backendRole +
-				" backend " +
-				describeCohort(backendIdentity),
-		],
-	};
-}
-
-function cohortRole(policy: CohortCompatibilityPolicy, identity: CohortIdentity): "current" | "previous" | undefined {
-	if (cohortEquals(policy.current, identity)) return "current";
-	if (policy.previous.some((item) => cohortEquals(item, identity))) return "previous";
-	return undefined;
-}
-
-function cohortEquals(left: CohortIdentity, right: CohortIdentity): boolean {
-	return (
-		left.productVersion === right.productVersion &&
-		left.gitSha === right.gitSha &&
-		left.apiContractVersion === right.apiContractVersion &&
-		left.apiContractSha256 === right.apiContractSha256
-	);
-}
-
-function describeCohort(identity: CohortIdentity): string {
-	return `${identity.productVersion}@${identity.gitSha}#${identity.apiContractSha256}`;
 }

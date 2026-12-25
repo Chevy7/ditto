@@ -28,7 +28,7 @@ export interface AccountsRouteSearch {
 	readonly review_account_kind?: "manual" | "paper" | undefined;
 	readonly review_plan_id?: string | undefined;
 	readonly draft_instrument_id?: number | undefined;
-	readonly draft_ts_code?: string | undefined;
+	readonly draft_ticker?: string | undefined;
 	readonly draft_name?: string | undefined;
 	readonly draft_side?: "buy" | "sell" | undefined;
 	readonly draft_price?: number | undefined;
@@ -52,7 +52,7 @@ export const Route = createFileRoute("/portfolio/accounts")({
 				: undefined,
 		review_plan_id: typeof search["review_plan_id"] === "string" ? search["review_plan_id"] : undefined,
 		draft_instrument_id: parseOptionalNumber(search["draft_instrument_id"]),
-		draft_ts_code: typeof search["draft_ts_code"] === "string" ? search["draft_ts_code"] : undefined,
+		draft_ticker: typeof search["draft_ticker"] === "string" ? search["draft_ticker"] : undefined,
 		draft_name: typeof search["draft_name"] === "string" ? search["draft_name"] : undefined,
 		draft_side: search["draft_side"] === "buy" || search["draft_side"] === "sell" ? search["draft_side"] : undefined,
 		draft_price: parseOptionalNumber(search["draft_price"]),
@@ -77,12 +77,12 @@ function PortfolioAccountsRoute() {
 				}
 			: undefined;
 	const incomingPlanDraft = useMemo<IncomingManualPlanDraft | undefined>(() => {
-		if (search.draft_instrument_id == null || !search.draft_ts_code) return undefined;
+		if (search.draft_instrument_id == null || !search.draft_ticker) return undefined;
 		return {
 			side: search.draft_side ?? "buy",
 			instrumentId: search.draft_instrument_id,
-			tsCode: search.draft_ts_code,
-			name: search.draft_name ?? search.draft_ts_code,
+			tsCode: search.draft_ticker,
+			name: search.draft_name ?? search.draft_ticker,
 			price: search.draft_price,
 			stop: search.draft_stop,
 			target: search.draft_target,
@@ -96,7 +96,7 @@ function PortfolioAccountsRoute() {
 		search.draft_side,
 		search.draft_stop,
 		search.draft_target,
-		search.draft_ts_code,
+		search.draft_ticker,
 	]);
 	return (
 		<PortfolioAccountsWorkflow

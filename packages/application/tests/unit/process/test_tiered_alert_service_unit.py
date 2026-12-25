@@ -47,7 +47,6 @@ from ditto_platform.services.notification import (
     EmailSender,
     MacOSNotificationSender,
     NotificationSettings,
-    TemplateEngine,
 )
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -93,7 +92,7 @@ def _make_service(
     if email_to:
         senders.append(EmailSender(settings))
 
-    manager = AlertManager(TemplateEngine([tmp_path]), senders)
+    manager = AlertManager(senders)
     transport = AlertManagerTransport(manager)
     clock_fn = (
         (lambda: clock_box[0])
@@ -236,7 +235,7 @@ def test_p1_decision_rules_default_macos_only_and_honor_preference_overrides(
         suppressed = service.notify_watchlist_entry_breakout(
             date(2026, 6, 15),
             WatchlistBreakoutCandidate(
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 name="贵州茅台",
                 last_price=1610.0,
                 entry_price=1600.0,
@@ -267,7 +266,7 @@ def test_intraday_alerts_mark_quotes_served_by_the_fallback(tmp_path: Path) -> N
     stop = service.notify_intraday_1r_stop_breach(
         date(2026, 12, 18),
         IntradayStopBreachCandidate(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             last_price=1495.0,
             stop_price=1500.0,
@@ -278,7 +277,7 @@ def test_intraday_alerts_mark_quotes_served_by_the_fallback(tmp_path: Path) -> N
     breakout = service.notify_watchlist_entry_breakout(
         date(2026, 12, 18),
         WatchlistBreakoutCandidate(
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             last_price=11.0,
             entry_price=10.8,
@@ -289,7 +288,7 @@ def test_intraday_alerts_mark_quotes_served_by_the_fallback(tmp_path: Path) -> N
     plain = service.notify_watchlist_entry_breakout(
         date(2026, 12, 18),
         WatchlistBreakoutCandidate(
-            ts_code="000002.SZ",
+            ticker="000002.SZ",
             name="万科A",
             last_price=11.0,
             entry_price=10.8,
@@ -299,7 +298,7 @@ def test_intraday_alerts_mark_quotes_served_by_the_fallback(tmp_path: Path) -> N
         date(2026, 12, 18),
         (
             PreopenAuctionAnomaly(
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 name="贵州茅台",
                 is_one_word_limit=True,
                 degraded_source="degraded_tencent_fallback",
@@ -371,7 +370,7 @@ def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_d
     no_breach = service.notify_intraday_1r_stop_breach(
         date(2026, 6, 12),
         IntradayStopBreachCandidate(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             last_price=1550.0,
             stop_price=1500.0,
@@ -383,7 +382,7 @@ def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_d
     first = service.notify_intraday_1r_stop_breach(
         date(2026, 6, 12),
         IntradayStopBreachCandidate(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             last_price=1495.0,
             stop_price=1500.0,
@@ -397,7 +396,7 @@ def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_d
     second = service.notify_intraday_1r_stop_breach(
         date(2026, 6, 12),
         IntradayStopBreachCandidate(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             last_price=1480.0,
             stop_price=1500.0,
@@ -412,7 +411,7 @@ def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_d
     other_sym = service.notify_intraday_1r_stop_breach(
         date(2026, 6, 12),
         IntradayStopBreachCandidate(
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             last_price=10.5,
             stop_price=10.8,
@@ -426,7 +425,7 @@ def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_d
     next_day = service.notify_intraday_1r_stop_breach(
         date(2026, 6, 15),
         IntradayStopBreachCandidate(
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             last_price=1470.0,
             stop_price=1500.0,
@@ -447,7 +446,7 @@ def test_preopen_auction_only_triggers_on_one_word_suspended_or_gap_atr_over_1_5
         date(2026, 6, 12),
         [
             PreopenAuctionAnomaly(
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 name="平安银行",
                 is_one_word_limit=False,
                 is_suspended=False,
@@ -463,12 +462,12 @@ def test_preopen_auction_only_triggers_on_one_word_suspended_or_gap_atr_over_1_5
         date(2026, 6, 12),
         [
             PreopenAuctionAnomaly(
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 name="贵州茅台",
                 gap_atr=2.1,
             ),
             PreopenAuctionAnomaly(
-                ts_code="300750.SZ",
+                ticker="300750.SZ",
                 name="宁德时代",
                 is_one_word_limit=True,
             ),
@@ -505,7 +504,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -682,7 +681,6 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
         email_to="ops@example.test",
     )
     manager = AlertManager(
-        TemplateEngine([tmp_path]),
         [
             MacOSNotificationSender(
                 settings,
@@ -779,7 +777,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
                     EodSignalItem(
                         signal_id="s1",
                         instrument_id=1001,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="茅台",
                         direction="buy",
                         target_weight=0.5,
@@ -791,7 +789,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
                     EodSignalItem(
                         signal_id="s2",
                         instrument_id=1002,
-                        ts_code="000001.SZ",
+                        ticker="000001.SZ",
                         name="平安",
                         direction="sell",
                         target_weight=0.0,
@@ -835,7 +833,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
             trade_date=date(2026, 6, 12),
         )
         assert len(anomalies) == 2
-        assert {a.ts_code for a in anomalies} == {"600519.SH", "000001.SZ"}
+        assert {a.ticker for a in anomalies} == {"600519.SH", "000001.SZ"}
 
         # 3. Corporate event evaluators: non-manual & empty accounts -> empty
         journal.create_account(

@@ -454,58 +454,24 @@ def test_market_parse_date_and_bar_routing_and_error_wrapping(tmp_path: Path) ->
 
 
 @pytest.mark.unit
-def test_market_maturity_gates_status_limits_adj_and_global_indices(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_market_status_limits_adj_and_global_indices() -> None:
     service = _mock_market_service()
     facade = MarketQueryFacade(market_service=service)
 
-    facade.assert_bars_allowed(
-        asset_class="stock", instrument_id=1_000_001, allow_experimental_data=False
-    )
     with pytest.raises(AppQueryError, match="Unsupported market bars asset_class"):
-        facade.assert_bars_allowed(
+        facade.find_bars(
+            instrument_ids=[1_000_001],
             asset_class="crypto",
-            instrument_id=1_000_001,
-            allow_experimental_data=False,
         )
 
-    facade.assert_adjustment_allowed(allow_experimental_data=False)
-    with pytest.raises(AppQueryError, match="requires experimental dataset maturity"):
-        facade.assert_adjustment_allowed(
-            allow_experimental_data=False, datasets=("limit_list",)
-        )
-
-    with pytest.raises(AppQueryError, match="limit_list"):
-        facade.get_limit_list("2026-06-01", "2026-06-02")
-    assert (
-        len(
-            facade.get_limit_list(
-                "2026-06-01", "2026-06-02", allow_experimental_data=True
-            )
-        )
-        == 1
-    )
-
-    with pytest.raises(AppQueryError, match="fund_share"):
-        facade.get_fund_share("2026-06-01", "2026-06-02")
-    assert (
-        len(
-            facade.get_fund_share(
-                "2026-06-01", "2026-06-02", allow_experimental_data=True
-            )
-        )
-        == 1
-    )
-
-    with pytest.raises(AppQueryError, match="stock-limit query"):
-        facade.get_stock_limits(start="2026-06-01", end="2026-06-02")
+    assert len(facade.get_limit_list("2026-06-01", "2026-06-02")) == 1
+    assert len(facade.get_fund_share("2026-06-01", "2026-06-02")) == 1
 
     service.get_stock_bars.return_value = pl.DataFrame(
         {
             "instrument_id": [1_000_001],
             "trade_date": [date(2026, 6, 2)],
-            "ts_code": ["600001.SH"],
+            "ticker": ["600001.SH"],
             "is_suspended": [False],
             "is_st": [True],
             "adj_factor": [1.25],
@@ -525,9 +491,7 @@ def test_market_maturity_gates_status_limits_adj_and_global_indices(
     )
     assert (
         "up_limit"
-        in facade.get_stock_limits(
-            start="2026-06-01", end="2026-06-02", allow_experimental_data=True
-        ).columns
+        in facade.get_stock_limits(start="2026-06-01", end="2026-06-02").columns
     )
 
     service.get_stock_bars.return_value = pl.DataFrame({"other": [1]})
@@ -537,9 +501,9 @@ def test_market_maturity_gates_status_limits_adj_and_global_indices(
     assert facade.get_adj_factors(start="2026-06-01", end="2026-06-02").columns == [
         "other"
     ]
-    assert facade.get_stock_limits(
-        start="2026-06-01", end="2026-06-02", allow_experimental_data=True
-    ).columns == ["other"]
+    assert facade.get_stock_limits(start="2026-06-01", end="2026-06-02").columns == [
+        "other"
+    ]
 
     service.get_index_bars.return_value = pl.DataFrame()
     assert facade.get_global_index_bars("2026-06-01", "2026-06-02").is_empty()
@@ -551,22 +515,12 @@ def test_market_maturity_gates_status_limits_adj_and_global_indices(
     assert facade.get_global_index_bars("2026-06-01", "2026-06-02")[
         "index_code"
     ].to_list() == ["IXIC", "HSI"]
-
-    monkeypatch.setattr(
-        "ditto_application.queries.market.blocked_catalog_datasets",
-        lambda dataset_ids, *, allow_experimental_data=False: (
-            tuple(f"{d}=experimental" for d in dataset_ids)
-            if not allow_experimental_data
-            else ()
-        ),
-    )
-    with pytest.raises(AppQueryError, match="market bars query requires"):
-        facade.find_bars(instrument_ids=[1_000_001], asset_class="stock")
-    with pytest.raises(AppQueryError, match="stock_status query requires"):
-        facade.get_stock_status(start="2026-06-01", end="2026-06-02")
-    with pytest.raises(AppQueryError, match="adjustment-factor query requires"):
-        facade.get_adj_factors(start="2026-06-01", end="2026-06-02")
-    with pytest.raises(AppQueryError, match="index-weight query requires"):
+    assert facade.get_adj_factors(start="2026-06-01", end="2026-06-02").columns == [
+        "other"
+    ]
+    with pytest.raises(
+        AppQueryError, match="lake_market reader is not configured for index weights"
+    ):
         facade.get_index_weights(index_id="000300.SH", as_of_date="2026-06-02")
 
 
@@ -580,7 +534,7 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
         [
             InstrumentMasterRow(
                 instrument_id=3_000_001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",

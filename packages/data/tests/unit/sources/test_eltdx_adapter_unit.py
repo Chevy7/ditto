@@ -377,7 +377,7 @@ def test_eltdx_adapter_end_to_end_bars_quotes_and_etf_auction() -> None:
                 open_price=40.70,  # 10x ETF bug!
                 open_volume=1000,  # hands
                 open_amount=4_070_000.0,
-                open_change_pct=902.46,
+                open_change_rate=902.46,
                 series=SimpleNamespace(
                     points=(
                         SimpleNamespace(
@@ -475,7 +475,7 @@ def test_eltdx_adapter_end_to_end_bars_quotes_and_etf_auction() -> None:
     assert auction.open_price == pytest.approx(4.07)
     assert auction.open_volume_shares == pytest.approx(100_000.0)
     assert auction.open_amount_cny == pytest.approx(407_000.0)
-    assert auction.open_change_pct == pytest.approx((4.07 - 4.06) / 4.06 * 100.0)
+    assert auction.open_change_rate == pytest.approx((4.07 - 4.06) / 4.06, abs=1e-8)
     assert auction.series[0].price == pytest.approx(4.065)
 
     stat = adapter.fetch_market_stat()

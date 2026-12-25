@@ -48,8 +48,13 @@ describe("runtime config", () => {
 		});
 	});
 
-	it("accepts the exact public live configuration", () => {
+	it("accepts the exact public live configuration and slash same-origin", () => {
 		expect(parseRuntimeConfig({ schemaVersion: 1, runtime: "live", apiOrigin: "" }, { production: true })).toEqual({
+			schemaVersion: 1,
+			runtime: "live",
+			apiOrigin: "",
+		});
+		expect(parseRuntimeConfig({ schemaVersion: 1, runtime: "live", apiOrigin: "/" }, { production: true })).toEqual({
 			schemaVersion: 1,
 			runtime: "live",
 			apiOrigin: "",
@@ -61,8 +66,12 @@ describe("runtime config", () => {
 		{ schemaVersion: 1, runtime: "live" },
 		{ schemaVersion: 1, runtime: "preview", apiOrigin: "" },
 		{ schemaVersion: 2, runtime: "live", apiOrigin: "" },
+		{ schemaVersion: 1, runtime: "live", apiOrigin: "not a valid url" },
 		{ schemaVersion: 1, runtime: "live", apiOrigin: "https://api.example.com" },
 		{ schemaVersion: 1, runtime: "live", apiOrigin: "http://user:secret@127.0.0.1:8000" },
+		{ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8000/subpath" },
+		{ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8000?query=1" },
+		{ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8000#hash" },
 		{ schemaVersion: 1, runtime: "live", apiOrigin: "", apiToken: "secret" },
 	])("rejects invalid or secret-bearing configuration %#", (input) => {
 		expect(() => parseRuntimeConfig(input, { production: false })).toThrow();
@@ -84,7 +93,8 @@ describe("runtime config", () => {
 		const fetcher = vi
 			.fn<(request: Request) => Promise<Response>>()
 			.mockResolvedValueOnce(Response.json({ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8000" }))
-			.mockResolvedValueOnce(new Response("missing", { status: 404 }));
+			.mockResolvedValueOnce(new Response("missing", { status: 404 }))
+			.mockResolvedValueOnce(new Response("{invalid-json", { status: 200 }));
 
 		await expect(loadRuntimeConfig({ fetcher, production: false })).resolves.toEqual({
 			schemaVersion: 1,
@@ -95,6 +105,7 @@ describe("runtime config", () => {
 		expect(request?.url).toBe("http://localhost:3000/ditto-runtime-config.json");
 		expect(request?.cache).toBe("no-store");
 		await expect(loadRuntimeConfig({ fetcher, production: false })).rejects.toThrow(/404/u);
+		await expect(loadRuntimeConfig({ fetcher, production: false })).rejects.toThrow(/not valid JSON/u);
 	});
 
 	it("does not expose an implicit runtime before bootstrap", () => {
@@ -114,6 +125,14 @@ describe("runtime config", () => {
 		await expect(initializeRuntimeConfig({ production: false })).resolves.toMatchObject({ runtime: "live" });
 		expect(resolveApiBaseUrl()).toBe(location.origin);
 		expect(isMockRuntime()).toBe(false);
+
+		vi.stubEnv("VITE_USE_MOCK", "");
+		installRuntimeConfig(
+			{ schemaVersion: 1, runtime: "mock", apiOrigin: "http://127.0.0.1:8100" },
+			{ production: false },
+		);
+		expect(resolveApiBaseUrl()).toBe("http://127.0.0.1:8100");
+		expect(isMockRuntime()).toBe(true);
 		vi.unstubAllGlobals();
 		vi.unstubAllEnvs();
 	});

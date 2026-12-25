@@ -89,11 +89,11 @@ def test_live_microstructure_scales_auction_open_change_rate_to_decimal() -> Non
         items=(
             SimpleNamespace(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                ticker="000001",
                 name="PingAn",
                 last_price=10.25,
                 pre_close=10.0,
-                change_pct=2.5,
+                change_rate=0.025,
                 buy_levels=(),
                 sell_levels=(),
                 spread_bps=10.0,
@@ -112,7 +112,7 @@ def test_live_microstructure_scales_auction_open_change_rate_to_decimal() -> Non
                     open_price=10.25,
                     open_volume_shares=100_000.0,
                     open_amount_cny=1_025_000.0,
-                    open_change_pct=2.5,
+                    open_change_rate=0.025,
                     scale_normalized=1.0,
                     frozen=False,
                 ),
@@ -151,7 +151,7 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
     vp_svc = MagicMock()
     vp_svc.get_volume_profile.return_value = SimpleNamespace(
         instrument_id=101,
-        ts_code="000001.SZ",
+        ticker="000001",
         name="PingAn",
         trade_date=date(2026, 5, 9),
         freshness_semantics="intraday_cached_non_pit",

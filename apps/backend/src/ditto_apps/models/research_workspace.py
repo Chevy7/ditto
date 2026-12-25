@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "ConcentrationAblationCurvePointResponse",
@@ -271,14 +269,6 @@ class ConcentrationAblationCurvePointResponse(BaseModel):
     q5_return_rate: float
     is_ablated: bool
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"q5_return_pct": "q5_return_rate"},
-        )
-
 
 class ConcentrationAblationResultResponse(BaseModel):
     """Top-K monthly concentration ablation result."""
@@ -293,18 +283,6 @@ class ConcentrationAblationResultResponse(BaseModel):
     concentration_share_ratio: float | None
     curve_points: tuple[ConcentrationAblationCurvePointResponse, ...]
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "full_total_return_pct": "full_total_return_rate",
-                "ablated_total_return_pct": "ablated_total_return_rate",
-                "concentration_share_pct": "concentration_share_ratio",
-            },
-        )
-
 
 class Q4Q5InversionPairResponse(BaseModel):
     """Detected Q4/Q5 inversion month."""
@@ -317,17 +295,6 @@ class Q4Q5InversionPairResponse(BaseModel):
     inversion_gap_pp: float
     rank_ic: float | None = None
     regime: str | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "q4_return_pct": "q4_return_rate",
-                "q5_return_pct": "q5_return_rate",
-            },
-        )
 
 
 class ConcentrationAblationResponse(BaseModel):

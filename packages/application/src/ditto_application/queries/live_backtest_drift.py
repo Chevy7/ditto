@@ -444,8 +444,8 @@ class LiveBacktestDriftQueryService:
         for iid in touched_iids:
             touched_tokens.add(str(iid))
             meta = inst_meta.get(iid)
-            if meta is not None and meta.ts_code:
-                touched_tokens.add(meta.ts_code.upper())
+            if meta is not None and meta.vendor_code:
+                touched_tokens.add(meta.vendor_code.upper())
         raw_drifts = self._catalog_store.list_drift_logs(limit=5000)
 
         def _matches_touched(sample_keys: tuple[str, ...]) -> bool:
@@ -601,12 +601,16 @@ class LiveBacktestDriftQueryService:
             ):
                 iid = int(ev.instrument_id)
                 meta = inst_meta.get(iid)
-                ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
+                ticker_code = (
+                    meta.vendor_code
+                    if meta is not None and meta.vendor_code
+                    else (ev.ticker or f"{iid:06d}")
+                )
                 paper_fills.append(
                     DriftTradeFill(
                         trade_date=d,
                         instrument_id=iid,
-                        ts_code=ts_code,
+                        ticker=ticker_code,
                         side="buy" if eff_type is AccountEventType.BUY else "sell",
                         quantity=float(ev.quantity),
                         price=float(ev.price),
@@ -748,12 +752,16 @@ class LiveBacktestDriftQueryService:
                     or getattr(res, "status", "blocked")
                 )
                 meta = inst_meta.get(iid)
-                ts_code = str(getattr(meta, "ts_code", f"{iid:06d}"))
+                ticker_code = (
+                    meta.vendor_code
+                    if meta is not None and meta.vendor_code
+                    else f"{iid:06d}"
+                )
                 blocked.append(
                     DriftBlockedOrder(
                         trade_date=td,
                         instrument_id=iid,
-                        ts_code=ts_code,
+                        ticker=ticker_code,
                         side=side,
                         target_quantity=qty,
                         reason=reason,
@@ -839,7 +847,9 @@ class LiveBacktestDriftQueryService:
         for tr in trades:
             iid = int(tr.instrument_id)
             meta = inst_meta.get(iid)
-            ts_code = meta.ts_code if meta is not None else (tr.symbol or f"{iid:06d}")
+            ts_code = (
+                meta.vendor_code if meta is not None else (tr.symbol or f"{iid:06d}")
+            )
             fee_val = float(tr.total_fee or 0.0)
             for dt_s, px, side, fee in (
                 (tr.entry_date, float(tr.entry_price), "buy", fee_val),
@@ -853,7 +863,7 @@ class LiveBacktestDriftQueryService:
                         DriftTradeFill(
                             trade_date=fill_d,
                             instrument_id=iid,
-                            ts_code=ts_code,
+                            ticker=ts_code,
                             side="buy" if side == "buy" else "sell",
                             quantity=float(tr.quantity),
                             price=px,

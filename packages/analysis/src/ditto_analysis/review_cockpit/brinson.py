@@ -98,7 +98,7 @@ class ContributionInput:
     """One holding's PnL and weight-return contribution over the review period."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     pnl_amount: float
@@ -110,7 +110,7 @@ class ContributionItem:
     """Ranked Top-N contributor row."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     pnl_amount: float
@@ -350,7 +350,7 @@ def compute_top_contributors(
     return tuple(
         ContributionItem(
             instrument_id=item.instrument_id,
-            ts_code=item.ts_code,
+            ticker=item.ticker,
             name=item.name,
             industry=item.industry,
             pnl_amount=item.pnl_amount,

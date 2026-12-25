@@ -117,7 +117,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
 
     # Future pinned generation (> current) -> fail closed
     with pytest.raises(BacktestError, match="drifted"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-99")
+        assert_lake_version_usable(fx.lake_market, "lake:eq_bar_daily:gen-99")
 
     # Overwrite in place -> advances current_gen to 2; gen-1 pin MUST now fail closed!
     write_equity_bars(
@@ -127,7 +127,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
         ),
     )
     gen2 = fx.lake_market.version_id("eq_bar_daily")
-    assert gen2 == "lake-v2:eq_bar_daily:gen-2"
+    assert gen2 == "lake:eq_bar_daily:gen-2"
     assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bar_daily", 2)
     with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, gen1)
@@ -372,7 +372,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
     seed_weekday_calendar(fx.reference_store, date(2019, 6, 1), date(2020, 9, 1))
     star_row = InstrumentMasterRow(
         instrument_id=1006881,
-        ts_code="688001.SH",
+        vendor_code="688001.SH",
         ticker="688001",
         name="STAR Sample",
         asset_class="stock",
@@ -384,7 +384,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
     )
     sse_etf = InstrumentMasterRow(
         instrument_id=2008002,
-        ts_code="511010.SH",
+        vendor_code="511010.SH",
         ticker="511010",
         name="Bond ETF",
         asset_class="etf",

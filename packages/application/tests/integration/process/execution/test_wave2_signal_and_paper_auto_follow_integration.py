@@ -90,7 +90,7 @@ def _build_env(
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"60000{i}.SH",
+            vendor_code=f"60000{i}.SH",
             ticker=f"60000{i}",
             name=f"Stock{i}",
             asset_class="stock",

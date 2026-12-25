@@ -57,7 +57,7 @@ class AdjJumpAnomaly:
     """Single unexplained adjustment-factor jump or alternating-base anomaly."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     trade_date: date
     prev_adj: float | None
     curr_adj: float | None
@@ -308,7 +308,7 @@ def _scan_instrument_ratios(
             if is_priced_active:
                 flagged_by_date[td] = AdjJumpAnomaly(
                     instrument_id=iid,
-                    ts_code=code,
+                    ticker=code,
                     trade_date=td,
                     prev_adj=prev_adj,
                     curr_adj=adj_val,
@@ -321,7 +321,7 @@ def _scan_instrument_ratios(
             ratios.append((td, code, prev_adj, adj_val, None))
             flagged_by_date[td] = AdjJumpAnomaly(
                 instrument_id=iid,
-                ts_code=code,
+                ticker=code,
                 trade_date=td,
                 prev_adj=prev_adj,
                 curr_adj=adj_val,
@@ -350,7 +350,7 @@ def _scan_instrument_ratios(
             )
             flagged_by_date[td] = AdjJumpAnomaly(
                 instrument_id=iid,
-                ts_code=code,
+                ticker=code,
                 trade_date=td,
                 prev_adj=prev_adj,
                 curr_adj=adj_val,
@@ -385,7 +385,7 @@ def _flag_alternating_jumps(
         if td_prev not in flagged_by_date:
             flagged_by_date[td_prev] = AdjJumpAnomaly(
                 instrument_id=iid,
-                ts_code=code_prev,
+                ticker=code_prev,
                 trade_date=td_prev,
                 prev_adj=p_prev,
                 curr_adj=c_prev,
@@ -398,7 +398,7 @@ def _flag_alternating_jumps(
         if td_curr not in flagged_by_date:
             flagged_by_date[td_curr] = AdjJumpAnomaly(
                 instrument_id=iid,
-                ts_code=code_curr,
+                ticker=code_curr,
                 trade_date=td_curr,
                 prev_adj=p_curr,
                 curr_adj=c_curr,
@@ -445,7 +445,7 @@ def detect_unexplained_adj_jumps(
             .unique()
             .to_list()
         ]
-        id_to_code = reference_store.get_ts_codes_by_ids(ids)
+        id_to_code = reference_store.get_tickers_by_ids(ids)
     by_inst = _group_adj_series_by_instrument(
         scan_frame, adj_col=adj_col, id_to_code=id_to_code
     )
@@ -528,18 +528,18 @@ def _run_batch_refetch(
 
 def _fetch_single_refetch(
     refetch_instrument: Callable[[str], pl.DataFrame],
-    ts_code: str,
+    ticker: str,
     refetched_by_code: Mapping[str, pl.DataFrame],
 ) -> pl.DataFrame | None:
-    if ts_code in refetched_by_code:
-        return refetched_by_code[ts_code]
+    if ticker in refetched_by_code:
+        return refetched_by_code[ticker]
     try:
-        return refetch_instrument(ts_code)
+        return refetch_instrument(ticker)
     except Exception as exc:
         logger.warning(
             "adj_factor refetch failed; keeping quarantine status",
             event="adj_factor_single_refetch_failed",
-            ts_code=ts_code,
+            ticker=ticker,
             failure_detail=failure_detail(exc),
         )
         return None
@@ -560,7 +560,7 @@ def _attempt_refetch_healing(
     prior_working = prior_frame
     suspect_by_inst: dict[int, str] = {}
     for item in initial:
-        suspect_by_inst.setdefault(item.instrument_id, item.ts_code)
+        suspect_by_inst.setdefault(item.instrument_id, item.ticker)
 
     sorted_suspects = sorted(suspect_by_inst.items())
     refetched_codes = [ts_code for _, ts_code in sorted_suspects]
@@ -663,7 +663,7 @@ def quarantine_adj_factor_jumps(
         healed_codes = []
 
     quarantined_keys = {(a.instrument_id, a.trade_date) for a in final_anomalies}
-    quarantined_codes = sorted({a.ts_code for a in final_anomalies})
+    quarantined_codes = sorted({a.ticker for a in final_anomalies})
 
     base_status = (
         pl.col(status_col).fill_null(ADJ_STATUS_OK)

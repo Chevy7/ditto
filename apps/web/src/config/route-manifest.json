@@ -103,8 +103,9 @@
 			"e2ePath": "/system/settings"
 		}
 	],
-	"allowedNonProductRoutes": ["/instruments", "/portfolio", "/research", "/settings"],
+	"allowedNonProductRoutes": ["/instruments", "/portfolio", "/research"],
 	"retiredRoutes": [
+		"/settings",
 		"/showcase",
 		"/markets/a-shares",
 		"/markets/industries",

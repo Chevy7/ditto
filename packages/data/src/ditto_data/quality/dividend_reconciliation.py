@@ -55,7 +55,7 @@ class CapitalChangeRecordLike(Protocol):
     """Structural protocol for one category-1 dividend record from TDX/eltdx."""
 
     @property
-    def ts_code(self) -> str:
+    def ticker(self) -> str:
         """Canonical Tushare symbol code."""
         ...
 
@@ -93,7 +93,7 @@ class DividendReconciliationOptions:
 class DividendReconciliationDiscrepancy:
     """One unexempt cash-dividend mismatch between Tushare and eltdx."""
 
-    ts_code: str
+    ticker: str
     ex_date: date
     tushare_cash_per_10: tuple[float, ...]
     tushare_sum_per_10: float
@@ -220,7 +220,7 @@ def _compare_primary_events(
         else:
             discrepancies.append(
                 DividendReconciliationDiscrepancy(
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     ex_date=ex_d,
                     tushare_cash_per_10=deduped,
                     tushare_sum_per_10=sum_cash,
@@ -232,13 +232,13 @@ def _compare_primary_events(
 
 
 def _is_within_instrument_lifecycle(
-    ts_code: str,
+    ticker: str,
     ex_date: date,
     instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None,
 ) -> bool:
-    if instrument_lifecycles is None or ts_code not in instrument_lifecycles:
+    if instrument_lifecycles is None or ticker not in instrument_lifecycles:
         return True
-    list_date, delist_date = instrument_lifecycles[ts_code]
+    list_date, delist_date = instrument_lifecycles[ticker]
     if list_date is not None and ex_date < list_date:
         return False
     return not (delist_date is not None and ex_date > delist_date)
@@ -280,7 +280,7 @@ def _compare_missing_in_primary(
             continue
         discrepancies.append(
             DividendReconciliationDiscrepancy(
-                ts_code=ts_code,
+                ticker=ts_code,
                 ex_date=ex_d,
                 tushare_cash_per_10=(),
                 tushare_sum_per_10=0.0,
@@ -305,7 +305,7 @@ def _record_reconcile_anomalies(
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="DIVIDEND_ELTDX_RECONCILE_DIFF",
                 reason=(
-                    f"{diff.ts_code} {diff.kind}: "
+                    f"{diff.ticker} {diff.kind}: "
                     f"Tushare={diff.tushare_sum_per_10:.4f}/10sh "
                     f"vs eltdx={diff.eltdx_cash_per_10:.4f}/10sh"
                 ),
@@ -332,7 +332,7 @@ def _record_unresolved_conflict_anomalies(
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="DIVIDEND_UNRESOLVED_CONFLICT",
                 reason=(
-                    f"{conflict.ts_code}: {conflict.reason} (rows={conflict.row_count})"
+                    f"{conflict.ticker}: {conflict.reason} (rows={conflict.row_count})"
                 ),
                 disposition="open",
             )
@@ -366,7 +366,7 @@ def reconcile_dividends_with_eltdx(
     """
     opts = options or DividendReconciliationOptions()
     tdx_by_key: dict[tuple[str, date], float] = {
-        (rec.ts_code.strip().upper(), rec.ex_date): float(rec.cash_per_10_shares)
+        (rec.ticker.strip().upper(), rec.ex_date): float(rec.cash_per_10_shares)
         for rec in eltdx_records
     }
     primary_by_key = _index_primary_dividends(

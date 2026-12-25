@@ -53,7 +53,7 @@ def _seed_mini_lake(
         [
             InstrumentMasterRow(
                 instrument_id=i,
-                ts_code=f"0000{i:02d}.SZ",
+                vendor_code=f"0000{i:02d}.SZ",
                 ticker=f"0000{i:02d}",
                 name=f"Stock{i}",
                 asset_class="stock",
@@ -66,7 +66,7 @@ def _seed_mini_lake(
         + [
             InstrumentMasterRow(
                 instrument_id=5000 + i,
-                ts_code=f"51000{i}.SH",
+                vendor_code=f"51000{i}.SH",
                 ticker=f"51000{i}",
                 name=f"ETF{i}",
                 asset_class="etf",
@@ -82,7 +82,7 @@ def _seed_mini_lake(
         + [
             InstrumentMasterRow(
                 instrument_id=9901,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -95,7 +95,7 @@ def _seed_mini_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -104,7 +104,7 @@ def _seed_mini_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10Y国债",
                 asset_class="rate",
@@ -113,7 +113,7 @@ def _seed_mini_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400002,
-                ts_code="DGS10",
+                vendor_code="DGS10",
                 ticker="DGS10",
                 name="美国10Y国债",
                 asset_class="rate",

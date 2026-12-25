@@ -199,7 +199,7 @@ def _default_full_quote(
         open_price=round(100.20 * scale, 4),
         high_price=round(103.00 * scale, 4),
         low_price=round(99.80 * scale, 4),
-        change_pct=2.50,
+        change_rate=0.025,
         volume_shares=500_000.0,
         amount_cny=round(51_250_000.0 * scale, 2),
         inside_dish_shares=200_000.0,
@@ -334,7 +334,7 @@ class StubIntradaySource:
                 open_price=q.open_price,
                 high_price=q.high_price,
                 low_price=q.low_price,
-                change_pct=q.change_pct,
+                change_rate=q.change_rate,
                 volume_shares=q.volume_shares,
                 amount_cny=q.amount_cny,
                 inside_dish_shares=q.inside_dish_shares,
@@ -370,7 +370,7 @@ class StubIntradaySource:
             open_price=open_px,
             open_volume_shares=120_000.0,
             open_amount_cny=120_000.0 * open_px,
-            open_change_pct=(
+            open_change_rate=(
                 ((open_px - pre_close) / pre_close) if pre_close > 0 else 0.0
             ),
             series=(

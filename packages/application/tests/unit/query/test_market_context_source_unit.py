@@ -29,8 +29,8 @@ def _pit_context(cutoff: datetime) -> PITQueryContext:
         source_snapshots=(
             DatasetSnapshot(
                 dataset_id="eq_bar_daily",
-                dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:eq_bar_daily:gen-1",),
+                dataset_version="lake",
+                source_snapshot_ids=("lake:eq_bar_daily:gen-1",),
                 created_at=cutoff,
             ),
         ),
@@ -276,8 +276,8 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
         source_snapshots=(
             DatasetSnapshot(
                 dataset_id="eq_bar_daily",
-                dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:eq_bar_daily:gen-1",),
+                dataset_version="lake",
+                source_snapshot_ids=("lake:eq_bar_daily:gen-1",),
                 created_at=early_cutoff,
             ),
         ),

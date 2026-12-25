@@ -7,8 +7,6 @@ from typing import cast
 from unittest.mock import MagicMock
 
 import polars as pl
-import pytest
-from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_data.services.capital_store import CapitalStore
 from ditto_kernel.query_clock import QueryClock
@@ -45,7 +43,6 @@ class TestCapitalQueryFacadeGetMarginTrading:
         result = facade.get_margin_trading(
             1,
             date(2024, 1, 15),
-            allow_experimental_data=True,
         )
 
         assert len(result) == 1
@@ -64,7 +61,6 @@ class TestCapitalQueryFacadeGetValuationMetrics:
         result = facade.get_valuation_metrics(
             1,
             date(2024, 1, 15),
-            allow_experimental_data=True,
         )
 
         assert len(result) == 1
@@ -72,31 +68,10 @@ class TestCapitalQueryFacadeGetValuationMetrics:
         assert stub.calls[0][1]["clock"] == QueryClock.post_close(date(2024, 1, 15))
 
 
-class TestCapitalQueryFacadeMaturityGate:
-    """CapitalQueryFacade maturity read gate."""
+class TestCapitalQueryFacadeDelegation:
+    """CapitalQueryFacade direct delegation."""
 
-    @pytest.mark.parametrize(
-        ("method_name", "dataset_id"),
-        [
-            ("get_margin_trading", "margin_trading"),
-            ("get_valuation_metrics", "valuation_metrics"),
-        ],
-    )
-    def test_experimental_datasets_require_explicit_research_opt_in(
-        self,
-        method_name: str,
-        dataset_id: str,
-    ) -> None:
-        store = MagicMock(spec=["get_margin_trading", "get_valuation_metrics"])
-        facade = CapitalQueryFacade(capital_store=store)
-
-        with pytest.raises(AppQueryError, match="allow_experimental_data=True") as exc:
-            getattr(facade, method_name)(1, date(2026, 6, 1))
-
-        getattr(store, method_name).assert_not_called()
-        assert dataset_id in str(exc.value)
-
-    def test_allow_experimental_data_delegates_to_port(self) -> None:
+    def test_margin_trading_delegates_to_port(self) -> None:
         store = MagicMock(spec=["get_margin_trading"])
         store.get_margin_trading.return_value = pl.DataFrame({"rzye": [100.0]})
         facade = CapitalQueryFacade(capital_store=store)
@@ -104,7 +79,6 @@ class TestCapitalQueryFacadeMaturityGate:
         result = facade.get_margin_trading(
             1,
             date(2026, 6, 1),
-            allow_experimental_data=True,
         )
 
         assert len(result) == 1

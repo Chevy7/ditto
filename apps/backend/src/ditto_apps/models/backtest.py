@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from datetime import date
 from math import isfinite, nan
 from typing import Any, Literal, cast
@@ -21,7 +22,6 @@ from pydantic import (
 
 from ditto_apps.models._date_helpers import DateField
 from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -382,15 +382,7 @@ class AggregatedTradeStatsResponse(BaseModel):
     worst_trade: float = Field(default=0.0)
     avg_trade_return_rate: float = Field(default=0.0)
 
-    model_config = ConfigDict(strict=True, extra="ignore")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"avg_trade_return_pct": "avg_trade_return_rate"},
-        )
+    model_config = ConfigDict(strict=True, extra="ignore", from_attributes=True)
 
     @field_validator("profit_factor", "avg_win_loss_ratio", mode="before")
     @classmethod
@@ -571,16 +563,7 @@ class YearlyPerformanceResponse(BaseModel):
     trade_count: int
     total_fees: float
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "period_return_pct": "period_return_rate",
-                "max_drawdown_pct": "max_drawdown_rate",
-            },
-        )
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RetainedDelistedPositionResponse(BaseModel):
@@ -631,13 +614,28 @@ class BacktestBenchmarkGapResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={
-                "benchmark_id": "benchmark_instrument_id",
-                "benchmark_ticker": "benchmark_code",
-            },
-        )
+        if isinstance(data, Mapping):
+            payload = dict(data)
+        elif hasattr(data, "benchmark_id") or hasattr(data, "benchmark_instrument_id"):
+            payload = {
+                "benchmark_instrument_id": getattr(
+                    data,
+                    "benchmark_instrument_id",
+                    getattr(data, "benchmark_id", None),
+                ),
+                "benchmark_code": getattr(
+                    data, "benchmark_code", getattr(data, "benchmark_ticker", None)
+                ),
+                "missing_dates": list(getattr(data, "missing_dates", ())),
+                "reason": getattr(data, "reason", None),
+            }
+        else:
+            return data
+        if "benchmark_instrument_id" not in payload and "benchmark_id" in payload:
+            payload["benchmark_instrument_id"] = payload.pop("benchmark_id")
+        if "benchmark_code" not in payload and "benchmark_ticker" in payload:
+            payload["benchmark_code"] = payload.pop("benchmark_ticker")
+        return payload
 
 
 class BacktestRunCoverageResponse(BaseModel):
@@ -874,10 +872,23 @@ class ParticipationSummaryResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"start": "start_date", "end": "end_date"},
-        )
+        if isinstance(data, Mapping):
+            payload = dict(data)
+        elif hasattr(data, "identity") and hasattr(data, "rows"):
+            payload = {
+                "identity": data.identity,
+                "rows": data.rows,
+                "start_date": getattr(data, "start_date", getattr(data, "start", None)),
+                "end_date": getattr(data, "end_date", getattr(data, "end", None)),
+                "statuses": dict(getattr(data, "statuses", {})),
+            }
+        else:
+            return data
+        if "start_date" not in payload and "start" in payload:
+            payload["start_date"] = payload.pop("start")
+        if "end_date" not in payload and "end" in payload:
+            payload["end_date"] = payload.pop("end")
+        return payload
 
 
 class ParticipationPageResponse(BaseModel):
@@ -897,7 +908,7 @@ class BacktestRequestResponse(BaseModel):
 
     run_id: str
     purpose: Literal[
-        "historical_reconstruction",
+        "ordinary_backtest",
         "limited_historical_research",
         "strict_snapshot_replay",
         "unclassified",

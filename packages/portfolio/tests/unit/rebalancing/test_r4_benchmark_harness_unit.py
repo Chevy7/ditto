@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.benchmarks import r4_portfolio_risk as _r4_module
+from scripts.benchmarks import portfolio_risk as _r4_module
 
 
 def test_fixed_optimizer_scales_and_smoke_measurement() -> None:

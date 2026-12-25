@@ -118,7 +118,7 @@ def test_bootstrap_quarterly_staging_reuses_q1_to_q3_with_zero_repeat_http_calls
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -196,7 +196,7 @@ def test_bootstrap_continue_on_error_isolates_c2_and_heals_in_pass2(
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -312,7 +312,7 @@ def test_quarterly_staging_discards_partial_corrupt_and_resets_cleanly(
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -533,7 +533,7 @@ def test_bootstrap_single_file_c2_defer_and_heal_and_explicit_staging_dir(
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",

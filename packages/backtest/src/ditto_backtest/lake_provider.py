@@ -269,7 +269,7 @@ class LakeBacktestMarketPort(Protocol):
 
 
 def _parse_lake_version_id(identity: str) -> tuple[str, int] | None:
-    prefix = "lake-v2:"
+    prefix = "lake:"
     if not identity.startswith(prefix):
         return None
     rest = identity.removeprefix(prefix)
@@ -756,7 +756,7 @@ def resolve_lake_benchmark(
     """Resolve benchmark ticker/id from ``ReferenceReaderPort`` when configured."""
     if explicit_id is not None:
         row = lake_market.reference_store.get_instrument(int(explicit_id))
-        return explicit_id, (row.ts_code if row is not None else benchmark_code)
+        return explicit_id, (row.vendor_code if row is not None else benchmark_code)
     if not benchmark_code:
         return None, None
     resolved = lake_market.reference_store.resolve_instrument_id(benchmark_code)
@@ -767,8 +767,8 @@ def resolve_lake_benchmark(
         asset_class="index", search=benchmark_code, limit=5
     )
     for row in index_rows:
-        if benchmark_code in {row.ts_code, row.ticker}:
-            return InstrumentId(row.instrument_id), row.ts_code
+        if benchmark_code in {row.vendor_code, row.ticker}:
+            return InstrumentId(row.instrument_id), row.vendor_code
     return None, benchmark_code
 
 
@@ -1573,7 +1573,7 @@ def load_lake_cash_dividends(
     )
     if frame.is_empty():
         return ()
-    ticker_by_id = lake_market.reference_store.get_ts_codes_by_ids(instrument_ids)
+    ticker_by_id = lake_market.reference_store.get_tickers_by_ids(instrument_ids)
     version_id = lake_market.version_id(dataset_key)
     distributions: list[Distribution] = []
     for row in frame.to_dicts():
@@ -2512,7 +2512,7 @@ class LakeBacktestDataProvider:
             [
                 {
                     "instrument_id": row.instrument_id,
-                    "ts_code": row.ts_code,
+                    "vendor_code": row.vendor_code,
                     "ticker": row.ticker,
                     "name": row.name,
                     "asset_class": row.asset_class,
@@ -2526,7 +2526,7 @@ class LakeBacktestDataProvider:
             ],
             schema={
                 "instrument_id": pl.Int64,
-                "ts_code": pl.String,
+                "vendor_code": pl.String,
                 "ticker": pl.String,
                 "name": pl.String,
                 "asset_class": pl.String,

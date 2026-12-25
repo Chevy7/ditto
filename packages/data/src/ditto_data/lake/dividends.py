@@ -74,7 +74,7 @@ class _ClockLike(Protocol):
 class DividendRuling:
     """Explicit announcement-backed ruling for one ``(ts_code, ex_date)`` event."""
 
-    ts_code: str
+    ticker: str
     ex_date: date
     action: Literal[
         "override",
@@ -98,7 +98,7 @@ class DividendUnresolvedConflict:
     """Ambiguous or unverified dividend group excluded fail-closed."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     ex_date: date
     reason: str
     row_count: int
@@ -135,7 +135,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
     entries: tuple[DividendRuling, ...] = (
         # --- 1. local-208 D2: Component + Total groups (do NOT sum) ---
         DividendRuling(
-            ts_code="601088.SH",
+            ticker="601088.SH",
             ex_date=date(2017, 7, 10),
             action="override",
             cash_div_tax=2.97,
@@ -148,7 +148,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="601601.SH",
+            ticker="601601.SH",
             ex_date=date(2021, 6, 30),
             action="override",
             cash_div_tax=1.30,
@@ -161,7 +161,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="600188.SH",
+            ticker="600188.SH",
             ex_date=date(2022, 7, 14),
             action="override",
             cash_div_tax=2.00,
@@ -171,7 +171,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="002352.SZ",
+            ticker="002352.SZ",
             ex_date=date(2024, 11, 7),
             action="override",
             cash_div_tax=1.40,
@@ -183,7 +183,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="600803.SH",
+            ticker="600803.SH",
             ex_date=date(2025, 7, 22),
             action="override",
             cash_div_tax=1.03,
@@ -194,7 +194,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 2. local-208 D2: Special-dividend additive groups ---
         DividendRuling(
-            ts_code="600188.SH",
+            ticker="600188.SH",
             ex_date=date(2023, 7, 17),
             action="override",
             cash_div_tax=4.30,
@@ -207,7 +207,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="603259.SH",
+            ticker="603259.SH",
             ex_date=date(2025, 5, 21),
             action="override",
             cash_div_tax=1.33169,
@@ -217,7 +217,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="601898.SH",
+            ticker="601898.SH",
             ex_date=date(2024, 8, 20),
             action="override",
             cash_div_tax=0.555,
@@ -227,7 +227,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="601828.SH",
+            ticker="601828.SH",
             ex_date=date(2023, 7, 24),
             action="override",
             cash_div_tax=0.08,
@@ -238,7 +238,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 3. local-208 D2: Share-class differential payouts ---
         DividendRuling(
-            ts_code="600317.SH",
+            ticker="600317.SH",
             ex_date=date(2014, 6, 16),
             action="override",
             cash_div_tax=0.529,
@@ -252,7 +252,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             notice_url="http://static.cninfo.com.cn/finalpage/2014-06-10/64119683.PDF",
         ),
         DividendRuling(
-            ts_code="600989.SH",
+            ticker="600989.SH",
             ex_date=date(2024, 7, 24),
             action="override",
             cash_div_tax=0.3158,
@@ -262,7 +262,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="300325.SZ",
+            ticker="300325.SZ",
             ex_date=date(2016, 6, 16),
             action="exclude_unruled",
             basis=(
@@ -275,7 +275,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 4. local-208 D2: Upstream Tushare errors (3 groups, 6 events) ---
         DividendRuling(
-            ts_code="601318.SH",
+            ticker="601318.SH",
             ex_date=date(2018, 6, 7),
             action="override",
             cash_div_tax=1.20,
@@ -285,7 +285,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="689009.SH",
+            ticker="689009.SH",
             ex_date=date(2024, 5, 24),
             action="override",
             cash_div_tax=0.2835,
@@ -294,7 +294,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="689009.SH",
+            ticker="689009.SH",
             ex_date=date(2025, 6, 13),
             action="override",
             cash_div_tax=1.131,
@@ -303,7 +303,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="689009.SH",
+            ticker="689009.SH",
             ex_date=date(2025, 10, 31),
             action="override",
             cash_div_tax=0.42073,
@@ -316,7 +316,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="689009.SH",
+            ticker="689009.SH",
             ex_date=date(2026, 8, 7),
             action="override",
             cash_div_tax=1.23852,
@@ -326,7 +326,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="600989.SH",
+            ticker="600989.SH",
             ex_date=date(2021, 5, 20),
             action="override",
             cash_div_tax=0.32091,
@@ -339,7 +339,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="001323.SZ",
+            ticker="001323.SZ",
             ex_date=date(2025, 6, 9),
             action="inject_missing",
             cash_div_tax=1.0,
@@ -357,7 +357,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 5. local-208 D8: 14 Tushare-larger stk_div discrepancies ---
         DividendRuling(
-            ts_code="000525.SZ",
+            ticker="000525.SZ",
             ex_date=date(2024, 11, 18),
             action="override",
             cash_div_tax=0.0,
@@ -366,7 +366,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 红太阳重整转增: 原股东实得 0.494143(Tushare 方案总比例 1.235)",
         ),
         DividendRuling(
-            ts_code="000615.SZ",
+            ticker="000615.SZ",
             ex_date=date(2025, 12, 29),
             action="override",
             cash_div_tax=0.0,
@@ -381,7 +381,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="000981.SZ",
+            ticker="000981.SZ",
             ex_date=date(2022, 2, 25),
             action="override",
             cash_div_tax=0.0,
@@ -390,7 +390,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 山子高科重整转增: 原股东实得 1.229118(Tushare 1.482)",
         ),
         DividendRuling(
-            ts_code="002323.SZ",
+            ticker="002323.SZ",
             ex_date=date(2022, 1, 6),
             action="override",
             cash_div_tax=0.0,
@@ -399,7 +399,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 *ST雅博重整转增: 原股东实得 1.226058(Tushare 1.844)",
         ),
         DividendRuling(
-            ts_code="300582.SZ",
+            ticker="300582.SZ",
             ex_date=date(2021, 5, 17),
             action="override",
             cash_div_tax=0.119,
@@ -410,7 +410,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="300639.SZ",
+            ticker="300639.SZ",
             ex_date=date(2022, 4, 29),
             action="override",
             cash_div_tax=0.35,
@@ -421,7 +421,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="300723.SZ",
+            ticker="300723.SZ",
             ex_date=date(2021, 4, 29),
             action="override",
             cash_div_tax=0.25,
@@ -432,7 +432,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="600145.SH",
+            ticker="600145.SH",
             ex_date=date(2016, 3, 18),
             action="override",
             cash_div_tax=0.0,
@@ -443,7 +443,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="600179.SH",
+            ticker="600179.SH",
             ex_date=date(2020, 12, 7),
             action="override",
             cash_div_tax=0.0,
@@ -452,7 +452,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 安通控股重整转增: 原股东实得 0.358517(Tushare 1.935)",
         ),
         DividendRuling(
-            ts_code="600515.SH",
+            ticker="600515.SH",
             ex_date=date(2021, 12, 22),
             action="override",
             cash_div_tax=0.0,
@@ -461,7 +461,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 海南机场重整转增: 原股东实得 0.74775(Tushare 1.92387)",
         ),
         DividendRuling(
-            ts_code="600518.SH",
+            ticker="600518.SH",
             ex_date=date(2021, 12, 15),
             action="override",
             cash_div_tax=0.0,
@@ -470,7 +470,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 康美药业重整转增: 原股东实得 0.58(Tushare 1.8)",
         ),
         DividendRuling(
-            ts_code="600725.SH",
+            ticker="600725.SH",
             ex_date=date(2016, 12, 28),
             action="override",
             cash_div_tax=0.0,
@@ -479,7 +479,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 云维股份重整转增: 原股东实得 0.70(Tushare 1.0)",
         ),
         DividendRuling(
-            ts_code="603007.SH",
+            ticker="603007.SH",
             ex_date=date(2024, 12, 26),
             action="override",
             cash_div_tax=0.0,
@@ -488,7 +488,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             basis="D8 顺景科技重整转增: 原股东实得 0.155346(Tushare 1.155346)",
         ),
         DividendRuling(
-            ts_code="920227.BJ",
+            ticker="920227.BJ",
             ex_date=date(2017, 8, 29),
             action="override",
             cash_div_tax=0.0,
@@ -500,7 +500,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 6. local-208 D8: 7 Tushare-smaller stk_div events (exclude unruled) ---
         DividendRuling(
-            ts_code="920021.BJ",
+            ticker="920021.BJ",
             ex_date=date(2021, 11, 5),
             action="exclude_unruled",
             basis=(
@@ -509,7 +509,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920190.BJ",
+            ticker="920190.BJ",
             ex_date=date(2020, 1, 8),
             action="exclude_unruled",
             basis=(
@@ -518,7 +518,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920247.BJ",
+            ticker="920247.BJ",
             ex_date=date(2019, 5, 29),
             action="exclude_unruled",
             basis=(
@@ -527,7 +527,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920252.BJ",
+            ticker="920252.BJ",
             ex_date=date(2019, 6, 3),
             action="exclude_unruled",
             basis=(
@@ -536,7 +536,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920252.BJ",
+            ticker="920252.BJ",
             ex_date=date(2020, 6, 15),
             action="exclude_unruled",
             basis=(
@@ -545,7 +545,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920252.BJ",
+            ticker="920252.BJ",
             ex_date=date(2021, 5, 31),
             action="exclude_unruled",
             basis=(
@@ -554,7 +554,7 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="920925.BJ",
+            ticker="920925.BJ",
             ex_date=date(2019, 7, 2),
             action="exclude_unruled",
             basis=(
@@ -563,42 +563,42 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
         ),
         # --- 7. Migrated v1 verified rulings (local-030 / local-033 / local-050) ---
         DividendRuling(
-            ts_code="600600.SH",
+            ticker="600600.SH",
             ex_date=date(2023, 7, 14),
             action="override",
             cash_div_tax=1.8,
             basis="v1 迁移: 青岛啤酒 2023-07-14 合并终版 1.8(0.5 变体已修订合并)",
         ),
         DividendRuling(
-            ts_code="600803.SH",
+            ticker="600803.SH",
             ex_date=date(2024, 8, 1),
             action="override",
             cash_div_tax=0.91,
             basis="v1 迁移: 新奥股份 2024-08-01 终版 0.91(0.66 为公告修订撤回)",
         ),
         DividendRuling(
-            ts_code="002709.SZ",
+            ticker="002709.SZ",
             ex_date=date(2026, 4, 29),
             action="override",
             cash_div_tax=0.3,
             basis="v1 迁移: 天赐材料 2026-04-29 终版 0.3(0.1 为公告修订撤回)",
         ),
         DividendRuling(
-            ts_code="600007.SH",
+            ticker="600007.SH",
             ex_date=date(2024, 6, 24),
             action="override",
             cash_div_tax=1.3,
             basis="v1 迁移: 中国国贸 2024-06-24 终版 1.3(0.8 为预案修订撤回)",
         ),
         DividendRuling(
-            ts_code="300750.SZ",
+            ticker="300750.SZ",
             ex_date=date(2025, 4, 22),
             action="override",
             cash_div_tax=4.553,
             basis="v1 迁移: 宁德时代 2025-04-22 终版 4.553(2.24 为预案修订撤回)",
         ),
         DividendRuling(
-            ts_code="000738.SZ",
+            ticker="000738.SZ",
             ex_date=date(2013, 6, 14),
             action="override",
             cash_div_tax=0.062,
@@ -607,86 +607,86 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ),
         ),
         DividendRuling(
-            ts_code="000520.SZ",
+            ticker="000520.SZ",
             ex_date=date(2014, 7, 31),
             action="exclude_non_dividend",
             basis="v1 迁移: 长航凤凰重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="000409.SZ",
+            ticker="000409.SZ",
             ex_date=date(2018, 8, 3),
             action="exclude_non_dividend",
             basis="v1 迁移: *ST地矿重组业绩补偿定向赠与过户, 非分红",
         ),
         DividendRuling(
-            ts_code="600074.SH",
+            ticker="600074.SH",
             ex_date=date(2014, 1, 6),
             action="exclude_non_dividend",
             basis="v1 迁移: *ST中达重整转增划入管理人专户, 原股东未获分配",
         ),
         DividendRuling(
-            ts_code="000972.SZ",
+            ticker="000972.SZ",
             ex_date=date(2013, 2, 25),
             action="exclude_non_dividend",
             basis="v1 迁移: 新中基重整转增定向给债权人与投资人, 原股东无分配",
         ),
         DividendRuling(
-            ts_code="600817.SH",
+            ticker="600817.SH",
             ex_date=date(2013, 2, 8),
             action="exclude_non_dividend",
             basis="v1 迁移: ST宏盛重整转增全数划转管理人, 原股东无新增权益",
         ),
         DividendRuling(
-            ts_code="002015.SZ",
+            ticker="002015.SZ",
             ex_date=date(2015, 6, 26),
             action="exclude_non_dividend",
             basis="v1 迁移: 霞客环保重整全数转增至管理人, 原股东股数不变",
         ),
         # --- 8. local-033 v1 non-holder exclusions & verified overrides ---
         DividendRuling(
-            ts_code="000912.SZ",
+            ticker="000912.SZ",
             ex_date=date(2018, 7, 30),
             action="exclude_non_dividend",
             basis="v1 local-033: 泸天化重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="002219.SZ",
+            ticker="002219.SZ",
             ex_date=date(2022, 6, 23),
             action="exclude_non_dividend",
             basis="v1 local-033: 恒康医疗重整转增原股东分配为 0, 非分红",
         ),
         DividendRuling(
-            ts_code="002260.SZ",
+            ticker="002260.SZ",
             ex_date=date(2020, 9, 25),
             action="exclude_non_dividend",
             basis="v1 local-033: 德奥通航重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="002309.SZ",
+            ticker="002309.SZ",
             ex_date=date(2024, 12, 24),
             action="exclude_non_dividend",
             basis="v1 local-033: 中利集团重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="300116.SZ",
+            ticker="300116.SZ",
             ex_date=date(2020, 4, 1),
             action="exclude_non_dividend",
             basis="v1 local-033: 坚瑞沃能重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="300362.SZ",
+            ticker="300362.SZ",
             ex_date=date(2021, 6, 15),
             action="exclude_non_dividend",
             basis="v1 local-033: 天翔环境重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="000155.SZ",
+            ticker="000155.SZ",
             ex_date=date(2016, 12, 14),
             action="exclude_non_dividend",
             basis="v1 local-033: 川化股份重整转增不向原股东分配, 非分红",
         ),
         DividendRuling(
-            ts_code="603883.SH",
+            ticker="603883.SH",
             ex_date=date(2024, 6, 27),
             action="override",
             cash_div_tax=0.66,
@@ -704,14 +704,14 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             ex_d = date.fromisoformat(str(item["ex_date"]))
             meta = item.get("nonholder_distribution") or {}
             table[(ts_code, ex_d)] = DividendRuling(
-                ts_code=ts_code,
+                ticker=ts_code,
                 ex_date=ex_d,
                 action="exclude_non_dividend",
                 basis=f"v1 nonholder_distributions: {item.get('basis', '')}",
                 notice_url=str(meta.get("notice_url") or ""),
             )
     for ruling in entries:
-        table[(ruling.ts_code, ruling.ex_date)] = ruling
+        table[(ruling.ticker, ruling.ex_date)] = ruling
     return table
 
 
@@ -900,7 +900,7 @@ def _resolve_with_ruling(
     if ruling.action == "exclude_unruled":
         return None, DividendUnresolvedConflict(
             instrument_id=iid,
-            ts_code=ticker,
+            ticker=ticker,
             ex_date=ex_date,
             reason=ruling.basis or "excluded_pending_ruling",
             row_count=len(rows),
@@ -989,7 +989,7 @@ def _resolve_unruled_group(
             suffix = ":same_or_missing_end_date"
         return None, DividendUnresolvedConflict(
             instrument_id=iid,
-            ts_code=ticker,
+            ticker=ticker,
             ex_date=ex_date,
             reason="ambiguous_multi_row_dividend_without_ruling" + suffix,
             row_count=len(rows),
@@ -1114,7 +1114,7 @@ def resolve_implemented_dividends(
             if not str(rows[-1].get("ticker") or "").strip()
         ]
         if missing_ids:
-            id_to_ticker = reference_store.get_ts_codes_by_ids(sorted(set(missing_ids)))
+            id_to_ticker = reference_store.get_tickers_by_ids(sorted(set(missing_ids)))
     for iid, ex_d in sorted(grouped):
         rows = grouped[(iid, ex_d)]
         ticker = (
@@ -1150,7 +1150,7 @@ def resolve_implemented_dividends(
             event="dividend_unresolved_conflicts_excluded",
             conflict_count=len(conflicts),
             sample=[
-                (c.ts_code, c.ex_date.isoformat(), c.reason) for c in conflicts[:10]
+                (c.ticker, c.ex_date.isoformat(), c.reason) for c in conflicts[:10]
             ],
         )
     if not resolved_rows:

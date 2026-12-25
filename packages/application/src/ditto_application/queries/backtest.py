@@ -557,7 +557,6 @@ class BacktestQueryFacade:
                 category=AppErrorCategory.BAD_REQUEST,
             )
         config = cast("dict[str, object]", decoded)
-        historical = config.get("historical_reconstruction") is True
         evidence, limitations = self._request_inputs(record)
         metadata = dict(evidence.metadata) if evidence is not None else {}
         version_id = metadata.get("data_version_id") or config.get("data_version_id")
@@ -575,8 +574,9 @@ class BacktestQueryFacade:
                     metadata.update(input_status="restricted", reason=exc_msg)
                     limitations.append(exc_msg)
         summary = self._request_participation(record, evidence, limitations)
+        track2_pinned = is_track2_rerun_pinned(record, config)
         purpose = (
-            "historical_reconstruction" if historical else "limited_historical_research"
+            "ordinary_backtest" if track2_pinned else "limited_historical_research"
         )
         if metadata.get("restricted_suspension_valuation") is True:
             purpose = "limited_historical_research"
@@ -584,14 +584,12 @@ class BacktestQueryFacade:
             purpose = "strict_snapshot_replay"
         if not config:
             purpose = "unclassified"
-        track2_pinned = is_track2_rerun_pinned(record, config)
         default_input_status = (
             "ready"
             if track2_pinned and record.status == "completed"
             else (
                 "pending"
-                if (historical or track2_pinned)
-                and record.status in {"pending", "running"}
+                if track2_pinned and record.status in {"pending", "running"}
                 else "unrecorded"
             )
         )
@@ -1045,7 +1043,7 @@ class BacktestQueryFacade:
                 return None
             ann_return = alpha_stats.get("annualized_return", 0.0)
             alpha_ann = alpha_stats.get("alpha_annualized", 0.0) or 0.0
-            return (float(ann_return) - float(alpha_ann)) / float(beta)
+            return ((float(ann_return) - float(alpha_ann)) / float(beta)) / 100.0
         except (AttributeError, TypeError, ValueError):
             return None
 
@@ -1200,7 +1198,7 @@ def _normalized_benchmark(
 
 
 def _benchmark_return(captured: list[tuple[str, float]] | None) -> float | None:
-    return (captured[-1][1] / captured[0][1] - 1) * 100 if captured else None
+    return (captured[-1][1] / captured[0][1] - 1.0) if captured else None
 
 
 def _archived_benchmark_status(

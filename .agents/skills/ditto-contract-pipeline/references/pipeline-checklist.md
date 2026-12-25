@@ -17,12 +17,11 @@ Check `task integrator-lease -- status` before protected work. Keep the lease ac
 
 Note on `openapi-typescript`: Web uses TypeScript 7 (`tsgo`) for typechecking while `tooling/contracts/openapi-typescript-compat-loader.mjs` bridges `@typescript/typescript6` exclusively for `openapi-typescript` generation until upstream supports TS 7 natively. Always run `gen:api` rather than invoking `openapi-typescript` directly.
 
-## `oasdiff` and `approved-breaks.yaml`
+## `oasdiff` advisory review & single-commit contract gate
 
-- `task contract-static` runs `export_openapi`, Redocly strict lint, `oasdiff breaking`, and zero-diff Web schema regeneration into temp files.
-- Approved breaks in `contracts/openapi/approved-breaks.yaml` require exact `fingerprint`, `id`, `approved-by`, and `added` date.
-- Entries are single-use: once the breaking change merges to `main`, remove consumed entries in the next PR or `oasdiff` fails closed on unconsumed entries.
-- See [contracts/AGENTS.md](../../../../contracts/AGENTS.md) and [contracts/openapi/README.md](../../../../contracts/openapi/README.md) for breaking-change policy and cohort identity rules.
+- `task contract-static` enforces canonical `export_openapi == contracts/openapi/v1.json`, Redocly strict lint, advisory `oasdiff breaking` diff output for PR review, and zero-diff Web schema regeneration (`schema.d.ts` + `operation-contracts.ts`).
+- Web and backend validate single-commit `{ productVersion, gitSha, apiContractVersion: "v1", apiContractSha256 }` identity at runtime (`/api/v1/system/status`).
+- See [contracts/AGENTS.md](../../../../contracts/AGENTS.md) and [contracts/openapi/README.md](../../../../contracts/openapi/README.md) for single-commit contract identity rules.
 
 ## Runtime validation
 

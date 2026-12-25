@@ -84,7 +84,7 @@ def _record(tmp_path: Path, **metadata_extra: object) -> StrategyArtifactRecord:
         artifact_type=ArtifactKind.HISTORICAL_INPUTS,
         file_path=str(directory),
         metadata={
-            "purpose": "historical_reconstruction",
+            "purpose": "ordinary_backtest",
             "evidence_files": summary,
             **metadata_extra,
         },

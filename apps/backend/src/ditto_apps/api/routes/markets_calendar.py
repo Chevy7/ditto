@@ -73,7 +73,7 @@ async def get_markets_calendar(
                     country=ev.country,
                     importance=ev.importance,
                     instrument_id=ev.instrument_id,
-                    ticker=ev.ts_code,
+                    ticker=ev.ticker,
                     instrument_name=ev.instrument_name,
                     ann_date=ev.ann_date,
                     holding_alert_status=ev.holding_alert_status,

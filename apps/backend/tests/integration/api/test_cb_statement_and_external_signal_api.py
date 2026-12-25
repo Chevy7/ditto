@@ -38,7 +38,6 @@ def s4c_api_env(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs_root))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_EXTERNAL_SIGNAL_ALLOWED_DIRS", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
@@ -51,7 +50,7 @@ def s4c_api_env(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -61,7 +60,7 @@ def s4c_api_env(
             ),
             InstrumentMasterRow(
                 instrument_id=5001,
-                ts_code="110099.SH",
+                vendor_code="110099.SH",
                 ticker="110099",
                 name="茅台转债",
                 asset_class="cb",

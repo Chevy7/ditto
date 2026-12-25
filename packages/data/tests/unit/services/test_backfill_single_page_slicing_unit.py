@@ -50,7 +50,7 @@ def _seed_reference_and_catalog(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=idx,
-                ts_code=code,
+                vendor_code=code,
                 ticker=f"{idx:06d}",
                 name=f"Stock{idx}",
                 asset_class="stock",
@@ -67,7 +67,7 @@ def _seed_reference_and_catalog(
             rows.append(
                 InstrumentMasterRow(
                     instrument_id=next_id,
-                    ts_code=new_code,
+                    vendor_code=new_code,
                     ticker=new_code.split(".")[0],
                     name=f"BSE{next_id}",
                     asset_class="stock",
@@ -895,7 +895,7 @@ def test_share_float_single_day_offset_cap_falls_back_to_code_batches_with_bisec
     assert code_calls
     assert all(c.get("float_date") == "20240219" for c in code_calls)
     # 000001.SZ (1), 000004.SZ (4), and 830001.BJ -> 920001.BJ (all 3 mapped) recovered.
-    ts_by_id = ref_store.get_ts_codes_by_ids(df["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(df["instrument_id"].to_list())
     assert {ts_by_id[int(i)] for i in df["instrument_id"].to_list()} == {
         "000001.SZ",
         "000004.SZ",
@@ -947,7 +947,7 @@ def test_share_float_by_ann_date_offset_cap_falls_back_to_code_batches(
     assert code_calls[0]["ann_date"] == "20240207"
     assert df.height == 1
     assert (
-        ref_store.get_ts_codes_by_ids(df["instrument_id"].to_list())[
+        ref_store.get_tickers_by_ids(df["instrument_id"].to_list())[
             int(df["instrument_id"][0])
         ]
         == "000001.SZ"

@@ -30,17 +30,16 @@ from ditto_features.evaluation.evaluator._report_builder import (
     compute_optional_analysis,
 )
 from ditto_features.evaluation.report import (
-    R3_FACTOR_DIAGNOSTIC_METRIC_IDS,
-    R3_FACTOR_DIAGNOSTICS_SCHEMA_VERSION,
+    FACTOR_DIAGNOSTIC_METRIC_IDS,
+    FACTOR_DIAGNOSTICS_SCHEMA_VERSION,
+    FactorDiagnosticsProjection,
+    FactorDiagnosticsProvenance,
     FactorEvaluationReport,
     ICSummary,
     LongShortResult,
-    R3FactorDiagnosticsProjection,
-    R3FactorDiagnosticsProvenance,
     TailRiskMetrics,
-    project_r3_factor_diagnostics,
-    r3_factor_diagnostics_content_hash,
-    r3_factor_diagnostics_projection_hash,
+    factor_diagnostics_projection_hash,
+    project_factor_diagnostics,
 )
 
 
@@ -53,8 +52,8 @@ def _obj(value: object) -> Mapping[str, object]:
 def _diagnostic_provenance(
     *,
     period: tuple[str, str] = ("2024-01-01", "2024-12-31"),
-) -> R3FactorDiagnosticsProvenance:
-    return R3FactorDiagnosticsProvenance(
+) -> FactorDiagnosticsProvenance:
+    return FactorDiagnosticsProvenance(
         factor_id="momentum_1m",
         factor_version=1,
         evaluation_period=period,
@@ -75,7 +74,7 @@ def test_r3_projection_carries_immutable_provenance_and_fixed_schema() -> None:
         "style_exposure": {"value": 0.08},
     }
     provenance = _diagnostic_provenance()
-    projection = project_r3_factor_diagnostics(
+    projection = project_factor_diagnostics(
         source,
         provenance=provenance,
     )
@@ -89,7 +88,7 @@ def test_r3_projection_carries_immutable_provenance_and_fixed_schema() -> None:
         "size_exposure",
         "style_exposure",
     )
-    assert R3_FACTOR_DIAGNOSTIC_METRIC_IDS[-5:] == (
+    assert FACTOR_DIAGNOSTIC_METRIC_IDS[-5:] == (
         "market_regime_performance",
         "liquidity",
         "industry_exposure",
@@ -97,7 +96,7 @@ def test_r3_projection_carries_immutable_provenance_and_fixed_schema() -> None:
         "style_exposure",
     )
     assert projection.content_hash == (
-        r3_factor_diagnostics_projection_hash(
+        factor_diagnostics_projection_hash(
             source,
             provenance=provenance,
         )
@@ -108,10 +107,10 @@ def test_r3_projection_hash_has_a_public_versioned_contract() -> None:
     source = {"coverage": 0.95}
     provenance = _diagnostic_provenance()
 
-    assert R3_FACTOR_DIAGNOSTICS_SCHEMA_VERSION == 1
-    assert r3_factor_diagnostics_projection_hash(source, provenance=provenance) == (
-        r3_factor_diagnostics_content_hash(source, provenance=provenance)
-    )
+    assert FACTOR_DIAGNOSTICS_SCHEMA_VERSION == 1
+    digest = factor_diagnostics_projection_hash(source, provenance=provenance)
+    assert len(digest) == 64
+    assert int(digest, 16) > 0
 
 
 def test_r3_projection_hash_binds_factor_provenance() -> None:
@@ -119,10 +118,10 @@ def test_r3_projection_hash_binds_factor_provenance() -> None:
     first = _diagnostic_provenance()
     relabeled = replace(first, dataset_id="factor_evaluation_v2")
 
-    assert r3_factor_diagnostics_projection_hash(
+    assert factor_diagnostics_projection_hash(
         source,
         provenance=first,
-    ) != r3_factor_diagnostics_projection_hash(
+    ) != factor_diagnostics_projection_hash(
         source,
         provenance=relabeled,
     )
@@ -130,7 +129,7 @@ def test_r3_projection_hash_binds_factor_provenance() -> None:
 
 def test_r3_projection_rejects_content_hash_drift() -> None:
     with pytest.raises(ValueError, match="content hash"):
-        R3FactorDiagnosticsProjection(
+        FactorDiagnosticsProjection(
             provenance=_diagnostic_provenance(),
             content_hash="a" * 64,
             computed_metrics=("coverage",),
@@ -152,18 +151,18 @@ def test_diagnostic_hash_and_nested_mapping_order_are_canonical() -> None:
         }
     }
 
-    first_projection = project_r3_factor_diagnostics(
+    first_projection = project_factor_diagnostics(
         first,
         provenance=_diagnostic_provenance(),
     )
-    second_projection = project_r3_factor_diagnostics(
+    second_projection = project_factor_diagnostics(
         second,
         provenance=_diagnostic_provenance(),
     )
 
     provenance = _diagnostic_provenance()
-    assert r3_factor_diagnostics_projection_hash(first, provenance=provenance) == (
-        r3_factor_diagnostics_projection_hash(second, provenance=provenance)
+    assert factor_diagnostics_projection_hash(first, provenance=provenance) == (
+        factor_diagnostics_projection_hash(second, provenance=provenance)
     )
     assert tuple(_obj(first_projection.values["exposure"])) == ("industry", "style")
     assert first_projection.values == second_projection.values
@@ -174,7 +173,7 @@ def test_diagnostic_mapping_keys_must_be_canonical(bad_key: str) -> None:
     source = {"industry_exposure": {bad_key: 0.1}}
 
     with pytest.raises(ValueError, match="canonical string"):
-        r3_factor_diagnostics_projection_hash(
+        factor_diagnostics_projection_hash(
             source,
             provenance=_diagnostic_provenance(),
         )
@@ -194,7 +193,7 @@ def test_r3_projection_validates_metric_domains(
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        project_r3_factor_diagnostics(
+        project_factor_diagnostics(
             source,
             provenance=_diagnostic_provenance(),
         )
@@ -206,7 +205,7 @@ def test_r3_projection_validates_metric_domains(
 )
 def test_diagnostics_reject_invalid_scalar_shapes(bad_value: object) -> None:
     with pytest.raises(ValueError, match=r"coverage.*finite number"):
-        project_r3_factor_diagnostics(
+        project_factor_diagnostics(
             {"coverage": bad_value},
             provenance=_diagnostic_provenance(),
         )
@@ -214,17 +213,17 @@ def test_diagnostics_reject_invalid_scalar_shapes(bad_value: object) -> None:
 
 def test_diagnostics_reject_wrong_metric_collection_shapes() -> None:
     with pytest.raises(ValueError, match=r"decay.*pairs"):
-        project_r3_factor_diagnostics(
+        project_factor_diagnostics(
             {"ic_decay": {"day": 0.1}},
             provenance=_diagnostic_provenance(),
         )
     with pytest.raises(ValueError, match=r"quantile_return.*numeric mapping"):
-        project_r3_factor_diagnostics(
+        project_factor_diagnostics(
             {"quantile_annual_returns": [0.1, 0.2]},
             provenance=_diagnostic_provenance(),
         )
     with pytest.raises(ValueError, match=r"factor_contribution.*numeric mapping"):
-        project_r3_factor_diagnostics(
+        project_factor_diagnostics(
             {"factor_contribution": {"value": True}},
             provenance=_diagnostic_provenance(),
         )
@@ -237,7 +236,7 @@ def test_diagnostics_projection_is_deeply_immutable_and_defensively_copied() -> 
         "factor_contribution": contribution,
         "factor_exposure": exposure,
     }
-    projection = project_r3_factor_diagnostics(
+    projection = project_factor_diagnostics(
         source,
         provenance=_diagnostic_provenance(),
     )

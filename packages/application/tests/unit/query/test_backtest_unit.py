@@ -755,8 +755,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
                 "year": 2014,
                 "start_nav": 1_000_000.0,
                 "end_nav": 1_100_000.0,
-                "period_return_pct": 10.0,
-                "max_drawdown_pct": 0.0,
+                "period_return_rate": 0.1,
+                "max_drawdown_rate": 0.0,
                 "trade_count": 1,
                 "total_fees": 5.0,
             },
@@ -764,8 +764,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
                 "year": 2015,
                 "start_nav": 1_100_000.0,
                 "end_nav": 1_155_000.0,
-                "period_return_pct": 5.0,
-                "max_drawdown_pct": 0.0,
+                "period_return_rate": 0.05,
+                "max_drawdown_rate": 0.0,
                 "trade_count": 0,
                 "total_fees": 0.0,
             },
@@ -824,8 +824,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
                 "year": 2014,
                 "start_nav": 1.0,
                 "end_nav": 1.0,
-                "period_return_pct": 0.0,
-                "max_drawdown_pct": 0.0,
+                "period_return_rate": 0.0,
+                "max_drawdown_rate": 0.0,
                 "trade_count": 0,
                 "total_fees": 0.0,
             }
@@ -859,7 +859,7 @@ class TestBacktestQueryFacadeGetBenchmarkReturn:
         result = facade.get_benchmark_return("run-001")
 
         assert result is not None
-        assert result == pytest.approx(12.5)
+        assert result == pytest.approx(0.125)
 
     def test_get_benchmark_return_returns_none_when_no_benchmark(self) -> None:
         """report 无基准数据（beta=None）时返回 None."""
@@ -935,7 +935,7 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
         facade = _inject_market(
             _make_facade(artifact_service=service, artifact_reader=reader), market
         )
-        assert facade.get_benchmark_return("run-001") == pytest.approx(1.0)
+        assert facade.get_benchmark_return("run-001") == pytest.approx(0.01)
         assert facade.get_benchmark_nav_series("run-001") == [
             ("2026-10-08", 1.0),
             ("2026-10-09", 1.01),

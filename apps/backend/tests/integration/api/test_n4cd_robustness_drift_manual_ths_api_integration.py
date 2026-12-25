@@ -75,7 +75,7 @@ def _seed_n4cd_lake(
             *[
                 InstrumentMasterRow(
                     instrument_id=i,
-                    ts_code=f"6002{i:02d}.SH",
+                    vendor_code=f"6002{i:02d}.SH",
                     ticker=f"6002{i:02d}",
                     name=f"N4CDStock{i}",
                     asset_class="stock",
@@ -89,7 +89,7 @@ def _seed_n4cd_lake(
             ],
             InstrumentMasterRow(
                 instrument_id=300300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -230,7 +230,6 @@ def n4cd_env(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs_root))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
         str(state_root / "workstation" / "workstation.sqlite"),
@@ -734,7 +733,7 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
             "end_date": d_asof,
             "as_of_date": cutoff_date,
             "phase": "POST_CLOSE",
-            "data_version_ids": [f"lake-v2:eq_bar_daily:g{eq_gen}"],
+            "data_version_ids": [f"lake:eq_bar_daily:g{eq_gen}"],
             "ledger_event_count": rev["event_count"],
             "ledger_hash": rev["ledger_hash"],
         },

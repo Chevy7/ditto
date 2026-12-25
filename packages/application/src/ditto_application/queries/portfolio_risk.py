@@ -148,7 +148,7 @@ class ExposureBarItem:
 
     label: str
     market_value: float
-    weight_pct: float
+    weight: float
     position_count: int
 
 
@@ -159,13 +159,13 @@ class SimulatedHoldingsRiskView:
     label: str
     window_days: int
     sample_days: int
-    max_drawdown_pct: float | None
-    annualized_volatility_pct: float | None
-    var_95_daily_pct: float | None
-    cvar_95_daily_pct: float | None = None
-    var_99_daily_pct: float | None = None
-    cvar_99_daily_pct: float | None = None
-    cornish_fisher_var_95_pct: float | None = None
+    max_drawdown_rate: float | None
+    annualized_volatility_rate: float | None
+    var_95_daily_rate: float | None
+    cvar_95_daily_rate: float | None = None
+    var_99_daily_rate: float | None = None
+    cvar_99_daily_rate: float | None = None
+    cornish_fisher_var_95_rate: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
     daily_return_rates: tuple[float, ...] = ()
@@ -179,16 +179,16 @@ class PortfolioRiskOverviewView:
     account_state: RiskAccountState
     as_of_date: date
     total_equity: float
-    cash_weight_pct: float | None
+    cash_weight: float | None
     position_count: int
-    top1_weight_pct: float
-    top3_weight_pct: float
-    top5_weight_pct: float
+    top1_weight: float
+    top3_weight: float
+    top5_weight: float
     hhi: float
-    max_drawdown_pct: float | None
-    annualized_volatility_pct: float | None
-    var_95_daily_pct: float | None
-    realized_account_max_drawdown: float | None
+    max_drawdown_rate: float | None
+    annualized_volatility_rate: float | None
+    var_95_daily_rate: float | None
+    realized_account_max_drawdown_rate: float | None
     realized_account_observation_days: int
     current_holdings_simulated_120d_risk: SimulatedHoldingsRiskView
     industry_exposures: tuple[ExposureBarItem, ...]
@@ -239,8 +239,8 @@ class PortfolioRiskScenarioRecomputeView:
     scenario_weights: dict[str, float]
     baseline: ScenarioCovarianceRiskSummary | None
     scenario: ScenarioCovarianceRiskSummary | None
-    delta_var_95_daily_pct: float | None
-    delta_annualized_volatility_pct: float | None
+    delta_var_95_daily_rate: float | None
+    delta_annualized_volatility_rate: float | None
     scenario_liquidity: PortfolioLiquiditySummary | None
     min_covariance_eigenvalue: float | None
     shrinkage: float | None
@@ -447,24 +447,24 @@ class PortfolioRiskOverviewQueryService:
                 account_state="missing_account",
                 as_of_date=as_of_date,
                 total_equity=0.0,
-                cash_weight_pct=None,
+                cash_weight=None,
                 position_count=0,
-                top1_weight_pct=0.0,
-                top3_weight_pct=0.0,
-                top5_weight_pct=0.0,
+                top1_weight=0.0,
+                top3_weight=0.0,
+                top5_weight=0.0,
                 hhi=0.0,
-                max_drawdown_pct=None,
-                annualized_volatility_pct=None,
-                var_95_daily_pct=None,
-                realized_account_max_drawdown=None,
+                max_drawdown_rate=None,
+                annualized_volatility_rate=None,
+                var_95_daily_rate=None,
+                realized_account_max_drawdown_rate=None,
                 realized_account_observation_days=0,
                 current_holdings_simulated_120d_risk=SimulatedHoldingsRiskView(
                     label=_SIMULATED_RISK_LABEL,
                     window_days=_SIMULATED_WINDOW_DAYS,
                     sample_days=0,
-                    max_drawdown_pct=None,
-                    annualized_volatility_pct=None,
-                    var_95_daily_pct=None,
+                    max_drawdown_rate=None,
+                    annualized_volatility_rate=None,
+                    var_95_daily_rate=None,
                 ),
                 industry_exposures=(),
                 market_cap_exposures=(),
@@ -472,16 +472,14 @@ class PortfolioRiskOverviewQueryService:
             )
 
         total_equity = float(snap.total_value)
-        cash_weight_pct: float | None = None
+        cash_weight: float | None = None
         risk_positions: list[PositionRiskInput] = []
         weights_by_iid: dict[int, float] = {}
 
         ind_map = load_industry_map(self._lake_query, resolved_clock)
         mv_map = load_market_cap_cny_map(self._lake_query, resolved_clock)
         if total_equity > _EPS:
-            cash_weight_pct = round(
-                (float(snap.cash.available) / total_equity) * 100.0, 2
-            )
+            cash_weight = round(float(snap.cash.available) / total_equity, 4)
             for p in snap.positions:
                 iid = int(p.instrument_id)
                 mv = float(p.market_value)
@@ -543,7 +541,7 @@ class PortfolioRiskOverviewQueryService:
         account_state: RiskAccountState
         if not weights_by_iid:
             account_state = "empty_positions"
-        elif tail.max_drawdown_pct is None:
+        elif tail.max_drawdown_rate is None:
             account_state = "insufficient_history"
         else:
             account_state = "ready"
@@ -552,13 +550,13 @@ class PortfolioRiskOverviewQueryService:
             label=_SIMULATED_RISK_LABEL,
             window_days=tail.window_days,
             sample_days=tail.sample_days,
-            max_drawdown_pct=tail.max_drawdown_pct,
-            annualized_volatility_pct=tail.annualized_volatility_pct,
-            var_95_daily_pct=tail.var_95_daily_pct,
-            cvar_95_daily_pct=tail.cvar_95_daily_pct,
-            var_99_daily_pct=tail.var_99_daily_pct,
-            cvar_99_daily_pct=tail.cvar_99_daily_pct,
-            cornish_fisher_var_95_pct=tail.cornish_fisher_var_95_pct,
+            max_drawdown_rate=tail.max_drawdown_rate,
+            annualized_volatility_rate=tail.annualized_volatility_rate,
+            var_95_daily_rate=tail.var_95_daily_rate,
+            cvar_95_daily_rate=tail.cvar_95_daily_rate,
+            var_99_daily_rate=tail.var_99_daily_rate,
+            cvar_99_daily_rate=tail.cvar_99_daily_rate,
+            cornish_fisher_var_95_rate=tail.cornish_fisher_var_95_rate,
             return_skewness=tail.return_skewness,
             return_excess_kurtosis=tail.return_excess_kurtosis,
             daily_return_rates=tail.daily_return_rates,
@@ -579,24 +577,24 @@ class PortfolioRiskOverviewQueryService:
         )
         top_ind_bar = max(
             (b for b in ind_bars if b.label and b.label != "Unclassified"),
-            key=lambda b: b.weight_pct,
+            key=lambda b: b.weight,
             default=None,
         )
         dd_ratio = (
-            abs(realized_dd.max_drawdown_pct) / 100.0
-            if realized_dd.max_drawdown_pct is not None
+            abs(realized_dd.max_drawdown_rate)
+            if realized_dd.max_drawdown_rate is not None
             else (
-                abs(tail.max_drawdown_pct) / 100.0
-                if tail.max_drawdown_pct is not None
+                abs(tail.max_drawdown_rate)
+                if tail.max_drawdown_rate is not None
                 else 0.0
             )
         )
         ks_decision = self._evaluate_kill_switch_gate(
             as_of_date=as_of_date,
             drawdown_ratio=dd_ratio,
-            max_single_weight=concentration.top1_weight_pct / 100.0,
+            max_single_weight=concentration.top1_weight,
             max_industry_weight=(
-                top_ind_bar.weight_pct / 100.0 if top_ind_bar is not None else 0.0
+                top_ind_bar.weight if top_ind_bar is not None else 0.0
             ),
             max_industry_name=top_ind_bar.label if top_ind_bar is not None else None,
         )
@@ -605,23 +603,23 @@ class PortfolioRiskOverviewQueryService:
             account_state=account_state,
             as_of_date=as_of_date,
             total_equity=round(total_equity, 2),
-            cash_weight_pct=cash_weight_pct,
+            cash_weight=cash_weight,
             position_count=concentration.position_count,
-            top1_weight_pct=concentration.top1_weight_pct,
-            top3_weight_pct=concentration.top3_weight_pct,
-            top5_weight_pct=concentration.top5_weight_pct,
+            top1_weight=concentration.top1_weight,
+            top3_weight=concentration.top3_weight,
+            top5_weight=concentration.top5_weight,
             hhi=concentration.hhi,
-            max_drawdown_pct=tail.max_drawdown_pct,
-            annualized_volatility_pct=tail.annualized_volatility_pct,
-            var_95_daily_pct=tail.var_95_daily_pct,
-            realized_account_max_drawdown=realized_dd.max_drawdown_pct,
+            max_drawdown_rate=tail.max_drawdown_rate,
+            annualized_volatility_rate=tail.annualized_volatility_rate,
+            var_95_daily_rate=tail.var_95_daily_rate,
+            realized_account_max_drawdown_rate=realized_dd.max_drawdown_rate,
             realized_account_observation_days=realized_dd.observation_days,
             current_holdings_simulated_120d_risk=simulated_risk,
             industry_exposures=tuple(
                 ExposureBarItem(
                     label=b.label,
                     market_value=b.market_value,
-                    weight_pct=b.weight_pct,
+                    weight=b.weight,
                     position_count=b.position_count,
                 )
                 for b in ind_bars
@@ -630,7 +628,7 @@ class PortfolioRiskOverviewQueryService:
                 ExposureBarItem(
                     label=b.label,
                     market_value=b.market_value,
-                    weight_pct=b.weight_pct,
+                    weight=b.weight,
                     position_count=b.position_count,
                 )
                 for b in cap_bars
@@ -704,8 +702,8 @@ class PortfolioRiskOverviewQueryService:
                 scenario_weights=scenario_str_w,
                 baseline=zero_risk,
                 scenario=zero_risk,
-                delta_var_95_daily_pct=0.0,
-                delta_annualized_volatility_pct=0.0,
+                delta_var_95_daily_rate=0.0,
+                delta_annualized_volatility_rate=0.0,
                 scenario_liquidity=scenario_liq,
                 min_covariance_eigenvalue=None,
                 shrinkage=None,
@@ -734,8 +732,8 @@ class PortfolioRiskOverviewQueryService:
                 scenario_weights=scenario_str_w,
                 baseline=None,
                 scenario=None,
-                delta_var_95_daily_pct=None,
-                delta_annualized_volatility_pct=None,
+                delta_var_95_daily_rate=None,
+                delta_annualized_volatility_rate=None,
                 scenario_liquidity=scenario_liq,
                 min_covariance_eigenvalue=None,
                 shrinkage=None,
@@ -774,13 +772,13 @@ class PortfolioRiskOverviewQueryService:
             scenario_weights=scenario_str_w,
             baseline=base_risk,
             scenario=scen_risk,
-            delta_var_95_daily_pct=round(
-                scen_risk.var_95_daily_pct - base_risk.var_95_daily_pct, 4
+            delta_var_95_daily_rate=round(
+                scen_risk.var_95_daily_rate - base_risk.var_95_daily_rate, 6
             ),
-            delta_annualized_volatility_pct=round(
-                scen_risk.annualized_volatility_pct
-                - base_risk.annualized_volatility_pct,
-                2,
+            delta_annualized_volatility_rate=round(
+                scen_risk.annualized_volatility_rate
+                - base_risk.annualized_volatility_rate,
+                4,
             ),
             scenario_liquidity=scenario_liq,
             min_covariance_eigenvalue=min_eig,
@@ -807,7 +805,7 @@ class PortfolioRiskOverviewQueryService:
             (
                 p.instrument_id,
                 (
-                    inst_meta[p.instrument_id].ts_code
+                    inst_meta[p.instrument_id].vendor_code
                     if p.instrument_id in inst_meta
                     else f"{p.instrument_id:06d}"
                 ),
@@ -961,7 +959,9 @@ class PortfolioRiskOverviewQueryService:
         liq_inputs = tuple(
             PositionLiquidityInput(
                 instrument_id=iid,
-                symbol=(inst_meta[iid].ts_code if iid in inst_meta else f"{iid:06d}"),
+                symbol=(
+                    inst_meta[iid].vendor_code if iid in inst_meta else f"{iid:06d}"
+                ),
                 name=(inst_meta[iid].name if iid in inst_meta else f"Instrument-{iid}"),
                 industry=ind_map.get(iid, "Unclassified"),
                 position_value=scenario_w[iid] * total_equity,
@@ -1221,7 +1221,7 @@ class PortfolioRiskOverviewQueryService:
         effective = resolve_effective_events(visible)
         if not effective:
             return RealizedAccountDrawdownSummary(
-                max_drawdown_pct=None,
+                max_drawdown_rate=None,
                 peak_date=None,
                 trough_date=None,
                 observation_days=0,
@@ -1234,7 +1234,7 @@ class PortfolioRiskOverviewQueryService:
         )
         if not val_dates:
             return RealizedAccountDrawdownSummary(
-                max_drawdown_pct=None,
+                max_drawdown_rate=None,
                 peak_date=None,
                 trough_date=None,
                 observation_days=0,
@@ -1296,7 +1296,7 @@ class PortfolioRiskOverviewQueryService:
             all_effective.extend(eff)
         if not all_effective:
             return RealizedAccountDrawdownSummary(
-                max_drawdown_pct=None,
+                max_drawdown_rate=None,
                 peak_date=None,
                 trough_date=None,
                 observation_days=0,
@@ -1309,7 +1309,7 @@ class PortfolioRiskOverviewQueryService:
         )
         if not val_dates:
             return RealizedAccountDrawdownSummary(
-                max_drawdown_pct=None,
+                max_drawdown_rate=None,
                 peak_date=None,
                 trough_date=None,
                 observation_days=0,

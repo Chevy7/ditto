@@ -26,7 +26,7 @@ def test_signal_veto_store_record_list_and_delete(tmp_path: Path) -> None:
                 strategy_id="strat-alpha",
                 signal_date=date(2026, 12, 15),
                 instrument_id=603501,
-                ts_code="603501.SH",
+                ticker="603501.SH",
                 direction="buy",
                 signal_weight=0.1,
                 reference_price=105.5,

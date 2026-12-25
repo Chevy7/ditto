@@ -52,7 +52,7 @@ def _to_risk_profile_response(
         data_available=view.data_available,
         window_days=view.window_days,
         instrument_id=view.instrument_id,
-        ticker=view.ts_code,
+        ticker=view.ticker,
         name=view.name,
         asset_class=view.asset_class,
         exchange=view.exchange,

@@ -83,14 +83,14 @@ class LiveQuoteItemView:
     """One symbol's lightweight Tier-3 live quote snapshot."""
 
     instrument_id: int | None
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     pre_close: float
     open_price: float
     high_price: float
     low_price: float
-    change_pct: float | None
+    change_rate: float | None
     volume_shares: float
     amount_cny: float
     inside_dish_shares: float
@@ -191,7 +191,7 @@ def quote_only_full_quote(quote: LiveBatchQuote) -> LiveFullQuote:
         open_price=quote.open_price,
         high_price=quote.high_price,
         low_price=quote.low_price,
-        change_pct=quote.change_pct,
+        change_rate=quote.change_rate,
         volume_shares=quote.volume_shares,
         amount_cny=quote.amount_cny,
         inside_dish_shares=quote.inside_dish_shares,
@@ -227,7 +227,7 @@ class IntradayBarsView:
     """Response DTO for ``POST /api/v1/market/intraday/bars``."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     period: IntradayPeriod
     adjustment: IntradayAdjustment
@@ -251,7 +251,7 @@ class IntradayVolumeProfileView:
     """Response DTO for ``POST /api/v1/market/intraday/volume-profile``."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     trade_date: date
     freshness_semantics: ApiIntradayFreshness
@@ -269,7 +269,7 @@ class LiveMicrostructureAuctionSummary:
     open_price: float | None
     open_volume_shares: float | None
     open_amount_cny: float | None
-    open_change_pct: float | None
+    open_change_rate: float | None
     scale_normalized: float
     frozen: bool
 
@@ -279,11 +279,11 @@ class LiveMicrostructureItemView:
     """One symbol's 5-level depth, spread, OBI_5, volume ratio, and auction summary."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     pre_close: float
-    change_pct: float | None
+    change_rate: float | None
     buy_levels: tuple[DepthLevel, ...]
     sell_levels: tuple[DepthLevel, ...]
     spread_bps: float | None
@@ -417,9 +417,9 @@ class IntradayMarketQueryService:
             symbols=symbols,
         )
         meta_by_code: dict[str, InstrumentMasterRow] = {
-            m.ts_code.upper(): m for m in metas
+            m.vendor_code.upper(): m for m in metas
         }
-        ordered_symbols: list[str] = [m.ts_code.upper() for m in metas]
+        ordered_symbols: list[str] = [m.vendor_code.upper() for m in metas]
         for raw_sym in symbols:
             up = raw_sym.strip().upper()
             if up and up not in meta_by_code and up not in ordered_symbols:
@@ -469,14 +469,14 @@ class IntradayMarketQueryService:
             items.append(
                 LiveQuoteItemView(
                     instrument_id=meta.instrument_id if meta is not None else None,
-                    ts_code=sym,
+                    ticker=sym,
                     name=meta.name if meta is not None else sym,
                     last_price=quote.last_price,
                     pre_close=quote.pre_close,
                     open_price=quote.open_price,
                     high_price=quote.high_price,
                     low_price=quote.low_price,
-                    change_pct=quote.change_pct,
+                    change_rate=quote.change_rate,
                     volume_shares=quote.volume_shares,
                     amount_cny=quote.amount_cny,
                     inside_dish_shares=quote.inside_dish_shares,
@@ -560,7 +560,7 @@ class IntradayMarketQueryService:
         try:
             bar_resp = self._bar_store.get_bars(
                 instrument_id=meta.instrument_id,
-                symbol=meta.ts_code,
+                symbol=meta.vendor_code,
                 period=req.period,
                 adjustment=req.adjustment,
                 as_of_date=effective_as_of,
@@ -589,7 +589,7 @@ class IntradayMarketQueryService:
             try:
                 atomic_5m = self._bar_store.get_bars(
                     instrument_id=meta.instrument_id,
-                    symbol=meta.ts_code,
+                    symbol=meta.vendor_code,
                     period="5m",
                     adjustment=req.adjustment,
                     as_of_date=effective_as_of,
@@ -615,7 +615,7 @@ class IntradayMarketQueryService:
 
         return IntradayBarsView(
             instrument_id=meta.instrument_id,
-            ts_code=meta.ts_code,
+            ticker=meta.vendor_code,
             name=meta.name,
             period=req.period,
             adjustment=req.adjustment,
@@ -677,7 +677,7 @@ class IntradayMarketQueryService:
         try:
             ticks_df = self._tick_store.get_ticks(
                 meta.instrument_id,
-                meta.ts_code,
+                meta.vendor_code,
                 trade_date,
                 asset_class=meta.asset_class,
                 ref_price=ref_price,
@@ -690,7 +690,7 @@ class IntradayMarketQueryService:
             )
             return IntradayVolumeProfileView(
                 instrument_id=meta.instrument_id,
-                ts_code=meta.ts_code,
+                ticker=meta.vendor_code,
                 name=meta.name,
                 trade_date=trade_date,
                 freshness_semantics="degraded_daily_fallback",
@@ -707,7 +707,7 @@ class IntradayMarketQueryService:
         )
         return IntradayVolumeProfileView(
             instrument_id=meta.instrument_id,
-            ts_code=meta.ts_code,
+            ticker=meta.vendor_code,
             name=meta.name,
             trade_date=trade_date,
             freshness_semantics=freshness,
@@ -799,7 +799,7 @@ class IntradayMarketQueryService:
                 items=(),
             )
 
-        symbols = [m.ts_code.upper() for m in metas]
+        symbols = [m.vendor_code.upper() for m in metas]
         full_quotes, freshness, quote_degraded = fetch_live_full_quotes(
             self._live_store, self._fallback_quote_source, symbols, now_cst=now_cst
         )
@@ -819,7 +819,7 @@ class IntradayMarketQueryService:
         if quote_degraded is not None:
             partial_errors.append(quote_degraded)
         for meta in metas:
-            sym = meta.ts_code.upper()
+            sym = meta.vendor_code.upper()
             quote = full_quotes.get(sym)
             if quote is None:
                 continue
@@ -872,7 +872,7 @@ class IntradayMarketQueryService:
                     open_price=auction_data.open_price,
                     open_volume_shares=auction_data.open_volume_shares,
                     open_amount_cny=auction_data.open_amount_cny,
-                    open_change_pct=auction_data.open_change_pct,
+                    open_change_rate=auction_data.open_change_rate,
                     scale_normalized=auction_data.scale_normalized,
                     frozen=auction_data.frozen,
                 )
@@ -894,11 +894,11 @@ class IntradayMarketQueryService:
             items.append(
                 LiveMicrostructureItemView(
                     instrument_id=meta.instrument_id,
-                    ts_code=sym,
+                    ticker=sym,
                     name=meta.name,
                     last_price=quote.last_price,
                     pre_close=quote.pre_close,
-                    change_pct=quote.change_pct,
+                    change_rate=quote.change_rate,
                     buy_levels=buys,
                     sell_levels=sells,
                     spread_bps=metrics.spread_bps,

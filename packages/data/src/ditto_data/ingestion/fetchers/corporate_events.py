@@ -41,6 +41,7 @@ from ditto_data.lake.schemas import (
     attach_dividend_terms_hash,
     empty_lake_frame,
 )
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -194,8 +195,7 @@ def _fetch_share_float_code_slice(
         return worker.query(
             api_name="share_float",
             fields=_SHARE_FLOAT_FIELDS,
-            ts_code=",".join(codes),
-            **{date_param: day_compact},
+            **tushare_code_params(",".join(codes), **{date_param: day_compact}),
         )
     except Exception as exc:
         if len(codes) <= 1 or not (

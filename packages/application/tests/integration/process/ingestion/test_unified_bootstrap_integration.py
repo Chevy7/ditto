@@ -79,7 +79,7 @@ def test_web_start_bootstrap_seeds_empty_root_via_unified_engine_and_holds_lock(
                 instrument_fetcher=lambda: [
                     InstrumentMasterRow(
                         instrument_id=1,
-                        ts_code="000001.SZ",
+                        vendor_code="000001.SZ",
                         ticker="000001",
                         name="平安银行",
                         asset_class="stock",

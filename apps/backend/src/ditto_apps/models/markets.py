@@ -481,7 +481,6 @@ class InstrumentRiskProfileResponse(BaseModel):
     window_days: int
     instrument_id: int
     ticker: str
-    ticker: str
     name: str
     asset_class: str
     exchange: str

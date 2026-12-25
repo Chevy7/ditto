@@ -174,7 +174,7 @@ def serialize_report(
                 {
                     "year": m.year,
                     "months": {str(k): v for k, v in m.months.items()},
-                    "ytd_pct": m.ytd_pct,
+                    "ytd_rate": m.ytd_rate,
                 }
                 for m in ts.monthly_returns
             ],

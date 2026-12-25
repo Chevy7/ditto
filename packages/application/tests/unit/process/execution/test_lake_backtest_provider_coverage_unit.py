@@ -66,7 +66,7 @@ def _master_row(
 ) -> InstrumentMasterRow:
     return InstrumentMasterRow(
         instrument_id=instrument_id,
-        ts_code=ts_code,
+        vendor_code=ts_code,
         ticker=ticker,
         name=name,
         asset_class=asset_class,
@@ -495,7 +495,7 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
     with pytest.raises(BacktestError, match="invalid Lake v2 data_version_id"):
         assert_lake_version_usable(fx.lake_market, "not-a-lake-version")
     with pytest.raises(BacktestError, match="watermark missing"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake:eq_bar_daily:gen-1")
 
     write_equity_bars(
         fx.writer,
@@ -505,7 +505,7 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
     )
     fail_lake_dataset(fx, "eq_bar_daily")
     with pytest.raises(BacktestError, match="watermark is failed"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake:eq_bar_daily:gen-1")
 
     # Empty roster raises BacktestError.
     with pytest.raises(BacktestError, match="no stock instruments available"):
@@ -939,7 +939,7 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
             {"instrument_id": 100001, "ex_date": None},
             asset_class="stock",
             window=(date(2026, 5, 1), date(2026, 5, 25)),
-            version_id="lake-v2:corp_dividend_events:gen-1",
+            version_id="lake:corp_dividend_events:gen-1",
         )
         is None
     )
@@ -1055,7 +1055,7 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     assert provider.get_instruments(InstrumentQuery(asset_class="etf")).is_empty()
     inst_df = provider.get_instruments(InstrumentQuery(asset_class="stock"))
     assert inst_df.height == 2
-    assert set(inst_df["ts_code"].to_list()) == {"600001.SH", "600002.SH"}
+    assert set(inst_df["vendor_code"].to_list()) == {"600001.SH", "600002.SH"}
 
     # _get_index_bars: empty lake, unmatched code, matched code.
     assert provider.get_bars(

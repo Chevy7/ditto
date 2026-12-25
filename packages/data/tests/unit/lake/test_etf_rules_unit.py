@@ -91,7 +91,7 @@ def test_etf_rule_engine_classifies_all_categories_and_filters_lof() -> None:
 def test_etf_rules_free_cash_flow_and_gold_equity_stay_t_plus_1() -> None:
     """Free-cash-flow and gold-mining equity ETFs must NOT be misclassified as T+0."""
     fcf: ETFRuleClassification = classify_etf_record(
-        ts_code="159201.SZ",
+        ticker="159201.SZ",
         name="华夏国证自由现金流ETF",
         index_name="国证自由现金流指数",
     )
@@ -100,7 +100,7 @@ def test_etf_rules_free_cash_flow_and_gold_equity_stay_t_plus_1() -> None:
     assert fcf.nav_lag_days == 0
 
     gold_stock = classify_etf_record(
-        ts_code="517520.SH",
+        ticker="517520.SH",
         name="永赢中证沪深港黄金产业股票ETF",
         index_name="中证沪深港黄金产业股票指数",
     )
@@ -108,7 +108,7 @@ def test_etf_rules_free_cash_flow_and_gold_equity_stay_t_plus_1() -> None:
     assert gold_stock.settlement_cycle == 1
 
     gold_stock_short = classify_etf_record(
-        ts_code="159562.SZ",
+        ticker="159562.SZ",
         name="华夏黄金股ETF",
         index_name="黄金产业指数",
     )
@@ -117,7 +117,7 @@ def test_etf_rules_free_cash_flow_and_gold_equity_stay_t_plus_1() -> None:
 
     # Physical gold commodity & genuine money-market cash-management ETFs stay T+0
     gold_spot = classify_etf_record(
-        ts_code="518880.SH",
+        ticker="518880.SH",
         name="华安黄金ETF",
         index_name="上海黄金交易所Au99.99",
     )
@@ -125,7 +125,7 @@ def test_etf_rules_free_cash_flow_and_gold_equity_stay_t_plus_1() -> None:
     assert gold_spot.settlement_cycle == 0
 
     money_etf = classify_etf_record(
-        ts_code="511880.SH",
+        ticker="511880.SH",
         name="银华日利现金管理货币ETF",
         index_name="七天通知存款利率",
     )
@@ -159,10 +159,10 @@ def test_etf_rules_excludes_10pct_csi_sector_indices_from_20pct_prefixes() -> No
         ("515060.SH", "华夏中证全指房地产ETF", "931775.CSI"),
         ("159623.SZ", "博时中证成渝地区双城经济圈成份ETF", "931695.CSI"),
     ):
-        res = classify_etf_record(ts_code=ts_code, name=name, index_code=idx_code)
+        res = classify_etf_record(ticker=ts_code, name=name, index_code=idx_code)
         assert res.price_limit_rate == pytest.approx(0.10)
 
     double_innov = classify_etf_record(
-        ts_code="588330.SH", name="双创50ETF", index_code="931643.CSI"
+        ticker="588330.SH", name="双创50ETF", index_code="931643.CSI"
     )
     assert double_innov.price_limit_rate == pytest.approx(0.20)

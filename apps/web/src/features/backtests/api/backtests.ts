@@ -767,7 +767,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		!dto ||
 		dto.run_id !== runId ||
 		(dto.data_version_id != null && !isValidDataVersionId(dto.data_version_id)) ||
-		!["historical_reconstruction", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
+		!["ordinary_backtest", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
 			dto.purpose,
 		) ||
 		!["pending", "ready", "blocked", "restricted", "unrecorded"].includes(dto.input_status)

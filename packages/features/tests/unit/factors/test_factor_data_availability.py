@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
-from ditto_data.models import Dataset
+from ditto_data.catalog.metadata import default_dataset_metadata
 from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
 from ditto_features.factors.spec import FactorSpec
 from ditto_features.factors.validate import validate_factor_specs
@@ -73,7 +73,7 @@ class TestFactorDataAvailability:
     @pytest.fixture
     def registered_datasets(self) -> set[str]:
         """获取所有已注册的数据集名称."""
-        return {ds.value for ds in Dataset}
+        return set(default_dataset_metadata())
 
     def test_market_dependencies_covered(self, registered_datasets: set[str]) -> None:
         """market.* 依赖全部由 stock_daily/etf_daily 覆盖."""

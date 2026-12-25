@@ -82,10 +82,10 @@ def test_lock_caliber_distinguishes_all_three_modes() -> None:
     assert decision1.action == "hold"
     assert outcome1.decision_price == pytest.approx(104.5)
     assert outcome1.final_price == pytest.approx(107.5)
-    assert outcome1.subsequent_return_pct == pytest.approx(
-        ((107.5 - 104.5) / 104.5) * 100.0, abs=1e-4
+    assert outcome1.subsequent_return_rate == pytest.approx(
+        (107.5 - 104.5) / 104.5, abs=1e-6
     )
-    assert outcome1.action_return_pct == pytest.approx(outcome1.subsequent_return_pct)
+    assert outcome1.action_return_rate == pytest.approx(outcome1.subsequent_return_rate)
     assert [b.bar_index for b in outcome1.future_bars] == [5, 6, 7]
 
     # 2. Rewind review: user saw bar 5, rewound to bar 2, and locked trim_half.
@@ -100,8 +100,8 @@ def test_lock_caliber_distinguishes_all_three_modes() -> None:
     )
     assert caliber2 == "rewind_review"
     assert wm2 == 5
-    assert outcome2.action_return_pct == pytest.approx(
-        0.5 * outcome2.subsequent_return_pct, abs=1e-6
+    assert outcome2.action_return_rate == pytest.approx(
+        0.5 * outcome2.subsequent_return_rate, abs=1e-6
     )
 
     # 3. Retry practice: prepare_retry_state pushes watermark to end and bumps attempt.
@@ -123,4 +123,4 @@ def test_lock_caliber_distinguishes_all_three_modes() -> None:
     )
     assert caliber3 == "retry_practice"
     assert wm3 == 7
-    assert outcome3.action_return_pct == pytest.approx(0.0)
+    assert outcome3.action_return_rate == pytest.approx(0.0)

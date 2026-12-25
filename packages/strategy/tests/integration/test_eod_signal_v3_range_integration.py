@@ -36,7 +36,7 @@ def _pkg(
             EodSignalItem(
                 signal_id=f"sig-{strategy_id}-v{version}-{signal_date.isoformat()}",
                 instrument_id=1,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 name="BankA",
                 direction="buy",
                 target_weight=weight,
@@ -49,7 +49,7 @@ def _pkg(
 
 
 @pytest.mark.pit
-def test_eod_signal_v3_store_list_for_strategy_range_orders_dedups_and_truncates(
+def test_eod_signal_store_list_for_strategy_range_orders_dedups_and_truncates(
     tmp_path: Path,
 ) -> None:
     """Range query orders ascending, picks max version per date, excludes future."""

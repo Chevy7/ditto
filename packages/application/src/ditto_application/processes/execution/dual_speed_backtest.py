@@ -146,8 +146,8 @@ class MonthlyReturnRowView(Protocol):
         ...
 
     @property
-    def ytd_pct(self) -> float:
-        """Compounded calendar year-to-date return (%)."""
+    def ytd_rate(self) -> float:
+        """Compounded calendar year-to-date return (0..1 rate)."""
         ...
 
 
@@ -2143,8 +2143,8 @@ class DualSpeedBacktestService:
                         0.0 if not math.isfinite(best_is_sharpe) else best_is_sharpe
                     ),
                     out_of_sample_sharpe=oos_res.sharpe,
-                    out_of_sample_annual_return_pct=oos_res.annual_return * 100.0,
-                    out_of_sample_max_drawdown_pct=oos_res.max_drawdown * 100.0,
+                    out_of_sample_annual_return_rate=oos_res.annual_return,
+                    out_of_sample_max_drawdown_rate=oos_res.max_drawdown,
                     best_params={request.param_name: best_val},
                 )
             )

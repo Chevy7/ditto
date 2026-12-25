@@ -119,7 +119,7 @@ def test_reference_and_catalog_instruments_aliases_watermarks_and_generations(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -130,7 +130,7 @@ def test_reference_and_catalog_instruments_aliases_watermarks_and_generations(
             ),
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -254,7 +254,7 @@ def test_catalog_aggregates_multi_partition_rows_and_pit_recycled_alias(
         [
             InstrumentMasterRow(
                 instrument_id=100,
-                ts_code="000001.OLD",
+                vendor_code="000001.OLD",
                 ticker="000001",
                 name="旧实体",
                 asset_class="stock",
@@ -266,7 +266,7 @@ def test_catalog_aggregates_multi_partition_rows_and_pit_recycled_alias(
             ),
             InstrumentMasterRow(
                 instrument_id=200,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="新实体",
                 asset_class="stock",
@@ -555,7 +555,7 @@ def test_reference_v3_baseline_supports_cb_repo_and_rejects_v1_v2(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -567,7 +567,7 @@ def test_reference_v3_baseline_supports_cb_repo_and_rejects_v1_v2(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="113050.SH",
+                vendor_code="113050.SH",
                 ticker="113050",
                 name="南银转债",
                 asset_class="cb",
@@ -576,7 +576,7 @@ def test_reference_v3_baseline_supports_cb_repo_and_rejects_v1_v2(
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="204001.SH",
+                vendor_code="204001.SH",
                 ticker="204001",
                 name="GC001",
                 asset_class="repo",

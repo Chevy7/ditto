@@ -44,7 +44,7 @@ describe("Stage A2C V15 Page Redesign & Data Viz Craft Checks", () => {
 						items: [
 							{
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								asset_class: "stock",
 								sort_order: 0,
@@ -58,7 +58,7 @@ describe("Stage A2C V15 Page Redesign & Data Viz Craft Checks", () => {
 							},
 							{
 								instrument_id: 1000002,
-								ts_code: "300750.SZ",
+								ticker: "300750.SZ",
 								name: "宁德时代",
 								asset_class: "stock",
 								sort_order: 1,

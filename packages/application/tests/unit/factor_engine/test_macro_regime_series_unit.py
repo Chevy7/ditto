@@ -53,7 +53,7 @@ def _seed_macro_lake(
         [
             InstrumentMasterRow(
                 instrument_id=i,
-                ts_code=f"6000{i:02d}.SH",
+                vendor_code=f"6000{i:02d}.SH",
                 ticker=f"6000{i:02d}",
                 name=f"Stock{i}",
                 asset_class="stock",
@@ -67,7 +67,7 @@ def _seed_macro_lake(
         + [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -77,7 +77,7 @@ def _seed_macro_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10年期国债收益率",
                 asset_class="rate",

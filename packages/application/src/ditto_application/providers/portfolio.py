@@ -37,7 +37,7 @@ from ditto_application.processes.risk.projection_types import (
 )
 from ditto_application.processes.strategy.track2_runner import (
     Track2IsolatedSnapshotRequest,
-    run_strategy_v3_track2_isolated_snapshot,
+    run_strategy_track2_isolated_snapshot,
 )
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.account_reviews import (
@@ -207,7 +207,7 @@ class AppPortfolioQueryProvider(Provider):
         )
 
     @provide
-    def daily_decision_v3_projection_reader(
+    def daily_decision_projection_reader(
         self,
     ) -> DailyDecisionProjectionReader:
         """Fail closed until the apps composition root binds durable evidence."""
@@ -285,7 +285,7 @@ class AppPortfolioQueryProvider(Provider):
             version: int | None = None,
             spec_hash: str | None = None,
         ) -> IsolatedTrack2Snapshot:
-            return run_strategy_v3_track2_isolated_snapshot(
+            return run_strategy_track2_isolated_snapshot(
                 Track2IsolatedSnapshotRequest(
                     strategy_id=strategy_id,
                     start_date=start_date,

@@ -503,7 +503,7 @@ def replay_account_lots_with_dividends(
                     event_id=ev.event_id,
                     event_type=eff_type.value,
                     instrument_id=iid,
-                    ticker=ev.ts_code or tickers.get(iid, str(iid)),
+                    ticker=ev.ticker or tickers.get(iid, str(iid)),
                     trade_date=date.fromisoformat(ev.trade_date),
                     quantity=ev.quantity,
                     gross_amount=ev.gross_amount,

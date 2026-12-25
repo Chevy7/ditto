@@ -18,10 +18,6 @@ from ditto_features.technical_analysis.series import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._maturity_gate import (
-    assert_query_datasets_allowed,
-    blocked_catalog_datasets,
-)
 from ditto_application.queries.etf_nav import EtfNavDisplay, read_etf_nav_display
 from ditto_application.queries.index_weights import (
     read_index_weight_observations,
@@ -74,19 +70,15 @@ class MarketQueryFacade:
         adj: str = "none",
         market_wide: bool = False,
         asset_class: str | None = None,
-        allow_experimental_data: bool = False,
         limit: int | None = None,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """查询 PIT 截断的 K 线数据（受 QueryClock 与成熟度门控约束）。"""
+        """查询 PIT 截断的 K 线数据（受 QueryClock 唯一约束）。"""
         if adj not in _VALID_ADJ_TYPES:
             msg = f"adj must be one of {_VALID_ADJ_TYPES}, got '{adj}'"
             raise AppQueryError(msg)
-        self._assert_market_bars_allowed(
-            asset_class,
-            instrument_ids=instrument_ids,
-            allow_experimental_data=allow_experimental_data,
-        )
+        if asset_class is not None and asset_class.lower() not in _MARKET_BAR_DATASETS:
+            raise AppQueryError(f"Unsupported market bars asset_class: {asset_class}")
 
         ids = None if market_wide and not instrument_ids else instrument_ids
         target_asset = self._resolve_asset_class(asset_class, ids)
@@ -136,7 +128,6 @@ class MarketQueryFacade:
         end: str | None = None,
         asset_class: str | None = None,
         limit: int | None = None,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询不复权 K 线数据（委托 ``find_bars``）。"""
@@ -146,46 +137,8 @@ class MarketQueryFacade:
             end=end,
             adj="none",
             asset_class=asset_class,
-            allow_experimental_data=allow_experimental_data,
             limit=limit,
             clock=clock,
-        )
-
-    def assert_bars_allowed(
-        self,
-        *,
-        asset_class: str,
-        instrument_id: int,
-        allow_experimental_data: bool,
-    ) -> None:
-        """Apply the catalog maturity gate to market bar reads."""
-        self._assert_market_bars_allowed(
-            asset_class,
-            instrument_ids=[instrument_id],
-            allow_experimental_data=allow_experimental_data,
-        )
-
-    def assert_adjustment_allowed(
-        self,
-        *,
-        allow_experimental_data: bool,
-        datasets: tuple[str, ...] = ("adj_factor",),
-    ) -> None:
-        """Apply the catalog maturity gate to chart adjustment factors."""
-        blocked = blocked_catalog_datasets(
-            datasets,
-            allow_experimental_data=allow_experimental_data,
-        )
-        if blocked:
-            raise AppQueryError(
-                ", ".join(datasets) + " requires experimental dataset maturity"
-            )
-
-    def allows_suspension_evidence(self, *, allow_experimental_data: bool) -> bool:
-        """Check whether ``stock_status`` maturity gate permits suspension reads."""
-        return not blocked_catalog_datasets(
-            ("stock_status",),
-            allow_experimental_data=allow_experimental_data,
         )
 
     def get_stock_status(
@@ -193,15 +146,9 @@ class MarketQueryFacade:
         *,
         start: str,
         end: str,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """从 ``equity_daily`` 读取停牌/ST 状态帧。"""
-        if not self.allows_suspension_evidence(
-            allow_experimental_data=allow_experimental_data,
-        ):
-            msg = "stock_status query requires experimental dataset maturity"
-            raise AppQueryError(msg)
         bars = self._service.get_stock_bars(
             clock=clock,
             start=start,
@@ -227,15 +174,9 @@ class MarketQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询涨跌停/炸板事件列表（``smart_limit_list``）。"""
-        assert_query_datasets_allowed(
-            ("limit_list",),
-            allow_experimental_data=allow_experimental_data,
-            context="market query limit_list",
-        )
         return self._service.get_limit_list(clock=clock, start=start, end=end)
 
     def get_fund_share(
@@ -243,15 +184,9 @@ class MarketQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询 ETF 份额（已按 D+1 PRE_OPEN 规则遮罩）。"""
-        assert_query_datasets_allowed(
-            ("fund_share",),
-            allow_experimental_data=allow_experimental_data,
-            context="market query fund_share",
-        )
         return self._service.get_fund_share(clock=clock, start=start, end=end)
 
     def get_global_index_bars(
@@ -259,15 +194,9 @@ class MarketQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询全球指数展示参考行情（已执行跨日下一开盘截断）。"""
-        assert_query_datasets_allowed(
-            ("global_index_daily",),
-            allow_experimental_data=allow_experimental_data,
-            context="market query global_index_daily",
-        )
         frame = self._service.get_index_bars(clock=clock, start=start, end=end)
         if frame.is_empty() or "market" not in frame.columns:
             return frame
@@ -282,8 +211,6 @@ class MarketQueryFacade:
         self,
         index_id: int,
         as_of_date: str | None = None,
-        *,
-        allow_experimental_data: bool = True,
     ) -> pl.DataFrame:
         """查询指数成分股及权重（按 QueryClock PIT 截断）."""
         codes = self._resolve_index_codes([index_id])
@@ -292,7 +219,6 @@ class MarketQueryFacade:
         return self.get_index_weights(
             index_id=codes[0],
             as_of_date=as_of_date,
-            allow_experimental_data=allow_experimental_data,
         )
 
     def preflight(
@@ -385,19 +311,8 @@ class MarketQueryFacade:
         index_id: str,
         as_of_date: str | None = None,
         clock: QueryClock | None = None,
-        allow_experimental_data: bool = False,
     ) -> pl.DataFrame:
         """Query PIT-visible index weight basket at ``clock`` or ``as_of_date``."""
-        blocked = blocked_catalog_datasets(
-            ("index_weight",),
-            allow_experimental_data=allow_experimental_data,
-        )
-        if blocked:
-            msg = (
-                "index-weight query requires experimental dataset maturity: "
-                "index_weight"
-            )
-            raise AppQueryError(msg)
         if self._lake_market is None:
             raise AppQueryError(
                 "lake_market reader is not configured for index weights"
@@ -431,21 +346,9 @@ class MarketQueryFacade:
         *,
         start: str,
         end: str,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """Query equity adjustment factors from ``equity_daily``."""
-        blocked = blocked_catalog_datasets(
-            ("adj_factor",),
-            allow_experimental_data=allow_experimental_data,
-        )
-        if blocked:
-            joined = ", ".join(blocked)
-            msg = (
-                "adjustment-factor query requires experimental dataset maturity: "
-                f"{joined}"
-            )
-            raise AppQueryError(msg)
         bars = self._service.get_stock_bars(
             clock=clock,
             start=start,
@@ -471,18 +374,9 @@ class MarketQueryFacade:
         *,
         start: str,
         end: str,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """Query stock up/down limit prices from ``eq_bar_daily``."""
-        blocked = blocked_catalog_datasets(
-            ("stock_limit",),
-            allow_experimental_data=allow_experimental_data,
-        )
-        if blocked:
-            joined = ", ".join(blocked)
-            msg = f"stock-limit query requires experimental dataset maturity: {joined}"
-            raise AppQueryError(msg)
         bars = self._service.get_stock_bars(
             clock=clock,
             start=start,
@@ -511,7 +405,6 @@ class MarketQueryFacade:
         start: str | None = None,
         end: str | None = None,
         adj: str = "none",
-        allow_experimental_data: bool = False,
         ma_windows: Sequence[int] = (),
         include: frozenset[str] | set[str] = frozenset(),
     ) -> pl.DataFrame:
@@ -525,7 +418,6 @@ class MarketQueryFacade:
             start=start,
             end=end,
             adj=adj,
-            allow_experimental_data=allow_experimental_data,
         )
         if bars.is_empty():
             return pl.DataFrame()
@@ -601,66 +493,8 @@ class MarketQueryFacade:
     ) -> list[str] | None:
         if not instrument_ids or self._lake_market is None:
             return None
-        mapping = self._lake_market.reference_store.get_ts_codes_by_ids(instrument_ids)
+        mapping = self._lake_market.reference_store.get_tickers_by_ids(instrument_ids)
         return list(mapping.values()) if mapping else None
-
-    def _assert_market_bars_allowed(
-        self,
-        asset_class: str | None,
-        *,
-        instrument_ids: list[int] | None,
-        allow_experimental_data: bool,
-    ) -> None:
-        dataset_ids = _market_bar_dataset_ids(
-            asset_class=asset_class,
-            instrument_ids=instrument_ids,
-        )
-        if not dataset_ids:
-            return
-
-        blocked = blocked_catalog_datasets(
-            dataset_ids,
-            allow_experimental_data=allow_experimental_data,
-        )
-        if not blocked:
-            return
-
-        joined = ", ".join(blocked)
-        msg = (
-            "market bars query requires experimental dataset or other "
-            f"non-initial-focus dataset maturity: {joined}. "
-            "Set allow_experimental_data=True only for explicit research use."
-        )
-        raise AppQueryError(msg)
-
-
-def _market_bar_dataset_ids(
-    *,
-    asset_class: str | None,
-    instrument_ids: list[int] | None,
-) -> tuple[str, ...]:
-    if asset_class is not None:
-        normalized_asset_class = asset_class.lower()
-        explicit_dataset_ids = _MARKET_BAR_DATASETS.get(normalized_asset_class)
-        if explicit_dataset_ids is None:
-            msg = (
-                f"Unsupported market bars asset_class for maturity gate: {asset_class}"
-            )
-            raise AppQueryError(msg)
-        return explicit_dataset_ids
-
-    inferred_asset_classes = _infer_asset_classes_from_instrument_ids(instrument_ids)
-    if not inferred_asset_classes:
-        return ()
-
-    dataset_ids: list[str] = []
-    seen: set[str] = set()
-    for inferred_asset_class in inferred_asset_classes:
-        for dataset_id in _MARKET_BAR_DATASETS.get(inferred_asset_class, ()):
-            if dataset_id not in seen:
-                seen.add(dataset_id)
-                dataset_ids.append(dataset_id)
-    return tuple(dataset_ids)
 
 
 def _infer_asset_classes_from_instrument_ids(

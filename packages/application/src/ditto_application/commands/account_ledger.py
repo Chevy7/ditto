@@ -665,7 +665,7 @@ class ManualAccountCommandHandler:
                 existing is not None
                 and existing.instrument_id == manual_inp.instrument_id
             ):
-                resolved_ts_code = existing.ts_code
+                resolved_ts_code = existing.ticker
             elif (
                 manual_inp.instrument_id is not None
                 and self._instrument_label_lookup is not None
@@ -681,7 +681,7 @@ class ManualAccountCommandHandler:
                     event_id=event_id,
                     recorded_at=recorded_at,
                     control_refs=(None, None, None),
-                    ts_code=resolved_ts_code,
+                    ticker=resolved_ts_code,
                 ),
             )
         except (AppCommandError, AccountLedgerError, ValueError) as exc:
@@ -1124,7 +1124,7 @@ class ManualAccountCommandHandler:
         try:
             resolved_ts_code: str | None = None
             if existing is not None and existing.instrument_id == input_.instrument_id:
-                resolved_ts_code = existing.ts_code
+                resolved_ts_code = existing.ticker
             elif (
                 input_.instrument_id is not None
                 and self._instrument_label_lookup is not None
@@ -1144,7 +1144,7 @@ class ManualAccountCommandHandler:
                         corrects_event_id,
                         replacement_event_type,
                     ),
-                    ts_code=resolved_ts_code,
+                    ticker=resolved_ts_code,
                 ),
             )
             if existing is not None:
@@ -1177,7 +1177,7 @@ def _event_draft(
     event_id: str,
     recorded_at: datetime,
     control_refs: tuple[str | None, str | None, AccountEventType | None],
-    ts_code: str | None = None,
+    ticker: str | None = None,
 ) -> AccountEventDraft:
     reverses_event_id, corrects_event_id, replacement_event_type = control_refs
     return AccountEventDraft(
@@ -1190,7 +1190,7 @@ def _event_draft(
         actor=input_.actor,
         source=input_.source,
         instrument_id=input_.instrument_id,
-        ts_code=ts_code,
+        ticker=ticker,
         quantity=input_.quantity,
         price=input_.price,
         gross_amount=input_.gross_amount,

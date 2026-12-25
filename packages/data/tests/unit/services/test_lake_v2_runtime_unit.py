@@ -223,7 +223,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -300,7 +300,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
     assert cal_rows == [(date(2026, 6, 5), True), (date(2026, 6, 6), False)]
 
     inst_rows = list(fetchers.instrument_fetcher())
-    by_code = {r.ts_code: r for r in inst_rows}
+    by_code = {r.vendor_code: r for r in inst_rows}
     assert by_code["000001.SZ"].instrument_id == 1001
     assert by_code["600519.SH"].asset_class == "stock"
     assert by_code["510300.SH"].asset_class == "etf"
@@ -366,7 +366,7 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600261.SH",
+                vendor_code="600261.SH",
                 ticker="600261",
                 name="阳光照明",
                 asset_class="stock",
@@ -376,7 +376,7 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
             ),
             InstrumentMasterRow(
                 instrument_id=102,
-                ts_code="000670.SZ",
+                vendor_code="000670.SZ",
                 ticker="000670",
                 name="盈方微",
                 asset_class="stock",
@@ -481,7 +481,7 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
         ),
     )
     frame = gate.evaluate("eq_bar_daily", raw_frame).frame
-    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_pair = {
         (ts_by_id[int(row["instrument_id"])], row["trade_date"]): row["adj_status"]
         for row in frame.iter_rows(named=True)
@@ -504,7 +504,7 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -513,7 +513,7 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
             ),
             InstrumentMasterRow(
                 instrument_id=102,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -573,7 +573,7 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
     assert all("update_flag" in f.split(",") for f in fina_fields_seen)
     assert "update_flag" in fina_df.columns
 
-    ts_by_id = store.get_ts_codes_by_ids(raw_df["instrument_id"].to_list())
+    ts_by_id = store.get_tickers_by_ids(raw_df["instrument_id"].to_list())
     by_code_rt = {
         (ts_by_id[int(row["instrument_id"])], row["report_type"]): row
         for row in raw_df.to_dicts()
@@ -609,7 +609,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -618,7 +618,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -775,7 +775,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 # Current master name is *ST, but not ST before May 1!
                 name="*ST样例",
@@ -785,7 +785,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
             ),
             InstrumentMasterRow(
                 instrument_id=102,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="万科A",
                 asset_class="stock",
@@ -795,7 +795,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
             *[
                 InstrumentMasterRow(
                     instrument_id=200 + idx,
-                    ts_code=code,
+                    vendor_code=code,
                     ticker=code.split(".")[0],
                     name=f"样本{idx}",
                     asset_class="stock",
@@ -877,7 +877,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
         .evaluate("eq_bar_daily", raw_frame)
         .frame
     )
-    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_key = {
         (ts_by_id[int(row["instrument_id"])], row["trade_date"]): row
         for row in frame.to_dicts()
@@ -914,7 +914,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -926,7 +926,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
             ),
             InstrumentMasterRow(
                 instrument_id=2002,
-                ts_code="510500.SH",
+                vendor_code="510500.SH",
                 ticker="510500",
                 name="中证500ETF",
                 asset_class="etf",
@@ -1180,7 +1180,7 @@ def _etf_zone_store(tmp_path: Path) -> ReferenceStore:
         rows.append(
             InstrumentMasterRow(
                 instrument_id=instrument_id,
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ts_code[:6],
                 name=ts_code,
                 asset_class="etf",
@@ -1210,7 +1210,7 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
         reference_store=ref_store,
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
-    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_key = {
         (ts_by_id[int(r["instrument_id"])], r["trade_date"]): r
         for r in frame.to_dicts()
@@ -1306,7 +1306,7 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
         reference_store=ref_store,
         trade_dates=(date(2026, 6, 15),),
     )
-    ts_by_id = ref_store.get_ts_codes_by_ids(bars["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(bars["instrument_id"].to_list())
     bar_by_code = {ts_by_id[int(r["instrument_id"])]: r for r in bars.to_dicts()}
     nav_by_code = {ts_by_id[int(r["instrument_id"])]: r for r in navs.to_dicts()}
     assert set(bar_by_code) == set(_EtfZoneClient._CODES)
@@ -1389,7 +1389,7 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
         reference_store=ref_store,
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
-    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_key = {
         (ts_by_id[int(r["instrument_id"])], r["trade_date"]): r
         for r in frame.to_dicts()
@@ -1448,7 +1448,7 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",

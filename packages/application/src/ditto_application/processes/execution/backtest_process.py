@@ -150,7 +150,6 @@ class BacktestCatalogRequestConfig:
     strategy_version: str = ""
     run_id: str = ""
     parent_run_id: str = ""
-    historical_reconstruction: bool = False
     start_date: str = ""
     end_date: str = ""
     initial_cash: float = DEFAULT_INITIAL_CASH
@@ -296,7 +295,6 @@ class BacktestServiceOptions:
         prediction_signals: 冻结模型预测评分帧 (None = 非预测驱动；与
             compiled_expressions 互斥)
         lineage_recorder: 数据血缘记录器 (None = 跳过 lineage 记录)
-        allow_experimental_data: 是否显式允许 experimental 数据集进入运行时
         restore_runtime_state: 已解析的 checkpoint runtime-state
         portfolio_constructor: 策略候选组合之后的显式组合构造 port
         risk_runtime: application 提供的连续风控运行时
@@ -320,7 +318,6 @@ class BacktestServiceOptions:
     checkpoint_writer: StrategyRunCheckpointWriterProtocol | None = None
     checkpoint_interval_days: int = 0
     prediction_signals: pl.DataFrame | None = None
-    allow_experimental_data: bool = False
     restore_runtime_state: BacktestRuntimeStateSnapshot | None = None
     portfolio_constructor: PortfolioConstructor | None = None
     risk_runtime: BacktestRiskRuntime | None = None
@@ -469,9 +466,6 @@ class BacktestService:
                         "rebalance_freq": self._config.rebalance_freq,
                         "random_seed": self._config.random_seed,
                         "data_catalog_identities": self._config.data_catalog_identities,
-                        "historical_reconstruction": (
-                            self._config.historical_reconstruction
-                        ),
                         "execution_delay": self._config.execution_delay,
                         "knowledge_lag_days": self._config.knowledge_lag_days,
                         "resume_from_run_id": self._config.resume_from_run_id,
@@ -508,9 +502,6 @@ class BacktestService:
                         ),
                         "resume_runtime_state_hash": (
                             self._config.resume_runtime_state_hash
-                        ),
-                        "allow_experimental_data": (
-                            self._options.allow_experimental_data
                         ),
                         "pit_policy": PIT_POLICY_FAIL_CLOSED,
                         "pit_time_column": DEFAULT_PIT_TIME_COLUMN,

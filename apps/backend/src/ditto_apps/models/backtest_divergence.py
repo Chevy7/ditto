@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict
 
 __all__ = [
     "BacktestCostBreakdownResponse",
@@ -54,14 +52,6 @@ class Post5dImpactContributorResponse(BaseModel):
     window_end_date: str
     includes_divergence_day: bool
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"weight_diff_pct": "weight_diff"},
-        )
-
 
 class DivergencePointSeriesItemResponse(BaseModel):
     """Aligned daily comparison series point."""
@@ -75,17 +65,6 @@ class DivergencePointSeriesItemResponse(BaseModel):
     variant_daily_return_rate: float
     daily_return_diff_pp: float
     cumulative_gap_pp: float
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "baseline_daily_return_pct": "baseline_daily_return_rate",
-                "variant_daily_return_pct": "variant_daily_return_rate",
-            },
-        )
 
 
 class BacktestDivergenceAnalysisResponse(BaseModel):

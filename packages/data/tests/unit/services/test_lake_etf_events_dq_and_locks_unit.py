@@ -144,7 +144,7 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -306,7 +306,7 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -455,7 +455,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
         DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, _MasterClient()),
     )
-    by_code = {r.ts_code: r for r in rows}
+    by_code = {r.vendor_code: r for r in rows}
     # Delisted ETF gets its real delist_date from fund_basic(market="E", status="D").
     assert by_code["510888.SH"].delist_date == date(2024, 5, 15)
     assert by_code["510888.SH"].is_active is False
@@ -468,7 +468,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
     assert by_code["588999.SH"].price_limit_rate == pytest.approx(0.20)
     # Direct unit test of classify_etf_record with HK publisher.
     hk_rule = classify_etf_record(
-        ts_code="513888.SH", name="港味精选", index_publisher="恒生指数有限公司"
+        ticker="513888.SH", name="港味精选", index_publisher="恒生指数有限公司"
     )
     assert hk_rule.etf_category == "hk_connect"
     assert hk_rule.settlement_cycle == 0
@@ -488,7 +488,7 @@ def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> 
     sse_rows = [
         InstrumentMasterRow(
             instrument_id=100 + i,
-            ts_code=f"60{i:04d}.SH",
+            vendor_code=f"60{i:04d}.SH",
             ticker=f"60{i:04d}",
             name=f"SSE-{i}",
             asset_class="stock",
@@ -501,7 +501,7 @@ def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> 
     szse_rows = [
         InstrumentMasterRow(
             instrument_id=200 + i,
-            ts_code=f"00{i:04d}.SZ",
+            vendor_code=f"00{i:04d}.SZ",
             ticker=f"00{i:04d}",
             name=f"SZSE-{i}",
             asset_class="stock",
@@ -536,7 +536,7 @@ def test_t22_single_date_guard_rejects_foreign_trade_date_echo(tmp_path: Path) -
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -677,7 +677,7 @@ def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
         [
             InstrumentMasterRow(
                 instrument_id=8_000_001,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 name="China Sovereign Bond Yield 10Y",
                 asset_class="rate",
@@ -728,7 +728,7 @@ def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -971,7 +971,7 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1060,7 +1060,7 @@ def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1120,7 +1120,7 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1129,7 +1129,7 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
             ),
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -1322,7 +1322,7 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
     """Correctness #3, #5, #6: ETF rule precedence, null-exp rounds, null div_proc."""
     # #3a: Domestic MSCI A50 ETF with etf_type="境内" stays T+1 broad_equity!
     msci_a50 = classify_etf_record(
-        ts_code="560050.SH",
+        ticker="560050.SH",
         name="MSCI中国A50ETF",
         index_name="MSCI中国A50互联互通指数",
         etf_type="境内",
@@ -1335,7 +1335,7 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
 
     # #3b: HK Connect ETF tagged etf_type="跨境" stays hk_connect (nav_lag_days=0)!
     hstech = classify_etf_record(
-        ts_code="513180.SH",
+        ticker="513180.SH",
         name="恒生科技ETF",
         index_name="恒生科技指数",
         etf_type="跨境",
@@ -1378,7 +1378,7 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -1439,7 +1439,7 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
         [
             InstrumentMasterRow(
                 instrument_id=6_000_001,
-                ts_code="IF",
+                vendor_code="IF",
                 ticker="IF",
                 name="CFFEX IF Index Futures",
                 asset_class="futures",
@@ -1583,7 +1583,7 @@ def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -1867,7 +1867,7 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="603959.SH",
+                vendor_code="603959.SH",
                 ticker="603959",
                 name="百利科技",
                 asset_class="stock",
@@ -1877,7 +1877,7 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
             ),
             InstrumentMasterRow(
                 instrument_id=102,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
