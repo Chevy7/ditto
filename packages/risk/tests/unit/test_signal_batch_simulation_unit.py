@@ -19,7 +19,7 @@ def _v15_three_buys() -> tuple[BatchSignalItemInput, ...]:
         BatchSignalItemInput(
             plan_id="plan-buy-1",
             instrument_id=688981,
-            ts_code="688981.SH",
+            ticker="688981.SH",
             name="中芯国际",
             side="buy",
             planned_shares=1000,
@@ -33,7 +33,7 @@ def _v15_three_buys() -> tuple[BatchSignalItemInput, ...]:
         BatchSignalItemInput(
             plan_id="plan-buy-2",
             instrument_id=600519,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             name="贵州茅台",
             side="buy",
             planned_shares=100,
@@ -47,7 +47,7 @@ def _v15_three_buys() -> tuple[BatchSignalItemInput, ...]:
         BatchSignalItemInput(
             plan_id="plan-buy-3",
             instrument_id=300750,
-            ts_code="300750.SZ",
+            ticker="300750.SZ",
             name="宁德时代",
             side="buy",
             planned_shares=300,
@@ -71,7 +71,7 @@ def _v15_will_sell(
     return BatchSignalItemInput(
         plan_id="plan-will-700",
         instrument_id=603501,
-        ts_code="603501.SH",
+        ticker="603501.SH",
         name="韦尔股份",
         side="sell",
         planned_shares=700,
@@ -257,7 +257,7 @@ def test_batch_simulate_4dp_1r_risk_precision_and_sw_l1_concentration() -> None:
     smic = BatchSignalItemInput(
         plan_id="plan-smic",
         instrument_id=688981,
-        ts_code="688981.SH",
+        ticker="688981.SH",
         name="中芯国际",
         side="buy",
         planned_shares=1000,
@@ -285,8 +285,7 @@ def test_batch_simulate_4dp_1r_risk_precision_and_sw_l1_concentration() -> None:
     )
     risk = res.single_position_risks[0]
     assert risk.risk_1r_cny == pytest.approx(10012.0, abs=0.01)
-    assert risk.risk_1r_pct == pytest.approx(0.010012, abs=1e-7)
-    assert risk.risk_1r_percent == pytest.approx(1.0012, abs=1e-5)
+    assert risk.risk_1r_rate == pytest.approx(0.010012, abs=1e-7)
     assert risk.risk_1r_budget_cny == pytest.approx(10000.0, abs=0.01)
     assert risk.risk_1r_excess_cny == pytest.approx(12.0, abs=0.01)
     assert risk.exceeds_1r_budget is True
@@ -304,7 +303,7 @@ def test_veto_preview_three_modes_single_in_batch_and_not_in_batch() -> None:
     target_buy = BatchSignalItemInput(
         plan_id="plan-smic",
         instrument_id=688981,
-        ts_code="688981.SH",
+        ticker="688981.SH",
         name="中芯国际",
         side="buy",
         planned_shares=1000,
@@ -318,7 +317,7 @@ def test_veto_preview_three_modes_single_in_batch_and_not_in_batch() -> None:
     other_buy = BatchSignalItemInput(
         plan_id="plan-moutai",
         instrument_id=600519,
-        ts_code="600519.SH",
+        ticker="600519.SH",
         name="贵州茅台",
         side="buy",
         planned_shares=100,

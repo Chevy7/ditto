@@ -104,7 +104,7 @@ def evaluate_lake_preopen_signal_anomalies(
             if item.is_one_word_limit or item.is_suspended:
                 anomalies.append(
                     PreopenAuctionAnomaly(
-                        ts_code=item.ts_code,
+                        ticker=item.ticker,
                         name=item.name,
                         is_one_word_limit=item.is_one_word_limit,
                         is_suspended=item.is_suspended,
@@ -184,10 +184,10 @@ def _build_corporate_event(
     meta_by_id: dict[int, InstrumentMasterRow],
 ) -> UpcomingCorporateEvent:
     meta = meta_by_id.get(iid)
-    ts_code = meta.ts_code if meta is not None else str(iid)
+    ts_code = meta.vendor_code if meta is not None else str(iid)
     name = meta.name if meta is not None else ts_code
     return UpcomingCorporateEvent(
-        ts_code=ts_code,
+        ticker=ts_code,
         name=name,
         event_type=event_type,
         event_date=event_date,
@@ -331,12 +331,12 @@ def evaluate_upcoming_corporate_events_3d(
             detail=detail,
             meta_by_id=meta_by_id,
         )
-        dedup_key = (event.ts_code, event.event_type, event.event_date)
+        dedup_key = (event.ticker, event.event_type, event.event_date)
         if dedup_key not in seen_keys:
             seen_keys.add(dedup_key)
             collected.append(event)
 
-    collected.sort(key=lambda item: (item.event_date, item.ts_code, item.event_type))
+    collected.sort(key=lambda item: (item.event_date, item.ticker, item.event_type))
     return tuple(collected)
 
 

@@ -38,7 +38,7 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -50,7 +50,7 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000858.SZ",
+                vendor_code="000858.SZ",
                 ticker="000858",
                 name="五粮液",
                 asset_class="stock",
@@ -232,7 +232,7 @@ def _seed_multiday_pit_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -244,7 +244,7 @@ def _seed_multiday_pit_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000858.SZ",
+                vendor_code="000858.SZ",
                 ticker="000858",
                 name="五粮液",
                 asset_class="stock",
@@ -256,7 +256,7 @@ def _seed_multiday_pit_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -272,7 +272,7 @@ def _seed_multiday_pit_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -282,7 +282,7 @@ def _seed_multiday_pit_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10年期国债收益率",
                 asset_class="rate",

@@ -11,7 +11,6 @@ export type InstrumentBarRange = {
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly adjustment: BarAdjustment;
-	readonly allowExperimental: boolean;
 	readonly period: "daily" | "weekly" | "monthly";
 	readonly asOf?: string;
 	readonly asOfDate?: string;
@@ -54,7 +53,6 @@ export async function fetchInstrumentBars(
 			path: { instrument_id: instrumentId },
 			query: {
 				adjustment: range.adjustment,
-				allow_experimental_data: range.allowExperimental,
 				end_date: range.endDate,
 				period: range.period,
 				start_date: range.startDate,

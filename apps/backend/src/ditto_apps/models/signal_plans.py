@@ -6,9 +6,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ditto_apps.models.unit_normalization import map_domain_payload
+
+def _coerce_optional_decimal(value: object) -> object:
+    if (
+        value is not None
+        and isinstance(value, (int, float, str))
+        and not isinstance(value, bool)
+    ):
+        return Decimal(str(value))
+    return value
+
 
 __all__ = [
     "BatchHoldingRequest",
@@ -256,19 +265,16 @@ class OrderDraftBatchItem(BaseModel):
     draft_leg_shares: int | None = Field(default=None, ge=0)
     draft_leg_price: Decimal | None = Field(default=None, gt=0)
 
-    @model_validator(mode="before")
+    @field_validator(
+        "confirmed_pending_price",
+        "plan_price",
+        "stop_price",
+        "draft_leg_price",
+        mode="before",
+    )
     @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"ts_code": "ticker"},
-            decimal_fields=(
-                "confirmed_pending_price",
-                "plan_price",
-                "stop_price",
-                "draft_leg_price",
-            ),
-        )
+    def _coerce_decimals(cls, value: object) -> object:
+        return _coerce_optional_decimal(value)
 
 
 class OrderDraftCashSummary(BaseModel):
@@ -285,18 +291,16 @@ class OrderDraftCashSummary(BaseModel):
     var_status: Literal["uncomputed"] | None = None
     stress_status: Literal["uncomputed"] | None = None
 
-    @model_validator(mode="before")
+    @field_validator(
+        "starting_cash",
+        "baseline_confirmed_cash",
+        "full_batch_cash",
+        "full_batch_shortfall_amount",
+        mode="before",
+    )
     @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            decimal_fields=(
-                "starting_cash",
-                "baseline_confirmed_cash",
-                "full_batch_cash",
-                "full_batch_shortfall_amount",
-            ),
-        )
+    def _coerce_decimals(cls, value: object) -> object:
+        return _coerce_optional_decimal(value)
 
 
 class SaveOrderDraftBatchRequest(BaseModel):
@@ -403,11 +407,6 @@ class LeaveOneOutCashOptionResponse(BaseModel):
     is_shortfall: bool
     shortfall_amount: float
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
-
 
 class SinglePositionRiskCheckResponse(BaseModel):
     """4-decimal-place 1R risk check + SW L1 industry concentration check."""
@@ -432,21 +431,17 @@ class SinglePositionRiskCheckResponse(BaseModel):
     industry_excess_weight: float
     exceeds_industry_limit: bool
 
-    @model_validator(mode="before")
+    @field_validator(
+        "price",
+        "stop_price",
+        "risk_1r_cny",
+        "risk_1r_budget_cny",
+        "risk_1r_excess_cny",
+        mode="before",
+    )
     @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"ts_code": "ticker", "risk_1r_pct": "risk_1r_rate"},
-            decimal_fields=(
-                "price",
-                "stop_price",
-                "risk_1r_cny",
-                "risk_1r_budget_cny",
-                "risk_1r_excess_cny",
-            ),
-            drop_keys=("risk_1r_percent",),
-        )
+    def _coerce_decimals(cls, value: object) -> object:
+        return _coerce_optional_decimal(value)
 
 
 class IndustryExposureDeltaResponse(BaseModel):

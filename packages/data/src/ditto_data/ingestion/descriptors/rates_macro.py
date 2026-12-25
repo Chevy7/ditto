@@ -64,7 +64,7 @@ def _load_cn_bond_prior_frame(
         int(i)
         for i in loaded.get_column("instrument_id").drop_nulls().unique().to_list()
     ]
-    id_to_vc = reference_store.get_ts_codes_by_ids(ids)
+    id_to_vc = reference_store.get_tickers_by_ids(ids)
     vc_to_code = {
         "CN1Y": "CN_BOND_YIELD_1Y",
         "CN2Y": "CN_BOND_YIELD_2Y",

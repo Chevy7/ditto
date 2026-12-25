@@ -35,9 +35,6 @@ from ditto_data.ingestion.waves import WaveName
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.services import (
     AlertManager,
-    Notification,
-    NotificationLevel,
-    TemplateEngine,
 )
 
 
@@ -69,24 +66,34 @@ class _RecordingSender:
     channel_name = "webhook"
 
     def __init__(self) -> None:
-        self.payloads: list[dict[str, Any]] = []
+        self.payloads: list[dict[str, str]] = []
 
     def send(self, rendered_content: str) -> bool:
-        self.payloads.append(json.loads(rendered_content))
+        import re
+
+        parts = rendered_content.split("\n", 2)
+        if len(parts) == 3:
+            title, subtitle, body = parts
+            category = subtitle.split(" · ", 1)[0]
+        else:
+            title = parts[0]
+            body = parts[1] if len(parts) > 1 else ""
+            category = ""
+        wave_match = re.search(r"\b(wave\d+)\b", title)
+        self.payloads.append(
+            {
+                "category": category,
+                "summary": title,
+                "detail": body,
+                "wave": wave_match.group(1) if wave_match else "",
+            }
+        )
         return True
 
 
 def _make_alert_manager() -> tuple[AlertManager, _RecordingSender]:
-    template_dir = (
-        Path(__file__).resolve().parents[3]
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "notification_templates"
-    )
     sender = _RecordingSender()
-    return AlertManager(TemplateEngine([template_dir]), [sender]), sender
+    return AlertManager([sender]), sender
 
 
 def _slow_subprocess_wave(wave: WaveName, target_date: date) -> WaveExecutionOutcome:
@@ -455,38 +462,6 @@ async def test_subprocess_executor_recycles_broken_process_pool() -> None:
         assert pid != os.getpid()
     finally:
         executor.shutdown(wait=True)
-
-
-def test_telegram_ops_alert_template_renders_valid_markdown() -> None:
-    """Telegram ops alert must use escaped Markdown matching TelegramSender."""
-    templates_dir = (
-        Path(__file__).resolve().parents[3]
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "notification_templates"
-    )
-    engine = TemplateEngine([templates_dir])
-    notification = Notification(
-        template="system_ops_alert",
-        level=NotificationLevel.ERROR,
-        timestamp=datetime(2026, 6, 12, 22, 15, tzinfo=SHANGHAI_TZ),
-        context={
-            "category": "backup_failure",
-            "summary": "Wave wave3 post-close backup failed on 2026-06-12",
-            "wave": "wave3",
-            "target_date": "2026-06-12",
-            "detail": "Insufficient disk free space (< 2 GiB) for trading_sqlite",
-            "timestamp": "2026-06-12T22:15:00+08:00",
-        },
-    )
-    rendered = engine.render(notification, "telegram")
-    assert "<b>" not in rendered
-    assert "<i>" not in rendered
-    assert r"backup\_failure" in rendered
-    assert r"trading\_sqlite" in rendered
-    assert "*Category:*" in rendered
 
 
 def _add_with_kw(a: int, *, b: int) -> int:

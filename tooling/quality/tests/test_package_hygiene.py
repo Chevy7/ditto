@@ -9,7 +9,9 @@ from tooling.quality.package_hygiene import (
     check_cross_package_exports,
     check_dependency_isolation,
     check_route_error_reraisers,
+    check_sprint_codename_modules,
     check_vague_helper_modules,
+    check_vendor_ts_code_isolation,
     check_versioned_module_names,
 )
 
@@ -19,7 +21,101 @@ def test_real_repository_passes_package_hygiene() -> None:
     assert check_cross_package_exports(ROOT) == []
     assert check_route_error_reraisers(ROOT) == []
     assert check_versioned_module_names(ROOT) == []
+    assert check_sprint_codename_modules(ROOT) == []
+    assert check_vendor_ts_code_isolation(ROOT) == []
     assert check_vague_helper_modules(ROOT) == []
+
+
+def test_vendor_ts_code_isolation_allows_tushare_and_blocks_domain(
+    tmp_path: Path,
+) -> None:
+    tushare_ok = (
+        tmp_path
+        / "packages"
+        / "data"
+        / "src"
+        / "ditto_data"
+        / "sources"
+        / "tushare"
+        / "adapter.py"
+    )
+    tushare_ok.parent.mkdir(parents=True)
+    tushare_ok.write_text(
+        "class RawRow:\n"
+        "    ts_code: str\n"
+        "def fetch(ts_code: str) -> dict[str, str]:\n"
+        "    return {'ts_code': ts_code}\n",
+        encoding="utf-8",
+    )
+
+    bad_portfolio = (
+        tmp_path / "packages" / "portfolio" / "src" / "ditto_portfolio" / "bad_event.py"
+    )
+    bad_portfolio.parent.mkdir(parents=True)
+    bad_portfolio.write_text(
+        "class BadEvent:\n"
+        "    ts_code: str\n"
+        "def build(ts_code: str) -> dict[str, str]:\n"
+        "    return {'ts_code': ts_code}\n",
+        encoding="utf-8",
+    )
+
+    bad_apps = (
+        tmp_path / "apps" / "backend" / "src" / "ditto_apps" / "models" / "bad_dto.py"
+    )
+    bad_apps.parent.mkdir(parents=True)
+    bad_apps.write_text(
+        "class BadDto:\n"
+        "    @property\n"
+        "    def ts_code(self) -> str:\n"
+        "        return '600519.SH'\n",
+        encoding="utf-8",
+    )
+
+    errs = check_vendor_ts_code_isolation(tmp_path)
+    assert not any(
+        e.startswith("packages/data/src/ditto_data/sources/tushare/") for e in errs
+    )
+    assert any(
+        "bad_event.py:2:" in e and "class attribute 'ts_code'" in e for e in errs
+    )
+    assert any("bad_event.py:3:" in e and "parameter 'ts_code'" in e for e in errs)
+    assert any(
+        "bad_event.py:4:" in e and "dict literal key 'ts_code'" in e for e in errs
+    )
+    assert any("bad_dto.py:3:" in e and "method/property 'ts_code'" in e for e in errs)
+
+
+def test_catches_sprint_codename_modules(tmp_path: Path) -> None:
+    bad_r3 = (
+        tmp_path
+        / "packages"
+        / "features"
+        / "src"
+        / "ditto_features"
+        / "r3_diagnostics.py"
+    )
+    bad_r3.parent.mkdir(parents=True)
+    bad_r3.write_text("X = 1\n", encoding="utf-8")
+
+    bad_script = tmp_path / "scripts" / "benchmarks" / "r4_portfolio_risk.py"
+    bad_script.parent.mkdir(parents=True)
+    bad_script.write_text("Y = 1\n", encoding="utf-8")
+
+    ok_domain = (
+        tmp_path
+        / "packages"
+        / "features"
+        / "src"
+        / "ditto_features"
+        / "diagnostics_identity.py"
+    )
+    ok_domain.write_text("Z = 1\n", encoding="utf-8")
+
+    errs = check_sprint_codename_modules(tmp_path)
+    assert any("r3_diagnostics.py" in e for e in errs)
+    assert any("r4_portfolio_risk.py" in e for e in errs)
+    assert not any("diagnostics_identity.py" in e for e in errs)
 
 
 def test_catches_versioned_and_vague_helper_modules(tmp_path: Path) -> None:

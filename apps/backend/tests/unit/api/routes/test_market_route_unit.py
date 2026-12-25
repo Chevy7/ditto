@@ -35,8 +35,8 @@ class TestGetMarketContextHandler:
         knowledge_cutoff = datetime(2026, 8, 31, 8, tzinfo=UTC)
         publication_cutoff = datetime(2026, 8, 31, 7, 30, tzinfo=UTC)
         snapshot_ids = (
-            "lake-v2:eq_bars_daily:gen-1",
-            "lake-v2:macro_cn_indicators_pit:gen-1",
+            "lake:eq_bars_daily:gen-1",
+            "lake:macro_cn_indicators_pit:gen-1",
         )
         snapshot_set_id = "snapshot-set:sha256:test"
         facade = MagicMock(spec=MarketContextFacade)
@@ -130,7 +130,7 @@ class TestGetMarketContextHandler:
                     facade=facade,
                     as_of_date=date(2026, 8, 31),
                     phase="POST_CLOSE",
-                    source_snapshot_id=["lake-v2:eq_bars_daily:gen-1"],
+                    source_snapshot_id=["lake:eq_bars_daily:gen-1"],
                 )
             )
 

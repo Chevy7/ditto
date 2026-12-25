@@ -77,7 +77,7 @@ def _seed_etf_lake(state_root: Path) -> list[date]:
             *(
                 InstrumentMasterRow(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    vendor_code=ts_code,
                     ticker=ticker,
                     name=name,
                     asset_class="etf",
@@ -93,7 +93,7 @@ def _seed_etf_lake(state_root: Path) -> list[date]:
             ),
             InstrumentMasterRow(
                 instrument_id=3_000_300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -242,7 +242,6 @@ async def _open_z3_env(
     }.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     days = _seed_etf_lake(state)
     pending: list[asyncio.Future[Any]] = []
@@ -513,7 +512,7 @@ async def test_z3_boundaries_missing_strategy_404_and_retired_endpoints(
                 "strategy_id": "any",
                 "start_date": days[10].isoformat(),
                 "end_date": days[30].isoformat(),
-                "historical_reconstruction": True,
+                "confirmed_window": True,
             },
         )
         assert legacy_field.status_code == 422

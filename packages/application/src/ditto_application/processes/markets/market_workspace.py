@@ -39,9 +39,7 @@ __all__ = [
     "DualContextPlanProgressView",
     "DualContextTemporalTriad",
     "DualContextTodayPlanView",
-    "ImportLegacyWatchlistResult",
     "InstrumentDualContextView",
-    "LegacyWatchlistItemInput",
     "MarketWorkspaceService",
     "UpsertWatchlistItemCommand",
     "WatchlistItemView",
@@ -81,7 +79,7 @@ class WatchlistItemView:
     """Persisted watchlist row enriched with metadata & today plan progress."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     sort_order: int
@@ -97,7 +95,7 @@ class WatchlistItemView:
 
 @dataclass(frozen=True, slots=True)
 class UpsertWatchlistItemCommand:
-    """Create or update one watchlist item in ``trading.sqlite``."""
+    """Create or update one watchlist item in ``workstation.sqlite``."""
 
     instrument_id: int
     sort_order: int = 0
@@ -106,28 +104,6 @@ class UpsertWatchlistItemCommand:
     planned_target: float | None = None
     thesis: str = ""
     invalidation_condition: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyWatchlistItemInput:
-    """One browser ``localStorage`` watchlist item to import idempotently."""
-
-    instrument_id: int
-    sort_order: int = 0
-    planned_entry: float | None = None
-    planned_stop: float | None = None
-    planned_target: float | None = None
-    thesis: str = ""
-    invalidation_condition: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ImportLegacyWatchlistResult:
-    """Outcome of idempotent browser ``localStorage`` -> SQLite migration."""
-
-    imported_count: int
-    skipped_count: int
-    items: tuple[WatchlistItemView, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +166,7 @@ class InstrumentDualContextView:
     """Dual-temporal Chart context separating candidate & today-plan objects."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     is_suspended: bool
@@ -344,13 +320,15 @@ class MarketWorkspaceService:
         out: list[WatchlistItemView] = []
         for rec in records:
             meta = meta_by_id.get(rec.instrument_id)
-            ts_code = meta.ts_code if meta is not None else f"{rec.instrument_id:06d}"
+            ts_code = (
+                meta.vendor_code if meta is not None else f"{rec.instrument_id:06d}"
+            )
             name = meta.name if meta is not None else ts_code
             asset_class = meta.asset_class if meta is not None else "stock"
             out.append(
                 WatchlistItemView(
                     instrument_id=rec.instrument_id,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     name=name,
                     asset_class=asset_class,
                     sort_order=rec.sort_order,
@@ -377,7 +355,7 @@ class MarketWorkspaceService:
 
     def _resolve_ticker(self, instrument_id: int) -> str:
         meta = self._reference_store.get_instrument(instrument_id)
-        return meta.ts_code if meta is not None else ""
+        return meta.vendor_code if meta is not None else ""
 
     def upsert_watchlist_item(
         self, command: UpsertWatchlistItemCommand
@@ -438,40 +416,6 @@ class MarketWorkspaceService:
         if not deleted:
             raise AppNotFoundError(f"watchlist item not found: {instrument_id}")
         return True
-
-    def import_legacy_watchlist(
-        self, items: Sequence[LegacyWatchlistItemInput]
-    ) -> ImportLegacyWatchlistResult:
-        """Idempotently migrate browser ``localStorage`` watchlist into SQLite."""
-        now = self._clock_fn()
-        records: list[WatchlistItemRecord] = []
-        for idx, item in enumerate(items):
-            if item.instrument_id <= 0:
-                raise AppCommandError(
-                    "instrument_id must be positive", code="WATCHLIST_INVALID"
-                )
-            records.append(
-                WatchlistItemRecord(
-                    instrument_id=item.instrument_id,
-                    ticker=self._resolve_ticker(item.instrument_id),
-                    sort_order=item.sort_order if item.sort_order >= 0 else idx,
-                    planned_entry=item.planned_entry,
-                    planned_stop=item.planned_stop,
-                    planned_target=item.planned_target,
-                    thesis=item.thesis.strip(),
-                    invalidation_condition=item.invalidation_condition.strip(),
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
-        imported, skipped, all_rows = self._market_store.import_legacy_watchlist_items(
-            tuple(records)
-        )
-        return ImportLegacyWatchlistResult(
-            imported_count=imported,
-            skipped_count=skipped,
-            items=self._hydrate_watchlist(all_rows),
-        )
 
     def list_observations(
         self,
@@ -759,7 +703,7 @@ class MarketWorkspaceService:
         resolved_clock = self._resolve_clock(clock)
 
         meta = self._reference_store.get_instrument(instrument_id)
-        ts_code = meta.ts_code if meta is not None else f"{instrument_id:06d}"
+        ts_code = meta.vendor_code if meta is not None else f"{instrument_id:06d}"
         name = meta.name if meta is not None else ts_code
         asset_class = meta.asset_class if meta is not None else "stock"
         is_suspended = self._is_instrument_suspended(
@@ -774,7 +718,7 @@ class MarketWorkspaceService:
         )
         return InstrumentDualContextView(
             instrument_id=instrument_id,
-            ts_code=ts_code,
+            ticker=ts_code,
             name=name,
             asset_class=asset_class,
             is_suspended=is_suspended,

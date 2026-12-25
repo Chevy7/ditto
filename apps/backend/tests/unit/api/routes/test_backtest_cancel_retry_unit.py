@@ -462,8 +462,8 @@ class TestGetReport:
                     "year": 2014,
                     "start_nav": 1.0,
                     "end_nav": 1.1,
-                    "period_return_pct": 10.0,
-                    "max_drawdown_pct": 0.0,
+                    "period_return_rate": 0.1,
+                    "max_drawdown_rate": 0.0,
                     "trade_count": 2,
                     "total_fees": 12.5,
                 }

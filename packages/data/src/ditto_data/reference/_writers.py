@@ -203,7 +203,7 @@ def upsert_instruments_in_conn(
     inst_items = [
         (
             row.instrument_id,
-            row.ts_code,
+            row.vendor_code,
             row.ticker,
             row.name,
             row.asset_class,

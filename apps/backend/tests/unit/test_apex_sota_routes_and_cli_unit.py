@@ -399,7 +399,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         gross_turnover=1.0,
         net_turnover=0.6,
         saved_turnover=0.4,
-        netting_efficiency_pct=40.0,
+        netting_efficiency_ratio=40.0,
         unnetted_total_cost_cny=200.0,
         netted_total_cost_cny=120.0,
         realized_netting_savings_cny=80.0,

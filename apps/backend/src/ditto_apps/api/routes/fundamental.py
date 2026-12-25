@@ -51,9 +51,6 @@ class _FundamentalsQueryParams(BaseModel):
         default=None, description="PIT 观察截止日期 (YYYY-MM-DD)"
     )
     phase: QueryPhase = Field(default="POST_CLOSE", description="日内时相")
-    allow_experimental_data: bool = Field(
-        default=False, description="显式允许 experimental 数据集进入研究态查询"
-    )
 
 
 @router.get(
@@ -74,7 +71,6 @@ async def get_fundamentals(
     end_date = params.end_date
     as_of_date = params.as_of_date
     phase = params.phase
-    allow_experimental_data = params.allow_experimental_data
     if start_date > end_date:
         raise DateRangeError(
             start_date=start_date.isoformat(),
@@ -98,7 +94,6 @@ async def get_fundamentals(
         start_date.isoformat(),
         end_date.isoformat(),
         effective_as_of.isoformat() if effective_as_of else None,
-        allow_experimental_data=allow_experimental_data,
     )
     semantics = "pit_asof" if effective_as_of else "latest_available"
     return APIResponse(

@@ -821,7 +821,7 @@ class BatchSimulateItemRequest:
 
     plan_id: str | None = None
     instrument_id: int | None = None
-    ts_code: str = ""
+    ticker: str = ""
     name: str = ""
     side: SignalPlanSide | None = None
     planned_shares: int | None = None
@@ -1014,7 +1014,7 @@ class SignalBatchSimulationService:
                 return BatchSignalItemInput(
                     plan_id=plan.plan_id,
                     instrument_id=plan.instrument_id,
-                    ts_code=item.ts_code or ts_code,
+                    ticker=item.ticker or ts_code,
                     name=item.name or name,
                     side=plan.side,
                     planned_shares=plan.planned_shares,
@@ -1067,7 +1067,7 @@ class SignalBatchSimulationService:
         return BatchSignalItemInput(
             plan_id=item.plan_id,
             instrument_id=item.instrument_id,
-            ts_code=item.ts_code or ts_code,
+            ticker=item.ticker or ts_code,
             name=item.name or name,
             side=item.side,
             planned_shares=item.planned_shares,
@@ -1088,7 +1088,7 @@ class SignalBatchSimulationService:
 
     def _instrument_meta_map(self) -> dict[int, tuple[str, str]]:
         return {
-            row.instrument_id: (row.ts_code, row.name)
+            row.instrument_id: (row.vendor_code, row.name)
             for row in self._reference_store.list_instruments()
         }
 

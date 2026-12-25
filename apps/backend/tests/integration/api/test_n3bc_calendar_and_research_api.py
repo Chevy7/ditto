@@ -317,7 +317,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         [
             InstrumentMasterRow(
                 instrument_id=603501,
-                ts_code="603501.SH",
+                vendor_code="603501.SH",
                 ticker="603501",
                 name="韦尔股份",
                 asset_class="stock",
@@ -327,7 +327,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
             ),
             InstrumentMasterRow(
                 instrument_id=688981,
-                ts_code="688981.SH",
+                vendor_code="688981.SH",
                 ticker="688981",
                 name="中芯国际",
                 asset_class="stock",
@@ -435,7 +435,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
             candidates=(
                 ScreenerCandidate(
                     instrument_id=603501,
-                    ts_code="603501.SH",
+                    ticker="603501.SH",
                     name="韦尔股份",
                     rank=7,
                     prev_rank=12,
@@ -565,7 +565,6 @@ def test_openapi_mounts_all_n3bc_operation_ids_and_valid_schema() -> None:
         "markets_delete_watchlist_item": (
             "/api/v1/markets/watchlist/items/{instrument_id}"
         ),
-        "markets_import_legacy_watchlist": "/api/v1/markets/watchlist/import-legacy",
         "markets_list_observations": "/api/v1/markets/observations",
         "markets_create_observation": "/api/v1/markets/observations",
         "markets_delete_observation": "/api/v1/markets/observations/{observation_id}",
@@ -714,9 +713,14 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
             client.delete(f"/api/v1/markets/calendar/events/{ev_id}").status_code == 200
         )
 
-        # 2. Idempotent watchlist import-legacy + PUT + GET + DELETE.
-        imp1 = client.post(
+        # 2. Watchlist batch PUT + retired import-legacy 404.
+        retired_imp = client.post(
             "/api/v1/markets/watchlist/import-legacy",
+            json={"items": [{"instrument_id": 603501}]},
+        )
+        assert retired_imp.status_code == 404
+        wl_put = client.put(
+            "/api/v1/markets/watchlist/items",
             json={
                 "items": [
                     {
@@ -725,23 +729,14 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
                         "planned_entry": 100.5,
                         "planned_stop": 94.0,
                         "planned_target": 120.0,
-                        "thesis": "Legacy browser thesis",
+                        "thesis": "SQLite watchlist thesis",
                         "invalidation_condition": "Break 94",
                     }
                 ]
             },
         )
-        assert imp1.status_code == 200, imp1.text
-        assert imp1.json()["data"]["imported_count"] == 1
-        assert imp1.json()["data"]["skipped_count"] == 0
-
-        imp2 = client.post(
-            "/api/v1/markets/watchlist/import-legacy",
-            json={"items": [{"instrument_id": 603501, "thesis": "Dup"}]},
-        )
-        assert imp2.status_code == 200
-        assert imp2.json()["data"]["imported_count"] == 0
-        assert imp2.json()["data"]["skipped_count"] == 1
+        assert wl_put.status_code == 200, wl_put.text
+        assert len(wl_put.json()["data"]["items"]) == 1
 
         # 3. Observations + Dual-Context endpoint.
         obs_r = client.post(

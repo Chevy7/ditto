@@ -231,7 +231,7 @@ class FuturesBasisLatestView:
 
     product: str
     trade_date: date
-    ts_code: str
+    ticker: str
     spot_index_code: str
     futures_close: float | None
     spot_close: float | None
@@ -316,7 +316,7 @@ class IndustryHeatmapConstituentView:
     """Single constituent cell inside an SW L1 industry heatmap block."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry_code: str
     industry_name: str
@@ -371,7 +371,7 @@ class ETFRotationItemView:
     """Single ETF momentum, volatility, flow, premium, and trading-rule row."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class_group: ETFAssetClassGroup
     raw_etf_category: str | None
@@ -683,14 +683,14 @@ def _compute_ytd_return(dated_prices: Sequence[tuple[date, float]]) -> float | N
 def _normalize_etf_asset_group(
     raw_category: str | None,
     *,
-    ts_code: str,
+    ticker: str,
     name: str,
 ) -> ETFAssetClassGroup:
     if raw_category:
         normalized = _ETF_CATEGORY_CANONICAL_MAP.get(raw_category.strip().lower())
         if normalized is not None:
             return normalized
-    classified = classify_etf_record(ts_code=ts_code, name=name)
+    classified = classify_etf_record(ticker=ticker, name=name)
     return _ETF_CATEGORY_CANONICAL_MAP.get(classified.etf_category, "sector_theme")
 
 
@@ -750,7 +750,7 @@ class MarketsQueryFacade:
         if "instrument_id" not in frame.columns:
             return frame
         iids = frame.get_column("instrument_id").drop_nulls().unique().to_list()
-        code_map = self._reference_store.get_ts_codes_by_ids(iids)
+        code_map = self._reference_store.get_tickers_by_ids(iids)
         return frame.with_columns(
             pl.col("instrument_id")
             .replace_strict(code_map, default=None, return_dtype=pl.String)
@@ -1263,9 +1263,9 @@ class MarketsQueryFacade:
             if p.spot_instrument_id is not None
         ]
         spot_code_map = (
-            self._reference_store.get_ts_codes_by_ids(spot_ids) if spot_ids else {}
+            self._reference_store.get_tickers_by_ids(spot_ids) if spot_ids else {}
         )
-        ticker_map = self._reference_store.get_ts_codes_by_ids(iids)
+        ticker_map = self._reference_store.get_tickers_by_ids(iids)
         prod_by_iid: dict[int, str] = {}
         spot_by_iid: dict[int, str] = {}
         for iid in iids:
@@ -1328,7 +1328,7 @@ class MarketsQueryFacade:
                 FuturesBasisLatestView(
                     product=prod,
                     trade_date=row["trade_date"],
-                    ts_code=str(row.get("ticker") or prod),
+                    ticker=str(row.get("ticker") or prod),
                     spot_index_code=str(row.get("spot_index_code") or ""),
                     futures_close=safe_float(row.get("futures_close")),
                     spot_close=safe_float(row.get("spot_close")),
@@ -1786,7 +1786,7 @@ class MarketsQueryFacade:
             ind_code, ind_name, member_ts = membership
 
         ts_code = (
-            meta.ts_code
+            meta.vendor_code
             if meta is not None
             else (
                 str(quote["ticker"])
@@ -1821,7 +1821,7 @@ class MarketsQueryFacade:
         )
         return IndustryHeatmapConstituentView(
             instrument_id=instrument_id,
-            ts_code=ts_code,
+            ticker=ts_code,
             name=name,
             industry_code=ind_code,
             industry_name=ind_name,
@@ -2094,7 +2094,7 @@ class MarketsQueryFacade:
     ) -> ETFRotationItemView:
         latest = history[-1] if history else None
         ts_code = (
-            meta.ts_code
+            meta.vendor_code
             if meta is not None
             else (
                 str(latest["ticker"])
@@ -2112,8 +2112,8 @@ class MarketsQueryFacade:
                 else None
             )
         )
-        asset_group = _normalize_etf_asset_group(raw_cat, ts_code=ts_code, name=name)
-        inferred = classify_etf_record(ts_code=ts_code, name=name)
+        asset_group = _normalize_etf_asset_group(raw_cat, ticker=ts_code, name=name)
+        inferred = classify_etf_record(ticker=ts_code, name=name)
 
         latest_cycle = (
             safe_int(latest.get("settlement_cycle")) if latest is not None else None
@@ -2145,7 +2145,7 @@ class MarketsQueryFacade:
         if latest is None:
             return ETFRotationItemView(
                 instrument_id=instrument_id,
-                ts_code=ts_code,
+                ticker=ts_code,
                 name=name,
                 asset_class_group=asset_group,
                 raw_etf_category=raw_cat,
@@ -2236,7 +2236,7 @@ class MarketsQueryFacade:
 
         return ETFRotationItemView(
             instrument_id=instrument_id,
-            ts_code=ts_code,
+            ticker=ts_code,
             name=name,
             asset_class_group=asset_group,
             raw_etf_category=raw_cat,

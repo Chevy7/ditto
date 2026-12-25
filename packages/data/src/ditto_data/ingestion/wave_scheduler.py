@@ -81,7 +81,7 @@ class CapitalChangeRecordPort(Protocol):
     """Application-layer structural port for one category-1 dividend record."""
 
     @property
-    def ts_code(self) -> str:
+    def ticker(self) -> str:
         """Canonical Tushare symbol code."""
         ...
 

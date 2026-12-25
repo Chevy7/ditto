@@ -48,7 +48,7 @@ def test_macro_facade_reads_rate_tables_and_resolves_watermark_clock(
         [
             InstrumentMasterRow(
                 instrument_id=9001,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 name="China 10Y Sovereign Yield",
                 asset_class="rate",
@@ -56,7 +56,7 @@ def test_macro_facade_reads_rate_tables_and_resolves_watermark_clock(
             ),
             InstrumentMasterRow(
                 instrument_id=9002,
-                ts_code="US10Y",
+                vendor_code="US10Y",
                 ticker="US10Y",
                 name="US 10Y Treasury Yield",
                 asset_class="rate",
@@ -147,7 +147,7 @@ def test_risk_profile_reads_st_intervals_etf_nav_and_futures_product_lookup(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="*ST平安",
                 asset_class="stock",
@@ -155,7 +155,7 @@ def test_risk_profile_reads_st_intervals_etf_nav_and_futures_product_lookup(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -163,7 +163,7 @@ def test_risk_profile_reads_st_intervals_etf_nav_and_futures_product_lookup(
             ),
             InstrumentMasterRow(
                 instrument_id=30,
-                ts_code="IF",
+                vendor_code="IF",
                 ticker="IF",
                 name="IF Futures",
                 asset_class="futures",
@@ -171,7 +171,7 @@ def test_risk_profile_reads_st_intervals_etf_nav_and_futures_product_lookup(
             ),
             InstrumentMasterRow(
                 instrument_id=31,
-                ts_code="IC.CFX",
+                vendor_code="IC.CFX",
                 ticker="IC",
                 name="IC Futures",
                 asset_class="futures",

@@ -73,7 +73,7 @@ def _to_account_pnl_response(
         contributions=[
             TodayHoldingContributionResponse(
                 instrument_id=c.instrument_id,
-                ticker=c.ts_code,
+                ticker=c.ticker,
                 name=c.name,
                 prev_quantity=c.prev_quantity,
                 curr_quantity=c.curr_quantity,
@@ -147,7 +147,7 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
         watchlist_alerts=[
             WatchlistAlertResponse(
                 instrument_id=a.instrument_id,
-                ticker=a.ts_code,
+                ticker=a.ticker,
                 name=a.name,
                 asset_class=a.asset_class,
                 trade_date=_iso_opt(a.trade_date),

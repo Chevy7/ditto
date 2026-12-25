@@ -51,8 +51,8 @@ class WalkForwardFoldMetrics:
     test_end: str
     in_sample_sharpe: float
     out_of_sample_sharpe: float
-    out_of_sample_annual_return_pct: float
-    out_of_sample_max_drawdown_pct: float
+    out_of_sample_annual_return_rate: float
+    out_of_sample_max_drawdown_rate: float
     best_params: Mapping[str, float | int | str]
 
 
@@ -65,7 +65,7 @@ class WalkForwardSummary:
     oos_sharpe_median: float
     oos_positive_fold_ratio: float
     is_oos_sharpe_ratio: float
-    combined_oos_return_pct: float
+    combined_oos_return_rate: float
     combined_oos_sharpe: float
     verification_status: WalkForwardVerificationStatus = "verified"
     required_min_days: int | None = None
@@ -168,7 +168,7 @@ def summarize_walk_forward(
             oos_sharpe_median=0.0,
             oos_positive_fold_ratio=0.0,
             is_oos_sharpe_ratio=0.0,
-            combined_oos_return_pct=0.0,
+            combined_oos_return_rate=0.0,
             combined_oos_sharpe=0.0,
             verification_status="insufficient_window",
             required_min_days=required_min_days,
@@ -183,13 +183,13 @@ def summarize_walk_forward(
     pos_ratio = float(np.mean(oos_arr > 0.0))
     ratio = oos_mean / is_mean if abs(is_mean) > _ZERO_TOL else 0.0
 
-    combined_ret_pct = 0.0
+    combined_ret_rate = 0.0
     combined_sharpe = 0.0
     if combined_oos_daily_returns:
         rets = np.asarray(combined_oos_daily_returns, dtype=np.float64)
         rets = rets[np.isfinite(rets)]
         if rets.size > 0:
-            combined_ret_pct = float((np.prod(1.0 + rets) - 1.0) * 100.0)
+            combined_ret_rate = float(np.prod(1.0 + rets) - 1.0)
         if rets.size >= _MIN_RETURNS:
             std = float(np.std(rets, ddof=1))
             if std > _ZERO_TOL:
@@ -203,7 +203,7 @@ def summarize_walk_forward(
         oos_sharpe_median=oos_median,
         oos_positive_fold_ratio=pos_ratio,
         is_oos_sharpe_ratio=ratio,
-        combined_oos_return_pct=combined_ret_pct,
+        combined_oos_return_rate=combined_ret_rate,
         combined_oos_sharpe=combined_sharpe,
         verification_status="verified",
         required_min_days=required_min_days,

@@ -142,12 +142,9 @@ describe("market context API", () => {
 	});
 
 	it("validates and fetches macro evidence and H10 FX rates", async () => {
-		expect(() =>
-			fetchMacroEvidence({ allowExperimentalData: false, startDate: "2026-08-01", endDate: "2026-08-31" }),
-		).toThrow("experimental macro data must be explicitly enabled");
-		expect(() =>
-			fetchMacroEvidence({ allowExperimentalData: true, startDate: "2026-08-31", endDate: "2026-08-01" }),
-		).toThrow("宏观查询日期范围无效");
+		expect(() => fetchMacroEvidence({ startDate: "2026-08-31", endDate: "2026-08-01" })).toThrow(
+			"宏观查询日期范围无效",
+		);
 
 		server.use(
 			http.get("/api/v1/markets/macro/indicators/metadata", () =>
@@ -167,7 +164,6 @@ describe("market context API", () => {
 		);
 
 		const metadata = await fetchMacroEvidence({
-			allowExperimentalData: true,
 			startDate: "2026-08-01",
 			endDate: "2026-08-31",
 		});

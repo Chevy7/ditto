@@ -7,7 +7,7 @@ maturity: experimental
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, TypedDict
+from typing import Annotated
 
 import polars as pl
 from dishka import FromComponent
@@ -25,16 +25,6 @@ from ditto_apps.models.macro import (
 router = APIRouter(prefix="/markets/macro", tags=["markets"])
 
 
-class _ExperimentalKwargs(TypedDict, total=False):
-    allow_experimental_data: bool
-
-
-def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
-    if allow_experimental_data:
-        return {"allow_experimental_data": True}
-    return {}
-
-
 def _find_indicators(
     facade: MacroQueryFacade,
     query: IndicatorRequest,
@@ -47,7 +37,6 @@ def _find_indicators(
         end=end_str,
         category=query.category.value if query.category is not None else None,
         frequency=query.frequency.value if query.frequency is not None else None,
-        **_experimental_kwargs(query.allow_experimental_data),
     )
 
 
@@ -57,13 +46,11 @@ def _list_indicators(
     start: str,
     end: str,
     category: str | None = None,
-    allow_experimental_data: bool = False,
 ) -> pl.DataFrame:
     return facade.list_indicators(
         start=start,
         end=end,
         category=category,
-        **_experimental_kwargs(allow_experimental_data),
     )
 
 
@@ -77,31 +64,9 @@ async def post_indicators(
     query: IndicatorRequest,
     facade: Annotated[MacroQueryFacade, FromComponent()],
 ) -> APIResponse[list[Indicator]]:
-    """
-    查询宏观指标数据（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-
-    macro_indicators 为 partial 覆盖（见 GET /datasets/coverage）；空结果
-    与不覆盖经覆盖注册表区分，受限研究不包装为严格 PIT.
-
-    Args:
-        query: 查询参数
-            - indicators: 指标 ID 或代码列表 (可选)
-            - start_date: 开始日期 (可选)
-            - end_date: 结束日期 (可选)
-            - category: 类别过滤 (economic/interest_rate/exchange_rate/money_supply)
-            - frequency: 频率过滤 (daily/monthly/quarterly)
-        facade: MacroQueryFacade 依赖注入
-
-    Returns:
-        APIResponse 包含宏观指标数据列表
-
-    """
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
+    """查询宏观指标数据（latest_available：库内现存行，#628 标注）。"""
     df = await asyncio.to_thread(_find_indicators, facade, query)
-
-    # 转换为模型列表
     indicators = to_indicator_list(df)
-
     return APIResponse(data=indicators, read_semantics="latest_available")
 
 
@@ -116,36 +81,14 @@ async def get_indicators_metadata(
     start_date: Annotated[str, Query(description="开始日期 (YYYY-MM-DD)")],
     end_date: Annotated[str, Query(description="结束日期 (YYYY-MM-DD)")],
     category: Annotated[str | None, Query(description="类别过滤")] = None,
-    allow_experimental_data: Annotated[
-        bool,
-        Query(description="显式允许 experimental 数据集进入研究态查询"),
-    ] = False,
 ) -> APIResponse[list[Indicator]]:
-    """
-    获取指标元数据列表.
-
-    Args:
-        facade: MacroQueryFacade 依赖注入
-        start_date: 开始日期 (YYYY-MM-DD)
-        end_date: 结束日期 (YYYY-MM-DD)
-        category: 类别过滤 (可选)
-        allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-
-    Returns:
-        APIResponse 包含宏观指标数据列表
-
-    """
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
+    """获取指标元数据列表。"""
     df = await asyncio.to_thread(
         _list_indicators,
         facade,
         start=start_date,
         end=end_date,
         category=category,
-        allow_experimental_data=allow_experimental_data,
     )
-
-    # 转换为模型列表
     indicators = to_indicator_list(df)
-
     return APIResponse(data=indicators, read_semantics="latest_available")

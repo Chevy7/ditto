@@ -55,7 +55,7 @@ def _setup_pit_env(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -66,7 +66,7 @@ def _setup_pit_env(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -354,7 +354,7 @@ def test_screener_filter_rules_and_runner_accept_legacy_dsl_aliases() -> None:
         created_at=datetime(2026, 3, 4, 15, 30, tzinfo=UTC),
     )
     assert [c.instrument_id for c in snap.candidates] == [1]
-    assert snap.candidates[0].ts_code == "600519.SH"
+    assert snap.candidates[0].ticker == "600519.SH"
     assert snap.candidates[0].hit_value == pytest.approx(2.0e12)
 
 
@@ -372,7 +372,7 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -417,7 +417,6 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         "600519.SH",
         start="2025-01-01",
         end="2026-06-01",
-        allow_experimental_data=True,
         clock=QueryClock.post_close(date(2026, 3, 4)),
     )
     assert express_df["instrument_id"].to_list() == [1]

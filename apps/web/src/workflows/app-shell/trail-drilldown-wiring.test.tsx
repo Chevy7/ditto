@@ -79,7 +79,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 						items: [
 							{
 								instrument_id: 100001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								close: 1500,
 								sparkline_10d: [1480, 1490, 1500],
@@ -133,7 +133,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 								signal_date: "2026-06-05",
 								intended_trade_date: "2026-06-05",
 								instrument_id: 100001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								direction: "buy",
@@ -187,7 +187,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 						items: [
 							{
 								instrument_id: 100001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								asset_class: "stock",
 								sort_order: 0,

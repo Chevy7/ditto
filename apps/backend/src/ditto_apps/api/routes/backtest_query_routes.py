@@ -44,7 +44,6 @@ from ditto_apps.models.common import (
     PaginationRequest,
     PaginationResponse,
 )
-from ditto_apps.models.unit_normalization import pct_to_rate
 
 router = APIRouter()
 
@@ -360,7 +359,7 @@ async def get_benchmark(
             run_id=run_id,
             dates=dates,
             navs=navs,
-            benchmark_return=pct_to_rate(benchmark_return),
+            benchmark_return=benchmark_return,
         ),
         read_semantics="frozen_snapshot",
     )

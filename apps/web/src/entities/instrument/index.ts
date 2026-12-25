@@ -41,13 +41,11 @@ export {
 	type WyckoffVolumeEventResponse,
 } from "./api/intraday";
 export {
+	type BatchUpsertWatchlistItemInput,
+	type BatchUpsertWatchlistItemRequest,
 	batchUpsertWatchlistItems,
 	type DeleteWatchlistItemResponse,
 	deleteWatchlistItem,
-	type ImportLegacyWatchlistItemInput,
-	type ImportLegacyWatchlistItemRequest,
-	type ImportLegacyWatchlistResponse,
-	importLegacyWatchlist,
 	listWatchlistItems,
 	type UpsertWatchlistItemInput,
 	type UpsertWatchlistItemRequest,

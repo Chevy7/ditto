@@ -7,21 +7,25 @@
 consumer. The snapshot and generated TypeScript are checked-in derived files,
 not hand-edited sources.
 
-`contracts/cohorts/compatibility-policy.json` is the release compatibility
-allowlist. Its SHA-256 sidecar is mandatory; `current` is materialized from the
-exact Web build identity. The release-cohort registration chain was retired in
-2026-09 (issue #152), so `previous` stays empty until a real attested release
-identity is hand-registered under the documented re-add condition. Same-major
-inference is forbidden.
+Ditto ships as a single-origin local workstation (`ditto serve` or a single
+container image). Web builds embed the exact four-field commit identity
+`{ productVersion, gitSha, apiContractVersion: "v1", apiContractSha256 }` and
+verify it against `/api/v1/system/status` at runtime: major contract version
+mismatch fails closed (`API_CONTRACT_INCOMPATIBLE`), while single-commit
+`apiContractSha256` / `gitSha` / `productVersion` drift across a local
+upgrade surfaces the deterministic top-bar refresh prompt. Multi-cohort
+`compatibility-policy.json` and `approved-breaks.yaml` are retired.
 
 ## Required flow
 
 1. For route, DTO, status, content-type or compatibility changes, read
-   [OpenAPI compatibility](openapi/README.md) and verify affected consumers.
+   [OpenAPI compatibility](openapi/README.md) and update all in-repo consumers
+   atomically in the same PR.
 2. Keep `operationId` explicit, unique and stable.
 3. Export from the side-effect-free app factory to a temporary file and compare
-   canonical bytes.
-4. Run Redocly strict lint and oasdiff against merge base/release baselines.
+   canonical bytes against `contracts/openapi/v1.json`.
+4. Run Redocly strict lint and review advisory `oasdiff` output against merge
+   base/release baselines.
 5. Generate TypeScript and runtime operation-response metadata from the local
    snapshot into temporary paths. Require zero diff with both
    `apps/web/src/api/generated/schema.d.ts` and
@@ -32,11 +36,7 @@ inference is forbidden.
    statically from `schema.d.ts`.
 7. Verify feature adapter tests and production-mode system E2E.
 
-For prelaunch workstation changes, follow the maintainer's scoped
-[in-place v1 approval](openapi/README.md#prelaunch-workstation-api-changes).
-Other `/api/v1` changes must preserve compatibility. Follow the
-[breaking change policy](openapi/README.md#breaking-changes) for approved
-exceptions. Never generate from a running server or network URL, never create
-broad lint ignores, and never use mock-only evidence for live behavior.
+Never generate from a running server or network URL, never create broad lint
+ignores, and never use mock-only evidence for live behavior.
 
 Run `task check-contract` before completion.

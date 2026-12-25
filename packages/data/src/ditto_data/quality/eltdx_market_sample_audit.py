@@ -44,7 +44,7 @@ class EldtxDailyBarProtocol(Protocol):
     """Structural protocol for one ``eltdx`` unadjusted daily OHLCV bar."""
 
     @property
-    def ts_code(self) -> str:
+    def ticker(self) -> str:
         """Canonical symbol code."""
         ...
 
@@ -103,7 +103,7 @@ class MarketSampleAuditOptions:
 class MarketQuoteMismatch:
     """One ``equity_daily`` vs ``eltdx`` bar quote/volume discrepancy."""
 
-    ts_code: str
+    ticker: str
     trade_date: date
     field: str
     lake_value: float
@@ -167,7 +167,7 @@ def _record_quote_mismatch(
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="ELTDX_QUOTE_MISMATCH",
             reason=(
-                f"eq_bar_daily {mm.ts_code} {mm.trade_date} "
+                f"eq_bar_daily {mm.ticker} {mm.trade_date} "
                 f"{mm.field}={mm.lake_value:.4f} vs eltdx={mm.eltdx_value:.4f} "
                 f"(rel_diff={mm.relative_diff:.2%})"
             ),
@@ -178,7 +178,7 @@ def _record_quote_mismatch(
 
 def _compare_bar_fields(
     *,
-    ts_code: str,
+    ticker: str,
     td: date,
     row: dict[str, object],
     bar: EldtxDailyBarProtocol,
@@ -203,7 +203,7 @@ def _compare_bar_fields(
         rel = abs(lake_f - eltdx_val) / eltdx_val
         if rel > tol:
             mm = MarketQuoteMismatch(
-                ts_code=ts_code,
+                ticker=ticker,
                 trade_date=td,
                 field=field,
                 lake_value=lake_f,
@@ -217,14 +217,14 @@ def _compare_bar_fields(
 
 def _audit_symbol_bars(
     *,
-    ts_code: str,
+    ticker: str,
     lake_rows: Sequence[dict[str, object]],
     eltdx_adapter: EldtxMarketAuditProtocol,
     opts: MarketSampleAuditOptions,
     catalog_store: LakeCatalogStore,
 ) -> tuple[int, list[MarketQuoteMismatch]]:
     eltdx_bars = eltdx_adapter.fetch_daily_bars(
-        ts_code, count=max(opts.lookback_bars + 5, 10)
+        ticker, count=max(opts.lookback_bars + 5, 10)
     )
     eltdx_by_date: dict[date, EldtxDailyBarProtocol] = {
         bar.trade_date: bar for bar in eltdx_bars
@@ -243,7 +243,7 @@ def _audit_symbol_bars(
         checked += 1
         found.extend(
             _compare_bar_fields(
-                ts_code=ts_code,
+                ticker=ticker,
                 td=td,
                 row=row,
                 bar=eltdx_by_date[td],
@@ -357,7 +357,7 @@ def audit_market_sample_with_eltdx(
             for i in eq.get_column("instrument_id").drop_nulls().unique().to_list()
         ]
         id_map = (
-            reference_store.get_ts_codes_by_ids(ids)
+            reference_store.get_tickers_by_ids(ids)
             if reference_store is not None
             else {}
         )
@@ -408,7 +408,7 @@ def audit_market_sample_with_eltdx(
         if not lake_rows:
             continue
         checked_n, sym_mismatches = _audit_symbol_bars(
-            ts_code=ts_code,
+            ticker=ts_code,
             lake_rows=lake_rows,
             eltdx_adapter=eltdx_adapter,
             opts=opts,

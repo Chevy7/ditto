@@ -74,7 +74,7 @@ class BatchSignalItemInput:
     remaining_unconfirmed_shares: int
     plan_price: float
     plan_id: str | None = None
-    ts_code: str = ""
+    ticker: str = ""
     name: str = ""
     booked_shares: int = 0
     confirmed_pending_shares: int = 0
@@ -106,7 +106,7 @@ class LeaveOneOutCashOption:
 
     plan_id: str | None
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     side: SignalSide
     fixed_confirmed_shares: int
@@ -124,14 +124,13 @@ class SinglePositionRiskCheck:
 
     plan_id: str | None
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: SignalSide
     shares: int
     price: float
     stop_price: float | None
     risk_1r_cny: float | None
-    risk_1r_pct: float | None
-    risk_1r_percent: float | None
+    risk_1r_rate: float | None
     risk_1r_budget_cny: float
     risk_1r_excess_cny: float
     exceeds_1r_budget: bool
@@ -421,7 +420,7 @@ def _compute_leave_one_out_options(
             LeaveOneOutCashOption(
                 plan_id=item.plan_id,
                 instrument_id=item.instrument_id,
-                ts_code=item.ts_code,
+                ticker=item.ticker,
                 name=item.name,
                 side=item.side,
                 fixed_confirmed_shares=item.confirmed_pending_shares,
@@ -471,14 +470,13 @@ def _compute_single_position_risks(
                 SinglePositionRiskCheck(
                     plan_id=item.plan_id,
                     instrument_id=item.instrument_id,
-                    ts_code=item.ts_code,
+                    ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
                     price=_q_money(eff_price),
                     stop_price=_q_money(stop_price),
                     risk_1r_cny=_q_money(risk_1r_cny),
-                    risk_1r_pct=_q_ratio6(ratio),
-                    risk_1r_percent=_q_pct4(ratio * _HUNDRED),
+                    risk_1r_rate=_q_ratio6(ratio),
                     risk_1r_budget_cny=_q_money(risk_budget_cny),
                     risk_1r_excess_cny=_q_money(excess_cny),
                     exceeds_1r_budget=exceeds_1r,
@@ -494,7 +492,7 @@ def _compute_single_position_risks(
                 SinglePositionRiskCheck(
                     plan_id=item.plan_id,
                     instrument_id=item.instrument_id,
-                    ts_code=item.ts_code,
+                    ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
                     price=_q_money(eff_price),
@@ -502,8 +500,7 @@ def _compute_single_position_risks(
                         _q_money(stop_price) if stop_price is not None else None
                     ),
                     risk_1r_cny=None,
-                    risk_1r_pct=None,
-                    risk_1r_percent=None,
+                    risk_1r_rate=None,
                     risk_1r_budget_cny=_q_money(risk_budget_cny),
                     risk_1r_excess_cny=0.0,
                     exceeds_1r_budget=False,

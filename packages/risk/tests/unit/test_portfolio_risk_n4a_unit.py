@@ -184,17 +184,17 @@ def test_scenario_covariance_risk_var95_diversification_and_3tier_stress_shocks(
         total_equity=1_000_000.0,
         asset_betas=[1.2, 0.8],
     )
-    assert single.daily_volatility_pct == pytest.approx(2.0, abs=1e-4)
-    assert single.annualized_volatility_pct == pytest.approx(
-        2.0 * math.sqrt(244.0), abs=1e-2
+    assert single.daily_volatility_rate == pytest.approx(0.02, abs=1e-6)
+    assert single.annualized_volatility_rate == pytest.approx(
+        0.02 * math.sqrt(244.0), abs=1e-4
     )
-    assert single.var_95_daily_pct == pytest.approx(-z95 * 2.0, abs=1e-2)
+    assert single.var_95_daily_rate == pytest.approx(-z95 * 0.02, abs=1e-4)
     assert single.portfolio_beta == pytest.approx(1.2, abs=1e-4)
     assert len(single.stress_shocks) == 3
     # -10% market shock * beta 1.2 = -12% return = -120,000 CNY
     mid_shock = single.stress_shocks[1]
-    assert mid_shock.market_shock_pct == pytest.approx(-10.0)
-    assert mid_shock.estimated_return_pct == pytest.approx(-12.0, abs=1e-2)
+    assert mid_shock.market_shock_rate == pytest.approx(-0.10)
+    assert mid_shock.estimated_return_rate == pytest.approx(-0.12, abs=1e-4)
     assert mid_shock.estimated_pnl_cny == pytest.approx(-120_000.0, abs=1.0)
 
     # 2. Equal-weight 50/50 diversified -> daily vol = 2% / sqrt(2) = 1.4142%
@@ -204,10 +204,10 @@ def test_scenario_covariance_risk_var95_diversification_and_3tier_stress_shocks(
         total_equity=1_000_000.0,
         asset_betas=[1.2, 0.8],
     )
-    assert diversified.daily_volatility_pct == pytest.approx(
-        2.0 / math.sqrt(2.0), abs=1e-4
+    assert diversified.daily_volatility_rate == pytest.approx(
+        0.02 / math.sqrt(2.0), abs=1e-6
     )
-    assert abs(diversified.var_95_daily_pct) < abs(single.var_95_daily_pct)
+    assert abs(diversified.var_95_daily_rate) < abs(single.var_95_daily_rate)
 
     # 3. 50% cash cushion -> gross 50%, cash 50%, stress shocks halved
     half_cash = compute_scenario_covariance_risk(
@@ -216,8 +216,8 @@ def test_scenario_covariance_risk_var95_diversification_and_3tier_stress_shocks(
         total_equity=1_000_000.0,
         asset_betas=[1.2, 0.8],
     )
-    assert half_cash.gross_exposure_pct == pytest.approx(50.0, abs=1e-4)
-    assert half_cash.cash_weight_pct == pytest.approx(50.0, abs=1e-4)
-    assert half_cash.stress_shocks[1].estimated_return_pct == pytest.approx(
-        -6.0, abs=1e-2
+    assert half_cash.gross_exposure_ratio == pytest.approx(0.50, abs=1e-6)
+    assert half_cash.cash_weight == pytest.approx(0.50, abs=1e-6)
+    assert half_cash.stress_shocks[1].estimated_return_rate == pytest.approx(
+        -0.06, abs=1e-4
     )

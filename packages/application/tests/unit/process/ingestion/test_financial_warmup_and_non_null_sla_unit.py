@@ -87,7 +87,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
         return [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600001.SH",
+                vendor_code="600001.SH",
                 ticker="600001",
                 name="测试股",
                 asset_class="stock",

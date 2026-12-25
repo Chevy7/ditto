@@ -146,7 +146,7 @@ __all__ = [
     "Track2RunRequest",
     "run_strategy_track2",
     "run_strategy_track2_isolated",
-    "run_strategy_v3_track2_isolated_snapshot",
+    "run_strategy_track2_isolated_snapshot",
 ]
 
 _ZERO_TOL = 1e-12
@@ -1448,7 +1448,7 @@ def _report_to_vectorized_result(
         total_turnover=alpha.total_turnover,
         total_fees=alpha.total_fees,
         total_slippage=alpha.total_slippage,
-        cost_drag_pct=alpha.cost_drag,
+        cost_drag_rate=alpha.cost_drag,
         blocked_buys=blocked_total,
         blocked_sells=0,
         adv_capped_orders=triggers.adv_capped_orders,
@@ -1653,8 +1653,8 @@ def _build_track2_env(
         cutoff=cutoff,
         lake_market=lake_market,
     )
-    tickers = tuple(row.ts_code for row in roster_rows)
-    id_map = {row.ts_code: InstrumentId(row.instrument_id) for row in roster_rows}
+    tickers = tuple(row.vendor_code for row in roster_rows)
+    id_map = {row.vendor_code: InstrumentId(row.instrument_id) for row in roster_rows}
     display_map = {
         InstrumentId(row.instrument_id): f"{row.ticker}.{row.exchange}"
         for row in roster_rows
@@ -2416,7 +2416,7 @@ def _resolve_strategy_spec_for_snapshot(
     return found
 
 
-def run_strategy_v3_track2_isolated_snapshot(
+def run_strategy_track2_isolated_snapshot(
     request: Track2IsolatedSnapshotRequest,
     *,
     strategy_store: object,
@@ -2441,7 +2441,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         lake_market=lake_market,
         dual_speed=dual_speed,
     )
-    inst_codes = lake_market.reference_store.get_ts_codes_by_ids(
+    inst_codes = lake_market.reference_store.get_tickers_by_ids(
         {int(f.instrument_id) for f in report.fill_log}
         | {int(g.instrument_id) for g in (report.order_execution_gaps or ())}
     )
@@ -2449,7 +2449,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         DriftTradeFill(
             trade_date=f.event_time.date(),
             instrument_id=int(f.instrument_id),
-            ts_code=inst_codes.get(int(f.instrument_id), f"{int(f.instrument_id):06d}"),
+            ticker=inst_codes.get(int(f.instrument_id), f"{int(f.instrument_id):06d}"),
             side="sell" if f.direction.value.lower() == "sell" else "buy",
             quantity=float(f.filled_quantity),
             price=float(f.fill_price),
@@ -2461,7 +2461,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         DriftBlockedOrder(
             trade_date=date.fromisoformat(g.trade_date[:10]),
             instrument_id=int(g.instrument_id),
-            ts_code=inst_codes.get(int(g.instrument_id), f"{int(g.instrument_id):06d}"),
+            ticker=inst_codes.get(int(g.instrument_id), f"{int(g.instrument_id):06d}"),
             side="sell" if (g.side or "").lower() == "sell" else "buy",
             target_quantity=(
                 float(g.target_quantity) if g.target_quantity is not None else 0.0

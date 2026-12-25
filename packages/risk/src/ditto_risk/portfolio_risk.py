@@ -46,9 +46,9 @@ __all__ = [
 type LiquidityStatus = Literal["ok", "elevated", "critical", "missing_adv"]
 
 DEFAULT_MACRO_STRESS_TIERS: Final[tuple[tuple[str, str, float], ...]] = (
-    ("mild_correction", "温和回调 (-5%)", -5.0),
-    ("moderate_drawdown", "中度下跌 (-10%)", -10.0),
-    ("extreme_tail_crash", "极端尾部冲击 (-20%)", -20.0),
+    ("mild_correction", "温和回调 (-5%)", -0.05),
+    ("moderate_drawdown", "中度下跌 (-10%)", -0.10),
+    ("extreme_tail_crash", "极端尾部冲击 (-20%)", -0.20),
 )
 _Z_SCORE_95: Final[float] = 1.6448536269514722
 _MIN_MOMENT_DAYS: Final[int] = 4
@@ -96,9 +96,9 @@ class PortfolioConcentrationSummary:
     """Top-N concentration and Herfindahl-Hirschman Index (HHI)."""
 
     position_count: int
-    top1_weight_pct: float
-    top3_weight_pct: float
-    top5_weight_pct: float
+    top1_weight: float
+    top3_weight: float
+    top5_weight: float
     hhi: float
 
 
@@ -108,7 +108,7 @@ class PortfolioExposureBar:
 
     label: str
     market_value: float
-    weight_pct: float
+    weight: float
     position_count: int
 
 
@@ -116,16 +116,16 @@ class PortfolioExposureBar:
 class PortfolioTailRiskSummary:
     """Historical drawdown, vol, VaR, CVaR/ES & Cornish-Fisher fat-tail risk."""
 
-    max_drawdown_pct: float | None
-    annualized_volatility_pct: float | None
-    var_95_daily_pct: float | None
+    max_drawdown_rate: float | None
+    annualized_volatility_rate: float | None
+    var_95_daily_rate: float | None
     sample_days: int = 0
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS
     is_simulated_current_holdings: bool = True
-    cvar_95_daily_pct: float | None = None
-    var_99_daily_pct: float | None = None
-    cvar_99_daily_pct: float | None = None
-    cornish_fisher_var_95_pct: float | None = None
+    cvar_95_daily_rate: float | None = None
+    var_99_daily_rate: float | None = None
+    cvar_99_daily_rate: float | None = None
+    cornish_fisher_var_95_rate: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
     daily_return_rates: tuple[float, ...] = ()
@@ -168,7 +168,7 @@ class AccountEquityPoint:
 class RealizedAccountDrawdownSummary:
     """Realized account max drawdown over flow-adjusted historical equity curve."""
 
-    max_drawdown_pct: float | None
+    max_drawdown_rate: float | None
     peak_date: date | None
     trough_date: date | None
     observation_days: int
@@ -210,9 +210,9 @@ def compute_portfolio_concentration(
     if not positions or total_equity <= _EPS:
         return PortfolioConcentrationSummary(
             position_count=len(positions),
-            top1_weight_pct=0.0,
-            top3_weight_pct=0.0,
-            top5_weight_pct=0.0,
+            top1_weight=0.0,
+            top3_weight=0.0,
+            top5_weight=0.0,
             hhi=0.0,
         )
     weights = sorted(
@@ -221,9 +221,9 @@ def compute_portfolio_concentration(
     )
     return PortfolioConcentrationSummary(
         position_count=len(weights),
-        top1_weight_pct=round(weights[0] * 100.0, 2),
-        top3_weight_pct=round(sum(weights[:3]) * 100.0, 2),
-        top5_weight_pct=round(sum(weights[:5]) * 100.0, 2),
+        top1_weight=round(weights[0], 4),
+        top3_weight=round(sum(weights[:3]), 4),
+        top5_weight=round(sum(weights[:5]), 4),
         hhi=round(sum(w * w for w in weights), 6),
     )
 
@@ -248,7 +248,7 @@ def compute_exposure_bars(
         PortfolioExposureBar(
             label=label,
             market_value=round(mv, 2),
-            weight_pct=round((mv / denom) * 100.0, 2),
+            weight=round(mv / denom, 4),
             position_count=cnt,
         )
         for label, (mv, cnt) in sorted(
@@ -259,7 +259,7 @@ def compute_exposure_bars(
         PortfolioExposureBar(
             label=label,
             market_value=round(mv, 2),
-            weight_pct=round((mv / denom) * 100.0, 2),
+            weight=round(mv / denom, 4),
             position_count=cnt,
         )
         for label, (mv, cnt) in sorted(
@@ -315,9 +315,9 @@ def _compute_fat_tail_moments(
         )
         # Guard against non-monotone extreme kurtosis inversion
         eff_z = min(z, z_cf) if k_ex > 0.0 else z_cf
-        cf_val = (mean_r + eff_z * std_r) * 100.0
+        cf_val = mean_r + eff_z * std_r
         if math.isfinite(cf_val):
-            cf_var_95 = round(cf_val, 2)
+            cf_var_95 = round(cf_val, 4)
     return skew, excess_kurt, cf_var_95
 
 
@@ -337,9 +337,9 @@ def compute_portfolio_tail_risk(
     """
     if not weights_by_instrument:
         return PortfolioTailRiskSummary(
-            max_drawdown_pct=None,
-            annualized_volatility_pct=None,
-            var_95_daily_pct=None,
+            max_drawdown_rate=None,
+            annualized_volatility_rate=None,
+            var_95_daily_rate=None,
             sample_days=0,
             window_days=window_days,
         )
@@ -359,16 +359,16 @@ def compute_portfolio_tail_risk(
     series = [daily_port[d] for d in sorted(daily_port)]
     if len(series) < _MIN_VOL_DAYS:
         return PortfolioTailRiskSummary(
-            max_drawdown_pct=None,
-            annualized_volatility_pct=None,
-            var_95_daily_pct=None,
+            max_drawdown_rate=None,
+            annualized_volatility_rate=None,
+            var_95_daily_rate=None,
             sample_days=len(series),
             window_days=window_days,
         )
 
     mean_r = sum(series) / len(series)
     var_r = sum((x - mean_r) ** 2 for x in series) / (len(series) - 1)
-    ann_vol = math.sqrt(max(var_r, 0.0) * _TRADING_DAYS_PER_YEAR) * 100.0
+    ann_vol = math.sqrt(max(var_r, 0.0) * _TRADING_DAYS_PER_YEAR)
 
     nav = 1.0
     peak = 1.0
@@ -383,25 +383,25 @@ def compute_portfolio_tail_risk(
     n_obs = len(sorted_r)
     idx_5 = max(0, math.floor(0.05 * n_obs) - 1)
     idx_1 = max(0, math.floor(0.01 * n_obs) - 1)
-    var_95 = sorted_r[idx_5] * 100.0
-    cvar_95 = (sum(sorted_r[: idx_5 + 1]) / (idx_5 + 1)) * 100.0
-    var_99 = sorted_r[idx_1] * 100.0
-    cvar_99 = (sum(sorted_r[: idx_1 + 1]) / (idx_1 + 1)) * 100.0
+    var_95 = sorted_r[idx_5]
+    cvar_95 = sum(sorted_r[: idx_5 + 1]) / (idx_5 + 1)
+    var_99 = sorted_r[idx_1]
+    cvar_99 = sum(sorted_r[: idx_1 + 1]) / (idx_1 + 1)
 
     skew, excess_kurt, cf_var_95 = _compute_fat_tail_moments(
         series, mean_r=mean_r, std_r=math.sqrt(max(var_r, 0.0))
     )
 
     return PortfolioTailRiskSummary(
-        max_drawdown_pct=round(max_dd * 100.0, 2),
-        annualized_volatility_pct=round(ann_vol, 2),
-        var_95_daily_pct=round(var_95, 2),
+        max_drawdown_rate=round(max_dd, 4),
+        annualized_volatility_rate=round(ann_vol, 4),
+        var_95_daily_rate=round(var_95, 4),
         sample_days=n_obs,
         window_days=window_days,
-        cvar_95_daily_pct=round(cvar_95, 2),
-        var_99_daily_pct=round(var_99, 2),
-        cvar_99_daily_pct=round(cvar_99, 2),
-        cornish_fisher_var_95_pct=cf_var_95,
+        cvar_95_daily_rate=round(cvar_95, 4),
+        var_99_daily_rate=round(var_99, 4),
+        cvar_99_daily_rate=round(cvar_99, 4),
+        cornish_fisher_var_95_rate=cf_var_95,
         return_skewness=skew,
         return_excess_kurtosis=excess_kurt,
         daily_return_rates=tuple(round(r, 6) for r in series),
@@ -468,19 +468,19 @@ def _check_fat_tail_alert(
             threshold=_FAT_TAIL_KURT_WARN,
         )
     if (
-        tail.cvar_95_daily_pct is not None
-        and tail.var_95_daily_pct is not None
-        and tail.var_95_daily_pct < -_EPS
+        tail.cvar_95_daily_rate is not None
+        and tail.var_95_daily_rate is not None
+        and tail.var_95_daily_rate < -_EPS
     ):
-        ratio = abs(tail.cvar_95_daily_pct) / abs(tail.var_95_daily_pct)
+        ratio = abs(tail.cvar_95_daily_rate) / abs(tail.var_95_daily_rate)
         if ratio >= _CVAR_VAR_RATIO_WARN:
             return FactorCrowdingAlert(
                 code="FAT_TAIL_CVAR_RATIO_WARNING",
                 severity="warning",
                 title="尾部期望损失 (CVaR) 放大警示",
                 detail=(
-                    f"95% CVaR ({tail.cvar_95_daily_pct:.2f}%) 为 "
-                    f"VaR ({tail.var_95_daily_pct:.2f}%) 的 {ratio:.2f} 倍, "
+                    f"95% CVaR ({tail.cvar_95_daily_rate * 100:.2f}%) 为 "
+                    f"VaR ({tail.var_95_daily_rate * 100:.2f}%) 的 {ratio:.2f} 倍, "
                     "左尾跳空风险偏高。"
                 ),
                 metric_value=round(ratio, 4),
@@ -625,7 +625,7 @@ def compute_realized_account_max_drawdown(
     )
     if first_funded is None:
         return RealizedAccountDrawdownSummary(
-            max_drawdown_pct=None,
+            max_drawdown_rate=None,
             peak_date=None,
             trough_date=None,
             observation_days=0,
@@ -633,7 +633,7 @@ def compute_realized_account_max_drawdown(
     active = ordered[first_funded:]
     if len(active) < _MIN_EQUITY_POINTS:
         return RealizedAccountDrawdownSummary(
-            max_drawdown_pct=None,
+            max_drawdown_rate=None,
             peak_date=None,
             trough_date=None,
             observation_days=len(active),
@@ -642,13 +642,13 @@ def compute_realized_account_max_drawdown(
     best_dd, best_peak, best_trough, chain_points = _walk_equity_drawdown(active)
     if chain_points < _MIN_EQUITY_POINTS:
         return RealizedAccountDrawdownSummary(
-            max_drawdown_pct=None,
+            max_drawdown_rate=None,
             peak_date=None,
             trough_date=None,
             observation_days=chain_points,
         )
     return RealizedAccountDrawdownSummary(
-        max_drawdown_pct=round(best_dd * 100.0, 2),
+        max_drawdown_rate=round(best_dd, 4),
         peak_date=best_peak,
         trough_date=best_trough,
         observation_days=chain_points,
@@ -737,8 +737,8 @@ class MacroStressShockTier:
 
     tier_id: str
     label: str
-    market_shock_pct: float
-    estimated_return_pct: float
+    market_shock_rate: float
+    estimated_return_rate: float
     estimated_pnl_cny: float
 
 
@@ -746,11 +746,11 @@ class MacroStressShockTier:
 class ScenarioCovarianceRiskSummary:
     """Parametric covariance 95% VaR and 3-tier macro shocks for one weight vector."""
 
-    gross_exposure_pct: float
-    cash_weight_pct: float
-    daily_volatility_pct: float
-    annualized_volatility_pct: float
-    var_95_daily_pct: float
+    gross_exposure_ratio: float
+    cash_weight: float
+    daily_volatility_rate: float
+    annualized_volatility_rate: float
+    var_95_daily_rate: float
     portfolio_beta: float
     stress_shocks: tuple[MacroStressShockTier, ...]
 
@@ -993,18 +993,18 @@ def compute_scenario_covariance_risk(
             MacroStressShockTier(
                 tier_id=tid,
                 label=label,
-                market_shock_pct=shock_pct,
-                estimated_return_pct=0.0,
+                market_shock_rate=shock_rate,
+                estimated_return_rate=0.0,
                 estimated_pnl_cny=0.0,
             )
-            for tid, label, shock_pct in stress_tiers
+            for tid, label, shock_rate in stress_tiers
         )
         return ScenarioCovarianceRiskSummary(
-            gross_exposure_pct=0.0,
-            cash_weight_pct=100.0,
-            daily_volatility_pct=0.0,
-            annualized_volatility_pct=0.0,
-            var_95_daily_pct=0.0,
+            gross_exposure_ratio=0.0,
+            cash_weight=1.0,
+            daily_volatility_rate=0.0,
+            annualized_volatility_rate=0.0,
+            var_95_daily_rate=0.0,
             portfolio_beta=0.0,
             stress_shocks=shocks,
         )
@@ -1043,18 +1043,18 @@ def compute_scenario_covariance_risk(
         MacroStressShockTier(
             tier_id=tid,
             label=label,
-            market_shock_pct=shock_pct,
-            estimated_return_pct=round(port_beta * shock_pct, 4),
-            estimated_pnl_cny=round(total_equity * (port_beta * shock_pct / 100.0), 2),
+            market_shock_rate=shock_rate,
+            estimated_return_rate=round(port_beta * shock_rate, 6),
+            estimated_pnl_cny=round(total_equity * (port_beta * shock_rate), 2),
         )
-        for tid, label, shock_pct in stress_tiers
+        for tid, label, shock_rate in stress_tiers
     )
     return ScenarioCovarianceRiskSummary(
-        gross_exposure_pct=round(gross * 100.0, 2),
-        cash_weight_pct=round(cash * 100.0, 2),
-        daily_volatility_pct=round(daily_vol * 100.0, 4),
-        annualized_volatility_pct=round(ann_vol * 100.0, 2),
-        var_95_daily_pct=round(var_95 * 100.0, 4),
+        gross_exposure_ratio=round(gross, 4),
+        cash_weight=round(cash, 4),
+        daily_volatility_rate=round(daily_vol, 6),
+        annualized_volatility_rate=round(ann_vol, 4),
+        var_95_daily_rate=round(var_95, 6),
         portfolio_beta=round(port_beta, 4),
         stress_shocks=shocks,
     )

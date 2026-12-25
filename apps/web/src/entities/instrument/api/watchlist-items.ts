@@ -3,8 +3,7 @@ import { apiClient } from "@/api/transport";
 
 export type WatchlistItemResponse = components["schemas"]["WatchlistItemResponse"];
 export type UpsertWatchlistItemRequest = components["schemas"]["UpsertWatchlistItemRequest"];
-export type ImportLegacyWatchlistItemRequest = components["schemas"]["ImportLegacyWatchlistItemRequest"];
-export type ImportLegacyWatchlistResponse = components["schemas"]["ImportLegacyWatchlistResponse"];
+export type BatchUpsertWatchlistItemRequest = components["schemas"]["BatchUpsertWatchlistItemRequest"];
 export type DeleteWatchlistItemResponse = components["schemas"]["DeleteReceipt"];
 
 export const watchlistItemsKeys = {
@@ -28,8 +27,8 @@ export async function listWatchlistItems(
 }
 
 export type UpsertWatchlistItemInput = Partial<UpsertWatchlistItemRequest>;
-export type ImportLegacyWatchlistItemInput = Omit<
-	ImportLegacyWatchlistItemRequest,
+export type BatchUpsertWatchlistItemInput = Omit<
+	BatchUpsertWatchlistItemRequest,
 	"sort_order" | "thesis" | "invalidation_condition"
 > & {
 	readonly sort_order?: number;
@@ -48,7 +47,7 @@ export async function upsertWatchlistItem(
 }
 
 export async function batchUpsertWatchlistItems(
-	items: readonly ImportLegacyWatchlistItemInput[],
+	items: readonly BatchUpsertWatchlistItemInput[],
 ): Promise<readonly WatchlistItemResponse[]> {
 	const data = await apiClient.put("/api/v1/markets/watchlist/items", {
 		body: {
@@ -66,20 +65,5 @@ export async function batchUpsertWatchlistItems(
 export async function deleteWatchlistItem(instrumentId: number): Promise<DeleteWatchlistItemResponse> {
 	return apiClient.delete("/api/v1/markets/watchlist/items/{instrument_id}", {
 		params: { path: { instrument_id: instrumentId } },
-	});
-}
-
-export async function importLegacyWatchlist(
-	items: readonly ImportLegacyWatchlistItemInput[],
-): Promise<ImportLegacyWatchlistResponse> {
-	return apiClient.post("/api/v1/markets/watchlist/import-legacy", {
-		body: {
-			items: items.map((item, idx) => ({
-				sort_order: idx,
-				thesis: "",
-				invalidation_condition: "",
-				...item,
-			})),
-		},
 	});
 }

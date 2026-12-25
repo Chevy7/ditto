@@ -99,7 +99,7 @@ def _seed_lake_backtest_inputs() -> str:
                 *[
                     InstrumentMasterRow(
                         instrument_id=iid,
-                        ts_code=ts_code,
+                        vendor_code=ts_code,
                         ticker=ticker,
                         name=name,
                         asset_class="etf",
@@ -111,7 +111,7 @@ def _seed_lake_backtest_inputs() -> str:
                 ],
                 InstrumentMasterRow(
                     instrument_id=3_000_001,
-                    ts_code="000300.SH",
+                    vendor_code="000300.SH",
                     ticker="000300",
                     name="沪深300-历史验收",
                     asset_class="index",

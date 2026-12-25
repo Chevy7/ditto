@@ -216,7 +216,7 @@ def _seed_lake(
     instruments = [
         InstrumentMasterRow(
             instrument_id=iid,
-            ts_code=ts_code,
+            vendor_code=ts_code,
             ticker=symbol,
             name=name,
             asset_class="stock",
@@ -229,7 +229,7 @@ def _seed_lake(
     instruments.append(
         InstrumentMasterRow(
             instrument_id=3000001,
-            ts_code="000300.SH",
+            vendor_code="000300.SH",
             ticker="000300",
             name="沪深300",
             asset_class="index",
@@ -781,7 +781,7 @@ def _seed_strategies_screeners_and_signals(
                     EodSignalItem(
                         signal_id="sig-2026-06-01-100001",
                         instrument_id=PINGAN_ID,
-                        ts_code="000001.SZ",
+                        ticker="000001.SZ",
                         name="平安银行",
                         direction="buy",
                         target_weight=0.25,
@@ -793,7 +793,7 @@ def _seed_strategies_screeners_and_signals(
                     EodSignalItem(
                         signal_id="sig-2026-06-01-100004",
                         instrument_id=VETO_ID,
-                        ts_code="600036.SH",
+                        ticker="600036.SH",
                         name="招商银行",
                         direction="buy",
                         target_weight=0.20,
@@ -819,7 +819,7 @@ def _seed_strategies_screeners_and_signals(
                     EodSignalItem(
                         signal_id="sig-2026-06-05-100001",
                         instrument_id=PINGAN_ID,
-                        ts_code="000001.SZ",
+                        ticker="000001.SZ",
                         name="平安银行",
                         direction="buy",
                         target_weight=0.25,
@@ -831,7 +831,7 @@ def _seed_strategies_screeners_and_signals(
                     EodSignalItem(
                         signal_id="sig-2026-06-05-100003",
                         instrument_id=STAR_ID,
-                        ts_code="688001.SH",
+                        ticker="688001.SH",
                         name="华兴源创",
                         direction="buy",
                         target_weight=0.20,
@@ -854,7 +854,7 @@ def _seed_strategies_screeners_and_signals(
                 strategy_id="strat-v3-live",
                 signal_date=D_DAY2,
                 instrument_id=VETO_ID,
-                ts_code="600036.SH",
+                ticker="600036.SH",
                 direction="buy",
                 signal_weight=0.20,
                 reference_price=35.00,
@@ -1255,7 +1255,7 @@ install_fixture_intraday_provider(
                 open_price=12.06,
                 high_price=12.10,
                 low_price=11.98,
-                change_pct=0.50,
+                change_rate=0.005,
                 volume_shares=600_000.0,
                 amount_cny=7_236_000.0,
                 inside_dish_shares=260_000.0,
@@ -1291,7 +1291,7 @@ install_fixture_intraday_provider(
                 open_price=33.80,
                 high_price=33.90,
                 low_price=33.50,
-                change_pct=4.00,
+                change_rate=0.04,
                 volume_shares=420_000.0,
                 amount_cny=14_196_000.0,
                 inside_dish_shares=150_000.0,
@@ -1323,7 +1323,7 @@ install_fixture_intraday_provider(
                 open_price=12.06,
                 open_volume_shares=180_000.0,
                 open_amount_cny=2_170_800.0,
-                open_change_pct=0.005,
+                open_change_rate=0.005,
                 series=(
                     LiveAuctionPoint(
                         time_label="09:20:00",
@@ -1353,7 +1353,7 @@ install_fixture_intraday_provider(
                 open_price=33.80,
                 open_volume_shares=260_000.0,
                 open_amount_cny=8_788_000.0,
-                open_change_pct=0.04,
+                open_change_rate=0.04,
                 series=(
                     LiveAuctionPoint(
                         time_label="09:20:00",

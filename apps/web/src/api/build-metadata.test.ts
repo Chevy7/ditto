@@ -1,161 +1,35 @@
 import { describe, expect, it } from "vitest";
-import {
-	materializeCohortCompatibilityPolicy,
-	validateWebBuildMetadata,
-	type WebBuildMetadata,
-} from "./build-metadata";
+import { validateWebBuildMetadata, type WebBuildMetadata } from "./build-metadata";
 
-const current = {
-	productVersion: "1.2.0",
+const current: WebBuildMetadata = {
+	productVersion: "0.1.0",
 	gitSha: "a".repeat(40),
 	apiContractVersion: "v1",
 	apiContractSha256: "b".repeat(64),
-} as const;
-
-const source = {
-	schema: "ditto.cohort-compatibility-policy",
-	schema_version: 1,
-	api_contract_version: "v1",
-	current: { source: "web_build" },
-	previous: [],
 };
 
-describe("cohort compatibility build metadata", () => {
-	it("materializes the exact build identity and checked policy hash", () => {
-		expect(materializeCohortCompatibilityPolicy(source, "c".repeat(64), current)).toEqual({
-			schema: "ditto.cohort-compatibility-policy",
-			schemaVersion: 1,
-			policySha256: "c".repeat(64),
-			current,
-			previous: [],
-		});
+describe("single-commit Web build metadata", () => {
+	it("validates and freezes the exact four-field build identity", () => {
+		const validated = validateWebBuildMetadata(current);
+		expect(validated).toEqual(current);
+		expect(Object.isFrozen(validated)).toBe(true);
 	});
 
 	it.each([
-		["schema", { ...source, schema: "ditto.compatible-by-major" }, undefined],
-		["schema version", { ...source, schema_version: 2 }, undefined],
-		["API contract", { ...source, api_contract_version: "v2" }, undefined],
-		["policy hash", source, "short"],
-		[
-			"at most one previous cohort",
-			{
-				...source,
-				previous: [
-					{
-						product_version: "1.1.0",
-						git_sha: "d".repeat(40),
-						api_contract_version: "v1",
-						api_contract_sha256: "e".repeat(64),
-					},
-					{
-						product_version: "1.0.0",
-						git_sha: "f".repeat(40),
-						api_contract_version: "v1",
-						api_contract_sha256: "0".repeat(64),
-					},
-				],
-			},
-			undefined,
-		],
-	] as const)("rejects invalid %s", (_label, policy, policyHash) => {
-		const checkedHash: string = policyHash ?? "c".repeat(64);
-		expect(() => materializeCohortCompatibilityPolicy(policy, checkedHash, current)).toThrow();
+		["productVersion", { ...current, productVersion: "v0.1.0" }],
+		["gitSha", { ...current, gitSha: "deadbeef" }],
+		["apiContractVersion", { ...current, apiContractVersion: "v2" }],
+		["apiContractSha256", { ...current, apiContractSha256: "short" }],
+	] as const)("rejects invalid %s", (_label, candidate) => {
+		expect(() => validateWebBuildMetadata(candidate)).toThrow();
 	});
 
-	it.each([
-		["product version", { product_version: "v1.1.0" }],
-		["Git SHA", { git_sha: "deadbeef" }],
-		["contract version", { api_contract_version: "v2" }],
-		["contract SHA", { api_contract_sha256: "weak" }],
-	] as const)("rejects a previous cohort with an invalid %s", (_label, override) => {
-		const previous = {
-			product_version: "1.1.0",
-			git_sha: "d".repeat(40),
-			api_contract_version: "v1",
-			api_contract_sha256: "e".repeat(64),
-			...override,
-		};
+	it("rejects undeclared fields such as retired compatibilityPolicy", () => {
 		expect(() =>
-			materializeCohortCompatibilityPolicy({ ...source, previous: [previous] }, "c".repeat(64), current),
-		).toThrow();
-	});
-
-	it.each([
-		["exact identity", {}],
-		["product version", { git_sha: "d".repeat(40) }],
-		["Git SHA", { product_version: "1.1.0" }],
-	] as const)("rejects a duplicate current/previous %s", (_label, override) => {
-		const duplicate = {
-			product_version: current.productVersion,
-			git_sha: current.gitSha,
-			api_contract_version: current.apiContractVersion,
-			api_contract_sha256: current.apiContractSha256,
-			...override,
-		};
-		expect(() =>
-			materializeCohortCompatibilityPolicy({ ...source, previous: [duplicate] }, "c".repeat(64), current),
-		).toThrow(/duplicate/iu);
-	});
-
-	it("produces a metadata shape that can represent either side of the allowed pair", () => {
-		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), current);
-		const metadata: WebBuildMetadata = { ...current, compatibilityPolicy: policy };
-		expect(metadata.compatibilityPolicy.current).toEqual(current);
-	});
-
-	it("rejects undeclared fields inside an embedded cohort identity", () => {
-		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), current);
-		const metadata = {
-			...current,
-			compatibilityPolicy: {
-				...policy,
-				current: { ...policy.current, compatibilityByMajor: true },
-			},
-		};
-
-		expect(() => validateWebBuildMetadata(metadata)).toThrow(/invalid fields/iu);
-	});
-
-	it.each([
-		["invalid policy schema", { schema: "wrong" }],
-		["invalid policy schemaVersion", { schemaVersion: 2 }],
-		["invalid policySha256", { policySha256: "short" }],
-		[
-			"more than one previous cohort",
-			{
-				previous: [
-					{
-						productVersion: "1.1.0",
-						gitSha: "d".repeat(40),
-						apiContractVersion: "v1",
-						apiContractSha256: "e".repeat(64),
-					},
-					{
-						productVersion: "1.0.0",
-						gitSha: "f".repeat(40),
-						apiContractVersion: "v1",
-						apiContractSha256: "0".repeat(64),
-					},
-				],
-			},
-		],
-	] as const)("rejects embedded policy with %s", (_label, patch) => {
-		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), current);
-		const metadata = {
-			...current,
-			compatibilityPolicy: { ...policy, ...patch },
-		};
-		expect(() => validateWebBuildMetadata(metadata)).toThrow();
-	});
-
-	it("rejects web build metadata when build identity is absent from its embedded policy", () => {
-		const otherCurrent = {
-			productVersion: "1.3.0",
-			gitSha: "d".repeat(40),
-			apiContractVersion: "v1",
-			apiContractSha256: "e".repeat(64),
-		} as const;
-		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), otherCurrent);
-		expect(() => validateWebBuildMetadata({ ...current, compatibilityPolicy: policy })).toThrow(/not present/iu);
+			validateWebBuildMetadata({
+				...current,
+				compatibilityPolicy: {},
+			}),
+		).toThrow(/invalid fields/iu);
 	});
 });

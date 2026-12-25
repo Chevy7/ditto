@@ -406,7 +406,7 @@ def test_reopen_noop_core_backup_restore_doctor_and_pre_migration_backup(
         [
             InstrumentMasterRow(
                 instrument_id=600519,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -601,7 +601,7 @@ def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
     with pytest.raises(ConfigInitError) as init_exc:
         coordinator.initialize(scope=InitScope.STARTUP, data_root=state_root)
     assert "workstation_db" in init_exc.value.failed_providers
-    assert "r4_risk_schema" in init_exc.value.failed_providers
+    assert "risk_schema" in init_exc.value.failed_providers
     assert ws_db.read_bytes() == original_bytes
     assert not Path(f"{ws_db}-wal").exists()
 
@@ -615,7 +615,6 @@ def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
     for var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -669,9 +668,9 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
     assert LakeCatalogStore(live_root, read_only=True).user_version() == 2
     assert open_research_client(live_root).read_only is True
 
-    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+    from ditto_apps.registry.infra.init_providers import RiskSchemaInitProvider
 
-    r4_provider = R4RiskSchemaInitProvider()
+    r4_provider = RiskSchemaInitProvider()
     assert r4_provider.check(live_root) is False
     assert r4_provider.initialize(live_root).success is True
 
@@ -680,7 +679,6 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
     for var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
     ro_container = make_app_container(read_only_workstation=True)
@@ -766,11 +764,11 @@ def test_r4_init_provider_and_writable_research_client_never_poison_disk(
     tmp_path: Path,
 ) -> None:
     """Missing DB for R4 provider and legacy v0/v7 DBs for SDK never mutate disk."""
-    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+    from ditto_apps.registry.infra.init_providers import RiskSchemaInitProvider
 
-    # 1. R4RiskSchemaInitProvider never creates a poisoned 3-table v0 DB when absent.
+    # 1. RiskSchemaInitProvider never creates a poisoned 3-table v0 DB when absent.
     missing_root = tmp_path / "missing_ws_for_r4"
-    r4_missing = R4RiskSchemaInitProvider().initialize(missing_root)
+    r4_missing = RiskSchemaInitProvider().initialize(missing_root)
     assert r4_missing.success is False
     assert not (missing_root / "workstation" / "workstation.sqlite").exists()
 

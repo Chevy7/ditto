@@ -226,12 +226,12 @@ def fetch_c0_bars_eltdx_emergency(
     rows: list[dict[str, object]] = []
     for inst in instruments:
         try:
-            bars = fetch_fn(inst.ts_code, count=lookback_count)
+            bars = fetch_fn(inst.vendor_code, count=lookback_count)
         except Exception as exc:
             logger.debug(
                 "eltdx emergency daily bar fetch failed",
                 event="eltdx_emergency_bar_fetch_failed",
-                ts_code=inst.ts_code,
+                ticker=inst.vendor_code,
                 error=failure_detail(exc),
             )
             continue

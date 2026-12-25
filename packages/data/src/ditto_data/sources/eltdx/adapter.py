@@ -66,7 +66,7 @@ ELTDX_XDXR_CATEGORY_LABELS: Final[dict[int, str]] = {
 class EldtxXdxrRecord:
     """One TDX xdxr corporate-action record covering all categories 1..14."""
 
-    ts_code: str
+    ticker: str
     ex_date: date
     category: int
     category_label: str
@@ -80,7 +80,7 @@ class EldtxXdxrRecord:
 class EldtxDailyBar:
     """One unadjusted daily OHLCV bar from TDX quote servers for dual-source audit."""
 
-    ts_code: str
+    ticker: str
     trade_date: date
     open: float
     high: float
@@ -94,7 +94,7 @@ class EldtxDailyBar:
 class EldtxCapitalChangeRecord:
     """One category-1 (除权除息) capital change record from TDX quote servers."""
 
-    ts_code: str
+    ticker: str
     ex_date: date
     cash_per_10_shares: float
     rights_price: float = 0.0
@@ -165,6 +165,7 @@ def _convert_order_book_levels(levels: Sequence[object]) -> tuple[OrderBookLevel
 
 def _to_live_batch_quote(item: object, *, fetched_at: datetime) -> LiveBatchQuote:
     symbol = from_eltdx_symbol(str(getattr(item, "full_code", "")))
+    raw_pct = _opt_float(getattr(item, "change_pct", None))
     return LiveBatchQuote(
         symbol=symbol,
         last_price=_as_float(getattr(item, "last_price", 0.0)),
@@ -172,7 +173,7 @@ def _to_live_batch_quote(item: object, *, fetched_at: datetime) -> LiveBatchQuot
         open_price=_as_float(getattr(item, "open_price", 0.0)),
         high_price=_as_float(getattr(item, "high_price", 0.0)),
         low_price=_as_float(getattr(item, "low_price", 0.0)),
-        change_pct=_opt_float(getattr(item, "change_pct", None)),
+        change_rate=round(raw_pct / 100.0, 8) if raw_pct is not None else None,
         volume_shares=_as_float(getattr(item, "total_hand", 0)) * _LOTS_TO_SHARES,
         amount_cny=_as_float(getattr(item, "amount", 0.0)),
         inside_dish_shares=_as_float(getattr(item, "inside_dish", 0)) * _LOTS_TO_SHARES,
@@ -183,6 +184,7 @@ def _to_live_batch_quote(item: object, *, fetched_at: datetime) -> LiveBatchQuot
 
 def _to_live_full_quote(item: object, *, fetched_at: datetime) -> LiveFullQuote:
     symbol = from_eltdx_symbol(str(getattr(item, "full_code", "")))
+    raw_pct = _opt_float(getattr(item, "change_pct", None))
     return LiveFullQuote(
         symbol=symbol,
         last_price=_as_float(getattr(item, "last_price", 0.0)),
@@ -190,7 +192,7 @@ def _to_live_full_quote(item: object, *, fetched_at: datetime) -> LiveFullQuote:
         open_price=_as_float(getattr(item, "open_price", 0.0)),
         high_price=_as_float(getattr(item, "high_price", 0.0)),
         low_price=_as_float(getattr(item, "low_price", 0.0)),
-        change_pct=_opt_float(getattr(item, "change_pct", None)),
+        change_rate=round(raw_pct / 100.0, 8) if raw_pct is not None else None,
         volume_shares=_as_float(getattr(item, "total_hand", 0)) * _LOTS_TO_SHARES,
         amount_cny=_as_float(getattr(item, "amount", 0.0)),
         inside_dish_shares=_as_float(getattr(item, "inside_dish", 0)) * _LOTS_TO_SHARES,
@@ -450,8 +452,8 @@ class EldtxIntradayAdapter:
             if scaled_open is not None and open_vol_shares is not None
             else None
         )
-        open_change_pct = (
-            (scaled_open - resolved_ref) / resolved_ref * 100.0
+        open_change_rate = (
+            round((scaled_open - resolved_ref) / resolved_ref, 8)
             if scaled_open is not None and resolved_ref is not None and resolved_ref > 0
             else None
         )
@@ -470,7 +472,7 @@ class EldtxIntradayAdapter:
             open_price=scaled_open,
             open_volume_shares=open_vol_shares,
             open_amount_cny=open_amount,
-            open_change_pct=open_change_pct,
+            open_change_rate=open_change_rate,
             series=_scale_auction_points(raw_series, scale=scale),
             scale_normalized=scale,
             frozen=frozen,
@@ -588,7 +590,7 @@ class EldtxIntradayAdapter:
                         continue
                     records.append(
                         EldtxXdxrRecord(
-                            ts_code=canonical,
+                            ticker=canonical,
                             ex_date=ex_d,
                             category=cat,
                             category_label=ELTDX_XDXR_CATEGORY_LABELS[cat],
@@ -650,7 +652,7 @@ class EldtxIntradayAdapter:
                 )
             out.append(
                 EldtxDailyBar(
-                    ts_code=canonical,
+                    ticker=canonical,
                     trade_date=bar_d,
                     open=_as_float(
                         getattr(bar, "open", getattr(bar, "open_price", 0.0))
@@ -684,7 +686,7 @@ class EldtxIntradayAdapter:
         all_records = self.fetch_all_xdxr_records(symbols, batch_size=batch_size)
         return tuple(
             EldtxCapitalChangeRecord(
-                ts_code=rec.ts_code,
+                ticker=rec.ticker,
                 ex_date=rec.ex_date,
                 cash_per_10_shares=rec.c1_value,
                 rights_price=rec.c2_value,

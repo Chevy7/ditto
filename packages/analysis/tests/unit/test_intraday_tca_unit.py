@@ -51,7 +51,7 @@ def test_single_trade_orthogonal_tca_three_part_identity_and_t0_lockin() -> None
     trade = IntradayTcaTradeInput(
         trade_id="t-buy-1",
         instrument_id=1,
-        ts_code="000001.SZ",
+        ticker="000001.SZ",
         name="PingAn",
         trade_date=d,
         side="buy",
@@ -114,7 +114,7 @@ def test_single_trade_orthogonal_tca_three_part_identity_and_t0_lockin() -> None
     sell_trade = IntradayTcaTradeInput(
         trade_id="t-sell-1",
         instrument_id=1,
-        ts_code="000001.SZ",
+        ticker="000001.SZ",
         name="PingAn",
         trade_date=d,
         side="sell",
@@ -150,7 +150,7 @@ def test_dual_caliber_ew_vs_vw_missing_executed_at_honesty_bootstrap_and_n20() -
         IntradayTcaTradeInput(
             trade_id="a",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="A",
             trade_date=d,
             side="buy",
@@ -166,7 +166,7 @@ def test_dual_caliber_ew_vs_vw_missing_executed_at_honesty_bootstrap_and_n20() -
         IntradayTcaTradeInput(
             trade_id="b",
             instrument_id=2,
-            ts_code="000002.SZ",
+            ticker="000002.SZ",
             name="B",
             trade_date=d,
             side="buy",

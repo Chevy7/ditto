@@ -5,7 +5,7 @@ import type {
 	NavPointResponse,
 	RunResponse,
 	TradeResponse,
-} from "@/features/backtest/api/backtests";
+} from "@/features/backtests/api/backtests";
 
 export const mockBacktestRuns: RunResponse[] = [
 	{

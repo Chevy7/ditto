@@ -107,7 +107,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="退市样本",
                 asset_class="stock",
@@ -118,7 +118,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="正常样本",
                 asset_class="stock",
@@ -220,7 +220,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="旧成分",
                 asset_class="stock",
@@ -230,7 +230,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="新成分",
                 asset_class="stock",
@@ -259,7 +259,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
         [
             InstrumentMasterRow(
                 instrument_id=3_000_001,
-                ts_code="csi300",
+                vendor_code="csi300",
                 ticker="csi300",
                 name="沪深300",
                 asset_class="index",
@@ -332,7 +332,7 @@ def test_unknown_status_is_excluded_and_unproven_history_is_rejected(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="有状态",
                 asset_class="stock",
@@ -342,7 +342,7 @@ def test_unknown_status_is_excluded_and_unproven_history_is_rejected(
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="缺状态",
                 asset_class="stock",
@@ -409,7 +409,7 @@ def test_master_gap_cannot_silently_remove_a_failed_security(tmp_path: Path) -> 
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="已退市标的",
                 asset_class="stock",
@@ -420,7 +420,7 @@ def test_master_gap_cannot_silently_remove_a_failed_security(tmp_path: Path) -> 
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="存续标的",
                 asset_class="stock",
@@ -546,7 +546,7 @@ def test_etf_tracking_change_obeys_effective_and_knowledge_boundaries(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -557,7 +557,7 @@ def test_etf_tracking_change_obeys_effective_and_knowledge_boundaries(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
-                ts_code="510500.SH",
+                vendor_code="510500.SH",
                 ticker="510500",
                 name="停牌ETF",
                 asset_class="etf",

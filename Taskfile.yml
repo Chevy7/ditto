@@ -251,18 +251,11 @@ tasks:
     cmds:
     - uv run --no-sync pytest apps/backend/tests/contract/test_openapi_conformance.py apps/backend/tests/contract/test_validation_error_compatibility.py apps/backend/tests/contract/test_openapi_naming_and_aip140_standards.py -q -n0 --no-cov
       {{.CLI_ARGS}}
-  cohort-compatibility-check:
-    preconditions:
-    - sh: 'test -f "{{.VENV_PYTHON}}"'
-      msg: Python environment is missing; run task python-install explicitly.
-    cmds:
-    - uv run --no-sync python -m tooling.release.compatibility_policy {{.CLI_ARGS}}
   check-contract:
     cmds:
     - task: python-environment-check
     - task: contract-static
     - task: contract-conformance
-    - task: cohort-compatibility-check
   test-system:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

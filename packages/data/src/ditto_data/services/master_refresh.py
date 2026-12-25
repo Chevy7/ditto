@@ -70,8 +70,8 @@ def parse_yyyymmdd(value: object) -> date | None:
     return None
 
 
-def _exchange_from_ts_code(ts_code: str) -> str:
-    suffix = ts_code.rsplit(".", maxsplit=1)[-1].upper()
+def _exchange_from_ts_code(ticker: str) -> str:
+    suffix = ticker.rsplit(".", maxsplit=1)[-1].upper()
     return {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE", "CSI": "CSI"}.get(suffix, suffix)
 
 
@@ -96,7 +96,9 @@ class _BootstrapIdAllocator:
     """Collision-free monotonic ID allocator seeded from existing master rows."""
 
     def __init__(self, existing: Sequence[InstrumentMasterRow]) -> None:
-        self._by_code: dict[str, int] = {r.ts_code: r.instrument_id for r in existing}
+        self._by_code: dict[str, int] = {
+            r.vendor_code: r.instrument_id for r in existing
+        }
         self._used: set[int] = {r.instrument_id for r in existing}
         self._cursors: dict[str, int] = {
             "stock": _next_range_id(
@@ -110,15 +112,15 @@ class _BootstrapIdAllocator:
             ),
         }
 
-    def allocate(self, asset_class: str, ts_code: str) -> int:
-        existing = self._by_code.get(ts_code)
+    def allocate(self, asset_class: str, ticker: str) -> int:
+        existing = self._by_code.get(ticker)
         if existing is not None:
             return existing
         candidate = self._cursors[asset_class]
         while candidate in self._used:
             candidate += 1
         self._used.add(candidate)
-        self._by_code[ts_code] = candidate
+        self._by_code[ticker] = candidate
         self._cursors[asset_class] = candidate + 1
         return candidate
 
@@ -329,7 +331,7 @@ def fetch_bootstrap_instruments(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("stock", ts_code),
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=str(row.get("symbol") or ts_code.split(".", maxsplit=1)[0]),
                 name=str(row.get("name") or ts_code),
                 asset_class="stock",
@@ -361,7 +363,7 @@ def fetch_bootstrap_instruments(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("etf", ts_code),
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=str(row.get("name") or ts_code),
                 asset_class="etf",
@@ -380,7 +382,7 @@ def fetch_bootstrap_instruments(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("index", idx_code),
-                ts_code=idx_code,
+                vendor_code=idx_code,
                 ticker=idx_code.split(".", maxsplit=1)[0],
                 name=idx_code,
                 asset_class="index",
@@ -406,7 +408,7 @@ def sync_bse_code_aliases(
     if raw.is_empty() or not {"o_code", "n_code"}.issubset(raw.columns):
         return 0
     master_by_code = {
-        row.ts_code: row.instrument_id
+        row.vendor_code: row.instrument_id
         for row in reference_store.list_instruments(asset_class="stock")
     }
     synced = 0
@@ -515,13 +517,13 @@ def build_weekly_dividend_reconciler(
         if primary.is_empty():
             return None
         stocks = reference_store.list_instruments(asset_class="stock")
-        stock_codes = [row.ts_code for row in stocks if row.ts_code]
+        stock_codes = [row.vendor_code for row in stocks if row.vendor_code]
         if not stock_codes:
             return None
         lifecycles = {
-            row.ts_code.strip().upper(): (row.list_date, row.delist_date)
+            row.vendor_code.strip().upper(): (row.list_date, row.delist_date)
             for row in stocks
-            if row.ts_code
+            if row.vendor_code
         }
         records = capital_change_fetcher.fetch_capital_changes(stock_codes)
         return reconcile_dividends_with_eltdx(

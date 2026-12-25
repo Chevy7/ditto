@@ -69,7 +69,7 @@ def seed_equity_instruments(
     rows = [
         InstrumentMasterRow(
             instrument_id=iid,
-            ts_code=f"{iid % 1_000_000:06d}.SH",
+            vendor_code=f"{iid % 1_000_000:06d}.SH",
             ticker=f"{iid % 1_000_000:06d}",
             name=f"E2E Stock {iid}",
             asset_class="stock",

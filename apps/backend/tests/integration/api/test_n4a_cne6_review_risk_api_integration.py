@@ -128,7 +128,7 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             *[
                 InstrumentMasterRow(
                     instrument_id=i,
-                    ts_code=f"6001{i:02d}.SH",
+                    vendor_code=f"6001{i:02d}.SH",
                     ticker=f"6001{i:02d}",
                     name=f"N4Stock{i}",
                     asset_class="stock",
@@ -141,7 +141,7 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             ],
             InstrumentMasterRow(
                 instrument_id=300300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -150,7 +150,7 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             ),
             InstrumentMasterRow(
                 instrument_id=400001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10年期国债收益率",
                 asset_class="rate",
@@ -277,7 +277,6 @@ def n4a_client(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
         str(state / "workstation" / "workstation.sqlite"),

@@ -133,8 +133,8 @@ class ETFTracking:
 
     status: str
     reason: str | None
-    tracking_deviation_pct: float | None = None
-    tracking_error_pct: float | None = None
+    tracking_deviation_rate: float | None = None
+    tracking_error_rate: float | None = None
     sample_count: int = 0
     start: str | None = None
     end: str | None = None
@@ -462,7 +462,7 @@ def _tracking_units(
     return currency, None
 
 
-_CALENDAR_SNAPSHOT_IDS: tuple[str, ...] = ("lake-v2:trading_calendar:SSE",)
+_CALENDAR_SNAPSHOT_IDS: tuple[str, ...] = ("lake:trading_calendar:SSE",)
 
 
 def _unavailable_tracking(
@@ -567,8 +567,8 @@ def _evaluate_recorded_levels(
     return ETFTracking(
         status="reference_only",
         reason="RECORDED_REFERENCE_ONLY",
-        tracking_deviation_pct=deviation,
-        tracking_error_pct=error,
+        tracking_deviation_rate=deviation,
+        tracking_error_rate=error,
         sample_count=_TRACKING_RETURNS,
         start=sessions[1],
         end=sessions[-1],
@@ -741,7 +741,7 @@ class ETFCandidateQuery:
             if wm is not None and wm.lake_generation_id > 0:
                 floor = max(0, wm.lake_generation_id - 20)
                 lake_ids = [
-                    f"lake-v2:etf_bar_daily:gen-{gen}"
+                    f"lake:etf_bar_daily:gen-{gen}"
                     for gen in range(wm.lake_generation_id, floor, -1)
                 ]
             return list(dict.fromkeys([*recorded_ids, *lake_ids]))
@@ -841,7 +841,7 @@ class ETFCandidateQuery:
                         status="unavailable",
                         reason="benchmark_total_return_series_not_materialized",
                         source_snapshot_id=source_snapshot_id,
-                        calendar_snapshot_ids=("lake-v2:trading_calendar:SSE",),
+                        calendar_snapshot_ids=("lake:trading_calendar:SSE",),
                     ),
                 )
             )
@@ -1085,9 +1085,9 @@ def _sort_candidates(
         return sorted(
             candidates,
             key=lambda item: (
-                item.tracking is None or item.tracking.tracking_error_pct is None,
-                item.tracking.tracking_error_pct
-                if item.tracking and item.tracking.tracking_error_pct is not None
+                item.tracking is None or item.tracking.tracking_error_rate is None,
+                item.tracking.tracking_error_rate
+                if item.tracking and item.tracking.tracking_error_rate is not None
                 else 0.0,
                 item.ticker,
             ),

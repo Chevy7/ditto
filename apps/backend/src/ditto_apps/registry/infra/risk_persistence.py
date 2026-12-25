@@ -32,7 +32,7 @@ from ditto_risk.continuous_gate import RiskStateSnapshot
 __all__ = [
     "RiskPersistenceProvider",
     "SQLiteRiskPersistence",
-    "initialize_r4_risk_schema",
+    "initialize_risk_schema",
 ]
 
 _SCHEMA = """
@@ -69,7 +69,7 @@ ON daily_risk_report(strategy_id, trade_date, account_id, created_at, report_id)
 _PAIR_SIZE = 2
 
 
-def initialize_r4_risk_schema(connection: sqlite3.Connection) -> None:
+def initialize_risk_schema(connection: sqlite3.Connection) -> None:
     """Create R4 tables on an explicitly supplied database connection."""
     connection.executescript(_SCHEMA)
     connection.commit()
@@ -320,7 +320,7 @@ class RiskPersistenceProvider(Provider):
     scope = Scope.APP
 
     @provide
-    def daily_decision_v3_projection_reader(
+    def daily_decision_projection_reader(
         self,
         sqlite_pool: SQLitePool,
     ) -> DailyDecisionProjectionReader:

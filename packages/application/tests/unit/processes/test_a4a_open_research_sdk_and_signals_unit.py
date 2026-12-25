@@ -44,7 +44,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
     instruments = [
         InstrumentMasterRow(
             instrument_id=100 + i,
-            ts_code=f"60000{i}.SH",
+            vendor_code=f"60000{i}.SH",
             ticker=f"60000{i}",
             name=f"测试标的{i}",
             asset_class="stock",

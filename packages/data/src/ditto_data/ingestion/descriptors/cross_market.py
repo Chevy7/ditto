@@ -220,7 +220,7 @@ def _load_prior_dominant_contracts(
     if reference_store is None:
         return {}
     ids = [int(i) for i in prior.get_column("instrument_id").drop_nulls().to_list()]
-    id_to_prod = reference_store.get_ts_codes_by_ids(ids)
+    id_to_prod = reference_store.get_tickers_by_ids(ids)
     out: dict[str, str] = {}
     for row in prior.iter_rows(named=True):
         iid = row["instrument_id"]

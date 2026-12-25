@@ -113,7 +113,7 @@ class StrategyPortfolioNettingResult:
     net_turnover: float
     saved_turnover: float
     netting_saved_cny: float
-    netting_efficiency_pct: float
+    netting_efficiency_ratio: float
     total_capital_cny: float
     symbol_details: tuple[NettedSymbolDetail, ...]
     netting_saved_cost_cny: float = 0.0
@@ -474,8 +474,8 @@ def net_strategy_targets(
     # Eliminating matched buy+sell saves notional * (comm + 0.5*stamp + slip).
     # Canonical 2.5 bps comm + 5 bps sell stamp + 5 bps slip => 10 bps (0.0010).
     saved_cost_cny = round(saved_cny * 0.0010, 4)
-    efficiency_pct = (
-        (saved_turnover / gross_turnover) * 100.0 if gross_turnover > _ZERO_TOL else 0.0
+    efficiency_ratio = (
+        saved_turnover / gross_turnover if gross_turnover > _ZERO_TOL else 0.0
     )
 
     return StrategyPortfolioNettingResult(
@@ -486,7 +486,7 @@ def net_strategy_targets(
         net_turnover=net_turnover,
         saved_turnover=saved_turnover,
         netting_saved_cny=saved_cny,
-        netting_efficiency_pct=efficiency_pct,
+        netting_efficiency_ratio=efficiency_ratio,
         total_capital_cny=total_capital_cny,
         symbol_details=tuple(details),
         netting_saved_cost_cny=saved_cost_cny,

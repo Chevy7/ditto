@@ -280,13 +280,13 @@ class TestBacktestQueryFacadeEdges:
             artifact_type=ArtifactKind.HISTORICAL_INPUTS,
             metadata={
                 "restricted_suspension_valuation": True,
-                "data_version_id": "lake-v2:eq_bar_daily:gen-999",
+                "data_version_id": "lake:eq_bar_daily:gen-999",
             },
         )
         run_model.get_run.return_value = _run_record(
             "r-restr",
             config_json=json.dumps(
-                {"historical_reconstruction": True},
+                {"universe": "CSI300"},
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
@@ -662,7 +662,7 @@ class TestIngestionStatusCoverage:
 
         # Verify watermark-backed freshness across all dataset states.
         assert statuses["stock_daily"].catalog_freshness_status == "fresh"
-        assert statuses["stock_daily"].catalog_storage_uri == "lake-v2://eq_bar_daily"
+        assert statuses["stock_daily"].catalog_storage_uri == "lake://eq_bar_daily"
         assert statuses["etf_daily"].latest_status == "failed"
         assert statuses["etf_daily"].catalog_freshness_status == "stale"
         assert statuses["index_daily"].catalog_freshness_status == "not_applicable"

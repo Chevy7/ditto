@@ -86,7 +86,7 @@ def _build_instruments(
     return {
         int(iid): InstrumentMasterRow(
             instrument_id=int(iid),
-            ts_code=f"{int(iid):06d}.SH",
+            vendor_code=f"{int(iid):06d}.SH",
             ticker=f"{int(iid):06d}",
             name=f"Fixture {iid}",
             asset_class=asset,
@@ -241,7 +241,7 @@ class _FixtureReaderBackend:
 
 def valuation_service(
     bars: Mapping[int, Sequence[_BarLike]],
-    version_id: str = "lake-v2:eq_bar_daily:gen-1",
+    version_id: str = "lake:eq_bar_daily:gen-1",
     *,
     source_cutoff: datetime = datetime(2026, 3, 1, tzinfo=UTC),
     start: str = "2026-03-01",

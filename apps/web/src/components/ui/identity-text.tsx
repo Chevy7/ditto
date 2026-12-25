@@ -12,7 +12,7 @@ export function IdentityText({
 	const [copyStatus, setCopyStatus] = useState("");
 	const revealed = openValue === value;
 	if (label === value) {
-		return value.startsWith("lake-v2:") ? <span title={value}>{value}</span> : value;
+		return value.startsWith("lake:") ? <span title={value}>{value}</span> : value;
 	}
 
 	return (

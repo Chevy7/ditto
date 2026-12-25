@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from ditto_data.catalog.metadata import dataset_asset_class
+from ditto_data.catalog.metadata import dataset_asset_class, default_dataset_metadata
 
-from ditto_application.config import get_all_datasets
 from ditto_application.exceptions import AppProcessError
 
 type QualityAssetClass = Literal["stock", "etf", "index", "fx", "commodity"]
@@ -36,7 +35,7 @@ DEFAULT_QUALITY_DATASETS: tuple[str, ...] = (
     "commodity_daily",
 )
 
-_REGISTERED_DATASETS = frozenset(dataset.value for dataset in get_all_datasets())
+_REGISTERED_DATASETS = frozenset(default_dataset_metadata())
 _QUALITY_ASSET_CLASS_OVERRIDES: dict[str, QualityAssetClass] = {
     "fx_daily": "fx",
     "commodity_daily": "commodity",

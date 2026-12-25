@@ -85,7 +85,6 @@ class _FakeMarketFacade:
         adj: str = "none",
         market_wide: bool = False,
         asset_class: str | None = None,
-        allow_experimental_data: bool = False,
         limit: int | None = None,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
@@ -705,7 +704,6 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
     """ditto data bootstrap must reject inverted years and never silently no-op."""
     monkeypatch.delenv("SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     runner = CliRunner()
     data_root = str(tmp_path / "data")
     state_root = str(tmp_path / "state")

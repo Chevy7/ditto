@@ -199,7 +199,7 @@ class NettedSymbolDetailView:
     """Per-symbol cross-strategy netting breakdown and offset savings."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     current_net_weight: float
     target_net_weight: float
@@ -220,7 +220,7 @@ class NettedSignalItemView:
 
     signal_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -249,7 +249,7 @@ class StrategyPortfolioNettedSignalsView:
     net_turnover: float
     saved_turnover: float
     netting_saved_cny: float
-    netting_efficiency_pct: float
+    netting_efficiency_ratio: float
     items: tuple[NettedSignalItemView, ...]
     symbol_details: tuple[NettedSymbolDetailView, ...]
     netting_saved_cost_cny: float = 0.0
@@ -281,7 +281,7 @@ class StrategyPortfolioDeps:
     signal_store: EodSignalStorePort
     reference_store: ReferenceReaderPort
     lake_query: LakeQueryService
-    strategy_v3_service: StrategyService
+    strategy_service: StrategyService
     wave2_automation: Wave2EodSignalAutomation
 
 
@@ -299,7 +299,7 @@ class StrategyPortfolioService:
         self._signal_store = deps.signal_store
         self._reference_store = deps.reference_store
         self._lake_query = deps.lake_query
-        self._strategy_v3 = deps.strategy_v3_service
+        self._strategy_v3 = deps.strategy_service
         self._wave2 = deps.wave2_automation
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 
@@ -566,11 +566,11 @@ class StrategyPortfolioService:
         symbol_details = tuple(
             NettedSymbolDetailView(
                 instrument_id=d.instrument_id,
-                ts_code=(
-                    item_by_iid[d.instrument_id].ts_code
+                ticker=(
+                    item_by_iid[d.instrument_id].ticker
                     if d.instrument_id in item_by_iid
                     else (
-                        inst_meta[d.instrument_id].ts_code
+                        inst_meta[d.instrument_id].vendor_code
                         if d.instrument_id in inst_meta
                         else f"{d.instrument_id:06d}"
                     )
@@ -613,7 +613,7 @@ class StrategyPortfolioService:
             NettedSignalItemView(
                 signal_id=i.signal_id,
                 instrument_id=i.instrument_id,
-                ts_code=i.ts_code,
+                ticker=i.ticker,
                 name=i.name,
                 direction=i.direction,
                 target_weight=i.target_weight,
@@ -641,7 +641,7 @@ class StrategyPortfolioService:
             saved_turnover=netting.saved_turnover,
             netting_saved_cny=netting.netting_saved_cny,
             netting_saved_cost_cny=netting.netting_saved_cost_cny,
-            netting_efficiency_pct=netting.netting_efficiency_pct,
+            netting_efficiency_ratio=netting.netting_efficiency_ratio,
             items=items,
             symbol_details=symbol_details,
         )
@@ -723,7 +723,7 @@ class StrategyPortfolioService:
             p.instrument_id: p.product_code.upper() for p in products.values()
         }
         ticker_map = (
-            ref.get_ts_codes_by_ids(iids) if hasattr(ref, "get_ts_codes_by_ids") else {}
+            ref.get_tickers_by_ids(iids) if hasattr(ref, "get_tickers_by_ids") else {}
         )
         prod_by_iid: dict[int, str] = {}
         for iid in iids:

@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "AnnualIcRowResponse",
@@ -253,14 +251,6 @@ class CrossSectionEntryResponse(BaseModel):
     close: float | None = None
     circ_mv: float | None = None
     change_rate: float | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"ts_code": "ticker", "pct_change": "change_rate"},
-        )
 
 
 class DeviationBarItemResponse(BaseModel):

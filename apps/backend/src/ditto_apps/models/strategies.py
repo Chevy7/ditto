@@ -5,14 +5,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurveResponse,
     FastScreenResponse,
     WalkForwardResponse,
 )
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
     "ActivateStrategyRequest",
@@ -592,11 +591,6 @@ class ScreenerCandidateResponse(BaseModel):
     entry_rank_threshold: int | None = None
     exit_rank_threshold: int | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
-
 
 class ScreenerRunSnapshotResponse(BaseModel):
     """Persisted post-close Screener v2 run snapshot."""
@@ -648,11 +642,6 @@ class ScreenerChangeItemResponse(BaseModel):
     close: float | None
     sparkline_10d: tuple[float, ...]
     sources: tuple[ScreenerChangeSourceResponse, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class ScreenerChangeListResponse(BaseModel):

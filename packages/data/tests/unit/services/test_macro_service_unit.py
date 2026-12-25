@@ -51,7 +51,7 @@ def _seed_macro_partitions(
         [
             InstrumentMasterRow(
                 instrument_id=8_000_001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="CN 10Y Treasury Yield",
                 asset_class="rate",
@@ -60,7 +60,7 @@ def _seed_macro_partitions(
             ),
             InstrumentMasterRow(
                 instrument_id=8_000_002,
-                ts_code="US_BOND_YIELD_10Y",
+                vendor_code="US_BOND_YIELD_10Y",
                 ticker="US_BOND_YIELD_10Y",
                 name="US 10Y Treasury Yield",
                 asset_class="rate",

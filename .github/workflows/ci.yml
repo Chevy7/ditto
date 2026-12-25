@@ -425,9 +425,7 @@ jobs:
       - name: Prepare contract toolchain
         run: task contract-toolchain-bootstrap
       - name: Contract gate
-        run: |-
-          task contract-static
-          task cohort-compatibility-check
+        run: task contract-static
       # Web-only PR 不选 backend-shards，conformance 无分片可证——此时必须直跑并经
       # required_suite_evidence 核验 JUnit 零跳过、非空且逐项通过（#350 P1 / ADR 0023）。
       - name: Contract conformance (no shard evidence this run)

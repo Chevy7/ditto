@@ -50,8 +50,6 @@ export interface InstrumentChartToolbarProps {
 	readonly onPeriodChange: (period: BarPeriod) => void;
 	readonly adjustment: BarAdjustment;
 	readonly onAdjustmentChange: (adj: BarAdjustment) => void;
-	readonly includeExperimental: boolean;
-	readonly onIncludeExperimentalChange: (next: boolean) => void;
 	readonly startDate: string;
 	readonly onStartDateChange: (value: string) => void;
 	readonly endDate: string;
@@ -123,8 +121,6 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		onPeriodChange,
 		adjustment,
 		onAdjustmentChange,
-		includeExperimental,
-		onIncludeExperimentalChange,
 		startDate,
 		onStartDateChange,
 		endDate,
@@ -474,13 +470,6 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							</label>
 						)}
 
-						<DittoCheckbox
-							checked={includeExperimental}
-							onCheckedChange={onIncludeExperimentalChange}
-							label="包含实验性研究数据"
-							testId="chart-experimental-toggle"
-						/>
-
 						<div className="border-t border-(--border-subtle) pt-2 text-(--text-tertiary)">
 							<p className="font-data">{sourcesSummary}</p>
 							{sourceIdentities && <p className="mt-0.5 break-all font-data">{sourceIdentities}</p>}
@@ -490,7 +479,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 
 				{/* Hidden accessible metadata reflecting exact PIT contract for tests & screen readers */}
 				<span className="sr-only">
-					复权：{adjustment} · 实验性研究数据：{includeExperimental ? "开" : "关"}
+					复权：{adjustment}
 					{knowledgeCutoff ? ` · 可得截止 ${knowledgeCutoff}` : ""}
 					{publicationCutoff ? ` · 发布截止 ${publicationCutoff}` : ""}
 					{sourceIdentities ? ` · ${sourceIdentities}` : ""}

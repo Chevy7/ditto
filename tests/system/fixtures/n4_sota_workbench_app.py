@@ -229,7 +229,7 @@ def _seed_lake(
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"6001{i:02d}.SH",
+            vendor_code=f"6001{i:02d}.SH",
             ticker=f"6001{i:02d}",
             name=f"N4样本股{i:02d}",
             asset_class="stock",
@@ -245,7 +245,7 @@ def _seed_lake(
         [
             InstrumentMasterRow(
                 instrument_id=DEFENSIVE_ETF_ID,
-                ts_code="511010.SH",
+                vendor_code="511010.SH",
                 ticker="511010",
                 name="国债ETF",
                 asset_class="etf",
@@ -259,7 +259,7 @@ def _seed_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=3000001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -269,7 +269,7 @@ def _seed_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=8000001,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 name="China Sovereign Bond Yield 10Y",
                 asset_class="rate",
@@ -555,7 +555,7 @@ def _seed_strategies_and_backtest(
             return EodSignalItem(
                 signal_id=f"sig:{sid}:{d_str}:{iid}",
                 instrument_id=iid,
-                ts_code=f"6001{iid:02d}.SH",
+                ticker=f"6001{iid:02d}.SH",
                 name=f"N4样本股{iid:02d}",
                 direction="buy" if w > 0 else "sell",
                 target_weight=w,

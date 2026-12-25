@@ -129,7 +129,7 @@ def _setup_stores(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -362,7 +362,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                     EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=101,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         direction="buy",
                         target_weight=0.5,

@@ -32,6 +32,15 @@ _MARKET_BAR_L3_DATASETS = frozenset(
         "commodity_daily",
     }
 )
+_LAKE_KEY_TO_L3_RULE: dict[str, tuple[str, QualityAssetClass | None]] = {
+    "eq_bar_daily": ("stock_daily", "stock"),
+    "etf_bar_daily": ("etf_daily", "etf"),
+    "idx_bar_daily": ("index_daily", "index"),
+    "fx_bar_daily": ("fx_daily", "fx"),
+    "commodity_spot_bar_daily": ("commodity_daily", "commodity"),
+    "eq_moneyflow_daily": ("moneyflow", None),
+    "eq_chip_distribution_daily": ("cyq_perf", None),
+}
 # 全市场日频参考帧（非 bars）：L3 统计检查按 facade 专读方法取数；
 # 数据集 → MarketQueryFacade 方法名（#517 起 stock_limit 加入）
 _FACTOR_L3_READERS: dict[str, str] = {
@@ -101,34 +110,43 @@ class QualityPatrolService:
             检查结果摘要
 
         """
+        requested_dataset = dataset
+        rule_dataset, inferred_asset_class = _LAKE_KEY_TO_L3_RULE.get(
+            dataset, (dataset, None)
+        )
+        effective_asset_class = (
+            asset_class if asset_class is not None else inferred_asset_class
+        )
+        effective_market_wide = market_wide or inferred_asset_class is not None
+
         logger.info(
             "Starting L3 batch check",
             event="l3_batch_start",
-            dataset=dataset,
+            dataset=requested_dataset,
             trade_date=trade_date,
         )
 
-        if not self._engine.has_statistical_rules(dataset):
+        if not self._engine.has_statistical_rules(rule_dataset):
             return L3CheckResult(
-                dataset=dataset,
+                dataset=requested_dataset,
                 trade_date=trade_date,
                 passed=None,
                 issue_count=0,
                 applicable=False,
             )
-        if dataset in _CAPITAL_L3_DATASETS and self._capital_facade is None:
+        if rule_dataset in _CAPITAL_L3_DATASETS and self._capital_facade is None:
             return L3CheckResult(
-                dataset=dataset,
+                dataset=requested_dataset,
                 trade_date=trade_date,
                 passed=False,
                 issue_count=0,
                 error="L3_CAPITAL_FACADE_UNAVAILABLE",
             )
-        if dataset not in (
+        if rule_dataset not in (
             _MARKET_BAR_L3_DATASETS | _FACTOR_L3_DATASETS | _CAPITAL_L3_DATASETS
         ):
             return L3CheckResult(
-                dataset=dataset,
+                dataset=requested_dataset,
                 trade_date=trade_date,
                 passed=False,
                 issue_count=0,
@@ -137,24 +155,28 @@ class QualityPatrolService:
 
         try:
             historical, current, calendar = self._fetch_check_data(
-                dataset,
+                rule_dataset,
                 trade_date,
-                asset_class,
-                market_wide,
+                effective_asset_class,
+                effective_market_wide,
             )
-            reference = self._fetch_consistency_reference(dataset, trade_date)
+            reference = self._fetch_consistency_reference(rule_dataset, trade_date)
             result = self._engine.check_statistical(
-                dataset=dataset,
+                dataset=rule_dataset,
                 current=current,
                 historical=historical,
                 calendar=calendar,
                 reference=reference,
             )
-            return self._format_check_result(dataset, trade_date, result)
+            return self._format_check_result(requested_dataset, trade_date, result)
         except (pl_exceptions.ComputeError, pl_exceptions.SchemaError, ValueError) as e:
-            return self._handle_check_error(dataset, trade_date, e, is_data_error=True)
+            return self._handle_check_error(
+                requested_dataset, trade_date, e, is_data_error=True
+            )
         except Exception as e:
-            return self._handle_check_error(dataset, trade_date, e, is_data_error=False)
+            return self._handle_check_error(
+                requested_dataset, trade_date, e, is_data_error=False
+            )
 
     def _handle_check_error(
         self,
@@ -264,58 +286,34 @@ class QualityPatrolService:
 
         if dataset in _FACTOR_L3_DATASETS:
             reader = getattr(self._market_facade, _FACTOR_L3_READERS[dataset])
-            historical = reader(
-                start=start_date,
-                end=trade_date,
-                allow_experimental_data=True,
-            )
-            current = reader(
-                start=trade_date,
-                end=trade_date,
-                allow_experimental_data=True,
-            )
+            historical = reader(start=start_date, end=trade_date)
+            current = reader(start=trade_date, end=trade_date)
             return historical, current
 
         if dataset in _CAPITAL_L3_DATASETS:
             if self._capital_facade is None:
-                # check_dataset 已在入口拦截；此处防御重复判定
                 raise AppProcessError(
                     f"capital L3 reader requires capital_facade; dataset={dataset}"
                 )
             reader = getattr(self._capital_facade, _CAPITAL_L3_READERS[dataset])
-            historical = reader(
-                start=start_date,
-                end=trade_date,
-                allow_experimental_data=True,
-            )
-            current = reader(
-                start=trade_date,
-                end=trade_date,
-                allow_experimental_data=True,
-            )
+            historical = reader(start=start_date, end=trade_date)
+            current = reader(start=trade_date, end=trade_date)
             return historical, current
 
-        # end=trade_date 包含当日数据（与 current 重叠），这是预存行为。
-        # 引擎内部使用 historical 构建参考分布时需排除 current 行。
-        # 注: end=trade_date 前一天可避免参考分布污染，但需引擎侧同步调整，
-        # 暂保持当前行为以确保回测一致性。
         historical = self._market_facade.find_bars(
             instrument_ids=None,
             start=start_date,
             end=trade_date,
             market_wide=market_wide,
             asset_class=asset_class,
-            allow_experimental_data=True,
         )
 
-        # Fetch current data
         current = self._market_facade.find_bars(
             instrument_ids=None,
             start=trade_date,
             end=trade_date,
             market_wide=market_wide,
             asset_class=asset_class,
-            allow_experimental_data=True,
         )
 
         return historical, current
@@ -364,7 +362,6 @@ class QualityPatrolService:
             return self._market_facade.get_stock_status(
                 start=trade_date,
                 end=trade_date,
-                allow_experimental_data=True,
             )
         except Exception as error:
             logger.warning(
@@ -406,13 +403,8 @@ class QualityPatrolService:
         if self._alert_manager is None:
             return
         level = NotificationLevel.ERROR if issues else NotificationLevel.WARNING
-        self._alert_manager.send_alert(
-            template="dq_failure",
-            context={
-                "dataset": dataset,
-                "trade_date": trade_date,
-                "failed_rules": failed_rules,
-                "error_count": len(issues),
-            },
+        self._alert_manager.send_direct(
+            title=f"[Ditto DQ] {dataset} ({trade_date})",
+            body=f"Failed rules ({len(issues)}): {', '.join(failed_rules)}",
             level=level,
         )

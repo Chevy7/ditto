@@ -236,7 +236,7 @@ def test_fetch_ref_industry_member_fetches_historical_and_current(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -300,7 +300,7 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -453,7 +453,7 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -517,7 +517,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -526,7 +526,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -577,7 +577,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
     monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _Client)
     settings = DataSourceSettings(tushare_token="test-token")
     rows = _fetch_bootstrap_instruments(store, settings)
-    by_code = {r.ts_code: r.instrument_id for r in rows}
+    by_code = {r.vendor_code: r.instrument_id for r in rows}
     assert by_code["000001.SZ"] == 1_000_001
     assert by_code["000099.SZ"] == 1_000_002
     assert by_code["510999.SH"] == 2_000_002
@@ -601,7 +601,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -794,7 +794,7 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
         [
             InstrumentMasterRow(
                 instrument_id=2_000_002,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -881,7 +881,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001 + i,
-                ts_code=code,
+                vendor_code=code,
                 ticker=code.split(".")[0],
                 name=f"股{i}",
                 asset_class="stock",
@@ -931,7 +931,7 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="513010.SH",
+                vendor_code="513010.SH",
                 ticker="513010",
                 name="恒生科技ETF易方达",
                 asset_class="etf",

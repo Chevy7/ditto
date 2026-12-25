@@ -501,7 +501,7 @@ def test_validation_and_intraday_tca_statistical_integrity() -> None:
         IntradayTcaTradeInput(
             trade_id="t1",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="A",
             trade_date=d1,
             side="buy",
@@ -521,7 +521,7 @@ def test_validation_and_intraday_tca_statistical_integrity() -> None:
         IntradayTcaTradeInput(
             trade_id="t2",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="A",
             trade_date=d2,
             side="buy",

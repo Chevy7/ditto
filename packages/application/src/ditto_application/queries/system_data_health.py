@@ -1039,7 +1039,7 @@ class SystemDataHealthQueryService:
             a.instrument_id for a in anomalies if a.instrument_id is not None
         ]
         anomaly_tickers = (
-            self._reference_store.get_ts_codes_by_ids(anomaly_iids)
+            self._reference_store.get_tickers_by_ids(anomaly_iids)
             if anomaly_iids
             else {}
         )

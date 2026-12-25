@@ -62,7 +62,7 @@ def test_joint_cash_multi_strategy_netting_realizes_turnover_and_cost_savings() 
     )
 
     assert res.gross_turnover > res.net_turnover
-    assert res.netting_efficiency_pct > 70.0
+    assert res.netting_efficiency_ratio > 0.70
     assert res.netted_order_count < res.unnetted_order_count
     assert res.realized_netting_savings_cny > 3_000.0
     assert res.netted_total_cost_cny < res.unnetted_total_cost_cny

@@ -32,9 +32,8 @@ __all__ = [
 ]
 
 _ZERO = Decimal("0")
-_HUNDRED = Decimal("100")
 _MONEY_Q = Decimal("0.01")
-_PCT_Q = Decimal("0.01")
+_WEIGHT_Q = Decimal("0.000001")
 _RATIO_Q = Decimal("0.01")
 
 
@@ -75,8 +74,8 @@ class IndustryConcentrationItem:
     industry: str
     pre_buy_value: Decimal
     post_buy_value: Decimal
-    pre_buy_weight_pct: Decimal
-    post_buy_weight_pct: Decimal
+    pre_buy_weight: Decimal
+    post_buy_weight: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,15 +89,15 @@ class PreTrade1RResult:
     raw_shares: int
     suggested_shares: int
     notional_amount: Decimal
-    position_weight_pct: Decimal
+    position_weight: Decimal
     risk_1r: Decimal
-    actual_risk_pct: Decimal
+    actual_risk_rate: Decimal
     reward_risk_ratio: Decimal | None
     capped_by_cash: bool
     capped_by_weight: bool
     instrument_industry: str
-    pre_buy_industry_weight_pct: Decimal
-    post_buy_industry_weight_pct: Decimal
+    pre_buy_industry_weight: Decimal
+    post_buy_industry_weight: Decimal
     post_buy_industry_breakdown: tuple[IndustryConcentrationItem, ...]
 
 
@@ -197,9 +196,9 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
     shares_dec = Decimal(suggested_shares)
 
     notional_amount = _q(shares_dec * entry_price, _MONEY_Q)
-    position_weight_pct = _q((notional_amount / total_capital) * _HUNDRED, _PCT_Q)
+    position_weight = _q(notional_amount / total_capital, _WEIGHT_Q)
     risk_1r = _q(shares_dec * risk_per_share, _MONEY_Q)
-    actual_risk_pct = _q((risk_1r / total_capital) * _HUNDRED, _PCT_Q)
+    actual_risk_rate = _q(risk_1r / total_capital, _WEIGHT_Q)
     reward_risk_ratio = (
         _q((target_price - entry_price) / risk_per_share, _RATIO_Q)
         if target_price is not None
@@ -224,17 +223,17 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
                 industry=ind,
                 pre_buy_value=pre_v,
                 post_buy_value=post_v,
-                pre_buy_weight_pct=_q((pre_v / total_capital) * _HUNDRED, _PCT_Q),
-                post_buy_weight_pct=_q((post_v / total_capital) * _HUNDRED, _PCT_Q),
+                pre_buy_weight=_q(pre_v / total_capital, _WEIGHT_Q),
+                post_buy_weight=_q(post_v / total_capital, _WEIGHT_Q),
             )
         )
     pre_ind_w = _q(
-        (pre_industry_values.get(industry, _ZERO) / total_capital) * _HUNDRED,
-        _PCT_Q,
+        pre_industry_values.get(industry, _ZERO) / total_capital,
+        _WEIGHT_Q,
     )
     post_ind_w = _q(
-        (post_industry_values.get(industry, _ZERO) / total_capital) * _HUNDRED,
-        _PCT_Q,
+        post_industry_values.get(industry, _ZERO) / total_capital,
+        _WEIGHT_Q,
     )
     return PreTrade1RResult(
         lot_step=lot_step,
@@ -244,15 +243,15 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
         raw_shares=raw_by_risk,
         suggested_shares=suggested_shares,
         notional_amount=notional_amount,
-        position_weight_pct=position_weight_pct,
+        position_weight=position_weight,
         risk_1r=risk_1r,
-        actual_risk_pct=actual_risk_pct,
+        actual_risk_rate=actual_risk_rate,
         reward_risk_ratio=reward_risk_ratio,
         capped_by_cash=capped_by_cash,
         capped_by_weight=capped_by_weight,
         instrument_industry=industry,
-        pre_buy_industry_weight_pct=pre_ind_w,
-        post_buy_industry_weight_pct=post_ind_w,
+        pre_buy_industry_weight=pre_ind_w,
+        post_buy_industry_weight=post_ind_w,
         post_buy_industry_breakdown=tuple(breakdown),
     )
 

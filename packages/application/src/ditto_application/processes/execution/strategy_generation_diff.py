@@ -340,7 +340,7 @@ def _diff_holdings(
             continue
         diff_item = GenerationDiffItem(
             instrument_id=iid,
-            ticker=ref.ts_code,
+            ticker=ref.ticker,
             name=ref.name,
             industry=ref.industry,
             original_weight=round(orig_w, 6),

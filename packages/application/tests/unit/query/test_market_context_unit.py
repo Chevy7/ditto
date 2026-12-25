@@ -27,7 +27,7 @@ from ditto_features.market_context.service import MarketRegimeService
 def _snapshot(dataset_id: str, snapshot_id: str) -> DatasetSnapshot:
     return DatasetSnapshot(
         dataset_id=dataset_id,
-        dataset_version="lake-v2",
+        dataset_version="lake",
         source_snapshot_ids=(snapshot_id,),
         created_at=datetime(2026, 8, 31, 8, tzinfo=UTC),
     )
@@ -39,8 +39,8 @@ def _context() -> PITQueryContext:
         knowledge_cutoff=datetime(2026, 8, 31, 9, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 8, 30, tzinfo=UTC),
         source_snapshots=(
-            _snapshot("equity_daily", "lake-v2:equity_daily:gen-1"),
-            _snapshot("macro_us_fred", "lake-v2:macro_us_fred:gen-1"),
+            _snapshot("equity_daily", "lake:equity_daily:gen-1"),
+            _snapshot("macro_us_fred", "lake:macro_us_fred:gen-1"),
         ),
     )
 
@@ -142,7 +142,7 @@ def test_query_rejects_source_context_or_snapshot_drift() -> None:
         facts,
         regime_input=replace(
             facts.regime_input,
-            source_snapshot_ids=("lake-v2:equity_daily:other",),
+            source_snapshot_ids=("lake:equity_daily:other",),
         ),
     )
 
@@ -204,9 +204,9 @@ def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
         knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
         source_snapshot_ids=(
-            "lake-v2:equity_daily:gen-a",
-            "lake-v2:equity_daily:gen-b",
-            "lake-v2:macro_us_fred:gen-c",
+            "lake:equity_daily:gen-a",
+            "lake:equity_daily:gen-b",
+            "lake:macro_us_fred:gen-c",
         ),
     )
 
@@ -219,10 +219,10 @@ def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
         "macro_us_fred",
     ]
     assert context.source_snapshots[0].source_snapshot_ids == (
-        "lake-v2:equity_daily:gen-a",
-        "lake-v2:equity_daily:gen-b",
+        "lake:equity_daily:gen-a",
+        "lake:equity_daily:gen-b",
     )
-    assert context.source_snapshots[0].dataset_version == "lake-v2"
+    assert context.source_snapshots[0].dataset_version == "lake"
 
 
 @pytest.mark.pit
@@ -232,7 +232,7 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     lake_market.catalog_store.get_watermark.side_effect = lambda key: (
         object() if key in {"eq_bar_daily", "idx_bar_daily"} else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
+    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -248,8 +248,8 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     assert result == "market-context-view"
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == (
-        "lake-v2:eq_bar_daily:gen-1",
-        "lake-v2:idx_bar_daily:gen-1",
+        "lake:eq_bar_daily:gen-1",
+        "lake:idx_bar_daily:gen-1",
     )
 
 
@@ -264,8 +264,8 @@ def test_facade_fails_closed_for_duplicate_snapshot_ids() -> None:
                 knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
                 publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
                 source_snapshot_ids=(
-                    "lake-v2:equity_daily:gen-1",
-                    "lake-v2:equity_daily:gen-1",
+                    "lake:equity_daily:gen-1",
+                    "lake:equity_daily:gen-1",
                 ),
             )
         )
@@ -332,7 +332,7 @@ def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
         if key in {"eq_bar_daily", "idx_bar_daily"}
         else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
+    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)

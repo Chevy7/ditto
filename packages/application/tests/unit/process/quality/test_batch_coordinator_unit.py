@@ -347,13 +347,9 @@ def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues(
 
     assert result.total_issues == 1
     assert result.alert_count == 1
-    alert_manager.send_alert.assert_called_once()
-    assert alert_manager.send_alert.call_args.kwargs["context"] == {
-        "dataset": "batch",
-        "trade_date": "2026-07-16",
-        "failed_rules": ["price_outlier"],
-        "error_count": 1,
-    }
+    alert_manager.send_direct.assert_called_once()
+    assert "price_outlier" in alert_manager.send_direct.call_args.kwargs["body"]
+    assert "2026-07-16" in alert_manager.send_direct.call_args.kwargs["title"]
     anomalies = store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "price_outlier"

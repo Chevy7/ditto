@@ -13,7 +13,7 @@ from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
 )
 from ditto_apps.registry.infra.init_providers import (
-    R4RiskSchemaInitProvider,
+    RiskSchemaInitProvider,
     WorkstationDbInitProvider,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -109,7 +109,7 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     )
     workstation_db_path = settings.resolved_workstation_sqlite_path
     coordinator.register(WorkstationDbInitProvider(db_path=workstation_db_path))
-    coordinator.register(R4RiskSchemaInitProvider(db_path=workstation_db_path))
+    coordinator.register(RiskSchemaInitProvider(db_path=workstation_db_path))
     coordinator.initialize(scope=InitScope.STARTUP, data_root=root)
 
     ReferenceStore(root)

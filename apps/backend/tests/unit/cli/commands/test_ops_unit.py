@@ -317,15 +317,14 @@ class TestDQCommand:
     def test_dq_multiple_datasets(
         self, runner: CliRunner, mocker: MockerFixture
     ) -> None:
-        """测试检查多个核心数据集 (默认行为)。"""
+        """测试检查多个核心数据集 (默认行为: C0 三表)。"""
         mock_patrol = MagicMock()
         mock_patrol.check_dataset.side_effect = [
-            _make_l3_check_result("etf_daily", "2026-04-14", passed=True),
             _make_l3_check_result(
-                "stock_daily", "2026-04-14", passed=False, issue_count=2
+                "eq_bar_daily", "2026-04-14", passed=False, issue_count=2
             ),
-            _make_l3_check_result("index_daily", "2026-04-14", passed=True),
-            _make_l3_check_result("adj_factor", "2026-04-14", passed=True),
+            _make_l3_check_result("etf_bar_daily", "2026-04-14", passed=True),
+            _make_l3_check_result("idx_bar_daily", "2026-04-14", passed=True),
         ]
         container = _mock_container_for_patrol(mock_patrol)
         mocker.patch(CONTAINER_PATH, return_value=container)
@@ -333,12 +332,11 @@ class TestDQCommand:
         result = runner.invoke(app, ["ops", "dq", "2026-04-14"])
 
         assert result.exit_code == 0
-        assert "etf_daily" in result.output
-        assert "stock_daily" in result.output
-        assert "index_daily" in result.output
-        assert "adj_factor" in result.output
-        assert "3/4" in result.output  # 3 passed out of 4
-        assert mock_patrol.check_dataset.call_count == 4
+        assert "eq_bar_daily" in result.output
+        assert "etf_bar_daily" in result.output
+        assert "idx_bar_daily" in result.output
+        assert "2/3" in result.output
+        assert mock_patrol.check_dataset.call_count == 3
 
     def test_dq_with_json_flag(self, runner: CliRunner, mocker: MockerFixture) -> None:
         """测试 DQ --json 格式输出。"""

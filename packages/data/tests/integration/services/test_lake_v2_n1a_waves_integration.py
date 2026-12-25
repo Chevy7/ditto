@@ -92,7 +92,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -102,7 +102,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -112,7 +112,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_003,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="万科A",
                 asset_class="stock",
@@ -122,7 +122,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -202,7 +202,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
         namechange=pl.DataFrame(),
     )
 
-    ts_by_id = ref_store.get_ts_codes_by_ids(frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_code = {ts_by_id[int(row["instrument_id"])]: row for row in frame.to_dicts()}
     assert set(by_code) == {"000001.SZ", "600519.SH", "000002.SZ"}
     assert by_code["000001.SZ"]["is_suspended"] is True
@@ -618,7 +618,7 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     imp_div = div_dq.frame.filter(pl.col("stage") == "实施")
     assert imp_div.height == 1
     assert (
-        ref_store.get_ts_codes_by_ids(imp_div["instrument_id"].to_list())[
+        ref_store.get_tickers_by_ids(imp_div["instrument_id"].to_list())[
             int(imp_div["instrument_id"][0])
         ]
         == "510300.SH"
@@ -684,7 +684,7 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     )
     assert wt_dq.status == "ready"
     assert wt_dq.frame.height == 2
-    ts_by_id = ref_store.get_ts_codes_by_ids(wt_dq.frame["instrument_id"].to_list())
+    ts_by_id = ref_store.get_tickers_by_ids(wt_dq.frame["instrument_id"].to_list())
     wt_by_code = {
         ts_by_id[int(iid)]: float(w)
         for iid, w in zip(

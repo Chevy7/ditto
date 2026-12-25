@@ -297,7 +297,7 @@ class BacktestDivergenceQueryService:
                     continue
                 meta = inst_meta.get(iid)
                 sym = (
-                    meta.ts_code
+                    meta.vendor_code
                     if meta is not None
                     else (var_syms.get(iid) or base_syms.get(iid))
                 )
@@ -308,7 +308,7 @@ class BacktestDivergenceQueryService:
                         symbol=sym,
                         name=meta.name if meta is not None else None,
                         return_impact_pp=w_diff * ret * 100.0,
-                        weight_diff_pct=w_diff * 100.0,
+                        weight_diff=w_diff,
                     )
                 )
         return tuple(impacts)

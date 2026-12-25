@@ -152,7 +152,7 @@ class _StubLiveSource:
                 open_price=10.10,
                 high_price=10.30,
                 low_price=10.05,
-                change_pct=0.02,
+                change_rate=0.02,
                 volume_shares=250_000.0,
                 amount_cny=2_550_000.0,
                 inside_dish_shares=100_000.0,
@@ -172,7 +172,7 @@ class _StubLiveSource:
                 open_price=10.10,
                 high_price=10.15,
                 low_price=10.05,
-                change_pct=0.012,
+                change_rate=0.012,
                 volume_shares=200_000.0,
                 amount_cny=2_024_000.0,
                 inside_dish_shares=90_000.0,
@@ -206,7 +206,7 @@ class _StubLiveSource:
             open_price=10.10,
             open_volume_shares=100_000.0,
             open_amount_cny=1_010_000.0,
-            open_change_pct=0.01,
+            open_change_rate=0.01,
             series=(
                 LiveAuctionPoint(
                     "09:20:00", 9 * 3600 + 20 * 60, 10.05, 50_000.0, 5_000.0, 1
@@ -266,7 +266,7 @@ def _build_test_harness(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="PingAn",
                 asset_class="stock",

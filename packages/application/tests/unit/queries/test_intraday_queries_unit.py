@@ -173,7 +173,7 @@ class _SpyLiveSource:
             open_price=10.1,
             open_volume_shares=100_000.0,
             open_amount_cny=1_010_000.0,
-            open_change_pct=0.01,
+            open_change_rate=0.01,
             series=(
                 LiveAuctionPoint(
                     "09:20:00", 9 * 3600 + 20 * 60, 10.02, 50_000.0, 5_000.0, 1
@@ -230,7 +230,7 @@ def _seed_lake_and_store(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="PingAn",
                 asset_class="stock",
@@ -240,7 +240,7 @@ def _seed_lake_and_store(
             ),
             InstrumentMasterRow(
                 instrument_id=202,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="HS300ETF",
                 asset_class="etf",
@@ -674,7 +674,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         open_price=10.90,  # ATR ~ 0.40 -> Gap_ATR = 2.25 > 1.5!
         open_volume_shares=300_000.0,
         open_amount_cny=3_270_000.0,
-        open_change_pct=0.09,
+        open_change_rate=0.09,
         series=(),
         scale_normalized=1.0,
         frozen=False,
@@ -687,7 +687,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         open_price=10.90,
         high_price=10.90,
         low_price=10.90,
-        change_pct=0.09,
+        change_rate=0.09,
         volume_shares=300_000.0,
         amount_cny=3_270_000.0,
         inside_dish_shares=0.0,
@@ -703,7 +703,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         open_price=9.9,
         high_price=10.0,
         low_price=9.4,
-        change_pct=-0.06,
+        change_rate=-0.06,
         volume_shares=100_000.0,
         amount_cny=950_000.0,
         inside_dish_shares=60_000.0,
@@ -717,7 +717,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         open_price=4.05,
         high_price=4.16,
         low_price=4.04,
-        change_pct=0.032,
+        change_rate=0.032,
         volume_shares=500_000.0,
         amount_cny=2_050_000.0,
         inside_dish_shares=200_000.0,
@@ -743,7 +743,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
                 EodSignalItem(
                     signal_id="sig-1",
                     instrument_id=101,
-                    ts_code="000001.SZ",
+                    ticker="000001.SZ",
                     name="PingAn",
                     direction="buy",
                     target_weight=0.1,
@@ -763,7 +763,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         trade_date=date(2026, 12, 11),
     )
     assert len(anomalies) == 1
-    assert anomalies[0].ts_code == "000001.SZ"
+    assert anomalies[0].ticker == "000001.SZ"
     assert anomalies[0].gap_atr is not None
     assert anomalies[0].gap_atr > 1.5
 
@@ -821,7 +821,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         trade_date=date(2026, 12, 11),
     )
     assert len(breaches) == 1
-    assert breaches[0].ts_code == "000001.SZ"
+    assert breaches[0].ticker == "000001.SZ"
     assert breaches[0].last_price == pytest.approx(9.40)
     assert breaches[0].stop_price == pytest.approx(9.50)
 
@@ -831,7 +831,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         targets=[
             WatchlistEntryTarget(
                 instrument_id=202,
-                ts_code="510300.SH",
+                ticker="510300.SH",
                 name="HS300ETF",
                 entry_price=4.10,
                 direction="above",
@@ -839,7 +839,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
         ],
     )
     assert len(breakouts) == 1
-    assert breakouts[0].ts_code == "510300.SH"
+    assert breakouts[0].ticker == "510300.SH"
 
     # Ops prune + health diagnostics
     bar_store = IntradayBarCacheStore(

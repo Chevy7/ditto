@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: f57fdbdc69d36df8bafb6728f4b9ed42bd341b51792775710b8af3df66a1a40d
+ * Schema SHA-256: 7186d60dc9d1fb3069e2c80df3a9afa4603d04439aef29b167d59c70c9196fad
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1029,22 +1029,7 @@ export interface paths {
         put?: never;
         /**
          * Post Indicators
-         * @description 查询宏观指标数据（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-         *
-         *     macro_indicators 为 partial 覆盖（见 GET /datasets/coverage）；空结果
-         *     与不覆盖经覆盖注册表区分，受限研究不包装为严格 PIT.
-         *
-         *     Args:
-         *         query: 查询参数
-         *             - indicators: 指标 ID 或代码列表 (可选)
-         *             - start_date: 开始日期 (可选)
-         *             - end_date: 结束日期 (可选)
-         *             - category: 类别过滤 (economic/interest_rate/exchange_rate/money_supply)
-         *             - frequency: 频率过滤 (daily/monthly/quarterly)
-         *         facade: MacroQueryFacade 依赖注入
-         *
-         *     Returns:
-         *         APIResponse 包含宏观指标数据列表
+         * @description 查询宏观指标数据（latest_available：库内现存行，#628 标注）。
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -1064,17 +1049,7 @@ export interface paths {
         };
         /**
          * Get Indicators Metadata
-         * @description 获取指标元数据列表.
-         *
-         *     Args:
-         *         facade: MacroQueryFacade 依赖注入
-         *         start_date: 开始日期 (YYYY-MM-DD)
-         *         end_date: 结束日期 (YYYY-MM-DD)
-         *         category: 类别过滤 (可选)
-         *         allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-         *
-         *     Returns:
-         *         APIResponse 包含宏观指标数据列表
+         * @description 获取指标元数据列表。
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -1375,28 +1350,6 @@ export interface paths {
         get: operations["markets_get_universe_members"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/markets/watchlist/import-legacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Import Legacy Watchlist
-         * @description Idempotently migrate browser localStorage watchlist items into SQLite.
-         *
-         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
-         */
-        post: operations["markets_import_legacy_watchlist"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4719,18 +4672,6 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[ImportLegacyWatchlistResponse] */
-        APIResponse_ImportLegacyWatchlistResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["ImportLegacyWatchlistResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
         /** APIResponse[IndicatorSeriesResponse] */
         APIResponse_IndicatorSeriesResponse_: {
             /** @description 响应数据 */
@@ -7456,7 +7397,7 @@ export interface components {
              * Purpose
              * @enum {string}
              */
-            purpose: "historical_reconstruction" | "limited_historical_research" | "strict_snapshot_replay" | "unclassified";
+            purpose: "ordinary_backtest" | "limited_historical_research" | "strict_snapshot_replay" | "unclassified";
             /**
              * Reason
              * @default
@@ -7754,12 +7695,41 @@ export interface components {
             var_value: null;
         };
         /**
+         * BatchUpsertWatchlistItemRequest
+         * @description One watchlist item entry for batch upsert and sort-order persistence.
+         */
+        BatchUpsertWatchlistItemRequest: {
+            /** Instrument Id */
+            instrument_id: number;
+            /**
+             * Invalidation Condition
+             * @default
+             */
+            invalidation_condition: string;
+            /** Planned Entry */
+            planned_entry?: number | null;
+            /** Planned Stop */
+            planned_stop?: number | null;
+            /** Planned Target */
+            planned_target?: number | null;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Thesis
+             * @default
+             */
+            thesis: string;
+        };
+        /**
          * BatchUpsertWatchlistRequest
          * @description Batch upsert / sort-order update for watchlist items.
          */
         BatchUpsertWatchlistRequest: {
             /** Items */
-            items: components["schemas"]["ImportLegacyWatchlistItemRequest"][];
+            items: components["schemas"]["BatchUpsertWatchlistItemRequest"][];
         };
         /**
          * BenchmarkNavResponse
@@ -12971,55 +12941,6 @@ export interface components {
          */
         ImpactModel: "none" | "volume_share" | "square_root";
         /**
-         * ImportLegacyWatchlistItemRequest
-         * @description One browser ``localStorage`` watchlist item for idempotent migration.
-         */
-        ImportLegacyWatchlistItemRequest: {
-            /** Instrument Id */
-            instrument_id: number;
-            /**
-             * Invalidation Condition
-             * @default
-             */
-            invalidation_condition: string;
-            /** Planned Entry */
-            planned_entry?: number | null;
-            /** Planned Stop */
-            planned_stop?: number | null;
-            /** Planned Target */
-            planned_target?: number | null;
-            /**
-             * Sort Order
-             * @default 0
-             */
-            sort_order: number;
-            /**
-             * Thesis
-             * @default
-             */
-            thesis: string;
-        };
-        /**
-         * ImportLegacyWatchlistRequest
-         * @description Payload for idempotent browser ``localStorage`` -> SQLite migration.
-         */
-        ImportLegacyWatchlistRequest: {
-            /** Items */
-            items?: components["schemas"]["ImportLegacyWatchlistItemRequest"][];
-        };
-        /**
-         * ImportLegacyWatchlistResponse
-         * @description Receipt of idempotent legacy watchlist import.
-         */
-        ImportLegacyWatchlistResponse: {
-            /** Imported Count */
-            imported_count: number;
-            /** Items */
-            items: components["schemas"]["WatchlistItemResponse"][];
-            /** Skipped Count */
-            skipped_count: number;
-        };
-        /**
          * ImportManualCsvRequest
          * @description Idempotent broker statement CSV/TSV/Tonghuashun import request.
          */
@@ -13109,12 +13030,6 @@ export interface components {
          *         frequency: 频率过滤 (可选)
          */
         IndicatorRequest: {
-            /**
-             * Allow Experimental Data
-             * @description 显式允许 experimental 数据集进入研究态查询
-             * @default false
-             */
-            allow_experimental_data: boolean;
             /** @description 类别过滤 */
             category?: components["schemas"]["MacroCategory"] | null;
             /**
@@ -25671,8 +25586,6 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description 日内时相 */
                 phase?: components["schemas"]["QueryPhase"];
-                /** @description 显式允许 experimental 数据集进入研究态查询 */
-                allow_experimental_data?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -25787,8 +25700,6 @@ export interface operations {
                 period?: "daily" | "weekly" | "monthly";
                 /** @description 复权类型 (none/qfq/hfq) */
                 adjustment?: components["schemas"]["Adjustment"];
-                /** @description 显式允许 experimental 数据集 */
-                allow_experimental_data?: boolean;
                 /** @description PIT 观察截止日期 (YYYY-MM-DD) */
                 as_of_date?: string | null;
                 /** @description 日内时相 */
@@ -26129,8 +26040,6 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description 日内时相 */
                 phase?: components["schemas"]["QueryPhase"];
-                /** @description 显式允许 experimental 数据集进入研究态查询 */
-                allow_experimental_data?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -26243,8 +26152,6 @@ export interface operations {
                 end_date?: string | null;
                 /** @description 复权类型 (none/qfq/hfq) */
                 adjustment?: components["schemas"]["Adjustment"];
-                /** @description 显式允许 experimental 数据集 */
-                allow_experimental_data?: boolean;
                 /** @description MA 窗口列表, 默认 [5, 20, 60] */
                 ma_windows?: number[] | null;
                 /** @description 叠加类别列表 (ma/donchian/macd/rsi/atr) */
@@ -28305,8 +28212,6 @@ export interface operations {
                 end_date: string;
                 /** @description 类别过滤 */
                 category?: string | null;
-                /** @description 显式允许 experimental 数据集进入研究态查询 */
-                allow_experimental_data?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -30124,112 +30029,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_list_MemberResponse__"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    markets_import_legacy_watchlist: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ImportLegacyWatchlistRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_ImportLegacyWatchlistResponse_"];
                 };
             };
             /** @description Bad request */

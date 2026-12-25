@@ -53,6 +53,7 @@ from ditto_data.sources.protocols import (
     FuyaoEmergencySourcePort,
     YahooChartClientPort,
 )
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.adapters.futures_basis import (
     FuturesBasisTushareAdapter,
 )
@@ -611,7 +612,7 @@ def _fetch_tushare_global_indices(
             client,
             "index_global",
             "ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg",
-            ts_code=code,
+            extra_params=tushare_code_params(code),
             start_date=start_date.strftime("%Y%m%d"),
             end_date=end_date.strftime("%Y%m%d"),
         )
@@ -782,7 +783,7 @@ def fetch_index_daily_range(
             "ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg",
             start_date=start_date,
             end_date=end_date,
-            extra_params={"ts_code": code},
+            extra_params=tushare_code_params(code),
         )
         if not raw.is_empty():
             if "ts_code" not in raw.columns:
@@ -853,7 +854,7 @@ def fetch_index_valuation_range(
             + "turnover_rate,turnover_rate_f",
             start_date=start_date,
             end_date=end_date,
-            extra_params={"ts_code": code},
+            extra_params=tushare_code_params(code),
         )
         if not raw.is_empty():
             if "ts_code" not in raw.columns:
@@ -936,7 +937,7 @@ def _prepare_spot_index_for_basis(
         .unique()
         .to_list()
     ]
-    id_to_code = reference_store.get_ts_codes_by_ids(ids)
+    id_to_code = reference_store.get_tickers_by_ids(ids)
     if not id_to_code:
         return spot_index_daily
     map_df = pl.DataFrame(
@@ -1047,7 +1048,7 @@ def derive_index_futures_basis_from_cn_bars(
         int(i)
         for i in fut_cn_bars.get_column("instrument_id").drop_nulls().unique().to_list()
     ]
-    product_by_id = reference_store.get_ts_codes_by_ids(ids)
+    product_by_id = reference_store.get_tickers_by_ids(ids)
     adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
     spot_for_adapter = _prepare_spot_index_for_basis(spot_index_daily, reference_store)
     raw = adapter.derive_basis_from_cn_bars(

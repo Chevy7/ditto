@@ -163,7 +163,7 @@ def compute_tracking_error(
 def compute_total_return_tracking(
     fund_levels: list[float], benchmark_levels: list[float]
 ) -> tuple[float, float]:
-    """Cumulative return difference and annualized sample tracking error, in percent."""
+    """Cumulative return difference and annualized sample tracking error (0..1 rate)."""
     minimum_levels = 3
     if len(fund_levels) != len(benchmark_levels) or len(fund_levels) < minimum_levels:
         raise ValueError("aligned total-return levels require at least three dates")
@@ -174,10 +174,13 @@ def compute_total_return_tracking(
         raise ValueError("total-return levels must be positive and finite")
     fund_returns = [right / left - 1 for left, right in pairwise(fund_levels)]
     benchmark_returns = [right / left - 1 for left, right in pairwise(benchmark_levels)]
-    deviation = 100 * (
+    deviation = (
         fund_levels[-1] / fund_levels[0] - benchmark_levels[-1] / benchmark_levels[0]
     )
-    error = compute_tracking_error(fund_returns, benchmark_returns, len(fund_returns))
+    error_pct = compute_tracking_error(
+        fund_returns, benchmark_returns, len(fund_returns)
+    )
+    error = error_pct / 100.0 if error_pct is not None else None
     if error is None or not math.isfinite(deviation) or not math.isfinite(error):
         raise ValueError("total-return result must be finite")
     return deviation, error

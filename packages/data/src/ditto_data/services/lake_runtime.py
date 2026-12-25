@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
+import httpx
 import polars as pl
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
@@ -69,6 +70,9 @@ from ditto_data.sources.protocols import (
     SourceRegistryPort,
 )
 from ditto_data.sources.registry import SourceRegistry
+from ditto_data.sources.tushare import (
+    probe_tushare_points as _source_probe_tushare_points,
+)
 from ditto_data.sources.tushare.client import (
     TushareClient,
     observe_tushare_field_omissions,
@@ -105,6 +109,7 @@ __all__ = [
     "build_weekly_dual_source_auditor",
     "fetch_c0_bars_eltdx_emergency",
     "get_upstream_transport_telemetry",
+    "probe_tushare_points",
     "refresh_instrument_master_and_aliases",
     "refresh_trading_calendar",
     "register_upstream_circuit_open_listener",
@@ -389,9 +394,9 @@ class _SettingsBoundRefetcher:
         self._ts_settings = ts_settings
         self._builder = builder
 
-    def __call__(self, ts_code: str) -> pl.DataFrame:
+    def __call__(self, ticker: str) -> pl.DataFrame:
         with _borrow_tushare_client(self._ts_settings) as client:
-            return self._builder(client)(ts_code)
+            return self._builder(client)(ticker)
 
     def refetch_batch(self, ts_codes: Sequence[str]) -> dict[str, pl.DataFrame]:
         with _borrow_tushare_client(self._ts_settings) as client:
@@ -880,3 +885,17 @@ def run_readonly_proxy_probe(
         )
         report: ProxyProbeReport = probe.run(probe_trade_date=probe_date or _today())
     return report.to_dict()
+
+
+def probe_tushare_points(
+    token: str,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = 8.0,
+) -> tuple[int | None, str | None]:
+    """Delegate Tushare points tier probe through the data service seam."""
+    return _source_probe_tushare_points(
+        token,
+        transport=transport,
+        timeout=timeout,
+    )

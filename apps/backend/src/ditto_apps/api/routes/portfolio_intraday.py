@@ -164,7 +164,7 @@ async def get_portfolio_review_intraday_tca(
                 TradeIntradayTcaResponse(
                     trade_id=t.trade_id,
                     instrument_id=t.instrument_id,
-                    ticker=t.ts_code,
+                    ticker=t.ticker,
                     name=t.name,
                     trade_date=t.trade_date.isoformat(),
                     side=t.side,
@@ -268,7 +268,7 @@ async def post_portfolio_signals_pre_open_check(
             items=[
                 PreOpenCheckItemResponse(
                     instrument_id=row.instrument_id,
-                    ticker=row.ts_code,
+                    ticker=row.ticker,
                     name=row.name,
                     side=row.side,
                     planned_order_cny=row.planned_order_cny,

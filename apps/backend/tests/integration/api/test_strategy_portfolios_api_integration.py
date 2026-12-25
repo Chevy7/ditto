@@ -66,7 +66,7 @@ def _seed_lake(state_root: Path) -> list[date]:
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"60000{i}.SH",
+            vendor_code=f"60000{i}.SH",
             ticker=f"60000{i}",
             name=f"Stock{i}",
             asset_class="stock",
@@ -258,7 +258,8 @@ def _build_asgi_test_app(
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
     monkeypatch.setenv("SQLITE_PATH", str(state / "metadata" / "metadata.sqlite"))
     monkeypatch.setenv(
-        "DITTO_TRADING_SQLITE_PATH", str(state / "trading" / "trading.sqlite")
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        str(state / "workstation" / "workstation.sqlite"),
     )
     monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "http://127.0.0.1:9/disabled")
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
@@ -307,7 +308,7 @@ async def _seed_offsetting_packages(
         return EodSignalItem(
             signal_id=f"sig:{sid}:{d_str}:{iid}",
             instrument_id=iid,
-            ts_code=f"60000{iid}.SH",
+            ticker=f"60000{iid}.SH",
             name=f"Stock{iid}",
             direction="buy" if w > 0 else "sell",
             target_weight=w,

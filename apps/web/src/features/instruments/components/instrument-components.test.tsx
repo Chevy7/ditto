@@ -88,7 +88,7 @@ describe("InstrumentChartView", () => {
 		expect(screen.getByTestId("chart-layout-mode")).toBeInTheDocument();
 		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		expect(screen.getByTestId("chart-复权-control")).toBeInTheDocument();
-		expect(screen.getByTestId("chart-experimental-toggle")).toBeInTheDocument();
+		expect(screen.queryByTestId("chart-experimental-toggle")).not.toBeInTheDocument();
 	});
 
 	it("回测下钻上下文：定位 marker + as_of 水位线 + drill-focus 状态条", async () => {
@@ -228,7 +228,7 @@ describe("InstrumentChartView", () => {
 		await screen.findByTestId("cockpit-stub");
 		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		await user.click(screen.getByRole("button", { name: "前复权" }));
-		await screen.findByText(/复权：qfq · 实验性研究数据：关/);
+		await screen.findByText(/复权：qfq/);
 	});
 
 	it("休市后旧价格日不被浏览器自然日误判为 stale", async () => {

@@ -228,10 +228,8 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
         )
     )
     assert "test_openapi_conformance.py" not in ac_s
-    assert "tooling.release.compatibility_policy" in _cmd(
-        tasks["cohort-compatibility-check"]
-    )
-    assert "cohort-compatibility-check" in _deps(tasks["check-contract"])
+    assert "cohort-compatibility-check" not in tasks
+    assert not (ROOT / "contracts/cohorts").exists()
     assert jobs["web-shards"]["strategy"]["matrix"]["index"] == [1, 2, 3]
     ws_s = str(jobs["web-shards"]["steps"])
     assert all(
@@ -933,10 +931,8 @@ def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> N
         "ditto_apps/registry/infra/workstation_v7_schema.sql",
     }.isdisjoint(names)
     tdir = ROOT / "apps/backend/src/ditto_apps/registry/infra/notification_templates"
-    j2 = {
-        p.relative_to(ROOT / "apps/backend/src").as_posix() for p in tdir.glob("*.j2")
-    }
-    assert (len(j2) >= 10, j2 <= names) == (True, True)
+    assert not tdir.exists()
+    assert not [name for name in names if name.endswith(".j2")]
 
 
 def test_dockerfile_compose_digests_codeowners_and_renovate_scanners() -> None:

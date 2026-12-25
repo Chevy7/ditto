@@ -452,7 +452,7 @@ def _verify_web_artifact_metadata(
         raise ArtifactGateError("Web artifact tar unreadable") from err
     doc = _json_obj(payload, "Web build metadata")
     ok = (
-        _META_REQ <= set(doc) <= (_META_REQ | {"compatibilityPolicy"})
+        set(doc) == _META_REQ
         and doc["schema"] == "ditto.web-build-metadata"
         and type(doc["schemaVersion"]) is int
         and doc["schemaVersion"] == 1

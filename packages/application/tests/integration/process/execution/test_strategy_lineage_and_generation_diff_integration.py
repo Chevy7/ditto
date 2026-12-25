@@ -76,7 +76,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="AlphaBank",
                 asset_class="stock",
@@ -85,7 +85,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="BetaDev",
                 asset_class="stock",
@@ -94,7 +94,7 @@ def _seed_instruments(ref: ReferenceStore) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="GammaLiquor",
                 asset_class="stock",

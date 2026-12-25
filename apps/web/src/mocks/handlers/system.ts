@@ -391,7 +391,7 @@ export const systemHandlers: RequestHandler[] = [
 						dataset_key: "equity_adj_factor",
 						trade_date: "2026-10-15",
 						instrument_id: 1000001,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						severity: "L2_QUARANTINE_ROW",
 						rule_code: "ADJ_SUSPECT_JUMP",
 						reason: "非除权日复权因子跳变 1.4%",

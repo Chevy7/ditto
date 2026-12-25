@@ -11,7 +11,6 @@ from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._financial_history import read_financial_history
-from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.financial_indicators import financial_indicators_as_of
 
 __all__ = ["FundamentalQueryFacade"]
@@ -19,11 +18,6 @@ __all__ = ["FundamentalQueryFacade"]
 _BALANCE_SHEET_DATASET = "balance_sheet"
 _INCOME_STATEMENT_DATASET = "income_statement"
 _CASH_FLOW_DATASET = "cash_flow"
-_DIVIDEND_DATASET = "dividend"
-_CORPORATE_ACTIONS_DATASET = "corporate_actions"
-_FINANCIAL_INDICATOR_DATASET = "fina_indicator"
-_EARNINGS_EXPRESS_DATASET = "earnings_express"
-_EARNINGS_FORECAST_DATASET = "earnings_forecast"
 
 
 class FundamentalQueryFacade:
@@ -49,14 +43,9 @@ class FundamentalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame | None:
         """查询 PIT 合并资产负债表（``equity_financial_raw``）。"""
-        self._assert_dataset_allowed(
-            _BALANCE_SHEET_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._statement(
             _BALANCE_SHEET_DATASET,
             instrument_id,
@@ -68,14 +57,9 @@ class FundamentalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame | None:
         """查询 PIT 合并利润表（``equity_financial_raw``）。"""
-        self._assert_dataset_allowed(
-            _INCOME_STATEMENT_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._statement(
             _INCOME_STATEMENT_DATASET,
             instrument_id,
@@ -87,14 +71,9 @@ class FundamentalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame | None:
         """查询 PIT 合并现金流量表（``equity_financial_raw``）。"""
-        self._assert_dataset_allowed(
-            _CASH_FLOW_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._statement(
             _CASH_FLOW_DATASET,
             instrument_id,
@@ -128,14 +107,9 @@ class FundamentalQueryFacade:
         instrument_id: int,
         as_of_date: date,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame | None:
         """查询 PIT 股息分红数据（``ref_dividend``）。"""
-        self._assert_dataset_allowed(
-            _DIVIDEND_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = clock or QueryClock.post_close(as_of_date)
         df = self._service.get_dividend(
             clock=effective_clock,
@@ -152,14 +126,9 @@ class FundamentalQueryFacade:
         end_date: date,
         as_of_date: date | None = None,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询 PIT 公司行动/分红送转数据（``ref_dividend``）。"""
-        self._assert_dataset_allowed(
-            _CORPORATE_ACTIONS_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = (
             clock
             if clock is not None
@@ -180,14 +149,9 @@ class FundamentalQueryFacade:
         end: str,
         as_of: str | None = None,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询 PIT 单季与 TTM 财务指标（``equity_financial_ttm``）。"""
-        self._assert_dataset_allowed(
-            _FINANCIAL_INDICATOR_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         effective_clock = (
             clock
             if clock is not None
@@ -221,14 +185,9 @@ class FundamentalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的业绩快报窗口读（``equity_earnings_events``）。"""
-        self._assert_dataset_allowed(
-            _EARNINGS_EXPRESS_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._earnings_events("express", source_ticker, start, end, clock=clock)
 
     def get_earnings_forecast(
@@ -237,14 +196,9 @@ class FundamentalQueryFacade:
         start: str,
         end: str,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """逐标的业绩预告窗口读（``equity_earnings_events``）。"""
-        self._assert_dataset_allowed(
-            _EARNINGS_FORECAST_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
         return self._earnings_events("forecast", source_ticker, start, end, clock=clock)
 
     def _earnings_events(
@@ -278,15 +232,3 @@ class FundamentalQueryFacade:
             else:
                 df = df.head(0)
         return df
-
-    def _assert_dataset_allowed(
-        self,
-        dataset_id: str,
-        *,
-        allow_experimental_data: bool,
-    ) -> None:
-        assert_query_datasets_allowed(
-            (dataset_id,),
-            allow_experimental_data=allow_experimental_data,
-            context=f"fundamental query {dataset_id}",
-        )

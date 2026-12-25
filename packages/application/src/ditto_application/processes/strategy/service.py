@@ -1214,26 +1214,28 @@ class ScreenerService:
             scored_panel = apply_factor_preprocessing(
                 evaluated, factor_col="score", config=pre_cfg
             )
-            # Attach ts_code and name from reference_store instrument_master
+            # Attach ticker and name from reference_store instrument_master
             inst_rows = self._reference_store.list_instruments()
             if inst_rows:
                 meta_df = pl.DataFrame(
                     [
                         {
                             "instrument_id": r.instrument_id,
-                            "ts_code": r.ts_code,
+                            "ticker": r.vendor_code,
                             "name": r.name,
                         }
                         for r in inst_rows
                     ],
                     schema={
                         "instrument_id": pl.Int64,
-                        "ts_code": pl.String,
+                        "ticker": pl.String,
                         "name": pl.String,
                     },
                 )
                 drop_cols = [
-                    c for c in ("ts_code", "name") if c in scored_panel.columns
+                    c
+                    for c in ("ticker", "ts_code", "name")
+                    if c in scored_panel.columns
                 ]
                 if drop_cols:
                     scored_panel = scored_panel.drop(drop_cols)

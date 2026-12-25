@@ -151,7 +151,7 @@ class TodayHoldingContributionView:
     """Per-holding reconciled pre-fee daily contribution for Today v2."""
 
     instrument_id: int
-    ts_code: str | None
+    ticker: str | None
     name: str | None
     prev_quantity: Decimal
     curr_quantity: Decimal
@@ -212,7 +212,7 @@ class WatchlistAlertView:
     """Latest PIT-visible quote and risk/move flags for one watchlist instrument."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     trade_date: date | None
@@ -858,8 +858,8 @@ class TodaySummaryQueryService:
         contrib_views = tuple(
             TodayHoldingContributionView(
                 instrument_id=int(c.instrument_id),
-                ts_code=(
-                    meta.ts_code
+                ticker=(
+                    meta.vendor_code
                     if (meta := meta_map.get(int(c.instrument_id))) is not None
                     else None
                 ),
@@ -1259,7 +1259,7 @@ class TodaySummaryQueryService:
             meta = meta_map.get(iid)
             bar = latest_bars.get(iid)
             ts_code = (
-                meta.ts_code
+                meta.vendor_code
                 if meta is not None
                 else (str(bar["ticker"]) if bar and bar.get("ticker") else str(iid))
             )
@@ -1268,7 +1268,7 @@ class TodaySummaryQueryService:
             alerts.append(
                 self._build_single_watchlist_alert(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     name=name,
                     asset_class=asset_class,
                     bar=bar,
@@ -1281,7 +1281,7 @@ class TodaySummaryQueryService:
     def _build_single_watchlist_alert(
         *,
         instrument_id: int,
-        ts_code: str,
+        ticker: str,
         name: str,
         asset_class: str,
         bar: dict[str, object] | None,
@@ -1293,7 +1293,7 @@ class TodaySummaryQueryService:
             flags.extend(sorted(extra_flags))
             return WatchlistAlertView(
                 instrument_id=instrument_id,
-                ts_code=ts_code,
+                ticker=ticker,
                 name=name,
                 asset_class=asset_class,
                 trade_date=None,
@@ -1355,7 +1355,7 @@ class TodaySummaryQueryService:
 
         return WatchlistAlertView(
             instrument_id=instrument_id,
-            ts_code=ts_code,
+            ticker=ticker,
             name=name,
             asset_class=asset_class,
             trade_date=td,

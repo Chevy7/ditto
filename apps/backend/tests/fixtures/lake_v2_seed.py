@@ -208,7 +208,7 @@ def register_fixture_instrument(
     asset = _asset_literal(reg.asset_class)
     row = InstrumentMasterRow(
         instrument_id=int(instrument_id),
-        ts_code=reg.source_ticker,
+        vendor_code=reg.source_ticker,
         ticker=reg.ticker,
         name=reg.name,
         asset_class=asset,
@@ -274,7 +274,7 @@ def lake_version_id(state_root: Path, dataset_key: str) -> str:
     gen = max(
         store.latest_generation_id(dataset_key), wm.lake_generation_id if wm else 0
     )
-    return f"lake-v2:{dataset_key}:gen-{max(gen, 1)}"
+    return f"lake:{dataset_key}:gen-{max(gen, 1)}"
 
 
 def record_fixture_watermark(
@@ -358,8 +358,8 @@ def _attach_identity(frame: pl.DataFrame, store: ReferenceStore) -> pl.DataFrame
     elif "ts_code" in frame.columns and "ticker" not in frame.columns:
         frame = frame.with_columns(pl.col("ts_code").alias("ticker"))
     instruments = store.list_instruments()
-    code_to_id = {row.ts_code: row.instrument_id for row in instruments}
-    id_to_code = {row.instrument_id: row.ts_code for row in instruments}
+    code_to_id = {row.vendor_code: row.instrument_id for row in instruments}
+    id_to_code = {row.instrument_id: row.vendor_code for row in instruments}
     if "instrument_id" not in frame.columns and "ticker" in frame.columns:
         frame = frame.with_columns(
             pl.col("ticker")
@@ -733,7 +733,7 @@ def _normalize_index_daily(frame: pl.DataFrame, store: ReferenceStore) -> pl.Dat
         return df
     if "instrument_id" not in df.columns and "index_code" in df.columns:
         instruments = store.list_instruments()
-        code_to_id = {row.ts_code: row.instrument_id for row in instruments}
+        code_to_id = {row.vendor_code: row.instrument_id for row in instruments}
         df = df.with_columns(
             pl.col("index_code")
             .cast(pl.String)
@@ -1185,8 +1185,8 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
         return lake_version_id(state_root, "etf_bar_daily")
     store = _ref_store(state_root)
     instruments = store.list_instruments()
-    code_to_id = {row.ts_code: row.instrument_id for row in instruments}
-    id_to_code = {row.instrument_id: row.ts_code for row in instruments}
+    code_to_id = {row.vendor_code: row.instrument_id for row in instruments}
+    id_to_code = {row.instrument_id: row.vendor_code for row in instruments}
     enriched = frame
     if "source_ticker" in enriched.columns and "ts_code" not in enriched.columns:
         enriched = enriched.with_columns(pl.col("source_ticker").alias("ts_code"))
@@ -1218,7 +1218,9 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
         replace_by_col=replace_col,
         merge=True,
     )
-    by_code = {row.ts_code: row for row in store.list_instruments(asset_class="etf")}
+    by_code = {
+        row.vendor_code: row for row in store.list_instruments(asset_class="etf")
+    }
     updated: list[InstrumentMasterRow] = []
     ordered = (
         enriched.sort("effective_from")
@@ -1248,7 +1250,7 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
             updated.append(
                 InstrumentMasterRow(
                     instrument_id=row.instrument_id,
-                    ts_code=row.ts_code,
+                    vendor_code=row.vendor_code,
                     ticker=row.ticker,
                     name=row.name,
                     asset_class=row.asset_class,

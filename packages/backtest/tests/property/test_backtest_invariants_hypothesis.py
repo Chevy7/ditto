@@ -462,7 +462,7 @@ def test_invariant_3_monotonic_cost_drag_across_commission_impact_and_capital(
             max_adv_participation=0.0,
         ),
     )
-    assert r_c2.cost_drag_pct > r_c1.cost_drag_pct
+    assert r_c2.cost_drag_rate > r_c1.cost_drag_rate
     assert r_c2.total_return < r_c1.total_return
 
     # 3b. Square-root impact_y monotonicity
@@ -491,7 +491,7 @@ def test_invariant_3_monotonic_cost_drag_across_commission_impact_and_capital(
         ),
     )
     assert r_y2.total_slippage > r_y1.total_slippage
-    assert r_y2.cost_drag_pct > r_y1.cost_drag_pct
+    assert r_y2.cost_drag_rate > r_y1.cost_drag_rate
     assert r_y2.total_return < r_y1.total_return
 
     # 3c. Capital scale monotonicity (500k -> 5m -> 20m under square-root impact)
@@ -512,9 +512,9 @@ def test_invariant_3_monotonic_cost_drag_across_commission_impact_and_capital(
         for c in caps
     ]
     assert (
-        res_caps[0].cost_drag_pct
-        < res_caps[1].cost_drag_pct
-        < res_caps[2].cost_drag_pct
+        res_caps[0].cost_drag_rate
+        < res_caps[1].cost_drag_rate
+        < res_caps[2].cost_drag_rate
     )
     assert (
         res_caps[0].total_return > res_caps[1].total_return > res_caps[2].total_return

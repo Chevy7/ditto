@@ -72,7 +72,7 @@ _EMPTY_AGG = AggregatedTradeStatistics(
     median_holding_days=0.0,
     best_trade=0.0,
     worst_trade=0.0,
-    avg_trade_return_pct=0.0,
+    avg_trade_return_rate=0.0,
 )
 
 
@@ -207,7 +207,7 @@ class TestCompareReports:
             median_holding_days=4.0,
             best_trade=500.0,
             worst_trade=-200.0,
-            avg_trade_return_pct=1.5,
+            avg_trade_return_rate=1.5,
         )
         report_with_trades = BacktestReport(
             run_id=report.run_id,
@@ -469,7 +469,7 @@ class TestCompareReports:
             median_holding_days=4.0,
             best_trade=500.0,
             worst_trade=-200.0,
-            avg_trade_return_pct=1.5,
+            avg_trade_return_rate=1.5,
         )
         agg_compare = AggregatedTradeStatistics(
             total_trades=20,
@@ -488,7 +488,7 @@ class TestCompareReports:
             median_holding_days=4.0,
             best_trade=500.0,
             worst_trade=-200.0,
-            avg_trade_return_pct=1.5,
+            avg_trade_return_rate=1.5,
         )
         report_base = BacktestReport(
             run_id="run-1",

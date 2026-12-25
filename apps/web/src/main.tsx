@@ -27,7 +27,6 @@ async function bootstrap(): Promise<void> {
 	let stage: BootstrapStage = "runtime_config";
 	try {
 		const runtime = await initializeRuntimeConfig({ production: import.meta.env.PROD });
-		const compatibilityWarnings: string[] = [];
 		if (runtime.runtime === "mock") {
 			stage = "mock_runtime";
 			if (!import.meta.env.DEV) throw new Error("mock runtime is unavailable outside development builds");
@@ -37,24 +36,11 @@ async function bootstrap(): Promise<void> {
 			stage = "backend_compatibility";
 			await verifyBackendCompatibility({
 				release: import.meta.env.PROD,
-				onWarning: (message) => compatibilityWarnings.push(message),
 			});
 		}
 		stage = "application_render";
 		createRoot(document.getElementById("root")!).render(
 			<StrictMode>
-				{compatibilityWarnings.length > 0 && (
-					<aside
-						role="status"
-						aria-live="polite"
-						className="fixed right-4 bottom-4 z-50 max-w-md rounded-(--radius-sm) border border-(--color-risk-warning-fg) bg-(--color-risk-warning-bg) p-3 text-xs text-(--color-risk-warning-fg)"
-					>
-						<strong>Ditto compatibility warning</strong>
-						{compatibilityWarnings.map((message) => (
-							<p key={message}>{message}</p>
-						))}
-					</aside>
-				)}
 				<QueryProvider>
 					<RouterProvider router={router} />
 				</QueryProvider>

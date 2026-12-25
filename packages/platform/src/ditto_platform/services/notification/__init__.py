@@ -3,8 +3,7 @@
 
 包含:
 - 发送能力: NotificationSender, EmailSender, WebhookSender, TelegramSender
-- 消息模型: Notification, NotificationLevel
-- 模板引擎: TemplateEngine
+- 消息模型: NotificationLevel
 - 告警编排: AlertManager
 """
 
@@ -25,12 +24,8 @@ from ditto_platform.services.notification.manager import (
     ChannelDeliveryResult,
     ChannelDeliveryStatus,
 )
-from ditto_platform.services.notification.message import (
-    Notification,
-    NotificationLevel,
-)
+from ditto_platform.services.notification.message import NotificationLevel
 from ditto_platform.services.notification.sender import NotificationSender
-from ditto_platform.services.notification.template import TemplateEngine
 
 __all__ = [
     "AlertManager",
@@ -41,11 +36,9 @@ __all__ = [
     "EmailSender",
     "MacOSDeliveryReceipt",
     "MacOSNotificationSender",
-    "Notification",
     "NotificationLevel",
     "NotificationSender",
     "NotificationSettings",
     "TelegramSender",
-    "TemplateEngine",
     "WebhookSender",
 ]

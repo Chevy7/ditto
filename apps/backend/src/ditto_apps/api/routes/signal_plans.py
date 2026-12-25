@@ -89,7 +89,7 @@ def _to_item_request(item: BatchSignalItemRequest) -> BatchSimulateItemRequest:
     return BatchSimulateItemRequest(
         plan_id=item.plan_id,
         instrument_id=item.instrument_id,
-        ts_code=item.ticker,
+        ticker=item.ticker,
         name=item.name,
         side=item.side,
         planned_shares=item.planned_shares,

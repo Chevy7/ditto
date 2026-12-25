@@ -18,7 +18,6 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 	const fundamentalsQuery = useInstrumentFundamentals(id, {
 		observeDate,
 		lookbackYears: 3,
-		allowExperimentalData: true,
 	});
 
 	const rows = fundamentalsQuery.data ?? [];

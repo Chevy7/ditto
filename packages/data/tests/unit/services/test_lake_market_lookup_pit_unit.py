@@ -39,7 +39,7 @@ def _seed_pit_lake(tmp_path: Path) -> tuple[LakeQueryService, date, date, date]:
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -49,7 +49,7 @@ def _seed_pit_lake(tmp_path: Path) -> tuple[LakeQueryService, date, date, date]:
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",

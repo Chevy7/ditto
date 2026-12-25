@@ -41,6 +41,7 @@ from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.price_limits import ETF_LIMIT_AVAILABLE_FROM
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.sources.tushare import empty_tushare_code_frame, tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -57,11 +58,11 @@ class _EtfAdjRefetcher:
     def __init__(self, client: TushareClient) -> None:
         self._client = client
 
-    def _query_one(self, worker: TushareClient, ts_code: str) -> pl.DataFrame:
+    def _query_one(self, worker: TushareClient, ticker: str) -> pl.DataFrame:
         raw = worker.query(
             api_name="fund_adj",
             fields="ts_code,trade_date,adj_factor",
-            ts_code=ts_code,
+            ts_code=ticker,
         )
         if raw.is_empty() or not {"trade_date", "adj_factor"}.issubset(raw.columns):
             return pl.DataFrame(
@@ -77,8 +78,8 @@ class _EtfAdjRefetcher:
             .sort("trade_date")
         )
 
-    def __call__(self, ts_code: str) -> pl.DataFrame:
-        return self._query_one(self._client, ts_code)
+    def __call__(self, ticker: str) -> pl.DataFrame:
+        return self._query_one(self._client, ticker)
 
     def refetch_batch(self, ts_codes: Sequence[str]) -> dict[str, pl.DataFrame]:
         unique_codes = list(dict.fromkeys(ts_codes))
@@ -105,9 +106,8 @@ _FUND_SHARE_FIELDS: Final[str] = "ts_code,trade_date,fd_share"
 
 
 def _empty_nav_rows() -> pl.DataFrame:
-    return pl.DataFrame(
-        schema={
-            "ts_code": pl.String,
+    return empty_tushare_code_frame(
+        {
             "trade_date": pl.Date,
             "nav_ann_date": pl.Date,
             "unit_nav": pl.Float64,
@@ -117,9 +117,8 @@ def _empty_nav_rows() -> pl.DataFrame:
 
 
 def _empty_share_rows() -> pl.DataFrame:
-    return pl.DataFrame(
-        schema={
-            "ts_code": pl.String,
+    return empty_tushare_code_frame(
+        {
             "trade_date": pl.Date,
             "fund_shares": pl.Float64,
         }
@@ -273,7 +272,7 @@ def _fetch_fund_rows_by_code(
                 fields,
                 start_date=start,
                 end_date=end,
-                extra_params={"ts_code": code_batch},
+                extra_params=tushare_code_params(code_batch),
             ),
         )
         if not part.is_empty()

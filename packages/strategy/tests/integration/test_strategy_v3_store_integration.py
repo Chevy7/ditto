@@ -119,7 +119,7 @@ def test_strategy_v3_store_prevents_zombie_actives_and_stale_draft_overwrite(
         pool.close_all()
 
 
-def test_screener_v2_store_saves_pre_open_and_post_close_same_day(
+def test_screener_store_saves_pre_open_and_post_close_same_day(
     tmp_path: Path,
 ) -> None:
     """Saving PRE_OPEN then POST_CLOSE on the same date never collides on run_id."""
@@ -151,7 +151,7 @@ def test_screener_v2_store_saves_pre_open_and_post_close_same_day(
             candidates=(
                 ScreenerCandidate(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    ticker="000001.SZ",
                     name="Stock1",
                     rank=1,
                     score=1.0,
@@ -169,7 +169,7 @@ def test_screener_v2_store_saves_pre_open_and_post_close_same_day(
             candidates=(
                 ScreenerCandidate(
                     instrument_id=2,
-                    ts_code="000002.SZ",
+                    ticker="000002.SZ",
                     name="Stock2",
                     rank=1,
                     score=2.0,

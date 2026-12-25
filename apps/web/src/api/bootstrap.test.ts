@@ -1,25 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
-import { verifyBackendCompatibility } from "./bootstrap";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getLatestCompatibilityResult, resetCompatibilityStateForTests, verifyBackendCompatibility } from "./bootstrap";
 import type { WebBuildMetadata } from "./build-metadata";
+import { CONTRACT_MISMATCH_BANNER_MESSAGE } from "./compatibility";
 import { installRuntimeConfig, resetRuntimeConfigForTests } from "./runtime-config";
 import type { ApiClient } from "./transport";
 
-const buildIdentity = {
+const build: WebBuildMetadata = {
 	productVersion: "0.1.0",
 	gitSha: "a".repeat(40),
 	apiContractVersion: "v1",
 	apiContractSha256: "b".repeat(64),
-} as const;
-
-const build: WebBuildMetadata = {
-	...buildIdentity,
-	compatibilityPolicy: {
-		schema: "ditto.cohort-compatibility-policy",
-		schemaVersion: 1,
-		policySha256: "c".repeat(64),
-		current: buildIdentity,
-		previous: [],
-	},
 };
 
 const status = {
@@ -34,6 +24,12 @@ const status = {
 	observability: { level: "INFO", structured: true },
 };
 
+afterEach(() => {
+	resetCompatibilityStateForTests();
+	vi.unstubAllGlobals();
+	resetRuntimeConfigForTests();
+});
+
 describe("compatibility bootstrap", () => {
 	it("uses the client-level embedded contract assertion for the status handshake", async () => {
 		const get = vi.fn().mockResolvedValue(status);
@@ -43,8 +39,26 @@ describe("compatibility bootstrap", () => {
 				build,
 				client: { get: get as ApiClient["get"] },
 			}),
-		).resolves.toEqual({ warnings: [] });
+		).resolves.toEqual({
+			versionMismatch: false,
+			contractShaMismatch: false,
+			bannerMessage: null,
+			warnings: [],
+		});
 		expect(get).toHaveBeenCalledWith("/api/v1/system/status");
+		expect(getLatestCompatibilityResult().versionMismatch).toBe(false);
+	});
+
+	it("records mismatch banner state when backend api_contract_sha256 differs", async () => {
+		const get = vi.fn().mockResolvedValue({ ...status, api_contract_sha256: "c".repeat(64) });
+		const result = await verifyBackendCompatibility({
+			release: true,
+			build,
+			client: { get: get as ApiClient["get"] },
+		});
+		expect(result.versionMismatch).toBe(true);
+		expect(result.bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
+		expect(getLatestCompatibilityResult().bannerMessage).toBe(CONTRACT_MISMATCH_BANNER_MESSAGE);
 	});
 
 	it("uses installed runtime and embedded build metadata when no test doubles are supplied", async () => {
@@ -55,9 +69,12 @@ describe("compatibility bootstrap", () => {
 		const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: status }));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(verifyBackendCompatibility({ release: true })).resolves.toEqual({ warnings: [] });
+		await expect(verifyBackendCompatibility({ release: true })).resolves.toEqual({
+			versionMismatch: false,
+			contractShaMismatch: false,
+			bannerMessage: null,
+			warnings: [],
+		});
 		expect(fetchMock).toHaveBeenCalledOnce();
-		vi.unstubAllGlobals();
-		resetRuntimeConfigForTests();
 	});
 });

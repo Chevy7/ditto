@@ -10,13 +10,15 @@ without blocking Wave 1/2 ingestion.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
+import httpx
 import polars as pl
 from ditto_platform.foundation import logger
 
@@ -37,7 +39,58 @@ __all__ = [
     "ProxyProbeStatus",
     "TushareProxyProbe",
     "is_permission_denied_error",
+    "probe_tushare_points",
 ]
+
+_TUSHARE_HTTP_URL: Final[str] = "http://api.tushare.pro"
+_POINTS_PRO: Final[int] = 5000
+_POINTS_STANDARD: Final[int] = 2000
+_POINTS_FREE: Final[int] = 120
+
+
+def probe_tushare_points(
+    token: str,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = 8.0,
+) -> tuple[int | None, str | None]:
+    """Probe effective Tushare tier (120 / 2000 / 5000 pts) via minimal API calls."""
+    cleaned = token.strip()
+    if not cleaned:
+        return None, "missing Tushare token"
+
+    probes: tuple[tuple[int, str, dict[str, str]], ...] = (
+        (_POINTS_PRO, "cyq_perf", {"ts_code": "000001.SZ", "limit": "1"}),
+        (_POINTS_STANDARD, "daily_basic", {"ts_code": "000001.SZ", "limit": "1"}),
+        (_POINTS_FREE, "trade_cal", {"exchange": "SSE", "limit": "1"}),
+    )
+    last_err: str | None = None
+    try:
+        with httpx.Client(
+            base_url=_TUSHARE_HTTP_URL,
+            timeout=timeout,
+            transport=transport,
+        ) as client:
+            for tier_pts, api_name, params in probes:
+                resp = client.post(
+                    "/",
+                    json={
+                        "api_name": api_name,
+                        "token": cleaned,
+                        "params": params,
+                        "fields": "",
+                    },
+                )
+                resp.raise_for_status()
+                body = json.loads(resp.content)
+                if isinstance(body, dict) and body.get("code") == 0:
+                    return tier_pts, None
+                msg = body.get("msg") if isinstance(body, dict) else "unknown response"
+                last_err = f"{api_name}: {msg}"
+    except (httpx.HTTPError, ValueError) as exc:
+        return None, f"Tushare probe failed: {exc}"
+    return 0, last_err
+
 
 type ProxyProbeStatus = Literal["available", "empty", "forbidden", "error"]
 

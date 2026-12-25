@@ -36,7 +36,7 @@ def test_live_backtest_drift_zero_when_identical() -> None:
         DriftTradeFill(
             trade_date=date(2025, 1, 2),
             instrument_id=1,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             side="buy",
             quantity=5000.0,
             price=10.0,
@@ -83,7 +83,7 @@ def test_live_backtest_drift_attributes_injected_fill_price_spread() -> None:
         DriftTradeFill(
             trade_date=date(2025, 1, 2),
             instrument_id=1,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             side="buy",
             quantity=5000.0,
             price=10.0,
@@ -93,7 +93,7 @@ def test_live_backtest_drift_attributes_injected_fill_price_spread() -> None:
         DriftTradeFill(
             trade_date=date(2025, 1, 2),
             instrument_id=1,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             side="buy",
             quantity=5000.0,
             price=10.20,
@@ -143,7 +143,7 @@ def test_live_backtest_drift_attributes_halt_limit_missed_fill() -> None:
         DriftTradeFill(
             trade_date=date(2025, 1, 2),
             instrument_id=1,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             side="buy",
             quantity=5000.0,
             price=10.0,
@@ -153,7 +153,7 @@ def test_live_backtest_drift_attributes_halt_limit_missed_fill() -> None:
         DriftBlockedOrder(
             trade_date=date(2025, 1, 2),
             instrument_id=1,
-            ts_code="600519.SH",
+            ticker="600519.SH",
             side="buy",
             target_quantity=5000.0,
             reason="limit_up_blocked",

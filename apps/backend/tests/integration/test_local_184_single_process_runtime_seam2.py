@@ -73,7 +73,6 @@ from ditto_platform.services import (
     AlertManager,
     NotificationLevel,
     NotificationSettings,
-    TemplateEngine,
     WebhookSender,
 )
 from typer.testing import CliRunner
@@ -85,25 +84,14 @@ class _FakeDiskUsage(NamedTuple):
     free: int
 
 
-def _template_dir() -> Path:
-    return (
-        Path(__file__).resolve().parents[2]
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "notification_templates"
-    )
-
-
-def _start_local_webhook_server() -> tuple[HTTPServer, str, list[dict[str, Any]]]:
-    received: list[dict[str, Any]] = []
+def _start_local_webhook_server() -> tuple[HTTPServer, str, list[str]]:
+    received: list[str] = []
 
     class _Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8")
-            received.append(json.loads(raw))
+            received.append(raw)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -189,7 +177,6 @@ def _seed_three_workstation_dbs(state_root: Path) -> None:
 def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> None:
     webhook_server, webhook_url, webhook_receipts = _start_local_webhook_server()
     alert_mgr = AlertManager(
-        TemplateEngine([_template_dir()]),
         [WebhookSender(NotificationSettings(webhook_url=webhook_url))],
     )
     try:
@@ -198,22 +185,16 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
             disk_usage_fn=lambda _: _FakeDiskUsage(
                 100 * 1024**3, 99 * 1024**3, 1 * 1024**3
             ),
-            on_failure_alert=lambda summary, detail: alert_mgr.send_alert(
-                "system_ops_alert",
-                {
-                    "category": "backup_failure",
-                    "summary": summary,
-                    "detail": detail,
-                    "wave": None,
-                    "target_date": "2026-06-12",
-                    "timestamp": datetime.now(UTC).isoformat(),
-                },
+            on_failure_alert=lambda summary, detail: alert_mgr.send_direct(
+                title=f"[Ditto] {summary}",
+                body=detail,
                 level=NotificationLevel.ERROR,
+                subtitle="backup_failure · 2026-06-12",
             ),
         )
         with pytest.raises(WorkstationBackupSpaceError):
             low_space_svc.backup(profile="core", force=True)
-        assert any(r["category"] == "backup_failure" for r in webhook_receipts)
+        assert any("backup_failure" in r for r in webhook_receipts)
 
         gfs_dir = tmp_path / "gfs_backups"
         fake_now = [datetime(2026, 5, 1, 22, 15, tzinfo=UTC)]
@@ -330,7 +311,6 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
 
     webhook_server, webhook_url, webhook_receipts = _start_local_webhook_server()
     alert_manager = AlertManager(
-        TemplateEngine([_template_dir()]),
         [WebhookSender(NotificationSettings(webhook_url=webhook_url))],
     )
     handles = RuntimeDatabaseHandles(
@@ -379,7 +359,7 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         ):
             clock_now[0] = retry_dt
             assert [o.wave for o in await scheduler.patrol_tick()] == ["wave3"]
-            assert any(r["category"] == "backup_failure" for r in webhook_receipts) is (
+            assert any("backup_failure" in r for r in webhook_receipts) is (
                 expect_alert
             )
 
@@ -818,7 +798,6 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
     monkeypatch.setenv("TUSHARE_TOKEN", "seam2-lifespan-test-token")
     monkeypatch.delenv("SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     prior_container = getattr(fastapi_app.state, "dishka_container", None)
     reset_for_testing()

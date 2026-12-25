@@ -11,8 +11,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import yaml
-from ditto_application.config.queries import get_all_datasets
-from ditto_data.models.common import Dataset
+from ditto_data.catalog.metadata import default_dataset_metadata
 
 CONTRACT_PATH = (
     Path(__file__).resolve().parents[5] / "docs" / "data" / "coverage-contract.yaml"
@@ -48,7 +47,7 @@ _RETIRED_V1_DATASETS = frozenset(
 def test_contract_covers_registry_exactly() -> None:
     contract = _load_contract()
     contract_ids = set(contract["datasets"])
-    registry_ids = {ds.value for ds in Dataset}
+    registry_ids = set(default_dataset_metadata())
     assert registry_ids <= contract_ids, (
         f"active registry entries missing from coverage contract: "
         f"{sorted(registry_ids - contract_ids)}"
@@ -59,10 +58,6 @@ def test_contract_covers_registry_exactly() -> None:
         "unexpected contract/registry drift: "
         f"extra-in-contract={extra_in_contract}, "
         f"missing-retired={missing_retired}"
-    )
-    spec_ids = {ds.value for ds in get_all_datasets()}
-    assert registry_ids == spec_ids, (
-        "Dataset enum out of sync with active INGESTION_SPECS"
     )
 
 

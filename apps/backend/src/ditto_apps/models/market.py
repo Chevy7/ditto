@@ -90,7 +90,6 @@ class BarsQuery(_OptionalQueryClockMixin):
         end_date: 结束日期 (可选)
         adjustment: 复权类型, 默认 none
         asset_class: 资产类别过滤 (可选)
-        allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
         limit: 返回数量限制, 默认 1000, 范围 1-10000
 
     """
@@ -102,10 +101,6 @@ class BarsQuery(_OptionalQueryClockMixin):
     end_date: DateField = Field(default=None, description="结束日期")
     adjustment: AdjustmentField = Field(default=Adjustment.NONE, description="复权类型")
     asset_class: str | None = Field(default=None, description="资产类别过滤")
-    allow_experimental_data: bool = Field(
-        default=False,
-        description="显式允许 experimental 数据集进入研究态查询",
-    )
     limit: int = Field(default=1000, ge=1, le=10000, description="返回数量限制")
 
     model_config = ConfigDict(
@@ -178,7 +173,6 @@ class MarketChartRequest(_OptionalQueryClockMixin):
     end_date: date
     period: Literal["daily", "weekly", "monthly"] = "daily"
     adjustment: AdjustmentField = Adjustment.NONE
-    allow_experimental_data: bool = False
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
@@ -252,7 +246,6 @@ class IndicatorSeriesRequest(BaseModel):
         start_date: 开始日期 (可选)
         end_date: 结束日期 (可选)
         adjustment: 复权类型, 默认 none
-        allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
         ma_windows: MA 窗口列表 (可选, 默认 [5, 20, 60])
         indicators: 请求的叠加类别, 取值 ma/donchian/macd/rsi/atr
 
@@ -262,10 +255,6 @@ class IndicatorSeriesRequest(BaseModel):
     start_date: DateField = Field(default=None, description="开始日期")
     end_date: DateField = Field(default=None, description="结束日期")
     adjustment: AdjustmentField = Field(default=Adjustment.NONE, description="复权类型")
-    allow_experimental_data: bool = Field(
-        default=False,
-        description="显式允许 experimental 数据集进入研究态查询",
-    )
     ma_windows: list[Annotated[int, Field(ge=1, le=500)]] = Field(
         default_factory=lambda: [5, 20, 60], max_length=16, description="MA 窗口列表"
     )

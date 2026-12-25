@@ -500,7 +500,7 @@ class DriftTradeFill:
 
     trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: Literal["buy", "sell"]
     quantity: float
     price: float
@@ -514,7 +514,7 @@ class DriftBlockedOrder:
 
     trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: Literal["buy", "sell"]
     target_quantity: float
     reason: str
@@ -565,7 +565,7 @@ class DriftTradeMismatch:
 
     trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: Literal["buy", "sell"]
     cause: TradeMismatchCause
     paper_quantity: float
@@ -612,7 +612,7 @@ class LiveBacktestDriftReport:
 
 @dataclass(slots=True)
 class _AggFill:
-    ts_code: str
+    ticker: str
     quantity: float = 0.0
     notional: float = 0.0
     total_cost: float = 0.0
@@ -632,7 +632,7 @@ def _aggregate_fills(
         key = (f.trade_date, f.instrument_id, f.side)
         bucket = agg.get(key)
         if bucket is None:
-            bucket = _AggFill(ts_code=f.ts_code)
+            bucket = _AggFill(ticker=f.ticker)
             agg[key] = bucket
         bucket.quantity += float(f.quantity)
         bucket.notional += float(f.quantity) * float(f.price)
@@ -754,11 +754,11 @@ def _resolve_ts_code(
     blks: Sequence[DriftBlockedOrder],
 ) -> str:
     if p_item is not None:
-        return p_item.ts_code
+        return p_item.ticker
     if b_item is not None:
-        return b_item.ts_code
+        return b_item.ticker
     if blks:
-        return blks[0].ts_code
+        return blks[0].ticker
     return f"{iid:06d}"
 
 
@@ -768,7 +768,7 @@ def _record_fill_spread(
     td: date,
     iid: int,
     side: Literal["buy", "sell"],
-    ts_code: str,
+    ticker: str,
     nav_basis: float,
 ) -> tuple[float, bool]:
     p_item = ctx.p_agg.get((td, iid, side))
@@ -800,7 +800,7 @@ def _record_fill_spread(
         DriftTradeMismatch(
             trade_date=td,
             instrument_id=iid,
-            ts_code=ts_code,
+            ticker=ticker,
             side=side,
             cause="fill_price_spread",
             paper_quantity=round(p_item.quantity, 4),
@@ -824,7 +824,7 @@ def _record_unmatched_fill(
     td: date,
     iid: int,
     side: Literal["buy", "sell"],
-    ts_code: str,
+    ticker: str,
     nav_basis: float,
 ) -> tuple[float, bool]:
     p_item = ctx.p_agg.get((td, iid, side))
@@ -847,7 +847,7 @@ def _record_unmatched_fill(
             DriftTradeMismatch(
                 trade_date=td,
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ticker,
                 side=side,
                 cause="unmatched_fill",
                 paper_quantity=round(q_p, 4),
@@ -881,7 +881,7 @@ def _record_unmatched_fill(
             DriftTradeMismatch(
                 trade_date=td,
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ticker,
                 side=side,
                 cause="missed_fill_halt_limit",
                 paper_quantity=round(q_p, 4),
@@ -926,7 +926,7 @@ def _reconcile_day_execution(
             td=td,
             iid=iid,
             side=side,
-            ts_code=ts_code,
+            ticker=ts_code,
             nav_basis=nav_basis,
         )
         spread_drift += s_imp
@@ -937,7 +937,7 @@ def _reconcile_day_execution(
             td=td,
             iid=iid,
             side=side,
-            ts_code=ts_code,
+            ticker=ts_code,
             nav_basis=nav_basis,
         )
         missed_drift += m_imp

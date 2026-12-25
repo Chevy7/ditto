@@ -153,7 +153,6 @@ export async function fetchReplayMoneyflow(params: {
 			query: {
 				start_date: params.startDate,
 				end_date: params.endDate,
-				allow_experimental_data: false,
 			},
 		},
 	});

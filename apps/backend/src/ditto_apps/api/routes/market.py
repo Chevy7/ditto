@@ -109,9 +109,6 @@ class _ChartQueryParams(BaseModel):
     adjustment: Adjustment = Field(
         default=Adjustment.NONE, description="复权类型 (none/qfq/hfq)"
     )
-    allow_experimental_data: bool = Field(
-        default=False, description="显式允许 experimental 数据集"
-    )
     as_of_date: date | None = Field(
         default=None, description="PIT 观察截止日期 (YYYY-MM-DD)"
     )
@@ -135,7 +132,6 @@ async def get_instrument_chart(
     end_date = params.end_date
     period = params.period
     adjustment = params.adjustment
-    allow_experimental_data = params.allow_experimental_data
     as_of_date = params.as_of_date
     phase = params.phase
     if start_date > end_date:
@@ -173,7 +169,6 @@ async def get_instrument_chart(
                 end_date=effective_end_date,
                 period=period,
                 adjustment=adjustment.value,
-                allow_experimental_data=allow_experimental_data,
                 now=effective_now,
                 historical_cutoff=historical_cutoff,
                 clock=explicit_clock,
@@ -293,9 +288,6 @@ class _IndicatorSeriesQueryParams(BaseModel):
     adjustment: Adjustment = Field(
         default=Adjustment.NONE, description="复权类型 (none/qfq/hfq)"
     )
-    allow_experimental_data: bool = Field(
-        default=False, description="显式允许 experimental 数据集"
-    )
     ma_windows: list[int] | None = Field(
         default=None, description="MA 窗口列表, 默认 [5, 20, 60]"
     )
@@ -323,7 +315,6 @@ async def get_instrument_indicator_series(
     start_date = params.start_date
     end_date = params.end_date
     adjustment = params.adjustment
-    allow_experimental_data = params.allow_experimental_data
     ma_windows = params.ma_windows
     indicators = params.indicators
     as_of_date = params.as_of_date
@@ -358,7 +349,6 @@ async def get_instrument_indicator_series(
         start=start_date.isoformat() if start_date else None,
         end=effective_end.isoformat() if effective_end else None,
         adj=adjustment.value,
-        allow_experimental_data=allow_experimental_data,
         ma_windows=resolved_windows,
         include=frozenset(resolved_indicators),
     )
@@ -486,7 +476,7 @@ async def post_watchlist_quotes(
                     close=item.close,
                     prev_close=item.prev_close,
                     change=item.change,
-                    change_rate=item.change_pct,
+                    change_rate=item.change_rate,
                     waiting_update=item.waiting_update,
                     missing_reason=item.missing_reason,
                 )

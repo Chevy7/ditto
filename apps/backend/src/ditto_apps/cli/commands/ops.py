@@ -16,7 +16,6 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesCommand,
     ReconcileSourcesHandler,
 )
-from ditto_application.config import get_all_datasets
 from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
@@ -30,6 +29,8 @@ from ditto_application.processes.quality.patrol import QualityPatrolService
 from ditto_application.queries.ingestion_status import (
     DatasetMaturitySummary,
     IngestionStatusQueryFacade,
+    list_c0_lake_datasets,
+    list_known_lake_datasets,
     summarize_status_by_maturity,
 )
 from ditto_application.queries.market import MarketQueryFacade
@@ -65,16 +66,11 @@ from ditto_apps.registry.infra.config import (
 
 app = typer.Typer(help="运维命令")
 
-# 从 Dataset StrEnum 派生, 保证单一事实来源(自动包含 index_weight)
-_KNOWN_DATASETS = [dataset.value for dataset in get_all_datasets()]
+# 从 39 表 LAKE_DATASET_SPECS 派生单一事实来源
+_KNOWN_DATASETS = list_known_lake_datasets()
 
-# 核心数据集 (dq 默认检查范围), 从 Dataset 枚举派生避免硬编码
-_CORE_DATASET_NAMES = {"etf_daily", "stock_daily", "index_daily", "adj_factor"}
-_CORE_DATASETS = [
-    dataset.value
-    for dataset in get_all_datasets()
-    if dataset.value in _CORE_DATASET_NAMES
-]
+# 核心数据集 (dq 默认检查范围: C0 关键行情表)
+_CORE_DATASETS = list_c0_lake_datasets()
 
 # 表格列宽
 _COL_DATASET = 24
@@ -137,18 +133,11 @@ def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
     try:
         alert_manager = container.get(AlertManager)
         now = datetime.datetime.now(datetime.UTC)
-        alert_manager.send_alert(
-            "system_ops_alert",
-            {
-                "category": "backup_failure",
-                "summary": summary,
-                "detail": detail,
-                "wave": None,
-                "target_date": now.date().isoformat(),
-                "timestamp": now.isoformat(),
-            },
-            NotificationLevel.ERROR,
-            now,
+        alert_manager.send_direct(
+            title=f"[Ditto] {summary}",
+            body=detail,
+            level=NotificationLevel.ERROR,
+            subtitle=f"backup_failure · {now.date().isoformat()}",
         )
     except Exception:
         return
@@ -384,11 +373,8 @@ def _reconcile_primary(
 
     data_root = container.get(Path)
     if dataset == "adj_factor":
-        # adj_factor 主源：当日因子帧（比例所需回看窗由 handler 上下文提供）
         market_query = container.get(MarketQueryFacade)
-        frame = market_query.get_adj_factors(
-            start=date, end=date, allow_experimental_data=True
-        )
+        frame = market_query.get_adj_factors(start=date, end=date)
         if not frame.is_empty() and "adj_factor" in frame.columns:
             frame = frame.filter(pl.col("adj_factor").is_not_null())
         return frame, data_root
@@ -403,13 +389,10 @@ def _reconcile_primary(
                 end=date,
                 asset_class="index",
                 market_wide=True,
-                allow_experimental_data=True,
             ),
             data_root,
         )
     if dataset in {"income_statement", "balance_sheet", "cash_flow"}:
-        # 财务主源：黄金集标的最新有效 vintage（辅源无历史 vintage 查询，
-        # as-of 取当日与辅源同基线；DATE 参数仅作报告标签）
         financial_context = container.get(FinancialReconcileContextProtocol)
         return (
             financial_context.latest_statements(dataset, shanghai_today().isoformat()),
@@ -422,7 +405,6 @@ def _reconcile_primary(
             end=date,
             asset_class="stock",
             market_wide=True,
-            allow_experimental_data=True,
         ),
         data_root,
     )

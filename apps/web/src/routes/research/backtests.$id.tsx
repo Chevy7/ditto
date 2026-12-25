@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BacktestPage, buildBacktestTradeQuickChartTarget } from "@/features/backtest";
+import { BacktestPage, buildBacktestTradeQuickChartTarget } from "@/features/backtests";
 import { parseBacktestRouteSearch } from "@/lib/recent-research";
 import { LinkedQuickChartWorkflow, useLinkedQuickChartState } from "@/workflows/quick-chart";
 

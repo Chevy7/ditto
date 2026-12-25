@@ -114,7 +114,7 @@ def test_pre_trade_1r_conserves_lot_size_risk_budget_caps_and_industry_totals(
     )
     assert pre_total == expected_pre
     assert post_total == expected_pre + res.notional_amount
-    assert res.post_buy_industry_weight_pct >= res.pre_buy_industry_weight_pct
+    assert res.post_buy_industry_weight >= res.pre_buy_industry_weight
 
     # Reward/risk ratio consistency
     if target_spread is None:

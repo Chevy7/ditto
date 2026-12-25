@@ -95,7 +95,7 @@ def lake_version_id(
     """Return deterministic Lake v2 generation identifier for API provenance."""
     wm = catalog_store.get_watermark(dataset_key)
     gen = wm.lake_generation_id if wm is not None else 0
-    return f"lake-v2:{dataset_key}:gen-{gen}"
+    return f"lake:{dataset_key}:gen-{gen}"
 
 
 _SKIPPED_BAR_INSTRUMENTS_SHOWN: Final = 8
@@ -337,8 +337,8 @@ class LakeMarketReader:
 
 
 def parse_lake_version_id(identity: str) -> tuple[str, int] | None:
-    """Parse ``lake-v2:{dataset_key}:gen-{gen}`` into ``(dataset_key, generation)``."""
-    prefix = "lake-v2:"
+    """Parse ``lake:{dataset_key}:gen-{gen}`` into ``(dataset_key, generation)``."""
+    prefix = "lake:"
     if not identity.startswith(prefix):
         return None
     rest = identity.removeprefix(prefix)

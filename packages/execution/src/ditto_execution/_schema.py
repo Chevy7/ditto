@@ -111,7 +111,10 @@ CREATE TABLE IF NOT EXISTS ledger_event (
         json_extract(payload_json, '$.instrument_id')
     ) STORED,
     ticker TEXT GENERATED ALWAYS AS (
-        json_extract(payload_json, '$.ts_code')
+        COALESCE(
+            json_extract(payload_json, '$.ticker'),
+            json_extract(payload_json, '$.ts_code')
+        )
     ) STORED,
     FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
     UNIQUE (account_id, idempotency_key)

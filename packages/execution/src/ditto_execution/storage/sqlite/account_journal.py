@@ -428,9 +428,9 @@ def _serialize_event(event: AccountEvent) -> str:
         ),
         "event_hash": event.event_hash,
     }
-    if event.ts_code is not None:
+    if event.ticker is not None:
         # Absent-when-unset keeps pre-ADR-0024 payloads byte-stable.
-        payload["ts_code"] = event.ts_code
+        payload["ticker"] = event.ticker
     if event.flow_position is not None:
         # Absent-when-unset keeps pre-#260 payloads byte-stable.
         payload["flow_position"] = event.flow_position.value
@@ -475,8 +475,15 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
     if not isinstance(tags_raw, Sequence) or isinstance(tags_raw, str | bytes):
         raise ValueError("tags must be a sequence")
     tags = tuple(str(item) for item in cast("Sequence[object]", tags_raw))
+    raw_ticker = _optional_text(payload, "ticker")
+    ticker_hash_key = "ticker"
+    if raw_ticker is None and "ts_code" in payload:
+        raw_ticker = _optional_text(payload, "ts_code")
+        if raw_ticker is not None:
+            ticker_hash_key = "ts_code"
     event = create_account_event(
         account=account,
+        ticker_hash_key=ticker_hash_key,
         draft=AccountEventDraft(
             event_type=AccountEventType(_text(payload, "event_type")),
             event_id=_text(payload, "event_id"),
@@ -487,7 +494,7 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
             actor=_text(payload, "actor"),
             source=AccountEventSource(_text(payload, "source")),
             instrument_id=instrument_id,
-            ts_code=_optional_text(payload, "ts_code"),
+            ticker=raw_ticker,
             currency=_text(payload, "currency"),
             quantity=Decimal(_text(payload, "quantity")),
             price=Decimal(_text(payload, "price")),

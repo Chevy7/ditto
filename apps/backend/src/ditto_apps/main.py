@@ -181,7 +181,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         runtime_paths = await typed_container.get(RuntimePaths)
         app.state.runtime_paths = runtime_paths
         # Hold the server runtime lock BEFORE touching any SQLite DB via startup
-        # init providers (WorkstationDbInitProvider / R4RiskSchemaInitProvider) or
+        # init providers (WorkstationDbInitProvider / RiskSchemaInitProvider) or
         # opening connection pools, so restore exclusion covers full startup.
         runtime_lock_stack.enter_context(
             acquire_server_runtime_lock(runtime_paths.state_root)

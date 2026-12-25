@@ -136,7 +136,7 @@ def _make_report(run_id: str = "run-001") -> BacktestReport:
             median_holding_days=0.0,
             best_trade=0.0,
             worst_trade=0.0,
-            avg_trade_return_pct=0.0,
+            avg_trade_return_rate=0.0,
         ),
         alpha_stats=AlphaStatistics(
             annualized_return=0.0,

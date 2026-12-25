@@ -192,32 +192,10 @@ async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
                 params={
                     "start_date": "2025-01-01",
                     "end_date": "2026-04-01",
-                    "allow_experimental_data": True,
                 },
             )
             assert indicators.status_code == 200, indicators.text
             assert indicators.json()["data"]["rows"][0]["eps_ttm"] == 1.2
-    finally:
-        await container.close()
-
-
-@pytest.mark.asyncio
-async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
-    fx = _seed_disclosure_lake(tmp_path)
-    app, container = _build_app(fx)
-    try:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            resp = await client.get(
-                "/api/v1/instruments/1/fundamentals",
-                params={
-                    "start_date": "2025-01-01",
-                    "end_date": "2026-12-31",
-                },
-            )
-            assert resp.status_code in (400, 403, 422), resp.text
-            assert "experimental" in resp.text
     finally:
         await container.close()
 
@@ -236,7 +214,6 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
                 params={
                     "start_date": "2026-12-31",
                     "end_date": "2026-01-01",
-                    "allow_experimental_data": True,
                 },
             )
             assert inverted.status_code == 400, inverted.text
@@ -247,7 +224,6 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
                     "start_date": "2025-01-01",
                     "end_date": "2025-12-31",
                     "as_of_date": "2099-01-01",
-                    "allow_experimental_data": True,
                 },
             )
             assert future.status_code == 400, future.text
@@ -270,7 +246,6 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
             params = {
                 "start_date": "2026-07-01",
                 "end_date": "2026-12-31",
-                "allow_experimental_data": "true",
             }
             # T1.8: f_ann_date=2026-10-30 (Fri) becomes visible at PRE_OPEN(2026-11-02).
             for as_of in ("2026-11-02", "2026-11-26", "2026-12-02"):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
-from pathlib import Path
 from unittest.mock import patch
 
 import ditto_platform.services.notification.channels.email as email_module
@@ -17,7 +16,6 @@ from ditto_platform.services.notification import (
     MacOSNotificationSender,
     NotificationLevel,
     NotificationSettings,
-    TemplateEngine,
 )
 
 
@@ -176,11 +174,7 @@ def test_email_sender_supports_optional_custom_subject_and_strips_header_newline
         assert custom_msg["Subject"].startswith("[Ditto P0] Wave 1 Failed")
 
 
-def test_alert_manager_legacy_send_alert_never_fails_missing_macos_template(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "dq_failure_email.j2").write_text("DQ: {{ detail }}", encoding="utf-8")
-
+def test_alert_manager_send_direct_supports_dual_channel_p0_and_macos_only_p1() -> None:
     macos_calls: list[list[str]] = []
     macos_sender = MacOSNotificationSender(
         NotificationSettings(macos_notification_enabled=True),
@@ -196,39 +190,6 @@ def test_alert_manager_legacy_send_alert_never_fails_missing_macos_template(
         server.send_message.return_value = {}
         email_sender = EmailSender(_email_settings())
         manager = AlertManager(
-            template_engine=TemplateEngine([tmp_path]),
-            senders=[email_sender, macos_sender],
-        )
-
-        result = manager.send_alert(
-            template="dq_failure",
-            context={"detail": "L1 reject"},
-            level=NotificationLevel.ERROR,
-        )
-
-    assert result == {"email": True}
-    assert macos_calls == []
-
-
-def test_alert_manager_send_direct_supports_dual_channel_p0_and_macos_only_p1(
-    tmp_path: Path,
-) -> None:
-    macos_calls: list[list[str]] = []
-    macos_sender = MacOSNotificationSender(
-        NotificationSettings(macos_notification_enabled=True),
-        platform_name="darwin",
-        runner=lambda args: (
-            macos_calls.append(list(args))
-            or subprocess.CompletedProcess(args, 0, "", "")
-        ),
-    )
-
-    with patch.object(email_module.smtplib, "SMTP") as smtp:
-        server = smtp.return_value.__enter__.return_value
-        server.send_message.return_value = {}
-        email_sender = EmailSender(_email_settings())
-        manager = AlertManager(
-            template_engine=TemplateEngine([tmp_path]),
             senders=[macos_sender, email_sender],
         )
 
@@ -277,11 +238,10 @@ def test_alert_manager_send_direct_supports_dual_channel_p0_and_macos_only_p1(
     ],
 )
 def test_alert_manager_send_direct_reports_unconfigured_or_disabled_channels(
-    tmp_path: Path,
     channel: str,
     expected_status: str,
 ) -> None:
-    manager = AlertManager(template_engine=TemplateEngine([tmp_path]), senders=[])
+    manager = AlertManager(senders=[])
     results = manager.send_direct(
         title="Test",
         body="Body",

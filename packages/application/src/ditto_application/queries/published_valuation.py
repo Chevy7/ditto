@@ -267,7 +267,7 @@ class PublishedValuation:
     def assert_usable(self) -> None:
         """Verify Lake v2 datasets backing this valuation are not failed/revoked."""
         for version_id in (*self.data_version_ids, *self._target_data_version_ids):
-            if not version_id.startswith("lake-v2:"):
+            if not version_id.startswith("lake:"):
                 continue
             parts = version_id.split(":")
             if len(parts) < _MIN_LAKE_VERSION_PARTS:

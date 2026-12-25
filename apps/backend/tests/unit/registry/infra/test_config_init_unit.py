@@ -31,7 +31,7 @@ def test_config_provider_init_coordinator_initializes_workstation_db(
     assert results["data_root"].success
     assert results["data_source_validation"].success
     assert results["workstation_db"].success
-    assert results["r4_risk_schema"].success
+    assert results["risk_schema"].success
 
     database = data_root / "workstation" / "workstation.sqlite"
     with closing(sqlite3.connect(database)) as connection:
@@ -145,7 +145,6 @@ def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(
         monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
         monkeypatch.delenv("SQLITE_PATH", raising=False)
         monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-        monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
         monkeypatch.setenv(env_var, str(custom_db))
 
         container = make_app_container()
@@ -156,7 +155,7 @@ def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(
                 data_root=state_root,
             )
             assert results["workstation_db"].success is True
-            assert results["r4_risk_schema"].success is True
+            assert results["risk_schema"].success is True
         finally:
             container.close()
 

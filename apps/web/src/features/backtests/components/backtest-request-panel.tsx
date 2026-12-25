@@ -11,7 +11,7 @@ import type { BacktestRequest, BacktestRun } from "../types";
 const RECEIPTS_PER_PAGE = 100;
 
 const purposes: Readonly<Record<string, string>> = {
-	historical_reconstruction: "普通历史重建（历史可得性未认证）",
+	ordinary_backtest: "单轨 Track 2 标准回测",
 	limited_historical_research: "受限历史研究",
 	strict_snapshot_replay: "严格快照重放请求（资格以原证据为准）",
 	unclassified: "旧请求未记录用途",

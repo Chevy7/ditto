@@ -19,8 +19,23 @@ __all__ = [
     "DatasetStatus",
     "HistoryItem",
     "IngestionStatusQueryFacade",
+    "list_c0_lake_datasets",
+    "list_known_lake_datasets",
     "summarize_status_by_maturity",
 ]
+
+
+def list_known_lake_datasets() -> list[str]:
+    """Return all authoritative 39-table lake dataset keys in specification order."""
+    return list(LAKE_DATASET_SPECS)
+
+
+def list_c0_lake_datasets() -> list[str]:
+    """Return authoritative C0 core lake dataset keys."""
+    return [
+        key for key, spec in LAKE_DATASET_SPECS.items() if spec.criticality_tier == "C0"
+    ]
+
 
 type CatalogFreshnessStatus = Literal["fresh", "stale", "missing", "not_applicable"]
 
@@ -235,7 +250,7 @@ class IngestionStatusQueryFacade:
                     )
                 except ValueError:
                     freshness_at = None
-                storage_uri = f"lake-v2://{lake_key}"
+                storage_uri = f"lake://{lake_key}"
                 schema_hash = f"gen-{wm.lake_generation_id}"
                 catalog_row_count = wm.row_count
             elif sla_hours is None and metadata is not None:

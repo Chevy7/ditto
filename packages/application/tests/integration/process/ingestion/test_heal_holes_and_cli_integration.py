@@ -66,7 +66,7 @@ def _seed_lake_with_hole(tmp_path: Path) -> tuple[Path, Path, date]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",

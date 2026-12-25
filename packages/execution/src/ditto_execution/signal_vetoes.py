@@ -25,7 +25,7 @@ class SignalVetoInput:
     signal_weight: float
     reference_price: float
     veto_reason_code: str
-    ts_code: str = ""
+    ticker: str = ""
     veto_tags: tuple[str, ...] = ()
     note: str = ""
     account_id: str | None = None
@@ -41,7 +41,7 @@ class SignalVetoRow:
     strategy_id: str
     signal_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     direction: Literal["buy", "sell"]
     signal_weight: float
     reference_price: float

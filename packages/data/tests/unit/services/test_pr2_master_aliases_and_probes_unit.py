@@ -76,7 +76,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         [
             InstrumentMasterRow(
                 instrument_id=90001,
-                ts_code="508000.SH",
+                vendor_code="508000.SH",
                 ticker="508000",
                 name="华安张江REIT",
                 asset_class="etf",
@@ -124,7 +124,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
     )
     store.upsert_instruments(rows)
 
-    by_code = {r.ts_code: r for r in store.list_instruments()}
+    by_code = {r.vendor_code: r for r in store.list_instruments()}
     assert "920799.BJ" in by_code
     assert "510300.SH" in by_code
     assert by_code["510300.SH"].exchange == "SSE"  # Correctness #6: SH -> SSE
@@ -161,7 +161,7 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="920799.BJ",
+                vendor_code="920799.BJ",
                 ticker="920799",
                 name="艾融软件",
                 asset_class="stock",
@@ -172,7 +172,7 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
             # Separate transfer/relisted instrument in master: never aliased!
             InstrumentMasterRow(
                 instrument_id=102,
-                ts_code="833874.BJ",
+                vendor_code="833874.BJ",
                 ticker="833874",
                 name="泰祥股份(旧)",
                 asset_class="stock",
@@ -182,7 +182,7 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
             ),
             InstrumentMasterRow(
                 instrument_id=103,
-                ts_code="301192.SZ",
+                vendor_code="301192.SZ",
                 ticker="301192",
                 name="泰祥股份",
                 asset_class="stock",
@@ -255,7 +255,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -481,7 +481,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         [
             InstrumentMasterRow(
                 instrument_id=8_000_001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="CN 10Y Treasury Yield",
                 asset_class="rate",
@@ -517,7 +517,7 @@ def test_correctness_stock_st_never_leaks_live_master_name_into_history(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="*ST未来",  # Live 2026 name!
                 asset_class="stock",

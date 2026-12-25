@@ -84,8 +84,8 @@ class TestVectorizedEngineMicrostructure:
         assert all(v > 0 for v in res.nav)
         assert res.total_fees >= 0.0
         assert res.total_slippage >= 0.0
-        assert res.cost_drag_pct == pytest.approx(
-            (res.total_fees + res.total_slippage) / 1_000_000.0 * 100.0
+        assert res.cost_drag_rate == pytest.approx(
+            (res.total_fees + res.total_slippage) / 1_000_000.0
         )
 
     def test_suspended_and_one_word_limit_block_buys_and_hold_sells(self) -> None:
@@ -156,7 +156,7 @@ class TestVectorizedEngineMicrostructure:
                 max_adv_participation=0.0,
             ),
         )
-        assert res_large.cost_drag_pct > res_small.cost_drag_pct
+        assert res_large.cost_drag_rate > res_small.cost_drag_rate
         assert res_large.total_return < res_small.total_return
 
     def test_adv_participation_cap_truncates_oversized_orders(self) -> None:

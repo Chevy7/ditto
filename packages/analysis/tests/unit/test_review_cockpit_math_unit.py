@@ -366,7 +366,7 @@ def test_trade_replay_mae_mfe_and_exact_1r_tag_expectancy() -> None:
         TradeReplayInput(
             trade_id="t1",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             entry_date=d1,
             entry_price=10.0,
@@ -381,8 +381,8 @@ def test_trade_replay_mae_mfe_and_exact_1r_tag_expectancy() -> None:
         bars,
         as_of_date=d4,
     )
-    assert t1.mae_pct == pytest.approx(-0.05)
-    assert t1.mfe_pct == pytest.approx(0.20)
+    assert t1.mae_rate == pytest.approx(-0.05)
+    assert t1.mfe_rate == pytest.approx(0.20)
     assert t1.mae_r == pytest.approx(-1.0)
     assert t1.mfe_r == pytest.approx(4.0)
     assert t1.realized_r == pytest.approx(990.0 / 500.0)
@@ -392,7 +392,7 @@ def test_trade_replay_mae_mfe_and_exact_1r_tag_expectancy() -> None:
         TradeReplayInput(
             trade_id="t2",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             entry_date=d1,
             entry_price=10.0,
@@ -412,7 +412,7 @@ def test_trade_replay_mae_mfe_and_exact_1r_tag_expectancy() -> None:
         TradeReplayInput(
             trade_id="t3",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             entry_date=d1,
             entry_price=10.0,
@@ -530,7 +530,7 @@ def test_trade_replay_does_not_leak_future_exit_price_past_as_of_date() -> None:
         TradeReplayInput(
             trade_id="t-fut",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             entry_date=d1,
             entry_price=10.0,
@@ -548,7 +548,7 @@ def test_trade_replay_does_not_leak_future_exit_price_past_as_of_date() -> None:
         TradeReplayInput(
             trade_id="t-fut",
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             name="平安银行",
             entry_date=d1,
             entry_price=10.0,

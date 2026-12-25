@@ -62,7 +62,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600001.SH",
+                vendor_code="600001.SH",
                 ticker="600001",
                 name="ST测试",
                 asset_class="stock",
@@ -74,7 +74,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="302001.SZ",
+                vendor_code="302001.SZ",
                 ticker="302001",
                 name="创业302",
                 asset_class="stock",
@@ -86,7 +86,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="689009.SH",
+                vendor_code="689009.SH",
                 ticker="689009",
                 name="九号公司",
                 asset_class="stock",
@@ -98,7 +98,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=4,
-                ts_code="600999.SH",
+                vendor_code="600999.SH",
                 ticker="600999",
                 name="新股测试",
                 asset_class="stock",
@@ -110,7 +110,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=10,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -126,7 +126,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=11,
-                ts_code="588000.SH",
+                vendor_code="588000.SH",
                 ticker="588000",
                 name="科创50ETF",
                 asset_class="etf",
@@ -513,7 +513,7 @@ def test_ipo_open_dates_across_holiday_etf_sentinel_and_etf_limit_page_size() ->
         list_date=date(2025, 1, 1),
     ) == ("bse_30pct", 0.30)
     assert resolve_etf_limit_rule(
-        ts_code="510300.SH",
+        ticker="510300.SH",
         trade_date=date(2026, 5, 12),
         master_limit_pct=0.30,
     ) == ("etf_30pct", 0.30)

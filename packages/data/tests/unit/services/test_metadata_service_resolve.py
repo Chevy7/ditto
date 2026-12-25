@@ -28,7 +28,7 @@ def reference_store(tmp_path: Path) -> ReferenceStore:
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -38,7 +38,7 @@ def reference_store(tmp_path: Path) -> ReferenceStore:
             ),
             InstrumentMasterRow(
                 instrument_id=1_000_002,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -103,7 +103,7 @@ class TestResolveSourceTicker:
             [
                 InstrumentMasterRow(
                     instrument_id=1_000_099,
-                    ts_code="000001.SH",
+                    vendor_code="000001.SH",
                     ticker="000001",
                     name="同码冲突标的",
                     asset_class="stock",
@@ -239,7 +239,7 @@ def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=1_000_000 + idx,
-                ts_code=f"{idx:06d}.{'SH' if is_etf else 'SZ'}",
+                vendor_code=f"{idx:06d}.{'SH' if is_etf else 'SZ'}",
                 ticker=f"{idx:06d}",
                 name=f"标的{idx}",
                 asset_class="etf" if is_etf else "stock",

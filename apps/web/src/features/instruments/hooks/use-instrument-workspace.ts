@@ -19,7 +19,6 @@ export { instrumentKeys };
 export interface FundamentalIndicatorsOptions {
 	readonly observeDate?: string | undefined;
 	readonly lookbackYears?: number | undefined;
-	readonly allowExperimentalData?: boolean | undefined;
 }
 
 function resolveEffectiveRiskClock(
@@ -132,7 +131,7 @@ export function useEtfNav(id: string, range: EtfNavRange) {
 export function useCapitalProfile(id: string, range: CapitalProfileRange) {
 	return useQuery({
 		...instrumentQueries.capitalProfile(id, range),
-		enabled: hasValidId(id) && range.allowExperimental && range.startDate.length > 0 && range.endDate.length > 0,
+		enabled: hasValidId(id) && range.startDate.length > 0 && range.endDate.length > 0,
 	});
 }
 
@@ -155,7 +154,6 @@ export function useInstrumentFundamentals(id: string, options: FundamentalIndica
 		startDate: effectiveStart,
 		endDate: effectiveEnd,
 		...(effectiveClock ? { asOfDate: effectiveClock.asOfDate } : {}),
-		allowExperimentalData: options.allowExperimentalData ?? true,
 	};
 	const filterClock = effectiveClock
 		? { mode: "historical" as const, asOfDate: effectiveClock.asOfDate, phase: effectiveClock.phase }

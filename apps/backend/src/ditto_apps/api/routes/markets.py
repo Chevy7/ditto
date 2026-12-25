@@ -195,7 +195,7 @@ def _to_macro_quadrants_response(
                 FuturesBasisLatestResponse(
                     product=b.product,
                     trade_date=b.trade_date.isoformat(),
-                    ticker=b.ts_code,
+                    ticker=b.ticker,
                     spot_index_code=b.spot_index_code,
                     futures_close=b.futures_close,
                     spot_close=b.spot_close,
@@ -281,7 +281,7 @@ def _to_industry_heatmap_response(
                 constituents=[
                     IndustryHeatmapConstituentResponse(
                         instrument_id=c.instrument_id,
-                        ticker=c.ts_code,
+                        ticker=c.ticker,
                         name=c.name,
                         industry_code=c.industry_code,
                         industry_name=c.industry_name,
@@ -321,7 +321,7 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
                 items=[
                     ETFRotationItemResponse(
                         instrument_id=it.instrument_id,
-                        ticker=it.ts_code,
+                        ticker=it.ticker,
                         name=it.name,
                         asset_class_group=it.asset_class_group,
                         raw_etf_category=it.raw_etf_category,

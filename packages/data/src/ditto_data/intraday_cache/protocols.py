@@ -149,7 +149,7 @@ class LiveBatchQuote:
     open_price: float
     high_price: float
     low_price: float
-    change_pct: float | None
+    change_rate: float | None
     volume_shares: float
     amount_cny: float
     inside_dish_shares: float
@@ -167,7 +167,7 @@ class LiveFullQuote:
     open_price: float
     high_price: float
     low_price: float
-    change_pct: float | None
+    change_rate: float | None
     volume_shares: float
     amount_cny: float
     inside_dish_shares: float
@@ -199,7 +199,7 @@ class LiveAuctionData:
     open_price: float | None
     open_volume_shares: float | None
     open_amount_cny: float | None
-    open_change_pct: float | None
+    open_change_rate: float | None
     series: tuple[LiveAuctionPoint, ...]
     scale_normalized: float
     frozen: bool

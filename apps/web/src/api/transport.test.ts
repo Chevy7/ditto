@@ -48,16 +48,15 @@ describe("typed API transport", () => {
 		expect(error).toMatchObject({ status: 422, errorCode: "VALIDATION_ERROR", requestId: "request-1" });
 	});
 
-	it("preserves typed FastAPI validation issues with a useful field message", async () => {
+	it("preserves typed RFC 9457 validation issues with a useful field message", async () => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
 			Response.json(
 				{
-					detail: [
+					errors: [
 						{
-							loc: ["header", "X-Ditto-API-Contract-Version"],
-							msg: "Input should be 'v1'",
-							type: "literal_error",
-							input: "v2",
+							pointer: "/header/X-Ditto-API-Contract-Version",
+							code: "literal_error",
+							detail: "Input should be 'v1'",
 						},
 					],
 				},
@@ -75,9 +74,12 @@ describe("typed API transport", () => {
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({
 			status: 422,
-			message: "header.X-Ditto-API-Contract-Version: Input should be 'v1'",
+			message: "/header/X-Ditto-API-Contract-Version: Input should be 'v1'",
 			validationIssues: [
 				{
+					pointer: "/header/X-Ditto-API-Contract-Version",
+					code: "literal_error",
+					detail: "Input should be 'v1'",
 					location: ["header", "X-Ditto-API-Contract-Version"],
 					message: "Input should be 'v1'",
 					type: "literal_error",

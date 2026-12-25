@@ -39,19 +39,16 @@ export function fetchMarketContext(scope: MarketContextScope): Promise<MarketCon
 }
 
 export type MacroEvidenceRange = {
-	readonly allowExperimentalData: boolean;
 	readonly endDate: string;
 	readonly startDate: string;
 };
 
 export function fetchMacroEvidence(range: MacroEvidenceRange): Promise<readonly MacroIndicator[]> {
-	if (!range.allowExperimentalData) throw new Error("experimental macro data must be explicitly enabled");
 	if (!range.startDate || !range.endDate || range.startDate > range.endDate) throw new Error("宏观查询日期范围无效");
 
 	return apiClient.get("/api/v1/markets/macro/indicators/metadata", {
 		params: {
 			query: {
-				allow_experimental_data: true,
 				end_date: range.endDate,
 				start_date: range.startDate,
 			},
@@ -72,7 +69,6 @@ export async function fetchH10Rates(startDate: string, endDate: string) {
 			indicators: H10_RATE_COLUMNS.map(({ code }) => code),
 			start_date: startDate,
 			end_date: endDate,
-			allow_experimental_data: true,
 		},
 	});
 	return [...new Set(rows.map((row) => row.date))]

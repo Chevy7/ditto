@@ -188,7 +188,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         [
             InstrumentMasterRow(
                 instrument_id=i,
-                ts_code=f"6000{i:02d}.SH",
+                vendor_code=f"6000{i:02d}.SH",
                 ticker=f"6000{i:02d}",
                 name=f"Stock{i}",
                 asset_class="stock",
@@ -202,7 +202,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         + [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",

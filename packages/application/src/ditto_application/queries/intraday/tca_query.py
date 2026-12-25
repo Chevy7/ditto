@@ -305,7 +305,7 @@ class IntradayTcaQueryService:
             if iid not in meta_cache:
                 meta_cache[iid] = self._store.get_instrument(iid)
             meta = meta_cache[iid]
-            ts_code = meta.ts_code if meta is not None else str(iid)
+            ts_code = meta.vendor_code if meta is not None else str(iid)
             name = meta.name if meta is not None else ts_code
             asset_class = meta.asset_class if meta is not None else "stock"
 
@@ -313,7 +313,7 @@ class IntradayTcaQueryService:
             if key not in day_market_cache:
                 day_market_cache[key] = self._load_day_market_data(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     asset_class=asset_class,
                     trade_date=td,
                     today_cst=now_cst.date(),
@@ -327,7 +327,7 @@ class IntradayTcaQueryService:
             trade_input = IntradayTcaTradeInput(
                 trade_id=ev.event_id,
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ts_code,
                 name=name,
                 trade_date=td,
                 side=side,
@@ -362,7 +362,7 @@ class IntradayTcaQueryService:
         self,
         *,
         instrument_id: int,
-        ts_code: str,
+        ticker: str,
         asset_class: str,
         trade_date: date,
         today_cst: date,
@@ -389,7 +389,7 @@ class IntradayTcaQueryService:
             try:
                 ticks_df = self._tick_store.get_ticks(
                     instrument_id,
-                    ts_code,
+                    ticker,
                     trade_date,
                     asset_class=asset_class,
                     ref_price=ref_price,
@@ -420,7 +420,7 @@ class IntradayTcaQueryService:
             try:
                 bars_resp = self._bar_store.get_bars(
                     instrument_id=instrument_id,
-                    symbol=ts_code,
+                    symbol=ticker,
                     period="5m",
                     adjustment="none",
                     as_of_date=trade_date,

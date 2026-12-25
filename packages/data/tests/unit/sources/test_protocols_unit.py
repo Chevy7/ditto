@@ -99,7 +99,7 @@ class _StubMarketFetcher:
 
     def fetch_adj_factor_by_ticker(
         self,
-        ts_code: str,
+        ticker: str,
         start_date: str,
         end_date: str,
     ) -> pl.DataFrame:
@@ -140,7 +140,7 @@ class _StubMarketFetcher:
 
     def fetch_st_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
@@ -166,7 +166,7 @@ class _StubMarketFetcher:
 
     def fetch_name_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:

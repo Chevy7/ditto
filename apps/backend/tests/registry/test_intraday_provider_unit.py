@@ -150,7 +150,7 @@ def test_load_watchlist_targets_prefers_sqlite_watchlist_items_before_plans() ->
     instruments = {
         603501: InstrumentMasterRow(
             instrument_id=603501,
-            ts_code="603501.SH",
+            vendor_code="603501.SH",
             ticker="603501",
             name="韦尔股份",
             exchange="SSE",
@@ -160,7 +160,7 @@ def test_load_watchlist_targets_prefers_sqlite_watchlist_items_before_plans() ->
         ),
         688981: InstrumentMasterRow(
             instrument_id=688981,
-            ts_code="688981.SH",
+            vendor_code="688981.SH",
             ticker="688981",
             name="中芯国际",
             exchange="SSE",

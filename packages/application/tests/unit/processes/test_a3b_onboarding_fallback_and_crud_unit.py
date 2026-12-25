@@ -114,7 +114,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
     assert q_mt.last_price == pytest.approx(1720.50)
     assert q_mt.volume_shares == pytest.approx(120_000.0)
     assert q_mt.amount_cny == pytest.approx(20_505_000.0)
-    assert q_mt.change_pct == pytest.approx(1.25)
+    assert q_mt.change_rate == pytest.approx(0.0125)
 
     # Wire into IntradayMarketQueryService where primary eltdx fails
     reference_store = ReferenceStore(tmp_path / "state")
@@ -122,7 +122,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -156,7 +156,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
     assert view.degraded_reason is not None
     assert TENCENT_QT_LIVE_SOURCE_NAME in view.degraded_reason
     assert len(view.items) == 1
-    assert view.items[0].ts_code == "600519.SH"
+    assert view.items[0].ticker == "600519.SH"
     assert view.items[0].last_price == pytest.approx(1720.50)
     fb.close()
 

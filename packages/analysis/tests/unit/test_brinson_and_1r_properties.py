@@ -220,7 +220,7 @@ def test_trade_replay_1r_denominator_conservation_and_pit_future_isolation(
     trade = TradeReplayInput(
         trade_id="t-prop",
         instrument_id=1,
-        ts_code="600519.SH",
+        ticker="600519.SH",
         name="TEST",
         entry_date=entry_date,
         entry_price=entry_price,
@@ -238,8 +238,8 @@ def test_trade_replay_1r_denominator_conservation_and_pit_future_isolation(
     )
     assert m_base == m_with_future
     assert not m_base.is_closed
-    assert m_base.mae_pct <= 1e-12
-    assert m_base.mfe_pct >= -1e-12
+    assert m_base.mae_rate <= 1e-12
+    assert m_base.mfe_rate >= -1e-12
 
     if risk_1r is None or risk_1r <= 0.0:
         assert (m_base.mae_r, m_base.mfe_r, m_base.realized_r) == (None, None, None)

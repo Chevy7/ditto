@@ -1,4 +1,4 @@
-"""Unit tests for ADR 0024 immutable ``ts_code`` embedding in account ledger events."""
+"""Unit tests for immutable ``ticker`` embedding and ``ts_code`` hash stability."""
 
 from __future__ import annotations
 
@@ -28,14 +28,14 @@ from ditto_portfolio.account_ledger import (
 
 def _manual_account() -> AccountDefinition:
     return AccountDefinition(
-        account_id="manual-ts-code",
+        account_id="manual-ticker",
         kind=AccountKind.MANUAL,
-        name="TS Code Test",
+        name="Ticker Test",
         opened_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
 
 
-def test_legacy_event_without_ts_code_keeps_payload_and_hash_byte_stable(
+def test_legacy_event_without_ticker_keeps_payload_and_hash_byte_stable(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "workstation.sqlite"
@@ -58,7 +58,7 @@ def test_legacy_event_without_ts_code_keeps_payload_and_hash_byte_stable(
                 price=Decimal("10.00"),
             ),
         )
-        assert ev.ts_code is None
+        assert ev.ticker is None
         journal.append(ev)
         reloaded = journal.get_event(account.account_id, "ev-legacy")
         assert reloaded == ev
@@ -68,10 +68,11 @@ def test_legacy_event_without_ts_code_keeps_payload_and_hash_byte_stable(
             "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-legacy'"
         ).fetchone()[0]
     payload = json.loads(raw_json)
+    assert "ticker" not in payload
     assert "ts_code" not in payload
 
 
-def test_new_event_with_ts_code_persists_normalizes_and_detects_tampering(
+def test_new_event_with_ticker_persists_normalizes_and_detects_tampering(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "workstation.sqlite"
@@ -90,25 +91,27 @@ def test_new_event_with_ts_code_persists_normalizes_and_detects_tampering(
                 actor="tester",
                 source=AccountEventSource.MANUAL_ENTRY,
                 instrument_id=InstrumentId(10001),
-                ts_code=" 000001.sz ",
+                ticker=" 000001.sz ",
                 quantity=Decimal("100"),
                 price=Decimal("10.00"),
             ),
         )
-        assert ev.ts_code == "000001.SZ"
+        assert ev.ticker == "000001.SZ"
         journal.append(ev)
         reloaded = journal.get_event(account.account_id, "ev-with-code")
         assert reloaded == ev
         assert reloaded is not None
-        assert reloaded.ts_code == "000001.SZ"
+        assert reloaded.ticker == "000001.SZ"
 
-    # Mutating ts_code directly in SQLite must trigger hash verification failure.
     with closing(sqlite3.connect(str(db_path))) as conn:
         raw_json = conn.execute(
             "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-with-code'"
         ).fetchone()[0]
-        tampered = json.loads(raw_json)
-        tampered["ts_code"] = "600519.SH"
+        persisted = json.loads(raw_json)
+        assert persisted["ticker"] == "000001.SZ"
+        assert "ts_code" not in persisted
+        tampered = dict(persisted)
+        tampered["ticker"] = "600519.SH"
         with conn:
             conn.execute(
                 "UPDATE ledger_event SET payload_json = ? "
@@ -123,9 +126,61 @@ def test_new_event_with_ts_code_persists_normalizes_and_detects_tampering(
         journal.get_event(account.account_id, "ev-with-code")
 
 
-def test_ts_code_validation_rejects_cash_only_or_blank_values() -> None:
+def test_historical_ts_code_payload_json_rehydrates_with_intact_event_hash(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "workstation.sqlite"
     account = _manual_account()
-    with pytest.raises(AccountLedgerError, match="ts_code requires instrument_id"):
+    legacy_ev = create_account_event(
+        account=account,
+        ticker_hash_key="ts_code",
+        draft=AccountEventDraft(
+            event_type=AccountEventType.BUY,
+            event_id="ev-hist-ts-code",
+            trade_date="2026-01-05",
+            settlement_date="2026-01-06",
+            recorded_at=datetime(2026, 1, 5, 9, 30, tzinfo=UTC),
+            idempotency_key="idem-hist-ts-code",
+            actor="tester",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(10001),
+            ticker="600519.SH",
+            quantity=Decimal("100"),
+            price=Decimal("1500.00"),
+        ),
+    )
+    with SqliteAccountEventJournal(str(db_path)) as journal:
+        journal.create_account(account)
+        journal.append(legacy_ev)
+
+    # Simulate historical row on disk hashed with key "ts_code" instead of "ticker".
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        raw_json = conn.execute(
+            "SELECT payload_json FROM ledger_event WHERE event_id = 'ev-hist-ts-code'"
+        ).fetchone()[0]
+        payload = json.loads(raw_json)
+        payload["ts_code"] = payload.pop("ticker")
+        with conn:
+            conn.execute(
+                "UPDATE ledger_event SET payload_json = ? "
+                "WHERE event_id = 'ev-hist-ts-code'",
+                (json.dumps(payload, ensure_ascii=False, separators=(",", ":")),),
+            )
+        gen_ticker = conn.execute(
+            "SELECT ticker FROM ledger_event WHERE event_id = 'ev-hist-ts-code'"
+        ).fetchone()[0]
+        assert gen_ticker == "600519.SH"
+
+    with SqliteAccountEventJournal(str(db_path)) as journal:
+        rehydrated = journal.get_event(account.account_id, "ev-hist-ts-code")
+        assert rehydrated is not None
+        assert rehydrated.ticker == "600519.SH"
+        assert rehydrated.event_hash == legacy_ev.event_hash
+
+
+def test_ticker_validation_rejects_cash_only_or_blank_values() -> None:
+    account = _manual_account()
+    with pytest.raises(AccountLedgerError, match="ticker requires instrument_id"):
         create_account_event(
             account=account,
             draft=AccountEventDraft(
@@ -137,12 +192,12 @@ def test_ts_code_validation_rejects_cash_only_or_blank_values() -> None:
                 idempotency_key="idem-bad-cash",
                 actor="tester",
                 source=AccountEventSource.MANUAL_ENTRY,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 gross_amount=Decimal("1000.00"),
             ),
         )
 
-    with pytest.raises(AccountLedgerError, match="ts_code must be non-empty"):
+    with pytest.raises(AccountLedgerError, match="ticker must be non-empty"):
         create_account_event(
             account=account,
             draft=AccountEventDraft(
@@ -155,7 +210,7 @@ def test_ts_code_validation_rejects_cash_only_or_blank_values() -> None:
                 actor="tester",
                 source=AccountEventSource.MANUAL_ENTRY,
                 instrument_id=InstrumentId(10001),
-                ts_code="   ",
+                ticker="   ",
                 quantity=Decimal("100"),
                 price=Decimal("10.00"),
             ),

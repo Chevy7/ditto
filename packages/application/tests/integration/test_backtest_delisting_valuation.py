@@ -22,7 +22,7 @@ from ditto_portfolio.accounting import Account, CashBook, Position
 @pytest.mark.integration
 def test_retained_delisting_is_disclosed_with_a_separate_zero_residual() -> None:
     iid = InstrumentId(1005888)
-    source = "lake-v2:equity_daily:gen-1"
+    source = "lake:equity_daily:gen-1"
     last_quote = "2021-08-27"
     exit_day = "2021-08-30"
     retained = 938.0

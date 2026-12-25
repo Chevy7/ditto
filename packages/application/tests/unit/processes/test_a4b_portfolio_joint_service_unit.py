@@ -141,7 +141,7 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
             signal_store=signal_store,
             reference_store=MagicMock(),
             lake_query=lake_query,
-            strategy_v3_service=MagicMock(),
+            strategy_service=MagicMock(),
             wave2_automation=MagicMock(),
         )
     )
@@ -382,7 +382,7 @@ def test_joint_cash_service_unadjusted_prices_and_active_splits() -> None:
     ref_store = MagicMock()
     ref_store.get_instrument.return_value = InstrumentMasterRow(
         instrument_id=101,
-        ts_code="600519.SH",
+        vendor_code="600519.SH",
         ticker="600519",
         name="贵州茅台",
         asset_class="stock",
@@ -405,7 +405,7 @@ def test_joint_cash_service_unadjusted_prices_and_active_splits() -> None:
             signal_store=signal_store,
             reference_store=ref_store,
             lake_query=lake_query,
-            strategy_v3_service=MagicMock(),
+            strategy_service=MagicMock(),
             wave2_automation=MagicMock(),
         )
     )
@@ -468,7 +468,7 @@ def test_joint_cash_service_unadjusted_prices_and_active_splits() -> None:
             signal_store=signal_store,
             reference_store=ref_store,
             lake_query=lake_query,
-            strategy_v3_service=strat_v3,
+            strategy_service=strat_v3,
             wave2_automation=MagicMock(),
         )
     )
@@ -645,7 +645,7 @@ def _seed_joint_real_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="低波高价股",
                 asset_class="stock",
@@ -655,7 +655,7 @@ def _seed_joint_real_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=1002,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="高波中小股",
                 asset_class="stock",
@@ -665,7 +665,7 @@ def _seed_joint_real_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -673,7 +673,7 @@ def _seed_joint_real_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=9001,
-                ts_code="IF.CFX",
+                vendor_code="IF.CFX",
                 ticker="IF",
                 name="沪深300股指期货",
                 asset_class="futures",
@@ -855,7 +855,7 @@ def test_real_lake_auto_pit_joint_backtest_with_futures_and_risk_parity(
             signal_store=empty_signals,
             reference_store=ref_store,
             lake_query=lake_query,
-            strategy_v3_service=strat_svc,
+            strategy_service=strat_svc,
             wave2_automation=MagicMock(),
         )
     )

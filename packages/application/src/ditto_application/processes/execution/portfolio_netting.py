@@ -237,9 +237,9 @@ def build_netted_portfolio_package(
         sample = sample_by_iid.get(iid)
         meta = req.inst_meta.get(iid)
         ts_code = (
-            sample.ts_code
+            sample.ticker
             if sample is not None
-            else (meta.ts_code if meta is not None else f"{iid:06d}")
+            else (meta.vendor_code if meta is not None else f"{iid:06d}")
         )
         name = (
             sample.name
@@ -255,7 +255,7 @@ def build_netted_portfolio_package(
             EodSignalItem(
                 signal_id=signal_id(synthetic_sid, 1, req.signal_date, iid, direction),
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ts_code,
                 name=name,
                 direction=direction,
                 target_weight=round(detail.target_net_weight, 6),

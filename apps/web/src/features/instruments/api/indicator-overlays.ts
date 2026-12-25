@@ -19,7 +19,6 @@ export type IndicatorSeriesRange = {
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly adjustment: BarAdjustment;
-	readonly allowExperimental: boolean;
 	readonly indicators: readonly OverlayKind[];
 };
 
@@ -33,7 +32,6 @@ export async function fetchIndicatorSeries(
 			path: { instrument_id: instrumentId },
 			query: {
 				adjustment: range.adjustment,
-				allow_experimental_data: range.allowExperimental,
 				start_date: range.startDate,
 				end_date: range.endDate,
 				ma_windows: [5, 20, 60],

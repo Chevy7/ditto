@@ -224,7 +224,7 @@ def _lake_dataset_snapshots(
         return tuple(
             DatasetSnapshot(
                 dataset_id=dataset_key,
-                dataset_version="lake-v2",
+                dataset_version="lake",
                 source_snapshot_ids=tuple(tokens),
                 created_at=request.publication_cutoff,
             )
@@ -240,7 +240,7 @@ def _lake_dataset_snapshots(
     snapshots = [
         DatasetSnapshot(
             dataset_id=dataset_key,
-            dataset_version="lake-v2",
+            dataset_version="lake",
             source_snapshot_ids=(lake_market.version_id(dataset_key),),
             created_at=request.publication_cutoff,
         )
@@ -262,7 +262,7 @@ _LAKE_TOKEN_MIN_PARTS = 2
 
 
 def _dataset_from_token(token: str) -> str:
-    if token.startswith("lake-v2:"):
+    if token.startswith("lake:"):
         parts = token.split(":")
         if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
             return parts[1]

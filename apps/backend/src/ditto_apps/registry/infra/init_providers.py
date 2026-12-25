@@ -15,14 +15,14 @@ from ditto_platform.foundation import (
     verify_sqlite_schema_version,
 )
 
-from ditto_apps.registry.infra.risk_persistence import initialize_r4_risk_schema
+from ditto_apps.registry.infra.risk_persistence import initialize_risk_schema
 from ditto_apps.registry.infra.workstation_storage import (
     WORKSTATION_SCHEMA_VERSION,
     initialize_workstation_storage,
     workstation_sqlite_migrations,
 )
 
-_R4_RISK_TABLES = frozenset({"risk_event", "risk_state_snapshot", "daily_risk_report"})
+_RISK_TABLES = frozenset({"risk_event", "risk_state_snapshot", "daily_risk_report"})
 
 
 class WorkstationDbInitProvider:
@@ -98,7 +98,7 @@ class WorkstationDbInitProvider:
             )
 
 
-class R4RiskSchemaInitProvider:
+class RiskSchemaInitProvider:
     """Ensure R4 risk tables exist in ``workstation/workstation.sqlite``."""
 
     def __init__(self, *, db_path: Path | None = None) -> None:
@@ -112,7 +112,7 @@ class R4RiskSchemaInitProvider:
     @property
     def name(self) -> str:
         """Return the stable coordinator result key."""
-        return "r4_risk_schema"
+        return "risk_schema"
 
     @property
     def scope(self) -> InitScope:
@@ -139,7 +139,7 @@ class R4RiskSchemaInitProvider:
             }
         finally:
             pool.close_all()
-        return not existing >= _R4_RISK_TABLES
+        return not existing >= _RISK_TABLES
 
     def initialize(self, data_root: Path) -> InitResult:
         """Create missing R4 tables on ``workstation/workstation.sqlite`` when valid."""
@@ -149,7 +149,7 @@ class R4RiskSchemaInitProvider:
             database.parent.mkdir(parents=True, exist_ok=True)
             pool = SQLitePool(str(database), synchronous="FULL")
             try:
-                initialize_r4_risk_schema(pool.get_connection())
+                initialize_risk_schema(pool.get_connection())
             finally:
                 pool.close_all()
             return InitResult(

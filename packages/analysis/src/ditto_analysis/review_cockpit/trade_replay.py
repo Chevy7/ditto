@@ -39,7 +39,7 @@ class TradeReplayInput:
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     entry_date: date
     entry_price: float
@@ -63,7 +63,7 @@ class TradeReplayMetrics:
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     entry_date: date
     exit_date: date | None
@@ -72,11 +72,11 @@ class TradeReplayMetrics:
     exit_price: float
     quantity: float
     net_pnl: float
-    return_pct: float
+    return_rate: float
     mae_price: float
     mfe_price: float
-    mae_pct: float
-    mfe_pct: float
+    mae_rate: float
+    mfe_rate: float
     risk_1r: float | None
     mae_r: float | None
     mfe_r: float | None
@@ -160,14 +160,14 @@ def compute_trade_replay_metrics(
     )
     mae_price = min(min_low, trade.entry_price)
     mfe_price = max(max_high, trade.entry_price)
-    mae_pct = (mae_price - trade.entry_price) / trade.entry_price
-    mfe_pct = (mfe_price - trade.entry_price) / trade.entry_price
+    mae_rate = (mae_price - trade.entry_price) / trade.entry_price
+    mfe_rate = (mfe_price - trade.entry_price) / trade.entry_price
 
     gross_pnl = (effective_exit_price - trade.entry_price) * trade.quantity
     effective_tax = trade.tax if is_closed else 0.0
     net_pnl = gross_pnl - trade.fees - effective_tax
     cost_basis = trade.entry_price * trade.quantity + trade.fees
-    return_pct = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
+    return_rate = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
 
     valid_1r = (
         trade.risk_1r if (trade.risk_1r is not None and trade.risk_1r > 0.0) else None
@@ -188,7 +188,7 @@ def compute_trade_replay_metrics(
     return TradeReplayMetrics(
         trade_id=trade.trade_id,
         instrument_id=trade.instrument_id,
-        ts_code=trade.ts_code,
+        ticker=trade.ticker,
         name=trade.name,
         entry_date=trade.entry_date,
         exit_date=effective_exit_date,
@@ -197,11 +197,11 @@ def compute_trade_replay_metrics(
         exit_price=effective_exit_price,
         quantity=trade.quantity,
         net_pnl=net_pnl,
-        return_pct=return_pct,
+        return_rate=return_rate,
         mae_price=mae_price,
         mfe_price=mfe_price,
-        mae_pct=mae_pct,
-        mfe_pct=mfe_pct,
+        mae_rate=mae_rate,
+        mfe_rate=mfe_rate,
         risk_1r=valid_1r,
         mae_r=mae_r,
         mfe_r=mfe_r,

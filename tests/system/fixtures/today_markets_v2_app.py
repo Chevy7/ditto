@@ -560,7 +560,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=3000001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -569,7 +569,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3000002,
-                ts_code="000905.SH",
+                vendor_code="000905.SH",
                 ticker="000905",
                 name="中证500",
                 asset_class="index",
@@ -578,7 +578,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3000003,
-                ts_code="000852.SH",
+                vendor_code="000852.SH",
                 ticker="000852",
                 name="中证1000",
                 asset_class="index",
@@ -587,7 +587,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3000004,
-                ts_code="399006.SZ",
+                vendor_code="399006.SZ",
                 ticker="399006",
                 name="创业板指",
                 asset_class="index",
@@ -596,7 +596,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3000005,
-                ts_code="000016.SH",
+                vendor_code="000016.SH",
                 ticker="000016",
                 name="上证50",
                 asset_class="index",
@@ -605,7 +605,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=3000010,
-                ts_code="IXIC",
+                vendor_code="IXIC",
                 ticker="IXIC",
                 name="NASDAQ Composite",
                 asset_class="index",
@@ -615,7 +615,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=4000001,
-                ts_code="IM",
+                vendor_code="IM",
                 ticker="IM",
                 name="中证1000股指期货",
                 asset_class="futures",
@@ -623,7 +623,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=4000002,
-                ts_code="IC",
+                vendor_code="IC",
                 ticker="IC",
                 name="中证500股指期货",
                 asset_class="futures",
@@ -631,7 +631,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=4000003,
-                ts_code="IF",
+                vendor_code="IF",
                 ticker="IF",
                 name="沪深300股指期货",
                 asset_class="futures",
@@ -639,7 +639,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=4000004,
-                ts_code="IH",
+                vendor_code="IH",
                 ticker="IH",
                 name="上证50股指期货",
                 asset_class="futures",
@@ -647,7 +647,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=8000001,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 name="China 10Y Bond Yield",
                 asset_class="rate",
@@ -655,7 +655,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=8000002,
-                ts_code="US10Y",
+                vendor_code="US10Y",
                 ticker="US10Y",
                 name="US 10Y Treasury Yield",
                 asset_class="rate",
@@ -665,7 +665,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=8100001,
-                ts_code="USDCNY",
+                vendor_code="USDCNY",
                 ticker="USDCNY",
                 name="USD/CNY",
                 asset_class="fx",
@@ -675,7 +675,7 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
             ),
             InstrumentMasterRow(
                 instrument_id=8200001,
-                ts_code="XAUUSD",
+                vendor_code="XAUUSD",
                 ticker="XAUUSD",
                 name="Gold Spot",
                 asset_class="commodity",

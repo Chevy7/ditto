@@ -73,7 +73,7 @@ class IntradayTcaTradeInput:
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     trade_date: date
     side: Literal["buy", "sell"]
@@ -120,7 +120,7 @@ class TradeIntradayTcaResult:
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     trade_date: date
     side: Literal["buy", "sell"]
@@ -364,7 +364,7 @@ def compute_trade_intraday_tca(
     return TradeIntradayTcaResult(
         trade_id=trade.trade_id,
         instrument_id=trade.instrument_id,
-        ts_code=trade.ts_code,
+        ticker=trade.ticker,
         name=trade.name,
         trade_date=trade.trade_date,
         side=trade.side,

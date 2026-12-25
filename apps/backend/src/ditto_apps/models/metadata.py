@@ -10,6 +10,7 @@ Metadata 域 API 模型.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
@@ -18,8 +19,6 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import AssetClass
 from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 
 class InstrumentQuery(BaseModel):
@@ -157,18 +156,38 @@ class ETFTrackingResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={
-                "start": "start_date",
-                "end": "end_date",
-                "benchmark_id": "benchmark_code",
-            },
-            pct_to_rate_fields={
-                "tracking_deviation_pct": "tracking_deviation_rate",
-                "tracking_error_pct": "tracking_error_rate",
-            },
-        )
+        if isinstance(data, Mapping):
+            payload = dict(data)
+        elif hasattr(data, "status") and hasattr(data, "method"):
+            payload = {
+                "status": data.status,
+                "reason": getattr(data, "reason", None),
+                "tracking_deviation_rate": getattr(
+                    data, "tracking_deviation_rate", None
+                ),
+                "tracking_error_rate": getattr(data, "tracking_error_rate", None),
+                "sample_count": getattr(data, "sample_count", None),
+                "start_date": getattr(data, "start_date", getattr(data, "start", None)),
+                "end_date": getattr(data, "end_date", getattr(data, "end", None)),
+                "currency": getattr(data, "currency", None),
+                "benchmark_code": getattr(
+                    data, "benchmark_code", getattr(data, "benchmark_id", None)
+                ),
+                "source_snapshot_id": getattr(data, "source_snapshot_id", None),
+                "calendar_snapshot_ids": list(
+                    getattr(data, "calendar_snapshot_ids", ())
+                ),
+                "method": data.method,
+            }
+        else:
+            return data
+        if "start_date" not in payload and "start" in payload:
+            payload["start_date"] = payload.pop("start")
+        if "end_date" not in payload and "end" in payload:
+            payload["end_date"] = payload.pop("end")
+        if "benchmark_code" not in payload and "benchmark_id" in payload:
+            payload["benchmark_code"] = payload.pop("benchmark_id")
+        return payload
 
 
 _REF_TO_HTTP_ASSET_CLASS: dict[str, AssetClass] = {

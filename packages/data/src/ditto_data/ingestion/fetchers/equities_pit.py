@@ -33,6 +33,7 @@ from ditto_data.lake.price_limits import (
     PriceLimitDivergence,
 )
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.sources.tushare import empty_tushare_code_frame
 from ditto_data.sources.tushare.client import TushareClient
 
 _CHINEXT_20PCT_START: Final[date] = date(2020, 8, 24)
@@ -180,9 +181,8 @@ def _fetch_stock_st_keys(
     catalog_store: LakeCatalogStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Query Tushare ``stock_st`` per trade date instead of full ``namechange``."""
-    empty = pl.DataFrame(
-        schema={
-            "ts_code": pl.String,
+    empty = empty_tushare_code_frame(
+        {
             "trade_date": pl.Date,
             "_is_st_listed": pl.Boolean,
         }
@@ -227,9 +227,8 @@ def _fetch_bak_basic_st_keys(
     catalog_store: LakeCatalogStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Tier-2 ST fallback: query ``bak_basic(trade_date)`` and check snapshot name."""
-    empty = pl.DataFrame(
-        schema={
-            "ts_code": pl.String,
+    empty = empty_tushare_code_frame(
+        {
             "trade_date": pl.Date,
             "_is_st_listed": pl.Boolean,
         }
@@ -520,9 +519,8 @@ def _fetch_suspended_keys(
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """Query Tushare ``suspend_d`` for ``suspend_type='S'`` halts (with timing)."""
-    empty = pl.DataFrame(
-        schema={
-            "ts_code": pl.String,
+    empty = empty_tushare_code_frame(
+        {
             "trade_date": pl.Date,
             "_is_suspend_announced": pl.Boolean,
             "suspend_timing": pl.String,
@@ -628,7 +626,7 @@ def _record_price_limit_divergences(
         by_day.setdefault(item.trade_date, []).append(item)
     for t_date, items in sorted(by_day.items()):
         sample = ", ".join(
-            f"{d.ts_code}({d.limit_rule}: ex={d.exchange_up_limit} "
+            f"{d.ticker}({d.limit_rule}: ex={d.exchange_up_limit} "
             f"vs rule={d.rule_up_limit})"
             for d in items[:5]
         )

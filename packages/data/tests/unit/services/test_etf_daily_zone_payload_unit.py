@@ -66,7 +66,7 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
         rows.append(
             InstrumentMasterRow(
                 instrument_id=instrument_id,
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ts_code[:6],
                 name=name,
                 asset_class="etf",

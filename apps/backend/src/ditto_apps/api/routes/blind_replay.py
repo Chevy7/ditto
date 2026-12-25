@@ -29,7 +29,6 @@ from ditto_apps.models.blind_replay import (
     StepBlindReplayRequest,
 )
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.unit_normalization import pct_to_rate_required
 
 __all__ = ["router"]
 
@@ -53,12 +52,8 @@ def _serialize_detail(
             final_price=sv.revealed_outcome.final_price,
             max_favorable_price=sv.revealed_outcome.max_favorable_price,
             max_adverse_price=sv.revealed_outcome.max_adverse_price,
-            subsequent_return_rate=pct_to_rate_required(
-                sv.revealed_outcome.subsequent_return_pct
-            ),
-            action_return_rate=pct_to_rate_required(
-                sv.revealed_outcome.action_return_pct
-            ),
+            subsequent_return_rate=sv.revealed_outcome.subsequent_return_rate,
+            action_return_rate=sv.revealed_outcome.action_return_rate,
             future_bars=tuple(
                 BlindReplayBarResponse.model_validate(fb)
                 for fb in sv.revealed_outcome.future_bars

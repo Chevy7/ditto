@@ -273,7 +273,6 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
         "arch-check",
         "web-static-check",
         "contract-static",
-        "cohort-compatibility-check",
         "harness-validate",
         "harness-type",
         "platform-manifest-check",

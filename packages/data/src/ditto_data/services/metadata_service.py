@@ -58,7 +58,7 @@ _CALENDAR_RANGE_SCHEMA: dict[str, type[pl.DataType]] = {
 
 _INSTRUMENT_FRAME_SCHEMA: dict[str, type[pl.DataType]] = {
     "instrument_id": pl.Int64,
-    "ts_code": pl.String,
+    "vendor_code": pl.String,
     "source_ticker": pl.String,
     "ticker": pl.String,
     "name": pl.String,
@@ -104,8 +104,8 @@ def _standard_to_source_ticker(standard_ticker: str, source: str) -> str:
 def _instrument_row_to_dict(row: InstrumentMasterRow) -> dict[str, Any]:
     return {
         "instrument_id": row.instrument_id,
-        "ts_code": row.ts_code,
-        "source_ticker": row.ts_code,
+        "vendor_code": row.vendor_code,
+        "source_ticker": row.vendor_code,
         "ticker": row.ticker,
         "name": row.name,
         "display_name": row.name,
@@ -370,7 +370,7 @@ class InstrumentFacade:
             asset_class=asset_class, search=raw, limit=5
         )
         for row in matches:
-            if row.ticker == raw or row.ts_code.upper() == raw.upper():
+            if row.ticker == raw or row.vendor_code.upper() == raw.upper():
                 return row.instrument_id
         return None
 
@@ -410,7 +410,7 @@ class InstrumentFacade:
                 ticker=cleaned,
                 matches=[
                     {
-                        "source_ticker": row.ts_code,
+                        "source_ticker": row.vendor_code,
                         "instrument_id": row.instrument_id,
                         "name": row.name,
                     }
@@ -418,7 +418,7 @@ class InstrumentFacade:
                 ],
             )
         return self._store.resolve_instrument_id(
-            matched[0].ts_code, as_of_date=asof_d, source=source
+            matched[0].vendor_code, as_of_date=asof_d, source=source
         )
 
     def resolve_instrument_identifier(
@@ -489,7 +489,7 @@ class InstrumentFacade:
                     identifier=str(instrument_id),
                     identifier_type="instrument_id",
                 )
-            return row.ts_code
+            return row.vendor_code
 
         if standard_ticker is not None:
             converted = _standard_to_source_ticker(standard_ticker.strip(), source)
@@ -502,7 +502,7 @@ class InstrumentFacade:
                     identifier_type="standard_ticker",
                 )
             row = self._store.get_instrument(resolved_id)
-            return row.ts_code if row is not None else converted
+            return row.vendor_code if row is not None else converted
 
         if ticker is not None:
             matched = self._match_bare_ticker(
@@ -518,14 +518,14 @@ class InstrumentFacade:
                     ticker=ticker.strip(),
                     matches=[
                         {
-                            "source_ticker": row.ts_code,
+                            "source_ticker": row.vendor_code,
                             "instrument_id": row.instrument_id,
                             "name": row.name,
                         }
                         for row in matched
                     ],
                 )
-            return matched[0].ts_code
+            return matched[0].vendor_code
 
         raise ValueError("必须指定 ticker / standard_ticker / instrument_id 之一")
 
@@ -556,7 +556,7 @@ class InstrumentFacade:
         """Return canonical ``ts_code`` for ``instrument_id``."""
         _ = source
         row = self._store.get_instrument(int(instrument_id))
-        return row.ts_code if row is not None else None
+        return row.vendor_code if row is not None else None
 
     def get_source_ticker(
         self, instrument_id: int, source: str = "tushare"
@@ -571,7 +571,7 @@ class InstrumentFacade:
     ) -> dict[int, str]:
         """Batch map ``instrument_id -> ts_code``."""
         _ = source
-        return self._store.get_ts_codes_by_ids(instrument_ids)
+        return self._store.get_tickers_by_ids(instrument_ids)
 
     def get_stock_names(self, instrument_ids: Iterable[int]) -> dict[int, str]:
         """Batch map ``instrument_id -> name``."""
@@ -683,7 +683,7 @@ class InstrumentFacade:
         return [
             {
                 "snapshot_id": (
-                    f"lake-v2:etf_bar_daily:gen-{wm.lake_generation_id if wm else 0}"
+                    f"lake:etf_bar_daily:gen-{wm.lake_generation_id if wm else 0}"
                 ),
                 "as_of_date": (
                     wm.latest_business_date.isoformat()

@@ -100,7 +100,7 @@ describe("Spec A9: PaperAccountWorkspace 5s live quotes polling & zero-network c
 						items: [
 							{
 								instrument_id: 600519,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								last_price: 1520.5,
 								prev_close: 1500.0,
 								change_pct: 1.37,
