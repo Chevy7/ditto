@@ -27,7 +27,7 @@ from ditto_application.queries.backtest_trade import TradeRecord
 from fastapi import APIRouter, Depends, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
-from ditto_apps.api.errors import NotFoundError
+from ditto_apps.errors import NotFoundError
 from ditto_apps.models.backtest import (
     AuditRecordResponse,
     BacktestReportResponse,
@@ -39,7 +39,7 @@ from ditto_apps.models.backtest import (
     TradeResponse,
     to_audit_record_response,
 )
-from ditto_apps.models.common import (
+from ditto_apps.models.envelope import (
     APIResponse,
     PaginationRequest,
     PaginationResponse,

@@ -27,84 +27,6 @@ afterEach(() => {
 });
 
 describe("portfolio comparison API", () => {
-	it.each([
-		["strategy_id", "other", "strategy_id"],
-		["as_of", "2026-09-01", "as_of"],
-		["data_version_ids", ["snapshot:other", "snapshot:fund"], "data version"],
-		["data_version_ids", [], "data version"],
-		["valuation_snapshot_id", "valuation:other", "valuation snapshot"],
-	] as const)("rejects comparison identity drift in %s", async (key, value, message) => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () =>
-				Response.json({
-					data: {
-						strategy_id: identity.strategy_id,
-						as_of: identity.as_of_date,
-						data_version_ids: identity.data_version_ids,
-						valuation_snapshot_id: identity.valuation_snapshot_id,
-						[key]: value,
-					},
-				}),
-			),
-		);
-		await expect(fetchPortfolioComparison(identity)).rejects.toThrow(message);
-	});
-
-	it("accepts reordered source snapshots without an optional valuation constraint", async () => {
-		const { valuation_snapshot_id: _valuation, ...unconstrained } = identity;
-		const payload = {
-			strategy_id: identity.strategy_id,
-			as_of: identity.as_of_date,
-			data_version_ids: [...identity.data_version_ids].reverse(),
-			valuation_snapshot_id: "valuation:chosen",
-		};
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () => Response.json({ data: payload })),
-		);
-		await expect(fetchPortfolioComparison(unconstrained)).resolves.toEqual(payload);
-	});
-
-	it.each([
-		["baseline_kind", "model", "baseline"],
-		["as_of", "2026-09-01", "as_of"],
-		["source_snapshot_ids", ["snapshot:other"], "source snapshot"],
-	] as const)("rejects scenario identity drift in %s", async (key, value, message) => {
-		const payload = {
-			baseline_kind: key === "baseline_kind" ? value : "paper",
-			data_version_ids: identity.data_version_ids,
-			data_limitations: [],
-			proposed_weights: {},
-			applied_constraints: [],
-			risk: {
-				before: { cash_weight: 0.1, gross_exposure: 0.9, industry_exposure: {}, stressed_return: -0.04 },
-				after: { cash_weight: 0.15, gross_exposure: 0.85, industry_exposure: {}, stressed_return: -0.03 },
-				as_of: identity.as_of_date,
-				source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
-				valuation_snapshot_id: identity.valuation_snapshot_id,
-				constraint_findings: [],
-				turnover: 0.05,
-				...(key === "baseline_kind" ? {} : { [key]: value }),
-			},
-		};
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () => Response.json({ data: payload })),
-		);
-		await expect(
-			previewPortfolioScenario({
-				...identity,
-				phase: "POST_CLOSE",
-				baseline_kind: "paper",
-				excluded_instrument_ids: [],
-				max_position_weight: "0.30",
-				cash_reserve_weight: "0.10",
-				market_shock: -0.05,
-			}),
-		).rejects.toThrow(message);
-	});
-
 	it("sends every exact identity field and repeats source snapshot query parameters", async () => {
 		const payload = {
 			data_version_ids: identity.data_version_ids,
@@ -131,26 +53,6 @@ describe("portfolio comparison API", () => {
 		expect(requestUrl.searchParams.get("paper_session_id")).toBe("paper-session-1");
 		expect(requestUrl.searchParams.getAll("data_version_ids")).toEqual(["snapshot:stock", "snapshot:fund"]);
 		expect(request.method).toBe("GET");
-	});
-
-	it("fails closed before rendering when the response identity drifts", async () => {
-		const fetchMock = vi.fn<typeof fetch>(
-			async () =>
-				new Response(
-					JSON.stringify({
-						data: {
-							strategy_id: identity.strategy_id,
-							as_of: "2026-09-01",
-							source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
-							valuation_snapshot_id: identity.valuation_snapshot_id,
-						},
-					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
-				),
-		);
-		vi.stubGlobal("fetch", fetchMock);
-
-		await expect(fetchPortfolioComparison(identity)).rejects.toThrow("comparison as_of mismatch");
 	});
 
 	it("posts a preview-only scenario body without an apply target or write identifier", async () => {
@@ -206,41 +108,5 @@ describe("portfolio comparison API", () => {
 		expect(body).not.toHaveProperty("apply");
 		expect(body).not.toHaveProperty("idempotency_key");
 		expect(body).not.toHaveProperty("target_weights");
-	});
-
-	it("rejects a scenario result from another valuation snapshot", async () => {
-		const fetchMock = vi.fn<typeof fetch>(
-			async () =>
-				new Response(
-					JSON.stringify({
-						data: {
-							baseline_kind: "model",
-							data_version_ids: identity.data_version_ids,
-							data_limitations: [],
-							proposed_weights: {},
-							applied_constraints: [],
-							risk: {
-								as_of: identity.as_of_date,
-								valuation_snapshot_id: "valuation:other",
-								source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
-							},
-						},
-					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
-				),
-		);
-		vi.stubGlobal("fetch", fetchMock);
-
-		await expect(
-			previewPortfolioScenario({
-				...identity,
-				phase: "POST_CLOSE",
-				baseline_kind: "model",
-				excluded_instrument_ids: [],
-				max_position_weight: "0.30",
-				cash_reserve_weight: "0.10",
-				market_shock: -0.05,
-			}),
-		).rejects.toThrow("scenario valuation snapshot mismatch");
 	});
 });

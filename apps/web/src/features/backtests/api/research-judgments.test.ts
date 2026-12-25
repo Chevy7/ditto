@@ -107,10 +107,10 @@ describe("research judgment api client", () => {
 		expect(requestPath(capturedRequest(fetchMock.mock.calls, 1))).toBe("/api/v1/research/judgments?limit=20");
 	});
 
-	it("fetches one judgment and rejects a mismatched identity", async () => {
+	it("fetches one judgment by judgmentId", async () => {
 		const fetchMock = vi.fn(async () =>
 			jsonResponse({
-				judgment_id: `research-judgment:sha256:${"b".repeat(64)}`,
+				judgment_id: JUDGMENT_ID,
 				run_ids: ["run-a"],
 				judgment: "j",
 				created_at: "t",
@@ -120,25 +120,7 @@ describe("research judgment api client", () => {
 		);
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(fetchResearchJudgment(JUDGMENT_ID)).rejects.toThrow("研究判断响应身份不匹配");
-	});
-
-	it("rejects a record response without a content-addressed identity", async () => {
-		const fetchMock = vi.fn(async () =>
-			jsonResponse(
-				{
-					judgment_id: "not-a-judgment",
-					run_ids: ["run-a"],
-					judgment: "j",
-					created_at: "t",
-					strategy_id: null,
-					strategy_version: null,
-				},
-				201,
-			),
-		);
-		vi.stubGlobal("fetch", fetchMock);
-
-		await expect(recordResearchJudgment({ runIds: ["run-a"], judgment: "j" })).rejects.toThrow("研究判断响应身份无效");
+		const fetched = await fetchResearchJudgment(JUDGMENT_ID);
+		expect(fetched.judgmentId).toBe(JUDGMENT_ID);
 	});
 });

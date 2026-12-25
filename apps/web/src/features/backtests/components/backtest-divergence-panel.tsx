@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import {
 	createComparisonEvidence,
 	deleteComparisonEvidence,
-	listComparisonEvidences,
 	researchWorkspaceKeys,
+	researchWorkspaceQueries,
 	type SavedComparisonEvidenceResponse,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
-import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
+import { backtestCompareDivergenceQueryOptions } from "../queries/backtest-queries";
 
 export interface RealCalendarPlotPoint {
 	readonly date: string;
@@ -360,19 +360,15 @@ export function BacktestDivergencePanel({
 	const [savedReceipt, setSavedReceipt] = useState<SavedComparisonEvidenceResponse | null>(null);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-	const divergenceQuery = useQuery({
-		queryKey: backtestDivergenceKeys.compare(baselineRunId, variantRunId),
-		queryFn: ({ signal }) => fetchBacktestCompareDivergence({ baselineRunId, variantRunId }, signal),
-		enabled: Boolean(baselineRunId && variantRunId),
-		retry: false,
-	});
+	const divergenceQuery = useQuery(backtestCompareDivergenceQueryOptions(baselineRunId, variantRunId));
 
 	const evidencesQueryKey = researchWorkspaceKeys.comparisonEvidences({ baselineRunId, variantRunId });
-	const evidencesQuery = useQuery({
-		queryKey: evidencesQueryKey,
-		queryFn: ({ signal }) => listComparisonEvidences({ baselineRunId, variantRunId }, signal),
-		enabled: Boolean(baselineRunId && variantRunId),
-	});
+	const evidencesQuery = useQuery(
+		researchWorkspaceQueries.comparisonEvidences(
+			{ baselineRunId, variantRunId },
+			{ enabled: Boolean(baselineRunId && variantRunId) },
+		),
+	);
 
 	const saveEvidenceMutation = useMutation({
 		mutationFn: () =>

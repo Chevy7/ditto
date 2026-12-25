@@ -1,19 +1,43 @@
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
 import {
+	fetchBacktestAudit,
 	fetchBacktestBenchmark,
 	fetchBacktestNav,
+	fetchBacktestParticipation,
 	fetchBacktestReport,
+	fetchBacktestRequest,
 	fetchBacktestRun,
 	fetchBacktestRuns,
+	fetchBacktestTrades,
+	fetchBacktestTradesByDate,
 } from "../api/backtests";
 import { fetchClassicBacktestRecipes } from "../api/dual-speed";
-import { backtestKeys } from "../hooks";
+import { listResearchJudgments } from "../api/research-judgments";
+import { isBacktestInProgress } from "../types";
 
-export function backtestRunsQueryOptions() {
+export const backtestKeys = {
+	all: ["backtests"] as const,
+	runs: () => [...backtestKeys.all, "runs"] as const,
+	run: (runId: string) => [...backtestKeys.all, "run", runId] as const,
+	report: (runId: string) => [...backtestKeys.run(runId), "report"] as const,
+	nav: (runId: string) => [...backtestKeys.run(runId), "nav"] as const,
+	benchmark: (runId: string) => [...backtestKeys.run(runId), "benchmark"] as const,
+	trades: (runId: string) => [...backtestKeys.run(runId), "trades"] as const,
+	tradesByDate: (runId: string, tradeDate: string) =>
+		[...backtestKeys.run(runId), "trades-by-date", tradeDate] as const,
+	audit: (runId: string) => [...backtestKeys.run(runId), "audit"] as const,
+};
+
+export function backtestRunsQueryOptions(options?: { readonly pollInProgress?: boolean | undefined }) {
+	const pollInProgress = Boolean(options?.pollInProgress);
 	return queryOptions({
-		queryKey: backtestKeys.all,
+		queryKey: backtestKeys.runs(),
 		queryFn: fetchBacktestRuns,
-		staleTime: 15_000,
+		refetchInterval: pollInProgress
+			? (query) => ((query.state.data ?? []).some((run) => isBacktestInProgress(run.status)) ? 2000 : false)
+			: false,
+		...(pollInProgress ? {} : { staleTime: 15_000 }),
 	});
 }
 
@@ -25,38 +49,165 @@ export function backtestClassicRecipesQueryOptions() {
 	});
 }
 
-export function backtestRunDetailQueryOptions(runId: string) {
+export function backtestRunDetailQueryOptions(
+	runId: string,
+	options?: {
+		readonly enabled?: boolean | undefined;
+		readonly pollInProgress?: boolean | undefined;
+		readonly retry?: boolean | number | "inherit" | undefined;
+	},
+) {
+	const pollInProgress = Boolean(options?.pollInProgress);
+	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.run(runId),
 		queryFn: ({ signal }) => fetchBacktestRun(runId, signal),
-		enabled: Boolean(runId),
-		retry: false,
+		enabled: Boolean(runId) && (options?.enabled ?? true),
+		refetchInterval: pollInProgress
+			? (query) => (isBacktestInProgress(query.state.data?.status) ? 2000 : false)
+			: false,
+		...(retry === "inherit" ? {} : { retry: retry ?? false }),
 	});
 }
 
-export function backtestNavQueryOptions(runId: string) {
+export function backtestNavQueryOptions(
+	runId: string,
+	options?: {
+		readonly staleTime?: number | undefined;
+		readonly retry?: boolean | number | "inherit" | undefined;
+		readonly throwOnError?: boolean | undefined;
+	},
+) {
+	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.nav(runId),
 		queryFn: () => fetchBacktestNav(runId),
 		enabled: Boolean(runId),
-		retry: false,
+		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
+		...(options?.throwOnError !== undefined ? { throwOnError: options.throwOnError } : {}),
+		...(retry === "inherit" ? {} : { retry: retry ?? false }),
 	});
 }
 
-export function backtestReportQueryOptions(runId: string) {
+export function backtestReportQueryOptions(
+	runId: string,
+	options?: {
+		readonly retry?: boolean | number | "inherit" | undefined;
+		readonly throwOnError?: boolean | undefined;
+	},
+) {
+	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.report(runId),
 		queryFn: () => fetchBacktestReport(runId),
 		enabled: Boolean(runId),
-		retry: false,
+		...(options?.throwOnError !== undefined ? { throwOnError: options.throwOnError } : {}),
+		...(retry === "inherit" ? {} : { retry: retry ?? false }),
 	});
 }
 
-export function backtestBenchmarkQueryOptions(runId: string, enabled = true) {
+export function backtestBenchmarkQueryOptions(
+	runId: string,
+	enabled = true,
+	options?: { readonly retry?: boolean | number | "inherit" | undefined },
+) {
+	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.benchmark(runId),
 		queryFn: () => fetchBacktestBenchmark(runId),
 		enabled: Boolean(runId) && enabled,
+		...(retry === "inherit" ? {} : { retry: retry ?? false }),
+	});
+}
+
+export function backtestTradesPageQueryOptions(runId: string, offset: number, enabled: boolean) {
+	return queryOptions({
+		queryKey: [...backtestKeys.trades(runId), offset] as const,
+		queryFn: ({ signal }) => fetchBacktestTrades(runId, offset, undefined, signal),
+		placeholderData: keepPreviousData,
+		enabled: enabled && runId.length > 0,
+	});
+}
+
+export function backtestTradesByDateQueryOptions(runId: string, tradeDate: string, enabled: boolean) {
+	return queryOptions({
+		queryKey: backtestKeys.tradesByDate(runId, tradeDate),
+		queryFn: ({ signal }) => fetchBacktestTradesByDate(runId, tradeDate, signal),
+		enabled: Boolean(enabled && tradeDate && runId),
 		retry: false,
+	});
+}
+
+export function backtestAuditQueryOptions(runId: string) {
+	return queryOptions({
+		queryKey: backtestKeys.audit(runId),
+		queryFn: () => fetchBacktestAudit(runId),
+		enabled: runId.length > 0,
+	});
+}
+
+export function backtestRequestQueryOptions(
+	runId: string,
+	options: { readonly open: boolean; readonly status: string },
+) {
+	return queryOptions({
+		queryKey: [...backtestKeys.run(runId), "request"] as const,
+		queryFn: () => fetchBacktestRequest(runId),
+		enabled: options.open,
+		refetchInterval: options.open && ["pending", "running"].includes(options.status) ? 2000 : false,
+	});
+}
+
+export function backtestParticipationQueryOptions(params: {
+	readonly runId: string;
+	readonly identity: string | undefined;
+	readonly selectedDate: string;
+	readonly offset: number;
+	readonly enabled: boolean;
+}) {
+	return queryOptions({
+		queryKey: [
+			...backtestKeys.run(params.runId),
+			"participation",
+			params.identity,
+			params.selectedDate,
+			params.offset,
+		] as const,
+		queryFn: () => fetchBacktestParticipation(params.runId, params.identity ?? "", params.selectedDate, params.offset),
+		enabled: params.enabled,
+	});
+}
+
+export function backtestCompareDivergenceQueryOptions(baselineRunId: string, variantRunId: string) {
+	return queryOptions({
+		queryKey: backtestDivergenceKeys.compare(baselineRunId, variantRunId),
+		queryFn: ({ signal }) => fetchBacktestCompareDivergence({ baselineRunId, variantRunId }, signal),
+		enabled: Boolean(baselineRunId && variantRunId),
+		retry: false,
+	});
+}
+
+export function backtestDivergenceHeadlineQueryOptions(baselineRunId: string, variantRunId: string, enabled: boolean) {
+	return queryOptions({
+		queryKey: backtestDivergenceKeys.compare(baselineRunId, variantRunId),
+		queryFn: ({ signal }) => fetchBacktestCompareDivergence({ baselineRunId, variantRunId }, signal),
+		enabled,
+		retry: false,
+		staleTime: 60_000,
+		select: (dto) => ({
+			firstDivergenceDate: dto.analysis.first_divergence_date,
+			sameDayDiffPp: dto.analysis.same_day_return_diff_pp,
+			post5dDiffPp: dto.analysis.post_5d_cumulative_diff_pp,
+			summarySentence: dto.analysis.summary_sentence,
+		}),
+	});
+}
+
+export const RESEARCH_JUDGMENTS_KEY = ["research-judgments"] as const;
+
+export function backtestResearchJudgmentsQueryOptions(limit = 20) {
+	return queryOptions({
+		queryKey: RESEARCH_JUDGMENTS_KEY,
+		queryFn: () => listResearchJudgments(limit),
 	});
 }

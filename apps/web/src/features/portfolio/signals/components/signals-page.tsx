@@ -1,0 +1,922 @@
+import { Link, useRouter } from "@tanstack/react-router";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
+import {
+	AuctionPrecheckBadge,
+	DittoTable,
+	type DittoTableColumn,
+	LotDiscretizationStrip,
+	OrderBookDepthLadder,
+	PreTrade1RCalculator,
+	ShareConservationBar,
+	TriStateDecisionGlyph,
+} from "@/components/data";
+import { WorkspaceSplitLayout } from "@/components/layout";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { formatPlanProgressShort } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { describeApiError } from "@/lib/api-error-text";
+import type { TodaySignalRowResponse } from "../../api/signals";
+import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
+import {
+	mapTodaySignalsLineageDtoToViewModel,
+	resolveEffectiveDiffStrategyId,
+} from "../model/generation-diff-view-model";
+import { fmtSignalPct, type SignalsViewMode } from "../model/signals-view-model";
+import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
+import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
+import { SignalsEmptyState } from "./signals-empty-state";
+import { SignalsHeader } from "./signals-header";
+import { SignalsManualFillPanel } from "./signals-manual-fill-panel";
+import { SignalsVetoPanel } from "./signals-veto-panel";
+import { StrategyGenerationDiffDrawer } from "./strategy-generation-diff-drawer";
+
+export interface SignalsQuickChartSlotProps {
+	readonly children: ReactNode;
+	readonly open: boolean;
+	readonly target: {
+		readonly instrumentId: number;
+		readonly ticker: string;
+		readonly name: string;
+		readonly observeDate?: string | null;
+	} | null;
+	readonly onClose: () => void;
+	readonly returnFocusEl: HTMLElement | null;
+}
+
+export interface SignalsPageProps {
+	readonly initialViewMode?: SignalsViewMode;
+	readonly onViewModeChange?: (mode: SignalsViewMode) => void;
+	readonly renderQuickChartSplit?: ((props: SignalsQuickChartSlotProps) => ReactNode) | undefined;
+}
+
+/**
+ * V15 Next-Day Signals Workbench (`/portfolio/signals`):
+ * - Single 48px hairline header with `SegmentedControl` (`浏览 | 核对 | 批量`)
+ * - `核对` mode: 48/52 `WorkspaceSplitLayout` (left queue + right verification sheet & collapsed auction accordion)
+ * - `浏览` mode: full-width queue table with J/K + Space quick chart
+ * - `批量` mode: queue + batch what-if simulation & basket export
+ * - Empty queue: full-width centered guidance + collapsible standalone 1R calculator
+ */
+export function SignalsPage(props: SignalsPageProps = {}) {
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	// Absorb cold-load liveDate hydration (null -> D) into the initial live epoch so resolving
+	// /api/v1/system/data-health never clobbers user edits, while still remounting cleanly on
+	// every live<->historical switch, historical date/phase change, or real live cross-day rollover.
+	const initialLiveDateRef = useRef<string | null>(clockLiveDate);
+	if (clockMode === "live" && initialLiveDateRef.current === null && clockLiveDate !== null) {
+		initialLiveDateRef.current = clockLiveDate;
+	}
+	const sessionKey =
+		clockMode === "historical"
+			? `historical:${clockAsOfDate ?? ""}:${clockPhase}`
+			: clockLiveDate === initialLiveDateRef.current
+				? "live:initial"
+				: `live:${clockLiveDate ?? "init"}`;
+
+	return <SignalsPageSession key={sessionKey} {...props} />;
+}
+
+function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, renderQuickChartSplit }: SignalsPageProps) {
+	const router = useRouter({ warn: false });
+	const calcSectionRef = useRef<HTMLDivElement | null>(null);
+	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange);
+
+	const {
+		signals,
+		baseSignals,
+		signalsQuery,
+		vetoesQuery,
+		selectedSignal,
+		selectedSignalId,
+		selectedPlan,
+		selectedHasConfirmedPending,
+		selectedSide,
+		getPlanForSignal,
+		liveQuotes,
+		liveMicro,
+		activeMicroItem,
+		activePlan,
+		active1RNotional,
+		effectiveManualId,
+		effectiveCapitalStr,
+		effectiveCapitalNum,
+		riskPctStr,
+		isHistoricalReadOnly,
+		signalDate,
+		batchSelectedIds,
+		locallyVetoedSignalIds,
+		preOpenByInstrumentId,
+		openFillDraftFromRow,
+		openVetoForRow,
+		toggleBatchSelection,
+		unvetoMutation,
+	} = wb;
+
+	const isSignalsError = signalsQuery.isError;
+	const hasSignals = !isSignalsError && baseSignals.length > 0;
+	const minefieldCount = baseSignals.filter(
+		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
+	).length;
+	const vetoCount = signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0;
+	const bookedCount = baseSignals.filter((s) => (getPlanForSignal(s)?.progress.booked_shares ?? 0) > 0).length;
+	const pendingReviewCount = Math.max(0, baseSignals.length - bookedCount - vetoCount);
+
+	const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+	const [diffStrategyId, setDiffStrategyId] = useState("");
+
+	const lineageVm = useMemo(() => mapTodaySignalsLineageDtoToViewModel(signalsQuery.data), [signalsQuery.data]);
+
+	const nonPortfolioStrategyOptions = useMemo(() => {
+		const opts = wb.strategyFilterOptions.filter((o) => !o.isPortfolio).map((o) => ({ id: o.id, name: o.name }));
+		if (opts.length > 0) return opts;
+		return lineageVm.strategies.map((item) => ({
+			id: item.id,
+			name: item.name,
+		}));
+	}, [lineageVm.strategies, wb.strategyFilterOptions]);
+
+	const activeLineageEntry = useMemo(() => {
+		if (wb.strategyFilter && !wb.nettedPortfolioOnly) {
+			const matched = lineageVm.strategies.find((item) => item.id === wb.strategyFilter);
+			if (matched) {
+				return {
+					summary: matched.summary,
+					label: matched.name,
+				};
+			}
+		}
+		return {
+			summary: lineageVm.aggregateSummary,
+			label: undefined,
+		};
+	}, [lineageVm.aggregateSummary, lineageVm.strategies, wb.nettedPortfolioOnly, wb.strategyFilter]);
+
+	const effectiveDiffStrategyId = useMemo(
+		() =>
+			resolveEffectiveDiffStrategyId({
+				selectedStrategyId: diffStrategyId,
+				strategyFilter: wb.strategyFilter,
+				availableOptions: nonPortfolioStrategyOptions,
+			}),
+		[diffStrategyId, nonPortfolioStrategyOptions, wb.strategyFilter],
+	);
+
+	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
+		() => [
+			{
+				id: "batch",
+				header: "批量",
+				alwaysVisible: true,
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const isRowVetoed =
+						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
+					return (
+						<DittoCheckbox
+							ariaLabel={`加入批量试算 ${row.ticker}`}
+							testId={`signal-batch-check-${row.signal_id}`}
+							checked={batchSelectedIds.includes(row.signal_id)}
+							disabled={isRowVetoed}
+							onClick={(e) => e.stopPropagation()}
+							onCheckedChange={() => toggleBatchSelection(row.signal_id)}
+						/>
+					);
+				},
+			},
+			{
+				id: "instrument",
+				header: "标的 / 策略",
+				sticky: true,
+				alwaysVisible: true,
+				sortable: true,
+				accessor: (row) => row.ticker,
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
+					const glyphState =
+						plan?.progress.booked_shares && plan.progress.booked_shares > 0
+							? "booked"
+							: plan?.confirmed_pending
+								? "simulated"
+								: "planned";
+					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=signals&observeDate=${encodeURIComponent(signalDate)}`;
+					const pushSignalsTrail = () => {
+						useNavigationTrailStore.getState().pushFrame({
+							route: "/portfolio/signals",
+							label: "次日信号",
+							selectionKey: row.signal_id,
+							focusSelector: `[data-testid="signal-open-chart-${row.instrument_id}"]`,
+						});
+					};
+					return (
+						<div className="flex flex-col gap-0.5">
+							<div className="flex items-center gap-1.5">
+								<TriStateDecisionGlyph state={glyphState} />
+								<span className="font-data font-medium text-(--text-primary)">
+									{row.ticker} {row.name}
+								</span>
+								{router ? (
+									<Link
+										to="/instruments/$id"
+										params={{ id: String(row.instrument_id) }}
+										search={{ tab: "chart", source: "signals", observeDate: signalDate }}
+										data-testid={`signal-open-chart-${row.instrument_id}`}
+										data-trail-selection-key={row.signal_id}
+										onClick={(e: ReactMouseEvent) => {
+											e.stopPropagation();
+											pushSignalsTrail();
+										}}
+										className="inline-flex items-center gap-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+									>
+										<span>看图</span>
+										<DittoIcon name="arrow-right" size={11} />
+									</Link>
+								) : (
+									<a
+										href={chartHref}
+										data-testid={`signal-open-chart-${row.instrument_id}`}
+										data-trail-selection-key={row.signal_id}
+										onClick={(e: ReactMouseEvent) => {
+											e.stopPropagation();
+											pushSignalsTrail();
+										}}
+										className="inline-flex items-center gap-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+									>
+										<span>看图</span>
+										<DittoIcon name="arrow-right" size={11} />
+									</a>
+								)}
+							</div>
+							<span className="text-xs text-(--text-tertiary)">
+								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
+							</span>
+							{plan && progressLabel && (
+								<div className="flex items-center gap-2">
+									<ShareConservationBar
+										plannedShares={plan.progress.planned_shares}
+										bookedShares={plan.progress.booked_shares}
+										confirmedPendingShares={plan.progress.confirmed_pending_shares}
+									/>
+									<span
+										data-testid={`signal-row-progress-${row.instrument_id}`}
+										className="font-tabular text-xs text-(--brand-accent-stamp-fg)"
+									>
+										{progressLabel}
+									</span>
+								</div>
+							)}
+						</div>
+					);
+				},
+			},
+			{
+				id: "direction",
+				header: "方向",
+				alwaysVisible: true,
+				render: (row) => (
+					<span
+						className={`rounded-(--radius-2) border px-1.5 py-0.5 text-xs font-medium ${
+							row.direction === "buy"
+								? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
+								: row.direction === "sell"
+									? "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
+									: "border-(--border-subtle) text-(--text-secondary)"
+						}`}
+					>
+						{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : "持有"}
+					</span>
+				),
+			},
+			{
+				id: "weights",
+				header: "M / P / 实盘权重",
+				numeric: true,
+				render: (row) => (
+					<div className="flex items-center justify-end gap-1 font-tabular text-xs">
+						<span className="text-(--chart-combo-model)">{(row.target_weight * 100).toFixed(1)}%</span>
+						<span className="text-(--text-tertiary)">/</span>
+						<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
+						<span className="text-(--text-tertiary)">/</span>
+						<span className="text-(--chart-combo-manual)">{(row.manual_current_weight * 100).toFixed(1)}%</span>
+					</div>
+				),
+			},
+			{
+				id: "delta",
+				header: "较实盘差值",
+				numeric: true,
+				sortable: true,
+				accessor: (row) => row.weight_delta_vs_manual,
+				render: (row) => <span className="font-tabular">{fmtSignalPct(row.weight_delta_vs_manual)}</span>,
+			},
+			{
+				id: "price",
+				header: liveQuotes.isActive ? "参考价 / 盘中" : "参考价",
+				numeric: true,
+				render: (row) => {
+					const quote = liveQuotes.quoteByInstrumentId.get(row.instrument_id);
+					if (!quote || quote.last_price == null) {
+						return <span className="font-tabular">{row.reference_price.toFixed(2)}</span>;
+					}
+					const pct = quote.change_rate != null ? quote.change_rate * 100 : null;
+					const toneClass =
+						pct === null || pct === 0
+							? "text-(--text-secondary)"
+							: pct > 0
+								? "text-(--market-up-fg)"
+								: "text-(--market-down-fg)";
+					return (
+						<div className="flex flex-col items-end font-tabular leading-tight">
+							<span className="text-(--text-primary)">{quote.last_price.toFixed(2)}</span>
+							<span className={`text-xs ${toneClass}`}>
+								{pct !== null ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : `参考 ${row.reference_price.toFixed(2)}`}
+							</span>
+						</div>
+					);
+				},
+			},
+			{
+				id: "minefields",
+				header: "排雷与状态",
+				render: (row) => {
+					const precheck = preOpenByInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-wrap items-center gap-1">
+							{precheck && (
+								<AuctionPrecheckBadge
+									verdict={precheck.verdict}
+									gapAtr={precheck.gap_atr}
+									gapPct={precheck.gap_rate}
+									auctionVolRatio={precheck.auction_vol_ratio}
+									auctionTrend={precheck.auction_trend_0920_0925}
+									auctionPriceChangePct={precheck.auction_price_change_0920_0925_rate}
+									isSuspended={precheck.is_suspended}
+									isSt={precheck.is_st}
+									isOneWordLimit={precheck.is_one_word_limit}
+									isLimitUpBlocked={precheck.is_limit_up_blocked}
+									isLimitDownBlocked={precheck.is_limit_down_blocked}
+									reasons={precheck.reasons}
+								/>
+							)}
+							{precheck?.has_near_up_limit_warning && (
+								<span
+									data-testid={`signal-near-up-limit-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+								>
+									逼近涨停 ≤0.5%
+								</span>
+							)}
+							{precheck?.has_etf_nav_premium_warning && (
+								<span
+									data-testid={`signal-etf-premium-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+								>
+									ETF 折溢价{" "}
+									{precheck.etf_nav_premium_rate != null
+										? `${(precheck.etf_nav_premium_rate * 100).toFixed(1)}%`
+										: ">1.5%"}
+								</span>
+							)}
+							{precheck?.has_gap_below_stop_loss_warning && (
+								<span
+									data-testid={`signal-gap-stop-${row.instrument_id}`}
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+								>
+									跳空破 1R 止损
+								</span>
+							)}
+							{(precheck?.overnight_minefields ?? []).map((mf) => (
+								<span
+									key={`${mf.dataset_key}-${mf.category}-${mf.available_date}-${mf.summary}`}
+									data-testid={`signal-overnight-mf-${row.instrument_id}-${mf.category}`}
+									title={mf.summary}
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+								>
+									{mf.category === "earnings_warning"
+										? "隔夜业绩预警"
+										: mf.category === "insider_reduction"
+											? "隔夜减持披露"
+											: "隔夜解禁披露"}
+								</span>
+							))}
+							{row.is_one_word_limit && (
+								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+									一字板
+								</span>
+							)}
+							{row.is_suspended && (
+								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+									停牌
+								</span>
+							)}
+							{row.has_recent_unlock_30d && (
+								<span className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)">
+									近30日解禁
+								</span>
+							)}
+							{row.is_vetoed && (
+								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-xs text-(--text-secondary)">
+									已否决 · {row.veto_reason_code}
+								</span>
+							)}
+							{!precheck &&
+								!row.is_one_word_limit &&
+								!row.is_suspended &&
+								!row.has_recent_unlock_30d &&
+								!row.is_vetoed && <span className="text-xs text-(--text-tertiary)">正常可交易</span>}
+						</div>
+					);
+				},
+			},
+			{
+				id: "actions",
+				header: "执行动作",
+				alwaysVisible: true,
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const hasPendingConfirm = Boolean(plan?.confirmed_pending);
+					const isRowVetoed =
+						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
+					return (
+						<div className="flex items-center gap-1.5">
+							<Button
+								size="xs"
+								variant="default"
+								disabled={isHistoricalReadOnly}
+								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
+								data-testid={`signal-fill-btn-${row.signal_id}`}
+								onClick={() => openFillDraftFromRow(row)}
+							>
+								记入实盘成交
+							</Button>
+							{isRowVetoed ? (
+								<Button
+									size="xs"
+									variant="outline"
+									disabled={isHistoricalReadOnly || unvetoMutation.isPending}
+									data-testid={`signal-unveto-btn-${row.signal_id}`}
+									onClick={() => unvetoMutation.mutate(row)}
+								>
+									撤销否决
+								</Button>
+							) : !hasPendingConfirm ? (
+								<Button
+									size="xs"
+									variant="secondary"
+									disabled={isHistoricalReadOnly || row.direction === "hold"}
+									title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
+									data-testid={`signal-veto-btn-${row.signal_id}`}
+									onClick={() => openVetoForRow(row)}
+								>
+									{row.direction === "hold" ? "持有免否决" : "放弃并选理由"}
+								</Button>
+							) : null}
+						</div>
+					);
+				},
+			},
+		],
+		[
+			batchSelectedIds,
+			getPlanForSignal,
+			isHistoricalReadOnly,
+			liveQuotes.isActive,
+			liveQuotes.quoteByInstrumentId,
+			locallyVetoedSignalIds,
+			openFillDraftFromRow,
+			openVetoForRow,
+			preOpenByInstrumentId,
+			router,
+			signalDate,
+			toggleBatchSelection,
+			unvetoMutation,
+		],
+	);
+
+	const quickChartTarget = selectedSignal
+		? (() => {
+				const matchedPlan = getPlanForSignal(selectedSignal);
+				const planPriceNum = matchedPlan ? Number(matchedPlan.plan_price) : selectedSignal.reference_price;
+				const stopPriceNum = matchedPlan?.stop_price != null ? Number(matchedPlan.stop_price) : null;
+				return {
+					instrumentId: selectedSignal.instrument_id,
+					ticker: selectedSignal.ticker,
+					name: selectedSignal.name,
+					observeDate: signalDate,
+					planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : null,
+					stopPrice: stopPriceNum !== null && Number.isFinite(stopPriceNum) && stopPriceNum > 0 ? stopPriceNum : null,
+				};
+			})()
+		: null;
+
+	const showBatchBar = hasSignals && (wb.viewMode === "batch" || batchSelectedIds.length > 0);
+	const showRightPane = hasSignals && wb.viewMode !== "browse";
+	const splitColumns = wb.viewMode === "batch" ? "minmax(0, 56fr) minmax(0, 44fr)" : "minmax(0, 48fr) minmax(0, 52fr)";
+
+	const leftPane = (
+		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
+			{wb.preOpenResult && (
+				<section
+					aria-label="盘前竞价与 5 档流动性预检摘要"
+					data-testid="signals-pre-open-summary"
+					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs"
+				>
+					<div className="flex flex-wrap items-center gap-2 font-tabular">
+						<span className="font-semibold text-(--text-primary)">盘前四级预检</span>
+						<span className="text-(--status-ok-fg)">可执行 {wb.preOpenResult.executable_count}</span>
+						<span className="text-(--status-warn-fg)">追高警示 {wb.preOpenResult.chase_warning_count}</span>
+						<span className="text-(--status-warn-fg)">流动性偏紧 {wb.preOpenResult.tight_liquidity_count}</span>
+						<span className="text-(--status-danger-fg)">停牌拦截 {wb.preOpenResult.blocked_count}</span>
+					</div>
+					<span className="font-data text-(--text-tertiary)">
+						口径：{wb.preOpenResult.freshness_semantics} · 会话 {wb.preOpenResult.market_session}
+					</span>
+					{wb.preOpenResult.wave4_status === "pending" && (
+						<span
+							data-testid="signals-wave4-pending-badge"
+							className="basis-full rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 font-medium text-(--risk-medium-fg)"
+						>
+							隔夜公告补拉中（未知）· 待就绪 {(wb.preOpenResult.wave4_pending_datasets ?? []).length} 表
+							{(wb.preOpenResult.wave4_pending_datasets ?? []).length > 0
+								? `（${(wb.preOpenResult.wave4_pending_datasets ?? []).join(", ")}）`
+								: ""}
+							，请勿视为零排雷
+						</span>
+					)}
+					{wb.preOpenResult.wave4_status === "ready" && (
+						<span data-testid="signals-wave4-ready-badge" className="text-(--status-ok-fg)">
+							Wave 4 隔夜增量已就绪（{(wb.preOpenResult.wave4_ready_datasets ?? []).length} 表）
+						</span>
+					)}
+					{(wb.preOpenResult.cross_market_overnight_alerts ?? []).length > 0 && (
+						<div
+							data-testid="signals-cross-market-alerts"
+							className="flex basis-full flex-wrap items-center gap-1.5 pt-0.5"
+						>
+							<span className="font-medium text-(--text-secondary)">隔夜跨市场异动：</span>
+							{(wb.preOpenResult.cross_market_overnight_alerts ?? []).map((alert) => (
+								<span
+									key={`${alert.dataset_key}-${alert.instrument_id}`}
+									className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-tabular text-(--text-primary)"
+								>
+									{alert.summary}
+								</span>
+							))}
+						</div>
+					)}
+					{wb.preOpenResult.degraded_reason && (
+						<span data-testid="signals-pre-open-degraded" className="basis-full text-(--status-warn-fg)">
+							{wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback"
+								? "降级行情（腾讯兜底），缺五档不判为可执行："
+								: "部分实时数据不可用："}
+							{wb.preOpenResult.degraded_reason}
+						</span>
+					)}
+				</section>
+			)}
+
+			{isSignalsError && (
+				<div
+					role="alert"
+					data-testid="signals-error-banner"
+					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) px-4 py-2.5 text-xs text-(--risk-critical-fg)"
+				>
+					<div>
+						<strong>信号接口读取失败（以下计数均标为未知，已保留当前日期与账户筛选）：</strong>
+						<span className="ml-1">{describeApiError(signalsQuery.error)}</span>
+					</div>
+					<Button
+						size="xs"
+						variant="secondary"
+						onClick={() => {
+							void signalsQuery.refetch();
+							void vetoesQuery.refetch();
+						}}
+					>
+						重试读取信号
+					</Button>
+				</div>
+			)}
+
+			{wb.feedback && (
+				<div
+					role={wb.feedback.kind === "error" ? "alert" : "status"}
+					data-testid="signals-feedback"
+					className={`border-b px-4 py-2 text-xs ${
+						wb.feedback.kind === "error"
+							? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+							: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-primary)"
+					}`}
+				>
+					{wb.feedback.text}
+				</div>
+			)}
+
+			{hasSignals && (
+				<LotDiscretizationStrip
+					diagnostics={wb.lotDiagnostics}
+					testId="signals-lot-diagnostics-strip"
+					label="次日篮子整手可买性诊断"
+				/>
+			)}
+
+			{showBatchBar && (
+				<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
+					<SignalBatchSimulationPanel
+						accountId={effectiveManualId}
+						signalDate={signalDate}
+						selectedCount={wb.selectedBatchItems.length}
+						simulation={wb.batchSimResult}
+						isSimulating={wb.batchSimulateMutation.isPending}
+						isHistoricalReadOnly={isHistoricalReadOnly}
+						batchItems={wb.selectedBatchItems}
+						onRunCompare={() => wb.batchSimulateMutation.mutate(wb.selectedBatchItems)}
+						onExcludeFromBatch={(instrumentId) => {
+							const matched = signals.find((s) => s.instrument_id === instrumentId);
+							if (matched) toggleBatchSelection(matched.signal_id);
+						}}
+						onFeedback={wb.setFeedback}
+					/>
+				</div>
+			)}
+
+			<section aria-label="今日策略目标信号列表" className="min-h-0 flex-1">
+				{signalsQuery.isLoading ? (
+					<div className="p-6 text-center text-xs text-(--text-secondary)">正在读取 Active 策略今日信号包…</div>
+				) : isSignalsError ? (
+					<div className="p-(--density-panel-padding) text-xs text-(--text-secondary)">
+						信号列表暂不可用，请点击上方「重试读取信号」。
+					</div>
+				) : !hasSignals ? (
+					<SignalsEmptyState
+						standaloneCalcOpen={wb.standaloneCalcOpen}
+						onToggleStandaloneCalc={wb.setStandaloneCalcOpen}
+						capital={effectiveCapitalStr}
+						onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
+						riskPct={riskPctStr}
+						onRiskPctChange={wb.setRiskPctStr}
+						standalonePlan={wb.standalonePlan}
+						onUpdatePlanField={wb.updateActivePlanField}
+					/>
+				) : (
+					<DittoTable
+						tableId="portfolio-signals"
+						caption="今日策略信号与持仓差异"
+						tableAriaLabel="今日策略信号与持仓差异"
+						rows={signals}
+						columns={columns}
+						getRowKey={(row) => row.signal_id}
+						showPresetBar={false}
+						enableGlobalKeys
+						activeRowKey={selectedSignal?.signal_id ?? null}
+						onActiveRowChange={(row) => {
+							wb.setSelectedSignalId(row.signal_id);
+							wb.clearServerSizeResult();
+							if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) {
+								wb.setFillDraft(null);
+							}
+						}}
+						onToggleQuickChart={(row, rowEl) => {
+							wb.setReturnFocusEl(rowEl);
+							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
+							wb.setSelectedSignalId(row.signal_id);
+							wb.setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
+						}}
+						emptyMessage="当前筛选条件下无匹配信号。"
+					/>
+				)}
+			</section>
+
+			{wb.viewMode === "browse" && wb.fillDraft && (
+				<SignalsManualFillPanel
+					fillDraft={wb.fillDraft}
+					fillDeviation={wb.fillDeviation}
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					isSubmitting={wb.recordFillMutation.isPending}
+					onUpdateDraft={wb.updateFillDraft}
+					onClose={() => wb.setFillDraft(null)}
+					onSubmit={(draft) => wb.recordFillMutation.mutate(draft)}
+				/>
+			)}
+			{wb.viewMode === "browse" && wb.vetoDraft && (
+				<SignalsVetoPanel
+					vetoDraft={wb.vetoDraft}
+					vetoPreviewResult={wb.vetoPreviewResult}
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					isSubmitting={wb.vetoMutation.isPending}
+					onUpdateDraft={wb.setVetoDraft}
+					onClose={wb.clearVetoDraft}
+					onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
+				/>
+			)}
+		</div>
+	);
+
+	const rightPane =
+		showRightPane && selectedSignal ? (
+			<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
+				<SignalPlanExecutionPanel
+					signal={selectedSignal}
+					plan={selectedPlan}
+					accountId={effectiveManualId}
+					totalEquity={effectiveCapitalNum}
+					defaultPlannedShares={wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 100}
+					defaultStopPrice={Number(activePlan.stop) || null}
+					defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
+					existingIndustryWeightPct={
+						wb.serverSizeResult && wb.serverSizeResult.instrumentIndustry === selectedSignal.industry
+							? wb.serverSizeResult.preBuyIndustryWeightPct
+							: signals
+									.filter((s) => s.industry && s.industry === selectedSignal.industry)
+									.reduce((acc, s) => acc + s.manual_current_weight * 100, 0)
+					}
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					onOpenVeto={() => openVetoForRow(selectedSignal)}
+					onOpen1RResize={() => calcSectionRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" })}
+					onFeedback={wb.setFeedback}
+				/>
+
+				{!selectedHasConfirmedPending && (
+					<div ref={calcSectionRef} className="p-3.5">
+						<PreTrade1RCalculator
+							instrumentCode={selectedSignal.ticker}
+							instrumentName={selectedSignal.name}
+							capital={effectiveCapitalStr}
+							onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
+							riskPct={riskPctStr}
+							onRiskPctChange={wb.setRiskPctStr}
+							entryPrice={activePlan.entry}
+							onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
+							stopPrice={activePlan.stop}
+							onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
+							targetPrice={activePlan.target}
+							onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
+							disabledWrite={isHistoricalReadOnly}
+							serverResult={wb.serverSizeResult}
+							isCalculatingServer={wb.sizeMutation.isPending}
+							onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
+							onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+						/>
+					</div>
+				)}
+
+				{/* Auction & 5-level Order Book Accordion (open automatically when live depth arrives; hidden in historical mode) */}
+				{!isHistoricalReadOnly && (liveMicro.isActive || wb.checkedMicrostructure !== null) && activeMicroItem ? (
+					<div className="p-3.5">
+						<OrderBookDepthLadder
+							buyLevels={activeMicroItem.buy_levels ?? []}
+							sellLevels={activeMicroItem.sell_levels ?? []}
+							spreadBps={activeMicroItem.spread_bps}
+							obi5={activeMicroItem.obi_5}
+							sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
+							plannedOrderCny={active1RNotional ?? null}
+							orderToDepthRatio={
+								active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
+									? active1RNotional / activeMicroItem.same_side_depth_5_cny
+									: activeMicroItem.order_to_depth_ratio
+							}
+							side={selectedSide}
+							warningReasons={activeMicroItem.warning_reasons}
+						/>
+					</div>
+				) : (
+					<div className="px-4 py-1">
+						<Accordion>
+							<AccordionItem value="auction-microstructure">
+								<AccordionTrigger>竞价与盘口（默认收起）</AccordionTrigger>
+								<AccordionContent>
+									{isHistoricalReadOnly
+										? "历史快照只读模式下不展示盘中五档盘口。"
+										: "点击顶部「盘前竞价与 5 档预检」或在盘中交易时段自动拉取当前标的五档流动性。"}
+								</AccordionContent>
+							</AccordionItem>
+						</Accordion>
+					</div>
+				)}
+
+				{wb.fillDraft && (
+					<SignalsManualFillPanel
+						fillDraft={wb.fillDraft}
+						fillDeviation={wb.fillDeviation}
+						isHistoricalReadOnly={isHistoricalReadOnly}
+						isSubmitting={wb.recordFillMutation.isPending}
+						onUpdateDraft={wb.updateFillDraft}
+						onClose={() => wb.setFillDraft(null)}
+						onSubmit={(draft) => wb.recordFillMutation.mutate(draft)}
+					/>
+				)}
+
+				{wb.vetoDraft && (
+					<SignalsVetoPanel
+						vetoDraft={wb.vetoDraft}
+						vetoPreviewResult={wb.vetoPreviewResult}
+						isHistoricalReadOnly={isHistoricalReadOnly}
+						isSubmitting={wb.vetoMutation.isPending}
+						onUpdateDraft={wb.setVetoDraft}
+						onClose={wb.clearVetoDraft}
+						onSubmit={(draft) => wb.vetoMutation.mutate(draft)}
+					/>
+				)}
+			</div>
+		) : undefined;
+
+	const content = (
+		<div
+			data-testid="portfolio-signals-page"
+			data-signals-mode={wb.viewMode}
+			className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)"
+		>
+			<SignalsHeader
+				signalDate={signalDate}
+				onSignalDateChange={wb.setSignalDate}
+				effectiveManualId={effectiveManualId}
+				onManualAccountChange={wb.setManualAccountId}
+				manualAccounts={wb.manualAccounts}
+				effectivePaperId={wb.effectivePaperId}
+				onPaperAccountChange={wb.setPaperAccountId}
+				paperAccounts={wb.paperAccounts}
+				strategyFilter={wb.strategyFilter}
+				onStrategyFilterChange={wb.setStrategyFilter}
+				strategyFilterOptions={wb.strategyFilterOptions}
+				hasNettedPortfolioSignals={wb.hasNettedPortfolioSignals}
+				nettedPortfolioOnly={wb.nettedPortfolioOnly}
+				onNettedPortfolioOnlyChange={wb.setNettedPortfolioOnly}
+				viewMode={wb.viewMode}
+				onViewModeChange={wb.setViewMode}
+				auctionAnomalyOnly={wb.auctionAnomalyOnly}
+				onToggleAuctionAnomalyOnly={() => wb.setAuctionAnomalyOnly((v) => !v)}
+				showMorningAuctionPill={wb.showMorningAuctionPill}
+				anomalyCount={wb.anomalyCount}
+				isHistoricalReadOnly={isHistoricalReadOnly}
+				clockAsOfDate={wb.clockAsOfDate}
+				liveQuotesActive={liveQuotes.isActive}
+				liveQuotesFetching={liveQuotes.isLiveFetching}
+				isSignalsError={isSignalsError}
+				hasSignals={hasSignals}
+				activeStrategyCount={signalsQuery.data?.active_strategy_count ?? 0}
+				totalSignalsCount={baseSignals.length}
+				pendingReviewCount={pendingReviewCount}
+				bookedCount={bookedCount}
+				minefieldCount={minefieldCount}
+				vetoCount={vetoCount}
+				preOpenPending={wb.preOpenMutation.isPending}
+				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
+				dataLineageSummary={activeLineageEntry.summary}
+				lineageScopeLabel={activeLineageEntry.label}
+				canOpenGenerationDiff={nonPortfolioStrategyOptions.length > 0}
+				onOpenGenerationDiff={() => {
+					const initialId = resolveEffectiveDiffStrategyId({
+						selectedStrategyId: "",
+						strategyFilter: wb.strategyFilter,
+						availableOptions: nonPortfolioStrategyOptions,
+					});
+					setDiffStrategyId(initialId);
+					setDiffDrawerOpen(true);
+				}}
+				basketFormat={wb.basketFormat}
+				onBasketFormatChange={wb.setBasketFormat}
+				exportableBasketCount={wb.exportableBasketRows.length}
+				batchSelectedCount={batchSelectedIds.length}
+				onDownloadBasketCsv={wb.handleDownloadBasketCsv}
+				onCopyBasketClipboard={() => void wb.handleCopyBasketClipboard()}
+			/>
+
+			<div data-testid="signals-layout-split" data-signals-layout={wb.viewMode} className="min-h-0 flex-1">
+				<WorkspaceSplitLayout
+					splitColumns={splitColumns}
+					left={leftPane}
+					right={rightPane}
+					leftHint="J/K 切换信号 · Space 快查 K 线 · 勾选进入批量试算"
+					rightHint="1R 核对与分笔守恒 · 已成交后 Tab 直达登记"
+				/>
+			</div>
+
+			<StrategyGenerationDiffDrawer
+				open={diffDrawerOpen}
+				onOpenChange={setDiffDrawerOpen}
+				strategyId={effectiveDiffStrategyId}
+				onStrategyIdChange={setDiffStrategyId}
+				strategyOptions={nonPortfolioStrategyOptions}
+				signalDate={signalDate}
+			/>
+		</div>
+	);
+
+	if (!renderQuickChartSplit) return content;
+
+	return renderQuickChartSplit({
+		children: content,
+		open: wb.quickChartOpen && quickChartTarget !== null,
+		target: quickChartTarget,
+		onClose: () => wb.setQuickChartOpen(false),
+		returnFocusEl: wb.returnFocusEl,
+	});
+}

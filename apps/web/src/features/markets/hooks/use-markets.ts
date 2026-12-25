@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { type QueryClockKey, selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
-import { fetchEtfRotation, fetchIndustryHeatmap, fetchMacroQuadrants } from "../api/markets";
-import { liveMarketOverviewQueryOptions, liveOverviewKeys } from "../queries/live-overview";
+import { type QueryClockKey, selectQueryClockKey, useQueryClockStore } from "@/features/shell";
+import { liveMarketOverviewQueryOptions } from "../queries/live-overview";
+import { marketsKeys, marketsQueries } from "../queries/markets-queries";
 
 export { type LiveMarketOverviewQueryConfig, liveMarketOverviewQueryOptions } from "../queries/live-overview";
+export { marketsKeys };
 
 function useActiveClockKey(): QueryClockKey {
 	const mode = useQueryClockStore((state) => state.mode);
@@ -35,14 +36,6 @@ function useDocumentVisible(): boolean {
 	return visible;
 }
 
-export const marketsKeys = {
-	all: ["markets-v2"] as const,
-	macro: (lookbackYears: number, clock: QueryClockKey) => [...marketsKeys.all, "macro", lookbackYears, clock] as const,
-	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
-	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
-	liveOverview: () => liveOverviewKeys.all,
-};
-
 export function useLiveMarketOverview(enabled = true) {
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const isVisible = useDocumentVisible();
@@ -58,38 +51,15 @@ export function useLiveMarketOverview(enabled = true) {
 
 export function useMacroQuadrants(lookbackYears = 10, enabled = true) {
 	const clock = useActiveClockKey();
-	const clockParams = toQueryClockParams(clock);
-	return useQuery({
-		queryKey: marketsKeys.macro(lookbackYears, clock),
-		queryFn: () =>
-			fetchMacroQuadrants({
-				lookbackYears,
-				...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-			}),
-		enabled,
-		staleTime: 60_000,
-	});
+	return useQuery(marketsQueries.macro(lookbackYears, clock, enabled));
 }
 
 export function useIndustryHeatmap(enabled = true) {
 	const clock = useActiveClockKey();
-	const clockParams = toQueryClockParams(clock);
-	return useQuery({
-		queryKey: marketsKeys.industry(clock),
-		queryFn: () =>
-			fetchIndustryHeatmap(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-		enabled,
-		staleTime: 60_000,
-	});
+	return useQuery(marketsQueries.industry(clock, enabled));
 }
 
 export function useEtfRotation(enabled = true) {
 	const clock = useActiveClockKey();
-	const clockParams = toQueryClockParams(clock);
-	return useQuery({
-		queryKey: marketsKeys.etf(clock),
-		queryFn: () => fetchEtfRotation(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-		enabled,
-		staleTime: 60_000,
-	});
+	return useQuery(marketsQueries.etf(clock, enabled));
 }

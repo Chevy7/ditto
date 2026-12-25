@@ -5,12 +5,14 @@ import {
 	fetchSystemDataHealth,
 	fetchSystemTradingCalendar,
 } from "../api/system";
+import { fetchSystemRuntimeStatus } from "../api/system-settings";
 
 export const systemDataHealthKeys = {
 	all: ["system", "data-health"] as const,
 	tradingCalendar: ["system", "trading-calendar"] as const,
 	alertPreferences: ["system", "alerts", "preferences"] as const,
 	bootstrapStatus: ["system", "bootstrap-status"] as const,
+	runtimeStatus: ["system", "settings", "runtime-status"] as const,
 };
 
 export const systemQueries = {
@@ -41,5 +43,11 @@ export const systemQueries = {
 			queryFn: fetchSystemBootstrapStatus,
 			refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),
 			staleTime: 10_000,
+		}),
+	runtimeStatus: () =>
+		queryOptions({
+			queryKey: systemDataHealthKeys.runtimeStatus,
+			queryFn: fetchSystemRuntimeStatus,
+			staleTime: 60_000,
 		}),
 };

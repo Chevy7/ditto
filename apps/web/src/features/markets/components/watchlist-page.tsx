@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useSignalPlansProgress } from "@/entities/account";
 import {
 	deleteWatchlistItem,
-	listWatchlistItems,
+	instrumentEntityQueries,
 	type UpsertWatchlistItemInput,
 	upsertWatchlistItem,
 	useLiveQuotes,
@@ -19,9 +19,10 @@ import {
 	watchlistItemsKeys,
 } from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
+import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { fetchWatchlistQuotes, type WatchlistQuoteItem, type WatchlistQuotesMode } from "../api/watchlist-quotes";
+import type { WatchlistQuoteItem, WatchlistQuotesMode } from "../api/watchlist-quotes";
+import { marketsQueries } from "../queries/markets-queries";
 import type {
 	MarketCatalogInstrument,
 	MarketObservationDatesQuery,
@@ -119,11 +120,7 @@ export function WatchlistPage({
 		livePhase: clockLivePhase,
 	});
 
-	const sqliteItemsQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
-		retry: false,
-	});
+	const sqliteItemsQuery = useQuery(instrumentEntityQueries.watchlistItems({ retry: false }));
 	const signalPlansProgress = useSignalPlansProgress();
 
 	const sqliteItemById = useMemo(() => {
@@ -195,18 +192,7 @@ export function WatchlistPage({
 		}
 	}, [mode]);
 
-	const clockParams = toQueryClockParams(clockKey);
-	const quotesQuery = useQuery({
-		queryKey: ["watchlist-quotes", ids, mode, clockKey],
-		queryFn: () =>
-			fetchWatchlistQuotes({
-				instrumentIds: ids,
-				mode,
-				...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-			}),
-		enabled: ids.length > 0,
-		retry: false,
-	});
+	const quotesQuery = useQuery(marketsQueries.watchlistQuotes({ ids, mode, clockKey }));
 	const liveQuotes = useLiveQuotes({
 		instrumentIds: ids,
 		clockMode: clockKey.mode,

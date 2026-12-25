@@ -14,7 +14,7 @@ from ditto_application.queries.research_catalog import (
 from ditto_apps.api.routes.research_catalog_routes import (
     list_research_factors,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.research import (
     FactorDescriptorResponse,
 )

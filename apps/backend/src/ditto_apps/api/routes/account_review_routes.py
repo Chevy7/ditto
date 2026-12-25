@@ -21,7 +21,7 @@ from ditto_apps.models.account_review import (
     AccountReviewSummaryResponse,
     CreateAccountReviewRequest,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 router = APIRouter(prefix="/portfolio/reviews", tags=["portfolio"])
 

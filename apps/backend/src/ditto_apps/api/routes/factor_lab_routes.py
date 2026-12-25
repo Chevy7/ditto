@@ -20,7 +20,7 @@ from ditto_application.processes.research.factor_lab import (
 from fastapi import APIRouter, HTTPException, Query
 
 from ditto_apps.api.routes._factor_common import resolve_window_clock
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
     AssetClassParam,

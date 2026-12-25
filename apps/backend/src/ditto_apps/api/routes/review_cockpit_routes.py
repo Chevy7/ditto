@@ -19,7 +19,7 @@ from ditto_application.queries.review_markdown_export import (
 )
 from fastapi import APIRouter, Query
 
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.review_cockpit import (
     CalendarDayCellResponse,
     LiveBacktestDriftResponse,

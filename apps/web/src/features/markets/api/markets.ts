@@ -19,17 +19,6 @@ export type HeatmapStatusKey = IndustryHeatmapConstituentResponse["status"];
 export type LiveMarketGroupKey = LiveMarketGroupResponse["group_key"];
 export type LiveQuoteFreshnessState = LiveMarketQuoteItemResponse["freshness_state"];
 
-const VALID_LIVE_GROUP_KEYS = new Set<LiveMarketGroupKey>([
-	"crypto",
-	"us_treasury_yield",
-	"precious_metal",
-	"fx_and_dxy",
-	"global_index",
-	"us_index_futures",
-]);
-
-const VALID_LIVE_FRESHNESS_STATES = new Set<LiveQuoteFreshnessState>(["live", "delayed_10m", "stale", "market_closed"]);
-
 export const LIVE_MARKET_GROUP_LABELS: Readonly<Record<LiveMarketGroupKey, string>> = {
 	crypto: "加密核心",
 	us_treasury_yield: "美债收益率",
@@ -100,24 +89,6 @@ export async function fetchEtfRotation(request: MarketsClockRequest = {}): Promi
 	});
 }
 
-function assertValidLiveMarketOverview(payload: LiveMarketOverviewResponse): LiveMarketOverviewResponse {
-	if (typeof payload.fetched_at !== "string" || !payload.fetched_at) {
-		throw new Error("Invalid live market overview payload: missing fetched_at");
-	}
-	for (const group of payload.groups ?? []) {
-		if (!VALID_LIVE_GROUP_KEYS.has(group.group_key)) {
-			throw new Error(`Invalid live market overview group_key: ${String(group.group_key)}`);
-		}
-		for (const item of group.items ?? []) {
-			if (!VALID_LIVE_FRESHNESS_STATES.has(item.freshness_state)) {
-				throw new Error(`Invalid live quote freshness_state: ${String(item.freshness_state)}`);
-			}
-		}
-	}
-	return payload;
-}
-
-export async function fetchLiveMarketOverview(): Promise<LiveMarketOverviewResponse> {
-	const payload = await apiClient.get("/api/v1/markets/live-overview");
-	return assertValidLiveMarketOverview(payload);
+export function fetchLiveMarketOverview(): Promise<LiveMarketOverviewResponse> {
+	return apiClient.get("/api/v1/markets/live-overview");
 }

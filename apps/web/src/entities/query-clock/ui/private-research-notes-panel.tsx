@@ -5,11 +5,11 @@ import { describeApiError } from "@/lib/api-error-text";
 import {
 	createPrivateNote,
 	deletePrivateNote,
-	listPrivateNotes,
 	type PrivateResearchNoteResponse,
 	researchWorkspaceKeys,
 	updatePrivateNote,
 } from "../api/research-workspace";
+import { researchWorkspaceQueries } from "../queries/research-workspace-queries";
 
 export interface PrivateResearchNotesPanelProps {
 	readonly snapshotAsOfDate: string;
@@ -40,11 +40,11 @@ export function PrivateResearchNotesPanel({
 	const queryParams = { snapshotAsOfDate, subjectType, subjectId };
 	const queryKey = researchWorkspaceKeys.privateNotes(queryParams);
 
-	const notesQuery = useQuery({
-		queryKey,
-		queryFn: ({ signal }) => listPrivateNotes(queryParams, signal),
-		enabled: Boolean(snapshotAsOfDate && subjectType && subjectId),
-	});
+	const notesQuery = useQuery(
+		researchWorkspaceQueries.privateNotes(queryParams, {
+			enabled: Boolean(snapshotAsOfDate && subjectType && subjectId),
+		}),
+	);
 
 	const createMutation = useMutation({
 		mutationFn: (content: string) =>

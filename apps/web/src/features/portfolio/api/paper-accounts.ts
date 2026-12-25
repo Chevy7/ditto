@@ -1,25 +1,24 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import {
-	type AccountCatalogEntry,
-	type CreatePaperAccountRequest,
-	type CreatePaperSessionRequest,
-	type OperatePaperOrderRequest,
-	type PaperAccountHistory,
-	type PaperAccountLedger,
-	type PaperAccountReceipt,
-	type PaperExecutionReceipt,
-	type PaperHistoryQueryIdentity,
-	type PaperReconciliation,
-	type PaperRecoverReceipt,
-	type PaperSessionCatalogEntry,
-	type PaperSessionCommandReceipt,
-	type PaperSessionRead,
-	type PaperSignalSuggestions,
-	type PausePaperSessionRequest,
-	type ReconcilePaperSessionRequest,
-	type RecoverPaperSessionRequest,
-	sameSnapshotSet,
+import type {
+	AccountCatalogEntry,
+	CreatePaperAccountRequest,
+	CreatePaperSessionRequest,
+	OperatePaperOrderRequest,
+	PaperAccountHistory,
+	PaperAccountLedger,
+	PaperAccountReceipt,
+	PaperExecutionReceipt,
+	PaperHistoryQueryIdentity,
+	PaperReconciliation,
+	PaperRecoverReceipt,
+	PaperSessionCatalogEntry,
+	PaperSessionCommandReceipt,
+	PaperSessionRead,
+	PaperSignalSuggestions,
+	PausePaperSessionRequest,
+	ReconcilePaperSessionRequest,
+	RecoverPaperSessionRequest,
 } from "./account-models";
 
 export type {
@@ -86,7 +85,7 @@ export async function fetchPaperAccountHistory(
 	identity: PaperHistoryQueryIdentity,
 ): Promise<PaperAccountHistory> {
 	const hasExplicitVersions = identity.data_version_ids.length > 0;
-	const result = (await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/history", {
+	return (await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: accountId },
 			query: {
@@ -109,24 +108,6 @@ export async function fetchPaperAccountHistory(
 			},
 		},
 	})) as unknown as PaperAccountHistory;
-	if (!Array.isArray(result.points) || !Array.isArray(result.segments)) {
-		throw new Error("paper history payload malformed");
-	}
-	if (!result.result_id.startsWith("paper-history:sha256:")) {
-		throw new Error("paper-history:sha256: prefix required");
-	}
-	const explicitMismatch = hasExplicitVersions && !sameSnapshotSet(result.data_version_ids, identity.data_version_ids);
-	if (
-		result.account_id !== accountId ||
-		result.start_date !== identity.start_date ||
-		result.end_date !== identity.end_date ||
-		result.ledger_revision.event_count !== identity.ledger_event_count ||
-		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
-		explicitMismatch
-	) {
-		throw new Error("paper history identity mismatch");
-	}
-	return result;
 }
 
 export async function fetchPaperAutoFollow(accountId: string): Promise<PaperAutoFollowResponse> {

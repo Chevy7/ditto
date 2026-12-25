@@ -709,15 +709,3 @@ export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
 export function isConsolidatedManualAccountId(accountId: string | null | undefined): boolean {
 	return typeof accountId === "string" && accountId.trim() === CONSOLIDATED_MANUAL_ACCOUNT_ID;
 }
-
-export function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
-	const sortedLeft = [...left].sort();
-	const sortedRight = [...right].sort();
-	return sortedLeft.length === sortedRight.length && sortedLeft.every((value, index) => value === sortedRight[index]);
-}
-
-export function sameInstant(left: string, right: string): boolean {
-	const parsedLeft = Date.parse(left);
-	const parsedRight = Date.parse(right);
-	return Number.isFinite(parsedLeft) && parsedLeft === parsedRight;
-}

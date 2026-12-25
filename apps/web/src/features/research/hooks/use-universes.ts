@@ -1,24 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createUniverse, deleteUniverse, fetchUniverseMembers, fetchUniverses, updateUniverse } from "../api/universes";
+import { createUniverse, deleteUniverse, updateUniverse } from "../api/universes";
+import { universeKeys, universeQueries } from "../queries/universe-queries";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
-
-export const universeKeys = {
-	all: ["universes"] as const,
-	list: () => [...universeKeys.all, "list"] as const,
-	members: (universeId: string, asOf: string) => [...universeKeys.all, universeId, "members", asOf] as const,
-};
+export { universeKeys };
 
 export function useUniverses() {
-	return useQuery({ queryKey: universeKeys.list(), queryFn: fetchUniverses });
+	return useQuery(universeQueries.list());
 }
 
 export function useUniverseMembers(universeId: string, asOf: string) {
-	return useQuery({
-		queryKey: universeKeys.members(universeId, asOf),
-		queryFn: () => fetchUniverseMembers(universeId, asOf),
-		enabled: universeId.length > 0 && ISO_DATE.test(asOf),
-	});
+	return useQuery(universeQueries.members(universeId, asOf));
 }
 
 export function useUniverseCommands() {

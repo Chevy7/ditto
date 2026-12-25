@@ -1,0 +1,466 @@
+import type { IChartApi, ISeriesApi, SeriesType, Time } from "lightweight-charts";
+import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lastNonNullClose } from "./chart-data";
+import { buildReadoutIndex, lastReadoutTime, type Readout, type ReadoutIndex, readoutAtIndex } from "./cockpit-readout";
+import {
+	type ChartCockpitProps,
+	type ChartDrawingTool,
+	type ChartScaleMode,
+	EMPTY_COMPARISON_SERIES,
+	EMPTY_OVERLAYS,
+	EMPTY_SUBPANES,
+} from "./cockpit-types";
+import type { ChartDrawingItem } from "./drawing-tools-overlay";
+import {
+	computePinnedAnchorDelta,
+	readPersistedDrawings,
+	snapTrialPrice,
+	writePersistedDrawings,
+} from "./quant-canvas-utils";
+
+type PinnedAnchorDelta = ReturnType<typeof computePinnedAnchorDelta>;
+
+export type CockpitInteractionState = {
+	readonly hostRef: MutableRefObject<HTMLDivElement | null>;
+	readonly chartRef: MutableRefObject<IChartApi | null>;
+	readonly primarySeriesRef: MutableRefObject<ISeriesApi<SeriesType, Time> | null>;
+	readonly propsRef: MutableRefObject<ChartCockpitProps>;
+	readonly readoutIndex: ReadoutIndex;
+	readonly readoutIndexRef: MutableRefObject<ReadoutIndex>;
+	readonly activeReadout: Readout | null;
+	readonly effectiveSeries: ChartCockpitProps["series"];
+	readonly seriesDatasetKey: string;
+	readonly effectiveScaleMode: ChartScaleMode;
+	readonly setScaleMode: (mode: ChartScaleMode) => void;
+	readonly showComparison: boolean;
+	readonly setShowComparison: (next: boolean | ((prev: boolean) => boolean)) => void;
+	readonly drawingTool: ChartDrawingTool;
+	readonly setDrawingTool: (tool: ChartDrawingTool) => void;
+	readonly drawingToolRef: MutableRefObject<ChartDrawingTool>;
+	readonly pendingAnchorRef: MutableRefObject<{ readonly time: number; readonly price: number } | null>;
+	readonly drawings: readonly ChartDrawingItem[];
+	readonly updateDrawings: (
+		updater: readonly ChartDrawingItem[] | ((prev: readonly ChartDrawingItem[]) => readonly ChartDrawingItem[]),
+	) => void;
+	readonly updateDrawingsRef: MutableRefObject<
+		(
+			updater: readonly ChartDrawingItem[] | ((prev: readonly ChartDrawingItem[]) => readonly ChartDrawingItem[]),
+		) => void
+	>;
+	readonly pinnedTime: number | null;
+	readonly pinnedTimeRef: MutableRefObject<number | null>;
+	readonly updatePinnedTime: (next: number | null) => void;
+	readonly updatePinnedTimeRef: MutableRefObject<(next: number | null) => void>;
+	readonly pinnedAnchorDelta: PinnedAnchorDelta;
+	readonly hoverTime: number | null;
+	readonly setHoverTime: (next: number | null) => void;
+	readonly applyingLinkedRangeRef: MutableRefObject<boolean>;
+	readonly applyingLinkedCrosshairRef: MutableRefObject<boolean>;
+	readonly applyLinkedCrosshair: (time: Time | null) => void;
+	readonly visibleRangeLabel: string;
+	readonly setVisibleRangeLabel: (label: string) => void;
+	readonly draggingTrial: "entry" | "stop" | null;
+	readonly setDraggingTrial: (kind: "entry" | "stop" | null) => void;
+	readonly applyTrialDragAtClientY: (kind: "entry" | "stop", clientY: number) => void;
+	readonly trialCoords: { readonly entryY: number | null; readonly stopY: number | null };
+	readonly syncTrialCoordsRef: MutableRefObject<() => void>;
+	readonly selection: { readonly from: number; readonly to: number } | null;
+	readonly dragSelectArmed: boolean;
+	readonly setDragSelectArmed: (updater: boolean | ((prev: boolean) => boolean)) => void;
+	readonly handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+	readonly handleDoubleClick: () => void;
+	readonly beginSelection: (event: React.MouseEvent<HTMLDivElement>) => void;
+	readonly moveSelection: (event: React.MouseEvent<HTMLDivElement>) => void;
+	readonly finishSelection: () => void;
+	readonly cancelSelection: () => void;
+};
+
+export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteractionState {
+	const {
+		chartId,
+		series,
+		overlays = EMPTY_OVERLAYS,
+		comparisonSeries = EMPTY_COMPARISON_SERIES,
+		comparisonActive,
+		onComparisonActiveChange,
+		drawingPersistenceKey = null,
+		trialLevels = null,
+		subPanes = EMPTY_SUBPANES,
+		pinnedTime: controlledPinnedTime,
+		onRangeSelect,
+		timeVisible = false,
+		height = 320,
+	} = props;
+
+	const hostRef = useRef<HTMLDivElement | null>(null);
+	const chartRef = useRef<IChartApi | null>(null);
+	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
+	const propsRef = useRef(props);
+	propsRef.current = props;
+
+	const [scaleMode, setScaleMode] = useState<ChartScaleMode>("normal");
+	const [uncontrolledShowComparison, setUncontrolledShowComparison] = useState(false);
+	const showComparison = comparisonActive !== undefined ? comparisonActive : uncontrolledShowComparison;
+	const setShowComparison = useCallback(
+		(next: boolean | ((prev: boolean) => boolean)) => {
+			const resolved = typeof next === "function" ? next(showComparison) : next;
+			if (comparisonActive === undefined) setUncontrolledShowComparison(resolved);
+			onComparisonActiveChange?.(resolved);
+		},
+		[comparisonActive, onComparisonActiveChange, showComparison],
+	);
+
+	const [drawingTool, setDrawingTool] = useState<ChartDrawingTool>("pointer");
+	const drawingToolRef = useRef<ChartDrawingTool>("pointer");
+	drawingToolRef.current = drawingTool;
+	const pendingAnchorRef = useRef<{ readonly time: number; readonly price: number } | null>(null);
+	const [drawingsState, setDrawingsState] = useState<{
+		readonly key: string | null | undefined;
+		readonly items: readonly ChartDrawingItem[];
+	}>(() => ({
+		key: drawingPersistenceKey,
+		items: readPersistedDrawings(drawingPersistenceKey),
+	}));
+	const drawings = useMemo<readonly ChartDrawingItem[]>(
+		() =>
+			drawingsState.key === drawingPersistenceKey ? drawingsState.items : readPersistedDrawings(drawingPersistenceKey),
+		[drawingPersistenceKey, drawingsState],
+	);
+	const updateDrawings = useCallback(
+		(updater: readonly ChartDrawingItem[] | ((prev: readonly ChartDrawingItem[]) => readonly ChartDrawingItem[])) => {
+			setDrawingsState((prev) => {
+				const base = prev.key === drawingPersistenceKey ? prev.items : readPersistedDrawings(drawingPersistenceKey);
+				const nextItems = typeof updater === "function" ? updater(base) : updater;
+				return { key: drawingPersistenceKey, items: nextItems };
+			});
+		},
+		[drawingPersistenceKey],
+	);
+	const updateDrawingsRef = useRef(updateDrawings);
+	updateDrawingsRef.current = updateDrawings;
+
+	useEffect(() => {
+		setDrawingsState((prev) =>
+			prev.key === drawingPersistenceKey
+				? prev
+				: { key: drawingPersistenceKey, items: readPersistedDrawings(drawingPersistenceKey) },
+		);
+	}, [drawingPersistenceKey]);
+
+	useEffect(() => {
+		if (!drawingPersistenceKey || drawingsState.key !== drawingPersistenceKey) return;
+		writePersistedDrawings(drawingPersistenceKey, drawingsState.items);
+	}, [drawingPersistenceKey, drawingsState]);
+
+	const effectiveScaleMode: ChartScaleMode = showComparison && comparisonSeries.length > 0 ? "percent" : scaleMode;
+	const effectiveSeries = useMemo(
+		() => (showComparison && comparisonSeries.length > 0 ? [...series, ...comparisonSeries] : series),
+		[series, comparisonSeries, showComparison],
+	);
+	const seriesDatasetKey = useMemo(
+		() =>
+			`${chartId}|${series.map((spec) => `${spec.id}:${spec.bars.length}:${spec.bars[0]?.time ?? ""}:${spec.bars.at(-1)?.time ?? ""}`).join("|")}`,
+		[chartId, series],
+	);
+
+	const readoutIndex = useMemo(
+		() => buildReadoutIndex(effectiveSeries, overlays, subPanes),
+		[effectiveSeries, overlays, subPanes],
+	);
+	const readoutIndexRef = useRef(readoutIndex);
+	readoutIndexRef.current = readoutIndex;
+	const initialReadout = useMemo(
+		() => readoutAtIndex(readoutIndex, lastReadoutTime(effectiveSeries, subPanes) ?? 0),
+		[readoutIndex, effectiveSeries, subPanes],
+	);
+
+	const isControlledPinned = controlledPinnedTime !== undefined;
+	const [hoverTime, setHoverTime] = useState<number | null>(null);
+	const [uncontrolledPinnedTime, setUncontrolledPinnedTime] = useState<number | null>(null);
+	const pinnedTime = isControlledPinned ? (controlledPinnedTime ?? null) : uncontrolledPinnedTime;
+	const updatePinnedTime = useCallback(
+		(next: number | null) => {
+			if (!isControlledPinned) setUncontrolledPinnedTime(next);
+			propsRef.current.onPinTimeChange?.(next);
+		},
+		[isControlledPinned],
+	);
+	const updatePinnedTimeRef = useRef(updatePinnedTime);
+	updatePinnedTimeRef.current = updatePinnedTime;
+	const pinnedTimeRef = useRef<number | null>(null);
+	pinnedTimeRef.current = pinnedTime;
+
+	useEffect(() => {
+		if (isControlledPinned || pinnedTime === null) return;
+		const hasAnyBars = series.some((spec) => spec.bars.length > 0);
+		if (!hasAnyBars) return;
+		const existsInSeries = series.some((spec) => spec.bars.some((bar) => bar.time === pinnedTime));
+		if (!existsInSeries) updatePinnedTime(null);
+	}, [isControlledPinned, pinnedTime, series, updatePinnedTime]);
+
+	const prevChartIdRef = useRef(chartId);
+	useEffect(() => {
+		if (prevChartIdRef.current !== chartId) {
+			prevChartIdRef.current = chartId;
+			if (!drawingPersistenceKey) setDrawingsState({ key: undefined, items: [] });
+			setDrawingTool("pointer");
+			pendingAnchorRef.current = null;
+			if (!isControlledPinned && pinnedTime !== null) updatePinnedTime(null);
+		}
+	}, [chartId, drawingPersistenceKey, isControlledPinned, pinnedTime, updatePinnedTime]);
+
+	const effectiveReadoutTime = hoverTime ?? pinnedTime;
+	const activeReadout =
+		effectiveReadoutTime === null ? initialReadout : readoutAtIndex(readoutIndex, effectiveReadoutTime);
+
+	const pinnedAnchorDelta = useMemo(() => {
+		const latestTime = lastNonNullClose(series[0]?.bars ?? [])?.time ?? null;
+		const targetTime = hoverTime ?? latestTime;
+		return computePinnedAnchorDelta({
+			pinnedTime,
+			targetTime,
+			primarySeries: series[0],
+			comparisonSeries: showComparison ? comparisonSeries[0] : undefined,
+			timeVisible,
+		});
+	}, [comparisonSeries, hoverTime, pinnedTime, series, showComparison, timeVisible]);
+
+	const applyingLinkedRangeRef = useRef(false);
+	const applyingLinkedCrosshairRef = useRef(false);
+	const applyLinkedCrosshair = useCallback((time: Time | null) => {
+		const chart = chartRef.current;
+		if (!chart) return;
+		if (time === null) {
+			chart.clearCrosshairPosition();
+			setHoverTime(null);
+			return;
+		}
+		const seconds = typeof time === "number" ? time : null;
+		if (seconds === null) return;
+		const readoutRow = readoutAtIndex(readoutIndexRef.current, seconds);
+		const lastValue =
+			readoutRow?.values.find((value) => value !== null) ??
+			lastNonNullClose(propsRef.current.series[0]?.bars ?? [])?.close;
+		if (primarySeriesRef.current && lastValue !== null && lastValue !== undefined) {
+			applyingLinkedCrosshairRef.current = true;
+			chart.setCrosshairPosition(lastValue, time, primarySeriesRef.current);
+			window.setTimeout(() => {
+				applyingLinkedCrosshairRef.current = false;
+			}, 0);
+			if (readoutRow) setHoverTime(readoutRow.time);
+		}
+	}, []);
+
+	const [visibleRangeLabel, setVisibleRangeLabel] = useState("");
+	const [draggingTrial, setDraggingTrial] = useState<"entry" | "stop" | null>(null);
+	const [trialCoords, setTrialCoords] = useState<{ readonly entryY: number | null; readonly stopY: number | null }>({
+		entryY: null,
+		stopY: null,
+	});
+	const syncTrialCoords = useCallback(() => {
+		void visibleRangeLabel;
+		void seriesDatasetKey;
+		void effectiveScaleMode;
+		void height;
+		const primary = primarySeriesRef.current;
+		if (!primary || typeof primary.priceToCoordinate !== "function" || !trialLevels) {
+			setTrialCoords((prev) => (prev.entryY === null && prev.stopY === null ? prev : { entryY: null, stopY: null }));
+			return;
+		}
+		const rawEntry =
+			trialLevels.entry != null && Number.isFinite(trialLevels.entry)
+				? (primary.priceToCoordinate(trialLevels.entry) as unknown)
+				: null;
+		const entryY = typeof rawEntry === "number" && Number.isFinite(rawEntry) ? rawEntry : null;
+		const rawStop =
+			trialLevels.stop != null && Number.isFinite(trialLevels.stop)
+				? (primary.priceToCoordinate(trialLevels.stop) as unknown)
+				: null;
+		const stopY = typeof rawStop === "number" && Number.isFinite(rawStop) ? rawStop : null;
+		setTrialCoords((prev) => (prev.entryY === entryY && prev.stopY === stopY ? prev : { entryY, stopY }));
+	}, [effectiveScaleMode, height, seriesDatasetKey, trialLevels, visibleRangeLabel]);
+	const syncTrialCoordsRef = useRef(syncTrialCoords);
+	syncTrialCoordsRef.current = syncTrialCoords;
+
+	useEffect(() => {
+		syncTrialCoords();
+	}, [syncTrialCoords]);
+
+	const applyTrialDragAtClientY = useCallback((kind: "entry" | "stop", clientY: number) => {
+		const host = hostRef.current;
+		const primary = primarySeriesRef.current;
+		const cb = propsRef.current.trialLevels?.onTrialLevelChange;
+		if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
+		const bounds = host.getBoundingClientRect();
+		const rawPrice = primary.coordinateToPrice(clientY - bounds.top);
+		if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+			cb(kind, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
+		}
+	}, []);
+
+	useEffect(() => {
+		if (!draggingTrial) return;
+		const onWindowMouseMove = (event: MouseEvent) => {
+			applyTrialDragAtClientY(draggingTrial, event.clientY);
+		};
+		const onWindowMouseUp = () => setDraggingTrial(null);
+		window.addEventListener("mousemove", onWindowMouseMove);
+		window.addEventListener("mouseup", onWindowMouseUp);
+		return () => {
+			window.removeEventListener("mousemove", onWindowMouseMove);
+			window.removeEventListener("mouseup", onWindowMouseUp);
+		};
+	}, [applyTrialDragAtClientY, draggingTrial]);
+
+	const handleKeyDown = useCallback(
+		(event: React.KeyboardEvent<HTMLDivElement>) => {
+			if (event.key === "Enter") {
+				const candidate = hoverTime ?? activeReadout?.time ?? null;
+				if (candidate !== null) {
+					updatePinnedTime(pinnedTime === candidate ? null : candidate);
+					event.preventDefault();
+				}
+				return;
+			}
+			if (event.key === "Escape" && pinnedTime !== null) {
+				updatePinnedTime(null);
+				event.preventDefault();
+				return;
+			}
+			const chart = chartRef.current;
+			if (!chart) return;
+			const timeScale = chart.timeScale();
+			const range = timeScale.getVisibleLogicalRange();
+			if (!range) return;
+			const span = range.to - range.from;
+			const step = event.shiftKey ? span * 0.25 : span * 0.1;
+			if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+				timeScale.setVisibleLogicalRange({ from: range.from - step, to: range.to - step });
+			} else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+				timeScale.setVisibleLogicalRange({ from: range.from + step, to: range.to + step });
+			} else if (event.key === "Home") {
+				timeScale.setVisibleLogicalRange({ from: -1, to: span - 1 });
+			} else if (event.key === "End") {
+				timeScale.scrollToRealTime();
+			} else if (event.key === "+" || event.key === "=") {
+				const center = (range.from + range.to) / 2;
+				const zoomed = span * 0.8;
+				timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
+			} else if (event.key === "-" || event.key === "_") {
+				const center = (range.from + range.to) / 2;
+				const zoomed = span * 1.25;
+				timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
+			} else {
+				return;
+			}
+			event.preventDefault();
+		},
+		[hoverTime, activeReadout, pinnedTime, updatePinnedTime],
+	);
+
+	const handleDoubleClick = useCallback(() => {
+		chartRef.current?.timeScale().fitContent();
+	}, []);
+
+	const [selection, setSelection] = useState<{ readonly from: number; readonly to: number } | null>(null);
+	const [dragSelectArmed, setDragSelectArmed] = useState(false);
+	const selectionRef = useRef<{ from: number; to: number } | null>(null);
+	const beginSelection = useCallback(
+		(event: React.MouseEvent<HTMLDivElement>) => {
+			if (event.button !== 0) return;
+			const shouldCapture = event.shiftKey || (Boolean(onRangeSelect) && dragSelectArmed);
+			if (!shouldCapture) return;
+			const bounds = event.currentTarget.getBoundingClientRect();
+			const x = event.clientX - bounds.left;
+			selectionRef.current = { from: x, to: x };
+			setSelection({ from: x, to: x });
+			event.stopPropagation();
+			event.preventDefault();
+		},
+		[onRangeSelect, dragSelectArmed],
+	);
+	const moveSelection = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+		if (selectionRef.current === null) return;
+		const bounds = event.currentTarget.getBoundingClientRect();
+		const next = { from: selectionRef.current.from, to: event.clientX - bounds.left };
+		selectionRef.current = next;
+		setSelection(next);
+	}, []);
+	const finishSelection = useCallback(() => {
+		const selectionRect = selectionRef.current;
+		selectionRef.current = null;
+		setSelection(null);
+		const chart = chartRef.current;
+		if (!chart || !selectionRect || Math.abs(selectionRect.to - selectionRect.from) < 8) return;
+		const timeScale = chart.timeScale();
+		const fromLogical = timeScale.coordinateToLogical(Math.min(selectionRect.from, selectionRect.to));
+		const toLogical = timeScale.coordinateToLogical(Math.max(selectionRect.from, selectionRect.to));
+		if (fromLogical === null || toLogical === null || toLogical <= fromLogical) return;
+		if (onRangeSelect) {
+			const timeline = readoutIndexRef.current.sortedTimes;
+			if (timeline.length === 0) return;
+			const startIdx = Math.max(0, Math.min(timeline.length - 1, Math.round(fromLogical)));
+			const endIdx = Math.max(0, Math.min(timeline.length - 1, Math.round(toLogical)));
+			const fromTime = timeline[Math.min(startIdx, endIdx)];
+			const toTime = timeline[Math.max(startIdx, endIdx)];
+			if (fromTime !== undefined && toTime !== undefined && toTime > fromTime) {
+				onRangeSelect({ from: fromTime, to: toTime });
+			}
+			return;
+		}
+		timeScale.setVisibleLogicalRange({ from: fromLogical, to: toLogical });
+	}, [onRangeSelect]);
+	const cancelSelection = useCallback(() => {
+		selectionRef.current = null;
+		setSelection(null);
+	}, []);
+
+	return {
+		hostRef,
+		chartRef,
+		primarySeriesRef,
+		propsRef,
+		readoutIndex,
+		readoutIndexRef,
+		activeReadout,
+		effectiveSeries,
+		seriesDatasetKey,
+		effectiveScaleMode,
+		setScaleMode,
+		showComparison,
+		setShowComparison,
+		drawingTool,
+		setDrawingTool,
+		drawingToolRef,
+		pendingAnchorRef,
+		drawings,
+		updateDrawings,
+		updateDrawingsRef,
+		pinnedTime,
+		pinnedTimeRef,
+		updatePinnedTime,
+		updatePinnedTimeRef,
+		pinnedAnchorDelta,
+		hoverTime,
+		setHoverTime,
+		applyingLinkedRangeRef,
+		applyingLinkedCrosshairRef,
+		applyLinkedCrosshair,
+		visibleRangeLabel,
+		setVisibleRangeLabel,
+		draggingTrial,
+		setDraggingTrial,
+		applyTrialDragAtClientY,
+		trialCoords,
+		syncTrialCoordsRef,
+		selection,
+		dragSelectArmed,
+		setDragSelectArmed,
+		handleKeyDown,
+		handleDoubleClick,
+		beginSelection,
+		moveSelection,
+		finishSelection,
+		cancelSelection,
+	};
+}

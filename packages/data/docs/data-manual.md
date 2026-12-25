@@ -93,7 +93,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 ### 2.3 分页契约与第三方代理源（`t.xiaodefa.top`）四道生存防线
 
 1. **精确页宽契约（禁止用单一默认 2000 冒充全接口上限）**：
-   - 必须维护在 [pagination.py](../src/ditto_data/sources/tushare/utils/pagination.py)：全市场日频表（`daily_basic`/`adj_factor`/`stk_limit`/`moneyflow`/`cyq_perf`/`bak_basic`/`fina_indicator_vip`/`suspend_d`）页宽 `10000`；财务三表 VIP（`income_vip`/`balancesheet_vip`/`cashflow_vip`）硬顶 **`9000`**（设 10000 会把 9000 满页误判为短页取尽而静默截断！）；`pledge_stat` 与 `stock_st` 硬顶 **`1000`**；`margin_detail` `6000`；`etf_basic`/`fund_daily`/`etf_share_size` `5000`；`sw_daily`/`index_global` `4000`。
+   - 必须维护在 [pagination.py](../src/ditto_data/sources/tushare/transport/pagination.py)：全市场日频表（`daily_basic`/`adj_factor`/`stk_limit`/`moneyflow`/`cyq_perf`/`bak_basic`/`fina_indicator_vip`/`suspend_d`）页宽 `10000`；财务三表 VIP（`income_vip`/`balancesheet_vip`/`cashflow_vip`）硬顶 **`9000`**（设 10000 会把 9000 满页误判为短页取尽而静默截断！）；`pledge_stat` 与 `stock_st` 硬顶 **`1000`**；`margin_detail` `6000`；`etf_basic`/`fund_daily`/`etf_share_size` `5000`；`sw_daily`/`index_global` `4000`。
    - **禁止“二分保护嵌套自动翻页”**：已支持 `offset` 自动翻页的接口按年/月合理分块直调 `client.query`；仅对不支持 `offset` 或大区间易触发代理回显的接口（如 `share_float`）按小日期窗口分片 + 触顶二分。
 2. **防“半边市场就绪（Half-Market Sync）”——分交易所覆盖率门禁**：
    - 盘后 `16:30–18:30` 上游常先出沪市（~2,300 行）后出深市（~2,900 行）。`eq_bar_daily`、`eq_valuation_daily`、`etf_bar_daily` 必须按 **`SSE` / `SZSE` / `BSE` 分交易所**核对在市主档覆盖率（各交易所均 $\ge 85\%$），任一交易所缺失即抛 `EmptySuspectError` 延后重试。

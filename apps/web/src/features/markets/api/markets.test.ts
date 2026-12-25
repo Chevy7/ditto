@@ -9,7 +9,7 @@ import {
 	HEATMAP_STATUS_LABELS,
 } from "./markets";
 
-describe("markets-v2 API adapters", () => {
+describe("markets API adapters", () => {
 	it("fetches macro quadrants, industry heatmap, and ETF rotation with paired QueryClock", async () => {
 		server.use(...marketsHandlers);
 

@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { researchWorkspaceQueries } from "@/entities/query-clock";
 import { type QueryClockKey, toQueryClockParams } from "@/features/shell";
 import { closeReadinessKey, fetchCloseReadiness } from "../api/close-readiness";
 import { fetchTodaySummary } from "../api/today-summary";
@@ -32,4 +33,17 @@ export const todayQueries = {
 			queryKey: closeReadinessKey(targetDate),
 			queryFn: () => fetchCloseReadiness(targetDate),
 		}),
+	marketAssetLatestDates: () =>
+		queryOptions({
+			queryKey: closeReadinessKey(""),
+			queryFn: () => fetchCloseReadiness(""),
+			staleTime: 60_000,
+			select: ({ workstationBaseline }) => {
+				const stock = workstationBaseline?.scope_through["csi_a_share"] ?? null;
+				const etf = workstationBaseline?.scope_through["csi_etf_broad"] ?? null;
+				const commonDate = stock && etf ? (stock <= etf ? stock : etf) : (stock ?? etf ?? null);
+				return { stock, etf, commonDate };
+			},
+		}),
+	studyDrafts: () => researchWorkspaceQueries.studyDrafts(undefined, { retry: false }),
 };

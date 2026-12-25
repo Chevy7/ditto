@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { describeApiError } from "@/lib/api-error-text";
-import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -15,6 +14,7 @@ import {
 	formatSignedRatePct,
 	formatTurnoverCost,
 } from "../lib/run-display";
+import { backtestDivergenceHeadlineQueryOptions } from "../queries/backtest-queries";
 import { type BacktestRun, backtestReportNotice } from "../types";
 
 export interface BacktestRunInspectorProps {
@@ -33,20 +33,13 @@ export function BacktestRunInspector({
 	const baseline = compareRuns[0] ?? null;
 	const variant = compareRuns[1] ?? null;
 
-	const divergenceQuery = useQuery({
-		queryKey: backtestDivergenceKeys.compare(baseline?.runId ?? "", variant?.runId ?? ""),
-		queryFn: ({ signal }) =>
-			fetchBacktestCompareDivergence({ baselineRunId: baseline!.runId, variantRunId: variant!.runId }, signal),
-		enabled: Boolean(baseline && variant && baseline.runId !== variant.runId),
-		retry: false,
-		staleTime: 60_000,
-		select: (dto) => ({
-			firstDivergenceDate: dto.analysis.first_divergence_date,
-			sameDayDiffPp: dto.analysis.same_day_return_diff_pp,
-			post5dDiffPp: dto.analysis.post_5d_cumulative_diff_pp,
-			summarySentence: dto.analysis.summary_sentence,
-		}),
-	});
+	const divergenceQuery = useQuery(
+		backtestDivergenceHeadlineQueryOptions(
+			baseline?.runId ?? "",
+			variant?.runId ?? "",
+			Boolean(baseline && variant && baseline.runId !== variant.runId),
+		),
+	);
 
 	return (
 		<aside aria-label="回测运行详情" className="flex h-full min-h-0 flex-col bg-(--surface-canvas)">

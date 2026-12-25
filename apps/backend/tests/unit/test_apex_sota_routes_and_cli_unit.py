@@ -19,7 +19,6 @@ from ditto_application.exceptions import (
     AppProcessError,
     AppValidationError,
 )
-from ditto_apps.api.errors import APIError
 from ditto_apps.api.routes.account_ledger import (
     RenameManualAccountRequest,
     rename_manual_account,
@@ -52,6 +51,7 @@ from ditto_apps.cli.commands.setup import (
 from ditto_apps.cli.commands.setup import (
     setup as setup_cmd,
 )
+from ditto_apps.errors import APIError
 from ditto_apps.jobs.subprocess_executor import (
     DEFAULT_SUBPROCESS_MAX_TASKS_PER_CHILD,
     BoundedSubprocessExecutor,

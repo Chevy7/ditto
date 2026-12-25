@@ -55,7 +55,7 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardRequest,
     WalkForwardResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 

@@ -10,13 +10,6 @@ import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
 import {
-	fetchBacktestBenchmark,
-	fetchBacktestNav,
-	fetchBacktestReport,
-	fetchBacktestTradesByDate,
-} from "../api/backtests";
-import { backtestKeys } from "../hooks";
-import {
 	CALIBER_AXIS_LABELS,
 	commonWindowReturns,
 	partitionByComparability,
@@ -43,6 +36,12 @@ import {
 	drawdownPoints,
 	formatSignedPercent,
 } from "../lib/nav-chart-mapping";
+import {
+	backtestBenchmarkQueryOptions,
+	backtestNavQueryOptions,
+	backtestReportQueryOptions,
+	backtestTradesByDateQueryOptions,
+} from "../queries/backtest-queries";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 import {
 	BacktestCompareCommonWindow,
@@ -111,20 +110,10 @@ function reportOutcome(item: RunResources): ReportReadOutcome {
 
 function useRunResources(runs: readonly BacktestRun[]) {
 	const navs = useQueries({
-		queries: runs.map((run) => ({
-			queryKey: backtestKeys.nav(run.runId),
-			queryFn: () => fetchBacktestNav(run.runId),
-			retry: false,
-			throwOnError: false,
-		})),
+		queries: runs.map((run) => backtestNavQueryOptions(run.runId, { throwOnError: false })),
 	});
 	const reports = useQueries({
-		queries: runs.map((run) => ({
-			queryKey: backtestKeys.report(run.runId),
-			queryFn: () => fetchBacktestReport(run.runId),
-			retry: false,
-			throwOnError: false,
-		})),
+		queries: runs.map((run) => backtestReportQueryOptions(run.runId, { throwOnError: false })),
 	});
 	const resources: RunResources[] = runs.map((run, index) => {
 		const navQuery = navs[index];
@@ -222,12 +211,12 @@ export function BacktestMultiRunCompare({
 	const baselineHasBenchmark =
 		baselineResource !== null &&
 		(baselineResource.run.benchmarkReturn !== null || archivedBenchmarkLabel(baselineResource.report) !== null);
-	const benchmarkQuery = useQuery({
-		queryKey: backtestKeys.benchmark(effectiveBaselineId ?? ""),
-		queryFn: () => fetchBacktestBenchmark(effectiveBaselineId!),
-		enabled: Boolean(effectiveBaselineId && memberResources.length >= 2 && baselineHasBenchmark),
-		retry: false,
-	});
+	const benchmarkQuery = useQuery(
+		backtestBenchmarkQueryOptions(
+			effectiveBaselineId ?? "",
+			Boolean(effectiveBaselineId && memberResources.length >= 2 && baselineHasBenchmark),
+		),
+	);
 
 	useEffect(() => {
 		onContextChange?.({
@@ -389,18 +378,12 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
-	const baselineDayTradesQuery = useQuery({
-		queryKey: backtestKeys.tradesByDate(effectiveBaselineId ?? "", pinnedDate ?? ""),
-		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveBaselineId!, pinnedDate!, signal),
-		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveBaselineId),
-		retry: false,
-	});
-	const variantDayTradesQuery = useQuery({
-		queryKey: backtestKeys.tradesByDate(effectiveVariantId ?? "", pinnedDate ?? ""),
-		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveVariantId!, pinnedDate!, signal),
-		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveVariantId),
-		retry: false,
-	});
+	const baselineDayTradesQuery = useQuery(
+		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
+	);
+	const variantDayTradesQuery = useQuery(
+		backtestTradesByDateQueryOptions(effectiveVariantId ?? "", pinnedDate ?? "", tradesDrawerOpen),
+	);
 
 	const pinnedSecurityRows = useMemo(() => {
 		if (!pinnedDate || !tradesDrawerOpen) return [];

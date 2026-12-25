@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import {
 	fetchInstrumentCatalog,
-	fetchInstrumentCatalogSummary,
 	fetchInstrumentIdentity,
 	type InstrumentCatalogFilter,
+	instrumentQueries,
 } from "@/features/instruments";
 import {
-	type MarketAssetLatestDates,
 	type MarketCatalog,
 	type MarketCatalogInstrument,
 	MarketsPage as MarketsView,
@@ -19,26 +18,12 @@ import { todayQueries } from "@/features/today";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { ETFCandidates } from "./etf-candidates";
 
-const marketCatalogKeys = {
-	all: ["market-page-catalog"] as const,
-	list: (filter: InstrumentCatalogFilter) => [...marketCatalogKeys.all, filter] as const,
-	summary: (filter: InstrumentCatalogFilter) => [...marketCatalogKeys.all, "summary", filter] as const,
-};
-
 function useMarketCatalog(filter: InstrumentCatalogFilter = {}) {
-	return useQuery({
-		queryKey: marketCatalogKeys.list(filter),
-		queryFn: () => fetchInstrumentCatalog(filter),
-		staleTime: 60_000,
-	});
+	return useQuery(instrumentQueries.catalog(filter));
 }
 
 function useMarketCatalogSummary(filter: InstrumentCatalogFilter = {}) {
-	return useQuery({
-		queryKey: marketCatalogKeys.summary(filter),
-		queryFn: () => fetchInstrumentCatalogSummary(filter),
-		staleTime: 60_000,
-	});
+	return useQuery(instrumentQueries.catalogSummary(filter));
 }
 
 /**
@@ -47,16 +32,7 @@ function useMarketCatalogSummary(filter: InstrumentCatalogFilter = {}) {
  * calendar's future tail date as a quote anchor.
  */
 function useMarketObservationDates() {
-	return useQuery({
-		...todayQueries.closeReadiness(""),
-		staleTime: 60_000,
-		select: ({ workstationBaseline }): MarketAssetLatestDates => {
-			const stock = workstationBaseline?.scope_through["csi_a_share"] ?? null;
-			const etf = workstationBaseline?.scope_through["csi_etf_broad"] ?? null;
-			const commonDate = stock && etf ? (stock <= etf ? stock : etf) : (stock ?? etf ?? null);
-			return { stock, etf, commonDate };
-		},
-	});
+	return useQuery(todayQueries.marketAssetLatestDates());
 }
 
 /** Cross-feature composition for the Markets V15 overview and detail perspectives. */

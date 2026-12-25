@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	deleteWatchlistItem,
-	listWatchlistItems,
+	instrumentEntityQueries,
 	upsertWatchlistItem,
 	watchlistItemsKeys,
 } from "@/entities/instrument";
@@ -66,12 +66,12 @@ export function InstrumentHubPage({
 	const unknownInstrument =
 		!hasValidId(instrumentId) || (detailQuery.error instanceof ApiError && detailQuery.error.status === 404);
 	const identityKnown = detailQuery.data !== undefined;
-	const watchlistQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: () => listWatchlistItems(),
-		enabled: identityKnown,
-		staleTime: 30_000,
-	});
+	const watchlistQuery = useQuery(
+		instrumentEntityQueries.watchlistItems({
+			enabled: identityKnown,
+			staleTime: 30_000,
+		}),
+	);
 	const instrumentLabel = detailQuery.data
 		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
 		: `标的 #${instrumentId}`;

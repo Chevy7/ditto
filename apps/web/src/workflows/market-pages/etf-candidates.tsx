@@ -1,12 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ContextSection } from "@/components/domain/context-section";
-import {
-	type ETFField,
-	type ETFTracking,
-	fetchETFCandidates,
-	fetchETFReferenceSnapshots,
-} from "@/features/instruments";
+import { type ETFField, type ETFTracking, instrumentQueries } from "@/features/instruments";
 
 const FIELD_LABELS = [
 	["tracking_index", "跟踪指数"],
@@ -78,33 +73,25 @@ export function ETFCandidates() {
 	const [sortField, setSortField] = useState("ticker");
 	const cutoffDate = new Date(cutoff);
 	const cutoffUTC = Number.isNaN(cutoffDate.getTime()) ? "" : `${cutoffDate.toISOString().slice(0, 19)}Z`;
-	const snapshots = useQuery({
-		queryKey: ["etf-reference-snapshots", cutoffUTC],
-		queryFn: () => fetchETFReferenceSnapshots(cutoffUTC),
-		staleTime: 60_000,
-		enabled: Boolean(cutoffUTC),
-	});
-	const candidates = useQuery({
-		queryKey: ["etf-candidates", asof, cutoffUTC, snapshot, exposure, assetExposure, search, sortField],
-		queryFn: () =>
-			fetchETFCandidates({
-				asof,
-				cutoff: cutoffUTC,
-				sourceSnapshotId: snapshot,
-				exposure,
-				assetExposure,
-				search,
-				sortField,
-			}),
-		staleTime: 60_000,
-		enabled: Boolean(asof && cutoffUTC && snapshot),
-	});
-	const exposureCatalog = useQuery({
-		queryKey: ["etf-exposure-catalog", asof, cutoffUTC, snapshot],
-		queryFn: () => fetchETFCandidates({ asof, cutoff: cutoffUTC, sourceSnapshotId: snapshot }),
-		staleTime: 60_000,
-		enabled: Boolean(asof && cutoffUTC && snapshot),
-	});
+	const snapshots = useQuery(instrumentQueries.etfReferenceSnapshots(cutoffUTC));
+	const candidates = useQuery(
+		instrumentQueries.etfCandidates({
+			asof,
+			cutoffUTC,
+			snapshot,
+			exposure,
+			assetExposure,
+			search,
+			sortField,
+		}),
+	);
+	const exposureCatalog = useQuery(
+		instrumentQueries.etfExposureCatalog({
+			asof,
+			cutoffUTC,
+			snapshot,
+		}),
+	);
 	const items = candidates.data ?? [];
 	const exposures = [
 		...new Set(

@@ -20,7 +20,7 @@ from ditto_apps.models.backtest_divergence import (
     DivergencePointSeriesItemResponse,
     Post5dImpactContributorResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 __all__ = ["router"]
 

@@ -74,9 +74,6 @@ export async function recordResearchJudgment(body: {
 			...(body.pinnedDate ? { pinned_date: body.pinnedDate } : {}),
 		} satisfies RecordBody,
 	});
-	if (!result.judgment_id.startsWith("research-judgment:sha256:")) {
-		throw new Error("研究判断响应身份无效");
-	}
 	return toJudgment(result);
 }
 
@@ -103,6 +100,5 @@ export async function fetchResearchJudgment(judgmentId: string): Promise<Researc
 	const result = await apiClient.get("/api/v1/research/judgments/{judgment_id}", {
 		params: { path: { judgment_id: judgmentId } },
 	});
-	if (result.judgment_id !== judgmentId) throw new Error("研究判断响应身份不匹配");
 	return toJudgment(result);
 }

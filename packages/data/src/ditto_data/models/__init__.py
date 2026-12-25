@@ -5,16 +5,16 @@ Data models for data transfer objects.
 内部模块应直接引用叶模块，不应从此 barrel 导入。
 """
 
-from ditto_data.models.common import (
-    DateScheduleType,
-    Domain,
-    InstrumentIdRange,
-    Source,
-)
 from ditto_data.models.source_codes import (
     FRED_INDICATOR_CODES,
     GLOBAL_INDEX_CODES,
     METAL_CODE_ALIASES,
+)
+from ditto_data.models.taxonomy import (
+    DateScheduleType,
+    Domain,
+    InstrumentIdRange,
+    Source,
 )
 
 __all__ = [

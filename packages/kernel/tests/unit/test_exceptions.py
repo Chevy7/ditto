@@ -56,7 +56,7 @@ class TestDittoErrorRoot:
             raise DataSourceError("test", source="tushare")
 
     def test_ditto_error_catches_api_error(self) -> None:
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         with pytest.raises(DittoError):
             raise APIError("test")
@@ -190,13 +190,13 @@ class TestInterfacesMerge:
         assert issubclass(RouteValidationError, DittoError)
 
     def test_api_error_inherits_ditto_error(self) -> None:
-        from ditto_apps.api.errors import APIError
+        from ditto_apps.errors import APIError
 
         assert issubclass(APIError, DittoError)
         assert not issubclass(APIError, DataError)
 
     def test_api_subclasses_inherit_ditto_error(self) -> None:
-        from ditto_apps.api.errors import (
+        from ditto_apps.errors import (
             BadRequestError,
             ConflictError,
             DateRangeError,

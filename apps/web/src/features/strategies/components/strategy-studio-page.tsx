@@ -14,12 +14,10 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategy,
-	adaptStrategyPromotionPrecheck,
 	archiveStrategy,
 	cloneStrategy,
 	deleteDraftStrategy,
 	type FastScreenResponse,
-	fetchStrategyPromotionPrecheck,
 	runStrategyFastScreen,
 	runStrategyFullBacktest,
 	type StrategyFullBacktestResponse,
@@ -28,7 +26,11 @@ import {
 	type UpdateStrategyRequest,
 	updateStrategy,
 } from "../api/strategy";
-import { strategyDetailQueryOptions, strategyDiffQueryOptions } from "../queries/strategy-queries";
+import {
+	strategyDetailQueryOptions,
+	strategyDiffQueryOptions,
+	strategyPromotionPrecheckQueryOptions,
+} from "../queries/strategy-queries";
 import { StrategyStudioAlphaBlocks } from "./strategy-studio-blocks-alpha";
 import { StrategyStudioExecutionBlocks } from "./strategy-studio-blocks-execution";
 import { StrategyStudioResultsPanel } from "./strategy-studio-results-panel";
@@ -237,32 +239,17 @@ export function StrategyStudioPage({
 		return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 	}, [dedicatedInitialCash, paperBindingMode]);
 
-	const promotionPrecheckQuery = useQuery({
-		queryKey: [
-			...strategyKeys.detail(strategyId),
-			"promotion-precheck",
-			draft?.spec_hash ?? "",
+	const promotionPrecheckQuery = useQuery(
+		strategyPromotionPrecheckQueryOptions({
+			strategyId,
+			specHash: draft?.spec_hash ?? "",
 			anchorDate,
 			clockPhase,
-			paperBindingMode === "bind_existing" ? targetPaperAccountId : "",
-			precheckNavParam ?? "",
-		] as const,
-		queryFn: ({ signal }) =>
-			fetchStrategyPromotionPrecheck(
-				strategyId,
-				{
-					asOfDate: anchorDate,
-					phase: clockPhase,
-					...(paperBindingMode === "bind_existing" && targetPaperAccountId ? { accountId: targetPaperAccountId } : {}),
-					...(precheckNavParam !== undefined ? { accountNavCny: precheckNavParam } : {}),
-				},
-				signal,
-			),
-		select: adaptStrategyPromotionPrecheck,
-		enabled: Boolean(isDraft),
-		staleTime: 60_000,
-		retry: false,
-	});
+			...(paperBindingMode === "bind_existing" && targetPaperAccountId ? { accountId: targetPaperAccountId } : {}),
+			...(precheckNavParam !== undefined ? { accountNavCny: precheckNavParam } : {}),
+			enabled: Boolean(isDraft),
+		}),
+	);
 
 	const patchDraft = (updater: (prev: StrategySpecResponse) => StrategySpecResponse) => {
 		setDraft((prev) => {

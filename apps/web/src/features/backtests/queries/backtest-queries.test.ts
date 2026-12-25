@@ -49,7 +49,7 @@ const BASE_RUN: BacktestRun = {
 
 describe("backtestQueries & run-display helpers", () => {
 	it("constructs queryOptions factories with deterministic keys and enabled guards", () => {
-		expect(backtestRunsQueryOptions().queryKey).toEqual(["backtests"]);
+		expect(backtestRunsQueryOptions().queryKey).toEqual(["backtests", "runs"]);
 		expect(backtestClassicRecipesQueryOptions().queryKey).toEqual(["backtest", "classic-recipes"]);
 		expect(backtestRunDetailQueryOptions("bt-1").enabled).toBe(true);
 		expect(backtestRunDetailQueryOptions("").enabled).toBe(false);

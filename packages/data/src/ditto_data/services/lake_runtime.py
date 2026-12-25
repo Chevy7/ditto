@@ -81,7 +81,7 @@ from ditto_data.sources.tushare.proxy_probe import (
     TushareProxyProbe,
     is_permission_denied_error,
 )
-from ditto_data.sources.tushare.utils.aimd_limiter import (
+from ditto_data.sources.tushare.transport.aimd_limiter import (
     TushareTransportTelemetrySnapshot,
     get_tushare_transport_telemetry,
     register_circuit_open_listener,

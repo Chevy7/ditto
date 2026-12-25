@@ -12,7 +12,6 @@ import {
 	type ManualEventRequest,
 	type ManualHistoryQueryIdentity,
 	type ReverseManualEventRequest,
-	sameSnapshotSet,
 } from "./account-models";
 
 export {
@@ -104,7 +103,7 @@ export async function fetchManualAccountHistory(
 ): Promise<ManualAccountHistory> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
-	const result = (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/history", {
+	return (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: resolvedAccountId },
 			query: {
@@ -118,23 +117,6 @@ export async function fetchManualAccountHistory(
 			},
 		},
 	})) as unknown as ManualAccountHistory;
-	if (!Array.isArray(result.points) || !Array.isArray(result.segments)) {
-		throw new Error("manual history payload malformed");
-	}
-	if (!result.result_id.startsWith("manual-history:sha256:")) {
-		throw new Error("manual-history:sha256: prefix required");
-	}
-	if (
-		result.account_id !== resolvedAccountId ||
-		result.start_date !== identity.start_date ||
-		result.end_date !== identity.end_date ||
-		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
-		result.ledger_revision.event_count !== identity.ledger_event_count ||
-		result.ledger_revision.ledger_hash !== identity.ledger_hash
-	) {
-		throw new Error("manual history identity mismatch");
-	}
-	return result;
 }
 
 export async function recordManualAccountEvent(

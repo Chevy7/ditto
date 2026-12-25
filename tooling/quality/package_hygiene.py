@@ -40,10 +40,10 @@ _KERNEL_ALLOWED_IMPORTS: Final = frozenset(
 _KERNEL_FORBIDDEN_CALLS: Final = frozenset({"open", "__import__"})
 _STRICT = ("packages/execution/src/ditto_execution/reality/",)
 
-# Phase G0 anti-regression ratchets (local-213 D3):
-# Legacy direct-stdlib exception classes and *_v2/*_v3 modules may only shrink,
-# never grow. New domain errors must inherit from DittoError (or a package subclass);
-# new modules must not carry version suffixes.
+# Zero-tolerance domain error, naming, and namespace gates (local-228 Z6:
+# all 5 historical _LEGACY_* / _DIRECT_LOGURU_ALLOWED ratchets permanently zeroed):
+# Domain errors must inherit from DittoError (or a package subclass); modules
+# must not carry version suffixes, sprint codenames, or vague helper/utils/common stems.
 _STDLIB_EXCEPTION_BASES: Final = frozenset(
     {
         "BaseException",
@@ -56,43 +56,15 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
         "ValueError",
     }
 )
-_LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
 _VERSIONED_STEM_RE: Final = re.compile(r"_v[23](?:_|$)")
 _SPRINT_CODENAME_STEM_RE: Final = re.compile(
     r"(?:^|[-_.])(?:r\d+[a-z]?|n1[a-c]|n3[a-c]|n3ab|n4[a-d]?|a[1-4][a-c]?|s\d+[a-z])(?:[-_.]|$)",
     re.IGNORECASE,
 )
 _TUSHARE_ADAPTER_PREFIX: Final = "packages/data/src/ditto_data/sources/tushare/"
-_LEGACY_VERSIONED_MODULES: Final[frozenset[str]] = frozenset()
-_LEGACY_BUSINESS_ERROR_ROUTES: Final[frozenset[str]] = frozenset()
 _VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
-_LEGACY_VAGUE_HELPER_MODULES: Final = frozenset(
-    {
-        "apps/backend/src/ditto_apps/api/utils/__init__.py",
-        "apps/backend/src/ditto_apps/api/utils/identifier.py",
-        "apps/backend/src/ditto_apps/cli/utils/__init__.py",
-        "apps/backend/src/ditto_apps/cli/utils/identifier.py",
-        "apps/backend/src/ditto_apps/cli/utils/output.py",
-        "apps/backend/src/ditto_apps/cli/utils/validation.py",
-        "apps/backend/src/ditto_apps/models/common.py",
-        "packages/application/src/ditto_application/config/helpers.py",
-        "packages/data/src/ditto_data/helpers/__init__.py",
-        "packages/data/src/ditto_data/helpers/adjustment.py",
-        "packages/data/src/ditto_data/lake/_align/common.py",
-        "packages/data/src/ditto_data/models/common.py",
-        "packages/data/src/ditto_data/sources/tushare/processors/mappings/common.py",
-        "packages/data/src/ditto_data/sources/tushare/utils/__init__.py",
-        "packages/data/src/ditto_data/sources/tushare/utils/aimd_limiter.py",
-        "packages/data/src/ditto_data/sources/tushare/utils/http_utils.py",
-        "packages/data/src/ditto_data/sources/tushare/utils/pagination.py",
-        "packages/data/src/ditto_data/sources/tushare/utils/rate_limiter.py",
-        "packages/data/src/ditto_data/utils/__init__.py",
-        "packages/data/src/ditto_data/utils/ticker_utils.py",
-        "packages/data/src/ditto_data/utils/timezone_utils.py",
-    }
-)
 
-# Phase G7 (local-223) single-stack logging & OTel retirement guards:
+# Single-stack logging & OTel retirement guards:
 # Production business modules must use `from ditto_platform.foundation import logger`
 # rather than stdlib `logging`, bare `loguru`, or retired `opentelemetry`.
 _STDLIB_LOGGING_ALLOWED: Final = frozenset(
@@ -106,7 +78,6 @@ _STDLIB_LOGGING_ALLOWED: Final = frozenset(
 _LOGURU_FACADE_PATH: Final = (
     "packages/platform/src/ditto_platform/foundation/_loguru_facade.py"
 )
-_DIRECT_LOGURU_ALLOWED: Final[frozenset[str]] = frozenset()
 _API_ROUTES_PREFIX: Final = "apps/backend/src/ditto_apps/api/routes/"
 _ALLOWED_ROUTE_PLATFORM_OBSERVABILITY_SYMBOLS: Final = frozenset(
     {
@@ -383,11 +354,7 @@ def check_dependency_isolation(root: Path = ROOT) -> list[str]:
         mods = _collect_imported_modules(tree)
         errs.extend(_check_module_imports(rel, own, mods))
         errs.extend(_check_route_and_backtest_isolation(rel, own, tree, mods))
-        if (
-            rel != _LOGURU_FACADE_PATH
-            and rel not in _DIRECT_LOGURU_ALLOWED
-            and _has_runtime_loguru_import(tree)
-        ):
+        if rel != _LOGURU_FACADE_PATH and _has_runtime_loguru_import(tree):
             errs.append(
                 f"{rel}: direct loguru import is forbidden "
                 "(use ditto_platform.foundation.logger)"
@@ -421,20 +388,19 @@ def check_exception_hierarchy(root: Path = ROOT) -> list[str]:
             bases = [ast.unparse(b) for b in node.bases]
             if any(b in _STDLIB_EXCEPTION_BASES for b in bases):
                 key = f"{rel}:{node.name}"
-                if key not in _LEGACY_NON_DITTO_EXCEPTIONS:
-                    errs.append(
-                        f"{key}: exception inherits from {bases} instead of DittoError"
-                    )
+                errs.append(
+                    f"{key}: exception inherits from {bases} instead of DittoError"
+                )
     return sorted(errs)
 
 
 def check_versioned_module_names(root: Path = ROOT) -> list[str]:
-    """Fail if any new *_v2* or *_v3* module is added outside legacy baseline."""
+    """Fail if any *_v2* or *_v3* module exists in production sources."""
     errs: list[str] = []
     for rel, _own, _tree in _src_trees(root):
         stem = Path(rel).stem
-        if _VERSIONED_STEM_RE.search(stem) and rel not in _LEGACY_VERSIONED_MODULES:
-            errs.append(f"{rel}: new versioned module (*_v2*/*_v3*) is forbidden")
+        if _VERSIONED_STEM_RE.search(stem):
+            errs.append(f"{rel}: versioned module (*_v2*/*_v3*) is forbidden")
     return sorted(errs)
 
 
@@ -458,31 +424,25 @@ def check_route_error_reraisers(root: Path = ROOT) -> list[str]:
                     f"{node.name!r} is forbidden (use AppErrorCategory + ASGI "
                     "app_error_handler)"
                 )
-            elif (
-                rel not in _LEGACY_BUSINESS_ERROR_ROUTES
-                and isinstance(node, ast.ImportFrom)
-                and any(alias.name == "raise_business_error" for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and any(
+                alias.name == "raise_business_error" for alias in node.names
             ):
                 errs.append(
-                    f"{rel}:{node.lineno}: raise_business_error is retired outside "
-                    "legacy v1 backtest routes (use AppErrorCategory + ASGI "
-                    "app_error_handler)"
+                    f"{rel}:{node.lineno}: raise_business_error is retired "
+                    "(use AppErrorCategory + ASGI app_error_handler)"
                 )
     return sorted(errs)
 
 
 def check_vague_helper_modules(root: Path = ROOT) -> list[str]:
-    """Fail if any new helpers/utils/common module is added outside ratchet baseline."""
+    """Fail if any helpers/utils/common module or directory exists in production."""
     errs: list[str] = []
     for rel, _own, _tree in _src_trees(root):
         path_obj = Path(rel)
         tokens = (*path_obj.parts[:-1], path_obj.stem)
-        if (
-            any(tok in _VAGUE_NAMESPACE_TOKENS for tok in tokens)
-            and rel not in _LEGACY_VAGUE_HELPER_MODULES
-        ):
+        if any(tok in _VAGUE_NAMESPACE_TOKENS for tok in tokens):
             errs.append(
-                f"{rel}: new vague namespace module (helpers/utils/common) "
+                f"{rel}: vague namespace module (helpers/utils/common) "
                 "is forbidden; promote to an explicit domain module"
             )
     return sorted(errs)

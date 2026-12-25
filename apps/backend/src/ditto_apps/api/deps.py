@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import Query
 
-from ditto_apps.models.common import (
+from ditto_apps.models.envelope import (
     APIResponse,
     PaginationRequest,
     PaginationResponse,

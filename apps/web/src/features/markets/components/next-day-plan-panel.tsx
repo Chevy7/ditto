@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { describeApiError } from "@/lib/api-error-text";
-import { fetchNextDayPlan, listNextDayPlans, type NextDayPlanSummary, recordNextDayPlan } from "../api/next-day-plans";
+import { type NextDayPlanSummary, recordNextDayPlan } from "../api/next-day-plans";
+import { marketsQueries, NEXT_DAY_PLANS_KEY } from "../queries/markets-queries";
 import type { WatchlistEntryFn } from "./market-view-contracts";
 
 type Props = {
@@ -17,7 +18,7 @@ type Props = {
 	readonly returnReviewId?: string;
 };
 
-const PLANS_KEY = ["next-day-plans"] as const;
+const PLANS_KEY = NEXT_DAY_PLANS_KEY;
 
 // 与正式表单同一字段样式词汇（视觉门 票 748：裸原生控件默认宽度/无边界不可辨）。
 const FIELD_CLASS =
@@ -53,7 +54,7 @@ export function NextDayPlanPanel({
 	useEffect(() => {
 		if (!dateTouched && defaultObservationDate) setObservationDate(defaultObservationDate);
 	}, [defaultObservationDate, dateTouched]);
-	const plans = useQuery({ queryKey: PLANS_KEY, queryFn: () => listNextDayPlans() });
+	const plans = useQuery(marketsQueries.nextDayPlans());
 	// 自选可能已移除某对象：待存候选以当前自选交集为准，被移除的勾选
 	// 不再静默进入保存载荷（其行已不可见，用户无从核对理由）。
 	const activeSelected = selected.filter((id) => ids.includes(id));
@@ -192,12 +193,7 @@ function PlanCandidateRow({
 	readonly onToggle: (next: boolean) => void;
 	readonly onReason: (value: string) => void;
 }) {
-	const identity = useQuery({
-		queryKey: ["plan-entry-instrument", instrumentId],
-		queryFn: () => resolveEntry(instrumentId),
-		staleTime: 60_000,
-		retry: false,
-	});
+	const identity = useQuery(marketsQueries.resolvedPlanInstrument(instrumentId, resolveEntry));
 	const label = identity.data ? `${identity.data.ticker} ${identity.data.name}` : `#${instrumentId}`;
 	return (
 		<div className="space-y-1">
@@ -255,12 +251,7 @@ function PlanEntry({
 	readonly resolveEntry: WatchlistEntryFn;
 }) {
 	const [open, setOpen] = useState(false);
-	const detail = useQuery({
-		queryKey: ["next-day-plan", summary.planId],
-		queryFn: () => fetchNextDayPlan(summary.planId),
-		enabled: open,
-		retry: false,
-	});
+	const detail = useQuery(marketsQueries.nextDayPlanDetail(summary.planId, open));
 	return (
 		<div className="rounded border border-(--color-border-subtle) p-2">
 			<p>
@@ -321,11 +312,6 @@ function PlanNoteLine({
 	readonly reason: string;
 	readonly resolveEntry: WatchlistEntryFn;
 }) {
-	const identity = useQuery({
-		queryKey: ["plan-entry-instrument", instrumentId],
-		queryFn: () => resolveEntry(instrumentId),
-		staleTime: 60_000,
-		retry: false,
-	});
+	const identity = useQuery(marketsQueries.resolvedPlanInstrument(instrumentId, resolveEntry));
 	return <li>{`${identity.data ? identity.data.ticker : `#${instrumentId}`}：${reason}`}</li>;
 }

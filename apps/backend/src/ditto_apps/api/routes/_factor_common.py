@@ -6,7 +6,7 @@ from datetime import date
 
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.errors import UnprocessableEntityError
 
 
 def resolve_window_clock(

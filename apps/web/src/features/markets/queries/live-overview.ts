@@ -3,7 +3,7 @@ import { fetchLiveMarketOverview } from "../api/markets";
 import { toLiveMarketOverviewViewModel } from "../model/live-overview";
 
 export const liveOverviewKeys = {
-	all: ["markets-v2", "live-overview"] as const,
+	all: ["markets", "live-overview"] as const,
 };
 
 export interface LiveMarketOverviewQueryConfig {

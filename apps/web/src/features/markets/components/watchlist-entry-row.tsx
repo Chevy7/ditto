@@ -6,6 +6,7 @@ import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entiti
 import type { LiveQuoteItemResponse, WatchlistItemResponse } from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import type { WatchlistQuoteItem, WatchlistQuotesMode } from "../api/watchlist-quotes";
+import { marketsQueries } from "../queries/markets-queries";
 import type { MarketCatalogInstrument, WatchlistEntryFn } from "./market-view-contracts";
 
 const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
@@ -72,11 +73,7 @@ export function WatchlistEntryRow({
 	readonly onRemove: () => void;
 	readonly resolveEntry: WatchlistEntryFn;
 }) {
-	const entry = useQuery({
-		queryKey: ["watchlist-entry", instrumentId],
-		queryFn: () => resolveEntry(instrumentId),
-		retry: false,
-	});
+	const entry = useQuery(marketsQueries.resolvedWatchlistEntry(instrumentId, resolveEntry));
 
 	useEffect(() => {
 		if (entry.data) onRegisterMeta(entry.data);

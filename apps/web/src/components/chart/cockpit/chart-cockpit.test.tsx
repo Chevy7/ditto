@@ -81,6 +81,7 @@ const paneStubs = [
 
 const seriesAttachPrimitive = vi.fn<(primitive: object) => void>();
 const seriesDetachPrimitive = vi.fn<(primitive: object) => void>();
+let activePriceScaleMode = 0;
 
 const chartStub = {
 	addSeries: vi.fn((_definition: unknown, _options: unknown, _paneIndex?: number) => {
@@ -90,13 +91,20 @@ const chartStub = {
 			}),
 			attachPrimitive: seriesAttachPrimitive,
 			detachPrimitive: seriesDetachPrimitive,
-			priceToCoordinate: vi.fn((price: number) => 200 - price),
+			priceToCoordinate: vi.fn((price: number) =>
+				activePriceScaleMode === 1 ? 200 - Math.round(Math.log10(Math.max(1, price)) * 30) : 200 - price,
+			),
 			coordinateToPrice: vi.fn((y: number) => 200 - y),
 			remove: vi.fn(),
 		};
 	}),
 	removeSeries: vi.fn(),
 	panes: vi.fn(() => paneStubs),
+	priceScale: vi.fn(() => ({
+		applyOptions: vi.fn((opts?: { readonly mode?: number }) => {
+			if (opts?.mode !== undefined) activePriceScaleMode = opts.mode;
+		}),
+	})),
 	subscribeCrosshairMove: vi.fn((handler: (param: MouseEventParams<Time>) => void) => {
 		crosshairHandlers.push(handler);
 	}),
@@ -149,6 +157,7 @@ const originalRevokeObjectURL = URL.revokeObjectURL;
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	activePriceScaleMode = 0;
 	crosshairHandlers = [];
 	clickHandlers = [];
 	logicalRangeHandlers = [];
@@ -1622,5 +1631,31 @@ describe("ChartCockpit 导出", () => {
 		fireEvent.mouseLeave(host);
 		fireEvent.mouseMove(host, { clientY: 60 });
 		expect(onTrialLevelChange).not.toHaveBeenCalled();
+	});
+
+	it("re-synchronizes trial drag handle Y coordinates after priceScale mode switches without pan/zoom", () => {
+		const onTrialLevelChange = vi.fn();
+		const t1 = Date.UTC(2026, 9, 13) / 1000;
+		const bars = [{ time: t1, open: 100, high: 105, low: 95, close: 102, volume: 1000 }];
+		render(
+			<ChartCockpit
+				chartId="trial-scale-sync"
+				rangeId="trial-scale-sync"
+				ariaLabel="刻度切换试算句柄同步"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				trialLevels={{ entry: 100, stop: 90, tickSize: 0.01, onTrialLevelChange }}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const entryBtn = screen.getByTestId("chart-trial-drag-entry-trial-scale-sync");
+		// Linear mode (0): entryY = 200 - 100 = 100 -> style.top = (100 - 10)px = 90px
+		expect(entryBtn.style.top).toBe("90px");
+
+		fireEvent.click(screen.getByTestId("chart-scale-log-trial-scale-sync"));
+		// Logarithmic mode (1): entryY = 200 - log10(100)*30 = 140 -> style.top = (140 - 10)px = 130px
+		expect(entryBtn.style.top).toBe("130px");
+
+		fireEvent.click(screen.getByTestId("chart-scale-normal-trial-scale-sync"));
+		expect(entryBtn.style.top).toBe("90px");
 	});
 });

@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { describeApiError } from "@/lib/api-error-text";
+import { marketsQueries } from "../queries/markets-queries";
 import type { WatchlistSearchFn } from "./market-view-contracts";
 
 export function WatchlistSearchForm({
@@ -14,17 +15,7 @@ export function WatchlistSearchForm({
 }) {
 	const [draft, setDraft] = useState("");
 	const [term, setTerm] = useState("");
-	const results = useInfiniteQuery({
-		queryKey: ["watchlist-search", term],
-		queryFn: ({ pageParam }) => searchCatalog(term, pageParam),
-		initialPageParam: 0,
-		getNextPageParam: (lastPage, allPages) => {
-			const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
-			return loaded < lastPage.total && lastPage.items.length > 0 ? loaded : undefined;
-		},
-		enabled: term.length > 0,
-		retry: false,
-	});
+	const results = useInfiniteQuery(marketsQueries.watchlistSearch(term, searchCatalog));
 	const items = results.data?.pages.flatMap((page) => page.items) ?? [];
 	const total = results.data?.pages.at(0)?.total ?? 0;
 

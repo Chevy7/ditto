@@ -1,13 +1,12 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useMemo, useState } from "react";
 import type { BarPeriod } from "@/components/chart";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { QuickChartSyncGroup } from "@/components/shell";
 import {
-	fetchIntradayBars,
 	INTRADAY_PERIOD_OPTIONS,
-	intradayQueryKeys,
+	instrumentEntityQueries,
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
 } from "@/entities/instrument";
@@ -72,33 +71,20 @@ export function LinkedQuickChartPaneCard({
 		{ keepPrevious: true },
 	);
 
-	const intradayQuery = useQuery({
-		queryKey: intradayQueryKeys.intradayBars({
-			instrumentId: activeInstrumentId,
+	const intradayQuery = useQuery(
+		instrumentEntityQueries.intradayBars({
+			keyInstrumentId: activeInstrumentId,
 			period: intradaySelected ? period : "15m",
 			adjustment: "none",
 			clockMode,
 			asOfDate: clockMode === "historical" ? clockAsOfDate : effectiveEndDate,
+			lookbackDays: 5,
 			overlays: ["vwap"],
+			refresh: clockMode === "live",
+			enabled: Boolean(activeInstrumentId > 0 && intradaySelected),
+			keepPrevious: true,
 		}),
-		queryFn: ({ signal }) =>
-			fetchIntradayBars(
-				{
-					instrument_id: activeInstrumentId,
-					period: intradaySelected ? period : "15m",
-					adjustment: "none",
-					clock_mode: clockMode,
-					as_of_date: clockMode === "historical" ? clockAsOfDate : effectiveEndDate,
-					lookback_days: 5,
-					overlays: ["vwap"],
-					refresh: clockMode === "live",
-				},
-				signal,
-			),
-		enabled: Boolean(activeInstrumentId > 0 && intradaySelected),
-		placeholderData: keepPreviousData,
-		retry: false,
-	});
+	);
 
 	const usingIntraday =
 		intradaySelected &&

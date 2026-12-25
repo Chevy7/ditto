@@ -17,7 +17,7 @@ Trace one real input through three decisions. Use the [data manual](../../../../
 ## Trading calendar coverage
 
 - Distinguish known closure, missing calendar coverage and an invalid clock. [ReferenceStore](../../../../packages/data/src/ditto_data/reference/store.py) can reject an unrecorded day even when an open-session search finds a later date.
-- [EmbeddedWaveScheduler](../../../../apps/backend/src/ditto_apps/jobs/scheduler.py) guards scheduled trading-day work and catch-up against an unseeded calendar. [Spine validation](../../../../packages/data/src/ditto_data/lake/_align/common.py) checks structure and the decision bound against the clock. Neither a valid clock nor a successful query proves the calendar covered the fetcher's lag horizon.
+- [EmbeddedWaveScheduler](../../../../apps/backend/src/ditto_apps/jobs/scheduler.py) guards scheduled trading-day work and catch-up against an unseeded calendar. [Spine validation](../../../../packages/data/src/ditto_data/lake/_align/spine_context.py) checks structure and the decision bound against the clock. Neither a valid clock nor a successful query proves the calendar covered the fetcher's lag horizon.
 - [calendar_fallback.py](../../../../packages/data/src/ditto_data/lake/calendar_fallback.py) owns session stepping, including explicit closures, gaps in open-only calendars and weekday fallback outside coverage. For ingestion and backfill, verify coverage through the forward lag before treating a computed date as authoritative. Document any fallback separately. Test insufficient coverage independently of known holidays.
 
 ## Narrow reader protocol & quarantine

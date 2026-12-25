@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .errors import APIError, RateLimitError
-from .models.common import ErrorResponse, ValidationFieldError
+from .models.envelope import ErrorResponse, ValidationFieldError
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
 TRACE_ID_HEADER: Final = "X-Trace-ID"

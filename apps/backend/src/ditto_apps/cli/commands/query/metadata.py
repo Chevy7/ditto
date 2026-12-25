@@ -9,7 +9,7 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from rich.console import Console
 from rich.table import Table
 
-from ditto_apps.cli.utils.output import (
+from ditto_apps.cli.output import (
     TABLE_DISPLAY_LIMIT,
     output_json,
     output_json_single,

@@ -12,7 +12,7 @@ from ditto_application.processes.intraday_cache_maintenance import (
 )
 from fastapi import APIRouter
 
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.intraday import (
     IntradayCacheHealthResponse,
     IntradayCachePruneRequest,

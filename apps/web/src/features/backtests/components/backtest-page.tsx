@@ -17,15 +17,10 @@ import {
 	markIndependentCompareTab,
 	parseBacktestRouteSearch,
 } from "@/lib/recent-research";
-import {
-	cancelBacktestRun,
-	fetchBacktestReport,
-	fetchBacktestRequest,
-	fetchBacktestRun,
-	pollBacktestRun,
-} from "../api/backtests";
+import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest, pollBacktestRun } from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
+import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import {
 	type BacktestRun,
@@ -185,12 +180,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	}, [routeSearch.tab]);
 
 	const compareRunQueries = useQueries({
-		queries: activeCompareIds.map((targetId) => ({
-			queryKey: backtestKeys.run(targetId),
-			queryFn: () => fetchBacktestRun(targetId),
-			enabled: tab === "compare",
-			retry: false,
-		})),
+		queries: activeCompareIds.map((targetId) =>
+			backtestRunDetailQueryOptions(targetId, { enabled: tab === "compare" }),
+		),
 	});
 	const compareRuns = compareRunQueries.flatMap((q): BacktestRun[] => (q.data && !q.isError ? [q.data] : []));
 	const failedCompareRunIds = activeCompareIds.filter((_, idx) => compareRunQueries[idx]?.isError);

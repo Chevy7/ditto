@@ -25,7 +25,9 @@ from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
-from ditto_data.sources.tushare.utils.http_utils import validate_tushare_response
+from ditto_data.sources.tushare.transport.gateway_response import (
+    validate_tushare_response,
+)
 from ditto_kernel.reference import InstrumentMasterRow
 
 

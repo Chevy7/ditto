@@ -28,7 +28,7 @@ from ditto_data.ingestion.fetchers.financials import fetch_equity_earnings_event
 from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.tushare.utils.pagination import (
+from ditto_data.sources.tushare.transport.pagination import (
     resolve_page_size,
     supports_offset_pagination,
 )

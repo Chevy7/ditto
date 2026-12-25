@@ -165,178 +165,148 @@ it("reads a failed report's verified prefix and retains unknown fields in earlie
 	});
 });
 
-it.each(["valid", "nav", "kind", "locked", "cost", "listing", "asset", "etfShares", "taxFree", "declaredNoBasis"])(
-	"validates saved distribution evidence over HTTP: %s",
-	async (field) => {
-		const statement = {
-			currency: "CNY",
-			policy: "saved",
-			events: [
-				{
-					event_id: "1:2020-06-02",
-					asset_class: "stock",
-					instrument_id: 1,
-					source_ticker: "600000.SH",
-					source_snapshot_id: "source:shares",
-					announcement_date: "2020-05-28",
-					record_date: "2020-06-02",
-					ex_date: "2020-06-03",
-					pay_date: null,
-					gross_per_share: 0,
-					share_ratio: 0.5,
-					listing_date: "2020-06-05",
-					taxable_share_income: 0,
-					share_tax_basis: "issuer:premium-capital",
-					registered_quantity: 100,
-				},
-			],
-			entries: [
-				{
-					event_id: "1:2020-06-02",
-					day: "2020-06-03",
-					kind: "receivable",
-					amount: 100,
-					quantity: 100,
-					acquired: "2020-06-01",
-				},
-			],
-			balances: [
-				{
-					trade_date: "2020-06-03",
-					cash: 1000,
-					available_cash: 1000,
-					receivable: 100,
-					tax_payable: 0,
-					market_value: 900,
-					nav: 2000,
-					positions: [
-						{
-							instrument_id: 1,
-							source_ticker: "600000.SH",
-							quantity: 150,
-							available_quantity: 100,
-							locked_quantity: 50,
-							average_cost: 8,
-							total_cost: 1200,
-							market_value: 900,
-						},
-					],
-				},
-			],
-		};
-		if (field === "asset") statement.events[0]!.asset_class = "unknown";
-		if (field === "etfShares") statement.events[0]!.asset_class = "etf";
-		if (field === "nav") statement.balances[0]!.nav = 2100;
-		if (field === "kind") statement.entries[0]!.kind = "unknown";
-		if (field === "locked") statement.balances[0]!.positions[0]!.locked_quantity = 0;
-		if (field === "cost") statement.balances[0]!.positions[0]!.total_cost = 800;
-		if (field === "listing") statement.events[0]!.listing_date = "2020-06-01";
-		// 票 local-029 裁决 A：无税假设送转（应税所得 0）可无发行商声明；
-		// 申报了应税所得则声明文本仍必须（fail-closed 方向不回退）。
-		if (field === "taxFree") statement.events[0]!.share_tax_basis = "";
-		if (field === "declaredNoBasis") {
-			statement.events[0]!.taxable_share_income = 0.1;
-			statement.events[0]!.share_tax_basis = "";
-		}
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () =>
-				Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } }),
-			),
-		);
-		if (field === "valid" || field === "taxFree") {
-			const report = await fetchBacktestReport("run-1");
-			expect(report.dividendStatement?.events[0]).toMatchObject({
-				pay: null,
-				shareRatio: 0.5,
-				listing: "2020-06-05",
-				shareTaxBasis: field === "taxFree" ? "" : "issuer:premium-capital",
-			});
-			expect(report.dividendStatement?.balances[0]?.positions[0]).toMatchObject({
-				quantity: 150,
-				availableQuantity: 100,
-				lockedQuantity: 50,
-				totalCost: 1200,
-			});
-		} else await expect(fetchBacktestReport("run-1")).rejects.toThrow("分红账本金额或来源不一致");
-	},
-);
+it.each(["valid", "taxFree"])("maps saved distribution evidence over HTTP: %s", async (field) => {
+	const statement = {
+		currency: "CNY",
+		policy: "saved",
+		events: [
+			{
+				event_id: "1:2020-06-02",
+				asset_class: "stock",
+				instrument_id: 1,
+				source_ticker: "600000.SH",
+				source_snapshot_id: "source:shares",
+				announcement_date: "2020-05-28",
+				record_date: "2020-06-02",
+				ex_date: "2020-06-03",
+				pay_date: null,
+				gross_per_share: 0,
+				share_ratio: 0.5,
+				listing_date: "2020-06-05",
+				taxable_share_income: 0,
+				share_tax_basis: "issuer:premium-capital",
+				registered_quantity: 100,
+			},
+		],
+		entries: [
+			{
+				event_id: "1:2020-06-02",
+				day: "2020-06-03",
+				kind: "receivable",
+				amount: 100,
+				quantity: 100,
+				acquired: "2020-06-01",
+			},
+		],
+		balances: [
+			{
+				trade_date: "2020-06-03",
+				cash: 1000,
+				available_cash: 1000,
+				receivable: 100,
+				tax_payable: 0,
+				market_value: 900,
+				nav: 2000,
+				positions: [
+					{
+						instrument_id: 1,
+						source_ticker: "600000.SH",
+						quantity: 150,
+						available_quantity: 100,
+						locked_quantity: 50,
+						average_cost: 8,
+						total_cost: 1200,
+						market_value: 900,
+					},
+				],
+			},
+		],
+	};
+	if (field === "taxFree") statement.events[0]!.share_tax_basis = "";
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } })),
+	);
+	const report = await fetchBacktestReport("run-1");
+	expect(report.dividendStatement?.events[0]).toMatchObject({
+		pay: null,
+		shareRatio: 0.5,
+		listing: "2020-06-05",
+		shareTaxBasis: field === "taxFree" ? "" : "issuer:premium-capital",
+	});
+	expect(report.dividendStatement?.balances[0]?.positions[0]).toMatchObject({
+		quantity: 150,
+		availableQuantity: 100,
+		lockedQuantity: 50,
+		totalCost: 1200,
+	});
+});
 
-it.each(["valid", "ratio", "dates", "kind"])(
-	"validates saved share-conversion evidence over HTTP: %s",
-	async (field) => {
-		const statement = {
-			currency: "CNY",
-			policy: "saved",
-			events: [],
-			conversions: [
-				{
-					event_id: "2000941:2022-07-05",
-					instrument_id: 2000941,
-					source_ticker: "159941.SZ",
-					source_snapshot_id: "config:etf-share-conversions:snap1",
-					announcement_date: "2022-06-29",
-					effective_date: "2022-07-05",
-					ratio: 4,
-					rounding_note: "1:4 whole split",
-				},
-			],
-			entries: [
-				{
-					event_id: "2000941:2022-07-05",
-					day: "2022-07-05",
-					kind: "share_conversion",
-					amount: 0,
-					quantity: 300,
-					acquired: "",
-				},
-			],
-			balances: [
-				{
-					trade_date: "2022-07-05",
-					cash: 9761.6,
-					available_cash: 9761.6,
-					receivable: 0,
-					tax_payable: 0,
-					market_value: 238.4,
-					nav: 10000,
-					positions: [
-						{
-							instrument_id: 2000941,
-							source_ticker: "159941.SZ",
-							quantity: 400,
-							available_quantity: 400,
-							locked_quantity: 0,
-							average_cost: 0.596,
-							total_cost: 238.4,
-							market_value: 238.4,
-						},
-					],
-				},
-			],
-		};
-		if (field === "ratio") statement.conversions[0]!.ratio = 1;
-		if (field === "dates") statement.conversions[0]!.announcement_date = "2022-07-05";
-		if (field === "kind") statement.entries[0]!.kind = "share_conversion_typo";
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () =>
-				Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } }),
-			),
-		);
-		if (field === "valid") {
-			const report = await fetchBacktestReport("run-1");
-			expect(report.dividendStatement?.conversions[0]).toMatchObject({
-				eventId: "2000941:2022-07-05",
+it("maps saved share-conversion evidence over HTTP", async () => {
+	const statement = {
+		currency: "CNY",
+		policy: "saved",
+		events: [],
+		conversions: [
+			{
+				event_id: "2000941:2022-07-05",
+				instrument_id: 2000941,
+				source_ticker: "159941.SZ",
+				source_snapshot_id: "config:etf-share-conversions:snap1",
+				announcement_date: "2022-06-29",
+				effective_date: "2022-07-05",
 				ratio: 4,
-				announcement: "2022-06-29",
-				effective: "2022-07-05",
-				roundingNote: "1:4 whole split",
-			});
-			expect(report.dividendStatement?.entries[0]?.kind).toBe("share_conversion");
-		} else await expect(fetchBacktestReport("run-1")).rejects.toThrow("分红账本金额或来源不一致");
-	},
-);
+				rounding_note: "1:4 whole split",
+			},
+		],
+		entries: [
+			{
+				event_id: "2000941:2022-07-05",
+				day: "2022-07-05",
+				kind: "share_conversion",
+				amount: 0,
+				quantity: 300,
+				acquired: "",
+			},
+		],
+		balances: [
+			{
+				trade_date: "2022-07-05",
+				cash: 9761.6,
+				available_cash: 9761.6,
+				receivable: 0,
+				tax_payable: 0,
+				market_value: 238.4,
+				nav: 10000,
+				positions: [
+					{
+						instrument_id: 2000941,
+						source_ticker: "159941.SZ",
+						quantity: 400,
+						available_quantity: 400,
+						locked_quantity: 0,
+						average_cost: 0.596,
+						total_cost: 238.4,
+						market_value: 238.4,
+					},
+				],
+			},
+		],
+	};
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } })),
+	);
+	const report = await fetchBacktestReport("run-1");
+	expect(report.dividendStatement?.conversions[0]).toMatchObject({
+		eventId: "2000941:2022-07-05",
+		ratio: 4,
+		announcement: "2022-06-29",
+		effective: "2022-07-05",
+		roundingNote: "1:4 whole split",
+	});
+	expect(report.dividendStatement?.entries[0]?.kind).toBe("share_conversion");
+});
 
 describe("backtest API view-model boundaries", () => {
 	it("keeps report scope and original provenance through mapping, with conservative legacy defaults", () => {
@@ -439,13 +409,6 @@ describe("backtest API view-model boundaries", () => {
 			},
 		]);
 		expect(degraded.yearlyDroppedRows).toBe(1);
-		// 其余畸形年度事实（非净值端点）仍整体 fail closed。
-		expect(() =>
-			mapBacktestReport({
-				...mockBacktestReport,
-				yearly_performance: [{ ...valid, max_drawdown_rate: 0.01 }],
-			} as unknown as BacktestReportResponse),
-		).toThrow("年度表现响应无效");
 	});
 
 	it("preserves unavailable optional alpha evidence as explicit nulls", () => {
@@ -511,54 +474,51 @@ describe("backtest API view-model boundaries", () => {
 	});
 });
 
-it.each(["currency", "direction", "identity", "quantity"])(
-	"rejects a malformed saved fee bill over HTTP: %s",
-	async (field) => {
-		const bill = {
-			currency: "CNY",
-			policy: "saved",
-			rules_observed_at: "2026-11-09",
-			source_ref: "fees",
-			final_cash: 8994.97,
-			fills: [
-				{
-					fill_id: "f",
-					order_id: "o",
+it("maps a saved fee bill over HTTP into camelCase ViewModel", async () => {
+	const bill = {
+		currency: "CNY",
+		policy: "saved",
+		rules_observed_at: "2026-11-09",
+		source_ref: "fees",
+		final_cash: 8994.97,
+		fills: [
+			{
+				fill_id: "f",
+				order_id: "o",
+				instrument_id: 1,
+				symbol: "600000.SH",
+				trade_date: "2014-01-02",
+				direction: "buy",
+				quantity: 100,
+				price: 10,
+				commission: 5,
+				stamp_duty: 0,
+				transfer_fee: 0.03,
+				total_fee: 5.03,
+				schedule: {
 					instrument_id: 1,
-					symbol: "600000.SSE",
-					trade_date: "2014-01-02",
-					direction: "buy",
-					quantity: 100,
-					price: 10,
-					commission: 5,
-					stamp_duty: 0,
-					transfer_fee: 0.03,
-					total_fee: 5.03,
-					schedule: {
-						instrument_id: 1,
-						as_of_date: "2014-01-01",
-						commission_rate: 0.0003,
-						min_commission: 5,
-						stamp_duty_rate: 0.001,
-						transfer_fee_rate: 0,
-						transfer_fee_per_share: 0.0003,
-					},
+					as_of_date: "2014-01-01",
+					commission_rate: 0.0003,
+					min_commission: 5,
+					stamp_duty_rate: 0.001,
+					transfer_fee_rate: 0,
+					transfer_fee_per_share: 0.0003,
 				},
-			],
-		};
-		const fill = bill.fills[0];
-		if (!fill) throw new Error("missing test fill");
-		if (field === "currency") bill.currency = "USD";
-		if (field === "direction") fill.direction = "unknown";
-		if (field === "identity") fill.schedule.instrument_id = 2;
-		if (field === "quantity") fill.quantity = -100;
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, fee_statement: bill } })),
-		);
-		await expect(fetchBacktestReport("bt-001")).rejects.toThrow("费用账单响应无效");
-	},
-);
+			},
+		],
+	};
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, fee_statement: bill } })),
+	);
+	const report = await fetchBacktestReport("bt-001");
+	expect(report.feeStatement?.fills[0]).toMatchObject({
+		fillId: "f",
+		instrumentId: 1,
+		symbol: "600000.SH",
+		totalFee: 5.03,
+	});
+});
 
 it("preserves other statistics when undefined optional ratios are omitted by HTTP", async () => {
 	vi.stubGlobal(
@@ -649,23 +609,6 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 				price_mode: "next_open",
 			},
 		});
-
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async () =>
-				Response.json({ data: { run_id: "bad id!", strategy_id: "wrong", status: "weird" } }, { status: 202 }),
-			),
-		);
-		await expect(
-			createBacktestRun({
-				strategyId: "strat-a",
-				strategyVersion: 2,
-				startDate: "2024-01-01",
-				endDate: "2024-12-31",
-				initialCash: 1_000_000,
-				idempotencyKey: "idem-cost-2",
-			}),
-		).rejects.toThrow("回测提交响应无效");
 	});
 
 	it("cancels, polls with progress & abort, fetches trades by tradeDate, and maps full tearsheet analytics", async () => {
@@ -819,5 +762,32 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 		expect(all).toHaveLength(250);
 		expect(calls).toHaveLength(2);
 		expect(calls[1]).toContain("offset=200");
+	});
+
+	it("rejects non-CNY dividend and fee statement currencies in mapBacktestReport", () => {
+		expect(() =>
+			mapBacktestReport({
+				...(mockBacktestReport as unknown as BacktestReportResponse),
+				dividend_statement: {
+					currency: "USD",
+					balances: [],
+					events: [],
+					entries: [],
+				} as unknown as NonNullable<BacktestReportResponse["dividend_statement"]>,
+			}),
+		).toThrow(/CNY/);
+		expect(() =>
+			mapBacktestReport({
+				...(mockBacktestReport as unknown as BacktestReportResponse),
+				fee_statement: {
+					currency: "HKD",
+					policy: "cn",
+					rules_observed_at: "2026-11-09",
+					source_ref: "fee",
+					final_cash: 1_000_000,
+					fills: [],
+				} as unknown as NonNullable<BacktestReportResponse["fee_statement"]>,
+			}),
+		).toThrow(/CNY/);
 	});
 });

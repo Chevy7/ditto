@@ -17,7 +17,7 @@ from ditto_data.sources.circuit_breaker import (
     CircuitOpenError,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.tushare.utils.aimd_limiter import (
+from ditto_data.sources.tushare.transport.aimd_limiter import (
     AIMDCongestionController,
     CriticalityTier,
     get_tushare_transport_telemetry,

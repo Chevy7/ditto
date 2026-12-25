@@ -11,7 +11,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ditto_apps.config.runtime import resolve_cors_origins
 from ditto_apps.middleware import create_error_response
-from ditto_apps.models.common import ErrorResponse
+from ditto_apps.models.envelope import ErrorResponse
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}

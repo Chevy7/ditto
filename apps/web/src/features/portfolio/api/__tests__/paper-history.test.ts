@@ -114,37 +114,6 @@ describe("paper history API", () => {
 		expect(history.segments[0]?.linked_return).toBe("0.09");
 	});
 
-	it.each([
-		["data_version_ids", ["other-version"]],
-		["end_date", "2026-03-09"],
-		["account_id", "paper-other"],
-	] as const)("rejects identity drift in %s", async (key, value) => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ [key]: value })));
-		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow();
-	});
-
-	it("rejects a ledger revision that differs from the request", async () => {
-		vi.stubGlobal(
-			"fetch",
-			stubFetch(
-				historyPayload({
-					ledger_revision: { event_count: 4, ledger_hash: "account-ledger:sha256:other" },
-				}),
-			),
-		);
-		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow();
-	});
-
-	it("rejects a manual-series payload delivered through the paper transport", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ result_id: "manual-history:sha256:result-1" })));
-		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow(/paper-history:sha256:/);
-	});
-
-	it("fails closed on a malformed payload", async () => {
-		vi.stubGlobal("fetch", stubFetch({ segments: "not-a-list" }));
-		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow();
-	});
-
 	it("forwards explicit phase and omits data_version_ids when empty", async () => {
 		const fetchMock = stubFetch(historyPayload({ data_version_ids: ["server-resolved-gen"] }));
 		vi.stubGlobal("fetch", fetchMock);

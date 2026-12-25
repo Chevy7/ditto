@@ -33,15 +33,15 @@ from ditto_application.queries.backtest import (
     BacktestQueryFacade,
     RunSummary,
 )
-from ditto_apps.api.errors import APIError
 from ditto_apps.api.routes.backtest_query_routes import get_report
 from ditto_apps.api.routes.backtest_run_routes import cancel_run, retry_run
+from ditto_apps.errors import APIError
 from ditto_apps.models.backtest import (
     BacktestReportResponse,
     CancelRunResponse,
     RetryRunResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 pytestmark = pytest.mark.asyncio
 

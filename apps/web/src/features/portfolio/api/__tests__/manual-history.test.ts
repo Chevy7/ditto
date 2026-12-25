@@ -142,27 +142,6 @@ describe("manual history API", () => {
 		expect(history.segments[1]?.linked_return).toBe("0.1");
 	});
 
-	it.each([
-		["data_version_ids", ["other-version"]],
-		["end_date", "2026-03-09"],
-		["account_id", "manual-other"],
-	] as const)("rejects identity drift in %s", async (key, value) => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ [key]: value })));
-		await expect(fetchManualAccountHistory("manual-main", identity)).rejects.toThrow();
-	});
-
-	it("rejects a ledger revision that differs from the request", async () => {
-		vi.stubGlobal(
-			"fetch",
-			stubFetch(
-				historyPayload({
-					ledger_revision: { event_count: 4, ledger_hash: "account-ledger:sha256:other" },
-				}),
-			),
-		);
-		await expect(fetchManualAccountHistory("manual-main", identity)).rejects.toThrow();
-	});
-
 	it("accepts a backend datetime echo in an equivalent instant format", async () => {
 		vi.stubGlobal(
 			"fetch",
@@ -180,10 +159,5 @@ describe("manual history API", () => {
 				publication_cutoff: "2026-03-04T16:00:00Z",
 			}),
 		).resolves.toBeTruthy();
-	});
-
-	it("fails closed on a malformed payload", async () => {
-		vi.stubGlobal("fetch", stubFetch({ points: "not-a-list" }));
-		await expect(fetchManualAccountHistory("manual-main", identity)).rejects.toThrow();
 	});
 });

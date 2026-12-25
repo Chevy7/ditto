@@ -1,7 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { InstrumentAutocompleteOption } from "@/components/data";
-import { fetchInstrumentById, type SearchableInstrument, searchInstrumentCatalog } from "../api/instrument-search";
+import type { SearchableInstrument } from "../api/instrument-search";
+import { instrumentEntityQueries } from "../queries/instrument-entity-queries";
 
 function formatSearchableOption(row: SearchableInstrument): InstrumentAutocompleteOption {
 	const rawTicker = typeof row.ticker === "string" && row.ticker.length > 0 ? row.ticker : String(row.instrument_id);
@@ -36,12 +37,7 @@ function isPlaceholderOption(opt: InstrumentAutocompleteOption): boolean {
  */
 export function useInstrumentSearchOptions(extraOptions: readonly InstrumentAutocompleteOption[] = [], enabled = true) {
 	const [query, setQuery] = useState("");
-	const searchQuery = useQuery({
-		queryKey: ["instrument-autocomplete-search", query.trim()],
-		queryFn: () => searchInstrumentCatalog(query, 30),
-		enabled,
-		staleTime: 60_000,
-	});
+	const searchQuery = useQuery(instrumentEntityQueries.autocompleteSearch(query, { enabled }));
 
 	const catalogById = useMemo(() => {
 		const map = new Map<number, InstrumentAutocompleteOption>();
@@ -63,13 +59,7 @@ export function useInstrumentSearchOptions(extraOptions: readonly InstrumentAuto
 	}, [extraOptions, catalogById]);
 
 	const seedQueries = useQueries({
-		queries: unresolvedSeedIds.map((instrumentId) => ({
-			queryKey: ["instrument-seed-identity", instrumentId],
-			queryFn: ({ signal }: { readonly signal: AbortSignal }) => fetchInstrumentById(instrumentId, signal),
-			enabled: enabled && instrumentId > 0,
-			staleTime: 5 * 60 * 1000,
-			retry: 0,
-		})),
+		queries: unresolvedSeedIds.map((instrumentId) => instrumentEntityQueries.seedIdentity(instrumentId, { enabled })),
 	});
 
 	const resolvedSeedsById = useMemo(() => {

@@ -17,8 +17,8 @@ from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
+from ditto_data.sources.tushare.transport.gateway_response import response_to_dataframe
 from ditto_data.sources.tushare.tushare_source import TushareSource
-from ditto_data.sources.tushare.utils.http_utils import response_to_dataframe
 
 
 class NoRetryTushareClient(TushareClient):

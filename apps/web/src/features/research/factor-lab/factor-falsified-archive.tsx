@@ -2,13 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import {
-	createFalsifiedHypothesis,
-	deleteFalsifiedHypothesis,
-	listFalsifiedHypotheses,
-	researchWorkspaceKeys,
-} from "@/entities/query-clock";
+import { createFalsifiedHypothesis, deleteFalsifiedHypothesis, researchWorkspaceKeys } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import { factorLabQueries } from "../queries/factor-lab-queries";
 
 export interface FactorFalsifiedArchiveDrawerProps {
 	readonly open: boolean;
@@ -32,11 +28,7 @@ export function FactorFalsifiedArchiveDrawer({
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const queryKey = researchWorkspaceKeys.falsifiedHypotheses();
 
-	const listQuery = useQuery({
-		queryKey,
-		queryFn: ({ signal }) => listFalsifiedHypotheses(signal),
-		enabled: open,
-	});
+	const listQuery = useQuery(factorLabQueries.falsifiedHypotheses(open));
 
 	const createMutation = useMutation({
 		mutationFn: () =>

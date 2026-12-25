@@ -3,8 +3,7 @@ import { useState } from "react";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
-import { fetchBacktestRun } from "../api/backtests";
-import { backtestKeys } from "../hooks/use-backtest-resources";
+import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
@@ -105,11 +104,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 		pinnedDate: null,
 	});
 	const queries = useQueries({
-		queries: runIds.map((runId) => ({
-			queryKey: backtestKeys.run(runId),
-			queryFn: () => fetchBacktestRun(runId),
-			enabled: open,
-		})),
+		queries: runIds.map((runId) => backtestRunDetailQueryOptions(runId, { enabled: open, retry: "inherit" })),
 	});
 	const runs = queries.flatMap((query): BacktestRun[] => (query.data && !query.isError ? [query.data] : []));
 	return (

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import { useLiveQuotes, useTodayLivePulse } from "@/entities/instrument";
-import { listStudyDrafts, researchWorkspaceKeys, useQueryClockStore } from "@/entities/query-clock";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useUIPreferences } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
@@ -29,6 +29,7 @@ import {
 } from "../api/today-summary";
 import { todaySummaryKeys, useTodaySummary } from "../hooks";
 import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
+import { todayQueries } from "../queries/today-queries";
 import { TodayAccountSection } from "./today-account-section";
 import { TodayContinueRail } from "./today-continue-rail";
 import { TodayHeroBand } from "./today-hero-band";
@@ -165,11 +166,7 @@ export function HomePage({
 		asOfDate: clockAsOfDate,
 	});
 	const signalPlansProgress = useSignalPlansProgress();
-	const studyDraftsQuery = useQuery({
-		queryKey: researchWorkspaceKeys.studyDrafts(),
-		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-		retry: false,
-	});
+	const studyDraftsQuery = useQuery(todayQueries.studyDrafts());
 
 	const alertInstrumentIds = useMemo(
 		() => new Set((vm?.watchlistAlerts ?? []).map((a) => a.instrument_id)),

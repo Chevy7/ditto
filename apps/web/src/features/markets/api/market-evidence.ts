@@ -44,8 +44,6 @@ export type MacroEvidenceRange = {
 };
 
 export function fetchMacroEvidence(range: MacroEvidenceRange): Promise<readonly MacroIndicator[]> {
-	if (!range.startDate || !range.endDate || range.startDate > range.endDate) throw new Error("宏观查询日期范围无效");
-
 	return apiClient.get("/api/v1/markets/macro/indicators/metadata", {
 		params: {
 			query: {

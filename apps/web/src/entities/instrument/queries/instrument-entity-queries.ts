@@ -1,0 +1,199 @@
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { fetchInstrumentById, searchInstrumentCatalog } from "../api/instrument-search";
+import {
+	type ClockModeLiteral,
+	fetchIntradayBars,
+	fetchIntradayVolumeProfile,
+	fetchLiveMicrostructure,
+	fetchLiveQuotes,
+	fetchTodayLivePulse,
+	type IntradayAdjustmentLiteral,
+	type IntradayOverlayLiteral,
+	type IntradayPeriodLiteral,
+	intradayQueryKeys,
+} from "../api/intraday";
+import { listWatchlistItems, watchlistItemsKeys } from "../api/watchlist-items";
+
+export const LIVE_QUOTES_POLL_INTERVAL_MS = 5_000;
+export const LIVE_PULSE_POLL_INTERVAL_MS = 10_000;
+
+export const instrumentEntityQueries = {
+	autocompleteSearch: (query: string, options?: { readonly enabled?: boolean | undefined }) =>
+		queryOptions({
+			queryKey: ["instrument-autocomplete-search", query.trim()] as const,
+			queryFn: () => searchInstrumentCatalog(query, 30),
+			enabled: options?.enabled ?? true,
+			staleTime: 60_000,
+		}),
+	seedIdentity: (instrumentId: number, options?: { readonly enabled?: boolean | undefined }) =>
+		queryOptions({
+			queryKey: ["instrument-seed-identity", instrumentId] as const,
+			queryFn: ({ signal }) => fetchInstrumentById(instrumentId, signal),
+			enabled: (options?.enabled ?? true) && instrumentId > 0,
+			staleTime: 5 * 60 * 1000,
+			retry: 0,
+		}),
+	liveQuotes: (params: {
+		readonly ids: readonly number[];
+		readonly clockMode: ClockModeLiteral;
+		readonly asOfDate: string | null;
+		readonly isActive: boolean;
+	}) =>
+		queryOptions({
+			queryKey: intradayQueryKeys.liveQuotesExact(params.ids, params.clockMode, params.asOfDate),
+			queryFn: ({ signal }) =>
+				fetchLiveQuotes(
+					{
+						clock_mode: params.clockMode,
+						instrument_ids: [...params.ids],
+						...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+					},
+					signal,
+				),
+			enabled: params.isActive,
+			placeholderData: keepPreviousData,
+			refetchInterval: (currentQuery) => {
+				if (!params.isActive) return false;
+				if (currentQuery.state.data?.short_circuited) return false;
+				return LIVE_QUOTES_POLL_INTERVAL_MS;
+			},
+			refetchIntervalInBackground: false,
+			retry: false,
+		}),
+	livePulse: (params: {
+		readonly clockMode: ClockModeLiteral;
+		readonly asOfDate: string | null;
+		readonly isActive: boolean;
+	}) =>
+		queryOptions({
+			queryKey: intradayQueryKeys.livePulse(params.clockMode, params.asOfDate),
+			queryFn: ({ signal }) =>
+				fetchTodayLivePulse(
+					{
+						clock_mode: params.clockMode,
+						...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+					},
+					signal,
+				),
+			enabled: params.isActive,
+			placeholderData: keepPreviousData,
+			refetchInterval: (currentQuery) => {
+				if (!params.isActive) return false;
+				if (currentQuery.state.data?.short_circuited) return false;
+				return LIVE_PULSE_POLL_INTERVAL_MS;
+			},
+			refetchIntervalInBackground: false,
+			retry: false,
+		}),
+	microstructure: (params: {
+		readonly ids: readonly number[];
+		readonly clockMode: ClockModeLiteral;
+		readonly asOfDate: string | null;
+		readonly plannedOrderCnyById?: Readonly<Record<string, number>> | undefined;
+		readonly sideById?: Readonly<Record<string, "buy" | "sell">> | undefined;
+		readonly isActive: boolean;
+	}) =>
+		queryOptions({
+			queryKey: [
+				...intradayQueryKeys.microstructure(params.ids, params.clockMode, params.asOfDate),
+				params.plannedOrderCnyById ?? null,
+				params.sideById ?? null,
+			] as const,
+			queryFn: ({ signal }) =>
+				fetchLiveMicrostructure(
+					{
+						instrument_ids: [...params.ids],
+						clock_mode: params.clockMode,
+						...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+						...(params.plannedOrderCnyById ? { planned_order_cny_by_id: { ...params.plannedOrderCnyById } } : {}),
+						...(params.sideById ? { side_by_id: { ...params.sideById } } : {}),
+					},
+					signal,
+				),
+			enabled: params.isActive,
+			placeholderData: keepPreviousData,
+			refetchInterval: (currentQuery) => {
+				if (!params.isActive) return false;
+				if (currentQuery.state.data?.short_circuited) return false;
+				return LIVE_QUOTES_POLL_INTERVAL_MS;
+			},
+			refetchIntervalInBackground: false,
+			retry: false,
+		}),
+	intradayBars: (params: {
+		readonly keyInstrumentId: number;
+		readonly fetchInstrumentId?: number | undefined;
+		readonly period: IntradayPeriodLiteral;
+		readonly adjustment: IntradayAdjustmentLiteral;
+		readonly clockMode: ClockModeLiteral;
+		readonly asOfDate: string | null;
+		readonly lookbackDays: number;
+		readonly overlays: readonly IntradayOverlayLiteral[];
+		readonly refresh: boolean;
+		readonly enabled: boolean;
+		readonly keepPrevious?: boolean | undefined;
+	}) =>
+		queryOptions({
+			queryKey: intradayQueryKeys.intradayBars({
+				instrumentId: params.keyInstrumentId,
+				period: params.period,
+				adjustment: params.adjustment,
+				clockMode: params.clockMode,
+				asOfDate: params.asOfDate,
+				overlays: params.overlays,
+			}),
+			queryFn: ({ signal }) =>
+				fetchIntradayBars(
+					{
+						instrument_id: params.fetchInstrumentId ?? params.keyInstrumentId,
+						period: params.period,
+						adjustment: params.adjustment,
+						clock_mode: params.clockMode,
+						as_of_date: params.asOfDate,
+						lookback_days: params.lookbackDays,
+						overlays: [...params.overlays],
+						refresh: params.refresh,
+					},
+					signal,
+				),
+			enabled: params.enabled,
+			...(params.keepPrevious ? { placeholderData: keepPreviousData } : {}),
+			retry: false,
+		}),
+	volumeProfile: (params: {
+		readonly keyInstrumentId: number;
+		readonly fetchInstrumentId?: number | undefined;
+		readonly tradeDate: string;
+		readonly asOfDate: string | null;
+		readonly numBins?: number | undefined;
+		readonly enabled: boolean;
+	}) =>
+		queryOptions({
+			queryKey: intradayQueryKeys.volumeProfile(params.keyInstrumentId, params.tradeDate, params.asOfDate),
+			queryFn: ({ signal }) =>
+				fetchIntradayVolumeProfile(
+					{
+						instrument_id: params.fetchInstrumentId ?? params.keyInstrumentId,
+						trade_date: params.tradeDate,
+						num_bins: params.numBins ?? 32,
+						as_of_date: params.asOfDate,
+					},
+					signal,
+				),
+			enabled: params.enabled,
+			retry: false,
+		}),
+	watchlistItems: (options?: {
+		readonly accountId?: string | undefined;
+		readonly enabled?: boolean | undefined;
+		readonly staleTime?: number | undefined;
+		readonly retry?: boolean | number | undefined;
+	}) =>
+		queryOptions({
+			queryKey: watchlistItemsKeys.list(options?.accountId),
+			queryFn: ({ signal }) => listWatchlistItems(options?.accountId, signal),
+			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+			...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
+			...(options?.retry !== undefined ? { retry: options.retry } : {}),
+		}),
+};

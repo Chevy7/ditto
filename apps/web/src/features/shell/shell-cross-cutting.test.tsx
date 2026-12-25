@@ -8,7 +8,7 @@ import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { CommandPalette } from "@/components/shell/command-palette";
 import { ShortcutCheatsheetDialog } from "@/components/shell/shortcut-cheatsheet-dialog";
 import { MarketsMacroView } from "@/features/markets/components/markets-macro-view";
-import { AccountIdentityStrip } from "@/features/portfolio/components/account-identity-strip";
+import { AccountIdentityStrip } from "@/features/portfolio";
 import { FactorLabPage } from "@/features/research/factor-lab/factor-lab-page";
 import { useActiveDomain } from "@/features/shell/hooks/use-active-domain";
 import { useUIPreferences } from "@/features/shell/stores/ui-preferences-store";

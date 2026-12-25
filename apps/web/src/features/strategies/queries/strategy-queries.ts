@@ -1,16 +1,28 @@
 import { queryOptions } from "@tanstack/react-query";
-import { listStudyDrafts, researchWorkspaceKeys } from "@/entities/query-clock";
-import { diffStrategy, getStrategy, listStrategies, type StrategyLifecycleState, strategyKeys } from "../api/strategy";
+import { type QueryClockPhase, researchWorkspaceQueries } from "@/entities/query-clock";
+import {
+	adaptStrategyPromotionPrecheck,
+	diffStrategy,
+	fetchStrategyPromotionPrecheck,
+	getStrategy,
+	listStrategies,
+	type StrategyLifecycleState,
+	strategyKeys,
+} from "../api/strategy";
 import {
 	getStrategyPortfolioAnalytics,
 	listStrategyPortfolios,
 	strategyPortfolioKeys,
 } from "../api/strategy-portfolios";
 
-export function strategiesListQueryOptions(state?: StrategyLifecycleState) {
+export function strategiesListQueryOptions(
+	state?: StrategyLifecycleState,
+	options?: { readonly staleTime?: number | undefined },
+) {
 	return queryOptions({
 		queryKey: strategyKeys.list(state),
 		queryFn: () => listStrategies(state),
+		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});
 }
 
@@ -31,10 +43,7 @@ export function strategyDiffQueryOptions(strategyId: string, enabled = true) {
 }
 
 export function studyDraftsQueryOptions() {
-	return queryOptions({
-		queryKey: researchWorkspaceKeys.studyDrafts(),
-		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-	});
+	return researchWorkspaceQueries.studyDrafts();
 }
 
 export function strategyPortfoliosListQueryOptions() {
@@ -55,5 +64,42 @@ export function strategyPortfolioAnalyticsQueryOptions(
 		queryFn: ({ signal }) =>
 			getStrategyPortfolioAnalytics(portfolioId, { asOfDate, lookbackDays, rollingWindow }, signal),
 		enabled: Boolean(portfolioId),
+	});
+}
+
+export function strategyPromotionPrecheckQueryOptions(params: {
+	readonly strategyId: string;
+	readonly specHash: string;
+	readonly anchorDate: string;
+	readonly clockPhase: QueryClockPhase;
+	readonly accountId?: string | undefined;
+	readonly accountNavCny?: number | undefined;
+	readonly enabled: boolean;
+}) {
+	return queryOptions({
+		queryKey: [
+			...strategyKeys.detail(params.strategyId),
+			"promotion-precheck",
+			params.specHash,
+			params.anchorDate,
+			params.clockPhase,
+			params.accountId ?? "",
+			params.accountNavCny ?? "",
+		] as const,
+		queryFn: ({ signal }) =>
+			fetchStrategyPromotionPrecheck(
+				params.strategyId,
+				{
+					asOfDate: params.anchorDate,
+					phase: params.clockPhase,
+					...(params.accountId ? { accountId: params.accountId } : {}),
+					...(params.accountNavCny !== undefined ? { accountNavCny: params.accountNavCny } : {}),
+				},
+				signal,
+			),
+		select: adaptStrategyPromotionPrecheck,
+		enabled: params.enabled,
+		staleTime: 60_000,
+		retry: false,
 	});
 }

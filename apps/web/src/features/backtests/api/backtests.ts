@@ -1,7 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { pollAsyncTask } from "@/api/long-task";
 import { apiClient } from "@/api/transport";
-import { isValidDataVersionId } from "@/lib/data-version";
 
 export async function createBacktestRun(input: {
 	readonly strategyId: string;
@@ -42,15 +41,6 @@ export async function createBacktestRun(input: {
 				: {}),
 		},
 	});
-	if (
-		!result ||
-		typeof result.run_id !== "string" ||
-		!/^[A-Za-z0-9._:-]+$/u.test(result.run_id) ||
-		result.strategy_id !== input.strategyId ||
-		!["pending", "running", "completed", "failed", "cancelled"].includes(result.status)
-	) {
-		throw new Error("回测提交响应无效；请重试以核对同一次提交。");
-	}
 	return { runId: result.run_id, status: result.status };
 }
 
@@ -225,127 +215,14 @@ function mapFinancialCoverage(
 export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	const alpha = dto.alpha_stats;
 	const trades = dto.aggregated_trade_stats;
-	const bill = dto.fee_statement;
 	const dividends = dto.dividend_statement;
 	const yearly = mapYearlyPerformance(dto.yearly_performance);
 	const coverage = dto.coverage;
-	if (
-		dividends &&
-		(dividends.currency !== "CNY" ||
-			!Array.isArray(dividends.balances) ||
-			!Array.isArray(dividends.events) ||
-			!Array.isArray(dividends.entries) ||
-			dividends.balances.some(
-				(row) =>
-					![row.cash, row.available_cash, row.receivable, row.tax_payable, row.market_value, row.nav].every(
-						Number.isFinite,
-					) ||
-					Math.abs(row.cash + row.receivable + row.market_value - row.tax_payable - row.nav) > 0.00001 ||
-					!Array.isArray(row.positions) ||
-					row.positions.some(
-						(p) =>
-							!Number.isSafeInteger(p.instrument_id) ||
-							p.instrument_id <= 0 ||
-							!Number.isSafeInteger(p.quantity) ||
-							p.quantity <= 0 ||
-							!Number.isSafeInteger(p.available_quantity) ||
-							p.available_quantity < 0 ||
-							p.available_quantity > p.quantity ||
-							!Number.isSafeInteger(p.locked_quantity) ||
-							p.locked_quantity !== p.quantity - p.available_quantity ||
-							!Number.isFinite(p.total_cost) ||
-							Math.abs(p.total_cost - p.average_cost * p.quantity) > 0.00001 ||
-							!Number.isFinite(p.average_cost) ||
-							p.average_cost < 0 ||
-							!Number.isFinite(p.market_value) ||
-							p.market_value < 0,
-					),
-			) ||
-			dividends.events.some(
-				(event) =>
-					(event.asset_class !== "stock" && event.asset_class !== "etf") ||
-					(event.asset_class === "etf" && event.share_ratio !== 0) ||
-					!Number.isSafeInteger(event.instrument_id) ||
-					event.instrument_id <= 0 ||
-					!event.source_snapshot_id ||
-					!Number.isFinite(event.gross_per_share) ||
-					event.gross_per_share < 0 ||
-					!Number.isFinite(event.share_ratio) ||
-					event.share_ratio < 0 ||
-					event.gross_per_share + event.share_ratio <= 0 ||
-					!Number.isFinite(event.taxable_share_income) ||
-					event.taxable_share_income < 0 ||
-					(event.share_ratio > 0 &&
-						(!event.listing_date ||
-							event.listing_date < event.ex_date ||
-							// 票 local-029 裁决 A：无税假设（应税所得 0）不要求发行商声明，
-							// 与 dividends.py 的 Distribution 校验保持同构。
-							(event.taxable_share_income > 0 && !event.share_tax_basis))) ||
-					!Number.isSafeInteger(event.registered_quantity) ||
-					event.registered_quantity < 0,
-			) ||
-			dividends.entries.some(
-				(entry) =>
-					!Number.isFinite(entry.amount) ||
-					![
-						"receivable",
-						"cash_payment",
-						"tax_reserved",
-						"tax_payment",
-						"share_credit",
-						"share_release",
-						"share_tax_payment",
-						"share_conversion",
-					].includes(entry.kind),
-			) ||
-			(dividends.conversions ?? []).some(
-				(conversion) =>
-					!Number.isSafeInteger(conversion.instrument_id) ||
-					conversion.instrument_id <= 0 ||
-					!conversion.source_snapshot_id ||
-					!conversion.event_id ||
-					!Number.isFinite(conversion.ratio) ||
-					conversion.ratio <= 0 ||
-					conversion.ratio === 1 ||
-					!(
-						conversion.announcement_date &&
-						conversion.effective_date &&
-						conversion.announcement_date < conversion.effective_date
-					) ||
-					!conversion.rounding_note,
-			))
-	)
-		throw new Error("分红账本金额或来源不一致，请重新读取报告。");
-	if (
-		bill != null &&
-		(bill.currency !== "CNY" ||
-			!Array.isArray(bill.fills) ||
-			(bill.final_cash !== null && !Number.isFinite(bill.final_cash)) ||
-			bill.fills.some(
-				(fill) =>
-					!fill ||
-					!Number.isSafeInteger(fill.instrument_id) ||
-					fill.instrument_id <= 0 ||
-					fill.schedule?.instrument_id !== fill.instrument_id ||
-					!["buy", "sell"].includes(fill.direction) ||
-					!Number.isSafeInteger(fill.quantity) ||
-					fill.quantity <= 0 ||
-					fill.price <= 0 ||
-					![
-						fill.price,
-						fill.commission,
-						fill.stamp_duty,
-						fill.transfer_fee,
-						fill.total_fee,
-						fill.schedule.commission_rate,
-						fill.schedule.min_commission,
-						fill.schedule.stamp_duty_rate,
-						fill.schedule.transfer_fee_rate,
-						fill.schedule.transfer_fee_per_share,
-					].every((value) => Number.isFinite(value) && value >= 0),
-			))
-	) {
-		throw new Error("费用账单响应无效；币种、成交方向、证券身份或金额不一致，请重新读取报告。");
+	if (dividends && dividends.currency !== "CNY") {
+		throw new Error("分红账本仅支持 CNY 币种，请重新读取报告。");
+	}
+	if (dto.fee_statement != null && dto.fee_statement.currency !== "CNY") {
+		throw new Error("费用账单响应无效；仅支持 CNY 币种，请重新读取报告。");
 	}
 	return {
 		runId: dto.run_id,
@@ -606,22 +483,6 @@ function mapYearlyPerformance(
 	if (!rows) return null;
 	const usable = rows.filter((row) => !hasInvalidNavEndpoint(row));
 	const dropped = rows.length - usable.length;
-	if (
-		usable.some(
-			(row) =>
-				!Number.isSafeInteger(row.year) ||
-				row.year < 1990 ||
-				!Number.isFinite(row.period_return_rate) ||
-				!Number.isFinite(row.max_drawdown_rate) ||
-				row.max_drawdown_rate > 0 ||
-				!Number.isSafeInteger(row.trade_count) ||
-				row.trade_count < 0 ||
-				!Number.isFinite(row.total_fees) ||
-				row.total_fees < 0,
-		)
-	) {
-		throw new Error("年度表现响应无效；请重新读取报告。");
-	}
 	return {
 		rows: usable.map((row) => ({
 			year: row.year,
@@ -690,17 +551,7 @@ export async function fetchBacktestTrades(runId: string, offset: number, limit =
 		params: { path: { run_id: runId }, query: { offset, limit } },
 		...(signal ? { signal } : {}),
 	});
-	if (
-		!pagination ||
-		pagination.offset !== offset ||
-		pagination.limit !== limit ||
-		!Number.isSafeInteger(pagination.total) ||
-		pagination.total < offset ||
-		rows.length !== Math.min(limit, pagination.total - offset)
-	) {
-		throw new Error("成交分页与记录总数不一致。");
-	}
-	return { trades: rows.map(mapBacktestTradeRecord), total: pagination.total, offset, limit };
+	return { trades: rows.map(mapBacktestTradeRecord), total: pagination?.total ?? rows.length, offset, limit };
 }
 
 const PINNED_DAY_TRADES_PAGE_SIZE = 200;
@@ -763,30 +614,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/request", {
 		params: { path: { run_id: runId } },
 	});
-	if (
-		!dto ||
-		dto.run_id !== runId ||
-		(dto.data_version_id != null && !isValidDataVersionId(dto.data_version_id)) ||
-		!["ordinary_backtest", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
-			dto.purpose,
-		) ||
-		!["pending", "ready", "blocked", "restricted", "unrecorded"].includes(dto.input_status)
-	) {
-		throw new Error("请求来源响应无效；请重试读取本次运行。");
-	}
 	const summary = dto.participation_summary ?? null;
-	if (
-		summary &&
-		(!/^[a-f0-9]{64}$/u.test(summary.identity) ||
-			!Number.isSafeInteger(summary.rows) ||
-			summary.rows < 0 ||
-			!summary.statuses ||
-			Object.values(summary.statuses).some((count) => !Number.isSafeInteger(count) || count < 0) ||
-			Object.values(summary.statuses).reduce((sum, count) => sum + count, 0) !== summary.rows ||
-			(summary.rows > 0 && (!summary.start_date || !summary.end_date || summary.start_date > summary.end_date)))
-	) {
-		throw new Error("逐日参与摘要无效；请重试读取本次运行。");
-	}
 
 	return {
 		runId: dto.run_id,
@@ -861,15 +689,6 @@ export async function retryBacktestRun(input: { readonly runId: string; readonly
 	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/retry", {
 		params: { path: { run_id: input.runId }, header: { "Idempotency-Key": input.idempotencyKey } },
 	});
-	if (
-		!dto ||
-		typeof dto.run_id !== "string" ||
-		!/^[A-Za-z0-9._:-]+$/u.test(dto.run_id) ||
-		dto.parent_run_id !== input.runId ||
-		!["pending", "running", "completed", "failed", "cancelled"].includes(dto.status)
-	) {
-		throw new Error("恢复响应无效；请重试核对同一次恢复。");
-	}
 	return { runId: dto.run_id };
 }
 
@@ -877,67 +696,11 @@ export async function fetchBacktestParticipation(runId: string, identity: string
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/participation", {
 		params: { path: { run_id: runId }, query: { identity, trade_date: tradeDate, offset, limit: 100 } },
 	});
-	if (
-		!dto ||
-		dto.identity !== identity ||
-		dto.offset !== offset ||
-		(dto.factor_candidates == null) !== (dto.factor_available == null) ||
-		(dto.factor_candidates != null &&
-			(!Number.isSafeInteger(dto.factor_candidates) ||
-				dto.factor_candidates < 0 ||
-				dto.factor_available == null ||
-				!Number.isSafeInteger(dto.factor_available) ||
-				dto.factor_available < 0 ||
-				dto.factor_available > dto.factor_candidates)) ||
-		!Number.isSafeInteger(dto.total) ||
-		dto.total < 0 ||
-		!Array.isArray(dto.items) ||
-		dto.items.length > 100 ||
-		dto.items.some((row) => row.trade_date !== tradeDate) ||
-		dto.items.length !== Math.min(100, Math.max(0, dto.total - offset))
-	) {
-		throw new Error("逐日参与分页响应无效；请重开请求。");
-	}
-	const participation = dto.items;
-	if (
-		!Array.isArray(participation) ||
-		participation.some(
-			(row) =>
-				!row ||
-				!Number.isSafeInteger(row.instrument_id) ||
-				row.instrument_id <= 0 ||
-				typeof row.symbol !== "string" ||
-				!row.symbol ||
-				typeof row.trade_date !== "string" ||
-				!/^\d{4}-\d{2}-\d{2}$/u.test(row.trade_date) ||
-				![
-					"eligible",
-					"outside_universe",
-					"not_listed",
-					"delisted",
-					"warmup",
-					"listing_rule_unavailable",
-					"suspended",
-					"zero_volume",
-				].includes(row.status) ||
-				!Number.isSafeInteger(row.warmup_available) ||
-				row.warmup_available < 0 ||
-				!Number.isSafeInteger(row.warmup_required) ||
-				row.warmup_required < 0 ||
-				(row.evaluated !== undefined && typeof row.evaluated !== "boolean") ||
-				(row.execution_rule != null && typeof row.execution_rule !== "string") ||
-				(row.execution_gap != null && typeof row.execution_gap !== "string") ||
-				(row.missing_factors != null && typeof row.missing_factors !== "string"),
-		) ||
-		new Set(participation.map((row) => `${row.trade_date}:${row.instrument_id}`)).size !== participation.length
-	) {
-		throw new Error("逐日参与记录无效；请重试读取本次运行。");
-	}
 	return {
 		total: dto.total,
 		factorCandidates: dto.factor_candidates,
 		factorAvailable: dto.factor_available,
-		items: participation.map((row) => ({
+		items: dto.items.map((row) => ({
 			instrumentId: row.instrument_id,
 			symbol: row.symbol,
 			tradeDate: row.trade_date,

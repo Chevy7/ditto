@@ -7,7 +7,7 @@ from typing import Final
 import polars as pl
 from ditto_kernel.lake_alignment import LakeAlignmentContractError
 
-from ditto_data.lake._align.common import (
+from ditto_data.lake._align.spine_context import (
     OPEN_ENDED_SENTINEL,
     AlignmentContext,
     finalize_aligned_output,

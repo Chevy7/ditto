@@ -18,7 +18,7 @@ from typing import Any, Literal
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ditto_apps.models.common import DataCoverageInfo, ReadSemantics
+from ditto_apps.models.envelope import DataCoverageInfo, ReadSemantics
 
 
 class MarginQuery(BaseModel):

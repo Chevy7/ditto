@@ -15,7 +15,7 @@ from dishka.integrations.fastapi import inject
 from ditto_application.queries.macro import MacroQueryFacade
 from fastapi import APIRouter, Query
 
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.macro import (
     Indicator,
     IndicatorRequest,

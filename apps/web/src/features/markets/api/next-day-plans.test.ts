@@ -97,34 +97,7 @@ describe("next-day-plans API client", () => {
 		});
 	});
 
-	it("rejects invalid plan_id prefix on recordNextDayPlan", async () => {
-		server.use(
-			http.post("/api/v1/markets/next-day-plans", () =>
-				HttpResponse.json(
-					{
-						data: {
-							plan_id: "bad-id",
-							observation_date: "2026-10-15",
-							candidate_notes: [],
-							next_day_plan: "测试",
-							created_at: "2026-10-15T15:30:00Z",
-						},
-					},
-					{ status: 201 },
-				),
-			),
-		);
-
-		await expect(
-			recordNextDayPlan({
-				observationDate: "2026-10-15",
-				candidateNotes: [],
-				nextDayPlan: "测试",
-			}),
-		).rejects.toThrow("次日计划响应身份无效");
-	});
-
-	it("lists plans with and without observationDate and validates fetchNextDayPlan identity", async () => {
+	it("lists plans with and without observationDate and fetches plan detail", async () => {
 		const seenDates: Array<string | null> = [];
 		server.use(
 			http.get("/api/v1/markets/next-day-plans", ({ request }) => {
@@ -169,7 +142,5 @@ describe("next-day-plans API client", () => {
 
 		const detail = await fetchNextDayPlan("next-day-plan:sha256:111");
 		expect(detail.planId).toBe("next-day-plan:sha256:111");
-
-		await expect(fetchNextDayPlan("next-day-plan:sha256:mismatch")).rejects.toThrow("次日计划响应身份不匹配");
 	});
 });

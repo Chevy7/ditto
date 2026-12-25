@@ -1,10 +1,10 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { useContext, useSyncExternalStore } from "react";
-import { verifyBackendCompatibility } from "@/api/bootstrap";
 import { CompatibilityError } from "@/api/compatibility";
 import { isMockRuntime } from "@/api/runtime-config";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { getStatusHint, subscribeStatusHint } from "@/lib/status-hint-bus";
+import { shellQueries } from "../queries/shell-queries";
 import { useUIPreferences } from "../stores/ui-preferences-store";
 
 function formatTime(date: Date): string {
@@ -61,17 +61,7 @@ function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: Statu
 function StatusBarWithQuery() {
 	const mock = isMockRuntime();
 	const clockMode = useQueryClockStore((state) => state.mode);
-	const connection = useQuery({
-		queryKey: ["shell", "api-connection"],
-		queryFn: () => verifyBackendCompatibility(),
-		enabled: !mock,
-		retry: false,
-		networkMode: "always",
-		staleTime: 0,
-		refetchInterval: 30_000,
-		refetchOnWindowFocus: true,
-		refetchOnReconnect: true,
-	});
+	const connection = useQuery(shellQueries.apiConnection({ mock }));
 
 	const versionMismatchBanner = connection.data?.versionMismatch ? connection.data.bannerMessage : null;
 	const label = mock

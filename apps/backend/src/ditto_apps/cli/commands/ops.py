@@ -54,8 +54,8 @@ from ditto_platform.foundation.storage.workstation_backup import (
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.cli.commands.ops_deploy import deploy_macos
-from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
-from ditto_apps.cli.utils.validation import shanghai_today
+from ditto_apps.cli.output import output_json_dict, output_json_dicts
+from ditto_apps.cli.validation import shanghai_today
 from ditto_apps.config import load_runtime_paths
 from ditto_apps.config.runtime import override_state_root
 from ditto_apps.registry.container import Container, make_app_container

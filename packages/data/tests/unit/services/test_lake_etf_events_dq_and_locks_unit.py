@@ -65,7 +65,7 @@ from ditto_data.sources.tushare.client import (
     TushareClient,
     observe_tushare_field_omissions,
 )
-from ditto_data.sources.tushare.utils.rate_limiter import TushareRateLimitConfig
+from ditto_data.sources.tushare.transport.rate_limiter import TushareRateLimitConfig
 from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock

@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { describeApiError } from "@/lib/api-error-text";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
-import { listResearchJudgments, type ResearchJudgmentSummary, recordResearchJudgment } from "../api/research-judgments";
+import { type ResearchJudgmentSummary, recordResearchJudgment } from "../api/research-judgments";
+import { backtestResearchJudgmentsQueryOptions, RESEARCH_JUDGMENTS_KEY } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
 
 /**
@@ -16,7 +17,7 @@ import type { BacktestRun } from "../types";
  * - 默认关联当前基线与变体，保存前允许勾选扩展至其他已选变体。
  */
 
-const JUDGMENTS_KEY = ["research-judgments"] as const;
+const JUDGMENTS_KEY = RESEARCH_JUDGMENTS_KEY;
 const JUDGMENTS_LIMIT = 20;
 
 const FIELD_CLASS =
@@ -87,10 +88,7 @@ export function BacktestJudgmentSection({
 			void queryClient.invalidateQueries({ queryKey: JUDGMENTS_KEY });
 		},
 	});
-	const judgments = useQuery({
-		queryKey: JUDGMENTS_KEY,
-		queryFn: () => listResearchJudgments(JUDGMENTS_LIMIT),
-	});
+	const judgments = useQuery(backtestResearchJudgmentsQueryOptions(JUDGMENTS_LIMIT));
 	const canSave = targetRunIds.length > 0 && judgmentText.trim().length > 0 && !save.isPending;
 
 	return (

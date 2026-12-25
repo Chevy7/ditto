@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tooling.quality import package_hygiene
 from tooling.quality.package_hygiene import (
     ROOT,
     check_cross_package_exports,
     check_dependency_isolation,
+    check_exception_hierarchy,
     check_route_error_reraisers,
     check_sprint_codename_modules,
     check_vague_helper_modules,
@@ -16,14 +18,32 @@ from tooling.quality.package_hygiene import (
 )
 
 
+def test_zero_legacy_ratchet_whitelists_remain() -> None:
+    legacy_attrs = [
+        name
+        for name in vars(package_hygiene)
+        if name.startswith("_LEGACY_") or name == "_DIRECT_LOGURU_ALLOWED"
+    ]
+    assert legacy_attrs == []
+
+
 def test_real_repository_passes_package_hygiene() -> None:
     assert check_dependency_isolation(ROOT) == []
     assert check_cross_package_exports(ROOT) == []
+    assert check_exception_hierarchy(ROOT) == []
     assert check_route_error_reraisers(ROOT) == []
     assert check_versioned_module_names(ROOT) == []
     assert check_sprint_codename_modules(ROOT) == []
     assert check_vendor_ts_code_isolation(ROOT) == []
     assert check_vague_helper_modules(ROOT) == []
+
+
+def test_catches_stdlib_exception_subclass(tmp_path: Path) -> None:
+    bad_exc = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_exc.py"
+    bad_exc.parent.mkdir(parents=True)
+    bad_exc.write_text("class RawError(RuntimeError):\n    pass\n", encoding="utf-8")
+    errs = check_exception_hierarchy(tmp_path)
+    assert any("bad_exc.py:RawError" in e for e in errs)
 
 
 def test_vendor_ts_code_isolation_allows_tushare_and_blocks_domain(

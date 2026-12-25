@@ -9,44 +9,23 @@ import {
 	type EvaluateFactorInput,
 	type ExternalAlphaSignalRegisterInput,
 	evaluateFactorExpression,
-	fetchCustomFactors,
-	fetchExternalSignals,
-	fetchFactorPresets,
-	fetchFactorSchemaDictionary,
 	registerExternalSignal,
 	upsertCustomFactor,
 } from "../api/factor-lab";
+import { factorLabKeys, factorLabQueries } from "../queries/factor-lab-queries";
 
-export const factorLabKeys = {
-	all: ["research", "factor-lab"] as const,
-	dictionary: () => [...factorLabKeys.all, "schema-dictionary"] as const,
-	presets: () => [...factorLabKeys.all, "presets"] as const,
-	customFactors: (assetClass?: AssetClassParam) =>
-		[...factorLabKeys.all, "custom-factors", assetClass ?? "all"] as const,
-	externalSignals: () => [...factorLabKeys.all, "external-signals"] as const,
-};
+export { factorLabKeys };
 
 export function useFactorSchemaDictionary() {
-	return useQuery({
-		queryKey: factorLabKeys.dictionary(),
-		queryFn: fetchFactorSchemaDictionary,
-		staleTime: 10 * 60_000,
-	});
+	return useQuery(factorLabQueries.dictionary());
 }
 
 export function useFactorPresets() {
-	return useQuery({
-		queryKey: factorLabKeys.presets(),
-		queryFn: fetchFactorPresets,
-		staleTime: 10 * 60_000,
-	});
+	return useQuery(factorLabQueries.presets());
 }
 
 export function useCustomFactors(assetClass?: AssetClassParam) {
-	return useQuery({
-		queryKey: factorLabKeys.customFactors(assetClass),
-		queryFn: ({ signal }) => fetchCustomFactors(assetClass, signal),
-	});
+	return useQuery(factorLabQueries.customFactors(assetClass));
 }
 
 export function useUpsertCustomFactorMutation() {
@@ -70,10 +49,7 @@ export function useDeleteCustomFactorMutation() {
 }
 
 export function useExternalSignals() {
-	return useQuery({
-		queryKey: factorLabKeys.externalSignals(),
-		queryFn: ({ signal }) => fetchExternalSignals(signal),
-	});
+	return useQuery(factorLabQueries.externalSignals());
 }
 
 export function useRegisterExternalSignalMutation() {

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ditto_data.models.common import Source
+from ditto_data.models.taxonomy import Source
 from ditto_data.sources.fred.fred_source import FredSource
 from ditto_data.sources.source import DataSources
 from ditto_data.sources.tushare.tushare_source import TushareSource

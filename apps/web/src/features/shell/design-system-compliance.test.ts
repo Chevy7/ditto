@@ -19,6 +19,8 @@ const FEATURE_INLINE_STYLE_ALLOWLIST = new Set<string>([]);
 
 const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	"components/chart/cockpit/chart-cockpit.tsx",
+	// 从 chart-cockpit 拆出的顶栏动态序列/指标读数色点（色值来自运行时序列 token）
+	"components/chart/cockpit/cockpit-toolbar.tsx",
 	// 序列色点：与 cockpit 同类的动态渲染原语（色值来自运行时序列 token）
 	"components/chart/cockpit/chart-legend.tsx",
 	// Today 定向零线贡献条宽度由运行时损益占比驱动

@@ -3,10 +3,9 @@ import { useMemo } from "react";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { fetchBacktestNav } from "../api/backtests";
-import { backtestKeys } from "../hooks";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { backtestDisplayTitle, backtestShortId } from "../lib/run-display";
+import { backtestNavQueryOptions } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
 
 export interface BacktestInlineCompareProps {
@@ -23,12 +22,7 @@ export function BacktestInlineCompare({
 	directCompareHref,
 }: BacktestInlineCompareProps) {
 	const navQueries = useQueries({
-		queries: runs.map((run) => ({
-			queryKey: backtestKeys.nav(run.runId),
-			queryFn: () => fetchBacktestNav(run.runId),
-			retry: false,
-			staleTime: 60_000,
-		})),
+		queries: runs.map((run) => backtestNavQueryOptions(run.runId, { staleTime: 60_000 })),
 	});
 
 	const aligned = useMemo(() => {

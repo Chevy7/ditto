@@ -18,7 +18,7 @@ from ditto_kernel.lake_alignment import (
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 
-from ditto_data.lake._align.common import (
+from ditto_data.lake._align.spine_context import (
     OPEN_ENDED_SENTINEL,
     AlignmentContext,
     apply_date_map_column,

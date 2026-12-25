@@ -31,9 +31,9 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Depends, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
-from ditto_apps.api.errors import BadRequestError, ForbiddenError, NotFoundError
 from ditto_apps.api.query_clock import clock_daily_end_bound
-from ditto_apps.models.common import (
+from ditto_apps.errors import BadRequestError, ForbiddenError, NotFoundError
+from ditto_apps.models.envelope import (
     APIResponse,
     DeleteReceipt,
     PaginationRequest,

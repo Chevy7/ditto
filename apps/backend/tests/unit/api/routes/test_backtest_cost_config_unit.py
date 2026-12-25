@@ -28,7 +28,7 @@ from ditto_apps.models.backtest import (
     CostConfigRequest,
     CreateBacktestRunRequest,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_kernel.strategy import ImpactModel
 from pydantic import ValidationError
 

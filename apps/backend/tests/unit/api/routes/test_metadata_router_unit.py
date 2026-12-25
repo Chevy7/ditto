@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_apps.api.errors import APIError
 from ditto_apps.api.routes.metadata import router
+from ditto_apps.errors import APIError
 from ditto_apps.middleware import api_error_handler
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
