@@ -830,7 +830,7 @@ class ReferenceStore:
             rows = conn.execute(sql, params).fetchall()
         return [row_to_instrument(row) for row in rows]
 
-    def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
+    def get_tickers_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
         """Map ``instrument_id -> vendor_code`` for a batch (O(1) cached)."""
         summaries = self._get_master_snapshot().summaries
         out: dict[int, str] = {}

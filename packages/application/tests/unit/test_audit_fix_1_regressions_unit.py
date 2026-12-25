@@ -518,7 +518,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
                 strategy_id="strat-1",
                 signal_date=date(2026, 12, 15),
                 instrument_id=600519,
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 direction="sell",
                 signal_weight=0.0,
                 reference_price=102.0,
@@ -700,7 +700,7 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
     ctrl.list_instruments.return_value = [
         InstrumentMasterRow(
             instrument_id=600519,
-            ts_code="600519.SH",
+            vendor_code="600519.SH",
             ticker="600519",
             name="贵州茅台",
             asset_class="stock",
@@ -766,7 +766,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
             EodSignalItem(
                 signal_id="sig-1",
                 instrument_id=600519,
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 name="贵州茅台",
                 direction="buy",
                 target_weight=0.5,
@@ -806,7 +806,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
                 DriftTradeFill(
                     trade_date=date(2026, 6, 2),
                     instrument_id=600519,
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     side="buy",
                     quantity=100.0,
                     price=100.0,
@@ -818,7 +818,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
                 DriftTradeFill(
                     trade_date=date(2026, 6, 2),
                     instrument_id=600519,
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     side="buy",
                     quantity=100.0,
                     price=100.0,
@@ -1079,7 +1079,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
                 EodSignalItem(
                     signal_id="s-1",
                     instrument_id=600519,
-                    ts_code="600519.SH",
+                    ticker="600519.SH",
                     name="贵州茅台",
                     direction="buy",
                     target_weight=0.45,
@@ -1674,7 +1674,7 @@ def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
         panel_builder=MagicMock(),
         lake_query=MagicMock(),
         operate_paper=MagicMock(),
-        strategy_v3_service=svc,
+        strategy_service=svc,
     )
     loader = automation.signal_generator._portfolio_netter._member_returns_loader
     assert loader is not None
@@ -1959,7 +1959,7 @@ def test_intraday_market_queries_30m_orb_atomic_5m_and_fallback() -> None:
     sh = ZoneInfo("Asia/Shanghai")
     meta = InstrumentMasterRow(
         instrument_id=600519,
-        ts_code="600519.SH",
+        vendor_code="600519.SH",
         ticker="600519",
         name="贵州茅台",
         asset_class="stock",

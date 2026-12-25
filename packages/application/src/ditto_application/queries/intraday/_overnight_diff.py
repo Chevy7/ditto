@@ -466,7 +466,7 @@ def _build_cross_market_alert_for_group(
         return None
     iid = int(last_row["instrument_id"])
     meta = meta_by_iid.get(iid)
-    ticker = meta.ts_code if meta is not None else str(iid)
+    ticker = meta.vendor_code if meta is not None else str(iid)
     name = meta.name if meta is not None else ticker
     return OvernightCrossMarketAlert(
         dataset_key=ds,

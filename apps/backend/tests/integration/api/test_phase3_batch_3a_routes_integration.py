@@ -50,7 +50,7 @@ def _seed_lake(state_root: Path) -> list[date]:
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"60000{i}.SH" if i < 6 else "688981.SH",
+            vendor_code=f"60000{i}.SH" if i < 6 else "688981.SH",
             ticker=f"60000{i}" if i < 6 else "688981",
             name=f"Stock{i}",
             asset_class="stock",
@@ -134,7 +134,6 @@ def phase3_client(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
         str(state / "workstation" / "workstation.sqlite"),

@@ -505,7 +505,7 @@ CREATE TABLE IF NOT EXISTS ledger_event (
     trade_date TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.trade_date')) STORED,
     event_type TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.event_type')) STORED,
     instrument_id INTEGER GENERATED ALWAYS AS (json_extract(payload_json, '$.instrument_id')) STORED,
-    ticker TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.ts_code')) STORED,
+    ticker TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload_json, '$.ticker'), json_extract(payload_json, '$.ts_code'))) STORED,
     FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
     UNIQUE (account_id, idempotency_key)
 ) STRICT;

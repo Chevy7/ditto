@@ -285,7 +285,7 @@ class TestAdjQuarantineEdgeCases:
         anomalies = detect_unexplained_adj_jumps(frame, prior_frame=prior_overlap)
         assert len(anomalies) == 1
         assert anomalies[0].instrument_id == 10
-        assert anomalies[0].ts_code == "10"
+        assert anomalies[0].ticker == "10"
         assert anomalies[0].trade_date == d2
         assert "non-positive" in anomalies[0].reason
 

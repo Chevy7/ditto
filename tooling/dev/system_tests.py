@@ -523,8 +523,6 @@ _WEB_FIXED_INPUTS = (
     "package.json",
     "pnpm-lock.yaml",
     "contracts/openapi/v1.json",
-    "contracts/cohorts/compatibility-policy.json",
-    "contracts/cohorts/compatibility-policy.sha256",
 )
 _WEB_FINGERPRINT_REL = Path(".cache/ditto-system/web-build-fingerprint.json")
 
@@ -533,20 +531,10 @@ def _non_empty_str(val: object) -> str | None:
     return val if isinstance(val, str) and bool(val.strip()) else None
 
 
-def _policy_sha256(root: Path) -> str | None:
-    policy_path = root / "contracts/cohorts/compatibility-policy.json"
-    if not policy_path.is_file():
-        return None
-    try:
-        return hashlib.sha256(policy_path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
 def web_build_matches_cohort(
     root: Path, cohort: Mapping[str, str] | None = None
 ) -> bool:
-    """Return True iff apps/web/dist metadata matches current cohort and policy."""
+    """Return True iff apps/web/dist metadata matches current single-commit identity."""
     meta_path = root / "apps/web/dist/ditto-build-metadata.json"
     if not meta_path.is_file():
         return False
@@ -569,12 +557,7 @@ def web_build_matches_cohort(
         mv, ev = _non_empty_str(meta.get(mk)), _non_empty_str(expected.get(ek))
         if mv is None or ev is None or mv != ev:
             return False
-    expected_policy = _policy_sha256(root)
-    policy_obj = meta.get("compatibilityPolicy")
-    if expected_policy is None or not isinstance(policy_obj, dict):
-        return False
-    actual_policy = _non_empty_str(policy_obj.get("policySha256"))
-    return actual_policy == expected_policy
+    return "compatibilityPolicy" not in meta
 
 
 def web_build_inputs_digest(root: Path) -> str:

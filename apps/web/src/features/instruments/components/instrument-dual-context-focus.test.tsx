@@ -126,7 +126,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				HttpResponse.json({
 					data: {
 						instrument_id: Number(params["instrumentId"]),
-						ts_code: "300750.SZ",
+						ticker: "300750.SZ",
 						name: "宁德时代",
 						asset_class: "stock",
 						clock: {
@@ -181,7 +181,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				HttpResponse.json({
 					data: {
 						instrument_id: Number(params["instrumentId"]),
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						asset_class: "stock",
 						clock: {

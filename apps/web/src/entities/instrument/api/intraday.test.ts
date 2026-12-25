@@ -60,7 +60,7 @@ describe("intraday typed API adapters", () => {
 						items: [
 							{
 								instrument_id: 1,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								last_price: 1528.4,
 								pre_close: 1500.0,

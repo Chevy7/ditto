@@ -45,7 +45,6 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
         }.items():
             monkeypatch.setenv(name, str(path))
         monkeypatch.delenv("SQLITE_PATH", raising=False)
-        monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
         monkeypatch.setenv("ENVIRONMENT", "testing")
         params = parse_qs(urlsplit(str(evidence["frontend_path"])).query)
         container = make_app_container()
@@ -128,7 +127,7 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
             container.close()
 
     assert evidence["artifact_checksum"] == (
-        "sha256:84838755010ef3e6f8daed32602a803c9bd4ce0c894aff22483f2c2aa694cbdd"
+        "sha256:9222f113220f0e868f51625552a4c41e21b52b6a9485e192e9e40d6ac3973aa8"
     )
     assert Decimal(cast("str", evidence["paper_unfilled_bps"])) == Decimal("3000")
     assert Decimal(cast("str", evidence["paper_fee_amount"])) == Decimal("15.51")

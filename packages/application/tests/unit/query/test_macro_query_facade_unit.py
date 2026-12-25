@@ -67,7 +67,6 @@ class TestMacroQueryFacadeFindIndicators:
             end="2024-12-31",
             category="economic",
             frequency="quarterly",
-            allow_experimental_data=True,
         )
 
         assert result.height == 1
@@ -93,7 +92,6 @@ class TestMacroQueryFacadeFindIndicators:
             start="2024-01-01",
             end="2024-12-31",
             category="prices",
-            allow_experimental_data=True,
         )
         assert result.is_empty()
 
@@ -105,7 +103,6 @@ class TestMacroQueryFacadeFindIndicators:
             start="2024-01-01",
             end="2024-12-31",
             category="economic",
-            allow_experimental_data=True,
         )
 
         assert result.height == 1
@@ -120,7 +117,6 @@ class TestMacroQueryFacadeFindIndicators:
             facade.list_indicators(
                 start=bad_date,
                 end="2024-12-31",
-                allow_experimental_data=True,
             )
 
 
@@ -171,14 +167,12 @@ def test_lake_v2_macro_query_enforces_alfred_pit_visibility(tmp_path: Path) -> N
         start="2026-11-24",
         end="2026-11-25",
         clock=QueryClock.pre_open(date(2026, 11, 25)),
-        allow_experimental_data=True,
     )
     after = facade.find_indicators(
         indicators=["FX_USDCNY"],
         start="2026-11-24",
         end="2026-11-25",
         clock=QueryClock.pre_open(date(2026, 11, 27)),
-        allow_experimental_data=True,
     )
     assert before["value"].to_list() == [6.6640]
     assert after["value"].to_list() == [6.6640, 6.6752]
@@ -205,14 +199,12 @@ def test_find_indicators_validates_iso_dates_and_rejects_garbage_or_datetime() -
                 start=bad_date,
                 end="2024-01-15",
                 category="nonexistent_cat",
-                allow_experimental_data=True,
             )
         with pytest.raises(AppQueryError, match="Invalid ISO date"):
             facade.find_indicators(
                 start="2024-01-01",
                 end=bad_date,
                 frequency="nonexistent_freq",
-                allow_experimental_data=True,
             )
 
     with pytest.raises(AppQueryError, match="Expected calendar date"):

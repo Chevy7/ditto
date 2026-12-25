@@ -270,7 +270,7 @@ def test_empty_lake_returns_data_available_false_without_date_today(
         [
             InstrumentMasterRow(
                 instrument_id=100001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -327,7 +327,7 @@ def _seed_today_summary_lake(
         [
             InstrumentMasterRow(
                 instrument_id=100001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -335,7 +335,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=100002,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -343,7 +343,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=100003,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="万科A",
                 asset_class="stock",
@@ -351,7 +351,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=100004,
-                ts_code="920627.BJ",
+                vendor_code="920627.BJ",
                 ticker="920627",
                 name="北交样例",
                 asset_class="stock",
@@ -359,7 +359,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -367,7 +367,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300002,
-                ts_code="000905.SH",
+                vendor_code="000905.SH",
                 ticker="000905",
                 name="中证500",
                 asset_class="index",
@@ -375,7 +375,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300003,
-                ts_code="000852.SH",
+                vendor_code="000852.SH",
                 ticker="000852",
                 name="中证1000",
                 asset_class="index",
@@ -383,7 +383,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=300004,
-                ts_code="399006.SZ",
+                vendor_code="399006.SZ",
                 ticker="399006",
                 name="创业板指",
                 asset_class="index",
@@ -391,7 +391,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400001,
-                ts_code="CN_BOND_YIELD_10Y",
+                vendor_code="CN_BOND_YIELD_10Y",
                 ticker="CN_BOND_YIELD_10Y",
                 name="中国10Y国债",
                 asset_class="rate",
@@ -399,7 +399,7 @@ def _seed_today_summary_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=400002,
-                ts_code="DGS10",
+                vendor_code="DGS10",
                 ticker="DGS10",
                 name="美国10Y国债",
                 asset_class="rate",
@@ -1504,7 +1504,7 @@ def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
 
     row = InstrumentMasterRow(
         instrument_id=100001,
-        ts_code="000001.SZ",
+        vendor_code="000001.SZ",
         ticker="000001",
         name="平安银行",
         asset_class="stock",

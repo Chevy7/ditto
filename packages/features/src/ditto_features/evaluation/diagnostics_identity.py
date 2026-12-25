@@ -9,7 +9,7 @@ from datetime import date
 from typing import cast
 
 __all__ = [
-    "R3FactorDiagnosticsProvenance",
+    "FactorDiagnosticsProvenance",
 ]
 
 _EVALUATION_PERIOD_SIZE = 2
@@ -37,7 +37,7 @@ def _identity_period(value: object) -> tuple[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
-class R3FactorDiagnosticsProvenance:
+class FactorDiagnosticsProvenance:
     """Every source field bound into a diagnostic projection content hash."""
 
     factor_id: str

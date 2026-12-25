@@ -442,7 +442,7 @@ def test_paper_openapi_surface_has_stable_operation_ids() -> None:
 
 
 def _history_snapshot() -> SimpleNamespace:
-    return SimpleNamespace(snapshot_id="lake-v2:eq_bars_daily:gen-1")
+    return SimpleNamespace(snapshot_id="lake:eq_bars_daily:gen-1")
 
 
 def _deposit(journal: SqliteAccountEventJournal, account_id: str) -> None:

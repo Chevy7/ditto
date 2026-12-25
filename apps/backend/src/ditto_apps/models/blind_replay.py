@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "BlindReplayBarRequest",
@@ -86,17 +84,6 @@ class BlindReplayOutcomeResponse(BaseModel):
     subsequent_return_rate: float
     action_return_rate: float
     future_bars: tuple[BlindReplayBarResponse, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "subsequent_return_pct": "subsequent_return_rate",
-                "action_return_pct": "action_return_rate",
-            },
-        )
 
 
 class BlindReplayStepViewResponse(BaseModel):

@@ -48,7 +48,6 @@ from ditto_apps.models.research_workspace import (
     UpdatePrivateNoteRequest,
     UpdateStudyDraftRequest,
 )
-from ditto_apps.models.unit_normalization import pct_to_rate, pct_to_rate_required
 
 __all__ = ["router"]
 
@@ -446,16 +445,10 @@ async def compute_factor_concentration_ablation(
             ablation=ConcentrationAblationResultResponse(
                 top_k=out.ablation.top_k,
                 ablated_months=out.ablation.ablated_months,
-                full_total_return_rate=pct_to_rate_required(
-                    out.ablation.full_total_return_pct
-                ),
-                ablated_total_return_rate=pct_to_rate_required(
-                    out.ablation.ablated_total_return_pct
-                ),
+                full_total_return_rate=out.ablation.full_total_return_rate,
+                ablated_total_return_rate=out.ablation.ablated_total_return_rate,
                 return_reduction_pp=out.ablation.return_reduction_pp,
-                concentration_share_ratio=pct_to_rate(
-                    out.ablation.concentration_share_pct
-                ),
+                concentration_share_ratio=out.ablation.concentration_share_ratio,
                 curve_points=tuple(
                     ConcentrationAblationCurvePointResponse.model_validate(pt)
                     for pt in out.ablation.curve_points

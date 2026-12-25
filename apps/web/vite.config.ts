@@ -6,7 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
-import { materializeCohortCompatibilityPolicy } from "./src/api/build-metadata.ts";
+import { validateWebBuildMetadata } from "./src/api/build-metadata.ts";
 
 const SUPPORTED_API_CONTRACT_VERSION = "v1";
 
@@ -16,15 +16,6 @@ export default defineConfig(({ mode }) => {
 	const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 	const contractBytes = readFileSync(path.join(repositoryRoot, "contracts/openapi/v1.json"));
 	const contractSha256 = createHash("sha256").update(contractBytes).digest("hex");
-	const policyPath = path.join(repositoryRoot, "contracts/cohorts/compatibility-policy.json");
-	const policyBytes = readFileSync(policyPath);
-	const policySha256 = createHash("sha256").update(policyBytes).digest("hex");
-	const policyDigest = readFileSync(path.join(repositoryRoot, "contracts/cohorts/compatibility-policy.sha256"), "utf8");
-	const expectedPolicyDigest = `${policySha256}  compatibility-policy.json\n`;
-	if (policyDigest !== expectedPolicyDigest) {
-		throw new Error("compatibility policy SHA-256 sidecar is malformed or stale");
-	}
-	const policySource: unknown = JSON.parse(policyBytes.toString("utf8"));
 	const declaredContractSha256 = env["DITTO_API_CONTRACT_SHA256"]?.trim();
 	if (declaredContractSha256 && declaredContractSha256 !== contractSha256) {
 		throw new Error(
@@ -45,20 +36,15 @@ export default defineConfig(({ mode }) => {
 	if (apiContractVersion !== SUPPORTED_API_CONTRACT_VERSION) {
 		throw new Error(`Web API contract version must equal ${SUPPORTED_API_CONTRACT_VERSION}`);
 	}
-	const currentIdentity = {
+	const buildMetadata = validateWebBuildMetadata({
 		productVersion: env["DITTO_PRODUCT_VERSION"]?.trim() || workspace.version,
 		gitSha,
 		apiContractVersion: SUPPORTED_API_CONTRACT_VERSION,
 		apiContractSha256: contractSha256,
-	} as const;
-	const buildMetadata = {
-		...currentIdentity,
-		compatibilityPolicy: materializeCohortCompatibilityPolicy(policySource, policySha256, currentIdentity),
-	};
+	});
 	const buildMetadataArtifact = {
 		apiContractSha256: buildMetadata.apiContractSha256,
 		apiContractVersion: buildMetadata.apiContractVersion,
-		compatibilityPolicy: buildMetadata.compatibilityPolicy,
 		gitSha: buildMetadata.gitSha,
 		productVersion: buildMetadata.productVersion,
 		schema: "ditto.web-build-metadata",

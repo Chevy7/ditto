@@ -262,7 +262,7 @@ def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
         )
         for c in cockpit.top_contributors[:10]:
             lines.append(
-                f"| `{c.ts_code}` | {c.name} | {c.industry} | "
+                f"| `{c.ticker}` | {c.name} | {c.industry} | "
                 f"{_fmt_cny(c.pnl_amount, signed=True)} | {c.contribution_bps:+.1f} |"
             )
         lines.append("")

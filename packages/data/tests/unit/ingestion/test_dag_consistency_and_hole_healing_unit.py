@@ -51,7 +51,7 @@ def _seed_instruments(store: ReferenceStore, count: int = 10) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=i,
-                ts_code=f"{i:06d}.SZ",
+                vendor_code=f"{i:06d}.SZ",
                 ticker=f"{i:06d}",
                 name=f"Stock-{i}",
                 asset_class="stock",
@@ -460,7 +460,7 @@ def test_bootstrap_cross_year_adj_factor_continuity_quarantines_unexplained_jump
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="Stock-1",
                     asset_class="stock",

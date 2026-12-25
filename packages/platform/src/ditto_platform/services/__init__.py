@@ -9,12 +9,10 @@ from ditto_platform.services.notification import (
     EmailSender,
     MacOSDeliveryReceipt,
     MacOSNotificationSender,
-    Notification,
     NotificationLevel,
     NotificationSender,
     NotificationSettings,
     TelegramSender,
-    TemplateEngine,
     WebhookSender,
 )
 
@@ -27,11 +25,9 @@ __all__ = [
     "EmailSender",
     "MacOSDeliveryReceipt",
     "MacOSNotificationSender",
-    "Notification",
     "NotificationLevel",
     "NotificationSender",
     "NotificationSettings",
     "TelegramSender",
-    "TemplateEngine",
     "WebhookSender",
 ]

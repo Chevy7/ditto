@@ -6,7 +6,6 @@ Data models for data transfer objects.
 """
 
 from ditto_data.models.common import (
-    Dataset,
     DateScheduleType,
     Domain,
     InstrumentIdRange,
@@ -22,7 +21,6 @@ __all__ = [
     "FRED_INDICATOR_CODES",
     "GLOBAL_INDEX_CODES",
     "METAL_CODE_ALIASES",
-    "Dataset",
     "DateScheduleType",
     "Domain",
     "InstrumentIdRange",

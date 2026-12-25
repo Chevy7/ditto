@@ -13,7 +13,6 @@ from ditto_apps.models.factor_lab import (
     FactorMaskConfigRequest,
     FactorPreprocessConfigRequest,
 )
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
     "BlockBootstrapRequest",
@@ -90,18 +89,6 @@ class RebalanceTimingSlotResponse(BaseModel):
     rebalance_count: int
     nav_preview: tuple[float, ...]
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "annual_return_pct": "annual_return_rate",
-                "total_return_pct": "total_return_rate",
-                "max_drawdown_pct": "max_drawdown_rate",
-            },
-        )
-
 
 class RebalanceTimingSensitivityResponse(BaseModel):
     """5-slot weekday rebalance-timing sensitivity matrix and robustness verdict."""
@@ -125,19 +112,6 @@ class RebalanceTimingSensitivityResponse(BaseModel):
     robustness_grade: Literal["robust", "moderate", "luck_sensitive"]
     assessment_note: str
     elapsed_ms: float
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "annual_return_mean_pct": "annual_return_mean_rate",
-                "annual_return_std_pct": "annual_return_std_rate",
-                "annual_return_range_pct": "annual_return_range_rate",
-                "max_drawdown_worst_pct": "max_drawdown_worst_rate",
-            },
-        )
 
 
 class CostSensitivityRequest(BaseModel):
@@ -200,19 +174,6 @@ class CostSensitivityPointResponse(BaseModel):
     total_slippage: float
     cost_drag_rate: float
     nav_preview: tuple[float, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "total_return_pct": "total_return_rate",
-                "annual_return_pct": "annual_return_rate",
-                "max_drawdown_pct": "max_drawdown_rate",
-                "cost_drag_pct": "cost_drag_rate",
-            },
-        )
 
 
 class CostSensitivityResponse(BaseModel):

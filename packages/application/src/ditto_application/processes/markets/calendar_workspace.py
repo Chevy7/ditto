@@ -109,7 +109,7 @@ class CalendarEventItemView:
     country: str | None = None
     importance: Literal["high", "medium", "low"] = "medium"
     instrument_id: int | None = None
-    ts_code: str | None = None
+    ticker: str | None = None
     instrument_name: str | None = None
     ann_date: date | None = None
     holding_alert_status: CalendarHoldingAlertStatus = "none"
@@ -437,7 +437,9 @@ class MarketsCalendarService:
         meta_by_id: dict[int, InstrumentMasterRow],
     ) -> tuple[str, str]:
         meta = meta_by_id.get(iid)
-        ts_code = meta.ts_code if meta is not None else str(row.get("ticker") or iid)
+        ts_code = (
+            meta.vendor_code if meta is not None else str(row.get("ticker") or iid)
+        )
         name = meta.name if meta is not None else ts_code
         return ts_code, name
 
@@ -490,7 +492,7 @@ class MarketsCalendarService:
                     country="CN",
                     importance="high" if alert_active else "medium",
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     instrument_name=name,
                     ann_date=_parse_date(row.get("imp_ann_date"))
                     or _parse_date(row.get("ann_date")),
@@ -567,7 +569,7 @@ class MarketsCalendarService:
                     country="CN",
                     importance="high" if is_high else "medium",
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     instrument_name=name,
                     ann_date=_parse_date(row.get("ann_date")),
                     holding_alert_status=status,
@@ -614,7 +616,7 @@ class MarketsCalendarService:
                     country="CN",
                     importance="high" if alert_active else "medium",
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     instrument_name=name,
                     ann_date=ev_date,
                     holding_alert_status=status,
@@ -659,7 +661,7 @@ class MarketsCalendarService:
                     country="CN",
                     importance="medium",
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     instrument_name=name,
                     ann_date=ev_date,
                     holding_alert_status=status,
@@ -730,7 +732,7 @@ class MarketsCalendarService:
                     country="CN",
                     importance="high" if alert_active else "medium",
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     instrument_name=name,
                     ann_date=ev_date,
                     holding_alert_status=status,
@@ -852,7 +854,7 @@ class MarketsCalendarService:
                     summary=row.notes or row.title,
                     importance="high" if alert_active else "medium",
                     instrument_id=row.instrument_id,
-                    ts_code=meta.ts_code if meta is not None else None,
+                    ticker=meta.vendor_code if meta is not None else None,
                     instrument_name=meta.name if meta is not None else None,
                     holding_alert_status=status,
                     holding_alert_active=alert_active,
@@ -916,7 +918,7 @@ class MarketsCalendarService:
         ticker = None
         if command.instrument_id is not None:
             meta = self._control.get_instrument(command.instrument_id)
-            ticker = meta.ts_code if meta is not None else None
+            ticker = meta.vendor_code if meta is not None else None
         record = CalendarCustomEventRecord(
             event_id=event_id,
             event_date=event_date,
@@ -966,7 +968,7 @@ class MarketsCalendarService:
         ticker: str | None = None
         if instrument_id is not None:
             meta = self._control.get_instrument(instrument_id)
-            ticker = meta.ts_code if meta is not None else existing.ticker
+            ticker = meta.vendor_code if meta is not None else existing.ticker
         notes = command.notes.strip() if command.notes is not None else existing.notes
         updated = CalendarCustomEventRecord(
             event_id=existing.event_id,

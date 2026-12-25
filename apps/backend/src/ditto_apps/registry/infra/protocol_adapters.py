@@ -175,7 +175,7 @@ class LakeInstrumentStore:
         if df.is_empty() or "instrument_id" not in df.columns:
             return df
         mapping = {
-            item.instrument_id: item.ts_code.split(".", 1)[0]
+            item.instrument_id: item.vendor_code.split(".", 1)[0]
             for item in self._store.list_instruments()
         }
         return df.with_columns(

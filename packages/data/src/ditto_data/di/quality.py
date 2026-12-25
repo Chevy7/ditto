@@ -7,7 +7,8 @@ import yaml
 from dishka import Provider, Scope, provide
 from pydantic import ValidationError
 
-from ditto_data.models.common import Dataset
+from ditto_data.catalog.metadata import default_dataset_metadata
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.config import DQSettings
 from ditto_data.quality.config_paths import (
@@ -17,10 +18,14 @@ from ditto_data.quality.config_paths import (
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.spec import DatasetRules, DQSpec
 
-_LAKE_V2_ONLY_DQ_DATASETS: frozenset[str] = frozenset(
+_EXTRA_DQ_DATASETS: frozenset[str] = frozenset(
     {"crypto_bar_daily", "futures_bar_daily"}
 )
-_KNOWN_DQ_DATASETS: frozenset[str] = frozenset(Dataset) | _LAKE_V2_ONLY_DQ_DATASETS
+_KNOWN_DQ_DATASETS: frozenset[str] = (
+    frozenset(default_dataset_metadata())
+    | frozenset(LAKE_DATASET_SPECS)
+    | _EXTRA_DQ_DATASETS
+)
 
 __all__ = ["QualityProvider"]
 

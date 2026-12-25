@@ -91,7 +91,6 @@ class BacktestAsgiEnv:
         for key, value in env_values.items():
             monkeypatch.setenv(key, value)
         monkeypatch.delenv("SQLITE_PATH", raising=False)
-        monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
         create_fresh_runtime(self.state)
         self._seed_base_runtime()

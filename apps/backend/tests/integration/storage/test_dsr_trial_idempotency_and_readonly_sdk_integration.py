@@ -107,7 +107,7 @@ def _seed_h2_workstation(root: Path, *, n_days: int = 70) -> list[date]:
         [
             InstrumentMasterRow(
                 instrument_id=100 + i,
-                ts_code=f"60000{i}.SH",
+                vendor_code=f"60000{i}.SH",
                 ticker=f"60000{i}",
                 name=f"测试股票{i}",
                 asset_class="stock",
@@ -689,7 +689,6 @@ def test_ops_reset_trial_counters_cli_confirmation_archive_and_atomic_clear(
     for env_var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(env_var, raising=False)
     _seed_h2_workstation(tmp_path, n_days=20)

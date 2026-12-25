@@ -52,7 +52,7 @@ def _build_chart_app(
     default_instruments = [
         InstrumentMasterRow(
             instrument_id=1000001,
-            ts_code="600519.SH",
+            vendor_code="600519.SH",
             ticker="600519",
             name="贵州茅台",
             asset_class="stock",
@@ -62,7 +62,7 @@ def _build_chart_app(
         ),
         InstrumentMasterRow(
             instrument_id=2000001,
-            ts_code="510300.SH",
+            vendor_code="510300.SH",
             ticker="510300",
             name="沪深300ETF",
             asset_class="etf",
@@ -181,7 +181,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
             assert [b["trade_date"] for b in data["bars"]] == ["2026-09-14"]
             assert data["latest_price_date"] == "2026-09-14"
             assert data["source_snapshot_ids"] == [version_id]
-            assert data["calendar_snapshot_ids"] == ["lake-v2:trading_calendar:SSE"]
+            assert data["calendar_snapshot_ids"] == ["lake:trading_calendar:SSE"]
 
             post_close = client.get(
                 "/api/v1/instruments/1000001/chart",
@@ -410,7 +410,7 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
     """Suspended days are not missing; unpriced open sessions trigger stale_reason."""
     szse_stock = InstrumentMasterRow(
         instrument_id=1000002,
-        ts_code="000001.SZ",
+        vendor_code="000001.SZ",
         ticker="000001",
         name="平安银行",
         asset_class="stock",
@@ -467,7 +467,7 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
             )
             assert resp.status_code == 200, resp.text
             data = resp.json()["data"]
-            assert data["calendar_snapshot_ids"] == ["lake-v2:trading_calendar:SZSE"]
+            assert data["calendar_snapshot_ids"] == ["lake:trading_calendar:SZSE"]
             assert data["missing_sessions"] == ["2026-09-09"]
             assert data["stale_reason"] == "missing_expected_session"
             week = data["bars"][0]["week"]
@@ -523,7 +523,7 @@ def test_chart_rejects_excessive_date_range_and_non_equity_asset(
     """Overly wide range or unsupported asset class fails closed with 422."""
     index_row = InstrumentMasterRow(
         instrument_id=3000001,
-        ts_code="000300.SH",
+        vendor_code="000300.SH",
         ticker="000300",
         name="沪深300",
         asset_class="index",

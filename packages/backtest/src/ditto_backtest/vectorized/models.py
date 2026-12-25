@@ -217,7 +217,7 @@ class VectorizedBacktestResult:
     total_turnover: float
     total_fees: float
     total_slippage: float
-    cost_drag_pct: float
+    cost_drag_rate: float
     blocked_buys: int
     blocked_sells: int
     adv_capped_orders: int

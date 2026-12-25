@@ -251,7 +251,7 @@ class TechnicalAnalysisFacade:
                 source_snapshots=(
                     DatasetSnapshot(
                         dataset_id=dataset_key,
-                        dataset_version="lake-v2",
+                        dataset_version="lake",
                         source_snapshot_ids=snapshot_ids,
                         created_at=request.publication_cutoff,
                     ),

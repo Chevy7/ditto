@@ -25,7 +25,6 @@ from ditto_platform.services.notification import (
     EmailSender,
     MacOSNotificationSender,
     NotificationSettings,
-    TemplateEngine,
 )
 from fastapi.testclient import TestClient
 
@@ -60,7 +59,7 @@ def _build_alerts_client(
     if email_to:
         senders.append(EmailSender(settings))
 
-    manager = AlertManager(TemplateEngine([tmp_path]), senders)
+    manager = AlertManager(senders)
     alert_service = TieredAlertService(
         catalog_store=store,
         transport=AlertManagerTransport(manager, platform_name="darwin"),

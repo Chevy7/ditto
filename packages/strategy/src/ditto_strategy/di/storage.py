@@ -152,7 +152,7 @@ class StrategyStorageProvider(Provider):
         )
 
     @provide
-    def strategy_spec_v3_store(
+    def strategy_spec_store(
         self,
         workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategySpecStore:
@@ -163,11 +163,11 @@ class StrategyStorageProvider(Provider):
         return store
 
     @provide
-    def screener_v2_store(
+    def screener_store(
         self,
         workstation_db: WorkstationDatabase,
     ) -> SQLiteScreenerStore:
-        """Provide Screener v2 watched filters & daily runs SQLite store."""
+        """Provide Screener watched filters & daily runs SQLite store."""
         store = SQLiteScreenerStore(
             workstation_db.pool, filters_pool=workstation_db.pool
         )
@@ -176,7 +176,7 @@ class StrategyStorageProvider(Provider):
         return store
 
     @provide
-    def eod_signal_v3_store(
+    def eod_signal_store(
         self,
         workstation_db: WorkstationDatabase,
     ) -> SQLiteEodSignalStore:
@@ -208,15 +208,15 @@ class StrategyStorageProvider(Provider):
             store.init_schema()
         return store
 
-    strategy_spec_v3_store_port = alias(
+    strategy_spec_store_port = alias(
         source=SQLiteStrategySpecStore,
         provides=StrategySpecStorePort,
     )
-    screener_v2_store_port = alias(
+    screener_store_port = alias(
         source=SQLiteScreenerStore,
         provides=ScreenerStorePort,
     )
-    eod_signal_v3_store_port = alias(
+    eod_signal_store_port = alias(
         source=SQLiteEodSignalStore,
         provides=EodSignalStorePort,
     )

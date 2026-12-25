@@ -37,7 +37,6 @@ from ditto_platform.services.notification import (
     EmailSender,
     MacOSNotificationSender,
     NotificationSettings,
-    TemplateEngine,
 )
 
 
@@ -71,16 +70,7 @@ def _make_alert_stack(
         email_from="ditto@example.test",
         email_to="ops@example.test",
     )
-    template_dir = (
-        Path(__file__).resolve().parents[3]
-        / "src"
-        / "ditto_apps"
-        / "registry"
-        / "infra"
-        / "notification_templates"
-    )
     manager = AlertManager(
-        TemplateEngine([template_dir]),
         [
             MacOSNotificationSender(
                 settings,
@@ -195,14 +185,14 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
                 ),
                 preopen_auction=lambda _d: (
                     PreopenAuctionAnomaly(
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         gap_atr=1.9,
                     ),
                 ),
                 corporate_events_3d=lambda _d: (
                     UpcomingCorporateEvent(
-                        ts_code="000001.SZ",
+                        ticker="000001.SZ",
                         name="平安银行",
                         event_type="dividend_ex_date",
                         event_date=date(2026, 6, 15),
@@ -211,7 +201,7 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
                 ),
                 intraday_stop_breaches=lambda _d: (
                     IntradayStopBreachCandidate(
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         last_price=1490.0,
                         stop_price=1500.0,
@@ -219,7 +209,7 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
                 ),
                 watchlist_breakouts=lambda _d: (
                     WatchlistBreakoutCandidate(
-                        ts_code="300750.SZ",
+                        ticker="300750.SZ",
                         name="宁德时代",
                         last_price=215.0,
                         entry_price=210.0,

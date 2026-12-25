@@ -85,33 +85,24 @@ def test_workstation_cli_env_overrides_and_alert_dispatch(
 
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.setenv("DITTO_WORKSTATION_SQLITE_PATH", str(workstation_db))
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("SQLITE_PATH", raising=False)
     assert ops_mod._resolve_workstation_state_root(None) == state_root.resolve()
     overrides = ops_mod._resolve_workstation_db_overrides(None)
     assert overrides is not None
     assert overrides["workstation"] == workstation_db
 
-    # Legacy DITTO_TRADING_SQLITE_PATH fallback still resolves to workstation.
-    legacy_trading_db = state_root / "legacy" / "trading.sqlite"
-    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.setenv("DITTO_TRADING_SQLITE_PATH", str(legacy_trading_db))
-    legacy_overrides = ops_mod._resolve_workstation_db_overrides(None)
-    assert legacy_overrides is not None
-    assert legacy_overrides["workstation"] == legacy_trading_db
-
-    sent: list[tuple[str, dict[str, object]]] = []
+    sent: list[tuple[str, str]] = []
 
     class _FakeAlerts:
         def __init__(self, *, fail: bool = False) -> None:
             self._fail = fail
 
-        def send_alert(
-            self, template: str, ctx: dict[str, object], *_a: object
+        def send_direct(
+            self, *, title: str, body: str, **_kw: object
         ) -> dict[str, bool]:
             if self._fail:
                 raise RuntimeError("smtp down")
-            sent.append((template, ctx))
+            sent.append((title, body))
             return {"webhook": True}
 
     class _FakeContainer:
@@ -130,7 +121,7 @@ def test_workstation_cli_env_overrides_and_alert_dispatch(
     ops_mod._dispatch_cli_backup_alert("Backup failed", "low space")
     assert c_ok.closed is True
     assert len(sent) == 1
-    assert sent[0][0] == "system_ops_alert"
+    assert sent[0] == ("[Ditto] Backup failed", "low space")
 
     c_fail = _FakeContainer(fail_send=True)
     monkeypatch.setattr(ops_mod, "make_app_container", lambda: c_fail)
@@ -162,7 +153,6 @@ def test_workstation_cli_backup_restore_and_error_paths(
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     runner = CliRunner()
 
@@ -244,7 +234,6 @@ def test_cli_backup_commands_honor_sqlite_path_override_without_decoy_db(
 
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv("SQLITE_PATH", str(custom_ws))
 
     runner = CliRunner()

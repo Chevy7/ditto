@@ -60,14 +60,13 @@ def test_app_container_binds_workstation_database_to_workstation_store(
     assert Path(location).resolve() == expected_ws
 
 
-def test_app_container_honors_explicit_trading_sqlite_override(
+def test_app_container_honors_explicit_workstation_sqlite_override(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     override = tmp_path / "acceptance" / "q4-account-acceptance.sqlite3"
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path / "default-data"))
-    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.setenv("DITTO_TRADING_SQLITE_PATH", str(override))
+    monkeypatch.setenv("DITTO_WORKSTATION_SQLITE_PATH", str(override))
 
     container = make_app_container()
     try:
@@ -125,7 +124,6 @@ def test_app_container_workstation_backup_honors_custom_workstation_path(
     custom_workstation = tmp_path / "external_ledger" / "custom-workstation.sqlite"
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.setenv("DITTO_WORKSTATION_SQLITE_PATH", str(custom_workstation))
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
     container = make_app_container()
@@ -180,7 +178,6 @@ def test_workstation_storage_skips_duplicate_executescript_ddl_after_migration(
     from ditto_portfolio.account_ledger import AccountEventJournalPort
 
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     container = make_app_container()
     try:
@@ -234,7 +231,6 @@ def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
             conn.commit()
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "lake_catalog")
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     usage = namedtuple("usage", "total used free")
     svc = WorkstationBackupService(
         ditto_backup_layout(state_root),
@@ -268,7 +264,6 @@ def test_v2_cli_backup_fails_closed_when_explicit_workstation_sqlite_path_missin
     assert not missing_workstation.exists()
 
     monkeypatch.setenv("DITTO_WORKSTATION_SQLITE_PATH", str(missing_workstation))
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
     # 1. CLI `ditto data backup` fails closed with WorkstationBackupError.
@@ -396,7 +391,6 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
     state_root = tmp_path / "workstation_root"
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
     now = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
@@ -521,7 +515,6 @@ def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
         "DITTO_DATA_ROOT",
         "DITTO_STATE_ROOT",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
         "SQLITE_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
@@ -547,7 +540,7 @@ def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
                 [
                     InstrumentMasterRow(
                         instrument_id=100001,
-                        ts_code="000001.SZ",
+                        vendor_code="000001.SZ",
                         ticker="000001",
                         name="平安银行",
                         asset_class="stock",
@@ -618,7 +611,6 @@ def test_standalone_get_data_providers_opens_v5_workstation_without_error(
     monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("SQLITE_PATH", raising=False)
 
     container = make_container(

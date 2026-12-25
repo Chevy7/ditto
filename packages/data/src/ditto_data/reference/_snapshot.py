@@ -111,7 +111,7 @@ def row_to_instrument(
         )
     return InstrumentMasterRow(
         instrument_id=int(row["instrument_id"]),
-        ts_code=str(row["vendor_code"]),
+        vendor_code=str(row["vendor_code"]),
         ticker=str(row["ticker"]),
         name=str(row["name"]),
         asset_class=coerce_asset_class(row["asset_class"]),
@@ -184,10 +184,10 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
         iid = int(r["instrument_id"])
         inst = row_to_instrument(r, etf_profiles.get(iid))
         instruments[iid] = inst
-        vendor_code_to_id[inst.ts_code] = iid
+        vendor_code_to_id[inst.vendor_code] = iid
         summaries[iid] = InstrumentSummary(
             instrument_id=inst.instrument_id,
-            vendor_code=inst.ts_code,
+            vendor_code=inst.vendor_code,
             ticker=inst.ticker,
             name=inst.name,
             asset_class=inst.asset_class,

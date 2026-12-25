@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Final
 
 __all__ = [
@@ -13,6 +14,7 @@ __all__ = [
     "REPAIR_WORKFLOW_DDL",
     "SIGNAL_EXECUTION_PLANS_DDL",
     "SIGNAL_VETOES_DDL",
+    "ensure_ledger_event_ticker_generated_column",
 ]
 
 EXECUTION_AUDIT_DDL: Final[str] = """
@@ -111,7 +113,10 @@ CREATE TABLE IF NOT EXISTS ledger_event (
         json_extract(payload_json, '$.instrument_id')
     ) STORED,
     ticker TEXT GENERATED ALWAYS AS (
-        json_extract(payload_json, '$.ts_code')
+        COALESCE(
+            json_extract(payload_json, '$.ticker'),
+            json_extract(payload_json, '$.ts_code')
+        )
     ) STORED,
     FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
     UNIQUE (account_id, idempotency_key)
@@ -336,3 +341,102 @@ EXECUTION_DDL: Final[str] = (
     + MARKET_WORKSPACE_DDL
     + SIGNAL_VETOES_DDL
 )
+
+_LEDGER_EVENT_REBUILD_DDL: Final[str] = """
+CREATE TABLE _ledger_event_z4_rebuild (
+    event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    account_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    event_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    trade_date TEXT GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.trade_date')
+    ) STORED,
+    event_type TEXT GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.event_type')
+    ) STORED,
+    instrument_id INTEGER GENERATED ALWAYS AS (
+        json_extract(payload_json, '$.instrument_id')
+    ) STORED,
+    ticker TEXT GENERATED ALWAYS AS (
+        COALESCE(
+            json_extract(payload_json, '$.ticker'),
+            json_extract(payload_json, '$.ts_code')
+        )
+    ) STORED,
+    FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
+    UNIQUE (account_id, idempotency_key)
+) STRICT;
+"""
+
+
+def ensure_ledger_event_ticker_generated_column(conn: sqlite3.Connection) -> bool:
+    """Upgrade pre-Z4 v8 ``ledger_event`` generated ``ticker`` column in place."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ledger_event'"
+    ).fetchone()
+    if row is None or "$.ticker" in str(row[0]):
+        return False
+    prev_seq_row = conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'ledger_event'"
+    ).fetchone()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executescript(_LEDGER_EVENT_REBUILD_DDL)
+            conn.execute(
+                """
+                INSERT INTO _ledger_event_z4_rebuild (
+                    event_seq, event_id, account_id, idempotency_key,
+                    event_hash, payload_json
+                )
+                SELECT
+                    event_seq, event_id, account_id, idempotency_key,
+                    event_hash, payload_json
+                FROM ledger_event
+                ORDER BY event_seq ASC
+                """
+            )
+            conn.execute("DROP TABLE ledger_event")
+            conn.execute("ALTER TABLE _ledger_event_z4_rebuild RENAME TO ledger_event")
+            if prev_seq_row is not None and prev_seq_row[0] is not None:
+                conn.execute(
+                    """
+                    UPDATE sqlite_sequence
+                    SET seq = MAX(seq, ?)
+                    WHERE name = 'ledger_event'
+                    """,
+                    (int(prev_seq_row[0]),),
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_seq "
+                "ON ledger_event(account_id, event_seq)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_trade_date "
+                "ON ledger_event(account_id, trade_date, event_seq)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_instrument "
+                "ON ledger_event(account_id, instrument_id, trade_date)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_event_account_type "
+                "ON ledger_event(account_id, event_type, trade_date)"
+            )
+            fk_issues = conn.execute(
+                "PRAGMA foreign_key_check(ledger_event)"
+            ).fetchall()
+            if fk_issues:
+                msg = f"ledger_event foreign_key_check failed: {fk_issues}"
+                raise sqlite3.IntegrityError(msg)
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return True

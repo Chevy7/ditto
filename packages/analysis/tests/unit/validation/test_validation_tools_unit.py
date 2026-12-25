@@ -67,8 +67,8 @@ class TestWalkForwardSplitter:
                 test_end=sp.test_end,
                 in_sample_sharpe=1.5,
                 out_of_sample_sharpe=0.9 if sp.fold_index % 2 == 0 else 0.6,
-                out_of_sample_annual_return_pct=12.0,
-                out_of_sample_max_drawdown_pct=-6.0,
+                out_of_sample_annual_return_rate=0.12,
+                out_of_sample_max_drawdown_rate=-0.06,
                 best_params={"window": 20},
             )
             for sp in splits
@@ -81,7 +81,7 @@ class TestWalkForwardSplitter:
         assert summary.is_oos_sharpe_ratio == pytest.approx(
             summary.oos_sharpe_mean / 1.5
         )
-        assert summary.combined_oos_return_pct > 0.0
+        assert summary.combined_oos_return_rate > 0.0
         assert summary.combined_oos_sharpe > 0.0
 
 
@@ -218,8 +218,8 @@ class TestCscvPbo:
                     test_end="2024-09-01",
                     in_sample_sharpe=1.2,
                     out_of_sample_sharpe=0.8,
-                    out_of_sample_annual_return_pct=10.0,
-                    out_of_sample_max_drawdown_pct=-4.0,
+                    out_of_sample_annual_return_rate=0.10,
+                    out_of_sample_max_drawdown_rate=-0.04,
                     best_params={"top_k": 10},
                 )
             ],

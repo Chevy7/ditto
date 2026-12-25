@@ -226,7 +226,7 @@ def test_g5b2_doctor_8_checks_intervals_invariants_and_reference_fk(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -412,7 +412,7 @@ def test_doctor_intervals_check_handles_multi_taxonomy_and_catches_same_taxonomy
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -767,7 +767,7 @@ def test_scd2_fetchers_preserve_historical_name_and_emit_exit_transitions(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="示例股份",
                 asset_class="stock",
@@ -775,7 +775,7 @@ def test_scd2_fetchers_preserve_historical_name_and_emit_exit_transitions(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="正常股份",
                 asset_class="stock",
@@ -973,7 +973,7 @@ def test_fetch_ref_industry_member_materializes_sw2014_sw2021_and_sw_pit(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1071,7 +1071,7 @@ def test_security_status_stock_st_exit_and_empty_fallback(tmp_path: Path) -> Non
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1080,7 +1080,7 @@ def test_security_status_stock_st_exit_and_empty_fallback(tmp_path: Path) -> Non
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="*ST示例",
                 asset_class="stock",
@@ -1192,7 +1192,7 @@ def test_batch_refetch_helpers_and_runtime_interval_loaders(
         [
             InstrumentMasterRow(
                 instrument_id=10,
-                ts_code="IF",
+                vendor_code="IF",
                 ticker="IF",
                 name="IF Futures",
                 asset_class="futures",

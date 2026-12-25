@@ -115,7 +115,7 @@ def _build_fixture_instruments(clean: pl.DataFrame) -> list[InstrumentMasterRow]
         instruments.append(
             InstrumentMasterRow(
                 instrument_id=iid,
-                ts_code=candidate,
+                vendor_code=candidate,
                 ticker=candidate.split(".")[0],
                 name=f"Fixture {iid}",
                 asset_class="stock",

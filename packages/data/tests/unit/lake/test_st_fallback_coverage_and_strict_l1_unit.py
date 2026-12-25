@@ -46,7 +46,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600001.SH",
+                vendor_code="600001.SH",
                 ticker="600001",
                 name="正常名",
                 asset_class="stock",
@@ -58,7 +58,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600002.SH",
+                vendor_code="600002.SH",
                 ticker="600002",
                 name="正常名二",
                 asset_class="stock",
@@ -342,7 +342,7 @@ def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_
         [
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="600999.SH",
+                vendor_code="600999.SH",
                 ticker="600999",
                 name="新股测试",
                 asset_class="stock",

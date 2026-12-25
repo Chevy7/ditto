@@ -107,7 +107,7 @@ def seed_instruments(
         rows.append(
             InstrumentMasterRow(
                 instrument_id=iid,
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ticker,
                 name=f"Inst {iid}",
                 asset_class=asset_class,

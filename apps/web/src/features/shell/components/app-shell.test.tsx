@@ -1,5 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetCompatibilityStateForTests, verifyBackendCompatibility } from "@/api/bootstrap";
+import { CONTRACT_MISMATCH_BANNER_MESSAGE } from "@/api/compatibility";
+import type { ApiClient } from "@/api/transport";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useUIPreferences } from "../stores/ui-preferences-store";
 import { WorkspaceShell } from "./workspace-shell";
@@ -72,6 +75,10 @@ describe("WorkspaceShell (V15 52px rail + 44px topbar + 28px status bar)", () =>
 		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
+	afterEach(() => {
+		resetCompatibilityStateForTests();
+	});
+
 	it("renders optional timeTravelBanner inside main viewport and overlays slot", () => {
 		render(
 			<WorkspaceShell
@@ -83,5 +90,32 @@ describe("WorkspaceShell (V15 52px rail + 44px topbar + 28px status bar)", () =>
 		);
 		expect(screen.getByTestId("time-travel-banner")).toHaveTextContent("历史时点视图");
 		expect(screen.getByTestId("shell-overlays")).toBeInTheDocument();
+	});
+
+	it("renders the top-bar contract-version-mismatch-banner when apiContractSha256 drifts", async () => {
+		const get = vi.fn().mockResolvedValue({
+			status: "running",
+			version: "0.1.0",
+			product_version: "0.1.0",
+			git_sha: "a".repeat(40),
+			api_contract_version: "v1",
+			api_contract_sha256: "f".repeat(64),
+			environment: "development",
+			features: { data_collection: true, data_validation: true, backtest: true, trading: true },
+			observability: { level: "INFO", structured: true },
+		});
+		await verifyBackendCompatibility({
+			build: {
+				productVersion: "0.1.0",
+				gitSha: "a".repeat(40),
+				apiContractVersion: "v1",
+				apiContractSha256: "b".repeat(64),
+			},
+			client: { get: get as ApiClient["get"] },
+		});
+		render(<WorkspaceShell>Content</WorkspaceShell>);
+		const banner = screen.getByTestId("contract-version-mismatch-banner");
+		expect(banner).toHaveTextContent(CONTRACT_MISMATCH_BANNER_MESSAGE);
+		expect(screen.getByRole("button", { name: "立即刷新" })).toBeInTheDocument();
 	});
 });

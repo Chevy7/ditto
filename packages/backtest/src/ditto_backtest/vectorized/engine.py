@@ -665,7 +665,7 @@ def _compute_metrics(
 
     avg_nav = float(np.mean(nav_arr))
     total_turnover = float(total_notional / avg_nav) if avg_nav > _ZERO_TOL else 0.0
-    cost_drag_pct = float((total_fees + total_slippage) / initial_cash * 100.0)
+    cost_drag_rate = float((total_fees + total_slippage) / initial_cash)
     return (
         total_ret,
         ann_ret,
@@ -674,7 +674,7 @@ def _compute_metrics(
         max_dd,
         calmar,
         total_turnover,
-        cost_drag_pct,
+        cost_drag_rate,
         daily_rets,
     )
 
@@ -987,7 +987,7 @@ class VectorizedBacktestEngine:
                 total_turnover=0.0,
                 total_fees=0.0,
                 total_slippage=0.0,
-                cost_drag_pct=0.0,
+                cost_drag_rate=0.0,
                 blocked_buys=0,
                 blocked_sells=0,
                 adv_capped_orders=0,
@@ -1111,7 +1111,7 @@ class VectorizedBacktestEngine:
             max_dd,
             calmar,
             total_turnover,
-            cost_drag_pct,
+            cost_drag_rate,
             daily_rets,
         ) = _compute_metrics(
             nav_arr,
@@ -1133,7 +1133,7 @@ class VectorizedBacktestEngine:
             total_turnover=total_turnover,
             total_fees=state.total_fees,
             total_slippage=state.total_slippage,
-            cost_drag_pct=cost_drag_pct,
+            cost_drag_rate=cost_drag_rate,
             blocked_buys=state.blocked_buys,
             blocked_sells=state.blocked_sells,
             adv_capped_orders=state.adv_capped,

@@ -102,10 +102,10 @@ def derive_yearly_performance(
                 "year": year,
                 "start_nav": round(anchor, 6),
                 "end_nav": round(end_nav, 6),
-                "period_return_pct": round((end_nav / anchor - 1.0) * 100.0, 6)
+                "period_return_rate": round(end_nav / anchor - 1.0, 8)
                 if anchor != 0
                 else 0.0,
-                "max_drawdown_pct": round(max_drawdown * 100.0, 6),
+                "max_drawdown_rate": round(max_drawdown, 8),
                 "trade_count": fill_count.get(year, 0),
                 "total_fees": round(fill_fees.get(year, 0.0), 2),
             }

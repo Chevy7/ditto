@@ -131,7 +131,7 @@ describe("useLiveQuotes and useTodayLivePulse", () => {
 						items: [
 							{
 								instrument_id: 2,
-								ts_code: "510300.SH",
+								ticker: "510300.SH",
 								name: "沪深300ETF",
 								last_price: 4.12,
 								pre_close: 4.08,

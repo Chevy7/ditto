@@ -68,7 +68,7 @@ def test_reviewed_halt_factor_revision_keeps_mark_and_checks_distributions():
         commission_rate=0,
         start="2026-11-20",
         end="2026-11-23",
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     row = {
         "trade_date": "2026-11-23",
@@ -107,7 +107,7 @@ def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
         commission_rate=0.0003,
         start="2023-06-12",
         end="2023-06-20",
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     row = {
         "trade_date": "2023-06-14",
@@ -150,7 +150,7 @@ def test_latest_verified_stock_session_applies_only_to_historical_stock_rules():
         commission_rate=0.001,
         start="2026-11-06",
         end="2026-11-06",
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     assert (
         ordinary_equity_rules(
@@ -158,7 +158,7 @@ def test_latest_verified_stock_session_applies_only_to_historical_stock_rules():
             commission_rate=0.001,
             start="2026-11-09",
             end="2026-11-18",
-            historical_reconstruction=True,
+            dated_stock_history=True,
         )
         == expected
     )
@@ -168,7 +168,7 @@ def test_latest_verified_stock_session_applies_only_to_historical_stock_rules():
             commission_rate=0.001,
             start="2026-11-19",
             end="2026-11-20",
-            historical_reconstruction=True,
+            dated_stock_history=True,
         )
         == expected
     )
@@ -315,7 +315,7 @@ def test_historical_etfs_require_retained_declarations_even_for_legacy_whitelist
                 commission_rate=0.0003,
                 start=start,
                 end=end,
-                historical_reconstruction=True,
+                dated_stock_history=True,
             )
 
 
@@ -334,7 +334,7 @@ def test_historical_exit_fact_inside_window_keeps_rules() -> None:
         commission_rate=0.001,
         start="2017-07-03",
         end="2017-07-10",
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     assert definition.delisting_date == "2017-07-07"
     assert rule.settlement_cycle == 1
@@ -665,7 +665,7 @@ def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions()
         commission_rate=0.0003,
         start="2019-05-10",
         end="2019-05-14",
-        historical_reconstruction=True,
+        dated_stock_history=True,
     )
     row = {
         "trade_date": "2019-05-13",

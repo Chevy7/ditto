@@ -1,10 +1,11 @@
 import {
-	getCoreRowModel,
-	getSortedRowModel,
-	type LegacyColumnDef,
-	type LegacyRow,
-	useLegacyTable,
-} from "@tanstack/react-table/legacy";
+	type ColumnDef,
+	createSortedRowModel,
+	type Row,
+	rowSortingFeature,
+	tableFeatures,
+	useTable,
+} from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -62,6 +63,12 @@ const DEFAULT_VIRTUALIZE_THRESHOLD = 80;
 const FALLBACK_ROW_HEIGHT_PX = 42;
 const DEFAULT_EXPANDED_ROW_HEIGHT_PX = 120;
 const VIRTUAL_OVERSCAN = 10;
+
+const DITTO_TABLE_FEATURES = tableFeatures({
+	rowSortingFeature,
+	sortedRowModel: createSortedRowModel(),
+});
+type DittoTableFeatures = typeof DITTO_TABLE_FEATURES;
 
 function parseCssLengthToPx(raw: string, rootFontPx: number): number | null {
 	const trimmed = raw.trim();
@@ -210,7 +217,7 @@ export function DittoTable<T extends object>({
 	);
 
 	// Build `@tanstack/react-table` column definitions with deterministic `nullsLast` sorting.
-	const tanstackColumns = useMemo<LegacyColumnDef<T, unknown>[]>(
+	const tanstackColumns = useMemo<ColumnDef<DittoTableFeatures, T, unknown>[]>(
 		() =>
 			columns.map((col) => ({
 				id: col.id,
@@ -221,7 +228,7 @@ export function DittoTable<T extends object>({
 					const raw = col.accessor ? col.accessor(row) : col.sortKey !== undefined ? row[col.sortKey] : null;
 					return isNullishSortValue(raw) ? undefined : raw;
 				},
-				sortingFn: (rowA: LegacyRow<T>, rowB: LegacyRow<T>, columnId: string) => {
+				sortFn: (rowA: Row<DittoTableFeatures, T>, rowB: Row<DittoTableFeatures, T>, columnId: string) => {
 					const a = rowA.getValue(columnId);
 					const b = rowB.getValue(columnId);
 					const aNull = isNullishSortValue(a);
@@ -243,15 +250,14 @@ export function DittoTable<T extends object>({
 		}));
 	}, [prefs.sort, prefs.sorts]);
 
-	const table = useLegacyTable<T>({
+	const table = useTable({
+		features: DITTO_TABLE_FEATURES,
 		data: rows as T[],
 		columns: tanstackColumns,
 		getRowId: (row) => getRowKey(row),
 		state: {
 			sorting: tanstackSorting,
 		},
-		getCoreRowModel: getCoreRowModel(),
-		getSortedRowModel: getSortedRowModel(),
 		manualSorting: false,
 	});
 

@@ -218,14 +218,10 @@ class QualityBatchCoordinator:
         issues: tuple[DQIssue, ...],
     ) -> None:
         try:
-            self._alert_manager.send_alert(
-                template="dq_failure",
-                context={
-                    "dataset": "batch",
-                    "trade_date": trade_date,
-                    "failed_rules": [issue.rule_name for issue in issues],
-                    "error_count": len(issues),
-                },
+            failed_rules = ", ".join(issue.rule_name for issue in issues)
+            self._alert_manager.send_direct(
+                title=f"[Ditto DQ] batch ({trade_date})",
+                body=f"Failed rules ({len(issues)}): {failed_rules}",
                 level=NotificationLevel.ERROR,
             )
         except Exception as error:

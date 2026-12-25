@@ -32,6 +32,7 @@ from ditto_data.sources.protocols import (
     TwelveDataClientPort,
     YahooChartClientPort,
 )
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -288,7 +289,7 @@ def _fetch_single_fxcm_series(
             _FX_DAILY_FIELDS,
             start_date=fetch_start,
             end_date=end_date,
-            extra_params={"ts_code": raw_code},
+            extra_params=tushare_code_params(raw_code),
         )
     except (
         SourceAuthenticationError,
@@ -300,14 +301,14 @@ def _fetch_single_fxcm_series(
         logger.info(
             "Tushare fx_daily permission denied; falling back to next source",
             event="fx_daily_permission_denied",
-            ts_code=raw_code,
+            ticker=raw_code,
         )
         return None
     except DataSourceError as exc:
         logger.warning(
             "Tushare fx_daily fetch failed; falling back to next source",
             event="fx_daily_fetch_fallback",
-            ts_code=raw_code,
+            ticker=raw_code,
             error=failure_detail(exc),
         )
         return None
@@ -437,7 +438,7 @@ def _fetch_sge_spot_series(
             _SGE_DAILY_FIELDS,
             start_date=fetch_start,
             end_date=end_date,
-            extra_params={"ts_code": sge_code},
+            extra_params=tushare_code_params(sge_code),
         )
     except (
         SourceAuthenticationError,
@@ -449,7 +450,7 @@ def _fetch_sge_spot_series(
         logger.info(
             "Tushare sge_daily permission denied; skipping SGE spot contract",
             event="sge_daily_permission_denied",
-            ts_code=sge_code,
+            ticker=sge_code,
         )
         return None
     except DataSourceError as exc:
@@ -457,13 +458,13 @@ def _fetch_sge_spot_series(
             logger.info(
                 "Tushare sge_daily permission denied; skipping SGE spot contract",
                 event="sge_daily_permission_denied",
-                ts_code=sge_code,
+                ticker=sge_code,
             )
             return None
         logger.warning(
             "Tushare sge_daily fetch failed; continuing with remaining spot metals",
             event="sge_daily_fetch_failed",
-            ts_code=sge_code,
+            ticker=sge_code,
             error=failure_detail(exc),
         )
         return None

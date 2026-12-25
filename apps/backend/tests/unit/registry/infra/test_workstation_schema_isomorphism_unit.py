@@ -34,7 +34,7 @@ from ditto_application.processes.alerts.preferences_store import (
     AlertPreferencesStorePort,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.infra.risk_persistence import initialize_r4_risk_schema
+from ditto_apps.registry.infra.risk_persistence import initialize_risk_schema
 from ditto_apps.registry.infra.workstation_storage import initialize_workstation_storage
 from ditto_execution._schema import EXECUTION_DDL
 from ditto_features.storage.sqlite.schema import (
@@ -189,7 +189,7 @@ def _collect_domain_memory_tables() -> dict[str, tuple[str, dict[str, Any]]]:
     # R4 risk persistence DDL
     risk_conn = sqlite3.connect(":memory:")
     try:
-        initialize_r4_risk_schema(risk_conn)
+        initialize_risk_schema(risk_conn)
         for tbl in ("risk_event", "risk_state_snapshot", "daily_risk_report"):
             snapshots[tbl] = (
                 "ditto_apps.registry.infra.risk_persistence",
@@ -308,7 +308,6 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
     monkeypatch.setenv("DITTO_DATA_ROOT", str(tmp_path))
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     container = make_app_container()
     try:

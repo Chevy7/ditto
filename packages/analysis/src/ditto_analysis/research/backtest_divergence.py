@@ -55,7 +55,7 @@ class DailyHoldingImpactInput:
     symbol: str | None
     name: str | None
     return_impact_pp: float
-    weight_diff_pct: float = 0.0
+    weight_diff: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +86,7 @@ class Post5dImpactContributor:
     symbol: str | None
     name: str | None
     impact_pp: float
-    weight_diff_pct: float
+    weight_diff: float
     window_start_date: str
     window_end_date: str
     includes_divergence_day: bool = False
@@ -99,8 +99,8 @@ class DivergencePointSeriesItem:
     trade_date: str
     baseline_nav: float
     variant_nav: float
-    baseline_daily_return_pct: float
-    variant_daily_return_pct: float
+    baseline_daily_return_rate: float
+    variant_daily_return_rate: float
     daily_return_diff_pp: float
     cumulative_gap_pp: float
 
@@ -149,7 +149,7 @@ def _aggregate_holding_impacts(
             continue
         iid = row.instrument_id
         agg_pp[iid] = agg_pp.get(iid, 0.0) + row.return_impact_pp
-        agg_w[iid] = agg_w.get(iid, 0.0) + row.weight_diff_pct
+        agg_w[iid] = agg_w.get(iid, 0.0) + row.weight_diff
         meta.setdefault(iid, (row.symbol, row.name))
     return agg_pp, agg_w, meta
 
@@ -204,7 +204,7 @@ def _derive_post_5d_contributors(
             symbol=meta[iid][0],
             name=meta[iid][1],
             impact_pp=round(impact_pp, 6),
-            weight_diff_pct=round(agg_w.get(iid, 0.0), 6),
+            weight_diff=round(agg_w.get(iid, 0.0), 8),
             window_start_date=post_dates[0],
             window_end_date=post_dates[-1],
             includes_divergence_day=False,
@@ -230,14 +230,14 @@ def _build_aligned_series(
         b_cur = base_map[dt]
         v_cur = var_map[dt]
         if idx == 0:
-            b_ret = 0.0
-            v_ret = 0.0
+            b_ret_rate = 0.0
+            v_ret_rate = 0.0
         else:
             b_prev = base_map[common_dates[idx - 1]]
             v_prev = var_map[common_dates[idx - 1]]
-            b_ret = ((b_cur - b_prev) / b_prev) * 100.0 if b_prev > 0.0 else 0.0
-            v_ret = ((v_cur - v_prev) / v_prev) * 100.0 if v_prev > 0.0 else 0.0
-        diff_pp = v_ret - b_ret
+            b_ret_rate = ((b_cur - b_prev) / b_prev) if b_prev > 0.0 else 0.0
+            v_ret_rate = ((v_cur - v_prev) / v_prev) if v_prev > 0.0 else 0.0
+        diff_pp = (v_ret_rate - b_ret_rate) * 100.0
         b_cum = ((b_cur / b0) - 1.0) * 100.0 if b0 > 0.0 else 0.0
         v_cum = ((v_cur / v0) - 1.0) * 100.0 if v0 > 0.0 else 0.0
         if first_div_idx is None and abs(diff_pp) >= significance_threshold_pp:
@@ -247,8 +247,8 @@ def _build_aligned_series(
                 trade_date=dt,
                 baseline_nav=round(b_cur, 6),
                 variant_nav=round(v_cur, 6),
-                baseline_daily_return_pct=round(b_ret, 6),
-                variant_daily_return_pct=round(v_ret, 6),
+                baseline_daily_return_rate=round(b_ret_rate, 8),
+                variant_daily_return_rate=round(v_ret_rate, 8),
                 daily_return_diff_pp=round(diff_pp, 6),
                 cumulative_gap_pp=round(v_cum - b_cum, 6),
             )

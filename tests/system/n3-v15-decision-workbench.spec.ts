@@ -10,7 +10,6 @@ const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
 const MAOTAI_ID = 100001;
 const HALT_ID = 100004;
 const QDII_ETF_ID = 200001;
-const WATCHLIST_STORAGE_KEY = "ditto.market-watchlist.v1";
 
 /** Single-source 17 authoritative V15 production routes (shared with audit-route-coverage & Vitest). */
 const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] =
@@ -296,7 +295,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("3. Stage N3B (T04-T05 + T11): /markets/calendar 3-source & personal CRUD reload, SQLite Watchlist import-legacy, Screener RankCrossingPlot locked K1/K2 bounding-box, Chart dual-object switch & Focus Mode F + Esc unwind", async ({
+	test("3. Stage N3B (T04-T05 + T11): /markets/calendar 3-source & personal CRUD reload, SQLite Watchlist persistence, Screener RankCrossingPlot locked K1/K2 bounding-box, Chart dual-object switch & Focus Mode F + Esc unwind", async ({
 		page,
 	}) => {
 		test.setTimeout(90_000);
@@ -351,15 +350,18 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(eventList).not.toContainText("N3B 调仓复查日（已修订）");
 
-		// 2. SQLite Watchlist import-legacy from localStorage + QDII T+1 + synced plan progress + reload persistence
-		await page.evaluate(
-			([k, v]: [string, string]) => window.localStorage.setItem(k, v),
-			[WATCHLIST_STORAGE_KEY, JSON.stringify([MAOTAI_ID, QDII_ETF_ID])] as [string, string],
-		);
+		// 2. SQLite Watchlist persistence + QDII T+1 + synced plan progress + reload persistence
+		const seedWl = await page.request.put(`${apiOrigin}/api/v1/markets/watchlist/items`, {
+			headers: API_HEADERS,
+			data: {
+				items: [
+					{ instrument_id: MAOTAI_ID, sort_order: 0 },
+					{ instrument_id: QDII_ETF_ID, sort_order: 1 },
+				],
+			},
+		});
+		expect(seedWl.status()).toBe(200);
 		await page.goto(`${webOrigin}/markets/watchlist`, { waitUntil: "networkidle" });
-		await expect
-			.poll(async () => page.evaluate((k: string) => window.localStorage.getItem(k), WATCHLIST_STORAGE_KEY))
-			.toBeNull();
 		await expect(page.getByTestId(`watchlist-plan-progress-${MAOTAI_ID}`)).toContainText(
 			"已登记 400 / 700 股 · 余 300 股",
 		);

@@ -147,7 +147,7 @@ def compute_aggregated_trade_statistics(
 
     best = max(net_pnls)
     worst = min(net_pnls)
-    avg_ret = sum(return_pcts) / total
+    avg_ret = (sum(return_pcts) / total) / 100.0
 
     return AggregatedTradeStatistics(
         total_trades=total,
@@ -166,7 +166,7 @@ def compute_aggregated_trade_statistics(
         median_holding_days=median_hold,
         best_trade=best,
         worst_trade=worst,
-        avg_trade_return_pct=avg_ret,
+        avg_trade_return_rate=avg_ret,
     )
 
 
@@ -189,7 +189,7 @@ def empty_aggregated_trade_statistics() -> AggregatedTradeStatistics:
         median_holding_days=0.0,
         best_trade=0.0,
         worst_trade=0.0,
-        avg_trade_return_pct=0.0,
+        avg_trade_return_rate=0.0,
     )
 
 

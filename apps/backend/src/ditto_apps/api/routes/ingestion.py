@@ -91,7 +91,7 @@ def _build_lake_close_readiness(
                     else "TARGET_ROWS_MISSING"
                 ),
                 snapshot_id=(
-                    f"lake-v2:{ds_key}:gen-{entry.lake_generation_id}"
+                    f"lake:{ds_key}:gen-{entry.lake_generation_id}"
                     if entry is not None and entry.lake_generation_id > 0
                     else None
                 ),

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
-import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
@@ -156,7 +155,6 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const [startDate, setStartDate] = useState(() => shiftIsoDays(clockAsOfDate, -30));
 	const [endDate, setEndDate] = useState(() => clockAsOfDate);
-	const [includeExperimental, setIncludeExperimental] = useState(true);
 
 	useEffect(() => {
 		setEndDate(clockAsOfDate);
@@ -172,7 +170,6 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 	const query = useCapitalProfile(id, {
 		startDate: effectiveStartDate,
 		endDate: effectiveEndDate,
-		allowExperimental: includeExperimental,
 	});
 	const profile = query.data as CapitalProfile | undefined;
 	const seatOccurrences = new Map<string, number>();
@@ -205,18 +202,12 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					</span>
 					<button
 						type="button"
-						disabled={query.isFetching || !includeExperimental || notApplicable}
+						disabled={query.isFetching || notApplicable}
 						onClick={() => void query.refetch()}
 						className="rounded-md border border-(--color-border-primary) px-2 py-1 disabled:opacity-50"
 					>
 						刷新资金画像
 					</button>
-					<DittoCheckbox
-						checked={includeExperimental}
-						onCheckedChange={setIncludeExperimental}
-						testId="capital-experimental-toggle"
-						label="含实验性资金数据"
-					/>
 					<div className="grid gap-1">
 						<span>开始日期</span>
 						<DittoDateInput
@@ -278,12 +269,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 						</div>
 					</div>
 				)}
-				{!notApplicable && !includeExperimental && (
-					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-experimental-required">
-						勾选「含 experimental 数据」后展示资金画像。
-					</p>
-				)}
-				{!notApplicable && includeExperimental && query.isLoading && (
+				{!notApplicable && query.isLoading && (
 					<p className="p-3 text-xs text-(--color-foreground-tertiary)">读取资金画像中</p>
 				)}
 				{query.isError && (
@@ -291,7 +277,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 						资金画像不可用：{describeApiError(query.error)}
 					</p>
 				)}
-				{!notApplicable && includeExperimental && profile && (
+				{!notApplicable && profile && (
 					<div className="flex flex-wrap">
 						<BlockShell
 							title="逐日资金流"

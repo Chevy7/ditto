@@ -226,11 +226,11 @@ def _parse_qt_quote(
     amount_cny = max(0.0, _parse_qt_float(fields[_QT_IDX_AMOUNT_WAN]) * _WAN_TO_CNY)
     raw_chg = fields[_QT_IDX_CHANGE_PCT].strip()
     if raw_chg:
-        chg_pct: float | None = _parse_qt_float(raw_chg)
+        chg_rate: float | None = round(_parse_qt_float(raw_chg) / 100.0, 8)
     elif pre_close > 0.0 and last_price > 0.0:
-        chg_pct = round((last_price - pre_close) / pre_close * 100.0, 2)
+        chg_rate = round((last_price - pre_close) / pre_close, 6)
     else:
-        chg_pct = None
+        chg_rate = None
     return LiveBatchQuote(
         symbol=canonical,
         last_price=last_price,
@@ -238,7 +238,7 @@ def _parse_qt_quote(
         open_price=open_price,
         high_price=high_price,
         low_price=low_price,
-        change_pct=chg_pct,
+        change_rate=chg_rate,
         volume_shares=volume_shares,
         amount_cny=amount_cny,
         inside_dish_shares=inside_shares,

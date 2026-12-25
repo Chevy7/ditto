@@ -59,7 +59,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -71,7 +71,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=10,
-                ts_code="511990.SH",
+                vendor_code="511990.SH",
                 ticker="511990",
                 name="华宝添益",
                 asset_class="etf",
@@ -87,7 +87,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
             ),
             InstrumentMasterRow(
                 instrument_id=11,
-                ts_code="511880.SH",
+                vendor_code="511880.SH",
                 ticker="511880",
                 name="银华日利",
                 asset_class="etf",

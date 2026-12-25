@@ -365,7 +365,7 @@ def test_statement_parser_symbol_resolver_and_op_classification(
         [
             InstrumentMasterRow(
                 instrument_id=501,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",

@@ -57,7 +57,7 @@ def _body() -> TechnicalAnalysisRequest:
         ticker="600519.SH",
         as_of_date=date(2026, 8, 31),
         phase="POST_CLOSE",
-        source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
+        source_snapshot_ids=("lake:eq_bars_daily:gen-1",),
         spec=TechnicalAnalysisSpecRequest(
             spec_id="technical-core",
             spec_version="1",
@@ -84,7 +84,7 @@ def test_request_contract_accepts_json_arrays_emitted_by_openapi_clients() -> No
 
     decoded = TechnicalAnalysisRequest.model_validate(payload)
 
-    assert decoded.source_snapshot_ids == ("lake-v2:eq_bars_daily:gen-1",)
+    assert decoded.source_snapshot_ids == ("lake:eq_bars_daily:gen-1",)
     assert decoded.spec.timeframes == ("daily",)
 
 
@@ -94,7 +94,7 @@ async def _inline(function: Callable[..., object], /, *args, **kwargs):
 
 def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.version_id.return_value = "lake-v2:eq_bars_daily:gen-1"
+    lake_market.version_id.return_value = "lake:eq_bars_daily:gen-1"
     facade = TechnicalAnalysisFacade(
         lake_market=lake_market,
         query=TechnicalAnalysisQueryService(_Source(), TechnicalAnalysisService()),
@@ -121,6 +121,6 @@ def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> Non
 
     assert response.data.instrument_id == InstrumentId(600519)
     assert response.data.selection_run_id == "selection-run:sha256:a"
-    assert response.data.source_snapshot_ids == ("lake-v2:eq_bars_daily:gen-1",)
+    assert response.data.source_snapshot_ids == ("lake:eq_bars_daily:gen-1",)
     assert {item.name for item in response.data.readings} >= {"rsi", "macd", "atr"}
     assert response.data.levels

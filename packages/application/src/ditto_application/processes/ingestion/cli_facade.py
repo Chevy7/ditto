@@ -44,6 +44,9 @@ from ditto_data.services.lake_runtime import (
     shared_tushare_wave_client,
 )
 from ditto_data.services.lake_runtime import (
+    probe_tushare_points as _data_probe_tushare_points,
+)
+from ditto_data.services.lake_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
 from ditto_data.sources.protocols import (
@@ -63,11 +66,22 @@ __all__ = [
     "HealHolesOptions",
     "LakeCliCredentials",
     "build_cli_services",
+    "probe_tushare_points",
     "run_cli_bootstrap",
     "run_cli_core_backup",
     "run_cli_heal_holes",
     "run_readonly_proxy_probe",
 ]
+
+
+def probe_tushare_points(
+    token: str,
+    *,
+    transport: object | None = None,
+    timeout: float = 8.0,
+) -> tuple[int | None, str | None]:
+    """Delegate Tushare points tier probe to the Tushare source adapter."""
+    return _data_probe_tushare_points(token, transport=transport, timeout=timeout)
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,7 +213,6 @@ def _assemble_cli_services(
     state_root: Path,
     credentials: LakeCliCredentials | None = None,
     workstation_sqlite_path: Path | None = None,
-    trading_sqlite_path: Path | None = None,
     enabled_dbs: Sequence[str] | None = None,
 ) -> tuple[
     Path,
@@ -217,7 +230,7 @@ def _assemble_cli_services(
         lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
         cn_bond_provider=cn_bond_provider,
     )
-    resolved_ws_override = workstation_sqlite_path or trading_sqlite_path
+    resolved_ws_override = workstation_sqlite_path
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
         lake_root=bundle.lake_root,
@@ -329,7 +342,6 @@ def build_cli_services(
     state_root: Path,
     credentials: LakeCliCredentials | None = None,
     workstation_sqlite_path: Path | None = None,
-    trading_sqlite_path: Path | None = None,
     enabled_dbs: Sequence[str] | None = None,
 ) -> tuple[
     Path,
@@ -343,7 +355,6 @@ def build_cli_services(
         state_root=state_root,
         credentials=credentials,
         workstation_sqlite_path=workstation_sqlite_path,
-        trading_sqlite_path=trading_sqlite_path,
         enabled_dbs=enabled_dbs,
     )
     return db_path, backup_service, doctor, scheduler

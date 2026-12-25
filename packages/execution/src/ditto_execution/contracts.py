@@ -255,13 +255,6 @@ class MarketWorkspaceStorePort(Protocol):
         """Delete one watchlist item; return True if a row was removed."""
         ...
 
-    def import_legacy_watchlist_items(
-        self,
-        items: tuple[WatchlistItemRecord, ...],
-    ) -> tuple[int, int, tuple[WatchlistItemRecord, ...]]:
-        """Idempotently import legacy watchlist items without overwriting."""
-        ...
-
     def list_observations(
         self,
         *,

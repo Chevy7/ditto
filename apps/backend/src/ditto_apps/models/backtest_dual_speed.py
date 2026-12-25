@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from typing import Literal
 
@@ -12,7 +13,6 @@ from ditto_apps.models.factor_lab import (
     FactorMaskConfigRequest,
     FactorPreprocessConfigRequest,
 )
-from ditto_apps.models.unit_normalization import map_domain_payload, pct_to_rate
 
 __all__ = [
     "CapacityCurvePointResponse",
@@ -112,19 +112,11 @@ class DrawdownAnatomyResponse(BaseModel):
     underwater_days: int
     top_drag_instrument: str | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"depth_pct": "depth_rate"},
-        )
-
 
 class MonthlyReturnRowResponse(BaseModel):
     """Calendar year x 12 months return heatmap row."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
 
     year: int
     months: dict[str, float | None]
@@ -132,27 +124,25 @@ class MonthlyReturnRowResponse(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _from_domain(cls, data: object) -> object:
-        if isinstance(data, dict) and "ytd_rate" not in data and "ytd_pct" in data:
+    def _coerce_month_keys(cls, data: object) -> object:
+        if isinstance(data, Mapping):
             payload = dict(data)
             raw_months = payload.get("months")
-            if isinstance(raw_months, dict):
-                payload["months"] = {
-                    str(k): (
-                        pct_to_rate(v)
-                        if isinstance(v, (int, float)) and not isinstance(v, bool)
-                        else v
-                    )
-                    for k, v in raw_months.items()
-                }
-            return map_domain_payload(
-                payload,
-                pct_to_rate_fields={"ytd_pct": "ytd_rate"},
-            )
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"ytd_pct": "ytd_rate"},
-        )
+            if isinstance(raw_months, Mapping):
+                payload["months"] = {str(k): v for k, v in raw_months.items()}
+            return payload
+        raw_months = getattr(data, "months", None)
+        if (
+            isinstance(raw_months, Mapping)
+            and hasattr(data, "year")
+            and hasattr(data, "ytd_rate")
+        ):
+            return {
+                "year": data.year,
+                "months": {str(k): v for k, v in raw_months.items()},
+                "ytd_rate": data.ytd_rate,
+            }
+        return data
 
 
 class RollingMetricPointResponse(BaseModel):
@@ -165,16 +155,6 @@ class RollingMetricPointResponse(BaseModel):
     rolling_sharpe_120d: float | None = None
     rolling_beta_60d: float | None = None
     rolling_excess_60d_rate: float | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "rolling_excess_60d_pct": "rolling_excess_60d_rate",
-            },
-        )
 
 
 class CapacityCurvePointResponse(BaseModel):
@@ -189,18 +169,6 @@ class CapacityCurvePointResponse(BaseModel):
     cost_drag_rate: float
     adv_capped_orders: int
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "annual_return_pct": "annual_return_rate",
-                "max_drawdown_pct": "max_drawdown_rate",
-                "cost_drag_pct": "cost_drag_rate",
-            },
-        )
-
 
 class RegimePerformanceRowResponse(BaseModel):
     """Market regime performance slice."""
@@ -214,19 +182,6 @@ class RegimePerformanceRowResponse(BaseModel):
     sharpe: float
     max_drawdown_rate: float
     win_rate: float
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "annual_return_pct": "annual_return_rate",
-                "annual_volatility_pct": "annual_volatility_rate",
-                "max_drawdown_pct": "max_drawdown_rate",
-                "win_rate_pct": "win_rate",
-            },
-        )
 
 
 class TearsheetAnalyticsResponse(BaseModel):

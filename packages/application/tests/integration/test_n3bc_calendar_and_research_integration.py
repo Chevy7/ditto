@@ -24,7 +24,6 @@ from ditto_application.processes.markets.calendar_workspace import (
 )
 from ditto_application.processes.markets.market_workspace import (
     CreateObservationCommand,
-    LegacyWatchlistItemInput,
     MarketWorkspaceService,
     UpsertWatchlistItemCommand,
 )
@@ -115,7 +114,7 @@ def _seed_workspace(tmp_path: Path):
         [
             InstrumentMasterRow(
                 instrument_id=603501,
-                ts_code="603501.SH",
+                vendor_code="603501.SH",
                 ticker="603501",
                 name="韦尔股份",
                 asset_class="stock",
@@ -125,7 +124,7 @@ def _seed_workspace(tmp_path: Path):
             ),
             InstrumentMasterRow(
                 instrument_id=688981,
-                ts_code="688981.SH",
+                vendor_code="688981.SH",
                 ticker="688981",
                 name="中芯国际",
                 asset_class="stock",
@@ -429,10 +428,10 @@ def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
 
 
 @pytest.mark.integration
-def test_watchlist_import_legacy_observations_and_instrument_dual_context(
+def test_watchlist_batch_upsert_observations_and_instrument_dual_context(
     tmp_path: Path,
 ) -> None:
-    """Idempotent import-legacy & dual-context return both candidate & today plan."""
+    """Batch upsert watchlist & dual-context return both candidate & today plan."""
     ctx = _seed_workspace(tmp_path)
     try:
         ws = MarketWorkspaceService(
@@ -445,52 +444,21 @@ def test_watchlist_import_legacy_observations_and_instrument_dual_context(
             clock_fn=lambda: _NOW,
         )
 
-        # Idempotent import-legacy with duplicate inside batch.
-        r1 = ws.import_legacy_watchlist(
+        seeded = ws.batch_upsert_watchlist_items(
             (
-                LegacyWatchlistItemInput(
+                UpsertWatchlistItemCommand(
                     instrument_id=603501,
                     sort_order=0,
-                    planned_entry=102.0,
-                    planned_stop=96.0,
-                    planned_target=120.0,
-                    thesis="Original legacy thesis",
-                    invalidation_condition="Close < 96",
-                ),
-                LegacyWatchlistItemInput(
-                    instrument_id=603501,
-                    sort_order=5,
-                    thesis="Duplicate should skip",
+                    planned_entry=103.5,
+                    planned_stop=97.0,
+                    planned_target=122.0,
+                    thesis="Updated SQLite thesis",
+                    invalidation_condition="Close < 97",
                 ),
             )
         )
-        assert r1.imported_count == 1
-        assert r1.skipped_count == 1
-
-        # Update item in SQLite, then re-run import-legacy -> must NOT overwrite!
-        ws.upsert_watchlist_item(
-            UpsertWatchlistItemCommand(
-                instrument_id=603501,
-                sort_order=0,
-                planned_entry=103.5,
-                planned_stop=97.0,
-                planned_target=122.0,
-                thesis="Updated SQLite thesis",
-                invalidation_condition="Close < 97",
-            )
-        )
-        r2 = ws.import_legacy_watchlist(
-            (
-                LegacyWatchlistItemInput(
-                    instrument_id=603501,
-                    sort_order=0,
-                    thesis="Old browser cache",
-                ),
-            )
-        )
-        assert r2.imported_count == 0
-        assert r2.skipped_count == 1
-        assert r2.items[0].thesis == "Updated SQLite thesis"
+        assert len(seeded) == 1
+        assert seeded[0].thesis == "Updated SQLite thesis"
 
         # Seed observation + screener snapshot + today multi-fill plan for 603501.
         ws.create_observation(
@@ -531,7 +499,7 @@ def test_watchlist_import_legacy_observations_and_instrument_dual_context(
                 candidates=(
                     ScreenerCandidate(
                         instrument_id=603501,
-                        ts_code="603501.SH",
+                        ticker="603501.SH",
                         name="韦尔股份",
                         rank=8,
                         prev_rank=15,
@@ -903,7 +871,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 candidates=(
                     ScreenerCandidate(
                         instrument_id=603501,
-                        ts_code="603501.SH",
+                        ticker="603501.SH",
                         name="韦尔股份",
                         rank=9,
                         prev_rank=12,
@@ -930,7 +898,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                     EodSignalItem(
                         signal_id="sig-prev-603501",
                         instrument_id=603501,
-                        ts_code="603501.SH",
+                        ticker="603501.SH",
                         name="韦尔股份",
                         direction="buy",
                         target_weight=0.20,
@@ -972,7 +940,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 candidates=(
                     ScreenerCandidate(
                         instrument_id=603501,
-                        ts_code="603501.SH",
+                        ticker="603501.SH",
                         name="韦尔股份",
                         rank=1,
                         prev_rank=9,
@@ -983,7 +951,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                     ),
                     ScreenerCandidate(
                         instrument_id=688981,
-                        ts_code="688981.SH",
+                        ticker="688981.SH",
                         name="中芯国际",
                         rank=2,
                         prev_rank=None,
@@ -1010,7 +978,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                     EodSignalItem(
                         signal_id="sig-d-688981",
                         instrument_id=688981,
-                        ts_code="688981.SH",
+                        ticker="688981.SH",
                         name="中芯国际",
                         direction="sell",
                         target_weight=0.0,
@@ -1187,7 +1155,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
             [
                 InstrumentMasterRow(
                     instrument_id=510300,
-                    ts_code="510300.SH",
+                    vendor_code="510300.SH",
                     ticker="510300",
                     name="沪深300ETF",
                     exchange="SSE",
@@ -1277,12 +1245,12 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         def _fake_5m_loader(
             *,
             instrument_id: int,
-            ts_code: str,
+            ticker: str,
             start_date: date | None,
             end_date: date | None,
             as_of_date: date,
         ) -> tuple[BlindReplayBar, ...]:
-            _ = (instrument_id, ts_code, start_date, end_date, as_of_date)
+            _ = (instrument_id, ticker, start_date, end_date, as_of_date)
             return intraday_bars
 
         svc_5m = ResearchWorkspaceService(

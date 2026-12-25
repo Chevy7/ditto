@@ -45,7 +45,7 @@ class WatchlistQuoteItem:
     close: float | None
     prev_close: float | None
     change: float | None
-    change_pct: float | None
+    change_rate: float | None
     waiting_update: bool
     missing_reason: WatchlistMissingReason | None = None
 
@@ -101,7 +101,7 @@ class WatchlistQuotesQueryService:
                 found: Mapping[str, object] = {
                     "instrument_id": master.instrument_id,
                     "ticker": master.ticker,
-                    "ts_code": master.ts_code,
+                    "vendor_code": master.vendor_code,
                     "name": master.name,
                     "asset_class": master.asset_class,
                 }
@@ -129,7 +129,12 @@ class WatchlistQuotesQueryService:
             if ac != "unknown":
                 ids_by_asset_class.setdefault(ac, []).append(iid)
                 if ac == "index":
-                    code = str(found.get("ts_code") or found.get("ticker") or "")
+                    code = str(
+                        found.get("vendor_code")
+                        or found.get("source_ticker")
+                        or found.get("ticker")
+                        or ""
+                    )
                     if code:
                         index_code_to_id[code] = iid
         return meta_by_id, ids_by_asset_class, index_code_to_id
@@ -340,7 +345,7 @@ class WatchlistQuotesQueryService:
                 close=None,
                 prev_close=None,
                 change=None,
-                change_pct=None,
+                change_rate=None,
                 waiting_update=(
                     asset_class != "unknown" and reference_latest is not None
                 ),
@@ -349,7 +354,7 @@ class WatchlistQuotesQueryService:
         quote_date, close_val = hist[-1]
         prev_close = hist[-2][1] if len(hist) >= _MIN_HISTORY_FOR_CHANGE else None
         change = (close_val - prev_close) if prev_close is not None else None
-        change_pct = (
+        change_rate = (
             (change / prev_close)
             if (change is not None and prev_close is not None and prev_close > 0.0)
             else None
@@ -364,7 +369,7 @@ class WatchlistQuotesQueryService:
             close=close_val,
             prev_close=prev_close,
             change=change,
-            change_pct=change_pct,
+            change_rate=change_rate,
             waiting_update=waiting,
             missing_reason=None,
         )
@@ -390,7 +395,7 @@ class WatchlistQuotesQueryService:
                 close=None,
                 prev_close=None,
                 change=None,
-                change_pct=None,
+                change_rate=None,
                 waiting_update=False,
                 missing_reason="NO_HISTORY",
             )
@@ -405,14 +410,14 @@ class WatchlistQuotesQueryService:
                 close=None,
                 prev_close=None,
                 change=None,
-                change_pct=None,
+                change_rate=None,
                 waiting_update=ac_latest is not None and ac_latest >= common_date,
                 missing_reason="NO_QUOTE_ON_DATE",
             )
         quote_date, close_val = hist[idx]
         prev_close = hist[idx - 1][1] if idx > 0 else None
         change = (close_val - prev_close) if prev_close is not None else None
-        change_pct = (
+        change_rate = (
             (change / prev_close)
             if (change is not None and prev_close is not None and prev_close > 0.0)
             else None
@@ -426,7 +431,7 @@ class WatchlistQuotesQueryService:
             close=close_val,
             prev_close=prev_close,
             change=change,
-            change_pct=change_pct,
+            change_rate=change_rate,
             waiting_update=False,
             missing_reason=None,
         )

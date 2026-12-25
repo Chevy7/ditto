@@ -13,6 +13,7 @@ from ditto_kernel.reference import CBProfileRow, ReferenceReaderPort
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 from ditto_data.reference.cross_market_seed import seed_exchange_repo_instruments
 from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
+from ditto_data.sources.tushare import tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -77,8 +78,8 @@ def _pct_to_rate(row: Mapping[str, object], key: str) -> float | None:
     return val * 0.01 if val is not None else None
 
 
-def _exchange_from_ts_code(ts_code: str) -> str:
-    upper = ts_code.strip().upper()
+def _exchange_from_ts_code(ticker: str) -> str:
+    upper = ticker.strip().upper()
     if upper.endswith(".SZ"):
         return "SZSE"
     if upper.endswith(".BJ"):
@@ -162,7 +163,7 @@ def sync_cb_basic_and_profiles(
         return 0, 0
 
     stock_by_code = {
-        row.ts_code.upper(): row.instrument_id
+        row.vendor_code.upper(): row.instrument_id
         for row in reference_store.list_instruments(asset_class="stock")
     }
     reg_specs: list[InstrumentRegistrationSpec] = []
@@ -419,7 +420,7 @@ def fetch_cb_bar_daily_dates(
     """
     dates = sorted(set(trade_dates))
     code_to_iid = {
-        row.ts_code.upper(): row.instrument_id
+        row.vendor_code.upper(): row.instrument_id
         for row in reference_store.list_instruments(asset_class="cb")
     }
     if not dates or not code_to_iid:
@@ -539,7 +540,7 @@ def fetch_rate_exchange_repo_daily_dates(
         seed_exchange_repo_instruments(reference_store)
 
     code_to_iid = {
-        row.ts_code.upper(): row.instrument_id
+        row.vendor_code.upper(): row.instrument_id
         for row in reference_store.list_instruments(asset_class="repo")
     }
     start_s = dates[0].strftime("%Y%m%d")
@@ -552,13 +553,13 @@ def fetch_rate_exchange_repo_daily_dates(
         and not (
             df := client.query(
                 api_name="repo_daily",
-                ts_code=code,
                 start_date=start_s,
                 end_date=end_s,
                 fields=(
                     "ts_code,trade_date,repo_maturity,pre_close,open,high,low,"
                     "close,weight,weight_r,amount,num"
                 ),
+                **tushare_code_params(code),
             )
         ).is_empty()
     ]

@@ -11,11 +11,9 @@ from ditto_data.services.macro_service import MacroService
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 
 __all__ = ["MacroQueryFacade"]
 
-_MACRO_INDICATORS_DATASET = "macro_indicators"
 _EMPTY_MACRO_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "code": pl.String,
     "date": pl.Date,
@@ -71,13 +69,9 @@ class MacroQueryFacade:
         end: str | None = None,
         category: str | None = None,
         frequency: str | None = None,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """查询 PIT 截断的宏观指标时间序列。"""
-        self._assert_macro_indicators_allowed(
-            allow_experimental_data=allow_experimental_data,
-        )
         parsed_start = _parse_optional_date(start)
         parsed_end = _parse_optional_date(end)
         codes: list[str] | None = (
@@ -122,7 +116,6 @@ class MacroQueryFacade:
         end: str,
         category: str | None = None,
         *,
-        allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         """按日期范围列出宏观指标及元数据。"""
@@ -130,7 +123,6 @@ class MacroQueryFacade:
             start=start,
             end=end,
             category=category,
-            allow_experimental_data=allow_experimental_data,
             clock=clock,
         )
 
@@ -198,7 +190,7 @@ class MacroQueryFacade:
             if rate_df.is_empty() or "instrument_id" not in rate_df.columns:
                 continue
             iids = rate_df.get_column("instrument_id").unique().to_list()
-            code_map = lake_market.reference_store.get_ts_codes_by_ids(iids)
+            code_map = lake_market.reference_store.get_tickers_by_ids(iids)
             if not code_map:
                 continue
             val_col = "yield_rate" if "yield_rate" in rate_df.columns else "value"
@@ -249,14 +241,3 @@ class MacroQueryFacade:
             )
         except ValueError as exc:
             raise AppQueryError(str(exc)) from exc
-
-    def _assert_macro_indicators_allowed(
-        self,
-        *,
-        allow_experimental_data: bool,
-    ) -> None:
-        assert_query_datasets_allowed(
-            (_MACRO_INDICATORS_DATASET,),
-            allow_experimental_data=allow_experimental_data,
-            context="macro query macro_indicators",
-        )

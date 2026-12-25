@@ -27,18 +27,18 @@ describe("untrusted transport boundary inputs", () => {
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
-	it("retains valid issue details and rejects malformed validation issue entries", async () => {
+	it("retains valid RFC 9457 issue details and rejects malformed validation issue entries", async () => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>(async () =>
 			Response.json(
 				{
-					detail: [
+					errors: [
 						null,
 						1,
-						{ loc: "body" },
-						{ loc: [null], msg: "bad", type: "bad" },
-						{ loc: [], msg: "", type: "bad" },
-						{ loc: [], msg: "bad", type: 1 },
-						{ loc: ["body", 0], msg: "required", type: "missing" },
+						{ pointer: "/body" },
+						{ pointer: "", code: "bad", detail: "bad" },
+						{ pointer: "/body", code: "", detail: "bad" },
+						{ pointer: "/body", code: 1, detail: "bad" },
+						{ pointer: "/0", code: "missing", detail: "required" },
 					],
 					timestamp: 123,
 				},
@@ -48,7 +48,7 @@ describe("untrusted transport boundary inputs", () => {
 		const client = createApiClient({ apiBaseUrl: "http://127.0.0.1:8000", apiContractVersion: "v1", fetcher });
 		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			timestamp: 123,
-			validationIssues: [{ location: ["body", 0], message: "required", type: "missing" }],
+			validationIssues: [{ pointer: "/0", code: "missing", detail: "required", message: "required", type: "missing" }],
 		});
 	});
 

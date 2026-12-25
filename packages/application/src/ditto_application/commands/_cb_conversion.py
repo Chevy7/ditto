@@ -69,7 +69,7 @@ def _apply_committed_event(
             event_id=ev.event_id,
             event_type=etype.value,
             instrument_id=ev.instrument_id,
-            ticker=ev.ts_code or str(ev.instrument_id or ""),
+            ticker=ev.ticker or str(ev.instrument_id or ""),
             trade_date=date.fromisoformat(ev.trade_date),
             quantity=ev.quantity,
             gross_amount=ev.gross_amount,

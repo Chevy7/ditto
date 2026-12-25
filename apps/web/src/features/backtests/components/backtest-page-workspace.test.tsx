@@ -231,7 +231,7 @@ describe("BacktestPage governed workspace", () => {
 					? HttpResponse.json({
 							data: {
 								run_id: RUN.run_id,
-								purpose: "historical_reconstruction",
+								purpose: "ordinary_backtest",
 								input_status: "ready",
 								universe: "saved-pool",
 								frozen_at: "2026-11-09T00:00:00+00:00",

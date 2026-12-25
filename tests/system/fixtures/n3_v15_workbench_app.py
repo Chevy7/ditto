@@ -217,7 +217,7 @@ def _seed_lake(
     masters = [
         InstrumentMasterRow(
             instrument_id=iid,
-            ts_code=ts,
+            vendor_code=ts,
             ticker=ticker,
             name=name,
             asset_class="stock",
@@ -232,7 +232,7 @@ def _seed_lake(
         [
             InstrumentMasterRow(
                 instrument_id=QDII_ETF_ID,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -246,7 +246,7 @@ def _seed_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=3000001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -256,7 +256,7 @@ def _seed_lake(
             ),
             InstrumentMasterRow(
                 instrument_id=8000001,
-                ts_code="CN10Y",
+                vendor_code="CN10Y",
                 ticker="CN10Y",
                 name="China Sovereign Bond Yield 10Y",
                 asset_class="rate",
@@ -846,7 +846,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 candidates=(
                     ScreenerCandidate(
                         instrument_id=CATL_ID,
-                        ts_code="300750.SZ",
+                        ticker="300750.SZ",
                         name="宁德时代",
                         rank=26,
                         score=0.62,
@@ -860,7 +860,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     ),
                     ScreenerCandidate(
                         instrument_id=SMIC_ID,
-                        ts_code="688981.SH",
+                        ticker="688981.SH",
                         name="中芯国际",
                         rank=6,
                         score=0.91,
@@ -889,7 +889,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 candidates=(
                     ScreenerCandidate(
                         instrument_id=MAOTAI_ID,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         rank=4,
                         score=0.96,
@@ -903,7 +903,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     ),
                     ScreenerCandidate(
                         instrument_id=SMIC_ID,
-                        ts_code="688981.SH",
+                        ticker="688981.SH",
                         name="中芯国际",
                         rank=5,
                         score=0.92,
@@ -940,7 +940,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     EodSignalItem(
                         signal_id="sig-n3-start-maotai",
                         instrument_id=MAOTAI_ID,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         direction="buy",
                         target_weight=0.50,
@@ -955,7 +955,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     EodSignalItem(
                         signal_id="sig-n3-start-catl",
                         instrument_id=CATL_ID,
-                        ts_code="300750.SZ",
+                        ticker="300750.SZ",
                         name="宁德时代",
                         direction="buy",
                         target_weight=0.50,
@@ -984,7 +984,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     EodSignalItem(
                         signal_id="sig-n3-exit-700",
                         instrument_id=MAOTAI_ID,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         direction="sell",
                         target_weight=0.0,
@@ -999,7 +999,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                     EodSignalItem(
                         signal_id="sig-n3-buy-smic",
                         instrument_id=SMIC_ID,
-                        ts_code="688981.SH",
+                        ticker="688981.SH",
                         name="中芯国际",
                         direction="buy",
                         target_weight=0.20,

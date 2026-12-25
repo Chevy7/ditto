@@ -93,7 +93,7 @@ def _make_aggregated_stats() -> AggregatedTradeStatistics:
         median_holding_days=1.0,
         best_trade=0.0,
         worst_trade=-5000.0,
-        avg_trade_return_pct=-1.0,
+        avg_trade_return_rate=-1.0,
     )
 
 

@@ -987,7 +987,7 @@ def _reconcile_preexisting_alias_identities(
             to_canonicalize.append(
                 InstrumentMasterRow(
                     instrument_id=legacy_row.instrument_id,
-                    ts_code=seed.vendor_code,
+                    vendor_code=seed.vendor_code,
                     ticker=seed.ticker,
                     name=seed.name,
                     asset_class=seed.asset_class,

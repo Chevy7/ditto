@@ -609,8 +609,8 @@ def test_pre_trade_1r_board_lot_rules_mainboard_vs_star() -> None:
     assert main_res.risk_1r == Decimal("980.00")
     assert main_res.reward_risk_ratio == Decimal("3.00")
     # Post-buy SW L1 concentration = (20000 + 14000) / 100000 = 34.00%
-    assert main_res.pre_buy_industry_weight_pct == Decimal("20.00")
-    assert main_res.post_buy_industry_weight_pct == Decimal("34.00")
+    assert main_res.pre_buy_industry_weight == Decimal("0.200000")
+    assert main_res.post_buy_industry_weight == Decimal("0.340000")
     assert main_res.capped_by_cash is False
     assert main_res.capped_by_weight is False
 

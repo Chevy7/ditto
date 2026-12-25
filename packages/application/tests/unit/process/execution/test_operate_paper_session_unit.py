@@ -370,7 +370,7 @@ def test_operate_paper_session_embeds_ts_code_and_replays_legacy_fills(
         ).execute(legacy_cmd)
         assert legacy_receipt.status == "created"
         legacy_ev = journal.list_events("paper-account-1")[-1]
-        assert legacy_ev.ts_code is None
+        assert legacy_ev.ticker is None
 
         # 2. Modern OperatePaperSession WITH ts_code_lookup:
         #    - Replaying legacy_cmd preserves ts_code=None (no hash conflict!).
@@ -384,9 +384,9 @@ def test_operate_paper_session_embeds_ts_code_and_replays_legacy_fills(
         )
         replayed = modern_proc.execute(legacy_cmd)
         assert replayed.status == "replayed"
-        assert journal.list_events("paper-account-1")[1].ts_code is None
+        assert journal.list_events("paper-account-1")[1].ticker is None
 
         created = modern_proc.execute(modern_cmd)
         assert created.status == "created"
         modern_ev = journal.list_events("paper-account-1")[-1]
-        assert modern_ev.ts_code == "000001.SZ"
+        assert modern_ev.ticker == "000001.SZ"

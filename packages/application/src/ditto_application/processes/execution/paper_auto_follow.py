@@ -475,7 +475,7 @@ class PaperAutoFollowExecutor:
         micro = resolve_instrument_microstructure(
             asset_class=asset_class,
             board=meta.board if meta is not None else None,
-            ticker=meta.ts_code if meta is not None else "",
+            ticker=meta.vendor_code if meta is not None else "",
             exchange=meta.exchange if meta is not None else None,
             etf_category=meta.etf_category if meta is not None else None,
             settlement_days=(
@@ -576,7 +576,7 @@ class PaperAutoFollowExecutor:
                 micro = resolve_instrument_microstructure(
                     asset_class="etf" if is_etf else "stock",
                     board=meta.board if meta is not None else None,
-                    ticker=meta.ts_code if meta is not None else "",
+                    ticker=meta.vendor_code if meta is not None else "",
                     exchange=meta.exchange if meta is not None else None,
                     etf_category=meta.etf_category if meta is not None else None,
                 )
@@ -597,7 +597,7 @@ class PaperAutoFollowExecutor:
                     market=PaperMarketSnapshotInput(
                         dataset_id="etf_bar_daily" if is_etf else "eq_bar_daily",
                         source="lake_v2",
-                        source_snapshot_id=f"lake-v2:{trade_date.isoformat()}",
+                        source_snapshot_id=f"lake:{trade_date.isoformat()}",
                         observed_at=execution_at,
                         publication_cutoff=execution_at,
                         open=bar.open,

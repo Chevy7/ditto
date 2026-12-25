@@ -6,9 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "DataLineageSummaryResponse",
@@ -66,11 +64,6 @@ class TodaySignalRowResponse(BaseModel):
     has_recent_unlock_30d: bool
     is_vetoed: bool
     veto_reason_code: str | None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class DataLineageSummaryResponse(BaseModel):
@@ -190,17 +183,6 @@ class IndustryConcentrationItemResponse(BaseModel):
     pre_buy_weight: Decimal
     post_buy_weight: Decimal
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            decimal_pct_to_rate_fields={
-                "pre_buy_weight_pct": "pre_buy_weight",
-                "post_buy_weight_pct": "post_buy_weight",
-            },
-        )
-
 
 class PreTrade1RResponse(BaseModel):
     """Pre-trade 1R sizing output with A-share lot rounding and SW L1 concentration."""
@@ -224,19 +206,6 @@ class PreTrade1RResponse(BaseModel):
     pre_buy_industry_weight: Decimal
     post_buy_industry_weight: Decimal
     post_buy_industry_breakdown: tuple[IndustryConcentrationItemResponse, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            decimal_pct_to_rate_fields={
-                "position_weight_pct": "position_weight",
-                "actual_risk_pct": "actual_risk_rate",
-                "pre_buy_industry_weight_pct": "pre_buy_industry_weight",
-                "post_buy_industry_weight_pct": "post_buy_industry_weight",
-            },
-        )
 
 
 class RecordSignalVetoRequest(BaseModel):
@@ -277,11 +246,6 @@ class SignalVetoResponse(BaseModel):
     note: str
     account_id: str | None
     created_at: datetime = Field(strict=False)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class SignalVetoListResponse(BaseModel):

@@ -137,7 +137,7 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="BankA",
                 exchange="SZSE",
@@ -147,7 +147,7 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="TechB",
                 exchange="SSE",
@@ -495,7 +495,7 @@ def _seed_cockpit_ledger_and_metadata(
             strategy_id="s1",
             signal_date=date(2026, 3, 2),
             instrument_id=1,
-            ts_code="000001.SZ",
+            ticker="000001.SZ",
             direction="buy",
             signal_weight=0.10,
             reference_price=10.0,
@@ -567,7 +567,7 @@ def _seed_regression_model_strategy(
                 EodSignalItem(
                     signal_id="sig-unscoped",
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    ticker="000001.SZ",
                     name="BankA",
                     direction="buy",
                     target_weight=0.20,
@@ -834,9 +834,7 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
 
         # Market value = 29,500 + 10,000 = 39,500 (NOT stale 20,000 cost basis!).
         assert overview.total_equity == pytest.approx(39_500.0)
-        assert overview.top1_weight_pct == pytest.approx(
-            (29_500.0 / 39_500.0) * 100.0, abs=0.05
-        )
+        assert overview.top1_weight == pytest.approx(29_500.0 / 39_500.0, abs=0.0005)
         # Regression (Spec A3): KillSwitchPolicy + ContinuousRiskGate wired in overview!
         # Top1 weight (~74.7%) > default 35% halt_concentration -> decision triggered!
         assert overview.kill_switch_decision is not None
@@ -870,8 +868,8 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
                 available_cash=Decimal("10000"),
             )
         )
-        assert float(sized.pre_buy_industry_weight_pct) == pytest.approx(
-            (29_500.0 / 39_500.0) * 100.0, abs=0.1
+        assert float(sized.pre_buy_industry_weight) == pytest.approx(
+            29_500.0 / 39_500.0, abs=0.001
         )
     finally:
         journal.close()
@@ -1066,7 +1064,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
                 strategy_id="strat-1",
                 signal_date=date(2026, 3, 4),
                 instrument_id=1,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 direction="buy",
                 signal_weight=0.2,
                 reference_price=12.0,

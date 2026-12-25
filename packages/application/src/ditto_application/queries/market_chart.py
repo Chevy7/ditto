@@ -14,7 +14,6 @@ from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._maturity_gate import blocked_catalog_datasets
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 
@@ -40,7 +39,6 @@ class MarketChartRequest:
     end_date: date
     period: str
     adjustment: str
-    allow_experimental_data: bool
     now: datetime
     listed_on: date | None = None
     delisted_on: date | None = None
@@ -364,7 +362,7 @@ class MarketChartQueryFacade:
             "etf_bar_daily" if bounded.asset_class == "etf" else "eq_bar_daily"
         )
         version_id = self._lake_market.version_id(dataset_key)
-        calendar_id = f"lake-v2:trading_calendar:{bounded.exchange}"
+        calendar_id = f"lake:trading_calendar:{bounded.exchange}"
 
         if bounded.start_date > bounded.end_date:
             return _empty_chart(
@@ -373,8 +371,6 @@ class MarketChartQueryFacade:
                 data_version_id=version_id,
                 calendar_ids=(calendar_id,),
             )
-
-        self._assert_allowed(bounded)
 
         period_start = _period_bounds(bounded.start_date, bounded.period)[0]
         period_end = _period_bounds(bounded.end_date, bounded.period)[1]
@@ -527,34 +523,3 @@ class MarketChartQueryFacade:
             adjustment_anchor_date=anchor,
             provisional_adjustment=False,
         )
-
-    def _assert_allowed(self, request: MarketChartRequest) -> None:
-        if self._market is not None:
-            self._market.assert_bars_allowed(
-                asset_class=request.asset_class,
-                instrument_id=request.instrument_id,
-                allow_experimental_data=request.allow_experimental_data,
-            )
-            if request.adjustment != "none":
-                factor_ds = "fund_adj" if request.asset_class == "etf" else "adj_factor"
-                self._market.assert_adjustment_allowed(
-                    allow_experimental_data=request.allow_experimental_data,
-                    datasets=(factor_ds,),
-                )
-            return
-        datasets = [
-            "etf_daily" if request.asset_class == "etf" else "stock_daily",
-        ]
-        if request.adjustment != "none":
-            datasets.append(
-                "fund_adj" if request.asset_class == "etf" else "adj_factor"
-            )
-        blocked = blocked_catalog_datasets(
-            datasets,
-            allow_experimental_data=request.allow_experimental_data,
-        )
-        if blocked:
-            raise AppQueryError(
-                "chart query requires experimental dataset maturity: "
-                + ", ".join(blocked)
-            )

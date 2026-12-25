@@ -40,7 +40,6 @@ from ditto_apps.models.intraday import (
     VwapBandPointResponse,
     WyckoffVolumeEventResponse,
 )
-from ditto_apps.models.unit_normalization import pct_to_rate
 
 __all__ = ["instruments_router", "router"]
 
@@ -78,14 +77,14 @@ async def post_market_live_quotes(
             items=[
                 LiveQuoteItemResponse(
                     instrument_id=item.instrument_id,
-                    ticker=item.ts_code,
+                    ticker=item.ticker,
                     name=item.name,
                     last_price=item.last_price,
                     pre_close=item.pre_close,
                     open_price=item.open_price,
                     high_price=item.high_price,
                     low_price=item.low_price,
-                    change_rate=pct_to_rate(item.change_pct),
+                    change_rate=item.change_rate,
                     volume_shares=item.volume_shares,
                     amount_cny=item.amount_cny,
                     inside_dish_shares=item.inside_dish_shares,
@@ -201,7 +200,7 @@ async def get_instrument_intraday_bars(
         read_semantics="pit_asof" if clock_mode == "historical" else "latest_available",
         data=IntradayBarsResponseModel(
             instrument_id=view.instrument_id,
-            ticker=view.ts_code,
+            ticker=view.ticker,
             name=view.name,
             period=view.period,
             adjustment=view.adjustment,
@@ -302,7 +301,7 @@ async def get_instrument_intraday_volume_profile(
         read_semantics="pit_asof" if as_of_date is not None else "latest_available",
         data=IntradayVolumeProfileResponse(
             instrument_id=view.instrument_id,
-            ticker=view.ts_code,
+            ticker=view.ticker,
             name=view.name,
             trade_date=view.trade_date.isoformat(),
             freshness_semantics=view.freshness_semantics,
@@ -370,11 +369,11 @@ async def post_market_live_microstructure(
             items=[
                 LiveMicrostructureItemResponse(
                     instrument_id=item.instrument_id,
-                    ticker=item.ts_code,
+                    ticker=item.ticker,
                     name=item.name,
                     last_price=item.last_price,
                     pre_close=item.pre_close,
-                    change_rate=pct_to_rate(item.change_pct),
+                    change_rate=item.change_rate,
                     buy_levels=[
                         DepthLevelResponse(
                             price=lvl.price,
@@ -415,9 +414,7 @@ async def post_market_live_microstructure(
                             open_price=item.auction_summary.open_price,
                             open_volume_shares=item.auction_summary.open_volume_shares,
                             open_amount_cny=item.auction_summary.open_amount_cny,
-                            open_change_rate=pct_to_rate(
-                                item.auction_summary.open_change_pct
-                            ),
+                            open_change_rate=item.auction_summary.open_change_rate,
                             scale_normalized=item.auction_summary.scale_normalized,
                             frozen=item.auction_summary.frozen,
                         )

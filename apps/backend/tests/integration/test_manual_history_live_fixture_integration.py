@@ -177,7 +177,7 @@ def test_manual_history_live_fixture_replays_flow_adjusted_returns(
             "DITTO_CACHE_ROOT": root / "cache",
             "DITTO_LOG_DIR": root / "logs",
             "SQLITE_PATH": root / "metadata/metadata.sqlite",
-            "DITTO_TRADING_SQLITE_PATH": root / "trading/trading.sqlite",
+            "DITTO_WORKSTATION_SQLITE_PATH": root / "trading/trading.sqlite",
         }.items():
             monkeypatch.setenv(name, str(path))
         monkeypatch.setenv("ENVIRONMENT", "testing")

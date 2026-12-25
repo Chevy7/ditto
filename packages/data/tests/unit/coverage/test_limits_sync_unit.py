@@ -9,13 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from ditto_data.catalog.metadata import default_dataset_metadata
 from ditto_data.coverage.limits import (
     COVERAGE_MEASURED_AT,
     DatasetCoverageLimit,
     get_dataset_coverage,
     list_dataset_coverage,
 )
-from ditto_data.models.common import Dataset
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _YAML_PATH = _REPO_ROOT / "docs" / "data" / "coverage-contract.yaml"
@@ -26,7 +26,7 @@ yaml = pytest.importorskip("yaml")
 def _distill_from_yaml() -> dict[str, DatasetCoverageLimit]:
     with _YAML_PATH.open(encoding="utf-8") as handle:
         doc = yaml.safe_load(handle)
-    active_datasets = {dataset.value for dataset in Dataset}
+    active_datasets = set(default_dataset_metadata())
     distilled: dict[str, DatasetCoverageLimit] = {}
     for dataset, entry in doc["datasets"].items():
         if dataset not in active_datasets:

@@ -35,7 +35,7 @@ def _setup_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="600001.SH",
+                vendor_code="600001.SH",
                 ticker="600001",
                 name="测试股",
                 asset_class="stock",

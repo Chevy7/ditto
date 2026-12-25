@@ -155,7 +155,7 @@ class TestMarketQueryFacadeGetIndexWeights:
             [
                 InstrumentMasterRow(
                     instrument_id=300001,
-                    ts_code="000300.SH",
+                    vendor_code="000300.SH",
                     ticker="000300",
                     name="沪深300",
                     asset_class="index",
@@ -203,7 +203,6 @@ class TestMarketQueryFacadeGetIndexWeights:
         earlier = facade.get_index_weights(
             index_id="000300.SH",
             clock=QueryClock.post_close(date(2026, 11, 30)),
-            allow_experimental_data=True,
         )
         assert earlier.select("instrument_id", "weight").rows() == [
             (1, 65.0),
@@ -212,7 +211,6 @@ class TestMarketQueryFacadeGetIndexWeights:
         later = facade.get_index_weights(
             index_id="000300.SH",
             clock=QueryClock.pre_open(date(2026, 12, 1)),
-            allow_experimental_data=True,
         )
         assert later.select("instrument_id", "weight").rows() == [
             (1, 25.0),
@@ -229,5 +227,4 @@ class TestMarketQueryFacadeGetIndexWeights:
             facade.get_index_weights(
                 index_id="000300.SH",
                 as_of_date="not-a-date",
-                allow_experimental_data=True,
             )

@@ -41,8 +41,6 @@ class CapitalProfileDataPort(Protocol):
         instrument_id: int,
         start: str,
         end: str,
-        *,
-        allow_experimental_data: bool = ...,
     ) -> pl.DataFrame:
         """逐标的资金流窗口读."""
         ...
@@ -52,8 +50,6 @@ class CapitalProfileDataPort(Protocol):
         instrument_id: int,
         start: str,
         end: str,
-        *,
-        allow_experimental_data: bool = ...,
     ) -> pl.DataFrame:
         """逐标的龙虎榜窗口读."""
         ...
@@ -63,8 +59,6 @@ class CapitalProfileDataPort(Protocol):
         instrument_id: int,
         start: str,
         end: str,
-        *,
-        allow_experimental_data: bool = ...,
     ) -> pl.DataFrame:
         """逐标的席位窗口读."""
         ...
@@ -75,8 +69,6 @@ class CapitalProfileDataPort(Protocol):
         start: str,
         end: str,
         as_of_date: date | None = None,
-        *,
-        allow_experimental_data: bool = ...,
     ) -> pl.DataFrame:
         """逐标的两融窗口读(PIT 可选)."""
         ...
@@ -85,8 +77,6 @@ class CapitalProfileDataPort(Protocol):
         self,
         instrument_id: int,
         as_of_date: date,
-        *,
-        allow_experimental_data: bool = ...,
     ) -> pl.DataFrame:
         """截止前可见的质押版本，按统计期降序."""
         ...
@@ -102,12 +92,11 @@ class TradingDaysPort(Protocol):
 
 @dataclass(frozen=True)
 class CapitalProfileRequest:
-    """画像请求：标的＋窗口＋experimental 通道＋当前日."""
+    """画像请求：标的＋窗口＋当前日."""
 
     instrument_id: int
     start: date
     end: date
-    allow_experimental_data: bool = False
     today: date | None = None  # 待补窗上界；None=不设上界(测试用)
     pledge_as_of: date | None = None
 
@@ -167,16 +156,9 @@ class CapitalProfileQueryFacade:
         """返回画像窗口、两融待补日及最新可见质押."""
         start = request.start.isoformat()
         end = request.end.isoformat()
-        flag = request.allow_experimental_data
-        moneyflow = self._capital.get_moneyflow(
-            request.instrument_id, start, end, allow_experimental_data=flag
-        )
-        top_list = self._capital.get_top_list(
-            request.instrument_id, start, end, allow_experimental_data=flag
-        )
-        top_inst = self._capital.get_top_inst(
-            request.instrument_id, start, end, allow_experimental_data=flag
-        )
+        moneyflow = self._capital.get_moneyflow(request.instrument_id, start, end)
+        top_list = self._capital.get_top_list(request.instrument_id, start, end)
+        top_inst = self._capital.get_top_inst(request.instrument_id, start, end)
         # margin 是可选块(story 11):读取失败时受限展示,其余三块不受影响。
         try:
             margin = self._capital.get_margin_trading_range(
@@ -184,7 +166,6 @@ class CapitalProfileQueryFacade:
                 start,
                 end,
                 as_of_date=None,
-                allow_experimental_data=flag,
             )
             margin_error: str | None = None
         except Exception as error:
@@ -221,7 +202,6 @@ class CapitalProfileQueryFacade:
             rows = self._capital.get_pledge_ratio(
                 request.instrument_id,
                 as_of,
-                allow_experimental_data=request.allow_experimental_data,
             )
         except AppQueryError as error:
             return PledgeProfileBlock(as_of, expected, pl.DataFrame(), str(error))

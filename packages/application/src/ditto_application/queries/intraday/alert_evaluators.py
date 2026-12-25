@@ -64,7 +64,7 @@ _PREOPEN_GAP_ATR_ALERT_THRESHOLD: Final = 1.5
 class LivePreopenAnomalyFinding:
     """Protocol-neutral pre-open anomaly mapped into SchedulerAlertEvaluators."""
 
-    ts_code: str
+    ticker: str
     name: str
     is_one_word_limit: bool = False
     is_suspended: bool = False
@@ -79,7 +79,7 @@ class LivePreopenAnomalyFinding:
 class LiveStopBreachFinding:
     """Protocol-neutral intraday 1R stop-loss breach finding."""
 
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     stop_price: float
@@ -94,7 +94,7 @@ class WatchlistEntryTarget:
     """One watchlist/plan trigger price monitored during trading hours."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     entry_price: float
     direction: Literal["above", "below"] = "above"
@@ -104,7 +104,7 @@ class WatchlistEntryTarget:
 class LiveWatchlistBreakoutFinding:
     """Protocol-neutral intraday watchlist breakout trigger finding."""
 
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     entry_price: float
@@ -285,7 +285,7 @@ def evaluate_live_preopen_anomalies(
     if not target_items:
         return ()
 
-    symbols = list(dict.fromkeys(item.ts_code.upper() for item in target_items))
+    symbols = list(dict.fromkeys(item.ticker.upper() for item in target_items))
     full_quotes, degraded_source, degraded_reason = _full_quotes_with_fallback(
         live_store, fallback_quote_source, symbols
     )
@@ -296,7 +296,7 @@ def evaluate_live_preopen_anomalies(
     findings: list[LivePreopenAnomalyFinding] = []
     seen_codes: set[str] = set()
     for item in target_items:
-        sym = item.ts_code.upper()
+        sym = item.ticker.upper()
         if sym in seen_codes:
             continue
         meta = reference_store.get_instrument(item.instrument_id)
@@ -348,7 +348,7 @@ def evaluate_live_preopen_anomalies(
             seen_codes.add(sym)
             findings.append(
                 LivePreopenAnomalyFinding(
-                    ts_code=sym,
+                    ticker=sym,
                     name=item.name,
                     is_one_word_limit=is_one_word,
                     is_suspended=is_suspended,
@@ -386,7 +386,13 @@ def _collect_account_stop_targets(
             meta = reference_store.get_instrument(iid)
             if meta is not None:
                 monitored.append(
-                    (account.account_id, iid, meta.ts_code.upper(), meta.name, stop_px)
+                    (
+                        account.account_id,
+                        iid,
+                        meta.vendor_code.upper(),
+                        meta.name,
+                        stop_px,
+                    )
                 )
     return monitored
 
@@ -448,7 +454,7 @@ def evaluate_live_intraday_stop_breaches(
         if quote is not None and 0.0 < quote.last_price <= stop_px:
             breaches.append(
                 LiveStopBreachFinding(
-                    ts_code=sym,
+                    ticker=sym,
                     name=name,
                     last_price=quote.last_price,
                     stop_price=stop_px,
@@ -467,17 +473,17 @@ def evaluate_live_watchlist_breakouts(
     fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
 ) -> tuple[LiveWatchlistBreakoutFinding, ...]:
     """Check watchlist planned entry triggers against Tier-3 live batch quotes."""
-    valid_targets = [t for t in targets if t.entry_price > 0.0 and t.ts_code.strip()]
+    valid_targets = [t for t in targets if t.entry_price > 0.0 and t.ticker.strip()]
     if not valid_targets:
         return ()
-    symbols = list(dict.fromkeys(t.ts_code.strip().upper() for t in valid_targets))
+    symbols = list(dict.fromkeys(t.ticker.strip().upper() for t in valid_targets))
     quotes, degraded = _quotes_with_fallback(live_store, fallback_quote_source, symbols)
     degraded_source, degraded_reason = degraded or (None, None)
 
     triggered: list[LiveWatchlistBreakoutFinding] = []
     seen: set[tuple[str, str]] = set()
     for target in valid_targets:
-        sym = target.ts_code.strip().upper()
+        sym = target.ticker.strip().upper()
         dedup_key = (sym, target.direction)
         if dedup_key in seen:
             continue
@@ -493,7 +499,7 @@ def evaluate_live_watchlist_breakouts(
             seen.add(dedup_key)
             triggered.append(
                 LiveWatchlistBreakoutFinding(
-                    ts_code=sym,
+                    ticker=sym,
                     name=target.name,
                     last_price=quote.last_price,
                     entry_price=target.entry_price,

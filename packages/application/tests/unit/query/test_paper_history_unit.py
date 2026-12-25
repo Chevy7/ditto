@@ -183,7 +183,7 @@ def _bar(
     )
 
 
-_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
+_SNAPSHOT_ID = "lake:equity_daily:gen-1"
 
 
 def _session_store(

@@ -214,7 +214,7 @@ class PlanDeviationItem:
     status: Literal["confirmed_deviation", "waiting_as_planned", "unlinked_record"]
     status_note: str
     matched_event_ids: tuple[str, ...]
-    ts_code: str | None = None
+    ticker: str | None = None
     instrument_name: str | None = None
 
 
@@ -1310,7 +1310,7 @@ class ReviewCockpitQueryService:
             contrib_inputs.append(
                 ContributionInput(
                     instrument_id=iid,
-                    ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
+                    ticker=meta.vendor_code if meta is not None else f"{iid:06d}",
                     name=meta.name if meta is not None else f"Instrument-{iid}",
                     industry=ind,
                     pnl_amount=period_pnl,
@@ -1411,7 +1411,7 @@ class ReviewCockpitQueryService:
                         status=status,
                         status_note=note_txt,
                         matched_event_ids=tuple(e.event_id for e in matched),
-                        ts_code=meta.ts_code if meta is not None else None,
+                        ticker=meta.vendor_code if meta is not None else None,
                         instrument_name=meta.name if meta is not None else None,
                     )
                 )
@@ -1455,7 +1455,7 @@ class ReviewCockpitQueryService:
         return TradeReplayInput(
             trade_id=trade_id,
             instrument_id=iid,
-            ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
+            ticker=meta.vendor_code if meta is not None else f"{iid:06d}",
             name=meta.name if meta is not None else f"Instrument-{iid}",
             entry_date=date.fromisoformat(entry_ev.trade_date),
             entry_price=float(entry_ev.price),
@@ -1503,7 +1503,7 @@ class ReviewCockpitQueryService:
         return TradeReplayInput(
             trade_id=entry_ev.event_id,
             instrument_id=iid,
-            ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
+            ticker=meta.vendor_code if meta is not None else f"{iid:06d}",
             name=meta.name if meta is not None else f"Instrument-{iid}",
             entry_date=entry_date,
             entry_price=float(entry_ev.price),

@@ -66,7 +66,7 @@ class TodaySignalRow:
     signal_date: date
     intended_trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -188,7 +188,7 @@ class SignalsQueryFacade:
                         signal_date=pkg.signal_date,
                         intended_trade_date=pkg.intended_trade_date,
                         instrument_id=item.instrument_id,
-                        ts_code=item.ts_code,
+                        ticker=item.ticker,
                         name=item.name,
                         direction=item.direction,
                         target_weight=item.target_weight,
@@ -397,7 +397,7 @@ class SignalsQueryFacade:
             meta = inst_rows.get(request.instrument_id)
             if meta is not None:
                 if not code:
-                    code = meta.ts_code
+                    code = meta.vendor_code
                 if board is None:
                     board = meta.board
             industry = ind_map.get(request.instrument_id, "Unclassified")

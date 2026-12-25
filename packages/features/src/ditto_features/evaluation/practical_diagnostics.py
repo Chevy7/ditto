@@ -174,13 +174,13 @@ class CrossSectionEntry:
     """Single security in the latest cross-section Top-K / Bottom-K table."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     factor_value: float
     close: float | None
     circ_mv: float | None
-    pct_change: float | None
+    change_rate: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -557,13 +557,13 @@ def _compute_latest_cross_section(
         code_val = row.get("ticker") or row.get("ts_code")
         return CrossSectionEntry(
             instrument_id=int(raw_iid) if isinstance(raw_iid, int | float) else 0,
-            ts_code=str(code_val or row["instrument_id"]),
+            ticker=str(code_val or row["instrument_id"]),
             name=str(row.get("name") or code_val or row["instrument_id"]),
             industry=str(row.get("industry") or "未分类"),
             factor_value=_safe_float(row.get(factor_col)),
             close=_safe_float(close_val) if close_val is not None else None,
             circ_mv=_safe_float(circ_mv_val) if circ_mv_val is not None else None,
-            pct_change=_safe_float(pct_val) if pct_val is not None else None,
+            change_rate=_safe_float(pct_val) if pct_val is not None else None,
         )
 
     top_df = latest.head(top_k)

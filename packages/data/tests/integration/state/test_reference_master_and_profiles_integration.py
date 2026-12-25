@@ -177,7 +177,7 @@ def test_reference_rejects_historical_v1_v2_and_reopens_v3_idempotently(
         [
             InstrumentMasterRow(
                 instrument_id=100001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -186,7 +186,7 @@ def test_reference_rejects_historical_v1_v2_and_reopens_v3_idempotently(
             ),
             InstrumentMasterRow(
                 instrument_id=200002,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -253,7 +253,7 @@ def test_reference_ten_asset_classes_profiles_and_o1_cache_invalidation(
         [
             InstrumentMasterRow(
                 instrument_id=100001,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -262,7 +262,7 @@ def test_reference_ten_asset_classes_profiles_and_o1_cache_invalidation(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -467,7 +467,7 @@ def test_partial_etf_upsert_preserves_existing_profile_and_nav_lag_days(
         [
             InstrumentMasterRow(
                 instrument_id=300099,
-                ts_code="NDX.GI",
+                vendor_code="NDX.GI",
                 ticker="NDX",
                 name="纳斯达克100",
                 asset_class="index",
@@ -477,7 +477,7 @@ def test_partial_etf_upsert_preserves_existing_profile_and_nav_lag_days(
             ),
             InstrumentMasterRow(
                 instrument_id=200002,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -503,7 +503,7 @@ def test_partial_etf_upsert_preserves_existing_profile_and_nav_lag_days(
         [
             InstrumentMasterRow(
                 instrument_id=200002,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF(改名)",
                 asset_class="etf",
@@ -583,7 +583,7 @@ def test_load_master_snapshot_reads_within_single_transaction(
         [
             InstrumentMasterRow(
                 instrument_id=200001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",

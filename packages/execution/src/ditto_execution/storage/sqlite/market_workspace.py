@@ -269,55 +269,6 @@ class SqliteMarketWorkspaceStore:
         self._client.commit()
         return cursor.rowcount > 0
 
-    def import_legacy_watchlist_items(
-        self,
-        items: tuple[WatchlistItemRecord, ...],
-    ) -> tuple[int, int, tuple[WatchlistItemRecord, ...]]:
-        """Idempotently import legacy watchlist items without overwrites."""
-        imported = 0
-        skipped = 0
-        seen_in_batch: set[int] = set()
-        conn = self._client.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            for item in items:
-                if item.instrument_id in seen_in_batch:
-                    skipped += 1
-                    continue
-                seen_in_batch.add(item.instrument_id)
-                cur = conn.execute(
-                    """
-                    INSERT OR IGNORE INTO watchlist_item (
-                        instrument_id, ticker, sort_order, planned_entry, planned_stop,
-                        planned_target, thesis, invalidation_condition,
-                        created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        item.instrument_id,
-                        _resolve_ticker(item.instrument_id, item.ticker),
-                        item.sort_order,
-                        _opt_decimal_text(item.planned_entry),
-                        _opt_decimal_text(item.planned_stop),
-                        _opt_decimal_text(item.planned_target),
-                        _opt_null_text(item.thesis),
-                        _opt_null_text(item.invalidation_condition),
-                        format_utc_iso(item.created_at),
-                        format_utc_iso(item.updated_at),
-                    ),
-                )
-                if cur.rowcount > 0:
-                    imported += 1
-                else:
-                    skipped += 1
-            conn.commit()
-        except sqlite3.Error as exc:
-            conn.rollback()
-            raise MarketWorkspaceStorageError(
-                f"failed to import legacy watchlist items: {exc}"
-            ) from exc
-        return imported, skipped, self.list_watchlist_items()
-
     def list_observations(
         self,
         *,

@@ -129,7 +129,7 @@ def _setup_stores(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -362,7 +362,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                     EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=101,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         direction="buy",
                         target_weight=0.5,
@@ -561,6 +561,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
         assert view.report.daily_points[0].trade_date == date(2026, 5, 5)
         assert view.report.daily_points[0].backtest_nav == pytest.approx(101_000.0)
         assert view.report.identity_error == pytest.approx(0.0, abs=1e-12)
+        assert all(m.ticker == "600519.SH" for m in view.report.trade_mismatches)
 
         # Non-overlapping isolated Track 2 snapshot triggers aligned_days fallback
         paper_store.upsert_auto_follow_binding(

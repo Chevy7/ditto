@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -12,6 +11,9 @@ from typing import Annotated, Final, Literal
 
 import httpx
 import typer
+from ditto_application.processes.ingestion.cli_facade import (
+    probe_tushare_points as _app_probe_tushare_points,
+)
 from ditto_application.processes.ingestion.system_actions import (
     REGISTERED_LAKE_DATASETS,
 )
@@ -30,7 +32,6 @@ __all__ = [
     "setup",
 ]
 
-_TUSHARE_HTTP_URL: Final = "https://api.tushare.pro"
 _POINTS_STANDARD: Final = 2000
 _POINTS_PRO: Final = 5000
 _POINTS_FREE: Final = 120
@@ -145,41 +146,7 @@ def probe_tushare_points(
     timeout: float = 8.0,
 ) -> tuple[int | None, str | None]:
     """Probe effective Tushare tier (120 / 2000 / 5000 pts) via minimal API calls."""
-    cleaned = token.strip()
-    if not cleaned:
-        return None, "missing Tushare token"
-
-    probes: tuple[tuple[int, str, dict[str, str]], ...] = (
-        (_POINTS_PRO, "cyq_perf", {"ts_code": "000001.SZ", "limit": "1"}),
-        (_POINTS_STANDARD, "daily_basic", {"ts_code": "000001.SZ", "limit": "1"}),
-        (_POINTS_FREE, "trade_cal", {"exchange": "SSE", "limit": "1"}),
-    )
-    last_err: str | None = None
-    try:
-        with httpx.Client(
-            base_url=_TUSHARE_HTTP_URL,
-            timeout=timeout,
-            transport=transport,
-        ) as client:
-            for tier_pts, api_name, params in probes:
-                resp = client.post(
-                    "/",
-                    json={
-                        "api_name": api_name,
-                        "token": cleaned,
-                        "params": params,
-                        "fields": "",
-                    },
-                )
-                resp.raise_for_status()
-                body = json.loads(resp.content)
-                if isinstance(body, dict) and body.get("code") == 0:
-                    return tier_pts, None
-                msg = body.get("msg") if isinstance(body, dict) else "unknown response"
-                last_err = f"{api_name}: {msg}"
-    except (httpx.HTTPError, ValueError) as exc:
-        return None, f"Tushare probe failed: {exc}"
-    return 0, last_err
+    return _app_probe_tushare_points(token, transport=transport, timeout=timeout)
 
 
 def save_local_tushare_token(data_root: Path, token: str) -> Path:

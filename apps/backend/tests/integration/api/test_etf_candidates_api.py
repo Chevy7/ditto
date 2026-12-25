@@ -49,7 +49,7 @@ def _setup_etf_app(
         [
             InstrumentMasterRow(
                 instrument_id=2000001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300甲 ETF",
                 asset_class="etf",
@@ -62,7 +62,7 @@ def _setup_etf_app(
             ),
             InstrumentMasterRow(
                 instrument_id=2000002,
-                ts_code="510310.SH",
+                vendor_code="510310.SH",
                 ticker="510310",
                 name="沪深300乙 ETF",
                 asset_class="etf",
@@ -75,7 +75,7 @@ def _setup_etf_app(
             ),
             InstrumentMasterRow(
                 instrument_id=2000003,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="跨境 QDII ETF",
                 asset_class="etf",
@@ -88,7 +88,7 @@ def _setup_etf_app(
             ),
             InstrumentMasterRow(
                 instrument_id=2000004,
-                ts_code="510900.SH",
+                vendor_code="510900.SH",
                 ticker="510900",
                 name="退市 ETF",
                 asset_class="etf",
@@ -102,7 +102,7 @@ def _setup_etf_app(
             ),
             InstrumentMasterRow(
                 instrument_id=2000005,
-                ts_code="510999.SH",
+                vendor_code="510999.SH",
                 ticker="510999",
                 name="未来上市 ETF",
                 asset_class="etf",

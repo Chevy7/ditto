@@ -17,8 +17,7 @@ class FactorEvaluationInput:
         """Reject incomplete or ambiguous input identities."""
         if type(self.data_version_id) is not str or (
             fullmatch(r"[0-9a-f]{64}", self.data_version_id) is None
-            and fullmatch(r"lake-v2:[a-z0-9_]+:gen-[0-9]+", self.data_version_id)
-            is None
+            and fullmatch(r"lake:[a-z0-9_]+:gen-[0-9]+", self.data_version_id) is None
         ):
             raise ValueError("factor evaluation input requires an exact digest")
         if (

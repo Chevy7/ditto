@@ -29,7 +29,7 @@ from ditto_platform.foundation import (
     SQLitePool,
     SystemSettings,
 )
-from ditto_platform.services import AlertManager, TemplateEngine
+from ditto_platform.services import AlertManager
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from starlette.requests import Request
@@ -142,7 +142,7 @@ class TestFastAPIEndpoints:
         ref_store = ReferenceStore(state_root)
         cat_store = LakeCatalogStore(state_root)
         probe = WaveCatchupProbe(ref_store, cat_store)
-        alert_manager = AlertManager(TemplateEngine([tmp_path]), [])
+        alert_manager = AlertManager([])
         handles = RuntimeDatabaseHandles(
             workstation_pool=workstation_pool,
             reference_store=ref_store,

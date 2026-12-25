@@ -403,7 +403,7 @@ def _process_day_dividends(
     updated = lots
     for div in day_divs:
         meta = inst_meta.get(div.instrument_id)
-        ticker = meta.ts_code if meta is not None else str(div.instrument_id)
+        ticker = meta.vendor_code if meta is not None else str(div.instrument_id)
         name = meta.name if meta is not None else ticker
         asset_cls = _asset_tax_class(
             meta.asset_class if meta is not None else div.asset_class
@@ -522,7 +522,7 @@ def _process_day_events(
             continue
         iid = int(ev.instrument_id)
         meta = inst_meta.get(iid)
-        ticker = ev.ts_code or (meta.ts_code if meta is not None else str(iid))
+        ticker = ev.ticker or (meta.vendor_code if meta is not None else str(iid))
         name = meta.name if meta is not None else ticker
         asset_cls = _asset_tax_class(meta.asset_class if meta is not None else None)
         et = _effective_type(ev)

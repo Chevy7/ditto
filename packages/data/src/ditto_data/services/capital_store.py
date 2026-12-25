@@ -256,7 +256,7 @@ class CapitalStore:
                 .unique()
                 .to_list()
             ]
-            code_map = ref.get_ts_codes_by_ids(idx_ids)
+            code_map = ref.get_tickers_by_ids(idx_ids)
             if code_map:
                 map_df = pl.DataFrame(
                     {
@@ -315,7 +315,7 @@ class CapitalStore:
                 int(i)
                 for i in df.get_column("instrument_id").drop_nulls().unique().to_list()
             ]
-            code_map = ref.get_ts_codes_by_ids(ids)
+            code_map = ref.get_tickers_by_ids(ids)
             if code_map:
                 map_df = pl.DataFrame(
                     {

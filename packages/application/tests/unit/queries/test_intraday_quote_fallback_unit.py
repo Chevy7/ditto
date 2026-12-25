@@ -62,7 +62,7 @@ DEPTH_UNAVAILABLE = "5-level depth unavailable"
 
 _TARGETS = (
     WatchlistEntryTarget(
-        instrument_id=1, ts_code="600519.SH", name="贵州茅台", entry_price=1400.0
+        instrument_id=1, ticker="600519.SH", name="贵州茅台", entry_price=1400.0
     ),
 )
 
@@ -75,7 +75,7 @@ def _quote(last_price: float, *, pre_close: float = 1500.0) -> LiveBatchQuote:
         open_price=pre_close,
         high_price=max(last_price, pre_close),
         low_price=min(last_price, pre_close),
-        change_pct=None,
+        change_rate=None,
         volume_shares=1_000.0,
         amount_cny=1.0,
         inside_dish_shares=0.0,
@@ -158,7 +158,7 @@ class _Store:
     def get_instrument(instrument_id: int) -> InstrumentMasterRow:
         return InstrumentMasterRow(
             instrument_id=instrument_id,
-            ts_code="600519.SH",
+            vendor_code="600519.SH",
             ticker="600519",
             name="贵州茅台",
             asset_class="stock",
@@ -337,7 +337,7 @@ def test_symbols_the_fallback_could_not_quote_are_logged_when_nothing_triggers()
     # The fallback quotes only the first target and it does not trigger: the
     # log is the only trace that the second was never assessed.
     unquoted = WatchlistEntryTarget(
-        instrument_id=2, ts_code="000001.SZ", name="平安银行", entry_price=100.0
+        instrument_id=2, ticker="000001.SZ", name="平安银行", entry_price=100.0
     )
     warnings: list[dict[str, object]] = []
     sink_id = logger.add(
@@ -511,7 +511,7 @@ class _SignalStore:
                     EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=1,
-                        ts_code="600519.SH",
+                        ticker="600519.SH",
                         name="贵州茅台",
                         direction="buy",
                         target_weight=0.1,
@@ -542,7 +542,7 @@ def test_preopen_alert_flags_a_limit_lock_from_fallback_prices() -> None:
     findings = _preopen_findings(_Fallback({"600519.SH": _quote(1650.0)}), dead)
 
     assert len(findings) == 1
-    assert findings[0].ts_code == "600519.SH"
+    assert findings[0].ticker == "600519.SH"
     assert findings[0].is_one_word_limit is True
     assert any(DEPTH_UNAVAILABLE in part for part in findings[0].reason.split("; "))
     # The finding is marked degraded, and the dead primary is not asked again.

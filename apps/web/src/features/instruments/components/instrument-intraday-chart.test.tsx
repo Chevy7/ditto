@@ -93,7 +93,7 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 						{
 							data: {
 								instrument_id: 1,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								period: "15m",
 								adjustment: "none",
@@ -113,7 +113,7 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 				return HttpResponse.json({
 					data: {
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						period: "15m",
 						adjustment: "none",

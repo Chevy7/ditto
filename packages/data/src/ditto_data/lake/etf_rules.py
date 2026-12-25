@@ -172,7 +172,7 @@ class ETFRuleClassification:
 
 def is_lof_instrument(
     *,
-    ts_code: str,
+    ticker: str,
     name: str,
     fund_type: str | None = None,
 ) -> bool:
@@ -188,12 +188,12 @@ def is_lof_instrument(
         not in {"股票型", "债券型", "商品型", "货币型", "QDII", "境内", "跨境"}
     ):
         return True
-    return "ETF" not in upper_name and ts_code.startswith(("16", "50"))
+    return "ETF" not in upper_name and ticker.startswith(("16", "50"))
 
 
 def classify_etf_record(
     *,
-    ts_code: str,
+    ticker: str,
     name: str,
     index_name: str | None = None,
     etf_type: str | None = None,
@@ -284,7 +284,7 @@ def classify_etf_record(
         0.20
         if (
             any(kw.upper() in combined for kw in _TWENTY_PCT_KEYWORDS)
-            or ts_code.startswith("588")
+            or ticker.startswith("588")
             or any(
                 idx_code_upper.startswith(prefix)
                 for prefix in _TWENTY_PCT_INDEX_PREFIXES
@@ -352,11 +352,11 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
         index_publisher = (
             str(row[pub_col]) if pub_col is not None and row.get(pub_col) else None
         )
-        if is_lof_instrument(ts_code=ts_code, name=name, fund_type=fund_type):
+        if is_lof_instrument(ticker=ts_code, name=name, fund_type=fund_type):
             keep_mask.append(False)
             continue
         classified = classify_etf_record(
-            ts_code=ts_code,
+            ticker=ts_code,
             name=name,
             index_name=index_name,
             etf_type=etf_type,

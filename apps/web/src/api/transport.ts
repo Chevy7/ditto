@@ -170,31 +170,10 @@ function rfc9457Issues(value: unknown): readonly ApiValidationIssue[] {
 	});
 }
 
-function legacyFastApiIssues(value: unknown): readonly ApiValidationIssue[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((candidate) => {
-		const issue = record(candidate);
-		if (
-			!issue ||
-			!Array.isArray(issue["loc"]) ||
-			issue["loc"].some((part) => typeof part !== "string" && typeof part !== "number")
-		) {
-			return [];
-		}
-		const message = optionalString(issue["msg"]);
-		const type = optionalString(issue["type"]);
-		if (!message || !type) return [];
-		const location = issue["loc"] as readonly (string | number)[];
-		const pointer = location[0] === "body" ? `#/${location.slice(1).join("/")}` : location.join(".");
-		return [{ pointer, code: type, detail: message, location, message, type }];
-	});
-}
-
 function apiError(result: ApiFetchResult): ApiError {
 	const payload = record(result.error);
 	const detail = optionalString(payload?.["detail"]);
-	const structuredIssues = rfc9457Issues(payload?.["errors"]);
-	const issues = structuredIssues.length > 0 ? structuredIssues : legacyFastApiIssues(payload?.["detail"]);
+	const issues = rfc9457Issues(payload?.["errors"]);
 	const error = optionalString(payload?.["error"]);
 	const requestId = optionalString(payload?.["request_id"]) ?? result.response.headers.get("X-Request-ID") ?? undefined;
 	const traceId = optionalString(payload?.["trace_id"]) ?? result.response.headers.get("X-Trace-ID") ?? undefined;

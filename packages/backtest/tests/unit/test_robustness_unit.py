@@ -80,18 +80,18 @@ def test_block_bootstrap_deterministic_seed_and_quantile_monotonicity() -> None:
     res_c = run_block_bootstrap(rets.tolist(), block_size=10, n_samples=1000, seed=99)
 
     assert res_a == res_b
-    assert res_a.max_drawdown_pct.p95 != res_c.max_drawdown_pct.p95
+    assert res_a.max_drawdown_rate.p95 != res_c.max_drawdown_rate.p95
     assert res_a.n_samples == 1000
     assert res_a.block_size == 10
     assert res_a.effective_block_size == 10
     assert res_a.seed == 42
 
     # Drawdown depth magnitude quantiles: 0 <= p05 <= p50 <= p95 <= p99
-    dd = res_a.max_drawdown_pct
+    dd = res_a.max_drawdown_rate
     assert 0.0 <= dd.p05 <= dd.p50 <= dd.p95 <= dd.p99
 
     # Terminal return & NAV quantiles: p01 <= p05 <= p50 <= p95 <= p99
-    tr = res_a.terminal_return_pct
+    tr = res_a.terminal_return_rate
     assert tr.p01 <= tr.p05 <= tr.p50 <= tr.p95 <= tr.p99
     tn = res_a.terminal_nav
     assert tn.p01 <= tn.p05 <= tn.p50 <= tn.p95 <= tn.p99
@@ -166,7 +166,7 @@ def test_cost_sensitivity_curve_monotonically_decays_with_cost_multipliers() -> 
     out = run_cost_sensitivity(panel, signals=signals, base_config=cfg)
 
     assert tuple(p.multiplier for p in out.points) == DEFAULT_COST_MULTIPLIERS
-    returns = [p.total_return_pct for p in out.points]
+    returns = [p.total_return_rate for p in out.points]
     # Higher slippage & impact strictly reduces (or equals if zero turnover) net return
     for prev_r, next_r in pairwise(returns):
         assert next_r <= prev_r + 1e-9

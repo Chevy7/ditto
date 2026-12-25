@@ -12,7 +12,6 @@ type AssetClassType = Literal[
 
 __all__ = [
     "AssetClassType",
-    "Dataset",
     "DateScheduleType",
     "Domain",
     "InstrumentIdRange",
@@ -37,114 +36,6 @@ class DateScheduleType(Enum):
     TRADING_DAYS = "trading_days"
     NATURAL_DAYS = "natural_days"
     SOURCE_DEFINED = "source_defined"
-
-
-# ============ Dataset 枚举 ============
-class Dataset(StrEnum):
-    """
-    支持的数据集类型。
-
-    数据集分类：
-    - 基础类（basic）：不需要 trade_date 参数（stock_basic, etf_basic）
-    - 日历类（calendar）：需要日期范围参数（calendar）
-    - 行情类（daily）：需要 trade_date 参数（stock_daily, etf_daily, stock_status）
-    - 参考类（reference）：需要 trade_date 参数（adj_factor, fund_adj）
-    """
-
-    # 基础类数据集（T0 数据，不需要 trade_date）
-    STOCK_BASIC = "stock_basic"
-    ETF_BASIC = "etf_basic"
-    INDEX_BASIC = "index_basic"
-
-    # 日历类数据集（需要日期范围）
-    CALENDAR = "calendar"
-
-    # 行情类数据集（T1 数据，需要 trade_date）
-    STOCK_DAILY = "stock_daily"
-    ETF_DAILY = "etf_daily"
-    INDEX_DAILY = "index_daily"
-    GLOBAL_INDEX_DAILY = "global_index_daily"
-    STOCK_STATUS = "stock_status"
-
-    # 参考类数据集（需要 trade_date）
-    ADJ_FACTOR = "adj_factor"
-    FUND_ADJ = "fund_adj"
-    ETF_NAV = "etf_nav"
-
-    # 维护者确认的 ETF 参考事实（配置源，#408）
-    ETF_REFERENCE = "etf_reference"
-
-    # Fundamental 域（财务/公司行为）
-    BALANCE_SHEET = "balance_sheet"
-    INCOME_STATEMENT = "income_statement"
-    CASH_FLOW = "cash_flow"
-    DIVIDEND = "dividend"
-    ETF_DIVIDEND = "etf_dividend"
-
-    # Capital 域（估值/融资融券/质押）
-    VALUATION_METRICS = "valuation_metrics"
-    MARGIN_TRADING = "margin_trading"
-    PLEDGE_RATIO = "pledge_ratio"
-
-    # Macro 域（宏观指标）
-    MACRO_INDICATORS = "macro_indicators"
-
-    # Market 域扩展（汇率/商品）
-    FX_DAILY = "fx_daily"
-    COMMODITY_DAILY = "commodity_daily"
-
-    # Capital 域扩展
-    CORPORATE_ACTIONS = "corporate_actions"
-
-    # Index 域（参考类数据）
-    INDEX_WEIGHT = "index_weight"
-
-    # Workstation context reference products
-    INDUSTRY_CLASSIFICATION = "industry_classification"
-    INDUSTRY_MAPPING = "industry_mapping"
-
-    EARNINGS_FORECAST = "earnings_forecast"
-    EARNINGS_EXPRESS = "earnings_express"
-    INDEX_VALUATION = "index_valuation"
-
-    # #517 涨跌停价格（stk_limit）
-    STOCK_LIMIT = "stock_limit"
-
-    # #518 个股资金流向
-    MONEYFLOW = "moneyflow"
-    # #519 涨跌停/炸板名单 + 龙虎榜
-    LIMIT_LIST = "limit_list"
-    TOP_LIST = "top_list"
-    TOP_INST = "top_inst"
-    # #521 官方口径财务指标
-    FINA_INDICATOR = "fina_indicator"
-    # #522 基金份额
-    FUND_SHARE = "fund_share"
-    # #523 每日筹码及胜率
-    CYQ_PERF = "cyq_perf"
-
-    # 证券可信历史（#395：退市/名称/ST 历史写侧）
-    NAME_CHANGE = "namechange"
-    ST_HISTORY = "st_history"
-
-    @classmethod
-    def all_datasets(cls) -> list[str]:
-        """返回所有已注册数据集的值列表。"""
-        return [d.value for d in cls]
-
-    @classmethod
-    def is_basic_dataset(cls, dataset: str) -> bool:
-        """判断是否为 basic 类数据集（不需要 trade_date）。"""
-        return dataset in (
-            cls.STOCK_BASIC.value,
-            cls.ETF_BASIC.value,
-            cls.INDEX_BASIC.value,
-        )
-
-    @classmethod
-    def is_calendar_dataset(cls, dataset: str) -> bool:
-        """判断是否为 calendar 数据集。"""
-        return dataset == cls.CALENDAR.value
 
 
 # ============ Domain 枚举 ============

@@ -126,7 +126,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 								? [
 										{
 											instrument_id: 1001,
-											ts_code: "600519.SH",
+											ticker: "600519.SH",
 											name: "未来标的605",
 											close: 1500,
 											sparkline_10d: [1490, 1500],
@@ -148,7 +148,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 								: [
 										{
 											instrument_id: 2002,
-											ts_code: "000001.SZ",
+											ticker: "000001.SZ",
 											name: "历史标的520",
 											close: 12,
 											sparkline_10d: [11.8, 12],
@@ -211,7 +211,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 								signal_date: d,
 								intended_trade_date: d,
 								instrument_id: d === "2026-06-05" ? 1001 : 2002,
-								ts_code: d === "2026-06-05" ? "600519.SH" : "000001.SZ",
+								ticker: d === "2026-06-05" ? "600519.SH" : "000001.SZ",
 								name: d === "2026-06-05" ? "未来信号605" : "历史信号520",
 								industry: "食品饮料",
 								direction: "buy",

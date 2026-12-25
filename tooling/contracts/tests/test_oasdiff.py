@@ -1,4 +1,4 @@
-"""Contract tests for pinned offline oasdiff, bootstrap cache, and approved-breaks."""
+"""Contract tests for pinned offline oasdiff, bootstrap cache, and advisory diff."""
 
 from __future__ import annotations
 
@@ -14,12 +14,6 @@ from tooling.contracts import check_contract, oasdiff
 
 _FP = "695650e2a4fa"
 _RULE = "response-property-enum-value-added"
-_VALID_BREAKS = (
-    "schema: ditto.approved-breaks.v1\nbreaks:\n"
-    f'  - fingerprint: "{_FP}"\n    id: {_RULE}\n'
-    '    approved-by: "#658 / #664"\n    added: "2026-11-04"\n'
-    "    note: weekly enum, generated types only\n"
-)
 _MIN_SCHEMA = b'{"openapi":"3.1.0","info":{"title":"T","version":"1"},"paths":{}}'
 
 
@@ -48,17 +42,6 @@ def _commit(repo: Path, rel: str, content: bytes, msg: str) -> None:
     _git(repo, "commit", "-qm", msg)
 
 
-def _entry(**ov: str) -> oasdiff.ApprovedBreak:
-    base = {
-        "fingerprint": _FP,
-        "rule_id": _RULE,
-        "approved_by": "#658 / #664",
-        "added": "2026-11-04",
-        "note": "",
-    }
-    return oasdiff.ApprovedBreak(**{**base, **ov})
-
-
 def _res(schema: bytes = _MIN_SCHEMA) -> oasdiff.BaselineResolution:
     return oasdiff.BaselineResolution(
         "merge-base", "found", "main", "a" * 40, "test", schema
@@ -80,9 +63,9 @@ def test_merge_base_and_release_baseline_resolution(
     _commit(tmp_path, "contracts/openapi/v1.json", b'{"openapi":"3.1.0"}\n', "v1")
     _git(tmp_path, "tag", "v1.0.0")
     (tmp_path / "contracts/openapi/v1.json").unlink()
-    _git(tmp_path, "add", "-u")
-    _git(tmp_path, "commit", "-qm", "drop")
-    _git(tmp_path, "tag", "v2.0.0")
+    _git(repo := tmp_path, "add", "-u")
+    _git(repo, "commit", "-qm", "drop")
+    _git(repo, "tag", "v2.0.0")
     rel_cur = oasdiff.resolve_release(repo_root=tmp_path)
     assert (rel_cur.status, rel_cur.ref) == ("no-baseline", "v2.0.0")
 
@@ -181,47 +164,9 @@ def test_checksum_bootstrap_assets_and_isolated_breaking_check(
     assert obs["base"] == _MIN_SCHEMA
 
 
-def test_approved_breaks_registry_and_enforcement(
+def test_advisory_breaking_findings_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    expected = [_entry(note="weekly enum, generated types only")]
-    assert oasdiff.parse_registry(_VALID_BREAKS) == expected
-    assert oasdiff.parse_registry("schema: ditto.approved-breaks.v1\n") == []
-    assert oasdiff.load_registry(tmp_path / "absent.yaml") == []
-    p = tmp_path / "approved-breaks.yaml"
-    p.write_text(_VALID_BREAKS, encoding="utf-8")
-    assert oasdiff.load_registry(p) == expected
-    p.write_bytes(b'schema: ditto.approved-breaks.v1\nnote: "\xff\xfe"\n')
-    with pytest.raises(oasdiff.ApprovedBreaksError, match="UTF-8"):
-        oasdiff.load_registry(p)
-
-    f = oasdiff.Finding(_RULE, _FP, "added")
-    assert oasdiff.unapproved([f], [_entry()]) == []
-    assert oasdiff.unapproved([f, f], [_entry()]) == [f]
-    assert oasdiff.unapproved([f], []) == [f]
-    assert oasdiff.unapproved([oasdiff.Finding("other-rule", _FP, "x")], [_entry()])
-    line = oasdiff.approval_line(_entry(note="weekly enum"))
-    assert (_FP in line, line.endswith("— weekly enum")) == (True, True)
-
-    for bad_yaml in (
-        "not a mapping",
-        "schema: wrong.v0\n",
-        "schema: ditto.approved-breaks.v1\nbreaks: {}\n",
-        "schema: ditto.approved-breaks.v1\nwildcards: true\n",
-        _VALID_BREAKS.replace(_FP, "NOTHEX!!"),
-        _VALID_BREAKS.replace('approved-by: "#658 / #664"', 'approved-by: "   "'),
-        _VALID_BREAKS.replace('added: "2026-11-04"', 'added: "2026-02-30"'),
-        _VALID_BREAKS.replace('added: "2026-11-04"', "added: 2026-11-04"),
-        _VALID_BREAKS + 'breaks:\n  - fingerprint: "ffffffffffff"\n',
-        _VALID_BREAKS.replace(
-            "    note: weekly enum, generated types only\n", "    wildcard: true\n"
-        ),
-        "schema: ditto.approved-breaks.v1\nbreaks:\n"
-        + _VALID_BREAKS.split("breaks:\n", 1)[1] * 2,
-    ):
-        with pytest.raises(oasdiff.ApprovedBreaksError):
-            oasdiff.parse_registry(bad_yaml)
-
     def _collect(rc: int, out: bytes) -> list[oasdiff.Finding]:
         monkeypatch.setattr(
             oasdiff,
@@ -243,17 +188,8 @@ def test_approved_breaks_registry_and_enforcement(
     monkeypatch.setattr(oasdiff, "run_breaking_check", lambda **_kw: 1)
     f_one = [oasdiff.Finding(_RULE, _FP, "w")]
     monkeypatch.setattr(oasdiff, "collect_breaking_findings", lambda **_kw: f_one)
-    consumed: set[tuple[str, str]] = set()
-    check_contract._check_resolution(
-        _res(), dist_dir=tmp_path, entries=[_entry()], consumed=consumed
+    out_findings = check_contract._check_resolution(_res(), dist_dir=tmp_path)
+    assert out_findings == f_one
+    assert "advisory oasdiff diff vs merge-base: 1 change(s) flagged" in (
+        capsys.readouterr().out
     )
-    assert consumed == {(_RULE, _FP)}
-    assert "approved versioned break" in capsys.readouterr().out
-    monkeypatch.setattr(oasdiff, "collect_breaking_findings", lambda **_kw: [])
-    with pytest.raises(oasdiff.OasdiffError, match="no findings"):
-        check_contract._check_resolution(
-            _res(), dist_dir=tmp_path, entries=[_entry()], consumed=set()
-        )
-    monkeypatch.delenv("DITTO_OASDIFF_DIST_DIR", raising=False)
-    monkeypatch.setattr(oasdiff, "prepared_distribution", lambda **_kw: tmp_path)
-    assert check_contract._dist_dir(None) == tmp_path

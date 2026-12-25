@@ -225,7 +225,7 @@ export function buildManualDraftHref(input: {
 	const params = new URLSearchParams({
 		tab: "manual",
 		draft_instrument_id: String(input.numericInstrumentId),
-		draft_ts_code: input.ticker,
+		draft_ticker: input.ticker,
 		draft_name: input.name,
 		draft_side: input.side ?? "buy",
 	});

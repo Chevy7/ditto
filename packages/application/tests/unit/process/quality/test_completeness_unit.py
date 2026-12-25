@@ -44,7 +44,6 @@ def test_completeness_service_compares_expected_and_actual_instruments() -> None
         end="2026-07-16",
         market_wide=True,
         asset_class="stock",
-        allow_experimental_data=True,
     )
 
 
@@ -67,7 +66,6 @@ def test_completeness_service_uses_adjustment_factor_reader() -> None:
     market.get_adj_factors.assert_called_once_with(
         start="2026-07-16",
         end="2026-07-16",
-        allow_experimental_data=True,
     )
     market.find_bars.assert_not_called()
 

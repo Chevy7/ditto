@@ -337,10 +337,6 @@ class CapitalProfileRequest(BaseModel):
     )
     start_date: date = Field(description="窗口起点")
     end_date: date = Field(description="窗口终点")
-    allow_experimental_data: bool = Field(
-        default=False,
-        description="显式允许资金画像使用 experimental 数据集",
-    )
 
     @model_validator(mode="after")
     def _validate_window(self) -> CapitalProfileRequest:

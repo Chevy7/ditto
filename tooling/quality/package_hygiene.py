@@ -57,6 +57,11 @@ _STDLIB_EXCEPTION_BASES: Final = frozenset(
 )
 _LEGACY_NON_DITTO_EXCEPTIONS: Final[frozenset[str]] = frozenset()
 _VERSIONED_STEM_RE: Final = re.compile(r"_v[23](?:_|$)")
+_SPRINT_CODENAME_STEM_RE: Final = re.compile(
+    r"(?:^|[-_.])(?:r\d+[a-z]?|n1[a-c]|n3[a-c]|n3ab|n4[a-d]?|a[1-4][a-c]?|s\d+[a-z])(?:[-_.]|$)",
+    re.IGNORECASE,
+)
+_TUSHARE_ADAPTER_PREFIX: Final = "packages/data/src/ditto_data/sources/tushare/"
 _LEGACY_VERSIONED_MODULES: Final[frozenset[str]] = frozenset()
 _LEGACY_BUSINESS_ERROR_ROUTES: Final[frozenset[str]] = frozenset()
 _VAGUE_NAMESPACE_TOKENS: Final = frozenset({"helpers", "utils", "common"})
@@ -275,6 +280,11 @@ def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
                 "use pydantic_core.to_json (HTTP responses) or "
                 "ditto_platform.foundation.json_dumps/json_loads / stdlib json instead"
             )
+        if mod == "jinja2":
+            errs.append(
+                f"{rel}: jinja2 is retired (local-228); "
+                "use AlertManager.send_direct instead of Jinja2 templates"
+            )
         if mod == "logging" and rel not in _STDLIB_LOGGING_ALLOWED:
             errs.append(
                 f"{rel}: stdlib logging is forbidden in business modules "
@@ -392,6 +402,114 @@ def check_vague_helper_modules(root: Path = ROOT) -> list[str]:
     return sorted(errs)
 
 
+def check_sprint_codename_modules(root: Path = ROOT) -> list[str]:
+    """Fail if any production or script Python file uses a sprint codename stem."""
+    errs: list[str] = []
+    rel_paths = [rel for rel, _own, _tree in _src_trees(root)]
+    scripts_dir = root / "scripts"
+    if scripts_dir.is_dir():
+        rel_paths.extend(
+            p.relative_to(root).as_posix()
+            for p in sorted(scripts_dir.rglob("*.py"))
+            if "__pycache__" not in p.parts
+        )
+    for rel in rel_paths:
+        path_obj = Path(rel)
+        segments = (*path_obj.parts[:-1], path_obj.stem)
+        if any(_SPRINT_CODENAME_STEM_RE.search(seg) for seg in segments):
+            errs.append(
+                f"{rel}: sprint/batch codename module stem is forbidden; "
+                "name modules by durable domain responsibility"
+            )
+    return sorted(errs)
+
+
+def _ts_code_err(rel: str, lineno: int, kind: str) -> str:
+    return (
+        f"{rel}:{lineno}: {kind} 'ts_code' is forbidden outside "
+        f"{_TUSHARE_ADAPTER_PREFIX} (use 'ticker')"
+    )
+
+
+def _class_ts_code_violations(rel: str, node: ast.ClassDef) -> Iterator[str]:
+    for stmt in node.body:
+        if (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "ts_code"
+        ):
+            yield _ts_code_err(rel, stmt.lineno, "class attribute")
+        elif isinstance(stmt, ast.Assign):
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "ts_code":
+                    yield _ts_code_err(rel, stmt.lineno, "class attribute")
+        elif (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name == "ts_code"
+        ):
+            yield _ts_code_err(rel, stmt.lineno, "method/property")
+
+
+def _func_ts_code_violations(
+    rel: str, node: ast.FunctionDef | ast.AsyncFunctionDef
+) -> Iterator[str]:
+    all_args = (
+        *node.args.posonlyargs,
+        *node.args.args,
+        *node.args.kwonlyargs,
+        node.args.vararg,
+        node.args.kwarg,
+    )
+    for arg in all_args:
+        if arg is not None and arg.arg == "ts_code":
+            yield _ts_code_err(rel, arg.lineno, "parameter")
+
+
+_ATTR_LOOKUP_MIN_ARGS: Final[int] = 2
+
+
+def _call_ts_code_violations(rel: str, node: ast.Call) -> Iterator[str]:
+    for kw in node.keywords:
+        if kw.arg == "ts_code":
+            yield _ts_code_err(rel, kw.lineno, "call keyword")
+    if (
+        isinstance(node.func, ast.Name)
+        and node.func.id in {"getattr", "hasattr", "setattr"}
+        and len(node.args) >= _ATTR_LOOKUP_MIN_ARGS
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "ts_code"
+    ):
+        yield _ts_code_err(rel, node.args[1].lineno, f"{node.func.id} attribute")
+
+
+def check_vendor_ts_code_isolation(root: Path = ROOT) -> list[str]:
+    """Forbid vendor `ts_code` fields, params, kwargs, or dict keys outside Tushare."""
+    errs: list[str] = []
+    for rel, _own, tree in _src_trees(root):
+        if not isinstance(tree, ast.Module) or rel.startswith(_TUSHARE_ADAPTER_PREFIX):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                errs.extend(_class_ts_code_violations(rel, node))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                errs.extend(_func_ts_code_violations(rel, node))
+            elif isinstance(node, ast.Dict):
+                errs.extend(
+                    _ts_code_err(rel, key.lineno, "dict literal key")
+                    for key in node.keys
+                    if isinstance(key, ast.Constant) and key.value == "ts_code"
+                )
+            elif isinstance(node, ast.Call):
+                errs.extend(_call_ts_code_violations(rel, node))
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.ctx, ast.Store)
+                and node.attr == "ts_code"
+            ):
+                errs.extend([_ts_code_err(rel, node.lineno, "attribute assignment")])
+    return sorted(errs)
+
+
 def main() -> int:
     """CLI entrypoint for dependency, re-export, and G0 ratchet hygiene."""
     errs = [
@@ -399,6 +517,8 @@ def main() -> int:
         *check_cross_package_exports(ROOT),
         *check_exception_hierarchy(ROOT),
         *check_versioned_module_names(ROOT),
+        *check_sprint_codename_modules(ROOT),
+        *check_vendor_ts_code_isolation(ROOT),
         *check_route_error_reraisers(ROOT),
         *check_vague_helper_modules(ROOT),
     ]

@@ -85,7 +85,7 @@ def _ref_store(tmp_path: Path) -> ReferenceStore:
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="甲",
                 asset_class="stock",
@@ -95,7 +95,7 @@ def _ref_store(tmp_path: Path) -> ReferenceStore:
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="000002.SZ",
+                vendor_code="000002.SZ",
                 ticker="000002",
                 name="乙",
                 asset_class="stock",
@@ -105,7 +105,7 @@ def _ref_store(tmp_path: Path) -> ReferenceStore:
             ),
             InstrumentMasterRow(
                 instrument_id=3,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="丙ETF",
                 asset_class="etf",

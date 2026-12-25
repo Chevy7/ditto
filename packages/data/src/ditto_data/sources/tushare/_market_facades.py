@@ -78,12 +78,12 @@ class StockFacade:
 
     def fetch_adj_factor_by_ticker(
         self,
-        ts_code: str,
+        ticker: str,
         start_date: str,
         end_date: str,
     ) -> pl.DataFrame:
         """按标的获取复权因子."""
-        return fetch_adj_factor_by_ticker(self._stock, ts_code, start_date, end_date)
+        return fetch_adj_factor_by_ticker(self._stock, ticker, start_date, end_date)
 
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         """获取股票涨跌停价格."""
@@ -95,28 +95,28 @@ class StockFacade:
 
     def fetch_st_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """获取 ST 状态变更历史."""
         return fetch_st_history(
             self._stock,
-            ts_code=ts_code,
+            ts_code=ticker,
             start_date=start_date,
             end_date=end_date,
         )
 
     def fetch_name_history(
         self,
-        ts_code: str | None = None,
+        ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """获取证券名称变更历史."""
         return fetch_name_history(
             self._stock,
-            ts_code=ts_code,
+            ts_code=ticker,
             start_date=start_date,
             end_date=end_date,
         )

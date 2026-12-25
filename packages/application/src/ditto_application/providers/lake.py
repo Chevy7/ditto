@@ -245,9 +245,9 @@ def _resolve_priority_audit_ts_codes(
     return tuple(
         sorted(
             {
-                row.ts_code
+                row.vendor_code
                 for row in reference_store.list_instruments()
-                if int(row.instrument_id) in iids and row.ts_code
+                if int(row.instrument_id) in iids and row.vendor_code
             }
         )
     )
@@ -450,7 +450,7 @@ class AppLakeProvider(Provider):
 
         def _lookup_ts_code(instrument_id: int) -> str | None:
             record = reference_store.get_instrument(instrument_id)
-            return record.ts_code if record is not None else None
+            return record.vendor_code if record is not None else None
 
         return OperatePaperSession(
             store=paper_store,
@@ -849,7 +849,7 @@ class AppLakeProvider(Provider):
         )
 
     @provide
-    def system_v2_operator_actions(
+    def system_operator_actions(
         self,
         scheduler: DataLakeWaveScheduler,
         doctor: DataLakeDoctor,
@@ -934,7 +934,7 @@ class AppLakeProvider(Provider):
         )
 
     @provide
-    def markets_v2_query(
+    def markets_query(
         self,
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
@@ -1081,7 +1081,7 @@ class AppLakeProvider(Provider):
         panel_builder: FactorPanelBuilder,
         lake_query: LakeQueryService,
         operate_paper: OperatePaperSession,
-        strategy_v3_service: StrategyService,
+        strategy_service: StrategyService,
     ) -> Wave2EodSignalAutomation:
         """Provide Wave 2 EOD signal generation and mechanical Paper auto-follow."""
 
@@ -1097,7 +1097,7 @@ class AppLakeProvider(Provider):
             for sid in strategy_ids:
                 try:
                     active_spec = stores.strategy_store.get_active(sid)
-                    out = strategy_v3_service.run_fast_screen(
+                    out = strategy_service.run_fast_screen(
                         sid,
                         start_date=start_d,
                         end_date=as_of_date,
@@ -1133,7 +1133,7 @@ class AppLakeProvider(Provider):
         )
 
     @provide
-    def strategy_v3_service(
+    def strategy_service(
         self,
         strategy_store: SQLiteStrategySpecStore,
         dual_speed: DualSpeedBacktestService,
@@ -1164,7 +1164,7 @@ class AppLakeProvider(Provider):
         signal_store: SQLiteEodSignalStore,
         reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
-        strategy_v3_service: StrategyService,
+        strategy_service: StrategyService,
         wave2_automation: Wave2EodSignalAutomation,
     ) -> StrategyPortfolioService:
         """Provide multi-strategy StrategyPortfolio & cross-strategy netting service."""
@@ -1175,13 +1175,13 @@ class AppLakeProvider(Provider):
                 signal_store=signal_store,
                 reference_store=reference_store,
                 lake_query=lake_query,
-                strategy_v3_service=strategy_v3_service,
+                strategy_service=strategy_service,
                 wave2_automation=wave2_automation,
             )
         )
 
     @provide
-    def screener_v2_service(
+    def screener_service(
         self,
         screener_store: SQLiteScreenerStore,
         strategy_store: SQLiteStrategySpecStore,
@@ -1197,7 +1197,7 @@ class AppLakeProvider(Provider):
         )
 
     @provide
-    def signals_v2_query_service(
+    def signals_query_service(
         self,
         strategy_store: SQLiteStrategySpecStore,
         signal_store: SQLiteEodSignalStore,

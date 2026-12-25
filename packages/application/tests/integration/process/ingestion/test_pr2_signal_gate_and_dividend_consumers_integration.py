@@ -87,7 +87,7 @@ def _seed_stock(store: ReferenceStore, iid: int, ts_code: str) -> None:
         [
             InstrumentMasterRow(
                 instrument_id=iid,
-                ts_code=ts_code,
+                vendor_code=ts_code,
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=f"Stock-{iid}",
                 asset_class="stock",
@@ -243,7 +243,7 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
         [
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -390,7 +390,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
             EodSignalItem(
                 signal_id="sig-1",
                 instrument_id=1,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 name="Stock-1",
                 direction="buy",
                 target_weight=0.2,
@@ -624,7 +624,6 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     raw_view = facade.get_dividend(
         instrument_id=601088,
         as_of_date=date(2017, 7, 10),
-        allow_experimental_data=True,
         clock=QueryClock.post_close(date(2017, 7, 10)),
     )
     assert raw_view is not None
@@ -647,7 +646,7 @@ def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
         [
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",

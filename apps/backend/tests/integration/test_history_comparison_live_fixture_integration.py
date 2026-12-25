@@ -371,7 +371,6 @@ def _container_env(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     }.items():
         monkeypatch.setenv(name, str(path))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "testing")
 
 

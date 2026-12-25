@@ -426,9 +426,9 @@ class TestTearsheetAnalytics:
 
         top_dd = compute_top_drawdowns(nav_series, top_n=5)
         assert len(top_dd) >= 1
-        assert top_dd[0].depth_pct < 0.0
+        assert top_dd[0].depth_rate < 0.0
         for idx in range(1, len(top_dd)):
-            assert top_dd[idx - 1].depth_pct <= top_dd[idx].depth_pct
+            assert top_dd[idx - 1].depth_rate <= top_dd[idx].depth_rate
 
         monthly = compute_monthly_return_matrix(nav_series)
         assert len(monthly) == 1
@@ -488,9 +488,9 @@ class TestTearsheetAnalytics:
         )
         curve = compute_capacity_curve(panel, target_weights=weights, base_config=cfg)
         assert tuple(p.capital_cny for p in curve) == DEFAULT_CAPACITY_LEVELS
-        assert curve[0].annual_return_pct >= curve[1].annual_return_pct
-        assert curve[1].annual_return_pct >= curve[2].annual_return_pct
-        assert curve[2].cost_drag_pct >= curve[0].cost_drag_pct
+        assert curve[0].annual_return_rate >= curve[1].annual_return_rate
+        assert curve[1].annual_return_rate >= curve[2].annual_return_rate
+        assert curve[2].cost_drag_rate >= curve[0].cost_drag_rate
 
     def test_adv_cap_partial_sell_respects_main_and_star_board_lots(self) -> None:
         """Regression #10: partial sell below lot returns NoFill, odd-lot fills."""
@@ -599,8 +599,8 @@ class TestTearsheetAnalytics:
             initial_cash=100.0,
         )
         assert len(rows) == 1
-        assert rows[0].months[1] == pytest.approx(-5.0, abs=1e-9)
-        assert rows[0].ytd_pct == pytest.approx(-5.0, abs=1e-9)
+        assert rows[0].months[1] == pytest.approx(-0.05, abs=1e-9)
+        assert rows[0].ytd_rate == pytest.approx(-0.05, abs=1e-9)
 
         # Alternating +10% / -10% sequence: without 1d lag, every +10% day self-labels
         # as "bull" (positive Sharpe) and every -10% day self-labels as "bear".
@@ -615,4 +615,4 @@ class TestTearsheetAnalytics:
         by_reg = {row.regime: row for row in regimes}
         assert "bull" in by_reg
         # Day i=+6% sets trailing cum >= +5% -> labels day i+1 (-6%) as "bull"
-        assert by_reg["bull"].annual_return_pct < 0.0
+        assert by_reg["bull"].annual_return_rate < 0.0

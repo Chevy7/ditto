@@ -10,7 +10,6 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.processes.markets.market_workspace import (
     CreateObservationCommand,
-    LegacyWatchlistItemInput,
     MarketWorkspaceService,
     UpsertWatchlistItemCommand,
 )
@@ -26,8 +25,6 @@ from ditto_apps.models.market_workspace import (
     DualContextPlanProgressResponse,
     DualContextTemporalTriadResponse,
     DualContextTodayPlanResponse,
-    ImportLegacyWatchlistRequest,
-    ImportLegacyWatchlistResponse,
     InstrumentDualContextResponse,
     InstrumentObservationListResponse,
     InstrumentObservationResponse,
@@ -140,43 +137,6 @@ async def delete_watchlist_item(
     return APIResponse(data=DeleteReceipt(deleted_id=str(instrument_id)))
 
 
-@router.post(
-    "/watchlist/import-legacy",
-    response_model=APIResponse[ImportLegacyWatchlistResponse],
-    operation_id="markets_import_legacy_watchlist",
-)
-@inject
-async def import_legacy_watchlist(
-    body: ImportLegacyWatchlistRequest,
-    service: Annotated[MarketWorkspaceService, FromComponent()],
-) -> APIResponse[ImportLegacyWatchlistResponse]:
-    """Idempotently migrate browser localStorage watchlist items into SQLite."""
-    res = await asyncio.to_thread(
-        service.import_legacy_watchlist,
-        tuple(
-            LegacyWatchlistItemInput(
-                instrument_id=it.instrument_id,
-                sort_order=it.sort_order,
-                planned_entry=it.planned_entry,
-                planned_stop=it.planned_stop,
-                planned_target=it.planned_target,
-                thesis=it.thesis,
-                invalidation_condition=it.invalidation_condition,
-            )
-            for it in body.items
-        ),
-    )
-    return APIResponse(
-        data=ImportLegacyWatchlistResponse(
-            imported_count=res.imported_count,
-            skipped_count=res.skipped_count,
-            items=tuple(
-                WatchlistItemResponse.model_validate(item) for item in res.items
-            ),
-        )
-    )
-
-
 @router.get(
     "/observations",
     response_model=APIResponse[InstrumentObservationListResponse],
@@ -282,7 +242,7 @@ async def get_instrument_dual_context(
     return APIResponse(
         data=InstrumentDualContextResponse(
             instrument_id=view.instrument_id,
-            ticker=view.ts_code,
+            ticker=view.ticker,
             name=view.name,
             asset_class=view.asset_class,
             is_suspended=view.is_suspended,

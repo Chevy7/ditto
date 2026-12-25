@@ -127,7 +127,7 @@ def _seed_n3a_tables(plan_store: SqliteSignalExecutionPlanStore) -> None:
 
 
 def _seed_n3b_tables(market_store: SqliteMarketWorkspaceStore) -> None:
-    imported_1, skipped_1, _items = market_store.import_legacy_watchlist_items(
+    seeded = market_store.batch_upsert_watchlist_items(
         (
             WatchlistItemRecord(
                 instrument_id=688981,
@@ -153,24 +153,7 @@ def _seed_n3b_tables(market_store: SqliteMarketWorkspaceStore) -> None:
             ),
         )
     )
-    assert (imported_1, skipped_1) == (2, 0)
-    # Re-importing the exact same items must be idempotent.
-    imported_2, skipped_2, _items2 = market_store.import_legacy_watchlist_items(
-        (
-            WatchlistItemRecord(
-                instrument_id=688981,
-                sort_order=99,
-                planned_entry=1.0,
-                planned_stop=None,
-                planned_target=None,
-                thesis="should-not-overwrite",
-                invalidation_condition="",
-                created_at=_T1,
-                updated_at=_T1,
-            ),
-        )
-    )
-    assert (imported_2, skipped_2) == (0, 1)
+    assert len(seeded) == 2
 
     market_store.save_observation(
         InstrumentObservationRecord(

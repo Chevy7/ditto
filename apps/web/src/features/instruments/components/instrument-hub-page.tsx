@@ -1,15 +1,20 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { deleteWatchlistItem, upsertWatchlistItem } from "@/entities/instrument";
+import {
+	deleteWatchlistItem,
+	listWatchlistItems,
+	upsertWatchlistItem,
+	watchlistItemsKeys,
+} from "@/entities/instrument";
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
 import { hasValidId, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentCapitalView } from "./instrument-capital-view";
@@ -52,6 +57,7 @@ export function InstrumentHubPage({
 	readonly search?: InstrumentHubSearch;
 	readonly onTabChange?: (nextTab: InstrumentHubTab) => void;
 }) {
+	const queryClient = useQueryClient();
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
 	const detailQuery = useInstrumentDetail(instrumentId);
@@ -60,6 +66,12 @@ export function InstrumentHubPage({
 	const unknownInstrument =
 		!hasValidId(instrumentId) || (detailQuery.error instanceof ApiError && detailQuery.error.status === 404);
 	const identityKnown = detailQuery.data !== undefined;
+	const watchlistQuery = useQuery({
+		queryKey: watchlistItemsKeys.list(),
+		queryFn: () => listWatchlistItems(),
+		enabled: identityKnown,
+		staleTime: 30_000,
+	});
 	const instrumentLabel = detailQuery.data
 		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
 		: `标的 #${instrumentId}`;
@@ -82,13 +94,25 @@ export function InstrumentHubPage({
 		onTabChange?.(nextTab);
 	};
 
+	const numericInstrumentId = Number(instrumentId);
+	const serverInWatchlist =
+		Number.isInteger(numericInstrumentId) &&
+		numericInstrumentId > 0 &&
+		(watchlistQuery.data ?? []).some((item) => item.instrument_id === numericInstrumentId);
+	const inWatchlistRef = useRef(serverInWatchlist);
+	useEffect(() => {
+		inWatchlistRef.current = serverInWatchlist;
+	}, [serverInWatchlist]);
+
 	function addWatchlist(): void {
 		const numericId = Number(instrumentId);
 		if (!Number.isInteger(numericId) || numericId <= 0) {
 			setFeedback("标的 identity 无效，未写入本机自选");
 		} else {
-			addToLocalWatchlist(numericId);
-			void upsertWatchlistItem(numericId, {}).catch(() => null);
+			inWatchlistRef.current = true;
+			void upsertWatchlistItem(numericId, {})
+				.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
+				.catch(() => null);
 			setFeedback(`${instrumentLabel} 已加入自选股`);
 		}
 		setActiveOverlay(null);
@@ -101,16 +125,21 @@ export function InstrumentHubPage({
 		return attachGlobalShortcuts({
 			onListKey: (key) => {
 				if (key !== "w") return;
-				const added = toggleLocalWatchlist(numericId);
-				if (added) {
-					void upsertWatchlistItem(numericId, {}).catch(() => null);
+				const nextAdded = !inWatchlistRef.current;
+				inWatchlistRef.current = nextAdded;
+				if (nextAdded) {
+					void upsertWatchlistItem(numericId, {})
+						.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
+						.catch(() => null);
 				} else {
-					void deleteWatchlistItem(numericId).catch(() => null);
+					void deleteWatchlistItem(numericId)
+						.then(() => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }))
+						.catch(() => null);
 				}
-				setFeedback(added ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
+				setFeedback(nextAdded ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
 			},
 		});
-	}, [identityKnown, instrumentId, instrumentLabel]);
+	}, [identityKnown, instrumentId, instrumentLabel, queryClient]);
 
 	// Esc goes back like the button says. Registered at default priority so it joins
 	// the layered unwind: a modal (⌘K) still wins and the shell's trail fallback never runs with it.

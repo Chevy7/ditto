@@ -78,7 +78,7 @@ class PreOpenCheckItemView:
     """Evaluated 4-level traffic-light precheck row for one instrument."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     side: Literal["buy", "sell"]
     planned_order_cny: float | None
@@ -290,7 +290,7 @@ class PreOpenCheckQueryService:
             )
 
         symbols = list(
-            dict.fromkeys(meta.ts_code.upper() for _, meta in resolved_pairs)
+            dict.fromkeys(meta.vendor_code.upper() for _, meta in resolved_pairs)
         )
         (
             full_quotes,
@@ -303,7 +303,7 @@ class PreOpenCheckQueryService:
 
         results: list[PreOpenCheckItemView] = []
         for req_item, meta in resolved_pairs:
-            sym = meta.ts_code.upper()
+            sym = meta.vendor_code.upper()
             ref = read_daily_reference_metrics(
                 self._lake,
                 instrument_id=meta.instrument_id,
@@ -364,7 +364,7 @@ class PreOpenCheckQueryService:
             results.append(
                 PreOpenCheckItemView(
                     instrument_id=meta.instrument_id,
-                    ts_code=sym,
+                    ticker=sym,
                     name=meta.name,
                     side=req_item.side,
                     planned_order_cny=req_item.planned_order_cny,

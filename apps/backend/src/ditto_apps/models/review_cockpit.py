@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ditto_apps.models.account_ledger import SevenTermEquityConservationResponse
-from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
     "BrinsonAttributionResponse",
@@ -194,10 +194,31 @@ class BrinsonAttributionResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={"benchmark_index_code": "benchmark_code"},
-        )
+        if isinstance(data, Mapping):
+            payload = dict(data)
+            if "benchmark_code" not in payload and "benchmark_index_code" in payload:
+                payload["benchmark_code"] = payload.pop("benchmark_index_code")
+            return payload
+        if hasattr(data, "benchmark_index_code") and not hasattr(
+            data, "benchmark_code"
+        ):
+            return {
+                "portfolio_return": getattr(data, "portfolio_return", None),
+                "benchmark_return": getattr(data, "benchmark_return", None),
+                "excess_return": getattr(data, "excess_return", None),
+                "total_allocation": getattr(data, "total_allocation", None),
+                "total_selection": getattr(data, "total_selection", None),
+                "total_interaction": getattr(data, "total_interaction", None),
+                "residual_error": getattr(data, "residual_error", None),
+                "periods_count": getattr(data, "periods_count", None),
+                "buckets": getattr(data, "buckets", None),
+                "benchmark_code": data.benchmark_index_code,
+                "benchmark_caliber": getattr(data, "benchmark_caliber", None),
+                "benchmark_fallback_reason": getattr(
+                    data, "benchmark_fallback_reason", None
+                ),
+            }
+        return data
 
 
 class ContributionItemResponse(BaseModel):
@@ -212,11 +233,6 @@ class ContributionItemResponse(BaseModel):
     pnl_amount: float
     contribution_return: float
     contribution_bps: float
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class SegmentReturnSummaryResponse(BaseModel):
@@ -248,11 +264,6 @@ class PlanDeviationItemResponse(BaseModel):
     status: Literal["confirmed_deviation", "waiting_as_planned", "unlinked_record"]
     status_note: str
     matched_event_ids: tuple[str, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class StyleContributionItemResponse(BaseModel):
@@ -335,19 +346,6 @@ class TradeReplayMetricsResponse(BaseModel):
     tags: tuple[str, ...]
     signal_id: str | None
     attachment_refs: tuple[str, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            renames={
-                "ts_code": "ticker",
-                "return_pct": "return_rate",
-                "mae_pct": "mae_rate",
-                "mfe_pct": "mfe_rate",
-            },
-        )
 
 
 class OhlcBarResponse(BaseModel):
@@ -491,14 +489,6 @@ class ExposureBarItemResponse(BaseModel):
     weight: float
     position_count: int
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"weight_pct": "weight"},
-        )
-
 
 class FactorHealthLightResponse(BaseModel):
     """Rolling 20d/60d/252d Rank IC health light with explicit sample denominator."""
@@ -538,22 +528,6 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
     daily_return_rates: tuple[float, ...] = ()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "max_drawdown_pct": "max_drawdown_rate",
-                "annualized_volatility_pct": "annualized_volatility_rate",
-                "var_95_daily_pct": "var_95_daily_rate",
-                "cvar_95_daily_pct": "cvar_95_daily_rate",
-                "var_99_daily_pct": "var_99_daily_rate",
-                "cvar_99_daily_pct": "cvar_99_daily_rate",
-                "cornish_fisher_var_95_pct": "cornish_fisher_var_95_rate",
-            },
-        )
 
 
 class FactorCrowdingAlertResponse(BaseModel):
@@ -649,17 +623,6 @@ class MacroStressShockTierResponse(BaseModel):
     estimated_return_rate: float
     estimated_pnl_cny: float
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "market_shock_pct": "market_shock_rate",
-                "estimated_return_pct": "estimated_return_rate",
-            },
-        )
-
 
 class ScenarioCovarianceRiskResponse(BaseModel):
     """Covariance-implied parametric 95% daily VaR and 3-tier macro stress shocks."""
@@ -673,20 +636,6 @@ class ScenarioCovarianceRiskResponse(BaseModel):
     var_95_daily_rate: float
     portfolio_beta: float
     stress_shocks: tuple[MacroStressShockTierResponse, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "gross_exposure_pct": "gross_exposure_ratio",
-                "cash_weight_pct": "cash_weight",
-                "daily_volatility_pct": "daily_volatility_rate",
-                "annualized_volatility_pct": "annualized_volatility_rate",
-                "var_95_daily_pct": "var_95_daily_rate",
-            },
-        )
 
 
 class ScenarioTradeDraftRequest(BaseModel):
@@ -737,17 +686,6 @@ class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     shrinkage: float | None
     note: str | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "delta_var_95_daily_pct": "delta_var_95_daily_rate",
-                "delta_annualized_volatility_pct": "delta_annualized_volatility_rate",
-            },
-        )
-
 
 class PortfolioRiskOverviewResponse(BaseModel):
     """Live portfolio concentration, exposures, honest tail risk & IC health."""
@@ -782,23 +720,6 @@ class PortfolioRiskOverviewResponse(BaseModel):
     liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
     crowding_alerts: tuple[FactorCrowdingAlertResponse, ...] = ()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={
-                "cash_weight_pct": "cash_weight",
-                "top1_weight_pct": "top1_weight",
-                "top3_weight_pct": "top3_weight",
-                "top5_weight_pct": "top5_weight",
-                "max_drawdown_pct": "max_drawdown_rate",
-                "annualized_volatility_pct": "annualized_volatility_rate",
-                "var_95_daily_pct": "var_95_daily_rate",
-                "realized_account_max_drawdown": "realized_account_max_drawdown_rate",
-            },
-        )
 
 
 class DataRevisionLogResponse(BaseModel):
@@ -858,11 +779,6 @@ class DriftTradeMismatchResponse(BaseModel):
     spread_bps: float | None
     estimated_drift_impact: float
     detail_note: str
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class LiveBacktestDriftReportResponse(BaseModel):

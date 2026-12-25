@@ -50,29 +50,29 @@ class DrawdownAnatomyEntry:
     peak_date: str
     trough_date: str
     recovery_date: str | None
-    depth_pct: float
+    depth_rate: float
     underwater_days: int
     top_drag_instrument: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class MonthlyReturnRow:
-    """Calendar year row of monthly returns (%) plus compounded YTD (%)."""
+    """Calendar year row of monthly returns (0..1 rate) plus compounded YTD (0..1)."""
 
     year: int
     months: dict[int, float | None]
-    ytd_pct: float
+    ytd_rate: float
 
 
 @dataclass(frozen=True, slots=True)
 class RollingMetricPoint:
-    """Rolling 60d/120d Sharpe and optional 60d Beta / annualized excess (%)."""
+    """Rolling 60d/120d Sharpe and optional 60d Beta / excess return (0..1)."""
 
     trade_date: str
     rolling_sharpe_60d: float | None
     rolling_sharpe_120d: float | None
     rolling_beta_60d: float | None
-    rolling_excess_60d_pct: float | None
+    rolling_excess_60d_rate: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,10 +80,10 @@ class CapacityCurvePoint:
     """Performance and impact degradation at one capital tier."""
 
     capital_cny: float
-    annual_return_pct: float
+    annual_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
-    cost_drag_pct: float
+    max_drawdown_rate: float
+    cost_drag_rate: float
     adv_capped_orders: int
 
 
@@ -93,11 +93,11 @@ class RegimePerformanceRow:
 
     regime: str
     days: int
-    annual_return_pct: float
-    annual_volatility_pct: float
+    annual_return_rate: float
+    annual_volatility_rate: float
     sharpe: float
-    max_drawdown_pct: float
-    win_rate_pct: float
+    max_drawdown_rate: float
+    win_rate: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +132,7 @@ def compute_top_drawdowns(
     for dt, nav in nav_series[1:]:
         if nav >= peak_val:
             if in_dd and peak_val > _ZERO_TOL:
-                depth = (trough_val - peak_val) / peak_val * 100.0
+                depth = (trough_val - peak_val) / peak_val
                 episodes.append((depth, peak_date, trough_date, dt, underwater))
             peak_val = nav
             peak_date = dt
@@ -148,7 +148,7 @@ def compute_top_drawdowns(
                 trough_date = dt
 
     if in_dd and peak_val > _ZERO_TOL:
-        depth = (trough_val - peak_val) / peak_val * 100.0
+        depth = (trough_val - peak_val) / peak_val
         episodes.append((depth, peak_date, trough_date, None, underwater))
 
     episodes.sort(key=lambda item: item[0])
@@ -159,7 +159,7 @@ def compute_top_drawdowns(
             peak_date=pk,
             trough_date=tr,
             recovery_date=rec,
-            depth_pct=depth,
+            depth_rate=depth,
             underwater_days=uw,
             top_drag_instrument=drag_map.get((pk, tr)),
         )
@@ -203,13 +203,13 @@ def compute_monthly_return_matrix(
                 months[m] = None
             else:
                 ret = bounds[1] / bounds[0] - 1.0
-                months[m] = ret * 100.0
+                months[m] = ret
                 ytd_factor *= 1.0 + ret
         rows.append(
             MonthlyReturnRow(
                 year=year,
                 months=months,
-                ytd_pct=(ytd_factor - 1.0) * 100.0,
+                ytd_rate=ytd_factor - 1.0,
             )
         )
     return tuple(rows)
@@ -271,14 +271,14 @@ def compute_rolling_metrics(
                 beta60 = 0.0
             p_cum = float(np.prod(1.0 + p_win) - 1.0)
             b_cum = float(np.prod(1.0 + b_win) - 1.0)
-            ex60 = (p_cum - b_cum) * 100.0
+            ex60 = p_cum - b_cum
         points.append(
             RollingMetricPoint(
                 trade_date=dt,
                 rolling_sharpe_60d=s60,
                 rolling_sharpe_120d=s120,
                 rolling_beta_60d=beta60,
-                rolling_excess_60d_pct=ex60,
+                rolling_excess_60d_rate=ex60,
             )
         )
     return tuple(points)
@@ -307,10 +307,10 @@ def compute_capacity_curve(
         points.append(
             CapacityCurvePoint(
                 capital_cny=float(cap),
-                annual_return_pct=res.annual_return * 100.0,
+                annual_return_rate=res.annual_return,
                 sharpe=res.sharpe,
-                max_drawdown_pct=res.max_drawdown * 100.0,
-                cost_drag_pct=res.cost_drag_pct,
+                max_drawdown_rate=res.max_drawdown,
+                cost_drag_rate=res.cost_drag_rate,
                 adv_capped_orders=res.adv_capped_orders,
             )
         )
@@ -371,8 +371,8 @@ def compute_regime_performance(
             continue
         mean_r = float(np.mean(r_vals))
         std_r = float(np.std(r_vals, ddof=1)) if days > 1 else 0.0
-        ann_ret = mean_r * TRADING_DAYS_PER_YEAR * 100.0
-        ann_vol = std_r * math.sqrt(TRADING_DAYS_PER_YEAR) * 100.0
+        ann_ret = mean_r * TRADING_DAYS_PER_YEAR
+        ann_vol = std_r * math.sqrt(TRADING_DAYS_PER_YEAR)
         sharpe = (
             float(math.sqrt(TRADING_DAYS_PER_YEAR) * mean_r / std_r)
             if std_r > _ZERO_TOL
@@ -380,17 +380,17 @@ def compute_regime_performance(
         )
         cum = np.cumprod(1.0 + r_vals)
         peak = np.maximum.accumulate(np.maximum(cum, 1.0))
-        max_dd = float(np.min((cum - peak) / peak)) * 100.0
-        win_rate = float(np.mean(r_vals > 0.0)) * 100.0
+        max_dd = float(np.min((cum - peak) / peak))
+        win_rate = float(np.mean(r_vals > 0.0))
         rows.append(
             RegimePerformanceRow(
                 regime=regime,
                 days=days,
-                annual_return_pct=ann_ret,
-                annual_volatility_pct=ann_vol,
+                annual_return_rate=ann_ret,
+                annual_volatility_rate=ann_vol,
                 sharpe=sharpe,
-                max_drawdown_pct=max_dd,
-                win_rate_pct=win_rate,
+                max_drawdown_rate=max_dd,
+                win_rate=win_rate,
             )
         )
     return tuple(rows)

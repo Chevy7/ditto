@@ -1452,7 +1452,7 @@ def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1535,7 +1535,7 @@ def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1609,7 +1609,7 @@ def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",

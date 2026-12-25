@@ -58,6 +58,7 @@ from ditto_data.quality.adj_quarantine import (
     ADJ_STATUS_OK,
 )
 from ditto_data.sources.protocols import FuyaoEmergencySourcePort
+from ditto_data.sources.tushare import empty_tushare_code_frame, tushare_code_params
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -85,13 +86,13 @@ class _EquityAdjRefetcher:
         self._start_date = start_date
         self._end_date = end_date
 
-    def _query_one(self, worker: TushareClient, ts_code: str) -> pl.DataFrame:
+    def _query_one(self, worker: TushareClient, ticker: str) -> pl.DataFrame:
         if self._start_date is not None and self._end_date is not None:
             refetched = _safe_query(
                 worker,
                 "adj_factor",
                 "ts_code,trade_date,adj_factor",
-                ts_code=ts_code,
+                extra_params=tushare_code_params(ticker),
                 start_date=self._start_date.strftime("%Y%m%d"),
                 end_date=self._end_date.strftime("%Y%m%d"),
             )
@@ -100,7 +101,7 @@ class _EquityAdjRefetcher:
                 worker,
                 "adj_factor",
                 "ts_code,trade_date,adj_factor",
-                ts_code=ts_code,
+                extra_params=tushare_code_params(ticker),
             )
         if refetched.is_empty():
             return refetched
@@ -109,8 +110,8 @@ class _EquityAdjRefetcher:
             pl.col("adj_factor").cast(pl.Float64, strict=False).alias("adj_factor"),
         )
 
-    def __call__(self, ts_code: str) -> pl.DataFrame:
-        return self._query_one(self._client, ts_code)
+    def __call__(self, ticker: str) -> pl.DataFrame:
+        return self._query_one(self._client, ticker)
 
     def refetch_batch(self, ts_codes: Sequence[str]) -> dict[str, pl.DataFrame]:
         unique_codes = list(dict.fromkeys(ts_codes))
@@ -225,9 +226,8 @@ def fetch_equity_daily_dates(
             _fetch_stock_st_keys(client, st_dates, catalog_store=catalog_store)
             if st_dates
             else (
-                pl.DataFrame(
-                    schema={
-                        "ts_code": pl.String,
+                empty_tushare_code_frame(
+                    {
                         "trade_date": pl.Date,
                         "_is_st_listed": pl.Boolean,
                     }
@@ -423,7 +423,7 @@ def _collect_suspended_codes_from_partition(
     ids = [
         int(i) for i in susp.get_column("instrument_id").drop_nulls().unique().to_list()
     ]
-    id_to_code = reference_store.get_ts_codes_by_ids(ids)
+    id_to_code = reference_store.get_tickers_by_ids(ids)
     for day_val, iid_val in susp.iter_rows():
         if isinstance(day_val, date) and iid_val is not None:
             code = id_to_code.get(int(iid_val))

@@ -88,7 +88,7 @@ describe("InstrumentChartView", () => {
 		expect(screen.getByTestId("chart-layout-mode")).toBeInTheDocument();
 		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		expect(screen.getByTestId("chart-复权-control")).toBeInTheDocument();
-		expect(screen.getByTestId("chart-experimental-toggle")).toBeInTheDocument();
+		expect(screen.queryByTestId("chart-experimental-toggle")).not.toBeInTheDocument();
 	});
 
 	it("回测下钻上下文：定位 marker + as_of 水位线 + drill-focus 状态条", async () => {
@@ -228,7 +228,7 @@ describe("InstrumentChartView", () => {
 		await screen.findByTestId("cockpit-stub");
 		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		await user.click(screen.getByRole("button", { name: "前复权" }));
-		await screen.findByText(/复权：qfq · 实验性研究数据：关/);
+		await screen.findByText(/复权：qfq/);
 	});
 
 	it("休市后旧价格日不被浏览器自然日误判为 stale", async () => {
@@ -509,12 +509,32 @@ describe("InstrumentHubPage overlays", () => {
 		);
 	});
 
-	it("can add the exact instrument identity to the local watchlist", async () => {
+	it("persists the exact instrument identity to the workstation watchlist", async () => {
+		let upsertedId: string | null = null;
+		server.use(
+			http.put("/api/v1/markets/watchlist/items/:instrumentId", ({ params }) => {
+				upsertedId = String(params["instrumentId"]);
+				return HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						ticker: "600519",
+						name: "贵州茅台",
+						asset_class: "stock",
+						exchange: "SSE",
+						group_tag: "核心观察",
+						sort_order: 1,
+						added_at: "2026-03-10T08:00:00Z",
+						updated_at: "2026-03-10T08:00:00Z",
+					},
+				});
+			}),
+		);
 		const user = userEvent.setup();
 		render(<InstrumentHubPage />, { wrapper: createWrapper() });
 		await user.click(await screen.findByRole("button", { name: "加入自选" }));
 		expect(screen.getByRole("dialog", { name: "加入自选" })).toHaveTextContent("1000001");
 		await user.click(screen.getByRole("button", { name: "确认加入本机自选" }));
-		expect(localStorage.getItem("ditto.market-watchlist.v1")).toBe("[1000001]");
+		await expect(screen.findByText(/已加入自选股/)).resolves.toBeInTheDocument();
+		expect(upsertedId).toBe("1000001");
 	});
 });

@@ -11,45 +11,44 @@ from typing import cast
 
 from ditto_platform.foundation import json_dumps_bytes
 
-from ditto_features.evaluation.input_identity import FactorEvaluationInput
-from ditto_features.evaluation.r3_diagnostics_identity import (
-    R3FactorDiagnosticsProvenance,
+from ditto_features.evaluation.diagnostics_identity import (
+    FactorDiagnosticsProvenance,
 )
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 
 __all__ = [
-    "R3_FACTOR_DIAGNOSTICS_SCHEMA_VERSION",
-    "R3_FACTOR_DIAGNOSTIC_METRIC_IDS",
+    "FACTOR_DIAGNOSTICS_SCHEMA_VERSION",
+    "FACTOR_DIAGNOSTIC_METRIC_IDS",
     "AttributionContribution",
+    "FactorDiagnosticsProjection",
+    "FactorDiagnosticsProvenance",
     "FactorEvaluationReport",
     "FactorExposureResult",
     "FamaMacBethResult",
     "ICSummary",
     "LongShortResult",
     "PerformanceAttributionResult",
-    "R3FactorDiagnosticsProjection",
-    "R3FactorDiagnosticsProvenance",
     "RegimeICResult",
     "TailRiskMetrics",
-    "project_r3_factor_diagnostics",
-    "r3_factor_diagnostics_content_hash",
-    "r3_factor_diagnostics_projection_hash",
+    "factor_diagnostics_projection_hash",
+    "project_factor_diagnostics",
 ]
 
-R3_FACTOR_DIAGNOSTICS_SCHEMA_VERSION = 1
+FACTOR_DIAGNOSTICS_SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True, slots=True)
-class R3FactorDiagnosticsProjection:
+class FactorDiagnosticsProjection:
     """Honest factor diagnostics bound to their immutable source artifact."""
 
-    provenance: R3FactorDiagnosticsProvenance
+    provenance: FactorDiagnosticsProvenance
     content_hash: str
     computed_metrics: tuple[str, ...]
     values: Mapping[str, object]
 
     def __post_init__(self) -> None:
         """Normalize, validate, and recursively freeze projected evidence."""
-        if type(self.provenance) is not R3FactorDiagnosticsProvenance:
+        if type(self.provenance) is not FactorDiagnosticsProvenance:
             raise ValueError("provenance must be exact factor-evaluation provenance")
         metric_ids = _copy_sequence(self.computed_metrics, "computed metric IDs")
         if metric_ids != tuple(self.values):
@@ -57,13 +56,13 @@ class R3FactorDiagnosticsProjection:
         unknown = tuple(
             metric_id
             for metric_id in metric_ids
-            if metric_id not in R3_FACTOR_DIAGNOSTIC_METRIC_IDS
+            if metric_id not in FACTOR_DIAGNOSTIC_METRIC_IDS
         )
         if unknown:
             raise ValueError(f"unsupported R3 diagnostic metric: {unknown[0]}")
         expected_order = tuple(
             metric_id
-            for metric_id in R3_FACTOR_DIAGNOSTIC_METRIC_IDS
+            for metric_id in FACTOR_DIAGNOSTIC_METRIC_IDS
             if metric_id in metric_ids
         )
         if metric_ids != expected_order:
@@ -84,7 +83,7 @@ class R3FactorDiagnosticsProjection:
         object.__setattr__(self, "values", MappingProxyType(normalized))
 
 
-_R3_DIAGNOSTIC_SOURCES = (
+_DIAGNOSTIC_SOURCES = (
     ("coverage", "coverage"),
     ("missingness", "missingness"),
     ("rank_ic", "rank_ic"),
@@ -104,23 +103,23 @@ _R3_DIAGNOSTIC_SOURCES = (
     ("style_exposure", "style_exposure"),
 )
 
-R3_FACTOR_DIAGNOSTIC_METRIC_IDS: tuple[str, ...] = tuple(
-    metric_id for metric_id, _ in _R3_DIAGNOSTIC_SOURCES
+FACTOR_DIAGNOSTIC_METRIC_IDS: tuple[str, ...] = tuple(
+    metric_id for metric_id, _ in _DIAGNOSTIC_SOURCES
 )
 
 
-def project_r3_factor_diagnostics(
+def project_factor_diagnostics(
     source: Mapping[str, object] | FactorEvaluationReport,
     *,
-    provenance: R3FactorDiagnosticsProvenance,
-) -> R3FactorDiagnosticsProjection:
+    provenance: FactorDiagnosticsProvenance,
+) -> FactorDiagnosticsProjection:
     """Project evaluator output without inventing absent diagnostic results."""
-    if type(provenance) is not R3FactorDiagnosticsProvenance:
+    if type(provenance) is not FactorDiagnosticsProvenance:
         raise ValueError("provenance must be exact factor-evaluation provenance")
     if type(source) is FactorEvaluationReport:
         _validate_report_identity(source, provenance)
     values = _normalized_diagnostic_values(source)
-    return R3FactorDiagnosticsProjection(
+    return FactorDiagnosticsProjection(
         provenance=provenance,
         content_hash=_diagnostic_values_hash(values, provenance),
         computed_metrics=tuple(values),
@@ -128,22 +127,13 @@ def project_r3_factor_diagnostics(
     )
 
 
-def r3_factor_diagnostics_content_hash(
+def factor_diagnostics_projection_hash(
     source: Mapping[str, object] | FactorEvaluationReport,
     *,
-    provenance: R3FactorDiagnosticsProvenance,
-) -> str:
-    """Compatibility alias for :func:`r3_factor_diagnostics_projection_hash`."""
-    return r3_factor_diagnostics_projection_hash(source, provenance=provenance)
-
-
-def r3_factor_diagnostics_projection_hash(
-    source: Mapping[str, object] | FactorEvaluationReport,
-    *,
-    provenance: R3FactorDiagnosticsProvenance,
+    provenance: FactorDiagnosticsProvenance,
 ) -> str:
     """Hash the canonical projection values and every declared source field."""
-    if type(provenance) is not R3FactorDiagnosticsProvenance:
+    if type(provenance) is not FactorDiagnosticsProvenance:
         raise ValueError("provenance must be exact diagnostics provenance")
     return _diagnostic_values_hash(_normalized_diagnostic_values(source), provenance)
 
@@ -173,7 +163,7 @@ def _normalized_diagnostic_values(
 ) -> dict[str, object]:
     raw = _diagnostic_raw(source)
     values: dict[str, object] = {}
-    for metric_id, source_key in _R3_DIAGNOSTIC_SOURCES:
+    for metric_id, source_key in _DIAGNOSTIC_SOURCES:
         value = raw.get(source_key)
         if _diagnostic_was_computed(value):
             values[metric_id] = _normalize_diagnostic(metric_id, value)
@@ -201,11 +191,11 @@ def _canonical_hash_value(value: object) -> object:
 
 def _diagnostic_values_hash(
     values: Mapping[str, object],
-    provenance: R3FactorDiagnosticsProvenance,
+    provenance: FactorDiagnosticsProvenance,
 ) -> str:
     payload = {
         "schema": "r3_factor_diagnostics_projection",
-        "version": R3_FACTOR_DIAGNOSTICS_SCHEMA_VERSION,
+        "version": FACTOR_DIAGNOSTICS_SCHEMA_VERSION,
         "factor_provenance": provenance.canonical_payload(),
         "values": [
             [metric_id, _canonical_hash_value(value)]
@@ -218,7 +208,7 @@ def _diagnostic_values_hash(
 
 def _validate_report_identity(
     report: FactorEvaluationReport,
-    provenance: R3FactorDiagnosticsProvenance,
+    provenance: FactorDiagnosticsProvenance,
 ) -> None:
     expected = (
         report.factor_id,

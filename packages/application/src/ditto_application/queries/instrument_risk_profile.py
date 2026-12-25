@@ -136,7 +136,6 @@ class InstrumentRiskProfileView:
     data_available: bool
     window_days: int
     instrument_id: int
-    ts_code: str
     ticker: str
     name: str
     asset_class: str
@@ -372,13 +371,12 @@ class InstrumentRiskProfileQueryService:
             anomalies=anomalies,
         )
 
-        ts_code = (
-            meta.ts_code
+        canonical_ticker = (
+            meta.vendor_code
             if meta is not None
             else (bar_snap.ts_code_fallback or str(instrument_id))
         )
-        ticker = meta.ticker if meta is not None else ts_code.split(".")[0]
-        name = meta.name if meta is not None else ts_code
+        name = meta.name if meta is not None else canonical_ticker
         asset_class = meta.asset_class if meta is not None else "stock"
         exchange = meta.exchange if meta is not None else "UNKNOWN"
         board = meta.board if meta is not None else None
@@ -400,7 +398,9 @@ class InstrumentRiskProfileQueryService:
         )
         nav_lag_days = meta.nav_lag_days if meta is not None else None
         if asset_class == "etf" and nav_lag_days is None:
-            nav_lag_days = classify_etf_record(ts_code=ts_code, name=name).nav_lag_days
+            nav_lag_days = classify_etf_record(
+                ticker=canonical_ticker, name=name
+            ).nav_lag_days
 
         risk_level, risk_flags = _derive_risk_flags(
             is_quarantined=is_quarantined,
@@ -429,8 +429,7 @@ class InstrumentRiskProfileQueryService:
             data_available=data_available,
             window_days=window_days,
             instrument_id=instrument_id,
-            ts_code=ts_code,
-            ticker=ticker,
+            ticker=canonical_ticker,
             name=name,
             asset_class=asset_class,
             exchange=exchange,
@@ -469,8 +468,7 @@ class InstrumentRiskProfileQueryService:
             data_available=False,
             window_days=window_days,
             instrument_id=meta.instrument_id,
-            ts_code=meta.ts_code,
-            ticker=meta.ticker,
+            ticker=meta.vendor_code,
             name=meta.name,
             asset_class=meta.asset_class,
             exchange=meta.exchange,
@@ -638,7 +636,7 @@ class InstrumentRiskProfileQueryService:
                 settlement_cycle=settle_cyc,
                 limit_pct=lim_pct,
                 ts_code_fallback=(
-                    meta.ts_code if meta is not None else str(instrument_id)
+                    meta.vendor_code if meta is not None else str(instrument_id)
                 ),
             )
         return _empty_bar_snapshot()

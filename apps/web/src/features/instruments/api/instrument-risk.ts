@@ -22,7 +22,6 @@ export interface FundamentalIndicatorsRequest {
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly asOfDate?: string | undefined;
-	readonly allowExperimentalData?: boolean | undefined;
 }
 
 export interface FinancialIndicatorViewModel {
@@ -157,7 +156,6 @@ export async function fetchInstrumentIndicators(
 				start_date: request.startDate,
 				end_date: request.endDate,
 				...(request.asOfDate ? { as_of_date: request.asOfDate } : {}),
-				allow_experimental_data: request.allowExperimentalData ?? true,
 			},
 		},
 	});

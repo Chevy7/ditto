@@ -231,7 +231,7 @@ def _make_signal_pkg(
             EodSignalItem(
                 signal_id=f"sig-{strategy_id}-{signal_date.isoformat()}-{iid}",
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ts_code,
                 name=f"Stock{iid}",
                 direction="buy",
                 target_weight=w,
@@ -269,7 +269,7 @@ def _setup_stores(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="BankA",
                 exchange="SZSE",
@@ -279,7 +279,7 @@ def _setup_stores(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="TechB",
                 exchange="SSE",
@@ -289,7 +289,7 @@ def _setup_stores(
             ),
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 exchange="SSE",
@@ -297,7 +297,7 @@ def _setup_stores(
             ),
             InstrumentMasterRow(
                 instrument_id=300002,
-                ts_code="000905.SH",
+                vendor_code="000905.SH",
                 ticker="000905",
                 name="中证500",
                 exchange="SSE",
@@ -305,7 +305,7 @@ def _setup_stores(
             ),
             InstrumentMasterRow(
                 instrument_id=300003,
-                ts_code="000852.SH",
+                vendor_code="000852.SH",
                 ticker="000852",
                 name="中证1000",
                 exchange="SSE",
@@ -641,7 +641,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
                 strategy_id="s-rebal",
                 signal_date=days[1],
                 instrument_id=1,
-                ts_code="000001.SZ",
+                ticker="000001.SZ",
                 direction="buy",
                 signal_weight=0.10,
                 reference_price=11.0,
@@ -656,7 +656,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
                 strategy_id="s-rebal",
                 signal_date=days[8],
                 instrument_id=2,
-                ts_code="600519.SH",
+                ticker="600519.SH",
                 direction="buy",
                 signal_weight=0.10,
                 reference_price=30.0,
@@ -1139,12 +1139,12 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
         # State 1: missing_account (zero accounts) -> honest None metrics & 105/252 IC
         ov_missing = risk_svc.get_overview(account_id=None, as_of_date=days[7])
         assert ov_missing.account_state == "missing_account"
-        assert ov_missing.cash_weight_pct is None
-        assert ov_missing.max_drawdown_pct is None
-        assert ov_missing.annualized_volatility_pct is None
-        assert ov_missing.var_95_daily_pct is None
-        assert ov_missing.realized_account_max_drawdown is None
-        assert ov_missing.current_holdings_simulated_120d_risk.max_drawdown_pct is None
+        assert ov_missing.cash_weight is None
+        assert ov_missing.max_drawdown_rate is None
+        assert ov_missing.annualized_volatility_rate is None
+        assert ov_missing.var_95_daily_rate is None
+        assert ov_missing.realized_account_max_drawdown_rate is None
+        assert ov_missing.current_holdings_simulated_120d_risk.max_drawdown_rate is None
         fh = ov_missing.factor_health[0]
         assert fh.valid_days == 105
         assert fh.target_window_days == 252
@@ -1156,31 +1156,31 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
         # State 2: empty_positions (funded cash-only account)
         ov_empty = risk_svc.get_overview(account_id="cash-only", as_of_date=days[7])
         assert ov_empty.account_state == "empty_positions"
-        assert ov_empty.cash_weight_pct == pytest.approx(100.0)
-        assert ov_empty.max_drawdown_pct is None
-        assert ov_empty.realized_account_max_drawdown == pytest.approx(0.0)
+        assert ov_empty.cash_weight == pytest.approx(1.0)
+        assert ov_empty.max_drawdown_rate is None
+        assert ov_empty.realized_account_max_drawdown_rate == pytest.approx(0.0)
 
         # State 3: insufficient_history (only 2 price bars -> 1 return day)
         ov_short = risk_svc.get_overview(account_id="short-hist", as_of_date=days[1])
         assert ov_short.account_state == "insufficient_history"
-        assert ov_short.cash_weight_pct == pytest.approx(0.0)
-        assert ov_short.max_drawdown_pct is None
-        assert ov_short.annualized_volatility_pct is None
-        assert ov_short.var_95_daily_pct is None
+        assert ov_short.cash_weight == pytest.approx(0.0)
+        assert ov_short.max_drawdown_rate is None
+        assert ov_short.annualized_volatility_rate is None
+        assert ov_short.var_95_daily_rate is None
 
         # State 4: ready — realized (-5%) separated from 120d simulated (-25%)
         ov_ready_before = risk_svc.get_overview(
             account_id="live-acct", as_of_date=days[7]
         )
         assert ov_ready_before.account_state == "ready"
-        assert ov_ready_before.realized_account_max_drawdown == pytest.approx(
-            -5.0, abs=0.05
+        assert ov_ready_before.realized_account_max_drawdown_rate == pytest.approx(
+            -0.05, abs=0.0005
         )
         assert (
-            ov_ready_before.current_holdings_simulated_120d_risk.max_drawdown_pct
-            == pytest.approx(-25.0, abs=0.05)
+            ov_ready_before.current_holdings_simulated_120d_risk.max_drawdown_rate
+            == pytest.approx(-0.25, abs=0.0005)
         )
-        assert ov_ready_before.max_drawdown_pct == pytest.approx(-25.0, abs=0.05)
+        assert ov_ready_before.max_drawdown_rate == pytest.approx(-0.25, abs=0.0005)
 
         # PIT future-sentinel: reversal on day 8 (> as_of_date day 7) -> ZERO change
         journal.append(

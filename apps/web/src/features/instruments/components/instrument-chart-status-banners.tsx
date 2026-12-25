@@ -36,7 +36,6 @@ export interface InstrumentChartStatusBannersProps {
 	readonly intradayError: unknown;
 	readonly onRetryIntraday: () => void;
 	readonly usingIntraday: boolean;
-	readonly experimentalBlocked: boolean;
 }
 
 export function InstrumentChartStatusBanners({
@@ -64,7 +63,6 @@ export function InstrumentChartStatusBanners({
 	intradayError,
 	onRetryIntraday,
 	usingIntraday,
-	experimentalBlocked,
 }: InstrumentChartStatusBannersProps) {
 	// 下钻状态条挂载即滚入最近滚动祖先（block:"nearest"）：已完整可见时是
 	// no-op；跨界（任意边缘）时最小滚动到完整可见——落地瞬间不呈现半裁形态。
@@ -250,25 +248,8 @@ export function InstrumentChartStatusBanners({
 			{((intradaySelected && intradayIsLoading && !queryData) || (!intradaySelected && queryIsLoading)) && (
 				<LoadingSkeleton variant="chart" />
 			)}
-			{!intradaySelected && queryIsError && !experimentalBlocked && (
+			{!intradaySelected && queryIsError && (
 				<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />
-			)}
-			{experimentalBlocked && (
-				<div
-					data-state="experimental-disabled"
-					className="m-3 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) p-4 text-sm text-(--text-secondary)"
-				>
-					该资产类别行情数据集尚未晋级（实验性数据成熟度门控，fail closed）。
-					<br />
-					可在「区间与复权」中勾选「包含实验性研究数据」用于研究浏览。
-					<button
-						type="button"
-						onClick={onRetryChart}
-						className="mt-3 rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-3 py-1.5 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
-					>
-						重试
-					</button>
-				</div>
 			)}
 			{!usingIntraday && queryData?.bars.length === 0 && (
 				<div className="p-10 text-center text-sm text-(--text-tertiary)">

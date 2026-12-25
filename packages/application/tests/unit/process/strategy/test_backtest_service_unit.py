@@ -1481,48 +1481,10 @@ class TestRunServiceLifecycle:
         assert config_data["end_date"] == "2026-06-30"
         assert config_data["initial_cash"] == 2_000_000.0
         assert config_data["benchmark_id"] == "idx-000300"
-        assert config_data["allow_experimental_data"] is False
+        assert "allow_experimental_data" not in config_data
         assert config_data["pit_policy"] == "knowledge_date_fail_closed"
         assert config_data["pit_time_column"] == "knowledge_date"
         assert config_data["unsafe_time_policy"] == ""
-
-    @patch.object(EngineLoop, "run", return_value=_make_engine_result())
-    @patch("ditto_application.processes.execution.backtest_process.build_report")
-    def test_run_config_records_experimental_data_opt_in(
-        self,
-        mock_build_report: MagicMock,
-        mock_engine_run: MagicMock,
-    ) -> None:
-        """BacktestService config_json exposes explicit maturity opt-in."""
-        fake_report = MagicMock(spec=BacktestReport)
-        fake_report.risk_log = ()
-        fake_report.pre_trade_log = ()
-        mock_build_report.return_value = fake_report
-
-        mock_run_svc = MagicMock()
-        mock_run_svc.get_run.return_value = None
-        config = _make_service_config(run_id="config-json-exp")
-        options = BacktestServiceOptions(
-            run_service=mock_run_svc,
-            allow_experimental_data=True,
-        )
-        service = BacktestService(
-            config=config,
-            pipeline=MagicMock(),
-            planner=MagicMock(),
-            brokerage=MagicMock(),
-            pre_trade_check=MagicMock(),
-            data_feed=MagicMock(),
-            options=options,
-        )
-
-        service.run()
-
-        import json
-
-        call_kwargs = mock_run_svc.create_run.call_args[1]
-        config_data = json.loads(call_kwargs["config_json"])
-        assert config_data["allow_experimental_data"] is True
 
     @patch.object(EngineLoop, "run", return_value=_make_engine_result())
     @patch("ditto_application.processes.execution.backtest_process.build_report")

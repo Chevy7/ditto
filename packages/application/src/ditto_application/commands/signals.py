@@ -33,7 +33,7 @@ class RecordSignalVetoCommand:
     signal_weight: float
     reference_price: float
     veto_reason_code: str
-    ts_code: str = ""
+    ticker: str = ""
     veto_tags: tuple[str, ...] = ()
     note: str = ""
     account_id: str | None = None
@@ -67,7 +67,7 @@ class SignalVetoCommandHandler:
                     strategy_id=command.strategy_id,
                     signal_date=command.signal_date,
                     instrument_id=command.instrument_id,
-                    ts_code=command.ts_code,
+                    ticker=command.ticker,
                     direction=command.direction,
                     signal_weight=command.signal_weight,
                     reference_price=command.reference_price,

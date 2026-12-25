@@ -76,9 +76,6 @@ class _CapitalProfileQueryParams(BaseModel):
         default=None, description="PIT 观察截止日期 (YYYY-MM-DD)"
     )
     phase: QueryPhase = Field(default="POST_CLOSE", description="日内时相")
-    allow_experimental_data: bool = Field(
-        default=False, description="显式允许 experimental 数据集进入研究态查询"
-    )
 
 
 @router.get(
@@ -99,7 +96,6 @@ async def get_capital_profile(
     end_date = params.end_date
     as_of_date = params.as_of_date
     phase = params.phase
-    allow_experimental_data = params.allow_experimental_data
     if start_date > end_date:
         raise DateRangeError(
             start_date=start_date.isoformat(),
@@ -147,7 +143,6 @@ async def get_capital_profile(
             instrument_id=resolved_id,
             start=start_date,
             end=effective_end,
-            allow_experimental_data=allow_experimental_data,
             today=margin_through,
             pledge_as_of=pledge_cutoff,
         ),

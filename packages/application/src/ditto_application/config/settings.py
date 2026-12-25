@@ -67,4 +67,6 @@ class ResearchExecutionSettings(BaseModel):
     )
 
 
-__all__ = ["ResearchExecutionSettings", "TradingSettings"]
+DEFAULT_INITIAL_CASH = 1_000_000.0
+
+__all__ = ["DEFAULT_INITIAL_CASH", "ResearchExecutionSettings", "TradingSettings"]

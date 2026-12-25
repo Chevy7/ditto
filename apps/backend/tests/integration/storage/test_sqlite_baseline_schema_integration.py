@@ -406,7 +406,7 @@ def test_reopen_noop_core_backup_restore_doctor_and_pre_migration_backup(
         [
             InstrumentMasterRow(
                 instrument_id=600519,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -601,7 +601,7 @@ def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
     with pytest.raises(ConfigInitError) as init_exc:
         coordinator.initialize(scope=InitScope.STARTUP, data_root=state_root)
     assert "workstation_db" in init_exc.value.failed_providers
-    assert "r4_risk_schema" in init_exc.value.failed_providers
+    assert "risk_schema" in init_exc.value.failed_providers
     assert ws_db.read_bytes() == original_bytes
     assert not Path(f"{ws_db}-wal").exists()
 
@@ -615,7 +615,6 @@ def test_startup_coordinator_and_lifespan_refuse_historical_v5_without_mutation(
     for var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -669,9 +668,9 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
     assert LakeCatalogStore(live_root, read_only=True).user_version() == 2
     assert open_research_client(live_root).read_only is True
 
-    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+    from ditto_apps.registry.infra.init_providers import RiskSchemaInitProvider
 
-    r4_provider = R4RiskSchemaInitProvider()
+    r4_provider = RiskSchemaInitProvider()
     assert r4_provider.check(live_root) is False
     assert r4_provider.initialize(live_root).success is True
 
@@ -680,7 +679,6 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
     for var in (
         "SQLITE_PATH",
         "DITTO_WORKSTATION_SQLITE_PATH",
-        "DITTO_TRADING_SQLITE_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
     ro_container = make_app_container(read_only_workstation=True)
@@ -766,11 +764,11 @@ def test_r4_init_provider_and_writable_research_client_never_poison_disk(
     tmp_path: Path,
 ) -> None:
     """Missing DB for R4 provider and legacy v0/v7 DBs for SDK never mutate disk."""
-    from ditto_apps.registry.infra.init_providers import R4RiskSchemaInitProvider
+    from ditto_apps.registry.infra.init_providers import RiskSchemaInitProvider
 
-    # 1. R4RiskSchemaInitProvider never creates a poisoned 3-table v0 DB when absent.
+    # 1. RiskSchemaInitProvider never creates a poisoned 3-table v0 DB when absent.
     missing_root = tmp_path / "missing_ws_for_r4"
-    r4_missing = R4RiskSchemaInitProvider().initialize(missing_root)
+    r4_missing = RiskSchemaInitProvider().initialize(missing_root)
     assert r4_missing.success is False
     assert not (missing_root / "workstation" / "workstation.sqlite").exists()
 
@@ -814,3 +812,108 @@ def test_r4_init_provider_and_writable_research_client_never_poison_disk(
     with pytest.raises(UnsupportedHistoricalSchemaVersionError):
         open_research_client(iso_cat_root, read_only=False)
     assert not (iso_cat_root / "reference" / "reference.sqlite").exists()
+
+
+def test_pre_z4_v8_workstation_upgrades_ledger_event_ticker_column_with_backup(
+    tmp_path: Path,
+) -> None:
+    """Pre-Z4 v8 workstation DB rebuilds ledger_event.ticker with online backup."""
+    ws_dir = tmp_path / "pre_z4_v8"
+    ws_dir.mkdir(parents=True)
+    ws_db = ws_dir / "workstation.sqlite"
+
+    # Build a v8 DB then downgrade ledger_event.ticker to pre-Z4 $.ts_code expression.
+    init_pool = SQLitePool(str(ws_db), synchronous="FULL")
+    try:
+        initialize_workstation_storage(init_pool)
+    finally:
+        init_pool.close_all()
+
+    with closing(sqlite3.connect(ws_db)) as conn:
+        conn.executescript(
+            """
+            PRAGMA foreign_keys = OFF;
+            DROP TABLE ledger_event;
+            CREATE TABLE ledger_event (
+                event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                event_hash TEXT NOT NULL,
+                payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+                trade_date TEXT GENERATED ALWAYS AS (
+                    json_extract(payload_json, '$.trade_date')
+                ) STORED,
+                event_type TEXT GENERATED ALWAYS AS (
+                    json_extract(payload_json, '$.event_type')
+                ) STORED,
+                instrument_id INTEGER GENERATED ALWAYS AS (
+                    json_extract(payload_json, '$.instrument_id')
+                ) STORED,
+                ticker TEXT GENERATED ALWAYS AS (
+                    json_extract(payload_json, '$.ts_code')
+                ) STORED,
+                FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
+                UNIQUE (account_id, idempotency_key)
+            ) STRICT;
+            PRAGMA foreign_keys = ON;
+            """
+        )
+        conn.execute(
+            "INSERT INTO ledger_account VALUES (?, ?, ?, ?, ?)",
+            ("acct-pre-z4", "manual", "Pre Z4", "2026-01-01T00:00:00+00:00", "CNY"),
+        )
+        conn.execute(
+            "INSERT INTO ledger_event "
+            "(event_id, account_id, idempotency_key, event_hash, payload_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                "ev-legacy",
+                "acct-pre-z4",
+                "idem-legacy",
+                "hash-legacy",
+                '{"trade_date":"2026-01-05","event_type":"buy",'
+                '"instrument_id":101,"ts_code":"600519.SH"}',
+            ),
+        )
+        conn.commit()
+
+    upgrade_pool = SQLitePool(str(ws_db), synchronous="FULL")
+    try:
+        initialize_workstation_storage(upgrade_pool)
+        uconn = upgrade_pool.get_connection()
+        ddl = str(
+            uconn.execute(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'ledger_event'"
+            ).fetchone()[0]
+        )
+        assert "$.ticker" in ddl
+        uconn.execute(
+            "INSERT INTO ledger_event "
+            "(event_id, account_id, idempotency_key, event_hash, payload_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                "ev-post-z4",
+                "acct-pre-z4",
+                "idem-post-z4",
+                "hash-post-z4",
+                '{"trade_date":"2026-01-06","event_type":"sell",'
+                '"instrument_id":101,"ticker":"600519.SH"}',
+            ),
+        )
+        uconn.commit()
+        rows = uconn.execute(
+            "SELECT event_id, ticker FROM ledger_event ORDER BY event_seq"
+        ).fetchall()
+        assert [(str(r[0]), str(r[1])) for r in rows] == [
+            ("ev-legacy", "600519.SH"),
+            ("ev-post-z4", "600519.SH"),
+        ]
+    finally:
+        upgrade_pool.close_all()
+
+    backups = list(
+        (ws_dir / "pre_migration_backups").glob("workstation_v8_to_v8_*.sqlite")
+    )
+    assert len(backups) == 1

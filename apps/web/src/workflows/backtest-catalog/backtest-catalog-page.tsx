@@ -1,4 +1,4 @@
-import { BacktestListPage } from "@/features/backtest";
+import { BacktestListPage } from "@/features/backtests";
 import { BacktestCreateForm } from "./backtest-create-form";
 
 export function BacktestCatalogPage({

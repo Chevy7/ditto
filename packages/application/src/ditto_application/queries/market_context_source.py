@@ -229,7 +229,7 @@ class PublishedMarketContextSource:
         if "instrument_id" not in frame.columns:
             return frame
         iids = frame.get_column("instrument_id").drop_nulls().unique().to_list()
-        code_map = self._lake_market.reference_store.get_ts_codes_by_ids(iids)
+        code_map = self._lake_market.reference_store.get_tickers_by_ids(iids)
         return frame.with_columns(
             pl.col("instrument_id")
             .replace_strict(code_map, default=None, return_dtype=pl.String)

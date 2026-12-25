@@ -244,7 +244,9 @@ class LotSizeDiagnosticsQueryService:
             targets.append(
                 LotDiscretizationTarget(
                     instrument_id=it.instrument_id,
-                    ticker=meta.ts_code if meta is not None else str(it.instrument_id),
+                    ticker=meta.vendor_code
+                    if meta is not None
+                    else str(it.instrument_id),
                     name=meta.name if meta is not None else f"#{it.instrument_id}",
                     asset_class=meta.asset_class if meta is not None else "stock",
                     exchange=meta.exchange if meta is not None else "SSE",

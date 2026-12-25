@@ -68,7 +68,7 @@ class ManualAccountAttachmentWiringProvider(Provider):
             record = reference_store.get_instrument(instrument_id)
             if record is None:
                 return None
-            return (record.ts_code, record.name)
+            return (record.vendor_code, record.name)
 
         return ManualAccountCommandHandler(
             journal=journal,

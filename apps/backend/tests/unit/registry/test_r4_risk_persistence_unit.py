@@ -25,7 +25,7 @@ from ditto_application.processes.risk.projection_types import (
 from ditto_apps.registry.infra.risk_persistence import (
     RiskPersistenceProvider,
     SQLiteRiskPersistence,
-    initialize_r4_risk_schema,
+    initialize_risk_schema,
 )
 from ditto_platform.foundation import SQLitePool
 from ditto_risk.continuous_gate import RiskStateSnapshot
@@ -35,7 +35,7 @@ from ditto_risk.continuous_gate import RiskStateSnapshot
 def database(tmp_path: Path) -> Path:
     value = tmp_path / "risk.sqlite"
     with closing(sqlite3.connect(value)) as connection:
-        initialize_r4_risk_schema(connection)
+        initialize_risk_schema(connection)
     return value
 
 
@@ -212,7 +212,7 @@ def test_risk_persistence_provider_uses_sqlite_pool_with_standard_pragmas(
 ) -> None:
     pool = SQLitePool(str(database))
     try:
-        reader = RiskPersistenceProvider().daily_decision_v3_projection_reader(pool)
+        reader = RiskPersistenceProvider().daily_decision_projection_reader(pool)
         assert isinstance(reader, SQLiteRiskPersistence)
         assert (
             reader.get_latest(

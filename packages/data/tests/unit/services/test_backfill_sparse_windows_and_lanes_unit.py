@@ -67,7 +67,16 @@ class _FakeReferenceStore:
             "nav_lag_days": 0,
         }
         self._instruments = [
-            SimpleNamespace(**{**defaults, **item}) for item in instruments
+            SimpleNamespace(
+                **{
+                    **defaults,
+                    "vendor_code": item.get("vendor_code")
+                    or item.get("ts_code")
+                    or item.get("ticker", ""),
+                    **item,
+                }
+            )
+            for item in instruments
         ]
 
     def list_instruments(self, *, asset_class: str | None = None) -> list[Any]:

@@ -97,7 +97,7 @@ config/
 | `DITTO_CONFIG_ROOT` / `DITTO_STATE_ROOT` / `DITTO_CACHE_ROOT` | 配置、五域状态与缓存根目录 | 生产必填绝对路径 |
 | `DITTO_PORT` | `ditto serve` 与 `main.py` 默认监听端口 | `8100`（仅绑定 `127.0.0.1`） |
 | `DITTO_WEB_DIST_DIR` | 单进程同源静态前端产物目录 | `apps/web/dist`（容器内 `/opt/ditto/web`） |
-| `DITTO_WORKSTATION_SQLITE_PATH` | 显式覆盖 `workstation.sqlite` 路径（兼容旧别名 `DITTO_TRADING_SQLITE_PATH`） | `{DITTO_STATE_ROOT}/workstation/workstation.sqlite` |
+| `DITTO_WORKSTATION_SQLITE_PATH` | 显式覆盖 `workstation.sqlite` 路径 | `{DITTO_STATE_ROOT}/workstation/workstation.sqlite` |
 | `DITTO_LOG_DIR` | 日志输出目录 | `{DITTO_STATE_ROOT}/logs` |
 | `DITTO_BACKUP_ENABLED_DBS` | `core` 档热备库集合 | `workstation,reference` |
 | `DITTO_BACKUP_MAX_DIR_BYTES` / `DITTO_BACKUP_MIN_FREE_BYTES` | 热备目录空间硬上限 / 剩余空间熔断阈值 | `524288000` (500 MiB) / `2147483648` (2 GiB) |

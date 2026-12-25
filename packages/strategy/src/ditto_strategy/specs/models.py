@@ -456,7 +456,7 @@ class RegimeExitBlock:
             out["defensive_asset_instrument_id"] = self.defensive_asset_instrument_id
         return out
 
-    def _to_v3_hash_dict(self) -> dict[str, object]:
+    def _to_hash_dict(self) -> dict[str, object]:
         """Project into schema_version=3 digest keys for stable spec_hash."""
         out: dict[str, object] = {
             "macro_regime_filter": self.macro_regime_filter,
@@ -639,7 +639,7 @@ def _canonical_spec_payload(
         "description": description.strip(),
         "universe": universe.to_canonical_dict(),
         "alpha": alpha.to_canonical_dict(),
-        "regime": regime._to_v3_hash_dict(),
+        "regime": regime._to_hash_dict(),
         "allocation": allocation.to_canonical_dict(),
         "execution": execution.to_canonical_dict(),
     }

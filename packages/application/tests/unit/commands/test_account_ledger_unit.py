@@ -771,7 +771,7 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     legacy_handler.record(opening_cmd)
     legacy_receipt = legacy_handler.record(legacy_buy_cmd)
     assert legacy_receipt.event is not None
-    assert legacy_receipt.event.ts_code is None
+    assert legacy_receipt.event.ticker is None
 
     # 2. ADR-0024 handler WITH instrument_label_lookup:
     #    - Replaying legacy_buy_cmd keeps ts_code=None (zero payload conflict!).
@@ -792,7 +792,7 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     replayed = modern_handler.record(legacy_buy_cmd)
     assert replayed.status == "replayed"
     assert replayed.event is not None
-    assert replayed.event.ts_code is None
+    assert replayed.event.ticker is None
     assert replayed.event.event_hash == legacy_receipt.event.event_hash
 
     new_buy = modern_handler.record(
@@ -815,7 +815,7 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     )
     assert new_buy.status == "created"
     assert new_buy.event is not None
-    assert new_buy.event.ts_code == "600519.SH"
+    assert new_buy.event.ticker == "600519.SH"
 
     # 3. CSV import embeds ts_code on new trade rows & replays legacy CSV rows cleanly.
     ths_csv = "\n".join(
@@ -835,7 +835,7 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
         parser_format="tonghuashun",
     )
     assert legacy_csv.imported_count == 1
-    assert journal.list_events("manual-ts")[-1].ts_code is None
+    assert journal.list_events("manual-ts")[-1].ticker is None
 
     replayed_csv = modern_handler.import_csv(
         account_id="manual-ts",
@@ -861,4 +861,4 @@ def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> 
     )
     assert modern_csv.failed_count == 0
     assert modern_csv.imported_count == 1
-    assert journal.list_events("manual-ts")[-1].ts_code == "600519.SH"
+    assert journal.list_events("manual-ts")[-1].ticker == "600519.SH"

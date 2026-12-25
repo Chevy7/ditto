@@ -210,7 +210,7 @@ class PaperCorporateActionsBooker:
             as_of=trade_date,
             dividend_events=stat_divs,
             asset_class_by_iid={instrument_id: "stock"},
-            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
+            ticker_by_iid={iid: m.vendor_code for iid, m in inst_meta.items()},
         )
         try:
             tax_res = compute_fifo_sell_dividend_tax(
@@ -250,7 +250,7 @@ class PaperCorporateActionsBooker:
                 computed_tax=str(tax_res.total_tax_cny),
                 booked_tax=str(payable_tax),
             )
-        ticker = meta.ts_code if meta is not None else str(instrument_id)
+        ticker = meta.vendor_code if meta is not None else str(instrument_id)
         ev = create_account_event(
             account=account,
             draft=AccountEventDraft(
@@ -263,7 +263,7 @@ class PaperCorporateActionsBooker:
                 actor="paper_auto_follow",
                 source=AccountEventSource.PAPER_ENGINE,
                 instrument_id=InstrumentId(instrument_id),
-                ts_code=ticker,
+                ticker=ticker,
                 gross_amount=payable_tax,
                 note=(
                     f"FIFO dividend withholding tax on {sold_quantity} sh sell "
@@ -312,7 +312,7 @@ class PaperCorporateActionsBooker:
         prior_lots = replay_account_lots_with_dividends(
             prior_events,
             as_of=prior_day,
-            ticker_by_iid={iid: m.ts_code for iid, m in inst_meta.items()},
+            ticker_by_iid={iid: m.vendor_code for iid, m in inst_meta.items()},
         )
         meta = inst_meta.get(rec_iid)
         raw_cls = (meta.asset_class if meta is not None else rec.asset_class).lower()
@@ -334,7 +334,7 @@ class PaperCorporateActionsBooker:
             return 0
         now = self._clock_fn()
         d_iso = ex_date.isoformat()
-        ticker = meta.ts_code if meta is not None else str(rec_iid)
+        ticker = meta.vendor_code if meta is not None else str(rec_iid)
         booked = 0
         if dist.pretax_cash_dividend_cny > Decimal("0.00"):
             div_idem = f"paper-ca:div:{account.account_id}:{rec_iid}:{d_iso}"
@@ -354,7 +354,7 @@ class PaperCorporateActionsBooker:
                     actor="paper_auto_follow",
                     source=AccountEventSource.PAPER_ENGINE,
                     instrument_id=InstrumentId(rec_iid),
-                    ts_code=ticker,
+                    ticker=ticker,
                     gross_amount=dist.pretax_cash_dividend_cny,
                     note=div_note,
                 ),
@@ -378,7 +378,7 @@ class PaperCorporateActionsBooker:
                     actor="paper_auto_follow",
                     source=AccountEventSource.PAPER_ENGINE,
                     instrument_id=InstrumentId(rec_iid),
-                    ts_code=ticker,
+                    ticker=ticker,
                     quantity=Decimal(dist.total_new_shares_credited),
                     note=split_note,
                 ),

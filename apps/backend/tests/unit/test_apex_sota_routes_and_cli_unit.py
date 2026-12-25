@@ -94,6 +94,8 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
     assert probe_tushare_points("   ") == (None, "missing Tushare token")
 
     def _transport_2000(req: httpx.Request) -> httpx.Response:
+        assert req.url.scheme == "https"
+        assert req.url.host == "api.tushare.pro"
         body = json.loads(req.content)
         if body["api_name"] == "daily_basic":
             return httpx.Response(
@@ -399,7 +401,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         gross_turnover=1.0,
         net_turnover=0.6,
         saved_turnover=0.4,
-        netting_efficiency_pct=40.0,
+        netting_efficiency_ratio=40.0,
         unnetted_total_cost_cny=200.0,
         netted_total_cost_cny=120.0,
         realized_netting_savings_cny=80.0,

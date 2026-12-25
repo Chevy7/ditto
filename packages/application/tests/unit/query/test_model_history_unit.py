@@ -57,7 +57,7 @@ def _bar(day: str, close: float) -> TechnicalBar:
     )
 
 
-_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
+_SNAPSHOT_ID = "lake:equity_daily:gen-1"
 
 
 def _artifact(

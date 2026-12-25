@@ -106,7 +106,7 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -114,7 +114,7 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -122,7 +122,7 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
-                ts_code="513100.SH",
+                vendor_code="513100.SH",
                 ticker="513100",
                 name="纳指ETF",
                 asset_class="etf",
@@ -218,7 +218,7 @@ def test_watchlist_quotes_skips_unknown_instruments_and_handles_empty_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -260,7 +260,7 @@ def test_watchlist_quotes_skips_unknown_instruments_and_handles_empty_lake(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -288,7 +288,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
         [
             InstrumentMasterRow(
                 instrument_id=4_000_001,
-                ts_code="600779.SH",
+                vendor_code="600779.SH",
                 ticker="600779",
                 name="样本股",
                 asset_class="stock",
@@ -296,7 +296,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
             ),
             InstrumentMasterRow(
                 instrument_id=4_100_001,
-                ts_code="510888.SH",
+                vendor_code="510888.SH",
                 ticker="510888",
                 name="样本ETF",
                 asset_class="etf",
@@ -328,7 +328,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
     so_map = {item.instrument_id: item for item in stock_only.items}
     assert so_map[4_000_001].quote_date == tue
     assert so_map[4_000_001].close == pytest.approx(105.0)
-    assert so_map[4_000_001].change_pct == pytest.approx(0.05)
+    assert so_map[4_000_001].change_rate == pytest.approx(0.05)
     assert so_map[4_100_001].close is None
     assert so_map[4_100_001].missing_reason == "NO_HISTORY"
 

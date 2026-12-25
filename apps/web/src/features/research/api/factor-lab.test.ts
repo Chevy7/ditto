@@ -120,7 +120,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 							top_holdings: [
 								{
 									instrument_id: 1,
-									ts_code: "000001.SZ",
+									ticker: "000001.SZ",
 									name: "平安银行",
 									industry: "银行",
 									factor_value: 2.31,
@@ -132,7 +132,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 							bottom_holdings: [
 								{
 									instrument_id: 2,
-									ts_code: "000002.SZ",
+									ticker: "000002.SZ",
 									name: "万科A",
 									industry: "房地产",
 									factor_value: -1.9,

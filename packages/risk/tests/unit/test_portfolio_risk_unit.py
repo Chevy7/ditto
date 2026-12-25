@@ -43,13 +43,13 @@ def test_concentration_and_exposure_bars_exact_math() -> None:
     )
     conc = compute_portfolio_concentration(positions, total_equity=400_000.0)
     assert conc.position_count == 2
-    assert conc.top1_weight_pct == pytest.approx(75.0)
-    assert conc.top3_weight_pct == pytest.approx(100.0)
+    assert conc.top1_weight == pytest.approx(0.75)
+    assert conc.top3_weight == pytest.approx(1.0)
     assert conc.hhi == pytest.approx(0.75**2 + 0.25**2, abs=1e-6)
 
     ind_bars, cap_bars = compute_exposure_bars(positions, total_equity=400_000.0)
     assert ind_bars[0].label == "银行"
-    assert ind_bars[0].weight_pct == pytest.approx(75.0)
+    assert ind_bars[0].weight == pytest.approx(0.75)
     assert cap_bars[0].label == "大盘 (>=500亿)"
 
 
@@ -70,9 +70,9 @@ def test_portfolio_tail_risk_split_adjusted_and_zero_close_guarded() -> None:
         weights_by_instrument={1: 1.0},
         adjusted_closes_by_instrument=adj_series,
     )
-    assert tail.max_drawdown_pct == pytest.approx(0.0)
-    assert tail.annualized_volatility_pct == pytest.approx(0.0)
-    assert tail.var_95_daily_pct == pytest.approx(0.0)
+    assert tail.max_drawdown_rate == pytest.approx(0.0)
+    assert tail.annualized_volatility_rate == pytest.approx(0.0)
+    assert tail.var_95_daily_rate == pytest.approx(0.0)
     assert tail.sample_days == 2
 
 
@@ -83,9 +83,9 @@ def test_portfolio_tail_risk_returns_none_when_empty_or_short_history() -> None:
         weights_by_instrument={},
         adjusted_closes_by_instrument={},
     )
-    assert empty.max_drawdown_pct is None
-    assert empty.annualized_volatility_pct is None
-    assert empty.var_95_daily_pct is None
+    assert empty.max_drawdown_rate is None
+    assert empty.annualized_volatility_rate is None
+    assert empty.var_95_daily_rate is None
     assert empty.sample_days == 0
 
     # Two price bars => only 1 daily return (<2) => insufficient history
@@ -95,9 +95,9 @@ def test_portfolio_tail_risk_returns_none_when_empty_or_short_history() -> None:
             1: [(base, 10.0), (base + timedelta(days=1), 10.5)]
         },
     )
-    assert short.max_drawdown_pct is None
-    assert short.annualized_volatility_pct is None
-    assert short.var_95_daily_pct is None
+    assert short.max_drawdown_rate is None
+    assert short.annualized_volatility_rate is None
+    assert short.var_95_daily_rate is None
     assert short.sample_days == 1
 
 
@@ -116,7 +116,7 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
             )
         ]
     )
-    assert single.max_drawdown_pct is None
+    assert single.max_drawdown_rate is None
     assert single.peak_date is None
     assert single.trough_date is None
     assert single.observation_days == 1
@@ -135,7 +135,7 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
             ),
         ]
     )
-    assert pure_flows.max_drawdown_pct == pytest.approx(0.0)
+    assert pure_flows.max_drawdown_rate == pytest.approx(0.0)
     assert pure_flows.observation_days == 3
 
     # Real market trajectory: 100k -> 120k (+20%) -> 90k (-25% from peak)
@@ -153,7 +153,7 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
             AccountEquityPoint(trade_date=d4, total_equity=154_000.0),
         ]
     )
-    assert real_curve.max_drawdown_pct == pytest.approx(-25.0)
+    assert real_curve.max_drawdown_rate == pytest.approx(-0.25)
     assert real_curve.peak_date == d1
     assert real_curve.trough_date == d2
     assert real_curve.observation_days == 5

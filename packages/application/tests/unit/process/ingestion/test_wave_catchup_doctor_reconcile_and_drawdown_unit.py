@@ -60,7 +60,7 @@ def test_t22_weekly_and_monthly_wakeup_catchup_and_non_core_wave1_unblock(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -141,7 +141,7 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -232,7 +232,7 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -318,7 +318,7 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -332,7 +332,7 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",
@@ -396,7 +396,7 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",
@@ -563,7 +563,7 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
         [
             InstrumentMasterRow(
                 instrument_id=300001,
-                ts_code="000300.SH",
+                vendor_code="000300.SH",
                 ticker="000300",
                 name="沪深300",
                 asset_class="index",

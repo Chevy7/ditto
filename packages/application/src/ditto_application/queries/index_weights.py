@@ -61,7 +61,7 @@ def read_index_weight_observations(
         ticker_expr = pl.col("ticker").cast(pl.String)
     else:
         iids = filtered.get_column("instrument_id").drop_nulls().unique().to_list()
-        code_map = lake_market.reference_store.get_ts_codes_by_ids(iids)
+        code_map = lake_market.reference_store.get_tickers_by_ids(iids)
         ticker_expr = pl.col("instrument_id").replace_strict(
             code_map, default="", return_dtype=pl.String
         )

@@ -40,7 +40,7 @@ def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
         strategy_id=str(row["strategy_id"]),
         signal_date=date.fromisoformat(str(row["signal_date"])),
         instrument_id=int(row["instrument_id"]),
-        ts_code=str(row["ticker"]),
+        ticker=str(row["ticker"]),
         direction=cast(Literal["buy", "sell"], str(row["direction"])),
         signal_weight=float(row["signal_weight"]),
         reference_price=float(Decimal(str(row["reference_price"]))),
@@ -132,7 +132,7 @@ class SQLiteSignalVetoStore:
         )
         now = _now_iso()
         tags_json = json_dumps(list(clean_tags))
-        ticker = veto.ts_code.strip() or f"UNKNOWN:{int(veto.instrument_id)}"
+        ticker = veto.ticker.strip() or f"UNKNOWN:{int(veto.instrument_id)}"
         price_text = format(Decimal(str(veto.reference_price)), "f")
         note_val = veto.note.strip() or None
         with self._write_transaction() as conn:

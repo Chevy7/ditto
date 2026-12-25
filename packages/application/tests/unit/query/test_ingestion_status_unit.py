@@ -43,7 +43,7 @@ class TestIngestionStatusLakeCatalog:
         status = facade.get_status(["stock_daily"])[0]
 
         assert status.catalog_freshness_at == datetime(2026, 6, 1, 10, 1, tzinfo=UTC)
-        assert status.catalog_storage_uri == "lake-v2://eq_bar_daily"
+        assert status.catalog_storage_uri == "lake://eq_bar_daily"
         assert status.catalog_schema_hash == "gen-4"
         assert status.catalog_row_count == 23
         assert status.catalog_freshness_sla_hours == 36

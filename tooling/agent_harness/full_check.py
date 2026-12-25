@@ -68,7 +68,6 @@ _PHASE1_STATIC_STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("arch-check", ("task", "arch-check")),
     ("web-static-check", ("task", "web-static-check")),
     ("contract-static", ("task", "contract-static")),
-    ("cohort-compatibility", ("task", "cohort-compatibility-check")),
     ("harness-validate", ("task", "harness-validate")),
     ("harness-type", ("task", "harness-type")),
     ("platform-manifest", ("task", "platform-manifest-check")),

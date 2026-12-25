@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./errors";
-import { createApiClient } from "./transport";
+import { installRuntimeConfig, resetRuntimeConfigForTests } from "./runtime-config";
+import { apiClient, createApiClient, getApiClient } from "./transport";
 
 describe("typed API transport", () => {
 	it("unwraps the generated API envelope and serializes generated parameters", async () => {
@@ -48,16 +49,15 @@ describe("typed API transport", () => {
 		expect(error).toMatchObject({ status: 422, errorCode: "VALIDATION_ERROR", requestId: "request-1" });
 	});
 
-	it("preserves typed FastAPI validation issues with a useful field message", async () => {
+	it("preserves typed RFC 9457 validation issues with a useful field message", async () => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
 			Response.json(
 				{
-					detail: [
+					errors: [
 						{
-							loc: ["header", "X-Ditto-API-Contract-Version"],
-							msg: "Input should be 'v1'",
-							type: "literal_error",
-							input: "v2",
+							pointer: "/header/X-Ditto-API-Contract-Version",
+							code: "literal_error",
+							detail: "Input should be 'v1'",
 						},
 					],
 				},
@@ -75,9 +75,12 @@ describe("typed API transport", () => {
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({
 			status: 422,
-			message: "header.X-Ditto-API-Contract-Version: Input should be 'v1'",
+			message: "/header/X-Ditto-API-Contract-Version: Input should be 'v1'",
 			validationIssues: [
 				{
+					pointer: "/header/X-Ditto-API-Contract-Version",
+					code: "literal_error",
+					detail: "Input should be 'v1'",
 					location: ["header", "X-Ditto-API-Contract-Version"],
 					message: "Input should be 'v1'",
 					type: "literal_error",
@@ -485,5 +488,104 @@ describe("typed API transport", () => {
 				},
 			],
 		});
+	});
+
+	it("propagates body stream pull errors and lazily resolves apiClient proxy properties", async () => {
+		const brokenStream = new ReadableStream<Uint8Array>({
+			pull() {
+				return Promise.reject(new Error("stream broke mid-body"));
+			},
+		});
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
+			new Response(brokenStream, {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+		await expect(client.get("/api/v1/system/status")).rejects.toThrow(/stream broke mid-body/u);
+
+		installRuntimeConfig(
+			{ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8000" },
+			{ production: false },
+		);
+		const first = getApiClient();
+		expect(getApiClient()).toBe(first);
+		expect(typeof apiClient.get).toBe("function");
+		expect((apiClient as unknown as Record<string, unknown>)["nonexistentMethod"]).toBeUndefined();
+		expect((apiClient as unknown as Record<symbol, unknown>)[Symbol.toStringTag]).toBeUndefined();
+
+		installRuntimeConfig(
+			{ schemaVersion: 1, runtime: "live", apiOrigin: "http://127.0.0.1:8100" },
+			{ production: false },
+		);
+		expect(getApiClient()).not.toBe(first);
+		resetRuntimeConfigForTests();
+	});
+
+	it("validates quoted/duplicate media parameters, getPayload envelopes, body forwarding, and param shape guards", async () => {
+		const fetcher = vi
+			.fn<(request: Request) => Promise<Response>>()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ data: { status: "ok" }, meta: { page: 1 } }), {
+					status: 200,
+					headers: { "Content-Type": 'application/json; charset="utf-8"' },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ data: { status: "ok" } }), {
+					status: 200,
+					headers: { "Content-Type": "*/json" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ data: { status: "ok" } }), {
+					status: 200,
+					headers: { "Content-Type": "application/json; charset=utf-8; charset=utf-8" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ data: { status: "ok" } }), {
+					status: 200,
+					headers: { "Content-Type": "application/xml" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ data: { delivered: true } }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+
+		await expect(client.getPayload("/api/v1/system/status")).resolves.toEqual({
+			data: { status: "ok" },
+			meta: { page: 1 },
+		});
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+		await expect(client.post("/api/v1/system/alerts/test", { body: { channel: "desktop" } as never })).resolves.toEqual(
+			{
+				delivered: true,
+			},
+		);
+
+		await expect(client.get("/api/v1/system/status", { params: [] as never })).rejects.toThrow(
+			/operation params must be a plain object/u,
+		);
+		await expect(
+			client.get("/api/v1/system/status", {
+				params: { header: { "X-Custom": "1", "x-custom": "2" } } as never,
+			}),
+		).rejects.toThrow(/duplicate header parameter/u);
 	});
 });

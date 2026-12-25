@@ -618,7 +618,7 @@ class EodSignalGenerator:
                 spec.strategy_id, spec.version, signal_date, def_id, direction
             ),
             instrument_id=def_id,
-            ts_code=meta.ts_code if meta is not None else f"{def_id:06d}",
+            ticker=meta.vendor_code if meta is not None else f"{def_id:06d}",
             name=meta.name if meta is not None else f"Instrument-{def_id}",
             direction=direction,
             target_weight=round(weight, 6),
@@ -684,7 +684,7 @@ class EodSignalGenerator:
                         spec.strategy_id, spec.version, signal_date, iid, "sell"
                     ),
                     instrument_id=iid,
-                    ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
+                    ticker=meta.vendor_code if meta is not None else f"{iid:06d}",
                     name=meta.name if meta is not None else f"Instrument-{iid}",
                     direction="sell",
                     target_weight=0.0,
@@ -868,7 +868,7 @@ class EodSignalGenerator:
                 spec.strategy_id, spec.version, signal_date, def_id, "sell"
             ),
             instrument_id=def_id,
-            ts_code=meta.ts_code if meta is not None else f"{def_id:06d}",
+            ticker=meta.vendor_code if meta is not None else f"{def_id:06d}",
             name=meta.name if meta is not None else f"Instrument-{def_id}",
             direction="sell",
             target_weight=0.0,

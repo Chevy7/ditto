@@ -179,7 +179,6 @@ class TestQualityPatrolServiceContract:
         mock_market_service.get_adj_factors.assert_any_call(
             start="2026-07-16",
             end="2026-07-16",
-            allow_experimental_data=True,
         )
         mock_market_service.find_bars.assert_not_called()
 
@@ -210,7 +209,6 @@ class TestQualityPatrolServiceContract:
         mock_market_service.get_stock_status.assert_called_once_with(
             start="2026-07-16",
             end="2026-07-16",
-            allow_experimental_data=True,
         )
         assert (
             mock_statistical_engine.check_statistical.call_args.kwargs["reference"]
@@ -299,7 +297,6 @@ class TestQualityPatrolServiceContract:
             end="2026-07-16",
             market_wide=True,
             asset_class=asset_class,
-            allow_experimental_data=True,
         )
 
     def test_configured_l3_without_matching_reader_fails_closed(

@@ -649,14 +649,24 @@ def _deserialize_outcome(raw: str | None) -> BlindReplayOutcome | None:
         for item in cast(list[object], raw_future):
             if isinstance(item, Mapping):
                 future_bars.append(_parse_bar_mapping(cast(Mapping[str, object], item)))
+    subsequent_rate = (
+        float(cast(float | int, data["subsequent_return_rate"]))
+        if "subsequent_return_rate" in data
+        else float(cast(float | int, data["subsequent_return_pct"])) / 100.0
+    )
+    action_rate = (
+        float(cast(float | int, data["action_return_rate"]))
+        if "action_return_rate" in data
+        else float(cast(float | int, data["action_return_pct"])) / 100.0
+    )
     return BlindReplayOutcome(
         decision_step=int(cast(int, data["decision_step"])),
         decision_price=float(cast(float | int, data["decision_price"])),
         final_price=float(cast(float | int, data["final_price"])),
         max_favorable_price=float(cast(float | int, data["max_favorable_price"])),
         max_adverse_price=float(cast(float | int, data["max_adverse_price"])),
-        subsequent_return_pct=float(cast(float | int, data["subsequent_return_pct"])),
-        action_return_pct=float(cast(float | int, data["action_return_pct"])),
+        subsequent_return_rate=subsequent_rate,
+        action_return_rate=action_rate,
         future_bars=tuple(future_bars),
     )
 
@@ -669,8 +679,8 @@ def _serialize_outcome(outcome: BlindReplayOutcome) -> str:
             "final_price": outcome.final_price,
             "max_favorable_price": outcome.max_favorable_price,
             "max_adverse_price": outcome.max_adverse_price,
-            "subsequent_return_pct": outcome.subsequent_return_pct,
-            "action_return_pct": outcome.action_return_pct,
+            "subsequent_return_rate": outcome.subsequent_return_rate,
+            "action_return_rate": outcome.action_return_rate,
             "future_bars": [
                 {
                     "bar_index": b.bar_index,
@@ -694,7 +704,7 @@ class BlindReplayIntradayBarLoader(Protocol):
         self,
         *,
         instrument_id: int,
-        ts_code: str,
+        ticker: str,
         start_date: date | None,
         end_date: date | None,
         as_of_date: date,
@@ -1153,7 +1163,7 @@ class ResearchWorkspaceService:
             ),
             None,
         )
-        ts_code = inst_meta.ts_code if inst_meta is not None else ""
+        ts_code = inst_meta.vendor_code if inst_meta is not None else ""
         is_etf = inst_meta is not None and str(inst_meta.asset_class).lower() == "etf"
 
         # 1. Prefer locally cached 5-minute intraday bars when available.
@@ -1165,7 +1175,7 @@ class ResearchWorkspaceService:
             )
             intraday_bars = self._intraday_bar_loader(
                 instrument_id=command.instrument_id,
-                ts_code=ts_code,
+                ticker=ts_code,
                 start_date=warmup_start,
                 end_date=command.end_date,
                 as_of_date=cutoff_date,
@@ -1345,7 +1355,7 @@ class ResearchWorkspaceService:
                 account_id=command.account_id.strip(),
                 trade_ref=command.trade_ref.strip(),
                 instrument_id=command.instrument_id,
-                ticker=meta.ts_code if meta is not None else "",
+                ticker=meta.vendor_code if meta is not None else "",
                 entry_bar_index=entry_idx,
                 replay_seen_watermark=step_view.replay_seen_watermark,
                 step_drafts_json="{}",

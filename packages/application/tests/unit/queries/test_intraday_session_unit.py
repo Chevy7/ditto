@@ -50,7 +50,7 @@ def _seed_store(tmp_path: Path) -> ReferenceStore:
         [
             InstrumentMasterRow(
                 instrument_id=101,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -62,7 +62,7 @@ def _seed_store(tmp_path: Path) -> ReferenceStore:
             ),
             InstrumentMasterRow(
                 instrument_id=201,
-                ts_code="510300.SH",
+                vendor_code="510300.SH",
                 ticker="510300",
                 name="沪深300ETF",
                 asset_class="etf",

@@ -5,20 +5,15 @@ from __future__ import annotations
 import html
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from ditto_platform.foundation import logger
 from ditto_platform.services.notification.channels.email import EmailSender
 from ditto_platform.services.notification.channels.macos import (
     MacOSNotificationSender,
 )
-from ditto_platform.services.notification.message import (
-    Notification,
-    NotificationLevel,
-)
+from ditto_platform.services.notification.message import NotificationLevel
 from ditto_platform.services.notification.sender import NotificationSender
-from ditto_platform.services.notification.template import TemplateEngine
 
 type ChannelDeliveryStatus = Literal[
     "sent",
@@ -69,17 +64,14 @@ class AlertManager:
     """
     Alert management.
 
-    Coordinates template rendering and multi-channel notification delivery.
-    Supports both legacy template-based broadcast (`send_alert`) and structured
-    channel-targeted dispatch (`send_direct`) for macOS + email tiered alerts.
+    Coordinates structured channel-targeted notification delivery (`send_direct`)
+    across macOS, email, webhook, and Telegram senders.
     """
 
     def __init__(
         self,
-        template_engine: TemplateEngine,
         senders: Sequence[NotificationSender],
     ) -> None:
-        self._template_engine = template_engine
         self._senders = list(senders)
 
     def configured_channels(self) -> frozenset[str]:
@@ -96,74 +88,6 @@ class AlertManager:
             if sender.channel_name == channel:
                 return sender
         return None
-
-    def send_alert(
-        self,
-        template: str,
-        context: dict[str, Any],
-        level: NotificationLevel,
-        timestamp: datetime | None = None,
-        *,
-        channels: Collection[str] | None = None,
-    ) -> dict[str, bool]:
-        """
-        Send a template-rendered alert to all (or selected) configured channels.
-
-        When ``channels`` is omitted, channels without a matching ``macos`` template
-        are skipped gracefully so legacy templates never fail with ``TemplateNotFound``.
-        """
-        message = Notification(
-            template=template,
-            context=context,
-            level=level,
-            timestamp=timestamp,
-        )
-        allowed = frozenset(channels) if channels is not None else None
-        results: dict[str, bool] = {}
-
-        for sender in self._senders:
-            if allowed is not None and sender.channel_name not in allowed:
-                continue
-            if (
-                allowed is None
-                and sender.channel_name == "macos"
-                and not self._template_engine.has_template(template, "macos")
-            ):
-                logger.debug(
-                    "Skipping macOS channel for legacy template without macos.j2",
-                    channel=sender.channel_name,
-                    template=template,
-                )
-                continue
-            try:
-                rendered = self._template_engine.render(message, sender.channel_name)
-                success = sender.send(rendered)
-                results[sender.channel_name] = success
-
-                if success:
-                    logger.info(
-                        "Alert sent successfully",
-                        channel=sender.channel_name,
-                        template=template,
-                        level=level.value,
-                    )
-                else:
-                    logger.warning(
-                        "Alert send failed",
-                        channel=sender.channel_name,
-                        template=template,
-                        level=level.value,
-                    )
-            except Exception as e:
-                logger.error(
-                    "Error sending alert",
-                    channel=sender.channel_name,
-                    template=template,
-                    error=str(e),
-                )
-                results[sender.channel_name] = False
-
-        return results
 
     def send_direct(
         self,

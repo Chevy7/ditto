@@ -93,7 +93,7 @@ class ScreenerCandidate:
     """One ranked instrument emitted by a ScreenerBlockRunner execution."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     rank: int
     score: float
@@ -151,7 +151,7 @@ class ScreenerChangeItem:
     """Per-instrument aggregated change row across 1+ watched screeners."""
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     close: float | None
     sparkline_10d: tuple[float, ...]
@@ -452,9 +452,7 @@ class ScreenerBlockRunner:
             candidates.append(
                 ScreenerCandidate(
                     instrument_id=iid,
-                    ts_code=str(
-                        row.get("ticker") or row.get("ts_code") or f"{iid:06d}"
-                    ),
+                    ticker=str(row.get("ticker") or row.get("ts_code") or f"{iid:06d}"),
                     name=str(row.get("name") or f"Instrument-{iid}"),
                     rank=idx,
                     score=score_val,
@@ -509,7 +507,7 @@ class ScreenerBlockRunner:
         enriched_candidates = tuple(
             ScreenerCandidate(
                 instrument_id=c.instrument_id,
-                ts_code=c.ts_code,
+                ticker=c.ticker,
                 name=c.name,
                 rank=c.rank,
                 score=c.score,
@@ -616,7 +614,7 @@ class ScreenerBlockRunner:
         items = tuple(
             ScreenerChangeItem(
                 instrument_id=iid,
-                ts_code=meta_by_iid[iid].ts_code,
+                ticker=meta_by_iid[iid].ticker,
                 name=meta_by_iid[iid].name,
                 close=meta_by_iid[iid].close,
                 sparkline_10d=meta_by_iid[iid].sparkline_10d,

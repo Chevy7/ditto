@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from ditto_apps.models.unit_normalization import map_domain_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "CreateStrategyPortfolioRequest",
@@ -184,11 +182,6 @@ class NettedSymbolDetailResponse(BaseModel):
     saved_notional_cny: float
     contributions: tuple[MemberSymbolContributionResponse, ...]
 
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
-
 
 class NettedSignalItemResponse(BaseModel):
     """Unified netted signal item for next-session execution."""
@@ -208,11 +201,6 @@ class NettedSignalItemResponse(BaseModel):
     is_suspended: bool
     has_recent_unlock_30d: bool
     industry: str
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class StrategyPortfolioNettedSignalsResponse(BaseModel):
@@ -236,14 +224,6 @@ class StrategyPortfolioNettedSignalsResponse(BaseModel):
     netting_efficiency_ratio: float
     items: tuple[NettedSignalItemResponse, ...]
     symbol_details: tuple[NettedSymbolDetailResponse, ...]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"netting_efficiency_pct": "netting_efficiency_ratio"},
-        )
 
 
 class SimulateJointCashRequest(BaseModel):
@@ -322,11 +302,3 @@ class JointCashSimulationResponse(BaseModel):
     blocked_limit_order_count: int = 0
     deferred_suspended_order_count: int = 0
     cash_dividends_cny: float = 0.0
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_domain(cls, data: object) -> object:
-        return map_domain_payload(
-            data,
-            pct_to_rate_fields={"netting_efficiency_pct": "netting_efficiency_ratio"},
-        )

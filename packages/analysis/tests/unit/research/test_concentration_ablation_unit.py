@@ -29,8 +29,8 @@ def test_top_2_concentration_ablation_returns_exact_curves_and_pp_reduction() ->
     # Full NAV = 1.02 * 1.20 * 0.95 * 1.10 * 1.03 = 1.3174524 -> +31.74524%
     # Ablated NAV (2026-02 & 2026-04 set to 0%):
     # 1.02 * 1.0 * 0.95 * 1.0 * 1.03 = 0.99807 -> -0.193%
-    assert result.full_total_return_pct == pytest.approx(31.74524, abs=1e-4)
-    assert result.ablated_total_return_pct == pytest.approx(-0.193, abs=1e-4)
+    assert result.full_total_return_rate == pytest.approx(0.3174524, abs=1e-6)
+    assert result.ablated_total_return_rate == pytest.approx(-0.00193, abs=1e-6)
     assert result.return_reduction_pp == pytest.approx(31.93824, abs=1e-4)
     assert len(result.curve_points) == 5
     assert [p.is_ablated for p in result.curve_points] == [

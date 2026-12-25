@@ -155,7 +155,7 @@ def _seed_track2_lake(
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
-            ts_code=f"60000{i}.SH",
+            vendor_code=f"60000{i}.SH",
             ticker=f"60000{i}",
             name=f"Stock{i}",
             asset_class="stock",
@@ -223,7 +223,6 @@ def _make_asgi_client(
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
         "DITTO_WORKSTATION_SQLITE_PATH",
         str(state / "workstation" / "workstation.sqlite"),

@@ -135,7 +135,7 @@ class AggregatedTradeStatistics:
     median_holding_days: float
     best_trade: float
     worst_trade: float
-    avg_trade_return_pct: float
+    avg_trade_return_rate: float
 
 
 @dataclass(frozen=True)

@@ -56,7 +56,7 @@ class EldtxXdxrRecordProtocol(Protocol):
     """Structural protocol for one ``eltdx`` xdxr corporate-action record."""
 
     @property
-    def ts_code(self) -> str:
+    def ticker(self) -> str:
         """Canonical symbol code."""
         ...
 
@@ -124,7 +124,7 @@ class AdjResidualFinding:
 
     dataset_key: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     trade_date: date
     r_adj: float
     r_div: float
@@ -279,7 +279,7 @@ def _detect_dataset_residuals(
             int(i)
             for i in ordered.get_column("instrument_id").drop_nulls().unique().to_list()
         ]
-        id_to_code = reference_store.get_ts_codes_by_ids(ids)
+        id_to_code = reference_store.get_tickers_by_ids(ids)
 
     suspects: list[tuple[str, int, str, date, float, float, float]] = []
     for row in ordered.iter_rows(named=True):
@@ -420,7 +420,7 @@ def audit_adj_factor_residuals_with_eltdx(
     xdxr_records = xdxr_fetcher.fetch_all_xdxr_records(suspect_codes)
     by_code: dict[str, list[EldtxXdxrRecordProtocol]] = {}
     for rec in xdxr_records:
-        by_code.setdefault(rec.ts_code, []).append(rec)
+        by_code.setdefault(rec.ticker, []).append(rec)
 
     classified: list[AdjResidualFinding] = []
     unexplained: list[AdjResidualFinding] = []
@@ -433,7 +433,7 @@ def audit_adj_factor_residuals_with_eltdx(
             finding = AdjResidualFinding(
                 dataset_key=ds,
                 instrument_id=iid,
-                ts_code=ts_code,
+                ticker=ts_code,
                 trade_date=td,
                 r_adj=r_adj,
                 r_div=r_div,
@@ -487,7 +487,7 @@ def audit_adj_factor_residuals_with_eltdx(
                     "Single-symbol adj refetch failed",
                     event="dual_source_adj_refetch_failed",
                     dataset=ds,
-                    ts_code=ts_code,
+                    ticker=ts_code,
                     trade_date=str(td),
                     error=failure_detail(exc),
                 )
@@ -497,7 +497,7 @@ def audit_adj_factor_residuals_with_eltdx(
         finding = AdjResidualFinding(
             dataset_key=ds,
             instrument_id=iid,
-            ts_code=ts_code,
+            ticker=ts_code,
             trade_date=td,
             r_adj=r_adj,
             r_div=r_div,

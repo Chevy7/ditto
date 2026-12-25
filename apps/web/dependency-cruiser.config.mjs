@@ -10,7 +10,7 @@ const foundationalFeatures = ["navigation", "shell"];
 // business feature-to-feature dependencies fail closed: a new edge is rejected until it
 // is either moved into a workflow or deliberately reviewed here.
 const approvedPeerFeatureDependencies = {
-	backtest: [],
+	backtests: [],
 	instruments: [],
 	markets: [],
 	portfolio: [],

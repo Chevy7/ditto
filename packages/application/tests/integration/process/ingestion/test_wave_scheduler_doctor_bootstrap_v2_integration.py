@@ -276,7 +276,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
         [
             InstrumentMasterRow(
                 instrument_id=1,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -285,7 +285,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
             ),
             InstrumentMasterRow(
                 instrument_id=2,
-                ts_code="600519.SH",
+                vendor_code="600519.SH",
                 ticker="600519",
                 name="贵州茅台",
                 asset_class="stock",
@@ -411,7 +411,7 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -420,7 +420,7 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
                 ),
                 InstrumentMasterRow(
                     instrument_id=2,
-                    ts_code="600519.SH",
+                    vendor_code="600519.SH",
                     ticker="600519",
                     name="贵州茅台",
                     asset_class="stock",
@@ -659,7 +659,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
             signal_store=cast(Any, object()),
         ),
     )
-    _ = app_provider.system_v2_operator_actions(
+    _ = app_provider.system_operator_actions(
         sched,
         doc,
         backup,
@@ -821,7 +821,7 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
                     instrument_id=1,
-                    ts_code="000001.SZ",
+                    vendor_code="000001.SZ",
                     ticker="000001",
                     name="平安银行",
                     asset_class="stock",
@@ -1475,7 +1475,7 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 ticker="000001",
                 name="平安银行",
                 asset_class="stock",
@@ -1609,7 +1609,7 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
             InstrumentMasterRow(
                 instrument_id=1_000_001,
                 ticker="000001",
-                ts_code="000001.SZ",
+                vendor_code="000001.SZ",
                 name="平安银行",
                 asset_class="stock",
                 board="main",
