@@ -648,6 +648,127 @@ def _bounded_flock(lock_path: Path, exclusive: bool):
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+_ARCHIVED_INT_KEYS = (
+    "observed_runs",
+    "shadow_hits",
+    "shadow_misses",
+    "false_positives",
+    "total_hashing_overhead_ms",
+    "potential_saved_ms",
+)
+_MAX_ARCHIVED_CANDIDATES = 512
+_NON_CANDIDATE_MISS_REASONS = frozenset(
+    {
+        "aborted",
+        "corrupt_state",
+        "mid_run_mutation",
+        "runtime_escalation",
+        "scheme_invalidated",
+        "unhashable_input",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ClassifiedRecord:
+    kind: str
+    hash_ms: int
+    saved_ms: int
+    code_candidate: str | None
+    is_code_hit: bool
+    resets_streak: bool
+    corrupt: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _CompactionRollup:
+    observed_runs: int
+    shadow_hits: int
+    shadow_misses: int
+    false_positives: int
+    total_hashing_overhead_ms: int
+    potential_saved_ms: int
+    code_hits: int
+    code_candidates: tuple[str, ...]
+    corrupt_or_invalid: bool
+
+
+def _non_negative_int(val: object) -> tuple[int, bool]:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val, True
+    return 0, False
+
+
+def _classify_summary_record(entry: Mapping[str, Any]) -> _ClassifiedRecord:
+    """Single authoritative validator/classifier for one shadow JSONL record."""
+    actual_ok = entry.get("actual_ok")
+    discrepancy = entry.get("discrepancy")
+    hash_ms, hash_valid = _non_negative_int(entry.get("hashing_overhead_ms"))
+    pot_ms, pot_valid = _non_negative_int(entry.get("potential_saved_ms"))
+    corrupt = not (
+        isinstance(actual_ok, bool)
+        and isinstance(discrepancy, bool)
+        and hash_valid
+        and pot_valid
+    )
+    verdict = entry.get("verdict")
+    miss_reason = entry.get("miss_reason")
+    if discrepancy is True or verdict == "shadow_hit_false_positive":
+        return _ClassifiedRecord(
+            "false_positive", hash_ms, 0, None, False, True, corrupt
+        )
+    if verdict == "shadow_hit_confirmed":
+        if actual_ok is not True:
+            return _ClassifiedRecord(
+                "false_positive", hash_ms, 0, None, False, True, True
+            )
+        kind, saved_ms, resets = "hit", pot_ms, False
+    elif verdict == "miss":
+        is_clean_abort = miss_reason == "aborted" and actual_ok is False
+        invalid_miss = miss_reason in {"corrupt_state", "scheme_invalidated"}
+        resets = corrupt or invalid_miss or (actual_ok is False and not is_clean_abort)
+        kind, saved_ms = "miss", 0
+    else:
+        return _ClassifiedRecord("miss", hash_ms, 0, None, False, True, True)
+
+    code_d = entry.get("code_digest")
+    non_skills = entry.get("scope") != "skills"
+    is_passing_code = (
+        not corrupt
+        and not resets
+        and actual_ok is True
+        and non_skills
+        and miss_reason not in _NON_CANDIDATE_MISS_REASONS
+        and isinstance(code_d, str)
+        and bool(code_d)
+    )
+    return _ClassifiedRecord(
+        kind=kind,
+        hash_ms=hash_ms,
+        saved_ms=saved_ms,
+        code_candidate=str(code_d) if is_passing_code else None,
+        is_code_hit=(not corrupt and kind == "hit" and non_skills),
+        resets_streak=resets,
+        corrupt=corrupt,
+    )
+
+
+def _valid_archived_totals(raw_arch: object) -> bool:
+    if raw_arch is None:
+        return True
+    if not isinstance(raw_arch, dict):
+        return False
+    ints_ok = all(
+        _non_negative_int(raw_arch.get(k, 0))[1]
+        for k in (*_ARCHIVED_INT_KEYS, "code_hits")
+    )
+    cands = raw_arch.get("code_candidates", [])
+    cands_ok = isinstance(cands, list) and all(
+        isinstance(x, str) and bool(x) for x in cands
+    )
+    return ints_ok and cands_ok
+
+
 def _empty_state(
     *, invalidated: bool = False, reason: str | None = None
 ) -> dict[str, Any]:
@@ -672,6 +793,7 @@ def _load_state(path: Path) -> tuple[dict[str, Any], bool]:
         or raw.get("schema") != SCHEMA
         or not isinstance(raw.get("receipts"), dict)
         or not isinstance(raw.get("scheme_invalidated"), bool)
+        or not _valid_archived_totals(raw.get("archived_totals"))
     ):
         return _empty_state(invalidated=True, reason="invalid state schema"), True
     return raw, False
@@ -699,6 +821,8 @@ def _scan_log_records(log_path: Path) -> tuple[list[dict[str, Any]], bool]:
         if not isinstance(entry, dict) or entry.get("schema") != SCHEMA:
             corrupt = True
             continue
+        if _classify_summary_record(entry).corrupt:
+            corrupt = True
         records.append(entry)
     return records, corrupt
 
@@ -713,10 +837,7 @@ def _has_durable_invalidation(
     records, log_corrupt = _scan_log_records(cache_dir / _LOG_FILE)
     if log_corrupt:
         return True
-    return any(
-        r.get("discrepancy") is True or r.get("verdict") == "shadow_hit_false_positive"
-        for r in records
-    )
+    return any(_classify_summary_record(r).kind == "false_positive" for r in records)
 
 
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
@@ -736,50 +857,93 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
-def _is_valid_jsonl_record(line: str) -> bool:
+def _parse_compaction_entries(
+    raw_bytes: bytes,
+) -> tuple[list[tuple[str, _ClassifiedRecord]], bool]:
+    had_corrupt = False
     try:
-        parsed = json.loads(line)
-    except json.JSONDecodeError:
-        return False
-    return isinstance(parsed, dict) and parsed.get("schema") == SCHEMA
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        had_corrupt = True
+        text = raw_bytes.decode("utf-8", errors="replace")
+    entries: list[tuple[str, _ClassifiedRecord]] = []
+    for ln in text.splitlines():
+        if not ln.strip():
+            continue
+        try:
+            parsed = json.loads(ln)
+        except json.JSONDecodeError:
+            had_corrupt = True
+            continue
+        if not isinstance(parsed, dict) or parsed.get("schema") != SCHEMA:
+            had_corrupt = True
+            continue
+        cl = _classify_summary_record(parsed)
+        if cl.corrupt:
+            had_corrupt = True
+        entries.append((ln, cl))
+    return entries, had_corrupt
 
 
-def _select_compacted_lines(all_lines: Sequence[str]) -> list[str]:
-    valid_lines = [ln for ln in all_lines if ln.strip() and _is_valid_jsonl_record(ln)]
-    discrepancy_lines = [
-        ln
-        for ln in valid_lines[:-_KEEP_TAIL_LINES]
-        if '"discrepancy": true' in ln or '"shadow_hit_false_positive"' in ln
+def _compact_log_bytes(raw_bytes: bytes) -> tuple[list[str], _CompactionRollup]:
+    entries, had_corrupt = _parse_compaction_entries(raw_bytes)
+    pre_tail = entries[:-_KEEP_TAIL_LINES]
+    tail = entries[-_KEEP_TAIL_LINES:]
+    invalid_pre = [
+        (idx, ln)
+        for idx, (ln, cl) in enumerate(pre_tail)
+        if cl.corrupt or cl.kind == "false_positive"
     ]
-    tail_candidates = valid_lines[-_KEEP_TAIL_LINES:]
+    kept_indices: set[int] = set()
     kept_disc: list[str] = []
     used_bytes = 0
-    for ln in discrepancy_lines[-20:]:
+    for idx, ln in invalid_pre[-20:]:
         cost = len(ln.encode()) + 1
         if used_bytes + cost <= _MAX_LOG_BYTES:
             kept_disc.append(ln)
+            kept_indices.add(idx)
             used_bytes += cost
+    tail_offset = len(pre_tail)
     kept_tail_rev: list[str] = []
-    for ln in reversed(tail_candidates):
+    for rel_idx in range(len(tail) - 1, -1, -1):
+        ln, _ = tail[rel_idx]
         cost = len(ln.encode()) + 1
         if used_bytes + cost <= _MAX_LOG_BYTES:
             kept_tail_rev.append(ln)
+            kept_indices.add(tail_offset + rel_idx)
             used_bytes += cost
         else:
             break
-    return [*kept_disc, *reversed(kept_tail_rev)]
+    evicted = [cl for idx, (_, cl) in enumerate(entries) if idx not in kept_indices]
+    any_invalid = had_corrupt or any(
+        cl.corrupt or cl.kind == "false_positive" for _, cl in entries
+    )
+    rollup = _CompactionRollup(
+        observed_runs=len(evicted),
+        shadow_hits=sum(1 for cl in evicted if cl.kind == "hit"),
+        shadow_misses=sum(1 for cl in evicted if cl.kind == "miss"),
+        false_positives=sum(1 for cl in evicted if cl.kind == "false_positive"),
+        total_hashing_overhead_ms=sum(cl.hash_ms for cl in evicted),
+        potential_saved_ms=sum(cl.saved_ms for cl in evicted),
+        code_hits=sum(1 for cl in evicted if cl.is_code_hit),
+        code_candidates=tuple(
+            dict.fromkeys(
+                cl.code_candidate for cl in evicted if cl.code_candidate is not None
+            )
+        ),
+        corrupt_or_invalid=any_invalid,
+    )
+    return [*kept_disc, *reversed(kept_tail_rev)], rollup
 
 
-def _append_bounded_jsonl(path: Path, line: str) -> None:
+def _append_bounded_jsonl(path: Path, line: str) -> _CompactionRollup | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
         fh.flush()
     if path.stat().st_size <= _MAX_LOG_BYTES:
-        return
-    raw_bytes = path.read_bytes()
-    text = raw_bytes.decode("utf-8", errors="replace")
-    merged = _select_compacted_lines(text.splitlines())
+        return None
+    merged, rollup = _compact_log_bytes(path.read_bytes())
     payload = ("\n".join(merged) + "\n") if merged else ""
     fd, tmp_name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
@@ -793,6 +957,30 @@ def _append_bounded_jsonl(path: Path, line: str) -> None:
         tmp_path.replace(path)
     finally:
         tmp_path.unlink(missing_ok=True)
+    return rollup
+
+
+def _merge_compaction_rollup(state: dict[str, Any], rollup: _CompactionRollup) -> None:
+    raw_arch = state.get("archived_totals")
+    arch = dict(raw_arch) if isinstance(raw_arch, dict) else {}
+    arch["observed_runs"] = int(arch.get("observed_runs", 0)) + rollup.observed_runs
+    arch["shadow_hits"] = int(arch.get("shadow_hits", 0)) + rollup.shadow_hits
+    arch["shadow_misses"] = int(arch.get("shadow_misses", 0)) + rollup.shadow_misses
+    arch["false_positives"] = (
+        int(arch.get("false_positives", 0)) + rollup.false_positives
+    )
+    arch["total_hashing_overhead_ms"] = (
+        int(arch.get("total_hashing_overhead_ms", 0)) + rollup.total_hashing_overhead_ms
+    )
+    arch["potential_saved_ms"] = (
+        int(arch.get("potential_saved_ms", 0)) + rollup.potential_saved_ms
+    )
+    arch["code_hits"] = int(arch.get("code_hits", 0)) + rollup.code_hits
+    merged_cands = list(
+        dict.fromkeys([*arch.get("code_candidates", ()), *rollup.code_candidates])
+    )
+    arch["code_candidates"] = merged_cands[-_MAX_ARCHIVED_CANDIDATES:]
+    state["archived_totals"] = arch
 
 
 def _evict_oldest_receipts(receipts: dict[str, Any]) -> None:
@@ -816,14 +1004,8 @@ def _make_record(
     predicted_hit: bool = False,
     discrepancy: bool = False,
     potential_saved_ms: int = 0,
-    net_saved_ms: int | None = None,
     step_hits: tuple[str, ...] = (),
 ) -> ShadowRecord:
-    eff_net_saved = (
-        potential_saved_ms - ctx.hashing_overhead_ms
-        if net_saved_ms is None
-        else net_saved_ms
-    )
     return ShadowRecord(
         schema=SCHEMA,
         recorded_at=ctx.now_iso,
@@ -838,7 +1020,7 @@ def _make_record(
         duration_ms=ctx.duration_ms,
         hashing_overhead_ms=ctx.hashing_overhead_ms,
         potential_saved_ms=potential_saved_ms,
-        net_critical_path_saved_ms=eff_net_saved,
+        net_critical_path_saved_ms=potential_saved_ms - ctx.hashing_overhead_ms,
         step_hits=step_hits,
         code_digest=ctx.code_digest,
         pre_digest=ctx.pre_digest,
@@ -1158,6 +1340,21 @@ class ShadowObserver:
                         now_iso=now_iso,
                     ),
                 )
+                rollup = _append_bounded_jsonl(
+                    log_path,
+                    json.dumps(asdict(rec), sort_keys=True, ensure_ascii=False),
+                )
+                if rollup is not None:
+                    _merge_compaction_rollup(state, rollup)
+                    if rollup.corrupt_or_invalid:
+                        state["receipts"].clear()
+                        state["scheme_invalidated"] = True
+                        state.setdefault("invalidated_at", now_iso)
+                        state.setdefault(
+                            "invalidated_reason",
+                            "corrupt or discrepant shadow log record",
+                        )
+                        write_sentinel = True
                 if write_sentinel and not sentinel_path.exists():
                     _atomic_write_json(
                         sentinel_path,
@@ -1170,10 +1367,6 @@ class ShadowObserver:
                         },
                     )
                 _atomic_write_json(state_path, state)
-                _append_bounded_jsonl(
-                    log_path,
-                    json.dumps(asdict(rec), sort_keys=True, ensure_ascii=False),
-                )
                 return rec
         except (OSError, ValueError, TypeError, TimeoutError):
             return None
@@ -1194,71 +1387,20 @@ def _read_summary_snapshot(
         return _empty_state(invalidated=True), True, [], True, False
 
 
-_NON_CANDIDATE_MISS_REASONS = frozenset(
-    {
-        "aborted",
-        "corrupt_state",
-        "mid_run_mutation",
-        "runtime_escalation",
-        "scheme_invalidated",
-        "unhashable_input",
-    }
-)
-
-
-def _non_negative_int(val: object) -> tuple[int, bool]:
-    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
-        return val, True
-    return 0, False
-
-
-def _classify_summary_record(
-    entry: Mapping[str, Any],
-) -> tuple[str, int, int, str | None, bool, bool]:
-    """Return ``(kind, hash_ms, saved_ms, code_candidate, resets_streak, corrupt)``."""
-    actual_ok = entry.get("actual_ok")
-    discrepancy = entry.get("discrepancy")
-    hash_ms, hash_valid = _non_negative_int(entry.get("hashing_overhead_ms"))
-    pot_ms, pot_valid = _non_negative_int(entry.get("potential_saved_ms"))
-    corrupt = not (
-        isinstance(actual_ok, bool)
-        and isinstance(discrepancy, bool)
-        and hash_valid
-        and pot_valid
-    )
-    verdict = entry.get("verdict")
-    miss_reason = entry.get("miss_reason")
-    if discrepancy is True or verdict == "shadow_hit_false_positive":
-        return "false_positive", hash_ms, 0, None, True, corrupt
-    if verdict == "shadow_hit_confirmed":
-        if actual_ok is not True:
-            return "false_positive", hash_ms, 0, None, True, True
-        kind, saved_ms, resets = "hit", pot_ms, False
-    elif verdict == "miss":
-        is_clean_abort = miss_reason == "aborted" and actual_ok is False
-        invalid_miss = miss_reason in {"corrupt_state", "scheme_invalidated"}
-        resets = corrupt or invalid_miss or (actual_ok is False and not is_clean_abort)
-        kind, saved_ms = "miss", 0
-    else:
-        return "miss", hash_ms, 0, None, True, True
-
-    code_d = entry.get("code_digest")
-    is_passing_code = (
-        not corrupt
-        and not resets
-        and actual_ok is True
-        and entry.get("scope") != "skills"
-        and miss_reason not in _NON_CANDIDATE_MISS_REASONS
-        and isinstance(code_d, str)
-        and bool(code_d)
-    )
+def _seed_archived_counters(
+    state: Mapping[str, Any],
+) -> tuple[int, int, int, int, int, int, int, set[str]]:
+    raw_arch = state.get("archived_totals")
+    arch = raw_arch if isinstance(raw_arch, dict) else {}
     return (
-        kind,
-        hash_ms,
-        saved_ms,
-        str(code_d) if is_passing_code else None,
-        resets,
-        corrupt,
+        int(arch.get("observed_runs", 0)),
+        int(arch.get("shadow_hits", 0)),
+        int(arch.get("shadow_misses", 0)),
+        int(arch.get("false_positives", 0)),
+        int(arch.get("total_hashing_overhead_ms", 0)),
+        int(arch.get("potential_saved_ms", 0)),
+        int(arch.get("code_hits", 0)),
+        set(arch.get("code_candidates", ())),
     )
 
 
@@ -1267,29 +1409,36 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
     state, state_corrupt, records, log_corrupt, sentinel = _read_summary_snapshot(
         root / _CACHE_REL
     )
-    hits = misses = false_positives = 0
-    total_hashing_overhead_ms = confirmed_hit_saved_ms = 0
-    code_candidates: set[str] = set()
+    (
+        archived_runs,
+        hits,
+        misses,
+        false_positives,
+        total_hashing_overhead_ms,
+        confirmed_hit_saved_ms,
+        code_hits,
+        code_candidates,
+    ) = _seed_archived_counters(state)
     streak_candidates: set[str] = set()
     for entry in records:
-        kind, hash_ms, saved_ms, candidate, resets, rec_corrupt = (
-            _classify_summary_record(entry)
-        )
-        total_hashing_overhead_ms += hash_ms
-        confirmed_hit_saved_ms += saved_ms
-        if rec_corrupt:
+        cl = _classify_summary_record(entry)
+        total_hashing_overhead_ms += cl.hash_ms
+        confirmed_hit_saved_ms += cl.saved_ms
+        if cl.corrupt:
             log_corrupt = True
-        if kind == "false_positive":
+        if cl.kind == "false_positive":
             false_positives += 1
-        elif kind == "hit":
+        elif cl.kind == "hit":
             hits += 1
+            if cl.is_code_hit:
+                code_hits += 1
         else:
             misses += 1
-        if resets:
+        if cl.resets_streak:
             streak_candidates.clear()
-        elif candidate is not None:
-            code_candidates.add(candidate)
-            streak_candidates.add(candidate)
+        elif cl.code_candidate is not None:
+            code_candidates.add(cl.code_candidate)
+            streak_candidates.add(cl.code_candidate)
 
     net_saved_ms = confirmed_hit_saved_ms - total_hashing_overhead_ms
     invalidated = (
@@ -1302,7 +1451,7 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
     consecutive_passing = 0 if invalidated else len(streak_candidates)
     promotion_ready = (
         consecutive_passing >= PROMOTION_MIN_CANDIDATES
-        and hits > 0
+        and code_hits > 0
         and net_saved_ms > 0
         and false_positives == 0
         and not invalidated
@@ -1311,7 +1460,7 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
         "schema": SCHEMA,
         "execution_skip_enabled": EXECUTION_SKIP_ENABLED,
         "promotion_min_candidates": PROMOTION_MIN_CANDIDATES,
-        "observed_runs": len(records),
+        "observed_runs": archived_runs + len(records),
         "unique_candidates": len(code_candidates),
         "consecutive_passing_candidates": consecutive_passing,
         "shadow_hits": hits,

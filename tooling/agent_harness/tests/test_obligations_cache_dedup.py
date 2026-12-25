@@ -430,8 +430,22 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
                 "def test_acc(): assert Account is not None\n"
             ),
             "packages/app/tests/test_other.py": "def test_o(): assert True\n",
+            "tooling/foo/__init__.py": "class Notification: pass\n",
+            "tooling/foo/notification/__init__.py": "X = 1\n",
+            "tooling/foo/tests/test_foo.py": (
+                "from tooling.foo import Notification\n"
+                "def test_n(): assert Notification is not None\n"
+            ),
         },
     )
+    # Symlink and hardlink under tests/ (sorting after packages/app/) sharing target
+    # inode with account.py MUST NOT hijack APFS case-alias resolution!
+    fixtures_dir = root / "tests/fixtures"
+    fixtures_dir.mkdir(parents=True, exist_ok=True)
+    acc_target = root / "packages/app/src/ditto_app/account.py"
+    (fixtures_dir / "sym_account.py").symlink_to(acc_target)
+    os.link(acc_target, fixtures_dir / "hard_account.py")
+
     g_cold = isc.load_module_graph(root, use_cache=False)
     cold_sel = isc.select_affected_tests(
         g_cold, ["packages/app/src/ditto_app/identity.py"]
@@ -444,6 +458,11 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
         g_cold, ["packages/app/src/ditto_app/account.py"]
     )
     assert "packages/app/tests/test_account.py" in acc_sel.selected
+    # Subpackage directory case alias (`tooling/foo/Notification/__init__.py` vs
+    # `tooling/foo/notification/__init__.py`) wires parent `tooling/foo/__init__.py`.
+    foo_sel = isc.select_affected_tests(g_cold, ["tooling/foo/__init__.py"])
+    assert foo_sel.incomplete is False
+    assert "tooling/foo/tests/test_foo.py" in foo_sel.tooling_selected
     isc.load_module_graph(root, use_cache=True)
     good_doc = json.loads((root / isc.CACHE_REL).read_text("utf-8"))
     assert set(good_doc["dependents"]) <= set(good_doc["files"])
@@ -459,6 +478,32 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
     assert (
         isc.select_affected_tests(g_warm, ["packages/app/src/ditto_app/account.py"])
         == acc_sel
+    )
+    assert isc.select_affected_tests(g_warm, ["tooling/foo/__init__.py"]) == foo_sel
+
+    # Out-of-SCAN_ROOTS root-level intermediate Python module (`bridge.py`) must
+    # fail closed (`incomplete=True`) rather than silently dropping transitive tests.
+    out_root = tmp_path / "out_of_scan_ws"
+    _write_files(
+        out_root,
+        {
+            "tach.toml": _TACH,
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "bridge.py": "from ditto_app.identity import IDENT\n",
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/identity.py": "IDENT = 1\n",
+            "packages/app/tests/test_bridge.py": (
+                "from bridge import IDENT\ndef test_b(): assert IDENT == 1\n"
+            ),
+        },
+    )
+    g_out = isc.load_module_graph(out_root, use_cache=False)
+    assert g_out.incomplete is True
+    assert (
+        isc.select_affected_tests(
+            g_out, ["packages/app/src/ditto_app/identity.py"]
+        ).incomplete
+        is True
     )
 
     # 1. Valid JSON with 1-char corrupt dependents key (identity.py -> identitx.py).

@@ -502,6 +502,124 @@ def test_e4_interleaved_failures_negative_net_savings_and_adjacent_boundaries(
     assert s_after_fail["net_critical_path_saved_ms"] > 0
     assert s_after_fail["promotion_gate_ready"] is False
 
+    # Skills-only confirmed hits MUST NOT open promotion_gate_ready when 0 code
+    # hits occurred on the 30 passing code candidates.
+    sk_repo = tmp_path / "e4_skills_only_hits"
+    _seed_mini_repo(sk_repo)
+    sk_rules = sk_repo / "packages/risk/src/ditto_risk/rules.py"
+    for i in range(30):
+        sk_rules.write_text(f"LIMIT = {5000 + i}\n", encoding="utf-8")
+        assert _observe_run(sk_repo, ok=True, duration_ms=1_000).verdict == "miss"
+    sk_steps: tuple[shadow_receipt.StepSpec, ...] = (
+        ("harness-validate", ("task", "harness-validate"), ""),
+    )
+    assert (
+        _observe_run(
+            sk_repo, scope="skills", steps=sk_steps, duration_ms=50_000
+        ).verdict
+        == "miss"
+    )
+    assert (
+        _observe_run(
+            sk_repo, scope="skills", steps=sk_steps, duration_ms=50_000
+        ).verdict
+        == "shadow_hit_confirmed"
+    )
+    s_sk = shadow_receipt.summarize_shadow_receipts(sk_repo)
+    assert s_sk["consecutive_passing_candidates"] == 30
+    assert s_sk["net_critical_path_saved_ms"] > 0
+    assert s_sk["promotion_gate_ready"] is False
+
+
+def test_compaction_preserves_hashing_debt_and_semantic_corruption_invalidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compaction rolls up miss hashing debt; semantic log corruption stays durable."""
+    clock_ticks = [0.0]
+
+    def _fake_monotonic() -> float:
+        val = clock_ticks[0]
+        clock_ticks[0] += 0.150
+        return val
+
+    monkeypatch.setattr(shadow_receipt.time, "monotonic", _fake_monotonic)
+
+    # Compaction rollover: evicted pre-tail miss hashing overhead MUST roll into
+    # state["archived_totals"] so negative lifetime net savings never flip positive!
+    comp_repo = tmp_path / "e4_compaction_debt"
+    _seed_mini_repo(comp_repo)
+    comp_rules = comp_repo / "packages/risk/src/ditto_risk/rules.py"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(shadow_receipt, "_KEEP_TAIL_LINES", 35)
+        mp.setattr(shadow_receipt, "_MAX_LOG_BYTES", 30_000)
+        # 40 expensive misses: 40 * 300ms = 12,000ms hashing debt (will be evicted!).
+        for i in range(40):
+            comp_rules.write_text(f"LIMIT = {7000 + i}\n", encoding="utf-8")
+            _observe_run(comp_repo, ok=False, duration_ms=1_000)
+        # 30 consecutive passing candidates + 1 hit saving 12,000ms (tail cost:
+        # 31 * 300ms = 9,300ms < 12,000ms, but lifetime cost: 71 * 300ms = 21,300ms!).
+        for i in range(30):
+            comp_rules.write_text(f"LIMIT = {8000 + i}\n", encoding="utf-8")
+            _observe_run(comp_repo, ok=True, duration_ms=1_000)
+        assert _observe_run(comp_repo, ok=True, duration_ms=12_000).verdict == (
+            "shadow_hit_confirmed"
+        )
+    s_comp = shadow_receipt.summarize_shadow_receipts(comp_repo)
+    assert s_comp["observed_runs"] == 71
+    assert s_comp["total_hashing_overhead_ms"] == 21_300
+    assert s_comp["potential_saved_ms"] == 12_000
+    assert s_comp["net_critical_path_saved_ms"] == -9_300
+    assert s_comp["promotion_gate_ready"] is False
+
+    # Semantic v1 log corruption (e.g. shadow_hit_confirmed + actual_ok=false or
+    # negative hashing_overhead_ms or compact discrepancy:true) writes durable
+    # sentinel and stays permanently invalidated even across compaction + state delete!
+    for idx, bad_record in enumerate(
+        (
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "actual_ok": False,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 1000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": -50,
+                "potential_saved_ms": 0,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "actual_ok": False,
+                "discrepancy": True,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 0,
+            },
+        )
+    ):
+        sem_repo = tmp_path / f"e4_sem_corrupt_{idx}"
+        _seed_mini_repo(sem_repo)
+        sem_cache = sem_repo / ".cache/ditto-agent-harness"
+        sem_cache.mkdir(parents=True, exist_ok=True)
+        (sem_cache / "shadow_receipts.jsonl").write_text(
+            json.dumps(bad_record, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(shadow_receipt, "_KEEP_TAIL_LINES", 2)
+            mp.setattr(shadow_receipt, "_MAX_LOG_BYTES", 1_800)
+            for _ in range(5):
+                _observe_run(sem_repo, ok=True, duration_ms=500)
+        assert (sem_cache / "shadow_receipt_invalidated.json").is_file()
+        (sem_cache / "shadow_receipt_state.json").unlink(missing_ok=True)
+        s_sem = shadow_receipt.summarize_shadow_receipts(sem_repo)
+        assert s_sem["scheme_invalidated"] is True
+        assert s_sem["promotion_gate_ready"] is False
+
 
 def test_runner_integration_no_aliasing_escalation_abort_ci_disable_and_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

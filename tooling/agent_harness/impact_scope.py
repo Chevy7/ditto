@@ -359,37 +359,76 @@ def _configured_source_roots(root: Path) -> tuple[list[Path], tuple[str, ...]] |
     return roots, tuple(sorted(set(declared)))
 
 
-def _safe_file_id(path: Path) -> tuple[int, int] | None:
+def _safe_lstat_id(path: Path) -> tuple[int, int] | None:
     try:
-        st = path.stat()
+        st = path.lstat()
     except OSError:
         return None
     return st.st_dev, st.st_ino
 
 
-def _build_inode_index(
-    root: Path, canonical_files: frozenset[str]
-) -> dict[tuple[int, int], str]:
-    return {
-        fid: rel
-        for rel in sorted(canonical_files)
-        if (fid := _safe_file_id(root / rel)) is not None
-    }
+def _build_casefold_index(
+    canonical_files: frozenset[str],
+) -> dict[str, tuple[str, ...]]:
+    buckets: dict[str, list[str]] = {}
+    for rel in sorted(canonical_files):
+        buckets.setdefault(rel.casefold(), []).append(rel)
+    return {k: tuple(vs) for k, vs in buckets.items()}
 
 
 def _resolve_canonical_rel(
     root: Path,
     raw_path: str,
     canonical_files: frozenset[str],
-    inode_index: dict[tuple[int, int], str],
+    casefold_index: dict[str, tuple[str, ...]],
 ) -> str | None:
     norm = raw_path.replace("\\", "/")
     if norm in canonical_files:
         return norm
-    if not inode_index:
-        inode_index.update(_build_inode_index(root, canonical_files))
-    fid = _safe_file_id(root / norm)
-    return None if fid is None else inode_index.get(fid)
+    if not casefold_index:
+        casefold_index.update(_build_casefold_index(canonical_files))
+    cands = casefold_index.get(norm.casefold(), ())
+    if not cands or (raw_fid := _safe_lstat_id(root / norm)) is None:
+        return None
+    matches = [c for c in cands if _safe_lstat_id(root / c) == raw_fid]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _case_divergence_parent_init(
+    raw_norm: str, canon_key: str, canonical_files: frozenset[str]
+) -> str | None:
+    if raw_norm == canon_key:
+        return None
+    raw_parts, canon_parts = raw_norm.split("/"), canon_key.split("/")
+    if len(raw_parts) != len(canon_parts):
+        return None
+    diff_idx = next(
+        (
+            i
+            for i, (rp, cp) in enumerate(zip(raw_parts, canon_parts, strict=True))
+            if rp != cp
+        ),
+        0,
+    )
+    if diff_idx <= 0:
+        return None
+    init_rel = "/".join([*canon_parts[:diff_idx], "__init__.py"])
+    return init_rel if (init_rel in canonical_files and init_rel != canon_key) else None
+
+
+def _resolve_dependent_values(
+    root: Path,
+    raw_vals: Sequence[str],
+    canonical_files: frozenset[str],
+    casefold_index: dict[str, tuple[str, ...]],
+) -> list[str] | None:
+    resolved: list[str] = []
+    for val in raw_vals:
+        cv = _resolve_canonical_rel(root, val, canonical_files, casefold_index)
+        if cv is None:
+            return None
+        resolved.append(cv)
+    return resolved
 
 
 def _canonicalize_tach_dependents(
@@ -397,8 +436,8 @@ def _canonicalize_tach_dependents(
     raw_map: Mapping[str, Any],
     canonical_files: frozenset[str],
 ) -> dict[str, list[str]] | None:
-    """Fold case-insensitive filesystem aliases (e.g. macOS APFS) onto ``files``."""
-    inode_index: dict[tuple[int, int], str] = {}
+    """Fold case-insensitive filesystem aliases onto ``files``; fail closed on drift."""
+    casefold_index: dict[str, tuple[str, ...]] = {}
     merged: dict[str, dict[str, None]] = {}
     for raw_key, raw_vals in raw_map.items():
         if not (
@@ -407,21 +446,20 @@ def _canonicalize_tach_dependents(
             and all(isinstance(v, str) for v in raw_vals)
         ):
             return None
-        canon_key = _resolve_canonical_rel(root, raw_key, canonical_files, inode_index)
+        raw_norm = raw_key.replace("\\", "/")
+        canon_key = _resolve_canonical_rel(
+            root, raw_norm, canonical_files, casefold_index
+        )
         if canon_key is None:
-            continue
-        resolved_vals = [
-            cv
-            for v in raw_vals
-            if (cv := _resolve_canonical_rel(root, v, canonical_files, inode_index))
-            is not None
-        ]
+            return None
+        resolved_vals = _resolve_dependent_values(
+            root, raw_vals, canonical_files, casefold_index
+        )
+        if resolved_vals is None:
+            return None
         targets = [canon_key]
-        init_rel = f"{Path(canon_key).parent.as_posix()}/__init__.py"
-        if (
-            raw_key.replace("\\", "/") != canon_key
-            and init_rel in canonical_files
-            and init_rel != canon_key
+        if init_rel := _case_divergence_parent_init(
+            raw_norm, canon_key, canonical_files
         ):
             targets.append(init_rel)
         for target_key in targets:
