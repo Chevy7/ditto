@@ -117,7 +117,7 @@ def test_shadow_receipt_per_step_hits_net_savings_and_never_skips(
         False,
     )
     assert r1.step_hits == ()
-    assert r1.net_critical_path_saved_ms == 0
+    assert r1.net_critical_path_saved_ms == -r1.hashing_overhead_ms
 
     r2 = _observe_run(tmp_path, duration_ms=14_800)
     assert (r2.verdict, r2.miss_reason, r2.predicted_hit, r2.discrepancy) == (
@@ -128,7 +128,7 @@ def test_shadow_receipt_per_step_hits_net_savings_and_never_skips(
     )
     assert r2.step_hits == ("check-static", "check-tests")
     assert r2.potential_saved_ms == 14_800
-    assert r2.net_critical_path_saved_ms == max(0, 14_800 - r2.hashing_overhead_ms)
+    assert r2.net_critical_path_saved_ms == 14_800 - r2.hashing_overhead_ms
     assert r2.net_critical_path_saved_ms > 0
 
     summary = shadow_receipt.summarize_shadow_receipts(tmp_path)
@@ -137,7 +137,13 @@ def test_shadow_receipt_per_step_hits_net_savings_and_never_skips(
     assert summary["shadow_hits"] == 1
     assert summary["shadow_misses"] == 1
     assert summary["false_positives"] == 0
-    assert summary["net_critical_path_saved_ms"] == r2.net_critical_path_saved_ms
+    assert (
+        summary["total_hashing_overhead_ms"]
+        == r1.hashing_overhead_ms + r2.hashing_overhead_ms
+    )
+    assert summary["net_critical_path_saved_ms"] == (
+        14_800 - (r1.hashing_overhead_ms + r2.hashing_overhead_ms)
+    )
     assert summary["promotion_gate_ready"] is False
 
 
@@ -382,11 +388,13 @@ def test_promotion_gate_requires_30_passing_code_candidates_and_real_hits(
     assert s_no_hit["shadow_hits"] == 0
     assert s_no_hit["promotion_gate_ready"] is False
 
-    # 1 confirmed shadow hit with net savings -> promotion_gate_ready becomes True,
-    # while EXECUTION_SKIP_ENABLED remains False.
-    r_hit = _observe_run(tmp_path, ok=True, duration_ms=5_000)
+    # 1 confirmed shadow hit whose savings exceed all miss+hit hashing overhead
+    # -> promotion_gate_ready becomes True, while EXECUTION_SKIP_ENABLED stays False.
+    r_hit = _observe_run(tmp_path, ok=True, duration_ms=60_000)
     assert r_hit.verdict == "shadow_hit_confirmed"
     s_ready = shadow_receipt.summarize_shadow_receipts(tmp_path)
+    assert s_ready["consecutive_passing_candidates"] == 30
+    assert s_ready["net_critical_path_saved_ms"] > 0
     assert s_ready["promotion_gate_ready"] is True
     assert s_ready["execution_skip_enabled"] is False
 
@@ -395,7 +403,276 @@ def test_promotion_gate_requires_30_passing_code_candidates_and_real_hits(
     log_path.write_bytes(log_path.read_bytes() + b"\xff\xfe\n")
     s_bad = shadow_receipt.summarize_shadow_receipts(tmp_path)
     assert s_bad["scheme_invalidated"] is True
+    assert s_bad["consecutive_passing_candidates"] == 0
     assert s_bad["promotion_gate_ready"] is False
+
+
+def test_e4_interleaved_failures_negative_net_savings_and_adjacent_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E4 primary example & adjacent boundaries for full-cost net savings and streak."""
+    # Fake monotonic clock: every ShadowObserver.begin costs 150ms and every
+    # ShadowObserver.finish costs 150ms -> deterministic 300ms hashing_overhead_ms!
+    clock_ticks = [0.0]
+
+    def _fake_monotonic() -> float:
+        val = clock_ticks[0]
+        clock_ticks[0] += 0.150
+        return val
+
+    monkeypatch.setattr(shadow_receipt.time, "monotonic", _fake_monotonic)
+
+    # E4 Primary Example: 30 distinct passing candidates interleaved with 29
+    # failing runs on other candidates, followed by 1 hit (60 runs * 300ms = 18000ms
+    # hashing overhead, 1000ms potential saved -> net -17000ms, gate False).
+    primary_repo = tmp_path / "e4_primary"
+    _seed_mini_repo(primary_repo)
+    rules = primary_repo / "packages/risk/src/ditto_risk/rules.py"
+    for i in range(29):
+        rules.write_text(f"LIMIT = {1000 + i}\n", encoding="utf-8")
+        assert _observe_run(primary_repo, ok=True, duration_ms=1_000).verdict == "miss"
+        rules.write_text(f"LIMIT = {2000 + i}\n", encoding="utf-8")
+        assert _observe_run(primary_repo, ok=False, duration_ms=1_000).verdict == "miss"
+    rules.write_text("LIMIT = 1029\n", encoding="utf-8")
+    assert _observe_run(primary_repo, ok=True, duration_ms=1_000).verdict == "miss"
+    r60 = _observe_run(primary_repo, ok=True, duration_ms=1_000)
+    assert r60.verdict == "shadow_hit_confirmed"
+
+    s_primary = shadow_receipt.summarize_shadow_receipts(primary_repo)
+    assert s_primary["observed_runs"] == 60
+    assert s_primary["unique_candidates"] == 30
+    assert s_primary["consecutive_passing_candidates"] == 1
+    assert s_primary["shadow_hits"] == 1
+    assert s_primary["shadow_misses"] == 59
+    assert s_primary["total_hashing_overhead_ms"] == 18_000
+    assert s_primary["potential_saved_ms"] == 1_000
+    assert s_primary["net_critical_path_saved_ms"] == -17_000
+    assert s_primary["promotion_gate_ready"] is False
+    assert s_primary["execution_skip_enabled"] is False
+
+    # E4 Adjacent Boundary 1: 30 consecutive passing candidates (zero failures,
+    # plus 1 clean Ctrl-C abort which does NOT break the streak), but only 1 small
+    # 1000ms hit against 32 * 300ms = 9600ms hashing cost -> net -8600ms, gate False.
+    adj_repo = tmp_path / "e4_adjacent"
+    _seed_mini_repo(adj_repo)
+    adj_rules = adj_repo / "packages/risk/src/ditto_risk/rules.py"
+    for i in range(30):
+        adj_rules.write_text(f"LIMIT = {3000 + i}\n", encoding="utf-8")
+        assert _observe_run(adj_repo, ok=True, duration_ms=1_000).verdict == "miss"
+        if i == 14:
+            # Clean user abort (completed=False) preserves consecutive passing streak.
+            ab = _observe_run(adj_repo, ok=False, completed=False, duration_ms=100)
+            assert ab.miss_reason == "aborted"
+    assert (
+        _observe_run(adj_repo, ok=True, duration_ms=1_000).verdict
+        == "shadow_hit_confirmed"
+    )
+    s_neg_streak = shadow_receipt.summarize_shadow_receipts(adj_repo)
+    assert s_neg_streak["consecutive_passing_candidates"] == 30
+    assert s_neg_streak["net_critical_path_saved_ms"] < 0
+    assert s_neg_streak["promotion_gate_ready"] is False
+
+    # E4 Adjacent Boundary 2: enough confirmed hits on that 30-candidate streak so
+    # cumulative confirmed savings strictly exceed all miss + hit hashing overhead
+    # -> net_critical_path_saved_ms > 0 and promotion_gate_ready == True (skip False).
+    for _ in range(15):
+        assert (
+            _observe_run(adj_repo, ok=True, duration_ms=1_000).verdict
+            == "shadow_hit_confirmed"
+        )
+    s_pos_streak = shadow_receipt.summarize_shadow_receipts(adj_repo)
+    assert s_pos_streak["consecutive_passing_candidates"] == 30
+    assert s_pos_streak["total_hashing_overhead_ms"] > 0
+    assert (
+        s_pos_streak["net_critical_path_saved_ms"]
+        == s_pos_streak["potential_saved_ms"]
+        - s_pos_streak["total_hashing_overhead_ms"]
+    )
+    assert s_pos_streak["net_critical_path_saved_ms"] > 0
+    assert s_pos_streak["promotion_gate_ready"] is True
+    assert s_pos_streak["execution_skip_enabled"] is False
+
+    # E4 Adjacent Boundary 3: a single real failure afterward resets consecutive
+    # passing streak to 0 even though net_critical_path_saved_ms remains > 0!
+    adj_rules.write_text("LIMIT = 9999\n", encoding="utf-8")
+    assert _observe_run(adj_repo, ok=False, duration_ms=1_000).verdict == "miss"
+    s_after_fail = shadow_receipt.summarize_shadow_receipts(adj_repo)
+    assert s_after_fail["unique_candidates"] == 30
+    assert s_after_fail["consecutive_passing_candidates"] == 0
+    assert s_after_fail["net_critical_path_saved_ms"] > 0
+    assert s_after_fail["promotion_gate_ready"] is False
+
+    # Skills-only confirmed hits MUST NOT open promotion_gate_ready when 0 code
+    # hits occurred on the 30 passing code candidates.
+    sk_repo = tmp_path / "e4_skills_only_hits"
+    _seed_mini_repo(sk_repo)
+    sk_rules = sk_repo / "packages/risk/src/ditto_risk/rules.py"
+    for i in range(30):
+        sk_rules.write_text(f"LIMIT = {5000 + i}\n", encoding="utf-8")
+        assert _observe_run(sk_repo, ok=True, duration_ms=1_000).verdict == "miss"
+    sk_steps: tuple[shadow_receipt.StepSpec, ...] = (
+        ("harness-validate", ("task", "harness-validate"), ""),
+    )
+    assert (
+        _observe_run(
+            sk_repo, scope="skills", steps=sk_steps, duration_ms=50_000
+        ).verdict
+        == "miss"
+    )
+    assert (
+        _observe_run(
+            sk_repo, scope="skills", steps=sk_steps, duration_ms=50_000
+        ).verdict
+        == "shadow_hit_confirmed"
+    )
+    s_sk = shadow_receipt.summarize_shadow_receipts(sk_repo)
+    assert s_sk["consecutive_passing_candidates"] == 30
+    assert s_sk["net_critical_path_saved_ms"] > 0
+    assert s_sk["promotion_gate_ready"] is False
+
+
+def test_compaction_preserves_hashing_debt_and_semantic_corruption_invalidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compaction rolls up miss hashing debt; semantic log corruption stays durable."""
+    clock_ticks = [0.0]
+
+    def _fake_monotonic() -> float:
+        val = clock_ticks[0]
+        clock_ticks[0] += 0.150
+        return val
+
+    monkeypatch.setattr(shadow_receipt.time, "monotonic", _fake_monotonic)
+
+    # Compaction rollover: evicted pre-tail miss hashing overhead MUST roll into
+    # state["archived_totals"] so negative lifetime net savings never flip positive!
+    comp_repo = tmp_path / "e4_compaction_debt"
+    _seed_mini_repo(comp_repo)
+    comp_rules = comp_repo / "packages/risk/src/ditto_risk/rules.py"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(shadow_receipt, "_KEEP_TAIL_LINES", 35)
+        mp.setattr(shadow_receipt, "_MAX_LOG_BYTES", 30_000)
+        # 40 expensive misses: 40 * 300ms = 12,000ms hashing debt (will be evicted!).
+        for i in range(40):
+            comp_rules.write_text(f"LIMIT = {7000 + i}\n", encoding="utf-8")
+            _observe_run(comp_repo, ok=False, duration_ms=1_000)
+        # 30 consecutive passing candidates + 1 hit saving 12,000ms (tail cost:
+        # 31 * 300ms = 9,300ms < 12,000ms, but lifetime cost: 71 * 300ms = 21,300ms!).
+        for i in range(30):
+            comp_rules.write_text(f"LIMIT = {8000 + i}\n", encoding="utf-8")
+            _observe_run(comp_repo, ok=True, duration_ms=1_000)
+        assert _observe_run(comp_repo, ok=True, duration_ms=12_000).verdict == (
+            "shadow_hit_confirmed"
+        )
+    s_comp = shadow_receipt.summarize_shadow_receipts(comp_repo)
+    assert s_comp["observed_runs"] == 71
+    assert s_comp["total_hashing_overhead_ms"] == 21_300
+    assert s_comp["potential_saved_ms"] == 12_000
+    assert s_comp["net_critical_path_saved_ms"] == -9_300
+    assert s_comp["promotion_gate_ready"] is False
+
+    # Semantic v1 log corruption (including unhashable list/dict miss_reason,
+    # truncated shadow_hit_confirmed missing scope/miss_reason, execution_skipped=True,
+    # shadow_hit_confirmed + actual_ok=false, negative hashing_overhead_ms, or compact
+    # discrepancy:true) never raises TypeError in summarize_shadow_receipts, never
+    # credits saved_ms/code_hits, writes durable sentinel with non-null reason, and
+    # stays permanently invalidated even across compaction + state delete!
+    for idx, bad_record in enumerate(
+        (
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "miss_reason": [],
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 0,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "miss_reason": {},
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "scope": "full",
+                "verdict": "shadow_hit_confirmed",
+                "miss_reason": "",
+                "predicted_hit": True,
+                "actual_ok": True,
+                "discrepancy": False,
+                "execution_skipped": True,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 50_000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "shadow_hit_confirmed",
+                "actual_ok": False,
+                "discrepancy": False,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 1000,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "actual_ok": True,
+                "discrepancy": False,
+                "hashing_overhead_ms": -50,
+                "potential_saved_ms": 0,
+            },
+            {
+                "schema": shadow_receipt.SCHEMA,
+                "verdict": "miss",
+                "actual_ok": False,
+                "discrepancy": True,
+                "hashing_overhead_ms": 100,
+                "potential_saved_ms": 0,
+            },
+        )
+    ):
+        sem_repo = tmp_path / f"e4_sem_corrupt_{idx}"
+        _seed_mini_repo(sem_repo)
+        sem_cache = sem_repo / ".cache/ditto-agent-harness"
+        sem_cache.mkdir(parents=True, exist_ok=True)
+        (sem_cache / "shadow_receipts.jsonl").write_text(
+            json.dumps(bad_record, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
+        s_before = shadow_receipt.summarize_shadow_receipts(sem_repo)
+        assert s_before["scheme_invalidated"] is True
+        assert s_before["potential_saved_ms"] == 0
+        assert s_before["promotion_gate_ready"] is False
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(shadow_receipt, "_KEEP_TAIL_LINES", 2)
+            mp.setattr(shadow_receipt, "_MAX_LOG_BYTES", 1_800)
+            for _ in range(5):
+                _observe_run(sem_repo, ok=True, duration_ms=500)
+        sentinel_file = sem_cache / "shadow_receipt_invalidated.json"
+        assert sentinel_file.is_file()
+        sentinel_payload = json.loads(sentinel_file.read_text("utf-8"))
+        assert isinstance(sentinel_payload.get("reason"), str)
+        assert sentinel_payload["reason"]
+        state_payload = json.loads(
+            (sem_cache / "shadow_receipt_state.json").read_text("utf-8")
+        )
+        assert isinstance(state_payload.get("invalidated_at"), str)
+        assert isinstance(state_payload.get("invalidated_reason"), str)
+        (sem_cache / "shadow_receipt_state.json").unlink(missing_ok=True)
+        s_sem = shadow_receipt.summarize_shadow_receipts(sem_repo)
+        assert s_sem["scheme_invalidated"] is True
+        assert s_sem["promotion_gate_ready"] is False
 
 
 def test_runner_integration_no_aliasing_escalation_abort_ci_disable_and_isolation(

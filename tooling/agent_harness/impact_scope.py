@@ -359,6 +359,114 @@ def _configured_source_roots(root: Path) -> tuple[list[Path], tuple[str, ...]] |
     return roots, tuple(sorted(set(declared)))
 
 
+def _safe_lstat_id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _build_casefold_index(
+    canonical_files: frozenset[str],
+) -> dict[str, tuple[str, ...]]:
+    buckets: dict[str, list[str]] = {}
+    for rel in sorted(canonical_files):
+        buckets.setdefault(rel.casefold(), []).append(rel)
+    return {k: tuple(vs) for k, vs in buckets.items()}
+
+
+def _resolve_canonical_rel(
+    root: Path,
+    raw_path: str,
+    canonical_files: frozenset[str],
+    casefold_index: dict[str, tuple[str, ...]],
+) -> str | None:
+    norm = raw_path.replace("\\", "/")
+    if norm in canonical_files:
+        return norm
+    if not casefold_index:
+        casefold_index.update(_build_casefold_index(canonical_files))
+    cands = casefold_index.get(norm.casefold(), ())
+    if not cands or (raw_fid := _safe_lstat_id(root / norm)) is None:
+        return None
+    matches = [c for c in cands if _safe_lstat_id(root / c) == raw_fid]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _case_divergence_parent_init(
+    raw_norm: str, canon_key: str, canonical_files: frozenset[str]
+) -> str | None:
+    if raw_norm == canon_key:
+        return None
+    raw_parts, canon_parts = raw_norm.split("/"), canon_key.split("/")
+    if len(raw_parts) != len(canon_parts):
+        return None
+    diff_idx = next(
+        (
+            i
+            for i, (rp, cp) in enumerate(zip(raw_parts, canon_parts, strict=True))
+            if rp != cp
+        ),
+        0,
+    )
+    if diff_idx <= 0:
+        return None
+    init_rel = "/".join([*canon_parts[:diff_idx], "__init__.py"])
+    return init_rel if (init_rel in canonical_files and init_rel != canon_key) else None
+
+
+def _resolve_dependent_values(
+    root: Path,
+    raw_vals: Sequence[str],
+    canonical_files: frozenset[str],
+    casefold_index: dict[str, tuple[str, ...]],
+) -> list[str] | None:
+    resolved: list[str] = []
+    for val in raw_vals:
+        cv = _resolve_canonical_rel(root, val, canonical_files, casefold_index)
+        if cv is None:
+            return None
+        resolved.append(cv)
+    return resolved
+
+
+def _canonicalize_tach_dependents(
+    root: Path,
+    raw_map: Mapping[str, Any],
+    canonical_files: frozenset[str],
+) -> dict[str, list[str]] | None:
+    """Fold case-insensitive filesystem aliases onto ``files``; fail closed on drift."""
+    casefold_index: dict[str, tuple[str, ...]] = {}
+    merged: dict[str, dict[str, None]] = {}
+    for raw_key, raw_vals in raw_map.items():
+        if not (
+            isinstance(raw_key, str)
+            and isinstance(raw_vals, (list, tuple))
+            and all(isinstance(v, str) for v in raw_vals)
+        ):
+            return None
+        raw_norm = raw_key.replace("\\", "/")
+        canon_key = _resolve_canonical_rel(
+            root, raw_norm, canonical_files, casefold_index
+        )
+        if canon_key is None:
+            return None
+        resolved_vals = _resolve_dependent_values(
+            root, raw_vals, canonical_files, casefold_index
+        )
+        if resolved_vals is None:
+            return None
+        targets = [canon_key]
+        if init_rel := _case_divergence_parent_init(
+            raw_norm, canon_key, canonical_files
+        ):
+            targets.append(init_rel)
+        for target_key in targets:
+            merged.setdefault(target_key, {}).update(dict.fromkeys(resolved_vals))
+    return {k: list(vs) for k, vs in merged.items()}
+
+
 def _build_tach_dependents(
     root: Path, conftests: Iterable[str]
 ) -> tuple[CachedDependentMap | None, tuple[str, ...]]:
@@ -586,14 +694,22 @@ def load_module_graph(root: Path, *, use_cache: bool = True) -> ModuleGraph:
             return cached
 
     files, tbd, cfs, always, opaque, pit, inc = _scan(resolved, cands)
+    canon_files = frozenset(files)
     dep_map, source_roots = _build_tach_dependents(resolved, cfs)
-    if dep_map is None:
+    canon_deps = (
+        _canonicalize_tach_dependents(resolved, dep_map.dependents, canon_files)
+        if dep_map is not None
+        else None
+    )
+    if canon_deps is None:
         dep_map = CachedDependentMap({})
         inc = True
+    else:
+        dep_map = CachedDependentMap(canon_deps)
     graph = ModuleGraph(
         resolved,
         dep_map,
-        frozenset(files),
+        canon_files,
         tbd,
         frozenset(cfs),
         frozenset(always),

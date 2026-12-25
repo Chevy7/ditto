@@ -34,19 +34,26 @@ task verify-macos              # 本机切版候选 SHA 隔离执行四项 macOS
 
 ## CI 时长基线
 
-经过 2026-12 原生工具链切换、工程封板（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）与全栈验证/双层 CI 提效（`local-229` `V0 → V5`），macOS ARM64 开发机与 GitHub Actions 远端双门实测基线如下：
+经过 2026-12 原生工具链切换、工程封板（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）、全栈验证/双层 CI 提效（`local-229` `V0 → V5`）与验证完整性及配对基准复核（`local-230` `B1 → B4`），8 核 / 16 GB macOS ARM64 开发机（`LocalConcurrencyBudget: pytest=4, vitest=2, system=2`）与 GitHub Actions 远端双门实测基线如下：
 
-| 检查阶段 | 命令 / 远端路径 | 实测量级（热缓存） | 关键机制 |
+| 检查阶段 | 命令 / 远端路径 | 实测量级（同机 ABBA / 遥测） | 关键机制与边界说明 |
 | --- | --- | ---: | --- |
-| Python 全仓静态门 | `task lint` + `task fmt-check` + `task type-all` + `task arch-check` | `~3.9s`（串行）/ `~2.0s`（并行） | Ruff + Astral `ty`（`~1.7s`）+ 原生 Rust `tach`（`~1.9s`） |
-| Web 全仓静态门 | `task web-lint` + `task web-type` + `task web-architecture` + Token/路由审计 | `~6.0s`（核心）/ `~10.3s`（含 4 向对比度与 17 路由审计） | Biome + TypeScript 7.0 (`tsgo`, `~3.1s`) + 原生 `dependency-cruiser` |
-| 影响图选测规划 | `impact_scope.load_module_graph` | `~0.14s–0.20s`（原冷建 `10.43s`） | 全文件内容/模式/未跟踪 SHA-256 校验本地图缓存（52–72× 提速） |
-| Web 定向/全量单测 | `task web-test [-- <files>]` | `~2s`（`unit-node` 纯逻辑）/ `~93.7s`（全量，原 `130.3s`） | 剥离全局 MSW 税至 opt-in `setup-msw.ts` + `unit-node` / `unit` 互斥分流 + 位置参数透传 |
-| PIT 全量哨兵套件 | `task pit` | `~32.5s` | 单次收集后安全套件 `-n auto` 并行 + 少量串行用例 `-n 0`；完整阶梯内按 JUnit `nodeid` 差集零重复 |
+| Python 全仓静态门与首错屏障 | `task lint` + `task fmt-check` + `task type-all` + `task arch-check` / `task check-static` | `~2.0s`（并行 Python）/ **`~1.4s–2.6s`**（静态故障注入首错反馈） | Ruff + Astral `ty`（`~1.4s–1.7s`）+ 原生 Rust `tach`（`~1.9s`）；静态失败在阶段一即时阻断，零测试/浏览器子进程启动 |
+| Web 全仓静态门与构建复用 | `task web-static-check` / `system_tests.web_build_reusable` | `~6.0s–10.3s`（静态）/ **`0.11s–0.17s`**（`dist` v2 全树复用校验，冷构建 `~9.2s`） | Biome + TypeScript 7.0 (`tsgo`) + `dependency-cruiser`；`apps/web/dist` 全树不可变清单 SHA-256 校验（约 `64×` 快于重编） |
+| 影响图选测规划 | `impact_scope.load_module_graph`（`2,092` 个 Python 文件 ABBA 配对） | **`0.18s–0.19s`**（同机冷建 `10.28s–11.00s`，约 **`58×`**） | v3 全文件内容/模式/未跟踪 SHA-256 + `payload_sha256` + 全集引用封闭校验 + macOS APFS 大小写别名 inode 归一化 |
+| Web 定向/全量单测 | `task web-test [-- <files>]` | `~2s`（`unit-node` 纯逻辑）/ `~93.7s`（全量，原 `130.3s`） | opt-in `setup-msw.ts` + `unit-node` / `unit` 互斥分流 + `@testing-library/dom` `asyncUtilTimeout=2500ms`（严守 `5000ms` 单测预算） |
+| PIT 哨兵套件与差集去重 | 独立 `task pit` vs `full_check` JUnit `nodeid` 差集（ABBA 配对） | 独立 `27.8s–53.7s`（均值 `40.8s`）/ 差集补跑 **`11.7s–12.0s`**（`3.45×`） | `386` 个 PIT 节点中 `373` 个已在快车道并行验证，差集阶段仅串行补跑剩余 `13` 个节点并做组合 JUnit 恰一次证明 |
 | 常规增量门禁 | `task check-changed` / `task verify-push` | `~29s`（叶子改动）– `~43s`（高危改动） | 原生 `tach.extension.DependentMap` 模块级闭包 + 组合式义务单调并集 + 补丁覆盖率早报 |
-| 远端全栈 PR 双门 | `CI gate` + `Deep CI gate`（PR #145 实测） | **`~4m29s`**（原全栈 PR `~11m00s`） | Web 3 分片合并 `3m34s`（原 `7m05s`）、System E2E 4 组并行 `2m49s`（原 `9m18s`，缓存浏览器准备 `~3.3s`）、CodeQL Python `2m37s`（原 `4m51s`）、Backend 合并 `37s`（原 `1m36s`） |
+| 本机原生平台专项 | `task verify-macos`（切版候选 SHA 验收） | **`63.0s–81.5s`**（`4/4` 项） | 离线锁校验 + 单线程数值库 + 独立临时目录隔离，顺序执行 `37` 原生、`123` 后端核心单测、`platform-api-smoke` 与 `4/4` WebKit `today-markets-v2` |
+| 本机完整三阶段阶梯 | `task verify-push -- --full`（无后台并发争用） | **`502.9s–572.7s`**（`8m23s–9m33s`） | `check-static` `18.2s–19.5s` + `check-tests -- --include-pit` `281.4s–338.9s` + `test-system` 9 车道 `202.7s–214.5s`（`system_workers=2`） |
+| 远端全栈 PR 双门 | `CI gate` + `Deep CI gate`（PR #145 / #149 / #151 单轮双绿） | **`4m33s–4m58s`**（`273s–298s`，历史 P50 `502.5s`） | 6 后端分片 + 3 前端分片（失败直出摘要 + `-a<run_attempt>` 隔离）+ 4 组 System E2E 并行 + 按栈生产范围 CodeQL |
 
-远端 CI 采用 PR 并行触发 `ci.yml`（6 个按 `shard_durations.json` LPT 均衡分配的后端分片 + 并行 `golden-snapshot` + 独立 `marker-dump` + 本地权威 `coverage_gate` + 契约 + 3 分片 `web-shards` / `web-quality` 原生 V8 合并 + 快速安全门）与适用 `deep-ci.yml`（共享单次 `deep-web-build` 的 4 组并行 `system-e2e` + `system-e2e-verify` + 独立并行 `backend-capacity` + `container-smoke` + 按变更栈收敛生产范围的 CodeQL），由服务端 `ditto-main` Ruleset 统一守门。
+**基线边界与未达成项如实说明（`local-230` `B4`）**：
+- 本机 `task verify-push -- --full` 当前在 8 核 / 16 GB 工作站上的无争用实测为 `503s–573s`（若同机叠加重度后台任务可升至 `661s–866s`），**并未进入 `180s–260s` 区间**；主要耗时来自 9,910 项跨栈测试 + 507 项契约一致性 + 386 项 PIT 完整证据以及 16 GB 内存防抖动上限 `system_workers=2` 下的 9 条真浏览器系统车道。
+- 远端全栈 PR 双门在热缓存且零重跑时稳定在 `273s–298s`（较原 `502.5s–660s` 提速约 `1.69×–1.84×`），但遇 Playwright 浏览器冷缓存（如 PR #148 `Deep CI` `8m13s`）或业务失败重跑时仍会抬升耗时，**长期 P50 目前处于 `~285s–300s` 附近，尚不能宣称长期稳定 `< 280s`**。
+- 本地影子验证收据（`shadow_receipt.py`）全程维持 `EXECUTION_SKIP_ENABLED = False`（零跳测）；在计入全部 `miss` 与 `hit` 轮次哈希成本后，单次提交推进型工作流（如 `local-230` 连续 7 次 `--full` 实跑：`0` 命中、`7` 未命中、累计哈希开销 `10.58s`、净省时 `-10.58s`）净收益为负，暂不满足放行条件。
+
+远端 CI 采用 PR 并行触发 `ci.yml`（6 个按 `shard_durations.json` LPT 均衡分配的后端分片 + 并行 `golden-snapshot` + 独立 `marker-dump` + 本地权威 `coverage_gate` + 3 契约文件一致性 + 3 分片 `web-shards` / `web-quality` 原生 V8 合并 + 快速安全门）与适用 `deep-ci.yml`（共享单次 `deep-web-build` 的 4 组并行 `system-e2e` + `system-e2e-verify` + 独立并行 `backend-capacity` + `container-smoke` + 按变更栈收敛生产范围的 CodeQL），由服务端 `ditto-main` Ruleset 统一守门；普通 `main` push 不再默认排队 `macos-15`，托管 macOS 验证收敛至 `platform-macos.yml`（活跃日增量巡检 + 手动按需 + `release.yml` 同精确 SHA 发行硬门禁）与 `deep-ci.yml` 每周一定时全量巡检。
 
 ## 本地工具的独立路径
 
