@@ -736,7 +736,7 @@ class SignalExecutionPlanService:
                 f"idempotency_key '{raw_key}' payload mismatch on tax",
                 code="IDEMPOTENCY_PAYLOAD_MISMATCH",
             )
-        expected_trade_date = command.trade_date or plan.signal_date
+        expected_trade_date = command.trade_date or plan.earliest_executable_date
         if expected_trade_date != existing_event.trade_date:
             raise AppConflictError(
                 f"idempotency_key '{raw_key}' payload mismatch on trade_date",
@@ -1027,10 +1027,10 @@ class SignalExecutionPlanService:
                 _raise_plan_error(exc)
                 raise
             eff_signal_id = (
-                (audit.signal_id if audit else None) or plan.signal_id or plan.plan_id
+                plan.signal_id or (audit.signal_id if audit else None) or plan.plan_id
             )
             eff_strategy_id = (
-                (audit.strategy_id if audit else None) or plan.strategy_id or "manual"
+                plan.strategy_id or (audit.strategy_id if audit else None) or "manual"
             )
             updated = replace(
                 updated,

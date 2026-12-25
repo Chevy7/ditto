@@ -479,9 +479,7 @@ class RetryRunHandler:
             has_spec_or_cost = any(
                 k in cleaned for k in ("strategy_spec_json", "cost_config", "spec_hash")
             )
-            reproducible = (
-                has_data_ver or self._artifacts is None
-            ) and has_spec_or_cost
+            reproducible = has_data_ver and has_spec_or_cost
             return json_dumps(cleaned), reproducible
         pin = workbench_rerun_pin(record, config, original)
         if pin is None:

@@ -198,15 +198,19 @@ export function useSignals1RSizer({
 			reqSignalDate: signalDate,
 		}),
 		mutationFn: async (input: PreTrade1RCalcInput) => {
+			const serverCapital =
+				effectiveManualId && hasManualLedger && manualLedgerTotalValue > 0
+					? Number(manualLedgerTotalValue.toFixed(2))
+					: input.totalCapital;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
-				total_capital: input.totalCapital,
+				total_capital: serverCapital,
 				risk_rate: input.riskPct,
 				entry_price: input.entryPrice,
 				stop_price: input.stopPrice,
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
 				as_of_date: signalDate,
-				phase: "POST_CLOSE",
+				phase: clockPhase,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;

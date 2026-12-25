@@ -113,7 +113,6 @@ class SignalPlanProgressResponse(BaseModel):
     progress_label: str
     status: SignalPlanStatusLiteral
     stopped_remaining_shares: int = 0
-    actionable_remaining_shares: int = 0
     stopped_remaining_reason: str | None = None
     actionable_remaining_shares: int = 0
 

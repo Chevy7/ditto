@@ -338,7 +338,25 @@ class TestRetryRunHandler:
         )
         child_id = handler.handle(RetryRunCommand(run_id="abc123"))
         assert child_id != "abc123"
-        assert run_svc.create_run.call_args.kwargs["strategy_version"] == "2"
+        kwargs_no_dv = run_svc.create_run.call_args.kwargs
+        assert kwargs_no_dv["strategy_version"] == "2"
+        assert '"rerun_mode":"modified_rerun"' in kwargs_no_dv["config_json"]
+
+        run_svc.reset_mock()
+        run_svc.get_run.return_value = _make_run_record(
+            status="completed",
+            strategy_version="2",
+            config_json=(
+                f'{{"start_date":"2026-11-02","engine_track":"track2",'
+                f'"spec_hash":"{hex64}","data_version_id":"lake:eq_bar_daily:gen-3"}}'
+            ),
+        )
+        child_id_rep = handler.handle(RetryRunCommand(run_id="abc123"))
+        assert child_id_rep != "abc123"
+        assert (
+            '"rerun_mode":"reproduce"'
+            in run_svc.create_run.call_args.kwargs["config_json"]
+        )
 
     def test_retry_pending_or_missing_rejected(self) -> None:
         run_svc = Mock(spec=StrategyRunLifecycleStore)

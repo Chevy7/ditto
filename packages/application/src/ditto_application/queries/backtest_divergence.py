@@ -386,18 +386,15 @@ class BacktestDivergenceQueryService:
     ) -> tuple[str, ...] | None:
         if self._reference_store is None:
             return None
-        list_days = getattr(self._reference_store, "list_trading_days", None)
-        if not callable(list_days):
-            return None
         common_dates = sorted(
             {p.trade_date for p in baseline_nav if p.nav > 0}
             & {p.trade_date for p in variant_nav if p.nav > 0}
         )
         if len(common_dates) < _MIN_COMMON_DATES:
             return None
-        raw_days = list_days(
-            start_date=date.fromisoformat(common_dates[0]),
-            end_date=date.fromisoformat(common_dates[-1]),
+        raw_days = self._reference_store.list_trading_days(
+            date.fromisoformat(common_dates[0]),
+            date.fromisoformat(common_dates[-1]),
         )
         return tuple(d.isoformat() if isinstance(d, date) else str(d) for d in raw_days)
 

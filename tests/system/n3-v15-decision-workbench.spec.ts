@@ -109,7 +109,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// Draft 300 shares first -> confirm -> verify confirmation isolation & Batch leave-one-out on remaining 400 ONLY!
 		await execPanel.getByLabel("本笔成交股数").fill("300");
-		await expect(execPanel).toContainText("登记后还剩 400 股");
+		await expect(execPanel).toContainText("若登记本笔草稿后余 400 股");
 		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toBeVisible();
 		await expect(execPanel.getByTestId("plan-1r-resize-btn")).toBeVisible();
 

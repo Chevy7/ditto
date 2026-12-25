@@ -412,7 +412,8 @@ class SignalsQueryFacade:
         """Compute pre-trade 1R sizing enriched with holdings & SW L1 industry."""
         ind_map = (
             load_industry_map(
-                self._lake_query, QueryClock.post_close(request.as_of_date)
+                self._lake_query,
+                QueryClock(as_of_date=request.as_of_date, phase=request.phase),
             )
             if request.as_of_date is not None
             else {}

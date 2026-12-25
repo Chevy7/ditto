@@ -115,9 +115,20 @@ export function useSignalsVetoController({
 				tags: ["ICT_LiquiditySweep"],
 				note: "",
 			});
-			vetoPreviewMutation.mutate({ row, mode });
+			const targetItem = buildBatchItemForRow(row);
+			if (targetItem.plan_id || (targetItem.planned_shares ?? 0) > 0) {
+				vetoPreviewMutation.mutate({ row, mode });
+			}
 		},
-		[batchSelectedIds, effectiveManualId, isHistoricalReadOnly, onBeforeOpenVeto, signalDate, vetoPreviewMutation],
+		[
+			batchSelectedIds,
+			buildBatchItemForRow,
+			effectiveManualId,
+			isHistoricalReadOnly,
+			onBeforeOpenVeto,
+			signalDate,
+			vetoPreviewMutation,
+		],
 	);
 
 	const vetoMutation = useMutation({

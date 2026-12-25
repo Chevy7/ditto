@@ -781,14 +781,14 @@ def test_unveto_legacy_plan_preserves_sibling_strategy_veto_and_rejects_sep(
                 account_id="manual-1",
             )
         )
-        # Legacy plan without signal_id / strategy_id
+        # Legacy plan without signal_id / strategy_id on T+1 earliest_executable_date
         service.upsert_plan(
             UpsertSignalPlanCommand(
                 plan_id="plan-legacy-veto",
                 account_id="manual-1",
                 signal_date="2026-06-05",
                 basis_close_date="2026-06-04",
-                earliest_executable_date="2026-06-05",
+                earliest_executable_date="2026-06-08",
                 instrument_id=603501,
                 side="buy",
                 planned_shares=100,
@@ -806,6 +806,23 @@ def test_unveto_legacy_plan_preserves_sibling_strategy_veto_and_rejects_sep(
             ),
         )
         service.unveto_plan("plan-legacy-veto", account_id="manual-1")
+        # T+1 exact same-key book retry with trade_date=None must replay cleanly
+        service.confirm_leg(
+            ConfirmLegCommand(
+                plan_id="plan-legacy-veto",
+                shares=100,
+                price=Decimal("60.00"),
+                executed_at="10:00:00",
+            )
+        )
+        book_cmd = BookConfirmedLegCommand(
+            plan_id="plan-legacy-veto",
+            actor="trader",
+            idempotency_key="idem-t1-book",
+        )
+        b1 = service.book_confirmed_leg(book_cmd)
+        b2 = service.book_confirmed_leg(book_cmd)
+        assert b1.booked_leg.leg_id == b2.booked_leg.leg_id
         remaining = veto_store.list_signal_vetoes(
             start_date=date(2026, 6, 5),
             end_date=date(2026, 6, 5),
