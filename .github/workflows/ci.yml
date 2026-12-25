@@ -49,16 +49,6 @@ jobs:
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
           DEEP_EVIDENCE: ${{ steps.evidence.outputs.deep_outcome }}
         run: python3 -m tooling.ci.ci select
-      - name: Record tested commit
-        run: |
-          mkdir -p build/evidence
-          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
-      - name: Upload tested commit evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: tested-commit-${{ github.run_id }}
-          path: build/evidence/tested-commit
-          if-no-files-found: error
       - name: Verify .gitleaksignore liveness on full history
         run: python3 -m tooling.ci.gitleaksignore --require-full-history
       - name: Diff hygiene
@@ -72,6 +62,17 @@ jobs:
           else
             git show --check --format= "$GITHUB_SHA"
           fi
+      - name: Record tested commit
+        run: |
+          mkdir -p build/evidence
+          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
+      - name: Upload tested commit evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tested-commit-${{ github.run_id }}
+          path: build/evidence/tested-commit
+          if-no-files-found: error
+          overwrite: true
   skill-validation:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'skill-validation') }}
@@ -131,6 +132,7 @@ jobs:
           name: marker-dump-${{ github.run_id }}
           path: build/marker-dump
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
   golden-snapshot:
     needs: repository-policy
@@ -156,12 +158,21 @@ jobs:
           mkdir -p build/golden-snapshot
           task test -- --snapshot --junitxml=build/golden-snapshot/junit-snapshot.xml
       - name: Upload golden snapshot evidence
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: golden-snapshot-${{ github.run_id }}
           path: build/golden-snapshot
           if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+      - name: Upload golden snapshot failure debug evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: golden-snapshot-debug-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: build/golden-snapshot
+          if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   backend-tests:
     needs:
@@ -183,9 +194,9 @@ jobs:
           workspace: python
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          pattern: backend-shard-*-${{ github.run_id }}
-          path: build/test-shards
-          merge-multiple: true
+          pattern: backend-shard-*-${{ github.run_id }}-a*
+          path: build/test-shard-attempts
+          merge-multiple: false
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           name: marker-dump-${{ github.run_id }}
@@ -199,9 +210,9 @@ jobs:
       - name: Verify required artifacts present
         run: |-
           shopt -s nullglob
-          shards=(build/test-shards/shard-*.json)
-          if [ "${#shards[@]}" -ne 6 ]; then
-            echo "CI fail-closed: expected 6 shard manifests, found ${#shards[@]}" >&2
+          attempts=(build/test-shard-attempts/backend-shard-*-a*)
+          if [ "${#attempts[@]}" -lt 6 ]; then
+            echo "CI fail-closed: expected >= 6 shard attempt artifacts, found ${#attempts[@]}" >&2
             exit 1
           fi
           test -f build/marker-dump/markers.json || {
@@ -217,7 +228,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |-
-          task backend-coverage-combine -- --count 6 --commit "$GITHUB_SHA"
+          task backend-coverage-combine -- \
+            --attempts-dir build/test-shard-attempts \
+            --output build/test-shards \
+            --count 6 \
+            --commit "$GITHUB_SHA" \
+            --max-attempt "${{ github.run_attempt }}"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
               patch_base="$(git rev-parse HEAD^1)"
@@ -240,8 +256,7 @@ jobs:
             --junit-glob 'build/test-shards/junit-*.xml' \
             --markers build/marker-dump/markers.json \
             --pit-marker \
-            --path apps/backend/tests/contract/test_openapi_conformance.py \
-            --path apps/backend/tests/contract/test_validation_error_compatibility.py
+            --contract-conformance
       - name: Required suite evidence for golden snapshot baseline
         run: |-
           uv run --no-sync python -m tooling.quality.required_suite_evidence \
@@ -252,7 +267,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: backend-coverage-${{ github.run_id }}
+          name: backend-coverage-${{ github.run_id }}-a${{ github.run_attempt }}
           path: |
             coverage.json
             coverage.xml
@@ -293,21 +308,52 @@ jobs:
           workspace: web
       - name: Run isolated Web coverage shard
         run: |
-          pnpm --dir apps/web run test:coverage:shard --shard=${{ matrix.index }}/3
+          mkdir -p build/web-shard-results
+          pnpm --dir apps/web run test:coverage:shard \
+            --shard=${{ matrix.index }}/3 \
+            --reporter=json \
+            --outputFile.json=../../build/web-shard-results/results-${{ matrix.index }}-3.json
           node apps/web/scripts/verify-web-shards.mjs record \
             --blobs-dir apps/web/.vitest-reports \
             --manifests-dir apps/web/.vitest-manifests \
+            --results-file build/web-shard-results/results-${{ matrix.index }}-3.json \
             --index ${{ matrix.index }} \
             --count 3 \
-            --commit "$GITHUB_SHA"
+            --commit "$GITHUB_SHA" \
+            --run-attempt "${{ github.run_attempt }}"
+      - name: Emit Web shard failure diagnostics
+        if: ${{ failure() }}
+        run: |
+          mkdir -p build/web-shard-results
+          printf 'failed shard=%s attempt=%s sha=%s\n' \
+            "${{ matrix.index }}" "${{ github.run_attempt }}" "$GITHUB_SHA" \
+            > "build/web-shard-results/failed-attempt-${{ matrix.index }}-a${{ github.run_attempt }}.txt"
+          node apps/web/scripts/summarize-web-shard-failures.mjs \
+            --results-file build/web-shard-results/results-${{ matrix.index }}-3.json \
+            --index ${{ matrix.index }} \
+            --count 3 \
+            --run-attempt "${{ github.run_attempt }}"
       - name: Preserve Web shard blob and manifest
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: web-shard-${{ matrix.index }}-${{ github.run_id }}
+          name: web-shard-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: |
             apps/web/.vitest-reports
             apps/web/.vitest-manifests
+          include-hidden-files: true
+          compression-level: 9
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+      - name: Preserve Web shard failure debug evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-shard-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: |
+            apps/web/.vitest-reports
+            apps/web/.vitest-manifests
+            build/web-shard-results
           include-hidden-files: true
           compression-level: 9
           if-no-files-found: error
@@ -330,16 +376,18 @@ jobs:
           workspace: web
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          pattern: web-shard-*-${{ github.run_id }}
-          path: apps/web
-          merge-multiple: true
+          pattern: web-shard-*-${{ github.run_id }}-a*
+          path: build/web-shard-attempts
+          merge-multiple: false
       - name: Web CI
         run: |
           node apps/web/scripts/verify-web-shards.mjs verify-shards \
+            --attempts-dir build/web-shard-attempts \
             --blobs-dir apps/web/.vitest-reports \
             --manifests-dir apps/web/.vitest-manifests \
             --count 3 \
-            --commit "$GITHUB_SHA"
+            --commit "$GITHUB_SHA" \
+            --max-attempt "${{ github.run_attempt }}"
           task web-static
           task web-scripts-test
           pnpm --dir apps/web run test:coverage:merge
@@ -389,8 +437,7 @@ jobs:
           task contract-conformance -- --junitxml=build/contract-conformance/junit.xml
           uv run --no-sync python -m tooling.quality.required_suite_evidence \
             --junit-file build/contract-conformance/junit.xml \
-            --path apps/backend/tests/contract/test_openapi_conformance.py \
-            --path apps/backend/tests/contract/test_validation_error_compatibility.py
+            --contract-conformance
   security-quick:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'security-quick') }}
@@ -414,12 +461,34 @@ jobs:
         with:
           workspace: python
       - name: Run isolated shard
-        run: task backend-test-shard -- --index ${{ matrix.index }} --count 6 --commit "$GITHUB_SHA"
+        run: >-
+          task backend-test-shard --
+          --index ${{ matrix.index }}
+          --count 6
+          --commit "$GITHUB_SHA"
+          --run-attempt "${{ github.run_attempt }}"
       - name: Preserve shard coverage and inventory
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: backend-shard-${{ matrix.index }}-${{ github.run_id }}
+          name: backend-shard-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: build/test-shards
+          compression-level: 9
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          include-hidden-files: true
+      - name: Record shard failure attempt marker
+        if: ${{ failure() }}
+        run: |
+          mkdir -p build/test-shards
+          printf 'failed shard=%s attempt=%s sha=%s\n' \
+            "${{ matrix.index }}" "${{ github.run_attempt }}" "$GITHUB_SHA" \
+            > "build/test-shards/failed-attempt-${{ matrix.index }}-a${{ github.run_attempt }}.txt"
+      - name: Preserve shard failure debug evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backend-shard-debug-${{ matrix.index }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: build/test-shards
           compression-level: 9
           if-no-files-found: error

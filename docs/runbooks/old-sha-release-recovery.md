@@ -27,29 +27,28 @@
    已完成 run）；ci.yml 的 concurrency 组 `ci-CI-refs/heads/main` 带
    cancel-in-progress，恢复性重跑若与普通 main push 重叠会互相取消；
    错峰执行。
-4. 原地重跑保持 event=push 身份（不新开 dispatch）。先处理冲突产物：
-   任何以 `if: always()` 上传的产物（tested-commit、backend-shard-*、
-   backend-coverage-* 等）在同 run_id 重跑对应 job 时会与 v4 不可变
-   语义冲突——重跑前删除将被重跑 job 再度上传的产物：
+4. 原地重跑保持 event=push 身份（不新开 dispatch）。现行工作流（`local-230`
+   `B2` 起）已对分片/调试/汇总产物加 `-a<run_attempt>` 尝试隔离后缀，并对单写者
+   证据产物（`tested-commit-*`、`marker-dump-*`、`golden-snapshot-*`、
+   `deep-web-dist-*`）显式声明 `overwrite: true`，支持同 `run_id` 直接重跑而不撞
+   v4+ 不可变产物名；若恢复的是 `local-230` 之前的历史旧 run，仍需在重跑前核查并
+   删除将被重跑 job 再度上传的旧无后缀产物：
    `gh api repos/Chevy7/ditto/actions/runs/<run-id>/artifacts` 列出，
    `gh api -X DELETE repos/Chevy7/ditto/actions/artifacts/<id>` 删除。
    按原结论分派：
    - failure / timed_out：默认 `gh run rerun <run-id> --failed`
-     只重跑未成功 job；其中已上传过产物的失败 job（如失败 shard 的
-     backend-shard-*）须先按上段删除其产物，否则重跑在同一上传步
-     反复失败。
+     只重跑未成功 job；对 `local-230` 之前的旧 run，其中已上传过无 attempt 后缀
+     产物的失败 job 须先按上段删除其产物。
    - stale：job 也以 stale 结束而非 failure，`--failed` 无可选 job——
-     与 startup_failure 同样走整跑重试+先删全部产物。
+     与 startup_failure 同样走整跑重试（旧 run 先删全部产物）。
    - startup_failure：该 run 可能没有任何 job，`--failed` 无从重跑——
-     整跑重试 `gh run rerun <run-id>`，并按取消态同样先删全部产物。
+     整跑重试 `gh run rerun <run-id>`（旧 run 先删全部产物）。
    - cancelled：取消态没有 failed job 可重跑，整跑重试
-     `gh run rerun <run-id>`——整跑重执行**所有** job，取消前任何
-     job 已上传的产物（tested-commit、web-dist、backend-shard-* 等）
-     都会撞名，**必须先删除该 run 的全部产物**再整跑（不删则上传步
-     必失败，无法"接受退化"绕过）。
+     `gh run rerun <run-id>`（对 `local-230` 之前的旧 run，必须先删除该 run 的
+     全部产物再整跑）。
    - action_required：不是重跑问题——先处理待审批（环境保护/审批），
      再按上述分派。
-   重跑产生同 run_id 的新 attempt，结论取最新 attempt。
+   重跑产生同 run_id 的新 attempt，结论与聚合门严格取每个分片/分组的最高 attempt（若最高 attempt 失败则 fail-closed 阻断，绝不回退旧 attempt）。
 5. 重跑成功后按常规发布流程触发 release；发布门按上面的规则放行。
 
 ## 边界

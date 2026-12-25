@@ -232,7 +232,8 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
     )
     assert scripts["test:coverage:shard"] == (
         "pnpm run routes:generate && "
-        "vitest run --project unit --project unit-node --coverage --reporter=blob"
+        "vitest run --project unit --project unit-node --coverage "
+        "--reporter=default --reporter=blob"
     )
     assert scripts["test:coverage:merge"] == (
         "vitest run --project unit --project unit-node --coverage "

@@ -9,10 +9,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
+
+from tooling.ci.attempt_artifacts import (
+    collect_attempt_directories,
+    ensure_disjoint_directories,
+)
 
 SCHEMA = "ditto.system-e2e-group.v1"
 
@@ -97,18 +103,52 @@ def _read_manifest_dict(path: Path) -> dict[str, object]:
     return raw
 
 
-def _verify_one_group_manifest(
-    path: Path, expected_group: LaneGroup, commit: str
-) -> list[str]:
-    raw = _read_manifest_dict(path)
+def _verify_group_manifest_header(
+    raw: dict[str, object],
+    name: str,
+    expected_group: LaneGroup,
+    commit: str,
+    expected_attempt: int | None,
+) -> None:
     if raw.get("schema") != SCHEMA:
-        raise GroupManifestError(f"invalid schema in {path.name}")
+        raise GroupManifestError(f"invalid schema in {name}")
     if raw.get("commit") != commit:
-        raise GroupManifestError(f"stale commit in {path.name}")
+        raise GroupManifestError(f"stale commit in {name}")
     if raw.get("group") != expected_group.name:
         raise GroupManifestError(
-            f"group mismatch in {path.name}: expected {expected_group.name!r}"
+            f"group mismatch in {name}: expected {expected_group.name!r}"
         )
+    status = (
+        raw.get("status")
+        if expected_attempt is not None
+        else raw.get("status", "passed")
+    )
+    if status != "passed":
+        raise GroupManifestError(f"non-passing status {status!r} in {name}")
+    ra = (
+        raw.get("run_attempt")
+        if expected_attempt is not None
+        else raw.get("run_attempt", 1)
+    )
+    if not isinstance(ra, int) or isinstance(ra, bool) or ra < 1:
+        raise GroupManifestError(f"invalid run_attempt in {name}")
+    if expected_attempt is not None and ra != expected_attempt:
+        raise GroupManifestError(
+            f"run_attempt mismatch in {name}: got {ra!r}, expected {expected_attempt}"
+        )
+
+
+def _verify_one_group_manifest(
+    path: Path,
+    expected_group: LaneGroup,
+    commit: str,
+    *,
+    expected_attempt: int | None = None,
+) -> list[str]:
+    raw = _read_manifest_dict(path)
+    _verify_group_manifest_header(
+        raw, path.name, expected_group, commit, expected_attempt
+    )
     failed = raw.get("failed")
     passed = raw.get("passed")
     lanes = raw.get("lanes")
@@ -180,16 +220,85 @@ def verify_group_manifests(
     }
 
 
+def select_highest_attempt_group_manifests(
+    attempts_dir: Path,
+    output_dir: Path,
+    *,
+    commit: str,
+    groups: Sequence[LaneGroup] = SYSTEM_E2E_GROUPS,
+    max_attempt: int | None = None,
+) -> dict[str, int]:
+    """Select strictly the highest ``run_attempt`` per E2E group and verify."""
+    expected_commit = commit.strip()
+    if not expected_commit:
+        raise GroupManifestError("commit SHA must be non-empty")
+    _, res_out = ensure_disjoint_directories(
+        (attempts_dir, output_dir), GroupManifestError
+    )
+    group_map = {g.name: g for g in groups}
+    selected_dirs = collect_attempt_directories(
+        attempts_dir,
+        prefix="system-e2e-manifest",
+        expected_ids=[g.name for g in groups],
+        max_attempt=max_attempt,
+        error_cls=GroupManifestError,
+    )
+    selected: list[tuple[str, int, Path]] = []
+    for item in selected_dirs:
+        group = group_map[item.item_id]
+        expected_file = f"manifest-{group.name}.json"
+        children = sorted(item.directory.iterdir(), key=lambda p: p.name)
+        if (
+            len(children) != 1
+            or children[0].name != expected_file
+            or children[0].is_symlink()
+            or not children[0].is_file()
+        ):
+            found = [c.name for c in children]
+            raise GroupManifestError(
+                f"attempt {item.directory.name} must contain solely regular file "
+                f"{expected_file} (found {found})"
+            )
+        _verify_one_group_manifest(
+            children[0],
+            group,
+            expected_commit,
+            expected_attempt=item.attempt,
+        )
+        selected.append((group.name, item.attempt, children[0]))
+
+    shutil.rmtree(res_out, ignore_errors=True)
+    res_out.mkdir(parents=True, exist_ok=True)
+    chosen: dict[str, int] = {}
+    for gname, best_attempt, src in selected:
+        shutil.copy2(src, res_out / f"manifest-{gname}.json")
+        chosen[gname] = best_attempt
+    verify_group_manifests(res_out, commit=expected_commit, groups=groups)
+    return chosen
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for Deep CI ``system-e2e-verify`` job."""
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     ver = sub.add_parser("verify")
     ver.add_argument("--dir", type=Path, required=True)
+    ver.add_argument("--attempts-dir", type=Path, default=None)
     ver.add_argument("--commit", required=True)
+    ver.add_argument("--max-attempt", type=int, default=None)
     args = p.parse_args(argv)
     try:
+        selected_attempts: dict[str, int] | None = None
+        if args.attempts_dir is not None:
+            selected_attempts = select_highest_attempt_group_manifests(
+                args.attempts_dir,
+                args.dir,
+                commit=args.commit,
+                max_attempt=args.max_attempt,
+            )
         res = verify_group_manifests(args.dir, commit=args.commit)
+        if selected_attempts is not None:
+            res["selected_attempts"] = selected_attempts
     except GroupManifestError as err:
         sys.stderr.write(f"system-e2e manifest verification failed: {err}\n")
         return 1

@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
+from tooling.ci.attempt_artifacts import resolve_run_attempt
 from tooling.ci.system_e2e_groups import (
     GROUPS_BY_NAME as _GROUPS_BY_NAME,
 )
@@ -725,6 +726,36 @@ def _prepare_web_build(
         (root / _WEB_FINGERPRINT_REL).unlink(missing_ok=True)
 
 
+def _parse_system_cli(
+    argv: Sequence[str] | None,
+) -> tuple[argparse.Namespace, bool, list[_FixtureLane], int, int]:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--lane", action="append", default=[])
+    p.add_argument("--group", default=None)
+    p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--commit", default=None)
+    p.add_argument("--run-attempt", type=int, default=None)
+    p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
+    a = p.parse_args(argv)
+    run_attempt = resolve_run_attempt(a.run_attempt)
+    if a.group is not None and a.lane:
+        raise ValueError("--group and --lane are mutually exclusive")
+    if a.group is not None:
+        run_primary, lanes, default_workers = resolve_group(a.group)
+        if default_workers == 1 and a.workers is not None and a.workers != 1:
+            raise ValueError(
+                f"group '{a.group}' requires workers=1 isolation "
+                f"(got --workers {a.workers})"
+            )
+    else:
+        run_primary, lanes = _resolve_lanes(a.lane)
+        default_workers = compute_concurrency_budget(env=os.environ).system_workers
+    workers = default_workers if a.workers is None else a.workers
+    if workers < 1:
+        raise ValueError("--workers must be >= 1")
+    return a, run_primary, lanes, workers, run_attempt
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _interrupt)
     root = Path(__file__).resolve().parents[2]
@@ -733,28 +764,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("System tests require pnpm.", file=sys.stderr)
         return 1
     try:
-        p = argparse.ArgumentParser(description=__doc__)
-        p.add_argument("--lane", action="append", default=[])
-        p.add_argument("--group", default=None)
-        p.add_argument("--workers", type=int, default=None)
-        p.add_argument("--commit", default=None)
-        p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
-        a = p.parse_args(argv)
-        if a.group is not None and a.lane:
-            raise ValueError("--group and --lane are mutually exclusive")
-        if a.group is not None:
-            run_primary, lanes, default_workers = resolve_group(a.group)
-            if default_workers == 1 and a.workers is not None and a.workers != 1:
-                raise ValueError(
-                    f"group '{a.group}' requires workers=1 isolation "
-                    f"(got --workers {a.workers})"
-                )
-        else:
-            run_primary, lanes = _resolve_lanes(a.lane)
-            default_workers = compute_concurrency_budget(env=os.environ).system_workers
-        workers = default_workers if a.workers is None else a.workers
-        if workers < 1:
-            raise ValueError("--workers must be >= 1")
+        a, run_primary, lanes, workers, run_attempt = _parse_system_cli(argv)
         validate_toolchain(root)
         node, (ap, wp) = node_executable(root), _acquire_ports()
         cache_root, bout = root / ".cache/ditto-system", root / "build/system-e2e"
@@ -783,6 +793,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         manifest = {
             "schema": _GROUP_MANIFEST_SCHEMA,
             "commit": commit,
+            "run_attempt": run_attempt,
+            "status": "failed" if failed else "passed",
             "group": a.group,
             "project": a.project,
             "workers": workers,

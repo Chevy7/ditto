@@ -8,11 +8,13 @@ from pathlib import Path
 import pytest
 
 from tooling.ci.system_e2e_groups import (
+    GROUPS_BY_NAME,
     SCHEMA,
     SYSTEM_E2E_GROUPS,
     GroupManifestError,
     LaneGroup,
     main,
+    select_highest_attempt_group_manifests,
     validate_system_e2e_groups,
     verify_group_manifests,
 )
@@ -134,3 +136,133 @@ def test_verify_group_manifests_passes_and_fails_closed_on_every_tamper(
     mp.unlink()
     with pytest.raises(GroupManifestError, match="manifest file set mismatch"):
         verify_group_manifests(mdir, commit="deadbeef")
+
+
+def test_select_highest_attempt_group_manifests_isolates_attempts_and_blocks_fallback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    attempts_dir = tmp_path / "e2e-attempts"
+    out_dir = tmp_path / "e2e-staged"
+    attempts_dir.mkdir()
+
+    def _stage_group(
+        g: LaneGroup,
+        attempt: int,
+        *,
+        status: str | None = "passed",
+        commit: str = "sha230",
+        failed: list[str] | None = None,
+    ) -> Path:
+        gdir = attempts_dir / f"system-e2e-manifest-{g.name}-51700-a{attempt}"
+        gdir.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, object] = {
+            "schema": SCHEMA,
+            "commit": commit,
+            "run_attempt": attempt,
+            "group": g.name,
+            "project": "chromium",
+            "workers": g.workers,
+            "lanes": list(g.lanes),
+            "passed": [] if failed else list(g.lanes),
+            "failed": failed or [],
+        }
+        if status is not None:
+            payload["status"] = status
+        (gdir / f"manifest-{g.name}.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+        return gdir
+
+    # Symmetric nested directory guard rejects attempts_dir inside output_dir
+    # before shutil.rmtree(output_dir) can destroy attempts_dir.
+    nested_attempts = out_dir / "nested-attempts"
+    nested_attempts.mkdir(parents=True)
+    sentinel = nested_attempts / "keep.txt"
+    sentinel.write_text("alive", encoding="utf-8")
+    with pytest.raises(GroupManifestError, match="distinct and non-nested"):
+        select_highest_attempt_group_manifests(
+            nested_attempts, out_dir, commit="sha230"
+        )
+    assert sentinel.read_text("utf-8") == "alive"
+    sentinel.unlink()
+    nested_attempts.rmdir()
+
+    # E2 Primary: decision-factors failed in attempt 1 (debug artifact) and passed
+    # in attempt 2; remaining 3 groups passed in attempt 1.
+    df_debug_a1 = attempts_dir / "system-e2e-manifest-debug-decision-factors-51700-a1"
+    df_debug_a1.mkdir()
+    (df_debug_a1 / "failed-attempt-decision-factors-a1.txt").write_text(
+        "failed\n", encoding="utf-8"
+    )
+    for grp in SYSTEM_E2E_GROUPS:
+        if grp.name == "decision-factors":
+            _stage_group(grp, 2, status="passed")
+        else:
+            _stage_group(grp, 1, status="passed")
+
+    capsys.readouterr()
+    rc = main(
+        [
+            "verify",
+            "--attempts-dir",
+            str(attempts_dir),
+            "--dir",
+            str(out_dir),
+            "--commit",
+            "sha230",
+            "--max-attempt",
+            "2",
+        ]
+    )
+    assert rc == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["selected_attempts"] == {
+        "decision-factors": 2,
+        "markets-perf": 1,
+        "primary": 1,
+        "visual-backtest": 1,
+    }
+
+    mp_grp = GROUPS_BY_NAME["markets-perf"]
+
+    # 1. Realistic CI failed debug artifact at a2 blocks fallback to passing a1.
+    mp_debug_a2 = attempts_dir / "system-e2e-manifest-debug-markets-perf-51700-a2"
+    mp_debug_a2.mkdir()
+    (mp_debug_a2 / "failed-attempt-markets-perf-a2.txt").write_text(
+        "failed\n", encoding="utf-8"
+    )
+    with pytest.raises(GroupManifestError, match=r"highest attempt 2.*failed"):
+        select_highest_attempt_group_manifests(
+            attempts_dir, out_dir, commit="sha230", max_attempt=2
+        )
+    for child in mp_debug_a2.iterdir():
+        child.unlink()
+    mp_debug_a2.rmdir()
+
+    # 2. Gate directory at a2 with status="failed" blocks fallback to a1.
+    gdir_a2 = _stage_group(mp_grp, 2, status="failed", failed=["today-markets-v2"])
+    with pytest.raises(GroupManifestError, match="non-passing status"):
+        select_highest_attempt_group_manifests(
+            attempts_dir, out_dir, commit="sha230", max_attempt=2
+        )
+
+    # 3. Gate directory at a2 missing explicit "status" field blocks fallback to a1.
+    _stage_group(mp_grp, 2, status=None)
+    with pytest.raises(GroupManifestError, match="non-passing status None"):
+        select_highest_attempt_group_manifests(
+            attempts_dir, out_dir, commit="sha230", max_attempt=2
+        )
+
+    # 4. Gate directory at a2 with stale commit blocks fallback to a1.
+    _stage_group(mp_grp, 2, status="passed", commit="wrong-sha")
+    with pytest.raises(GroupManifestError, match="stale commit"):
+        select_highest_attempt_group_manifests(
+            attempts_dir, out_dir, commit="sha230", max_attempt=2
+        )
+
+    # 5. Gate directory at a2 missing manifest file blocks fallback to a1.
+    (gdir_a2 / "manifest-markets-perf.json").unlink()
+    with pytest.raises(GroupManifestError, match="must contain solely regular file"):
+        select_highest_attempt_group_manifests(
+            attempts_dir, out_dir, commit="sha230", max_attempt=2
+        )

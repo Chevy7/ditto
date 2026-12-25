@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import coverage
 import pytest
 
+import tooling.quality.test_shards as ts
 from tooling.quality.test_shards import (
     ShardError,
     _wall,
@@ -18,6 +22,7 @@ from tooling.quality.test_shards import (
     partition,
     prune_durations,
     refresh_durations,
+    select_highest_attempt_shards,
     verify_manifests,
 )
 
@@ -171,18 +176,25 @@ def test_refresh_prune_and_verify_manifests_fail_closed(tmp_path: Path) -> None:
 def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\nmarkers=["serial: iso", "capacity: slow"]\n'
-        '[tool.coverage.run]\nbranch=true\nsource=["calc"]\n',
+        '[tool.coverage.run]\nbranch=true\npatch=["subprocess"]\nsource=["calc"]\n',
         "utf-8",
     )
     (tmp_path / "calc.py").write_text(
-        'def classify(n):\n    return "pos" if n > 0 else "other"\n', "utf-8"
+        "def classify(n):\n"
+        '    if n > 0:\n        return "pos"\n'
+        '    if n < 0:\n        return "neg"\n'
+        '    return "zero"\n',
+        "utf-8",
     )
     (tmp_path / "test_calc.py").write_text(
-        "import os, pytest\nfrom calc import classify\n"
-        'def test_pos(): assert classify(1) == "pos"\n'
+        "import os, subprocess, sys, pytest\nfrom calc import classify\n"
+        "def test_pos():\n"
+        '    assert classify(1) == "pos"\n'
+        "    code = \"from calc import classify; assert classify(-1) == 'neg'\"\n"
+        '    subprocess.run([sys.executable, "-c", code], check=True)\n'
         "@pytest.mark.serial\ndef test_ser():\n"
         '    assert "PYTEST_XDIST_WORKER" not in os.environ\n'
-        '    assert classify(0) == "other"\n'
+        '    assert classify(0) == "zero"\n'
         '@pytest.mark.capacity\ndef test_cap(): assert classify(2) == "pos"\n',
         "utf-8",
     )
@@ -196,19 +208,44 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
         "PYTEST_PLUGINS": "pytest_cov.plugin,xdist.plugin",
     }
     sh_flags = "-m tooling.quality.test_shards"
-    sh_tail = "--count 2 --commit cur --output build/shards"
-    for mode, idx in (("run", 0), ("run", 1), ("combine", 0)):
+    for idx in (0, 1):
+        out_a1 = f"build/attempts/backend-shard-{idx}-777-a1"
         c = [
             sys.executable,
             *sh_flags.split(),
-            mode,
+            "run",
             "--index",
             str(idx),
-            *sh_tail.split(),
+            "--count",
+            "2",
+            "--commit",
+            "cur",
+            "--run-attempt",
+            "1",
+            "--output",
+            out_a1,
         ]
         subprocess.run(  # noqa: S603 - isolated synthetic suite
             c, cwd=tmp_path, env=env, check=True, capture_output=True, text=True
         )
+    combine_cmd = [
+        sys.executable,
+        *sh_flags.split(),
+        "combine",
+        "--attempts-dir",
+        "build/attempts",
+        "--output",
+        "build/shards",
+        "--count",
+        "2",
+        "--commit",
+        "cur",
+        "--max-attempt",
+        "1",
+    ]
+    subprocess.run(  # noqa: S603 - isolated synthetic suite
+        combine_cmd, cwd=tmp_path, env=env, check=True, capture_output=True, text=True
+    )
     rep = json.loads((tmp_path / "coverage.json").read_text("utf-8"))
     assert (rep["totals"]["missing_lines"], rep["totals"]["missing_branches"]) == (0, 0)
 
@@ -281,8 +318,6 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
 def test_run_shard_clamps_parallel_workers_to_host_cpus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tooling.quality.test_shards as ts
-
     seen_nw: list[str] = []
 
     def _fake_run(*args: str) -> None:
@@ -303,3 +338,207 @@ def test_run_shard_clamps_parallel_workers_to_host_cpus(
         monkeypatch.setattr(os, "cpu_count", lambda v=cpu_val: v)
         ts.run_shard(tmp_path / f"s-{cpu_val}", "abc", 0, 1)
         assert seen_nw == [expected]
+
+    # In-flight child holding un-renamed `.coverage.shard-0.<host>.pid<N>.X*x`
+    # across pytest exit (exact CI race from run 51733763277 where CoverageData.write()
+    # renames `.X*x` -> `.X*x.H*h` ~150ms after pytest exits) must be awaited and
+    # folded in-process via Coverage.combine(strict=False, keep=False) before sealing.
+    sample_mod = tmp_path.resolve() / "late_mod.py"
+    sample_mod.write_text(
+        "def branchy(v):\n    return 'hi' if v > 0 else 'lo'\n", encoding="utf-8"
+    )
+    spawned_children: list[subprocess.Popen[bytes]] = []
+
+    def _fake_run_with_inflight_child(*args: str) -> None:
+        if "--inventory-output" in args:
+            out_idx = args.index("--inventory-output") + 1
+            Path(args[out_idx]).write_text(
+                json.dumps([["a.py::test_par", False]]), encoding="utf-8"
+            )
+            return
+        cov_file = Path(os.environ["COVERAGE_FILE"])
+        main_cov = coverage.Coverage(
+            data_file=str(cov_file),
+            data_suffix=False,
+            branch=True,
+            source=[str(sample_mod.parent)],
+            config_file=False,
+        )
+        main_cov.start()
+        spec = importlib.util.spec_from_file_location("late_mod_parent", sample_mod)
+        assert spec is not None
+        assert spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert mod.branchy(1) == "hi"
+        main_cov.stop()
+        main_cov.save()
+
+        child_code = (
+            "import coverage, sys, time\n"
+            f"cov = coverage.Coverage(data_file={str(cov_file)!r}, data_suffix=True, "
+            f"branch=True, source=[{str(sample_mod.parent)!r}], config_file=False)\n"
+            "cov.start()\n"
+            f"sys.path.insert(0, {str(sample_mod.parent)!r})\n"
+            "import late_mod; late_mod.branchy(-1)\n"
+            "cov.stop()\n"
+            "cov._data._connect()\n"
+            "time.sleep(0.2)\n"
+            "cov.save()\n"
+        )
+        proc = subprocess.Popen([sys.executable, "-c", child_code])  # noqa: S603
+        spawned_children.append(proc)
+        while not list(cov_file.parent.glob(f"{cov_file.name}.*")):
+            time.sleep(0.01)
+        (cov_file.parent / f"{cov_file.name}.orphan-journal").write_bytes(b"j")
+        for arg in args:
+            if arg.startswith("--junitxml="):
+                Path(arg.removeprefix("--junitxml=")).write_text(
+                    "<testsuites/>\n", encoding="utf-8"
+                )
+
+    monkeypatch.setattr(ts, "_run", _fake_run_with_inflight_child)
+    att_root = tmp_path / "late-attempts"
+    shard_dir = att_root / "backend-shard-0-51733-a1"
+    try:
+        ts.run_shard(shard_dir, "sha-late", 0, 1, run_attempt=1)
+    finally:
+        for proc in spawned_children:
+            proc.wait(timeout=5)
+    combined_cov = coverage.Coverage(
+        data_file=str(shard_dir / ".coverage.shard-0"),
+        data_suffix=False,
+        branch=True,
+        config_file=False,
+    )
+    combined_cov.load()
+    arcs = sorted(combined_cov.get_data().arcs(str(sample_mod)) or [])
+    assert arcs == [(-1, 1), (-1, 2), (1, -1), (2, -1)]
+    staged_out = tmp_path / "late-staged"
+    assert select_highest_attempt_shards(
+        att_root, staged_out, commit="sha-late", count=1, max_attempt=1
+    ) == {0: 1}
+
+
+def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(
+    tmp_path: Path,
+) -> None:
+    inv = [("a.py::test_a", False), ("b.py::test_b", True), ("c.py::test_c", False)]
+    attempts_dir = tmp_path / "attempts"
+    out_dir = tmp_path / "staged"
+    attempts_dir.mkdir()
+
+    def _stage(
+        idx: int,
+        attempt: int,
+        *,
+        status: str = "passed",
+        commit: str = "sha230",
+        cov_bytes: bytes | None = None,
+    ) -> Path:
+        adir = attempts_dir / f"backend-shard-{idx}-51700-a{attempt}"
+        adir.mkdir(parents=True, exist_ok=True)
+        payload = (
+            cov_bytes if cov_bytes is not None else f"cov-{idx}-a{attempt}".encode()
+        )
+        cov_path = adir / f".coverage.shard-{idx}"
+        cov_path.write_bytes(payload)
+        sel = partition(inv, idx, 3, {})
+        by_serial = {
+            False: [n for n, s in sel if not s],
+            True: [n for n, s in sel if s],
+        }
+        for serial, nodes in by_serial.items():
+            if nodes:
+                (adir / f"nodes-{idx}-{serial}.txt").write_text(
+                    "\n".join(nodes) + "\n", "utf-8"
+                )
+                (adir / f"junit-{idx}-{serial}.xml").write_text(
+                    "<testsuites/>\n", "utf-8"
+                )
+        rep = {
+            "index": idx,
+            "count": 3,
+            "commit": commit,
+            "run_attempt": attempt,
+            "status": status,
+            "inventory": inv,
+            "selected": sel,
+            "coverage_sha256": hashlib.sha256(payload).hexdigest(),
+        }
+        (adir / f"shard-{idx}.json").write_text(json.dumps(rep), "utf-8")
+        return adir
+
+    # Symmetric nested directory guard rejects attempts_dir inside out_dir
+    # before rmtree(out_dir) can destroy attempts_dir.
+    nested_att = out_dir / "nested-attempts"
+    nested_att.mkdir(parents=True)
+    keep = nested_att / "keep.txt"
+    keep.write_text("alive", encoding="utf-8")
+    with pytest.raises(ShardError, match="distinct and non-nested"):
+        select_highest_attempt_shards(
+            nested_att, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+    assert keep.read_text("utf-8") == "alive"
+    keep.unlink()
+    nested_att.rmdir()
+
+    # E2 Primary Example: shard 0 failed in attempt 1 (realistic debug artifact)
+    # and passed in attempt 2; shards 1 and 2 passed in attempt 1 -> (0@a2, 1@a1, 2@a1).
+    s0_dbg_a1 = attempts_dir / "backend-shard-debug-0-51700-a1"
+    s0_dbg_a1.mkdir()
+    (s0_dbg_a1 / "failed-attempt-0-a1.txt").write_text("failed\n", encoding="utf-8")
+    _stage(0, 2, status="passed", cov_bytes=b"fresh-good-cov")
+    _stage(1, 1, status="passed")
+    _stage(2, 1, status="passed")
+
+    chosen = select_highest_attempt_shards(
+        attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+    )
+    assert chosen == {0: 2, 1: 1, 2: 1}
+    assert (out_dir / ".coverage.shard-0").read_bytes() == b"fresh-good-cov"
+    assert (out_dir / "junit-0-False.xml").is_file()
+
+    # 1. Realistic CI failed debug directory at attempt 2 blocks fallback to passing a1.
+    s1_dbg_a2 = attempts_dir / "backend-shard-debug-1-51700-a2"
+    s1_dbg_a2.mkdir()
+    (s1_dbg_a2 / "failed-attempt-1-a2.txt").write_text("failed\n", encoding="utf-8")
+    with pytest.raises(ShardError, match=r"highest attempt 2.*failed"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+    for child in s1_dbg_a2.iterdir():
+        child.unlink()
+    s1_dbg_a2.rmdir()
+
+    # 2. Gate directory at a2 with status="failed" blocks fallback to a1.
+    _stage(1, 2, status="failed")
+    with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+
+    def _clear_a2() -> None:
+        d = attempts_dir / "backend-shard-1-51700-a2"
+        if d.exists():
+            for child in d.iterdir():
+                child.unlink()
+            d.rmdir()
+
+    # 3. Wrong commit on a2 blocks fallback to a1.
+    _clear_a2()
+    _stage(1, 2, status="passed", commit="wrong-sha")
+    with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+
+    # 4. Missing JUnit XML or nodes file on a2 blocks fallback to a1.
+    _clear_a2()
+    s1_a2 = _stage(1, 2, status="passed")
+    for jf in s1_a2.glob("junit-*.xml"):
+        jf.unlink()
+    with pytest.raises(ShardError, match="missing or empty shard junit evidence"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )

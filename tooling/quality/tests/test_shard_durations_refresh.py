@@ -421,3 +421,61 @@ def test_collect_junit_from_github_verifies_pr_tested_commit_provenance(
         sdr.collect_junit_from_github(
             "o/r", tmp_path / "push_mismatch", shard_count=2, run_id=301
         )
+
+    # Attempt-suffixed artifacts (-a1 / -a2) pick highest attempt per shard,
+    # ignore lower debug attempts (backend-shard-debug-0-300-a1), and paginate >100.
+    s0_a2 = _shard_zip(
+        0, [("pkg.tests.test_a", "test_1", 3.25)], count=2, sha=merge_sha
+    )
+    filler = [_art(500 + i, f"unrelated-{i}-300") for i in range(98)]
+    routes[f"{base}/runs/300/artifacts?per_page=100&page=1"] = {
+        "total_count": 103,
+        "artifacts": [
+            _art(401, "backend-shard-0-300-a1"),
+            _art(404, "backend-shard-debug-0-300-a1"),
+            *filler,
+        ],
+    }
+    routes[f"{base}/runs/300/artifacts?per_page=100&page=2"] = {
+        "total_count": 103,
+        "artifacts": [
+            _art(402, "backend-shard-0-300-a2"),
+            _art(403, "backend-shard-1-300-a1"),
+            _art(405, "tested-commit-300"),
+        ],
+    }
+    # Keep page=1 fallback alias if queried without &page=1
+    routes[f"{base}/runs/300/artifacts?per_page=100"] = routes[
+        f"{base}/runs/300/artifacts?per_page=100&page=1"
+    ]
+    zips.update(
+        {
+            f"{base}/artifacts/401/zip": s1_tampered,
+            f"{base}/artifacts/402/zip": s0_a2,
+            f"{base}/artifacts/403/zip": s1_merge,
+            f"{base}/artifacts/405/zip": tc_merge,
+        }
+    )
+    assert sdr.collect_junit_from_github(
+        "o/r", tmp_path / "attempt_a2_ok", shard_count=2, run_id=300
+    ) == {
+        "run_id": 300,
+        "head_sha": pr_head_sha,
+        "origin": "explicit:300",
+        "junit_file_count": 2,
+    }
+
+    # If highest attempt for shard 0 is a failed debug artifact (a3), run is rejected!
+    routes[f"{base}/runs/300/artifacts?per_page=100&page=2"] = {
+        "total_count": 104,
+        "artifacts": [
+            _art(402, "backend-shard-0-300-a2"),
+            _art(406, "backend-shard-debug-0-300-a3"),
+            _art(403, "backend-shard-1-300-a1"),
+            _art(405, "tested-commit-300"),
+        ],
+    }
+    with pytest.raises(sdr.ShardRefreshError, match="failed highest-attempt shard"):
+        sdr.collect_junit_from_github(
+            "o/r", tmp_path / "attempt_a3_failed", shard_count=2, run_id=300
+        )

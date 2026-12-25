@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -154,6 +154,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 	it("renders 120d Pairwise Holdings Correlation Matrix with Scale 2 diverging palette, Top-3 pairs, and 10% ADV_20 DTL bottlenecks", async () => {
 		render(<RiskPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
 
+		expect(await screen.findByTestId("risk-account-state-banner")).toBeInTheDocument();
 		const corrSection = await screen.findByTestId("risk-correlation-matrix-section");
 		expect(corrSection).toBeInTheDocument();
 
@@ -291,7 +292,10 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		});
 
 		render(<RiskPage initialAccountId="manual-a" initialPlanId="plan-n4-var" />, { wrapper: createWrapper() });
+		expect(getConfig().asyncUtilTimeout).toBe(2_500);
 
+		// Separate Stage 1 (MSW overview query settled) from Stage 2 (React.lazy Suspense chunk mount).
+		expect(await screen.findByTestId("risk-account-state-banner")).toBeInTheDocument();
 		const recomputePanel = await screen.findByTestId("risk-scenario-recompute-panel");
 		expect(recomputePanel).toHaveTextContent("VaR：未重算");
 		expect(recomputePanel).toHaveTextContent("压力测试：未重算");
