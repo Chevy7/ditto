@@ -354,9 +354,11 @@ export function StrategyListPage() {
 											<ul className="space-y-1.5 border-l border-(--border-subtle) pl-3">
 												{topicDrafts.map((draft) => {
 													const exclusionNote =
-														draft.validation_scope === "failed_only_2of3"
-															? "剔除正例月（原读数为正不计入均值）"
-															: "全量纳入无剔除";
+														draft.validation_scope === "failed_only"
+															? "仅纳入方向校正后失效月（正例与零值不计入均值）"
+															: draft.requires_reevaluation
+																? "旧规则草稿 · 只读待重评"
+																: "全量纳入无剔除";
 													const primaryStrategyId = rows[0]?.strategy_id;
 													return (
 														<li

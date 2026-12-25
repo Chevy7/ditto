@@ -131,6 +131,9 @@ class ErpBandQuadrantView:
     p80: float | None
     current_percentile_rank: float | None
     points: tuple[ErpBandPointView, ...]
+    effective_obs_count: int = 0
+    calendar_obs_count: int = 0
+    coverage_ratio: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +316,16 @@ class IndustryHeatmapGroupView:
 
 
 @dataclass(frozen=True, slots=True)
+class IndustryUnclassifiedSummaryView:
+    """Securities lacking a PIT Shenwan L1 industry mapping (kept separate)."""
+
+    stock_count: int
+    sample_tickers: tuple[str, ...]
+    weighted_pct_change: float | None
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class IndustryHeatmapView:
     """Complete read model powering ``GET /api/v1/markets/industry-heatmap``."""
 
@@ -322,6 +335,13 @@ class IndustryHeatmapView:
     total_amount: float
     total_circ_mv: float
     industries: tuple[IndustryHeatmapGroupView, ...]
+    advancing_formal_count: int = 0
+    effective_formal_count: int = 0
+    expected_formal_count: int = 31
+    top_formal_industry_code: str | None = None
+    top_formal_industry_name: str | None = None
+    top_formal_pct_change: float | None = None
+    unclassified_summary: IndustryUnclassifiedSummaryView | None = None
 
 
 # ----------------------------------------------------------------------
@@ -693,6 +713,18 @@ class MarketsQueryFacade:
             else pl.DataFrame()
         )
         res = compute_erp_band_series(val_df, cn_points, index_code=CSI300_CODE)
+        effective_obs = len(res.points)
+        cal_obs = 0
+        if res.latest_date is not None and lookback_start <= res.latest_date:
+            try:
+                cal_obs = len(
+                    self._reference_store.list_trading_days(
+                        lookback_start, res.latest_date
+                    )
+                )
+            except LookupError:
+                cal_obs = effective_obs
+        cov_ratio = round(effective_obs / cal_obs, 6) if cal_obs > 0 else None
         return ErpBandQuadrantView(
             index_code=res.index_code,
             latest_date=res.latest_date,
@@ -714,6 +746,9 @@ class MarketsQueryFacade:
                 )
                 for p in res.points
             ),
+            effective_obs_count=effective_obs,
+            calendar_obs_count=cal_obs,
+            coverage_ratio=cov_ratio,
         )
 
     def _resolve_futures_product_maps(
@@ -960,16 +995,64 @@ class MarketsQueryFacade:
                 constituent
             )
 
-        groups = self._assemble_heatmap_groups(grouped, flow_by_key)
-        total_amount = sum(g.total_amount for g in groups)
-        total_circ_mv = sum(g.total_circ_mv for g in groups)
+        all_groups = self._assemble_heatmap_groups(grouped, flow_by_key)
+        formal_groups = tuple(
+            g for g in all_groups if g.industry_code != _UNCLASSIFIED_CODE
+        )
+        unclassified_group = next(
+            (g for g in all_groups if g.industry_code == _UNCLASSIFIED_CODE),
+            None,
+        )
+        advancing_formal = sum(
+            1
+            for g in formal_groups
+            if g.weighted_pct_change is not None and g.weighted_pct_change > 0.0
+        )
+        effective_formal = sum(
+            1 for g in formal_groups if g.weighted_pct_change is not None
+        )
+        ranked_formal = [g for g in formal_groups if g.weighted_pct_change is not None]
+        ranked_formal.sort(
+            key=lambda g: (
+                -(g.weighted_pct_change if g.weighted_pct_change is not None else 0.0),
+                g.industry_code,
+            )
+        )
+        top_formal = ranked_formal[0] if ranked_formal else None
+        unclassified_summary = (
+            IndustryUnclassifiedSummaryView(
+                stock_count=len(unclassified_group.constituents),
+                sample_tickers=tuple(
+                    c.ticker for c in unclassified_group.constituents[:10]
+                ),
+                weighted_pct_change=unclassified_group.weighted_pct_change,
+                reason="缺少申万一级行业区间映射",
+            )
+            if unclassified_group is not None and unclassified_group.constituents
+            else None
+        )
+        total_amount = sum(g.total_amount for g in all_groups)
+        total_circ_mv = sum(g.total_circ_mv for g in all_groups)
         return IndustryHeatmapView(
             clock=resolved_clock,
-            data_available=bool(groups),
+            data_available=bool(all_groups),
             trade_date=trade_date,
             total_amount=total_amount,
             total_circ_mv=total_circ_mv,
-            industries=groups,
+            industries=formal_groups,
+            advancing_formal_count=advancing_formal,
+            effective_formal_count=effective_formal,
+            expected_formal_count=31,
+            top_formal_industry_code=(
+                top_formal.industry_code if top_formal is not None else None
+            ),
+            top_formal_industry_name=(
+                top_formal.industry_name if top_formal is not None else None
+            ),
+            top_formal_pct_change=(
+                top_formal.weighted_pct_change if top_formal is not None else None
+            ),
+            unclassified_summary=unclassified_summary,
         )
 
     def _latest_industry_membership(

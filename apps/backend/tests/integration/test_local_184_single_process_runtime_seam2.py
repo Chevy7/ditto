@@ -227,7 +227,7 @@ def _assert_restored_state_matches(state_root: Path) -> None:
     reopened_cat = LakeCatalogStore(state_root)
     try:
         assert reopened_ws.ping() is True
-        assert reopened_ws.user_version() == 8
+        assert reopened_ws.user_version() == 9
         with reopened_ws.get_connection() as conn:
             row = conn.execute("SELECT note FROM seam2_marker").fetchone()
             assert row is not None
@@ -398,7 +398,7 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     ref_store = ReferenceStore(tmp_path)
     cat_store = LakeCatalogStore(tmp_path)
     try:
-        assert ws_pool.user_version() == 8
+        assert ws_pool.user_version() == 9
         assert ref_store.db.user_version() == 3
         assert cat_store.db.user_version() == 2
     finally:
@@ -634,7 +634,7 @@ def test_seam2_wave_identity_backup_failure_and_baseline_v8_guard(
     fresh_pool = SQLitePool(str(fresh_ws))
     try:
         initialize_workstation_storage(fresh_pool)
-        assert fresh_pool.user_version() == 8
+        assert fresh_pool.user_version() == 9
         cols = {
             str(row[1])
             for row in fresh_pool.get_connection().execute(
@@ -768,7 +768,7 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             assert body["status"] == "ready"
             checks = body["checks"]
             expected_details = {
-                "workstation_db": "ok (v8)",
+                "workstation_db": "ok (v9)",
                 "reference_db": "ok (v3)",
                 "lake_catalog_db": "ok (v2)",
             }
@@ -808,7 +808,7 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
         # Verify R4 risk tables are enrolled in workstation.sqlite v5 baseline!
         ws_conn = sqlite3.connect(state_root / "workstation" / "workstation.sqlite")
         try:
-            assert read_sqlite_user_version(ws_conn) == 8
+            assert read_sqlite_user_version(ws_conn) == 9
             tables = {
                 str(row[0])
                 for row in ws_conn.execute(

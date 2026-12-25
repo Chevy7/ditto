@@ -76,14 +76,29 @@ def _serialize_study_draft(
         checked_at=view.checked_at,
         origin_snapshot=dict(view.origin_snapshot),
         updated_at=view.updated_at,
+        requires_reevaluation=view.requires_reevaluation,
         scope_evaluation=(
             StudyValidationScopeEvaluationResponse(
                 validation_scope=scope_eval.validation_scope,
+                target_regime=scope_eval.target_regime,
+                rule_version=scope_eval.rule_version,
+                direction_sign=scope_eval.direction_sign,
+                total_month_count=scope_eval.total_month_count,
+                eligible_regime_month_count=scope_eval.eligible_regime_month_count,
+                included_month_count=scope_eval.included_month_count,
+                paired_post_filter_month_count=(
+                    scope_eval.paired_post_filter_month_count
+                ),
+                undetermined_count=scope_eval.undetermined_count,
+                is_empty_scope=scope_eval.is_empty_scope,
                 total_count=scope_eval.total_count,
                 included_count=scope_eval.included_count,
+                coverage_ratio_label=scope_eval.coverage_ratio_label,
                 scope_ratio_label=scope_eval.scope_ratio_label,
+                paired_ratio_label=scope_eval.paired_ratio_label,
                 mean_included_ic=scope_eval.mean_included_ic,
                 mean_post_filter_ic=scope_eval.mean_post_filter_ic,
+                mean_ic_delta=scope_eval.mean_ic_delta,
                 rows=tuple(
                     StudyValidationScopeRowResponse.model_validate(r)
                     for r in scope_eval.rows

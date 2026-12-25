@@ -27,11 +27,8 @@ function resolveEffectiveRiskClock(
 ): { readonly asOfDate: string; readonly phase: QueryClockPhase } | undefined {
 	const clockParams = toQueryClockParams(clock);
 	const validObserve = observeDate && isValidIsoCalendarDate(observeDate) ? observeDate : undefined;
-	if (clockParams && validObserve) {
-		if (validObserve < clockParams.as_of_date) {
-			return { asOfDate: validObserve, phase: "POST_CLOSE" };
-		}
-		return { asOfDate: clockParams.as_of_date, phase: clockParams.phase };
+	if (clockParams && validObserve && validObserve < clockParams.as_of_date) {
+		return { asOfDate: validObserve, phase: "POST_CLOSE" };
 	}
 	if (clockParams) {
 		return { asOfDate: clockParams.as_of_date, phase: clockParams.phase };
@@ -129,9 +126,15 @@ export function useEtfNav(id: string, range: EtfNavRange) {
 }
 
 export function useCapitalProfile(id: string, range: CapitalProfileRange) {
+	const clock = useActiveQueryClockKey();
+	const clockParams = toQueryClockParams(clock);
+	const effectiveRange: CapitalProfileRange =
+		range.asOfDate === undefined && clockParams
+			? { ...range, asOfDate: clockParams.as_of_date, phase: clockParams.phase }
+			: range;
 	return useQuery(
-		instrumentQueries.capitalProfile(id, range, {
-			enabled: hasValidId(id) && range.startDate.length > 0 && range.endDate.length > 0,
+		instrumentQueries.capitalProfile(id, effectiveRange, clock, {
+			enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 		}),
 	);
 }

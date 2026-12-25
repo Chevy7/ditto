@@ -18,7 +18,7 @@ type WaveName = Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"]
 
 WEEKLY_SCHEDULE_HOUR_SHANGHAI: Final[int] = 7
 WAVE1_CORE_DATASETS: Final[frozenset[str]] = frozenset(
-    {"eq_bar_daily", "eq_valuation_daily"}
+    {"eq_bar_daily", "eq_valuation_daily", "rate_cn_yield_daily"}
 )
 
 
@@ -26,9 +26,9 @@ def wave1_failure_blocks_wave2(failed_datasets: object) -> bool:
     """
     Return whether a failed ``wave1`` blocks downstream ``wave2`` catch-up.
 
-    Non-core single-table failures in ``wave1`` (e.g. ``fut_index_basis_daily`` or
-    ``rate_cn_yield_daily``) do NOT block ``wave2`` after sleep wakeup; core
-    price/valuation failures (``eq_bar_daily`` / ``eq_valuation_daily``) or
+    Non-core single-table failures in ``wave1`` (e.g. ``fut_index_basis_daily``)
+    do NOT block ``wave2`` after sleep wakeup; core price/valuation/rate failures
+    (``eq_bar_daily`` / ``eq_valuation_daily`` / ``rate_cn_yield_daily``) or
     unknown/crashed runs still defer ``wave2``.
     """
     if not isinstance(failed_datasets, (list, tuple, set, frozenset)):

@@ -73,6 +73,10 @@ class WaveHealthSummaryResponse(BaseModel):
     total_datasets: int
     failed_datasets: list[str] = Field(default_factory=list)
     next_run_at: str | None = None
+    expected_business_date: str | None = None
+    cutoff_status: Literal[
+        "pending_window", "ready", "caught_up", "overdue", "unknown"
+    ] = "unknown"
 
 
 class SchedulerHealthResponse(BaseModel):
@@ -288,6 +292,22 @@ class SystemDataHealthResponse(BaseModel):
     strategy_gate_decisions: list[StrategyGateDecisionResponse] = Field(
         default_factory=list,
         description="Independent per-strategy EOD signal gate verdicts",
+    )
+    blocking_unresolved_count: int = Field(
+        default=0,
+        description="Count of unresolved L1_REJECT_WRITE / L2_QUARANTINE_ROW anomalies",
+    )
+    total_unresolved_count: int = Field(
+        default=0,
+        description="Count of all unresolved DQ anomalies across the catalog",
+    )
+    returned_sample_count: int = Field(
+        default=0,
+        description="Number of anomaly rows returned in this bounded sample",
+    )
+    sample_limit: int = Field(
+        default=100,
+        description="Maximum number of anomaly rows returned in this sample",
     )
 
 

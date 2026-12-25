@@ -5,6 +5,7 @@ import { type DepthLevelItem, OrderBookDepthLadder, ShareConservationScale } fro
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanProgressResponse, signalPlanQueries } from "@/entities/account";
 import type { WatchlistItemResponse } from "@/entities/instrument";
+import { useQueryClockStore } from "@/features/shell";
 import { simulatePreTrade1R } from "@/lib/quant-decimal";
 import type {
 	DualContextPlanProgressResponse,
@@ -83,6 +84,10 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	} = props;
 
 	const [sizingMode, setSizingMode] = useState<"auto" | "paper" | "hypothetical">("auto");
+	const isConfirmedPostClose = useQueryClockStore((s) =>
+		s.mode === "historical" ? s.phase === "POST_CLOSE" : s.liveDate !== null && s.livePhase === "POST_CLOSE",
+	);
+	const isPostCloseOrHistorical = isConfirmedPostClose;
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
 	const capitalBasisQuery = useQuery(
@@ -238,7 +243,9 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
 								<span className="text-sm font-semibold text-(--text-primary)">明日候选观察</span>
 								<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
-									观察中 · 待今日收盘确认 · 最早明日开盘
+									{isPostCloseOrHistorical
+										? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
+										: "观察中 · 待今日收盘确认 · 最早明日开盘"}
 								</span>
 							</div>
 							{dualContext.candidate_object && (

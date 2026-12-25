@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS research_study_draft (
     regime_highlight TEXT,
     validation_scope TEXT NOT NULL CHECK (
         validation_scope IN (
-            'all_crash_3of3', 'failed_only_2of3', 'inversion_pair', 'full'
+            'all_target_regime', 'failed_only', 'inversion_pair', 'full'
         )
     ),
     ablated_months_json TEXT NOT NULL DEFAULT '[]'

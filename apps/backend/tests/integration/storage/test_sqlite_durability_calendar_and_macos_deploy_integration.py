@@ -358,7 +358,7 @@ def test_macos_deploy_precheck_and_cutover_receipt(
 
     manifest = read_release_manifest(good_rel)
     assert manifest.max_supported_sqlite_versions == {
-        "workstation": 8,
+        "workstation": 9,
         "reference": 3,
         "lake_catalog": 2,
     }
@@ -457,7 +457,7 @@ def test_macos_rollback_blocks_schema_downgrade_and_allows_compatible_release(
                 **old_manifest,
                 "git_sha": "compat8888",
                 "max_supported_sqlite_versions": {
-                    "workstation": 8,
+                    "workstation": 9,
                     "reference": 3,
                     "lake_catalog": 2,
                 },
@@ -561,7 +561,7 @@ def test_core_backup_and_restore_conserves_manual_ledger_reference_and_trial_ded
     with closing(
         sqlite3.connect(dr_root / "workstation" / "workstation.sqlite")
     ) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
         assert (
             conn.execute(
                 "SELECT COUNT(*) FROM ledger_event WHERE event_id = 'ev-dr-deposit'"
@@ -747,8 +747,8 @@ def test_deploy_macos_cli_modes_and_error_paths(
             missing_core_datasets=(),
             doctor_ok=True,
             doctor_failed_checks=(),
-            sqlite_versions={"workstation": 8},
-            max_supported_sqlite_versions={"workstation": 8},
+            sqlite_versions={"workstation": 9},
+            max_supported_sqlite_versions={"workstation": 9},
             errors=(),
         ),
     )
@@ -773,7 +773,7 @@ def test_deploy_macos_cli_modes_and_error_paths(
             doctor_ok=False,
             doctor_failed_checks=("integrity",),
             sqlite_versions={},
-            max_supported_sqlite_versions={"workstation": 8},
+            max_supported_sqlite_versions={"workstation": 9},
             errors=("missing core",),
         ),
     )
@@ -796,7 +796,7 @@ def test_deploy_macos_cli_modes_and_error_paths(
         readyz_ok=True,
         status_git_sha="abc123",
         scheduler_alive=True,
-        sqlite_versions={"workstation": 8},
+        sqlite_versions={"workstation": 9},
         completed_at="2026-12-24T00:00:00Z",
     )
     monkeypatch.setattr(
@@ -1155,7 +1155,7 @@ def test_macos_deploy_precheck_and_cutover_reject_historical_sqlite_versions(
         strict=False,
     )
     assert pre_real_doctor.sqlite_versions == {
-        "workstation": 8,
+        "workstation": 9,
         "reference": 3,
         "lake_catalog": 2,
     }
@@ -1192,7 +1192,7 @@ def test_macos_deploy_precheck_and_cutover_reject_historical_sqlite_versions(
                 "api_contract_sha256": "deadbeef",
                 "environment_lock_hash": "lock",
                 "max_supported_sqlite_versions": {
-                    "workstation": 8,
+                    "workstation": 9,
                     "reference": 3,
                     "lake_catalog": 2,
                 },

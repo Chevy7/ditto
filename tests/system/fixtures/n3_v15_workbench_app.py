@@ -1229,7 +1229,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 cost_bps=15.0,
                 question_type="crash_breadth",
                 regime_highlight="急跌",
-                validation_scope="all_crash_3of3",
+                validation_scope="all_target_regime",
                 ablated_months_json="[]",
                 observation_months_json='["2026-03","2026-05","2026-06"]',
                 active_month="2026-06",
@@ -1237,6 +1237,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 checked_at=D_END.isoformat(),
                 origin_snapshot_json=json.dumps(
                     {
+                        "rule_version": "regime_rule_v1",
                         "monthly_observations": [
                             {
                                 "month": "2026-03",
@@ -1256,7 +1257,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                                 "post_filter_ic": None,
                                 "regime": "急跌",
                             },
-                        ]
+                        ],
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),

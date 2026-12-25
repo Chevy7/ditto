@@ -67,7 +67,10 @@ export const instrumentKeys = {
 		clock
 			? ([...instrumentKeys.all, id, "etf-nav", range, clock] as const)
 			: ([...instrumentKeys.all, id, "etf-nav", range] as const),
-	profile: (id: string, range: CapitalProfileRange) => [...instrumentKeys.all, id, "capital-profile", range] as const,
+	profile: (id: string, range: CapitalProfileRange, clock?: QueryClockKey) =>
+		clock
+			? ([...instrumentKeys.all, id, "capital-profile", range, clock] as const)
+			: ([...instrumentKeys.all, id, "capital-profile", range] as const),
 	riskProfile: (
 		id: string,
 		windowDays: number,
@@ -132,9 +135,14 @@ export const instrumentQueries = {
 			queryFn: () => fetchEtfNav(id, range),
 			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 		}),
-	capitalProfile: (id: string, range: CapitalProfileRange, options?: { readonly enabled?: boolean | undefined }) =>
+	capitalProfile: (
+		id: string,
+		range: CapitalProfileRange,
+		clock?: QueryClockKey,
+		options?: { readonly enabled?: boolean | undefined },
+	) =>
 		queryOptions({
-			queryKey: instrumentKeys.profile(id, range),
+			queryKey: instrumentKeys.profile(id, range, clock),
 			queryFn: () => fetchCapitalProfile(parseInstrumentId(id), range),
 			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 		}),

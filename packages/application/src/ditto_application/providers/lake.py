@@ -1017,11 +1017,15 @@ class AppLakeProvider(Provider):
         self,
         factor_lab: FactorLabService,
         factor_combiner: FactorCombinerService,
+        lake_query: LakeQueryService,
+        reference_store: ReferenceStore,
     ) -> FactorLabApplicationService:
         """Provide application-boundary facade for Factor Lab HTTP routes."""
         return FactorLabApplicationService(
             factor_lab=factor_lab,
             factor_combiner=factor_combiner,
+            lake_query=lake_query,
+            reference_store=reference_store,
         )
 
     @provide

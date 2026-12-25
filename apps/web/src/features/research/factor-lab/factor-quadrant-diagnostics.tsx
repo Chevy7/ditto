@@ -140,7 +140,7 @@ export function FactorQuadrantDiagnostics({
 	observationMonth = null,
 	onObservationMonthChange,
 	autoFocusTargetMonth = null,
-	validationScope = "all_crash_3of3",
+	validationScope = "all_target_regime",
 	onValidationScopeChange,
 	ablationActive = false,
 	ablationResult = null,

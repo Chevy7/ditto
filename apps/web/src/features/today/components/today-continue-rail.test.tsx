@@ -142,7 +142,7 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "急跌",
-						validation_scope: "all_crash_3of3",
+						validation_scope: "all_target_regime",
 						ablated_months: [],
 						observation_months: ["2026-03", "2026-06", "2026-09"],
 						active_month: "2026-09",
@@ -150,6 +150,7 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 						checked_at: "2026-09-30",
 						origin_snapshot: {},
 						updated_at: "2026-09-30T15:30:00Z",
+						requires_reevaluation: false,
 						scope_evaluation: null,
 					},
 				]}

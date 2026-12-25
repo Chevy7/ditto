@@ -20,6 +20,7 @@ export interface FactorResearchQuestionsPanelProps {
 	readonly universeScope: string;
 	readonly startDate: string;
 	readonly endDate: string;
+	readonly costBps?: number | null | undefined;
 	readonly regimeHighlight: string | null;
 	readonly onRegimeHighlightChange: (regime: string | null) => void;
 	readonly observationMonth: string | null;
@@ -37,8 +38,8 @@ const VALIDATION_SCOPES: readonly {
 	readonly id: StudyValidationScopeLiteral;
 	readonly label: string;
 }[] = [
-	{ id: "all_crash_3of3", label: "全部急跌月 3 / 3" },
-	{ id: "failed_only_2of3", label: "仅验证失效月 2 / 3" },
+	{ id: "all_target_regime", label: "全部目标环境月" },
+	{ id: "failed_only", label: "仅验证失效月" },
 	{ id: "full", label: "全样本对照" },
 ];
 
@@ -63,6 +64,7 @@ export function FactorResearchQuestionsPanel({
 	universeScope,
 	startDate,
 	endDate,
+	costBps,
 	regimeHighlight,
 	onRegimeHighlightChange,
 	observationMonth,
@@ -90,9 +92,23 @@ export function FactorResearchQuestionsPanel({
 	);
 
 	const crashMonths = useMemo(() => {
-		const flagged = observations.filter((o) => o.meanIc < 0 || o.regime.includes("急跌"));
-		return flagged.length > 0 ? flagged : observations.slice(-3);
+		return observations.filter((o) => o.regime.includes("急跌") || o.regime.toLowerCase() === "crash");
 	}, [observations]);
+
+	const scopeDenominators = useMemo(() => {
+		const totalMonths = observations.length;
+		const undeterminedMonths = observations.filter((o) => o.regime === "未判定").length;
+		const targetLabel = regimeHighlight ?? "急跌";
+		const targetMonths = observations.filter((o) => o.regime === targetLabel);
+		const failedTargetCount = targetMonths.filter((o) => o.meanIc < 0).length;
+		return {
+			totalMonths,
+			undeterminedMonths,
+			targetCount: targetMonths.length,
+			failedTargetCount,
+			determinedCount: totalMonths - undeterminedMonths,
+		};
+	}, [observations, regimeHighlight]);
 
 	const ablationMutation = useMutation({
 		mutationFn: () =>
@@ -117,7 +133,7 @@ export function FactorResearchQuestionsPanel({
 				universe_scope: universeScope || "csi800",
 				start_date: startDate,
 				end_date: endDate,
-				cost_bps: 15,
+				cost_bps: costBps ?? 0,
 				question_type: ablationActive ? "concentration" : "crash_breadth",
 				regime_highlight: regimeHighlight,
 				validation_scope: validationScope,
@@ -128,10 +144,18 @@ export function FactorResearchQuestionsPanel({
 					meanRankIc: result.meanRankIc,
 					icIr: result.icIr,
 					latestDate: result.latestDate,
+					rule_version: observations.find((o) => o.ruleVersion)?.ruleVersion ?? null,
+					cost_basis: costBps != null ? "user_specified" : "unspecified",
 					monthly_observations: observations.map((obs) => ({
 						month: obs.ym,
 						raw_ic: obs.meanIc,
 						regime: obs.regime,
+						regime_reason: obs.regimeReason,
+						trading_days: obs.days,
+						benchmark_return: obs.benchmarkReturn,
+						benchmark_max_drawdown: obs.benchmarkMaxDrawdown,
+						q4_return: obs.q4Return,
+						q5_return: obs.q5Return,
 						post_filter_ic: null,
 					})),
 				},
@@ -142,7 +166,7 @@ export function FactorResearchQuestionsPanel({
 		},
 	});
 
-	// Build Q4/Q5 inversion zoom inset bars + difference bracket
+	// Build Q4/Q5 inversion zoom inset bars strictly from monthly observations or ablation (never copy full-sample annualReturn)
 	const q4Q5Inset = useMemo(() => {
 		const detected = ablationResult?.q4_q5_inversions[0];
 		if (detected) {
@@ -153,15 +177,18 @@ export function FactorResearchQuestionsPanel({
 				gapPp: detected.inversion_gap_pp,
 			};
 		}
-		const q4 = result.quantiles.find((q) => q.quantile === 4)?.annualReturn ?? 0;
-		const q5 = result.quantiles.find((q) => q.quantile === 5)?.annualReturn ?? 0;
-		return {
-			month: observationMonth ?? observations.at(-1)?.ym ?? "全样本",
-			q4Pct: Number((q4 * 100).toFixed(2)),
-			q5Pct: Number((q5 * 100).toFixed(2)),
-			gapPp: Number(((q4 - q5) * 100).toFixed(2)),
-		};
-	}, [ablationResult?.q4_q5_inversions, observationMonth, observations, result.quantiles]);
+		const activeObs =
+			(observationMonth ? observations.find((o) => o.ym === observationMonth) : observations.at(-1)) ?? null;
+		if (activeObs?.q4Return != null && activeObs?.q5Return != null) {
+			return {
+				month: activeObs.ym,
+				q4Pct: Number((activeObs.q4Return * 100).toFixed(2)),
+				q5Pct: Number((activeObs.q5Return * 100).toFixed(2)),
+				gapPp: Number(((activeObs.q4Return - activeObs.q5Return) * 100).toFixed(2)),
+			};
+		}
+		return null;
+	}, [ablationResult?.q4_q5_inversions, observationMonth, observations]);
 
 	const handleToggleAblation = () => {
 		if (ablationActive) {
@@ -221,22 +248,39 @@ export function FactorResearchQuestionsPanel({
 					{/* Axis 3: Validation Scope */}
 					<fieldset aria-label="轴三：验证纳入范围" className="inline-flex flex-wrap items-center gap-1 border-0 p-0">
 						<span className="font-medium text-(--text-secondary)">③ 验证范围：</span>
-						{VALIDATION_SCOPES.map((scope) => (
-							<button
-								key={scope.id}
-								type="button"
-								aria-pressed={validationScope === scope.id}
-								data-testid={`factor-axis-scope-${scope.id}`}
-								onClick={() => onValidationScopeChange(scope.id)}
-								className={`rounded-(--radius-2) border px-2 py-0.5 text-xs ${
-									validationScope === scope.id
-										? "border-(--brand-accent) bg-(--brand-accent-subtle) font-medium text-(--brand-accent)"
-										: "border-(--border-subtle) text-(--text-secondary)"
-								}`}
+						{VALIDATION_SCOPES.map((scope) => {
+							const ratioSuffix =
+								scope.id === "all_target_regime"
+									? ` (${scopeDenominators.targetCount}/${scopeDenominators.totalMonths})`
+									: scope.id === "failed_only"
+										? ` (${scopeDenominators.failedTargetCount}/${scopeDenominators.targetCount})`
+										: ` (${scopeDenominators.determinedCount}/${scopeDenominators.totalMonths})`;
+							return (
+								<button
+									key={scope.id}
+									type="button"
+									aria-pressed={validationScope === scope.id}
+									data-testid={`factor-axis-scope-${scope.id}`}
+									onClick={() => onValidationScopeChange(scope.id)}
+									className={`rounded-(--radius-2) border px-2 py-0.5 text-xs ${
+										validationScope === scope.id
+											? "border-(--brand-accent) bg-(--brand-accent-subtle) font-medium text-(--brand-accent)"
+											: "border-(--border-subtle) text-(--text-secondary)"
+									}`}
+								>
+									{scope.label}
+									{ratioSuffix}
+								</button>
+							);
+						})}
+						{scopeDenominators.undeterminedMonths > 0 && (
+							<span
+								data-testid="factor-undetermined-months-badge"
+								className="rounded-(--radius-2) border border-dashed border-(--border-default) px-1.5 py-0.5 font-data text-xs text-(--text-tertiary)"
 							>
-								{scope.label}
-							</button>
-						))}
+								待判 {scopeDenominators.undeterminedMonths} 月
+							</span>
+						)}
 					</fieldset>
 				</div>
 
@@ -325,32 +369,41 @@ export function FactorResearchQuestionsPanel({
 					data-testid="factor-q4q5-inversion-inset"
 					className="flex flex-col justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
 				>
-					<HoldingDecayZeroBars
-						title="问题 ② · Q4 / Q5 倒挂局部放大"
-						subtitle={`窗口 ${q4Q5Inset.month}`}
-						items={[
-							{
-								key: "Q4",
-								label: "Q4",
-								value: q4Q5Inset.q4Pct,
-								formattedValue: `${q4Q5Inset.q4Pct >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.q4Pct).toFixed(2)}%`,
-								emphasis: "accent",
-							},
-							{
-								key: "Q5",
-								label: "Q5",
-								value: q4Q5Inset.q5Pct,
-								formattedValue: `${q4Q5Inset.q5Pct >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.q5Pct).toFixed(2)}%`,
-								emphasis: q4Q5Inset.gapPp > 0 ? "warn" : "default",
-							},
-						]}
-						differenceBracket={{
-							fromKey: "Q4",
-							toKey: "Q5",
-							label: `Q4 − Q5 = ${q4Q5Inset.gapPp >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.gapPp).toFixed(2)} pp`,
-						}}
-						testId="factor-q4q5-zero-bars"
-					/>
+					{q4Q5Inset ? (
+						<HoldingDecayZeroBars
+							title="问题 ② · Q4 / Q5 倒挂局部放大"
+							subtitle={`窗口 ${q4Q5Inset.month}`}
+							items={[
+								{
+									key: "Q4",
+									label: "Q4",
+									value: q4Q5Inset.q4Pct,
+									formattedValue: `${q4Q5Inset.q4Pct >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.q4Pct).toFixed(2)}%`,
+									emphasis: "accent",
+								},
+								{
+									key: "Q5",
+									label: "Q5",
+									value: q4Q5Inset.q5Pct,
+									formattedValue: `${q4Q5Inset.q5Pct >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.q5Pct).toFixed(2)}%`,
+									emphasis: q4Q5Inset.gapPp > 0 ? "warn" : "default",
+								},
+							]}
+							differenceBracket={{
+								fromKey: "Q4",
+								toKey: "Q5",
+								label: `Q4 − Q5 = ${q4Q5Inset.gapPp >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.gapPp).toFixed(2)} pp`,
+							}}
+							testId="factor-q4q5-zero-bars"
+						/>
+					) : (
+						<div className="space-y-1">
+							<h4 className="font-semibold text-(--text-primary)">问题 ② · Q4 / Q5 倒挂局部放大</h4>
+							<p className="text-(--text-tertiary)">
+								当前观察月缺少独立的月度 Q4 / Q5 分组收益读数，暂不作倒挂判定（绝不将全期年化收益复制到单月）。
+							</p>
+						</div>
+					)}
 				</article>
 
 				{/* Q3: Top-2 Concentration Ablation Toggle */}

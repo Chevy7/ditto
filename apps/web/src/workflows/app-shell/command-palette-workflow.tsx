@@ -132,11 +132,12 @@ export function CommandPaletteWorkflow({
 					: (draft.active_month ?? matchedMonthQuery);
 				const shortMonth = targetMonth.slice(2);
 				const scopeLabel =
-					draft.validation_scope === "failed_only_2of3"
-						? "2 / 3"
-						: draft.validation_scope === "all_crash_3of3"
-							? "3 / 3"
-							: draft.validation_scope;
+					draft.scope_evaluation?.scope_ratio_label ??
+					(draft.validation_scope === "failed_only"
+						? "仅失效月"
+						: draft.validation_scope === "all_target_regime"
+							? "全部目标月"
+							: draft.validation_scope);
 				studyItems.push({
 					id: `study-${draft.study_id}-${targetMonth}`,
 					kind: "study",

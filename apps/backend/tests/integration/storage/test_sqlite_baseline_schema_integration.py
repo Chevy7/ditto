@@ -199,7 +199,7 @@ def test_single_step_baseline_creates_all_65_strict_tables_with_zero_rebuilds(
         finally:
             ws_conn.set_trace_callback(None)
 
-        assert read_sqlite_user_version(ws_conn) == 8
+        assert read_sqlite_user_version(ws_conn) == 9
         assert ws_conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert ws_conn.execute("PRAGMA synchronous").fetchone()[0] == 2
         assert ws_conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -274,7 +274,7 @@ def test_historical_versions_fail_closed_and_future_versions_rejected(
 ) -> None:
     """Historical versions fail closed via UnsupportedHistoricalSchemaVersionError."""
     # Workstation: 1..7 fail closed with zero backups & zero table mutations.
-    for old_ver in range(1, WORKSTATION_SCHEMA_VERSION):
+    for old_ver in range(1, WORKSTATION_BASELINE_VERSION):
         ws_dir = tmp_path / f"ws_v{old_ver}"
         ws_dir.mkdir(parents=True)
         ws_db = ws_dir / "workstation.sqlite"
@@ -287,17 +287,17 @@ def test_historical_versions_fail_closed_and_future_versions_rejected(
             with pytest.raises(UnsupportedHistoricalSchemaVersionError) as exc_info:
                 initialize_workstation_storage(pool)
             assert exc_info.value.current_version == old_ver
-            assert exc_info.value.required_version == WORKSTATION_SCHEMA_VERSION
+            assert exc_info.value.required_version == WORKSTATION_BASELINE_VERSION
             assert read_sqlite_user_version(pool.get_connection()) == old_ver
             assert not (ws_dir / "pre_migration_backups").exists()
         finally:
             pool.close_all()
 
-    # Workstation future version 9 fails closed.
-    ws_future = tmp_path / "ws_v9" / "workstation.sqlite"
+    # Workstation future version 10 fails closed.
+    ws_future = tmp_path / "ws_v10" / "workstation.sqlite"
     ws_future.parent.mkdir(parents=True)
     with closing(sqlite3.connect(ws_future)) as conn:
-        conn.execute("PRAGMA user_version = 9")
+        conn.execute("PRAGMA user_version = 10")
         conn.commit()
     pool_future = SQLitePool(str(ws_future))
     try:
@@ -451,7 +451,7 @@ def test_reopen_noop_core_backup_restore_doctor_and_pre_migration_backup(
     restored_pool = SQLitePool(str(dst_root / "workstation" / "workstation.sqlite"))
     try:
         initialize_workstation_storage(restored_pool)
-        assert restored_pool.user_version() == 8
+        assert restored_pool.user_version() == 9
         r_journal = SqliteAccountEventJournal(
             SQLiteClient(restored_pool), ensure_schema=False
         )
@@ -480,35 +480,40 @@ def test_workstation_baseline_supports_future_v8_to_v9_upgrade_with_online_backu
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """G1 forward compatibility: v8 -> v9 takes pre-migration backup & applies v9."""
+    """G1 forward compatibility: v9 -> v10 takes pre-migration backup & applies v10."""
     ws_path = tmp_path / "workstation" / "workstation.sqlite"
     ws_path.parent.mkdir(parents=True)
 
     pool = SQLitePool(str(ws_path), synchronous="FULL")
     try:
         initialize_workstation_storage(pool)
-        assert pool.user_version() == 8
+        assert pool.user_version() == 9
 
-        v9 = SQLiteMigration(
-            version=9,
-            name="future_probe_v9",
+        v10 = SQLiteMigration(
+            version=10,
+            name="future_probe_v10",
             sql="ALTER TABLE workstation_maintenance_marker ADD COLUMN note TEXT;",
         )
         monkeypatch.setattr(
             ws_storage_mod,
             "workstation_sqlite_migrations",
-            lambda: (*workstation_sqlite_migrations(), v9),
+            lambda: (*workstation_sqlite_migrations(), v10),
+        )
+        monkeypatch.setattr(
+            ws_storage_mod,
+            "workstation_fresh_baseline_migration",
+            lambda: None,
         )
         initialize_workstation_storage(pool)
-        assert pool.user_version() == 9
+        assert pool.user_version() == 10
 
         backups = sorted(
             (ws_path.parent / "pre_migration_backups").glob(
-                "workstation_v8_to_v9_*.sqlite"
+                "workstation_v9_to_v10_*.sqlite"
             )
         )
         assert len(backups) == 1
-        assert read_sqlite_user_version(backups[0]) == 8
+        assert read_sqlite_user_version(backups[0]) == 9
         cols = {
             str(r[1])
             for r in pool.get_connection()
@@ -522,13 +527,8 @@ def test_workstation_baseline_supports_future_v8_to_v9_upgrade_with_online_backu
 
 def test_retired_migration_modules_cli_removed_and_versions_aligned() -> None:
     """Retired modules raise missing spec, CLI drops 3 commands, versions align."""
-    assert (
-        TARGET_WORKSTATION_VERSION
-        == WORKSTATION_SCHEMA_VERSION
-        == BASELINE_WORKSTATION_VERSION
-        == WORKSTATION_BASELINE_VERSION
-        == 8
-    )
+    assert TARGET_WORKSTATION_VERSION == WORKSTATION_SCHEMA_VERSION == 9
+    assert BASELINE_WORKSTATION_VERSION == WORKSTATION_BASELINE_VERSION == 8
     assert (
         TARGET_REFERENCE_VERSION
         == REFERENCE_SCHEMA_VERSION
@@ -542,7 +542,7 @@ def test_retired_migration_modules_cli_removed_and_versions_aligned() -> None:
         == 2
     )
     assert CURRENT_SUPPORTED_SQLITE_VERSIONS == {
-        "workstation": 8,
+        "workstation": 9,
         "reference": 3,
         "lake_catalog": 2,
     }
@@ -683,7 +683,7 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
         monkeypatch.delenv(var, raising=False)
     ro_container = make_app_container(read_only_workstation=True)
     try:
-        assert ro_container.get(WorkstationDatabase).pool.user_version() == 8
+        assert ro_container.get(WorkstationDatabase).pool.user_version() == 9
     finally:
         ro_container.close()
 
@@ -717,8 +717,8 @@ def test_readonly_stores_and_research_client_fail_closed_on_wrong_versions(
         assert exc_sdk.value.current_version == 7
     assert bad_ws.read_bytes() == ws_before
 
-    # Future v9 and uninitialized v0 workstation DB rejected by open_research_client.
-    for ws_ver in (9, 0):
+    # Future v10 and uninitialized v0 workstation DB rejected by open_research_client.
+    for ws_ver in (10, 0):
         ws_err_root = tmp_path / f"ws_sdk_v{ws_ver}"
         ReferenceStore(ws_err_root)
         LakeCatalogStore(ws_err_root)

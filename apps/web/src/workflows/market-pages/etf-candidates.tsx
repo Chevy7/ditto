@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ContextSection } from "@/components/domain/context-section";
 import { type ETFField, type ETFTracking, instrumentQueries } from "@/features/instruments";
+import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 
 const FIELD_LABELS = [
 	["tracking_index", "跟踪指数"],
@@ -62,16 +64,40 @@ function TrackingValue({ tracking }: { readonly tracking: ETFTracking | null }) 
 }
 
 export function ETFCandidates() {
-	const today = new Date().toISOString().slice(0, 10);
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	const liveDate = useQueryClockStore((s) => s.liveDate);
+	const livePhase = useQueryClockStore((s) => s.livePhase);
+	const resolvedClockDate =
+		clockMode === "historical"
+			? (clockAsOfDate ?? shanghaiTodayIso())
+			: (liveDate ?? clockAsOfDate ?? shanghaiTodayIso());
+	const resolvedCutoffTime =
+		(clockMode === "historical" ? clockPhase : livePhase) === "PRE_OPEN" ? "09:00:00" : "23:59:59";
 	const params = new URLSearchParams(window.location.search);
-	const [asof, setAsof] = useState(params.get("etfAsof") ?? today);
-	const [cutoff, setCutoff] = useState(params.get("etfCutoff") ?? `${today}T23:59:59`);
+	const urlAsof = params.get("etfAsof");
+	const urlCutoff = params.get("etfCutoff");
+	const [asof, setAsof] = useState(urlAsof ?? resolvedClockDate);
+	const [asofDirty, setAsofDirty] = useState(Boolean(urlAsof));
+	const [cutoff, setCutoff] = useState(urlCutoff ?? `${resolvedClockDate}T${resolvedCutoffTime}`);
+	const [cutoffDirty, setCutoffDirty] = useState(Boolean(urlCutoff));
+	useEffect(() => {
+		if (!asofDirty) {
+			setAsof(resolvedClockDate);
+		}
+		if (!cutoffDirty) {
+			setCutoff(`${resolvedClockDate}T${resolvedCutoffTime}`);
+		}
+	}, [asofDirty, cutoffDirty, resolvedClockDate, resolvedCutoffTime]);
 	const [snapshot, setSnapshot] = useState(params.get("etfSnapshot") ?? "");
 	const [exposure, setExposure] = useState("");
 	const [assetExposure, setAssetExposure] = useState("");
 	const [search, setSearch] = useState("");
 	const [sortField, setSortField] = useState("ticker");
-	const cutoffDate = new Date(cutoff);
+	// Anchor naive datetime-local cutoffs to Asia/Shanghai (+08:00), never browser local TZ.
+	const hasExplicitTz = /(?:Z|[+-]\d{2}:\d{2})$/i.test(cutoff);
+	const cutoffDate = new Date(cutoff && !hasExplicitTz ? `${cutoff}+08:00` : cutoff);
 	const cutoffUTC = Number.isNaN(cutoffDate.getTime()) ? "" : `${cutoffDate.toISOString().slice(0, 19)}Z`;
 	const snapshots = useQuery(instrumentQueries.etfReferenceSnapshots(cutoffUTC));
 	const candidates = useQuery(
@@ -118,7 +144,15 @@ export function ETFCandidates() {
 				<div className="flex flex-wrap gap-3">
 					<label>
 						研究日期{" "}
-						<input aria-label="研究日期" type="date" value={asof} onChange={(event) => setAsof(event.target.value)} />
+						<input
+							aria-label="研究日期"
+							type="date"
+							value={asof}
+							onChange={(event) => {
+								setAsofDirty(true);
+								setAsof(event.target.value);
+							}}
+						/>
 					</label>
 					<label>
 						知识截止{" "}
@@ -126,7 +160,10 @@ export function ETFCandidates() {
 							aria-label="知识截止"
 							type="datetime-local"
 							value={cutoff}
-							onChange={(event) => setCutoff(event.target.value)}
+							onChange={(event) => {
+								setCutoffDirty(true);
+								setCutoff(event.target.value);
+							}}
 						/>
 					</label>
 					<label>

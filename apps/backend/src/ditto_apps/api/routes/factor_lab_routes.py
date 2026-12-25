@@ -54,6 +54,41 @@ from ditto_apps.models.factor_lab import (
     TradableMaskSummaryResponse,
 )
 
+
+def _is_next_month(prev_ym: str, curr_ym: str) -> bool:
+    py, pm = int(prev_ym[:4]), int(prev_ym[5:7])
+    cy, cm = int(curr_ym[:4]), int(curr_ym[5:7])
+    expected_y, expected_m = (py + 1, 1) if pm == 12 else (py, pm + 1)
+    return cy == expected_y and cm == expected_m
+
+
+def _compute_monthly_returns(
+    dates: list[str] | tuple[str, ...],
+    nav_series: list[float | None] | tuple[float | None, ...] | None,
+) -> dict[str, float]:
+    if not dates or not nav_series or len(nav_series) != len(dates):
+        return {}
+    last_by_ym: dict[str, float] = {}
+    for d_iso, nav_v in zip(dates, nav_series, strict=True):
+        if nav_v is not None:
+            last_by_ym[d_iso[:7]] = nav_v
+    monthly: dict[str, float] = {}
+    prev_ym: str | None = None
+    prev_nav: float | None = None
+    for ym in sorted(last_by_ym):
+        cur = last_by_ym[ym]
+        if (
+            prev_ym is not None
+            and prev_nav is not None
+            and prev_nav > 0.0
+            and _is_next_month(prev_ym, ym)
+        ):
+            monthly[ym] = round(cur / prev_nav - 1.0, 8)
+        prev_ym = ym
+        prev_nav = cur
+    return monthly
+
+
 router = APIRouter(prefix="/research/factors", tags=["research"])
 library_router = APIRouter(prefix="/research", tags=["research"])
 
@@ -127,8 +162,46 @@ async def evaluate_factor_expression(
         regime_dimension=body.regime_dimension,
     )
     out = await asyncio.to_thread(service.evaluate, req)
+    bench_code = (body.benchmark_code or "000300.SH").strip() or "000300.SH"
+    monthly_regimes = await asyncio.to_thread(
+        service.compute_monthly_regimes,
+        clock=clock,
+        start_date=body.start_date,
+        end_date=body.end_date,
+        benchmark_code=bench_code,
+    )
 
     d = out.diagnostics
+    month_q4 = _compute_monthly_returns(d.dates, d.quantile_nav.get(4))
+    month_q5 = _compute_monthly_returns(d.dates, d.quantile_nav.get(5))
+
+    enriched_monthly = []
+    for m in d.monthly_ic:
+        ym = f"{m.year:04d}-{m.month:02d}"
+        reg = monthly_regimes.get(ym)
+        enriched_monthly.append(
+            MonthlyIcPointResponse(
+                year=m.year,
+                month=m.month,
+                mean_ic=m.mean_ic,
+                days=m.days,
+                benchmark_code=reg.benchmark_code if reg is not None else bench_code,
+                rule_version=reg.rule_version if reg is not None else None,
+                regime=reg.regime if reg is not None else "undetermined",
+                regime_reason=(
+                    reg.regime_reason
+                    if reg is not None
+                    else "缺少独立宽基基准序列, 环境未判定"
+                ),
+                benchmark_return=reg.benchmark_return if reg is not None else None,
+                benchmark_max_drawdown=(
+                    reg.benchmark_max_drawdown if reg is not None else None
+                ),
+                q4_return=month_q4.get(ym),
+                q5_return=month_q5.get(ym),
+            )
+        )
+
     return APIResponse(
         data=FactorEvaluateResponse(
             expression=out.expression,
@@ -157,9 +230,7 @@ async def evaluate_factor_expression(
             ic_series=tuple(
                 RollingIrPointResponse.model_validate(p) for p in d.ic_series
             ),
-            monthly_ic=tuple(
-                MonthlyIcPointResponse.model_validate(m) for m in d.monthly_ic
-            ),
+            monthly_ic=tuple(enriched_monthly),
             quantile_nav={str(k): v for k, v in d.quantile_nav.items()},
             long_only_excess_nav=d.long_only_excess_nav,
             long_only_net_excess_nav=d.long_only_net_excess_nav,

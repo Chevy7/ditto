@@ -818,15 +818,31 @@ def test_n3c_research_workspace_and_divergence_http(
                 "cost_bps": 15.0,
                 "question_type": "crash_breadth",
                 "regime_highlight": "crash",
-                "validation_scope": "all_crash_3of3",
+                "validation_scope": "all_target_regime",
                 "observation_months": ["2026-03", "2026-06", "2026-09"],
                 "active_month": "2026-09",
                 "origin_snapshot": {
+                    "rule_version": "regime_rule_v1",
                     "monthly_observations": [
-                        {"month": "2026-03", "raw_ic": -0.09, "post_filter_ic": 0.01},
-                        {"month": "2026-06", "raw_ic": -0.04, "post_filter_ic": None},
-                        {"month": "2026-09", "raw_ic": 0.10, "post_filter_ic": 0.12},
-                    ]
+                        {
+                            "month": "2026-03",
+                            "raw_ic": -0.09,
+                            "post_filter_ic": 0.01,
+                            "regime": "crash",
+                        },
+                        {
+                            "month": "2026-06",
+                            "raw_ic": -0.04,
+                            "post_filter_ic": None,
+                            "regime": "crash",
+                        },
+                        {
+                            "month": "2026-09",
+                            "raw_ic": 0.10,
+                            "post_filter_ic": 0.12,
+                            "regime": "crash",
+                        },
+                    ],
                 },
             },
         )
@@ -835,7 +851,7 @@ def test_n3c_research_workspace_and_divergence_http(
 
         up_r = client.put(
             f"/api/v1/research/study-drafts/{study_id}",
-            json={"validation_scope": "failed_only_2of3"},
+            json={"validation_scope": "failed_only"},
         )
         assert up_r.status_code == 200, up_r.text
         scope_eval = up_r.json()["data"]["scope_evaluation"]

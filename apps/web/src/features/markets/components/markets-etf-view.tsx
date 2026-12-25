@@ -61,7 +61,6 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 							params={{ id: String(row.instrument_id) }}
 							search={{
 								tab: "chart",
-								...(row.trade_date ? { observeDate: row.trade_date } : {}),
 							}}
 							className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 						>
@@ -273,13 +272,11 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 						})
 					}
 					onEnterRow={(row) => {
-						const observeDate = row.trade_date ?? data?.trade_date ?? undefined;
 						void navigate({
 							to: "/instruments/$id",
 							params: { id: String(row.instrument_id) },
 							search: {
 								tab: "chart",
-								...(observeDate ? { observeDate } : {}),
 							},
 						});
 					}}

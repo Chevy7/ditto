@@ -85,7 +85,15 @@ __all__ = [
 ]
 
 _SHORT_MONTH_RE = re.compile(r"^(\d{2})-(\d{2})$")
-_FULL_MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_FULL_MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+def _parse_finite_float(raw: object) -> float | None:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        parsed = float(raw)
+        if math.isfinite(parsed):
+            return parsed
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +118,7 @@ class ResearchStudyDraftView:
     origin_snapshot: dict[str, object]
     updated_at: datetime
     scope_evaluation: StudyValidationScopeEvaluation | None
+    requires_reevaluation: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,36 +425,77 @@ def _extract_study_observations(
             continue
         rec = cast(Mapping[str, object], item)
         month = rec.get("month")
-        raw_ic = rec.get("raw_ic")
-        if not isinstance(month, str) or not isinstance(raw_ic, (int, float)):
+        if not isinstance(month, str) or not month.strip():
             continue
-        post_raw = rec.get("post_filter_ic")
-        post_ic = (
-            float(post_raw)
-            if isinstance(post_raw, (int, float)) and not isinstance(post_raw, bool)
-            else None
-        )
-        q4_raw = rec.get("q4_return")
-        q5_raw = rec.get("q5_return")
+        raw_ic = _parse_finite_float(rec.get("raw_ic"))
+        post_ic = _parse_finite_float(rec.get("post_filter_ic"))
+        td_raw = rec.get("trading_days")
         obs.append(
             StudyMonthObservationInput(
-                month=month,
-                raw_ic=float(raw_ic),
+                month=month.strip(),
+                raw_ic=raw_ic,
                 post_filter_ic=post_ic,
                 regime=str(rec["regime"]) if rec.get("regime") is not None else None,
-                q4_return=(
-                    float(q4_raw)
-                    if isinstance(q4_raw, (int, float)) and not isinstance(q4_raw, bool)
+                regime_reason=(
+                    str(rec["regime_reason"])
+                    if rec.get("regime_reason") is not None
                     else None
                 ),
-                q5_return=(
-                    float(q5_raw)
-                    if isinstance(q5_raw, (int, float)) and not isinstance(q5_raw, bool)
+                trading_days=(
+                    int(td_raw)
+                    if isinstance(td_raw, int) and not isinstance(td_raw, bool)
                     else None
                 ),
+                benchmark_return=_parse_finite_float(rec.get("benchmark_return")),
+                benchmark_max_drawdown=_parse_finite_float(
+                    rec.get("benchmark_max_drawdown")
+                ),
+                q4_return=_parse_finite_float(rec.get("q4_return")),
+                q5_return=_parse_finite_float(rec.get("q5_return")),
             )
         )
     return tuple(obs)
+
+
+def _validate_study_snapshot_observations(
+    origin_snapshot: Mapping[str, object],
+) -> None:
+    """Reject duplicate or malformed monthly observation rows on write."""
+    raw_dir = origin_snapshot.get("direction_sign")
+    if raw_dir is not None and (isinstance(raw_dir, bool) or raw_dir not in (1, -1)):
+        raise AppValidationError(
+            f"origin_snapshot.direction_sign must be 1 or -1, got {raw_dir!r}",
+            error_code="STUDY_DRAFT_INVALID",
+        )
+    raw_list = origin_snapshot.get("monthly_observations")
+    if raw_list is None:
+        return
+    if not isinstance(raw_list, list):
+        raise AppValidationError(
+            "origin_snapshot.monthly_observations must be a list",
+            error_code="STUDY_DRAFT_INVALID",
+        )
+    seen: set[str] = set()
+    for item in cast(list[object], raw_list):
+        if not isinstance(item, Mapping):
+            raise AppValidationError(
+                "origin_snapshot.monthly_observations entries must be objects",
+                error_code="STUDY_DRAFT_INVALID",
+            )
+        rec = cast(Mapping[str, object], item)
+        month = rec.get("month")
+        if not isinstance(month, str) or not _FULL_MONTH_RE.match(month.strip()):
+            raise AppValidationError(
+                f"invalid monthly_observations month: {month!r}",
+                error_code="STUDY_DRAFT_INVALID",
+            )
+        norm_m = month.strip()
+        if norm_m in seen:
+            raise AppValidationError(
+                f"duplicate observation month rejected: {norm_m}",
+                error_code="STUDY_DRAFT_INVALID",
+            )
+        seen.add(norm_m)
 
 
 def _serialize_bars(bars: Sequence[BlindReplayBar]) -> str:
@@ -742,12 +792,33 @@ class ResearchWorkspaceService:
         obs_months = _loads_str_tuple(record.observation_months_json)
         snapshot = _loads_dict(record.origin_snapshot_json)
         obs_inputs = _extract_study_observations(snapshot)
+        raw_dir = snapshot.get("direction_sign")
+        if raw_dir is None or (raw_dir == 1 and not isinstance(raw_dir, bool)):
+            direction_sign = 1
+        elif raw_dir == -1 and not isinstance(raw_dir, bool):
+            direction_sign = -1
+        else:
+            raise AppValidationError(
+                f"invalid direction_sign in study draft {record.study_id}: {raw_dir!r}",
+                error_code="STUDY_DRAFT_INVALID",
+            )
+        raw_rule_ver = snapshot.get("rule_version")
+        rule_version = (
+            raw_rule_ver.strip()
+            if isinstance(raw_rule_ver, str) and raw_rule_ver.strip()
+            else None
+        )
+        requires_reevaluation = rule_version is None
+        raw_target_regime = record.regime_highlight or "crash"
         try:
             scope_eval = (
                 evaluate_study_validation_scope(
                     obs_inputs,
                     validation_scope=record.validation_scope,
                     ablated_months=ablated,
+                    target_regime=raw_target_regime,
+                    direction_sign=direction_sign,
+                    rule_version=rule_version,
                 )
                 if obs_inputs
                 else None
@@ -776,6 +847,7 @@ class ResearchWorkspaceService:
             origin_snapshot=snapshot,
             updated_at=record.updated_at,
             scope_evaluation=scope_eval,
+            requires_reevaluation=requires_reevaluation,
         )
 
     def list_study_drafts(
@@ -813,6 +885,8 @@ class ResearchWorkspaceService:
             raise AppCommandError(
                 "formula must be non-empty", code="STUDY_DRAFT_INVALID"
             )
+        if command.origin_snapshot:
+            _validate_study_snapshot_observations(command.origin_snapshot)
         study_id = (command.study_id or f"study:{uuid4().hex[:16]}").strip()
         rec = ResearchStudyDraftRecord(
             study_id=study_id,
@@ -845,6 +919,16 @@ class ResearchWorkspaceService:
         existing = self._store.get_study_draft(study_id)
         if existing is None:
             raise AppNotFoundError(f"research study draft not found: {study_id}")
+        existing_snap = _loads_dict(existing.origin_snapshot_json)
+        existing_rule_ver = existing_snap.get("rule_version")
+        if not isinstance(existing_rule_ver, str) or not existing_rule_ver.strip():
+            raise AppConflictError(
+                f"study draft {study_id} lacks rule provenance and is read-only "
+                "until re-evaluated as a new draft under regime_rule_v1",
+                code="STUDY_DRAFT_REEVALUATION_REQUIRED",
+            )
+        if command.origin_snapshot is not None:
+            _validate_study_snapshot_observations(command.origin_snapshot)
         updated = ResearchStudyDraftRecord(
             study_id=existing.study_id,
             preset_key=existing.preset_key,

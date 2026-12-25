@@ -21,8 +21,8 @@ export interface StrategyStudyDraftPanelProps {
 }
 
 export const STUDY_SCOPE_LABELS: Readonly<Record<StudyValidationScopeLiteral, string>> = {
-	all_crash_3of3: "全部急跌月 3 / 3",
-	failed_only_2of3: "仅验证失效月 2 / 3",
+	all_target_regime: "全部目标环境月",
+	failed_only: "仅验证失效月",
 	inversion_pair: "Q4 / Q5 倒挂对照",
 	full: "全样本对照",
 };
@@ -33,10 +33,10 @@ function formatSignedIc(value: number): string {
 }
 
 /**
- * Persisted Research Study Drafts & 3/3 vs 2/3 Validation Scope Evaluator inside Strategy Studio (US 21):
- * - Toggling to `failed_only_2of3` keeps positive months in-place labeled `本次未纳入 · 原读数为正`
+ * Persisted Research Study Drafts & Dynamic Validation Scope Evaluator inside Strategy Studio (US 21):
+ * - Toggling to `failed_only` keeps positive & zero-IC months in-place with explicit exclusion reasons
  * - Null `post_filter_ic` strictly renders `待对照` (NEVER `0`)
- * - Allows persisting distinct 3/3 and 2/3 study draft identities in SQLite
+ * - Allows persisting distinct study draft identities in SQLite
  */
 export function StrategyStudyDraftPanel({
 	strategyName,
@@ -86,13 +86,13 @@ export function StrategyStudyDraftPanel({
 				universe_scope: activeDraft?.universe_scope ?? "csi800",
 				start_date: activeDraft?.start_date ?? startDate,
 				end_date: activeDraft?.end_date ?? endDate,
-				cost_bps: activeDraft?.cost_bps ?? 15,
+				cost_bps: activeDraft?.cost_bps ?? 0,
 				question_type: activeDraft?.question_type ?? "crash_breadth",
 				regime_highlight: activeDraft?.regime_highlight ?? "急跌",
 				validation_scope: scope,
 				ablated_months: activeDraft ? [...activeDraft.ablated_months] : [],
-				observation_months: activeDraft ? [...activeDraft.observation_months] : ["2026-03", "2026-06", "2026-09"],
-				active_month: activeMonth ?? activeDraft?.active_month ?? "2026-09",
+				observation_months: activeDraft ? [...activeDraft.observation_months] : [],
+				active_month: activeMonth ?? activeDraft?.active_month ?? null,
 				...(activeDraft?.origin_snapshot ? { origin_snapshot: activeDraft.origin_snapshot } : {}),
 			}),
 		onSuccess: (created) => {
@@ -119,6 +119,38 @@ export function StrategyStudyDraftPanel({
 								className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent)"
 							>
 								{scopeEval?.scope_ratio_label ?? STUDY_SCOPE_LABELS[activeDraft.validation_scope]}
+							</span>
+						)}
+						{scopeEval && (
+							<>
+								<span
+									data-testid="study-scope-coverage-badge"
+									className="rounded-(--radius-2) border border-(--border-subtle) px-2 py-0.5 font-data text-xs text-(--text-secondary)"
+								>
+									环境覆盖 {scopeEval.coverage_ratio_label}
+								</span>
+								<span
+									data-testid="study-scope-paired-badge"
+									className="rounded-(--radius-2) border border-(--border-subtle) px-2 py-0.5 font-data text-xs text-(--text-secondary)"
+								>
+									配对对照 {scopeEval.paired_ratio_label}
+								</span>
+								{scopeEval.is_empty_scope && (
+									<span
+										data-testid="study-scope-empty-badge"
+										className="rounded-(--radius-2) border border-dashed border-(--border-default) px-2 py-0.5 text-xs text-(--text-tertiary)"
+									>
+										已知空集
+									</span>
+								)}
+							</>
+						)}
+						{activeDraft?.requires_reevaluation && (
+							<span
+								data-testid="study-draft-reevaluation-badge"
+								className="rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs text-(--text-warning)"
+							>
+								旧规则无来源 · 只读待重评
 							</span>
 						)}
 					</div>
@@ -152,7 +184,7 @@ export function StrategyStudyDraftPanel({
 						disabled={saveAsDistinctDraftMutation.isPending}
 						onClick={() =>
 							saveAsDistinctDraftMutation.mutate(
-								activeDraft?.validation_scope === "all_crash_3of3" ? "failed_only_2of3" : "all_crash_3of3",
+								activeDraft?.validation_scope === "all_target_regime" ? "failed_only" : "all_target_regime",
 							)
 						}
 					>
@@ -172,9 +204,9 @@ export function StrategyStudyDraftPanel({
 						type="button"
 						size="xs"
 						data-testid="study-draft-create-initial"
-						onClick={() => saveAsDistinctDraftMutation.mutate("all_crash_3of3")}
+						onClick={() => saveAsDistinctDraftMutation.mutate("all_target_regime")}
 					>
-						新建 3/3 研究草稿
+						新建研究草稿
 					</Button>
 				</div>
 			) : (
@@ -183,8 +215,8 @@ export function StrategyStudyDraftPanel({
 						<div className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-default)">
 							{(
 								[
-									{ id: "all_crash_3of3", label: "全部急跌月 3 / 3" },
-									{ id: "failed_only_2of3", label: "仅验证失效月 2 / 3" },
+									{ id: "all_target_regime", label: "全部目标环境月" },
+									{ id: "failed_only", label: "仅验证失效月" },
 								] as const
 							).map((opt) => {
 								const isSelected = activeDraft.validation_scope === opt.id;
@@ -194,7 +226,7 @@ export function StrategyStudyDraftPanel({
 										type="button"
 										aria-pressed={isSelected}
 										data-testid={`study-scope-toggle-${opt.id}`}
-										disabled={updateScopeMutation.isPending}
+										disabled={updateScopeMutation.isPending || activeDraft.requires_reevaluation}
 										onClick={() => updateScopeMutation.mutate({ studyId: activeDraft.study_id, scope: opt.id })}
 										className={`px-2.5 py-1 text-xs font-medium transition-colors ${
 											isSelected
@@ -231,12 +263,21 @@ export function StrategyStudyDraftPanel({
 						</div>
 					</div>
 
-					{activeDraft.validation_scope === "failed_only_2of3" && (
+					{activeDraft.validation_scope === "failed_only" && (
 						<p
 							data-testid="study-scope-narrowed-note"
 							className="rounded-(--radius-3) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
 						>
-							结论适用范围已收窄：仅基于失效急跌月评估（2 / 3），原正例月保留在表内作诚实对照而不计入均值。
+							结论适用范围已收窄：仅基于失效目标环境月评估（
+							{scopeEval?.scope_ratio_label ?? "—"}），原正例与零值月保留在表内作诚实对照而不计入均值。
+						</p>
+					)}
+					{activeDraft.requires_reevaluation && (
+						<p
+							data-testid="study-draft-readonly-notice"
+							className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) px-2.5 py-1.5 text-xs text-(--text-secondary)"
+						>
+							该草稿源自旧规则且缺基准判定依据，当前仅支持只读查看；请重新评估生成带规则版本的新草稿。
 						</p>
 					)}
 
@@ -264,7 +305,9 @@ export function StrategyStudyDraftPanel({
 										>
 											<td className="px-2.5 py-1.5 font-medium text-(--text-primary)">{row.month}</td>
 											<td className="px-2 py-1.5 font-sans">{row.regime ?? "—"}</td>
-											<td className="px-2 py-1.5 text-right">{formatSignedIc(row.raw_ic)}</td>
+											<td className="px-2 py-1.5 text-right">
+												{row.raw_ic === null ? "—" : formatSignedIc(row.raw_ic)}
+											</td>
 											<td className="px-2 py-1.5 text-right">
 												{row.post_filter_ic === null ? (
 													<span className="font-sans text-(--text-tertiary)">待对照</span>

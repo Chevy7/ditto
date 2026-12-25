@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -76,6 +77,9 @@ class _ActiveStrategyStorePort(Protocol):
 type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
 
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
+_DAILY_CUTOFF_TIME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^([01]\d|2[0-3]):([0-5]\d)$"
+)
 _A_SHARE_CLOSE_HOUR: Final[int] = 15
 FRED_STALENESS_THRESHOLDS_DAYS: Final[dict[str, int]] = {
     "daily": 7,
@@ -109,6 +113,7 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "eq_bar_daily",
             "etf_bar_daily",
             "idx_bar_daily",
+            "rate_cn_yield_daily",
             "macro_cn_indicator_vintages",
         ),
     ),
@@ -141,6 +146,7 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "eq_valuation_daily",
             "etf_bar_daily",
             "idx_bar_daily",
+            "rate_cn_yield_daily",
             "fin_metric_vintages",
         ),
     ),
@@ -152,6 +158,7 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "etf_bar_daily",
             "idx_bar_daily",
             "idx_valuation_daily",
+            "rate_cn_yield_daily",
             "macro_cn_indicator_vintages",
         ),
     ),
@@ -238,6 +245,10 @@ class WaveHealthSummary:
     ready_datasets: int
     total_datasets: int
     failed_datasets: tuple[str, ...]
+    expected_business_date: date | None = None
+    cutoff_status: Literal[
+        "pending_window", "ready", "caught_up", "overdue", "unknown"
+    ] = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +351,10 @@ class SystemDataHealthView:
     anomaly_tickers: Mapping[int, str] = field(default_factory=dict)
     ingestion_telemetry: IngestionTelemetryView | None = None
     strategy_gate_decisions: tuple[PerStrategyGateDecision, ...] = ()
+    blocking_unresolved_count: int = 0
+    total_unresolved_count: int = 0
+    returned_sample_count: int = 0
+    sample_limit: int = 100
 
 
 def _is_populated_watermark(wm: DatasetWatermarkRow | None) -> bool:
@@ -607,11 +622,77 @@ class SystemDataHealthQueryService:
                 flagged.append(row)
         return tuple(flagged)
 
+    def _resolve_wave_cutoff(
+        self,
+        *,
+        wave_name: str,
+        schedule_time_shanghai: str,
+        now_shanghai: datetime | None,
+        anchor_date: date | None,
+        dataset_keys: tuple[str, ...],
+        watermarks_by_key: dict[str, DatasetWatermarkRow],
+        last_run_at: str | None,
+    ) -> tuple[
+        date | None,
+        Literal["pending_window", "ready", "caught_up", "overdue", "unknown"],
+    ]:
+        if now_shanghai is None or anchor_date is None:
+            return None, "unknown"
+        expected_date = anchor_date
+        if wave_name == "wave4":
+            try:
+                expected_date = self._reference_store.prev_trading_day(anchor_date)
+            except LookupError:
+                return None, "unknown"
+        all_caught_up = all(
+            (wm := watermarks_by_key.get(ds)) is not None
+            and wm.status in {"ready", "optional_skip"}
+            and wm.latest_business_date is not None
+            and wm.latest_business_date >= expected_date
+            for ds in dataset_keys
+        )
+        time_match = _DAILY_CUTOFF_TIME_RE.fullmatch(schedule_time_shanghai.strip())
+        if time_match is None:
+            return expected_date, "ready" if all_caught_up else "unknown"
+        cutoff_hour, cutoff_minute = int(time_match.group(1)), int(time_match.group(2))
+        tz = now_shanghai.tzinfo
+        if tz is None:
+            now_aware = now_shanghai.replace(tzinfo=_SHANGHAI_TZ)
+        else:
+            now_aware = now_shanghai
+        cutoff_dt = datetime(
+            anchor_date.year,
+            anchor_date.month,
+            anchor_date.day,
+            cutoff_hour,
+            cutoff_minute,
+            tzinfo=now_aware.tzinfo,
+        )
+        if all_caught_up:
+            if last_run_at:
+                try:
+                    run_dt = datetime.fromisoformat(last_run_at)
+                except ValueError:
+                    return expected_date, "unknown"
+                run_aware = (
+                    run_dt.replace(tzinfo=_SHANGHAI_TZ)
+                    if run_dt.tzinfo is None
+                    else run_dt
+                )
+                if run_aware > cutoff_dt:
+                    return expected_date, "caught_up"
+            return expected_date, "ready"
+        if now_aware < cutoff_dt:
+            return expected_date, "pending_window"
+        return expected_date, "overdue"
+
     def _build_wave_summaries(
         self,
         watermarks_by_key: dict[str, DatasetWatermarkRow],
         *,
         promoted_by_map: Mapping[str, list[str]] | None = None,
+        now_shanghai: datetime | None = None,
+        anchor_date: date | None = None,
     ) -> tuple[WaveHealthSummary, ...]:
         promoted = promoted_by_map or {}
         wave_summaries: list[WaveHealthSummary] = []
@@ -644,6 +725,15 @@ class SystemDataHealthQueryService:
                     else (last_run.status if last_run is not None else "idle")
                 )
             )
+            expected_bdate, cutoff_status = self._resolve_wave_cutoff(
+                wave_name=wave_name,
+                schedule_time_shanghai=wave_spec.schedule_time_shanghai,
+                now_shanghai=now_shanghai,
+                anchor_date=anchor_date,
+                dataset_keys=wave_spec.datasets,
+                watermarks_by_key=watermarks_by_key,
+                last_run_at=last_run.started_at if last_run else None,
+            )
             wave_summaries.append(
                 WaveHealthSummary(
                     wave=wave_name,
@@ -656,6 +746,8 @@ class SystemDataHealthQueryService:
                     ready_datasets=ready_cnt,
                     total_datasets=len(wave_spec.datasets),
                     failed_datasets=failed_ds,
+                    expected_business_date=expected_bdate,
+                    cutoff_status=cutoff_status,
                 )
             )
         return tuple(wave_summaries)
@@ -1047,9 +1139,16 @@ class SystemDataHealthQueryService:
         )
 
         wave_summaries = self._build_wave_summaries(
-            watermarks_by_key, promoted_by_map=promoted_by_map
+            watermarks_by_key,
+            promoted_by_map=promoted_by_map,
+            now_shanghai=now_shanghai,
+            anchor_date=anchor_date,
         )
-        anomalies = tuple(self._catalog_store.list_dq_anomalies(limit=100))
+        sample_limit = 100
+        anomalies = tuple(self._catalog_store.list_dq_anomalies(limit=sample_limit))
+        blocking_unresolved_count, total_unresolved_count = (
+            self._catalog_store.count_dq_anomalies()
+        )
         anomaly_iids = [
             a.instrument_id for a in anomalies if a.instrument_id is not None
         ]
@@ -1158,6 +1257,10 @@ class SystemDataHealthQueryService:
             anomaly_tickers=anomaly_tickers,
             ingestion_telemetry=ingestion_telemetry,
             strategy_gate_decisions=strategy_gate_decisions,
+            blocking_unresolved_count=blocking_unresolved_count,
+            total_unresolved_count=total_unresolved_count,
+            returned_sample_count=len(anomalies),
+            sample_limit=sample_limit,
         )
 
     def get_open_trading_dates(self, *, exchange: str = "SSE") -> tuple[date, ...]:

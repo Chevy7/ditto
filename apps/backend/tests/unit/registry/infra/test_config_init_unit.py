@@ -85,7 +85,7 @@ def test_workstation_db_init_provider_initializes_v8_baseline_and_blocks_histori
     assert result.success is True, result.message
 
     with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
         run_cols = {
             str(row[1]) for row in conn.execute("PRAGMA table_info(backtest_run)")
         }
@@ -162,7 +162,7 @@ def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(
         assert custom_db.is_file()
         assert not (state_root / "workstation" / "workstation.sqlite").exists()
         with closing(sqlite3.connect(custom_db)) as conn:
-            assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 8
+            assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 9
             tables = {
                 str(r[0])
                 for r in conn.execute(

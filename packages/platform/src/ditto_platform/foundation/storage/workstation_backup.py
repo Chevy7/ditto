@@ -1454,6 +1454,51 @@ class WorkstationBackupService:
             raise
         return stack, locked_conns
 
+    @staticmethod
+    def _reject_downgrade_restore(
+        db_name: WorkstationDbName,
+        staged_path: Path,
+        target_path: Path,
+        locked_conn: sqlite3.Connection | None,
+    ) -> None:
+        if not (target_path.is_file() and staged_path.is_file()):
+            return
+        try:
+            with closing(
+                sqlite3.connect(_sqlite_ro_uri(staged_path), uri=True, timeout=30.0)
+            ) as s_conn:
+                staged_uv = int(s_conn.execute("PRAGMA user_version").fetchone()[0])
+        except (sqlite3.Error, OSError) as exc:
+            raise WorkstationBackupError(
+                f"Cannot verify backup schema version before restoring {db_name}: {exc}"
+            ) from exc
+        try:
+            if locked_conn is not None:
+                live_uv = int(locked_conn.execute("PRAGMA user_version").fetchone()[0])
+            else:
+                with closing(
+                    sqlite3.connect(_sqlite_ro_uri(target_path), uri=True, timeout=30.0)
+                ) as l_conn:
+                    live_uv = int(l_conn.execute("PRAGMA user_version").fetchone()[0])
+        except sqlite3.DatabaseError as exc:
+            err_msg = str(exc).lower()
+            if "file is not a database" in err_msg or "malformed" in err_msg:
+                return
+            raise WorkstationBackupError(
+                f"Cannot verify live schema version before restoring {db_name}: {exc}"
+            ) from exc
+        except (sqlite3.Error, OSError) as exc:
+            raise WorkstationBackupError(
+                f"Cannot verify live schema version before restoring {db_name}: {exc}"
+            ) from exc
+        if live_uv > staged_uv:
+            raise WorkstationBackupError(
+                f"Refusing in-place downgrade restore for {db_name}: "
+                f"live DB is v{live_uv}, backup is v{staged_uv}. "
+                "Restore into an isolated directory to inspect older backups "
+                "without overwriting newer schema writes."
+            )
+
     def _replace_all_sqlite_atomically(
         self,
         *,
@@ -1466,8 +1511,11 @@ class WorkstationBackupService:
     ) -> None:
         """Replace all selected DBs, registering rollback entries before mutation."""
         backups: list[tuple[Path, Path | None]] = []
-        for idx, (_, _, target_path, _) in enumerate(staged_dbs):
+        for idx, (db_name, staged_path, target_path, _) in enumerate(staged_dbs):
             locked_conn = locked_conns.get(target_path)
+            self._reject_downgrade_restore(
+                db_name, staged_path, target_path, locked_conn
+            )
             snap = rollback_dir / f"{idx}_{target_path.name}"
             if locked_conn is not None:
                 try:

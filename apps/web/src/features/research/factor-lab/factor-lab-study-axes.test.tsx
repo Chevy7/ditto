@@ -86,13 +86,40 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ tradeDate: "2026-09-30", ic: 0.1, rollingIr: 0.72 },
 	],
 	monthlyIc: [
-		{ year: 2026, month: 1, days: 20, meanIc: 0.042 },
-		{ year: 2026, month: 2, days: 18, meanIc: 0.088 },
-		{ year: 2026, month: 3, days: 22, meanIc: -0.062 },
-		{ year: 2026, month: 6, days: 21, meanIc: -0.048 },
-		{ year: 2026, month: 8, days: 21, meanIc: 0.075 },
-		{ year: 2026, month: 9, days: 20, meanIc: 0.1 },
-		{ year: 2026, month: 10, days: 10, meanIc: 0.034 },
+		{ year: 2026, month: 1, days: 20, meanIc: 0.042, regime: "oscillation", ruleVersion: "regime_rule_v1" },
+		{ year: 2026, month: 2, days: 18, meanIc: 0.088, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+		{
+			year: 2026,
+			month: 3,
+			days: 22,
+			meanIc: -0.062,
+			regime: "crash",
+			q4Return: 0.02,
+			q5Return: -0.01,
+			ruleVersion: "regime_rule_v1",
+		},
+		{
+			year: 2026,
+			month: 6,
+			days: 21,
+			meanIc: -0.048,
+			regime: "crash",
+			q4Return: 0.01,
+			q5Return: -0.02,
+			ruleVersion: "regime_rule_v1",
+		},
+		{ year: 2026, month: 8, days: 21, meanIc: 0.075, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+		{
+			year: 2026,
+			month: 9,
+			days: 20,
+			meanIc: 0.1,
+			regime: "crash",
+			q4Return: 0.04,
+			q5Return: 0.018,
+			ruleVersion: "regime_rule_v1",
+		},
+		{ year: 2026, month: 10, days: 10, meanIc: 0.034, regime: "oscillation", ruleVersion: "regime_rule_v1" },
 	],
 	annualIcMatrix: [{ year: 2026, meanIc: 0.036, icIr: 0.53, hitRate: 0.61, days: 180 }],
 	famaMacbeth: { meanSlope: 0.003, nwTStat: 2.4, pValue: 0.017, periods: 180, nwLags: 5, rSquaredAvg: 0.018 },
@@ -173,8 +200,8 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		);
 
 		// Axis 3: change validation scope to 2/3 -> must NOT reset regime highlight or observation month
-		await user.click(screen.getByTestId("factor-axis-scope-failed_only_2of3"));
-		expect(screen.getByTestId("factor-axis-scope-failed_only_2of3")).toHaveAttribute("aria-pressed", "true");
+		await user.click(screen.getByTestId("factor-axis-scope-failed_only"));
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByTestId("factor-axis-regime-急跌")).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByTestId("factor-monthly-ic-slider")).toHaveAttribute(
 			"aria-valuetext",
@@ -185,7 +212,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		fireEvent.keyDown(slider, { key: "ArrowRight" });
 		expect(slider).toHaveAttribute("aria-valuetext", expect.stringContaining("2026-10"));
 		expect(screen.getByTestId("factor-axis-regime-急跌")).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByTestId("factor-axis-scope-failed_only_2of3")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveAttribute("aria-pressed", "true");
 
 		// Home / End keys navigate cleanly
 		fireEvent.keyDown(slider, { key: "Home" });
@@ -264,7 +291,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 							cost_bps: 15,
 							question_type: "crash_breadth",
 							regime_highlight: "急跌",
-							validation_scope: "all_crash_3of3",
+							validation_scope: "all_target_regime",
 							ablated_months: [],
 							observation_months: ["2026-03", "2026-06", "2026-09"],
 							active_month: "2026-09",

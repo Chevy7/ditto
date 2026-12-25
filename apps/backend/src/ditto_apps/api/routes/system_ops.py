@@ -284,6 +284,12 @@ async def get_system_data_health(
                     total_datasets=w.total_datasets,
                     failed_datasets=list(w.failed_datasets),
                     next_run_at=next_run_by_wave.get(w.wave),
+                    expected_business_date=(
+                        w.expected_business_date.isoformat()
+                        if w.expected_business_date
+                        else None
+                    ),
+                    cutoff_status=w.cutoff_status,
                 )
                 for w in view.waves
             ],
@@ -382,6 +388,10 @@ async def get_system_data_health(
             core_backup_estimated_bytes=estimated,
             core_backup_required_free_bytes=required_free,
             disk_free_bytes=disk_free,
+            blocking_unresolved_count=view.blocking_unresolved_count,
+            total_unresolved_count=view.total_unresolved_count,
+            returned_sample_count=view.returned_sample_count,
+            sample_limit=view.sample_limit,
             ingestion_telemetry=(
                 IngestionTelemetryResponse(
                     effective_fetch_lanes=view.ingestion_telemetry.effective_fetch_lanes,

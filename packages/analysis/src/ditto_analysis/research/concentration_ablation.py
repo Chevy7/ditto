@@ -7,11 +7,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from ditto_analysis.research.benchmark_regime import (
+    REGIME_RULE_VERSION,
+    normalize_regime_label,
+)
+
 __all__ = [
     "ConcentrationAblationCurvePoint",
     "ConcentrationAblationResult",
     "MonthlyReturnPoint",
     "Q4Q5InversionPair",
+    "StudyFailureStatus",
     "StudyMonthObservationInput",
     "StudyValidationScope",
     "StudyValidationScopeEvaluation",
@@ -24,10 +30,16 @@ __all__ = [
 _ZERO_TOL = 1e-9
 
 type StudyValidationScope = Literal[
-    "all_crash_3of3",
-    "failed_only_2of3",
+    "all_target_regime",
+    "failed_only",
     "inversion_pair",
     "full",
+]
+type StudyFailureStatus = Literal[
+    "failed",
+    "non_failed_zero",
+    "passed",
+    "pending",
 ]
 
 
@@ -69,7 +81,7 @@ class ConcentrationAblationResult:
 
 @dataclass(frozen=True, slots=True)
 class Q4Q5InversionPair:
-    """One month where Q4 strictly outperformed Q5 (inversion anomaly)."""
+    """One month where Q4 return strictly exceeds Q5 return (inversion anomaly)."""
 
     month: str
     q4_return_rate: float
@@ -81,12 +93,16 @@ class Q4Q5InversionPair:
 
 @dataclass(frozen=True, slots=True)
 class StudyMonthObservationInput:
-    """Monthly IC observation passed into study validation scope evaluation."""
+    """Monthly IC & independent regime observation for scope evaluation."""
 
     month: str
-    raw_ic: float
+    raw_ic: float | None
     post_filter_ic: float | None = None
     regime: str | None = None
+    regime_reason: str | None = None
+    trading_days: int | None = None
+    benchmark_return: float | None = None
+    benchmark_max_drawdown: float | None = None
     q4_return: float | None = None
     q5_return: float | None = None
 
@@ -96,24 +112,53 @@ class StudyValidationScopeRow:
     """Evaluated scope row preserving excluded rows in-place with explicit reason."""
 
     month: str
-    raw_ic: float
+    raw_ic: float | None
+    calibrated_ic: float | None
     post_filter_ic: float | None
     regime: str | None
+    regime_reason: str | None
+    trading_days: int | None
+    benchmark_return: float | None
+    benchmark_max_drawdown: float | None
+    q4_return: float | None
+    q5_return: float | None
+    is_inverted: bool | None
+    failure_status: StudyFailureStatus
     included: bool
     exclusion_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class StudyValidationScopeEvaluation:
-    """Evaluated validation scope summary (e.g. ``3 / 3`` vs ``2 / 3``)."""
+    """Evaluated validation scope summary with dynamic ``N / E / K / L`` counts."""
 
     validation_scope: StudyValidationScope
-    total_count: int
-    included_count: int
+    target_regime: str
+    rule_version: str | None
+    direction_sign: Literal[1, -1]
+    total_month_count: int
+    eligible_regime_month_count: int
+    included_month_count: int
+    paired_post_filter_month_count: int
+    undetermined_count: int
+    is_empty_scope: bool
+    coverage_ratio_label: str
     scope_ratio_label: str
+    paired_ratio_label: str
     mean_included_ic: float | None
     mean_post_filter_ic: float | None
+    mean_ic_delta: float | None
     rows: tuple[StudyValidationScopeRow, ...]
+
+    @property
+    def total_count(self) -> int:
+        """Backward-compatible alias for ``total_month_count`` (``N``)."""
+        return self.total_month_count
+
+    @property
+    def included_count(self) -> int:
+        """Backward-compatible alias for ``included_month_count`` (``K``)."""
+        return self.included_month_count
 
 
 def compute_top_k_concentration_ablation(
@@ -216,82 +261,207 @@ def detect_q4_q5_inversions(
     return tuple(inversions)
 
 
+def _classify_failure_status(
+    calibrated_ic: float | None,
+) -> StudyFailureStatus:
+    if calibrated_ic is None or not math.isfinite(calibrated_ic):
+        return "pending"
+    if calibrated_ic < 0.0:
+        return "failed"
+    if calibrated_ic == 0.0:
+        return "non_failed_zero"
+    return "passed"
+
+
+def _evaluate_row_inclusion(
+    *,
+    obs: StudyMonthObservationInput,
+    normalized_regime: str,
+    failure_status: StudyFailureStatus,
+    is_inverted: bool | None,
+    validation_scope: StudyValidationScope,
+    target_regime: str,
+    ablated_set: frozenset[str],
+) -> tuple[bool, bool, str | None]:
+    """Return ``(is_eligible, included, exclusion_reason)`` for one month."""
+    if validation_scope == "full":
+        is_eligible = True
+    elif validation_scope == "inversion_pair":
+        is_eligible = is_inverted is True
+    else:
+        is_eligible = normalized_regime == target_regime
+
+    if not is_eligible:
+        if validation_scope == "inversion_pair":
+            reason = (
+                "本次未纳入 · Q4/Q5 数据缺失待判"
+                if is_inverted is None
+                else "本次未纳入 · 非 Q4/Q5 倒挂月"
+            )
+        elif normalized_regime == "undetermined":
+            reason = obs.regime_reason or "环境未判定 · 未纳入目标环境分母"
+        else:
+            reason = "非目标环境月 · 未纳入专项分母"
+        return False, False, reason
+
+    if obs.month in ablated_set:
+        return True, False, "本次未纳入 · 收益集中度消融剔除月"
+
+    if validation_scope == "failed_only":
+        if failure_status == "pending":
+            return True, False, "本次未纳入 · IC 缺失待测"
+        if failure_status == "non_failed_zero":
+            return True, False, "本次未纳入 · 方向校正后 IC 为零(非失效)"
+        if failure_status == "passed":
+            return True, False, "本次未纳入 · 方向校正后读数为正"
+
+    return True, True, None
+
+
 def evaluate_study_validation_scope(
     observations: Sequence[StudyMonthObservationInput],
     *,
     validation_scope: StudyValidationScope,
     ablated_months: Sequence[str] = (),
+    target_regime: str = "crash",
+    direction_sign: Literal[1, -1] = 1,
+    rule_version: str | None = REGIME_RULE_VERSION,
 ) -> StudyValidationScopeEvaluation:
     """
-    Evaluate 3/3 vs 2/3 validation scope preserving excluded rows in-place.
+    Evaluate study validation scope with dynamic ``N / E / K / L`` denominators.
 
-    Rules:
-    - Never drops excluded months from the returned ``rows`` tuple.
-    - Under ``failed_only_2of3``, positive-IC months remain in-place with
-      ``included=False``, explicit ``exclusion_reason``, and ``post_filter_ic=None``.
-    - Missing ``post_filter_ic`` stays ``None`` (never zero-filled).
+    Invariants:
+    - Rejects duplicate ``month`` keys (fail closed against forged repeats).
+    - Sorts chronologically by ``month`` and keeps excluded months in-place.
+    - Enforces ``0 <= L <= K <= E <= N`` across target-regime scopes.
+    - ``calibrated_ic = direction_sign * raw_ic``: ``< 0`` is failed, ``== 0`` is
+      non-failed, missing IC stays pending.
+    - Zero denominators never produce percentages or fabricated improvement deltas.
     """
-    ablated_set = set(ablated_months)
-    rows: list[StudyValidationScopeRow] = []
-    included_raw_ics: list[float] = []
-    included_post_ics: list[float] = []
-
+    seen_months: set[str] = set()
     for obs in observations:
-        included = True
-        exclusion_reason: str | None = None
-        post_ic: float | None = obs.post_filter_ic
+        if obs.month in seen_months:
+            msg = f"Duplicate observation month rejected: {obs.month}"
+            raise ValueError(msg)
+        seen_months.add(obs.month)
 
-        if obs.month in ablated_set:
-            included = False
-            exclusion_reason = "本次未纳入 · 收益集中度消融剔除月"
-            post_ic = None
-        elif validation_scope == "failed_only_2of3" and obs.raw_ic > 0.0:
-            included = False
-            exclusion_reason = "本次未纳入 · 原读数为正"
-            post_ic = None
-        elif validation_scope == "inversion_pair":
-            is_inverted = (
-                obs.q4_return is not None
-                and obs.q5_return is not None
-                and obs.q4_return > obs.q5_return
-            )
-            if not is_inverted:
-                included = False
-                exclusion_reason = "本次未纳入 · 非 Q4/Q5 倒挂月"
-                post_ic = None
+    ordered = sorted(observations, key=lambda item: item.month)
+    norm_target = normalize_regime_label(target_regime)
+    ablated_set = frozenset(ablated_months)
 
+    rows: list[StudyValidationScopeRow] = []
+    eligible_count = 0
+    undetermined_count = 0
+    included_calibrated_ics: list[float] = []
+    paired_post_ics: list[float] = []
+    paired_deltas: list[float] = []
+
+    for obs in ordered:
+        norm_regime = normalize_regime_label(obs.regime)
+        if norm_regime == "undetermined":
+            undetermined_count += 1
+
+        raw_ic = (
+            float(obs.raw_ic)
+            if obs.raw_ic is not None and math.isfinite(obs.raw_ic)
+            else None
+        )
+        calibrated_ic = (
+            round(direction_sign * raw_ic, 8) if raw_ic is not None else None
+        )
+        failure_status = _classify_failure_status(calibrated_ic)
+
+        is_inverted: bool | None
+        if (
+            obs.q4_return is not None
+            and obs.q5_return is not None
+            and math.isfinite(obs.q4_return)
+            and math.isfinite(obs.q5_return)
+        ):
+            is_inverted = obs.q4_return > obs.q5_return
+        else:
+            is_inverted = None
+
+        is_eligible, included, exclusion_reason = _evaluate_row_inclusion(
+            obs=obs,
+            normalized_regime=norm_regime,
+            failure_status=failure_status,
+            is_inverted=is_inverted,
+            validation_scope=validation_scope,
+            target_regime=norm_target,
+            ablated_set=ablated_set,
+        )
+        if is_eligible:
+            eligible_count += 1
+
+        post_ic: float | None = (
+            float(obs.post_filter_ic)
+            if included
+            and obs.post_filter_ic is not None
+            and math.isfinite(obs.post_filter_ic)
+            else None
+        )
         if included:
-            included_raw_ics.append(obs.raw_ic)
-            if post_ic is not None:
-                included_post_ics.append(post_ic)
+            if calibrated_ic is not None:
+                included_calibrated_ics.append(calibrated_ic)
+            if calibrated_ic is not None and post_ic is not None:
+                paired_post_ics.append(post_ic)
+                paired_deltas.append(post_ic - calibrated_ic)
 
         rows.append(
             StudyValidationScopeRow(
                 month=obs.month,
-                raw_ic=obs.raw_ic,
+                raw_ic=raw_ic,
+                calibrated_ic=calibrated_ic,
                 post_filter_ic=post_ic,
-                regime=obs.regime,
+                regime=norm_regime,
+                regime_reason=obs.regime_reason,
+                trading_days=obs.trading_days,
+                benchmark_return=obs.benchmark_return,
+                benchmark_max_drawdown=obs.benchmark_max_drawdown,
+                q4_return=obs.q4_return,
+                q5_return=obs.q5_return,
+                is_inverted=is_inverted,
+                failure_status=failure_status,
                 included=included,
                 exclusion_reason=exclusion_reason,
             )
         )
 
-    total = len(rows)
-    included_count = len(included_raw_ics)
-    mean_raw = (
-        round(sum(included_raw_ics) / included_count, 6) if included_count > 0 else None
+    total_n = len(rows)
+    included_k = sum(1 for row in rows if row.included)
+    paired_l = len(paired_post_ics)
+    is_empty = eligible_count == 0 and (
+        validation_scope in {"full", "inversion_pair"} or undetermined_count == 0
     )
-    mean_post = (
-        round(sum(included_post_ics) / len(included_post_ics), 6)
-        if included_post_ics
+
+    coverage_label = f"{eligible_count} / {total_n}" if total_n > 0 else "—"
+    scope_label = f"{included_k} / {eligible_count}" if eligible_count > 0 else "—"
+    paired_label = f"{paired_l} / {included_k}" if included_k > 0 else "—"
+
+    mean_raw = (
+        round(sum(included_calibrated_ics) / len(included_calibrated_ics), 6)
+        if included_calibrated_ics
         else None
     )
+    mean_post = round(sum(paired_post_ics) / paired_l, 6) if paired_l > 0 else None
+    mean_delta = round(sum(paired_deltas) / paired_l, 6) if paired_l > 0 else None
     return StudyValidationScopeEvaluation(
         validation_scope=validation_scope,
-        total_count=total,
-        included_count=included_count,
-        scope_ratio_label=f"{included_count} / {total}",
+        target_regime=norm_target,
+        rule_version=rule_version,
+        direction_sign=direction_sign,
+        total_month_count=total_n,
+        eligible_regime_month_count=eligible_count,
+        included_month_count=included_k,
+        paired_post_filter_month_count=paired_l,
+        undetermined_count=undetermined_count,
+        is_empty_scope=is_empty,
+        coverage_ratio_label=coverage_label,
+        scope_ratio_label=scope_label,
+        paired_ratio_label=paired_label,
         mean_included_ic=mean_raw,
         mean_post_filter_ic=mean_post,
+        mean_ic_delta=mean_delta,
         rows=tuple(rows),
     )

@@ -135,13 +135,15 @@ export function TodayContinueRail({
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">风险提醒</h2>
-					<Link
-						to="/portfolio/signals"
-						className="inline-flex items-center gap-1 text-xs font-medium text-(--text-link) hover:underline"
-					>
-						<span>核对</span>
-						<DittoIcon name="arrow-right" size={12} />
-					</Link>
+					{activeStrategySignals.length > 0 && (
+						<Link
+							to="/portfolio/signals"
+							className="inline-flex items-center gap-1 text-xs font-medium text-(--text-link) hover:underline"
+						>
+							<span>核对</span>
+							<DittoIcon name="arrow-right" size={12} />
+						</Link>
+					)}
 				</div>
 				{activeStrategySignals.length > 0 ? (
 					<ul className="space-y-2">

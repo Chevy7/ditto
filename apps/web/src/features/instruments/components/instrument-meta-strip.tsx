@@ -141,7 +141,9 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 
 				<StatusBadge
 					variant={instrument.is_active ? "healthy" : "warning"}
-					label={instrument.is_active ? "交易中" : "停牌 / 非活跃"}
+					label={
+						!instrument.is_active ? "停牌 / 非活跃" : liveQuotes.isActive && liveQuote ? "正常上市 · 盘中" : "正常上市"
+					}
 					size="sm"
 				/>
 				{syncedPlan && (

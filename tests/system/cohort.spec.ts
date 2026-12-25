@@ -670,7 +670,7 @@ test.describe
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "急跌",
-						validation_scope: "all_crash_3of3",
+						validation_scope: "all_target_regime",
 						observation_months: ["2026-03", "2026-06", "2026-09"],
 						active_month: "2026-09",
 					},

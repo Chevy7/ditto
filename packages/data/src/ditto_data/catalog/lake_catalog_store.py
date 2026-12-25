@@ -934,6 +934,42 @@ class LakeCatalogStore:
             )
             return int(cursor.lastrowid or 0)
 
+    def count_dq_anomalies(
+        self,
+        *,
+        dataset_key: str | None = None,
+    ) -> tuple[int, int]:
+        """Return ``(blocking_unresolved_count, total_unresolved_count)``."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    SUM(
+                        CASE
+                            WHEN resolved_at IS NULL
+                             AND disposition IN ('open', 'quarantined')
+                             AND severity IN ('L1_REJECT_WRITE', 'L2_QUARANTINE_ROW')
+                            THEN 1 ELSE 0
+                        END
+                    ) AS blocking_unresolved,
+                    SUM(
+                        CASE
+                            WHEN resolved_at IS NULL
+                             AND disposition IN ('open', 'quarantined')
+                            THEN 1 ELSE 0
+                        END
+                    ) AS total_unresolved
+                FROM dq_anomaly
+                WHERE (? IS NULL OR dataset_key = ?)
+                """,
+                (dataset_key, dataset_key),
+            ).fetchone()
+        if row is None:
+            return (0, 0)
+        blocking = int(row["blocking_unresolved"] or 0)
+        total = int(row["total_unresolved"] or 0)
+        return (blocking, total)
+
     def list_dq_anomalies(
         self,
         *,

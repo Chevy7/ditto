@@ -77,7 +77,7 @@ describe("research-workspace typed API client", () => {
 								cost_bps: 15,
 								question_type: "crash_breadth",
 								regime_highlight: "crash",
-								validation_scope: "all_crash_3of3",
+								validation_scope: "all_target_regime",
 								ablated_months: [],
 								observation_months: ["2026-03", "2026-06", "2026-09"],
 								active_month: "2026-09",
@@ -86,7 +86,7 @@ describe("research-workspace typed API client", () => {
 								origin_snapshot: {},
 								updated_at: "2026-10-01T08:00:00Z",
 								scope_evaluation: {
-									validation_scope: "all_crash_3of3",
+									validation_scope: "all_target_regime",
 									total_count: 3,
 									included_count: 3,
 									scope_ratio_label: "全部急跌月 3 / 3",
@@ -120,7 +120,7 @@ describe("research-workspace typed API client", () => {
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "crash",
-						validation_scope: "failed_only_2of3",
+						validation_scope: "failed_only",
 						ablated_months: [],
 						observation_months: ["2026-03", "2026-06", "2026-09"],
 						active_month: "2026-09",
@@ -173,7 +173,7 @@ describe("research-workspace typed API client", () => {
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "crash",
-						validation_scope: String(body["validation_scope"] ?? "failed_only_2of3"),
+						validation_scope: String(body["validation_scope"] ?? "failed_only"),
 						ablated_months: [],
 						observation_months: ["2026-03", "2026-06", "2026-09"],
 						active_month: String(body["active_month"] ?? "2026-09"),
@@ -204,7 +204,7 @@ describe("research-workspace typed API client", () => {
 		expect(capturedQuery).toContain("month_query=2026-09");
 
 		const one = await getStudyDraft("sd-crash-3of3", controller.signal);
-		expect(one.validation_scope).toBe("failed_only_2of3");
+		expect(one.validation_scope).toBe("failed_only");
 		const oneNoSig = await getStudyDraft("sd-crash-3of3");
 		expect(oneNoSig.study_id).toBe("sd-crash-3of3");
 
@@ -217,7 +217,7 @@ describe("research-workspace typed API client", () => {
 				start_date: "2024-01-01",
 				end_date: "2026-09-30",
 				question_type: "crash_breadth",
-				validation_scope: "all_crash_3of3",
+				validation_scope: "all_target_regime",
 				observation_months: ["2026-09"],
 				active_month: "2026-09",
 			},
@@ -235,8 +235,8 @@ describe("research-workspace typed API client", () => {
 			end_date: "2026-09-30",
 		});
 
-		const updated = await updateStudyDraft("sd-created", { validation_scope: "failed_only_2of3" }, controller.signal);
-		expect(updated.validation_scope).toBe("failed_only_2of3");
+		const updated = await updateStudyDraft("sd-created", { validation_scope: "failed_only" }, controller.signal);
+		expect(updated.validation_scope).toBe("failed_only");
 		await updateStudyDraft("sd-created", { active_month: "2026-03" });
 
 		const deleted = await deleteStudyDraft("sd-created", controller.signal);

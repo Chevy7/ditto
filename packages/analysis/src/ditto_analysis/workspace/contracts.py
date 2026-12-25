@@ -25,8 +25,8 @@ type StudyQuestionType = Literal[
     "custom",
 ]
 type StudyValidationScope = Literal[
-    "all_crash_3of3",
-    "failed_only_2of3",
+    "all_target_regime",
+    "failed_only",
     "inversion_pair",
     "full",
 ]

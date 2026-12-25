@@ -8,6 +8,26 @@ export interface MonthlyIcObservation {
 	readonly meanIc: number;
 	readonly days: number;
 	readonly regime: string;
+	readonly regimeReason: string | null;
+	readonly benchmarkReturn: number | null;
+	readonly benchmarkMaxDrawdown: number | null;
+	readonly q4Return: number | null;
+	readonly q5Return: number | null;
+	readonly ruleVersion: string | null;
+}
+
+const REGIME_DISPLAY_MAP: Readonly<Record<string, string>> = {
+	crash: "急跌",
+	recovery: "修复",
+	uptrend: "上行",
+	oscillation: "震荡",
+	undetermined: "环境未判定",
+};
+
+function toDisplayRegime(raw: string | null | undefined): string {
+	if (!raw) return "环境未判定";
+	const key = raw.trim().toLowerCase();
+	return REGIME_DISPLAY_MAP[key] ?? raw;
 }
 
 export interface FactorMonthlyIcSliderProps {
@@ -41,23 +61,23 @@ function formatSigned(v: number): string {
  */
 export function buildMonthlyIcObservations(
 	monthlyIc: readonly MonthlyIcPoint[],
-	regimeNames: readonly string[],
+	_regimeNames?: readonly string[],
 ): readonly MonthlyIcObservation[] {
 	const sorted = [...monthlyIc].sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month));
-	const crashLabel = regimeNames.find((r) => r.includes("急跌") || r.includes("跌") || r.includes("高波")) ?? "急跌";
-	const bullLabel = regimeNames.find((r) => r.includes("上行") || r.includes("牛")) ?? "上行";
-	const neutralLabel = regimeNames.find((r) => r !== crashLabel && r !== bullLabel) ?? "震荡";
-
-	return sorted.map((pt, idx) => {
+	return sorted.map((pt) => {
 		const ym = `${pt.year}-${pad2(pt.month)}`;
-		// Mark negative IC months & known crash-regime observation months cleanly
-		const regime =
-			pt.meanIc < 0 || (pt.month === 9 && pt.meanIc >= 0.08)
-				? crashLabel
-				: pt.meanIc >= 0.055 || idx % 3 === 1
-					? bullLabel
-					: neutralLabel;
-		return { ym, meanIc: pt.meanIc, days: pt.days, regime };
+		return {
+			ym,
+			meanIc: pt.meanIc,
+			days: pt.days,
+			regime: toDisplayRegime(pt.regime),
+			regimeReason: pt.regimeReason ?? null,
+			benchmarkReturn: pt.benchmarkReturn ?? null,
+			benchmarkMaxDrawdown: pt.benchmarkMaxDrawdown ?? null,
+			q4Return: pt.q4Return ?? null,
+			q5Return: pt.q5Return ?? null,
+			ruleVersion: pt.ruleVersion ?? null,
+		};
 	});
 }
 

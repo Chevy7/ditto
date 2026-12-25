@@ -42,37 +42,64 @@ type StudyQuestionTypeLiteral = Literal[
     "custom",
 ]
 type StudyValidationScopeLiteral = Literal[
-    "all_crash_3of3",
-    "failed_only_2of3",
+    "all_target_regime",
+    "failed_only",
     "inversion_pair",
     "full",
+]
+type StudyFailureStatusLiteral = Literal[
+    "failed",
+    "non_failed_zero",
+    "passed",
+    "pending",
 ]
 
 
 class StudyValidationScopeRowResponse(BaseModel):
-    """One monthly validation row preserving excluded positive months in-place."""
+    """One monthly validation row preserving excluded months in-place."""
 
     model_config = _RESPONSE_CONFIG
 
     month: str
-    raw_ic: float
+    raw_ic: float | None
+    calibrated_ic: float | None
     post_filter_ic: float | None
     regime: str | None
+    regime_reason: str | None
+    trading_days: int | None
+    benchmark_return: float | None
+    benchmark_max_drawdown: float | None
+    q4_return: float | None
+    q5_return: float | None
+    is_inverted: bool | None
+    failure_status: StudyFailureStatusLiteral
     included: bool
     exclusion_reason: str | None
 
 
 class StudyValidationScopeEvaluationResponse(BaseModel):
-    """Evaluated 3/3 vs 2/3 validation scope summary."""
+    """Evaluated validation scope summary with dynamic ``N / E / K / L`` counts."""
 
     model_config = _RESPONSE_CONFIG
 
     validation_scope: StudyValidationScopeLiteral
+    target_regime: str
+    rule_version: str | None
+    direction_sign: Literal[1, -1]
+    total_month_count: int
+    eligible_regime_month_count: int
+    included_month_count: int
+    paired_post_filter_month_count: int
+    undetermined_count: int
+    is_empty_scope: bool
     total_count: int
     included_count: int
+    coverage_ratio_label: str
     scope_ratio_label: str
+    paired_ratio_label: str
     mean_included_ic: float | None
     mean_post_filter_ic: float | None
+    mean_ic_delta: float | None
     rows: tuple[StudyValidationScopeRowResponse, ...]
 
 
@@ -143,6 +170,7 @@ class ResearchStudyDraftResponse(BaseModel):
     origin_snapshot: dict[str, object]
     updated_at: datetime = Field(strict=False)
     scope_evaluation: StudyValidationScopeEvaluationResponse | None = None
+    requires_reevaluation: bool = False
 
 
 class ResearchStudyDraftListResponse(BaseModel):

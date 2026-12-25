@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
+import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import type {
 	ScreenerCandidateResponse,
@@ -78,6 +79,10 @@ export function ScreenerResultsPane({
 	onOpenPlanModal,
 }: ScreenerResultsPaneProps) {
 	const router = useRouter({ warn: false });
+	const isConfirmedPostClose = useQueryClockStore((s) =>
+		s.mode === "historical" ? s.phase === "POST_CLOSE" : s.liveDate !== null && s.livePhase === "POST_CLOSE",
+	);
+	const isPostCloseOrHistorical = isConfirmedPostClose;
 
 	const changeColumns = useMemo<readonly DittoTableColumn<ScreenerChangeItemResponse>[]>(
 		() => [
@@ -344,7 +349,11 @@ export function ScreenerResultsPane({
 				className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-xs"
 			>
 				<div className="flex flex-wrap items-center gap-2">
-					<span className="font-medium text-(--brand-accent-stamp-fg)">观察中 · 待今日收盘确认 · 最早明日开盘</span>
+					<span className="font-medium text-(--brand-accent-stamp-fg)">
+						{isPostCloseOrHistorical
+							? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
+							: "观察中 · 待今日收盘确认 · 最早明日开盘"}
+					</span>
 					<span className="font-tabular text-(--text-tertiary)">
 						观察日 {temporalContext?.observation_date ?? observationDate}
 						{temporalContext?.earliest_executable_date
@@ -354,7 +363,10 @@ export function ScreenerResultsPane({
 					<span aria-hidden="true" className="text-(--border-default)">
 						|
 					</span>
-					<span className="text-(--text-secondary)">今日计划 · 依据昨日收盘（活跃 {activeTodayPlansCount} 笔）</span>
+					<span className="text-(--text-secondary)">
+						{isHistoricalReadOnly ? "当期计划 · 依据前一交易日收盘" : "今日计划 · 依据昨日收盘"}（活跃{" "}
+						{activeTodayPlansCount} 笔）
+					</span>
 				</div>
 				<div className="flex items-center gap-3">
 					{statusInfo && activeTab === "changes" && (

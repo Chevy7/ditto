@@ -1036,11 +1036,12 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     assert c_map[4].status == "missing_quote"
     assert c_map[4].pct_change is None
 
-    # Instrument 5 & expired Instrument 6 (effective_to == d2) are unclassified!
-    unclass = by_ind["UNCLASSIFIED"]
-    u_map = {c.instrument_id: c for c in unclass.constituents}
-    assert u_map[5].status == "unclassified"
-    assert u_map[6].status == "unclassified"
+    # Instrument 5 & expired Instrument 6 (effective_to == d2) are unclassified
+    # and strictly excluded from formal SW L1 rankings!
+    assert "UNCLASSIFIED" not in by_ind
+    assert hm.unclassified_summary is not None
+    assert hm.unclassified_summary.stock_count == 2
+    assert hm.effective_formal_count == len(hm.industries)
 
 
 @pytest.mark.unit

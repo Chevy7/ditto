@@ -127,7 +127,7 @@ export function FactorLabPage({
 	// Stage N3C strictly decoupled 3-axis research state (changing one NEVER resets the other two)
 	const [regimeHighlight, setRegimeHighlight] = useState<string | null>(null);
 	const [observationMonth, setObservationMonth] = useState<string | null>(() => initialMonth ?? null);
-	const [validationScope, setValidationScope] = useState<StudyValidationScopeLiteral>("all_crash_3of3");
+	const [validationScope, setValidationScope] = useState<StudyValidationScopeLiteral>("all_target_regime");
 	const [ablationActive, setAblationActive] = useState(false);
 	const [ablationResult, setAblationResult] = useState<ConcentrationAblationResponse | null>(null);
 

@@ -20002,6 +20002,22 @@
       "ErpBandQuadrantResponse": {
         "description": "Q1: CSI300 ERP 10Y percentile bands and current percentile rank.",
         "properties": {
+          "calendar_obs_count": {
+            "default": 0,
+            "title": "Calendar Obs Count",
+            "type": "integer"
+          },
+          "coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Ratio"
+          },
           "current_percentile_rank": {
             "anyOf": [
               {
@@ -20012,6 +20028,11 @@
               }
             ],
             "title": "Current Percentile Rank"
+          },
+          "effective_obs_count": {
+            "default": 0,
+            "title": "Effective Obs Count",
+            "type": "integer"
           },
           "index_code": {
             "title": "Index Code",
@@ -24996,6 +25017,11 @@
       "IndustryHeatmapResponse": {
         "description": "Full response payload for ``GET /api/v1/markets/industry-heatmap``.",
         "properties": {
+          "advancing_formal_count": {
+            "default": 0,
+            "title": "Advancing Formal Count",
+            "type": "integer"
+          },
           "clock": {
             "anyOf": [
               {
@@ -25010,12 +25036,55 @@
             "title": "Data Available",
             "type": "boolean"
           },
+          "effective_formal_count": {
+            "default": 0,
+            "title": "Effective Formal Count",
+            "type": "integer"
+          },
+          "expected_formal_count": {
+            "default": 31,
+            "title": "Expected Formal Count",
+            "type": "integer"
+          },
           "industries": {
             "items": {
               "$ref": "#/components/schemas/IndustryHeatmapGroupResponse"
             },
             "title": "Industries",
             "type": "array"
+          },
+          "top_formal_change_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Formal Change Rate"
+          },
+          "top_formal_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Formal Industry Code"
+          },
+          "top_formal_industry_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Formal Industry Name"
           },
           "total_amount": {
             "title": "Total Amount",
@@ -25035,6 +25104,16 @@
               }
             ],
             "title": "Trade Date"
+          },
+          "unclassified_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndustryUnclassifiedSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25091,6 +25170,41 @@
           "max_days"
         ],
         "title": "IndustryLiquidityItemResponse",
+        "type": "object"
+      },
+      "IndustryUnclassifiedSummaryResponse": {
+        "description": "Securities lacking a PIT Shenwan L1 mapping (excluded from formal ranks).",
+        "properties": {
+          "reason": {
+            "default": "缺少申万一级行业区间映射",
+            "title": "Reason",
+            "type": "string"
+          },
+          "sample_tickers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Tickers",
+            "type": "array"
+          },
+          "stock_count": {
+            "default": 0,
+            "title": "Stock Count",
+            "type": "integer"
+          },
+          "weighted_change_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weighted Change Rate"
+          }
+        },
+        "title": "IndustryUnclassifiedSummaryResponse",
         "type": "object"
       },
       "IngestionTelemetryResponse": {
@@ -30632,8 +30746,41 @@
       },
       "MonthlyIcPointResponse": {
         "additionalProperties": false,
-        "description": "Calendar month average IC cell.",
+        "description": "Calendar month average IC cell with independent D1 benchmark regime metadata.",
         "properties": {
+          "benchmark_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Code"
+          },
+          "benchmark_max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Max Drawdown"
+          },
+          "benchmark_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Return"
+          },
           "days": {
             "title": "Days",
             "type": "integer"
@@ -30645,6 +30792,61 @@
           "month": {
             "title": "Month",
             "type": "integer"
+          },
+          "q4_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q4 Return"
+          },
+          "q5_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q5 Return"
+          },
+          "regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime"
+          },
+          "regime_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Reason"
+          },
+          "rule_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
           },
           "year": {
             "title": "Year",
@@ -39207,6 +39409,11 @@
             ],
             "title": "Regime Highlight"
           },
+          "requires_reevaluation": {
+            "default": false,
+            "title": "Requires Reevaluation",
+            "type": "boolean"
+          },
           "scope_evaluation": {
             "anyOf": [
               {
@@ -44651,6 +44858,15 @@
         "title": "StrategySpecResponse",
         "type": "object"
       },
+      "StudyFailureStatusLiteral": {
+        "enum": [
+          "failed",
+          "non_failed_zero",
+          "passed",
+          "pending"
+        ],
+        "type": "string"
+      },
       "StudyQuestionTypeLiteral": {
         "enum": [
           "crash_breadth",
@@ -44661,11 +44877,46 @@
         "type": "string"
       },
       "StudyValidationScopeEvaluationResponse": {
-        "description": "Evaluated 3/3 vs 2/3 validation scope summary.",
+        "description": "Evaluated validation scope summary with dynamic ``N / E / K / L`` counts.",
         "properties": {
+          "coverage_ratio_label": {
+            "title": "Coverage Ratio Label",
+            "type": "string"
+          },
+          "direction_sign": {
+            "enum": [
+              1,
+              -1
+            ],
+            "title": "Direction Sign",
+            "type": "integer"
+          },
+          "eligible_regime_month_count": {
+            "title": "Eligible Regime Month Count",
+            "type": "integer"
+          },
           "included_count": {
             "title": "Included Count",
             "type": "integer"
+          },
+          "included_month_count": {
+            "title": "Included Month Count",
+            "type": "integer"
+          },
+          "is_empty_scope": {
+            "title": "Is Empty Scope",
+            "type": "boolean"
+          },
+          "mean_ic_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ic Delta"
           },
           "mean_included_ic": {
             "anyOf": [
@@ -44689,6 +44940,14 @@
             ],
             "title": "Mean Post Filter Ic"
           },
+          "paired_post_filter_month_count": {
+            "title": "Paired Post Filter Month Count",
+            "type": "integer"
+          },
+          "paired_ratio_label": {
+            "title": "Paired Ratio Label",
+            "type": "string"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/StudyValidationScopeRowResponse"
@@ -44696,12 +44955,35 @@
             "title": "Rows",
             "type": "array"
           },
+          "rule_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
+          },
           "scope_ratio_label": {
             "title": "Scope Ratio Label",
             "type": "string"
           },
+          "target_regime": {
+            "title": "Target Regime",
+            "type": "string"
+          },
           "total_count": {
             "title": "Total Count",
+            "type": "integer"
+          },
+          "total_month_count": {
+            "title": "Total Month Count",
+            "type": "integer"
+          },
+          "undetermined_count": {
+            "title": "Undetermined Count",
             "type": "integer"
           },
           "validation_scope": {
@@ -44710,11 +44992,23 @@
         },
         "required": [
           "validation_scope",
+          "target_regime",
+          "rule_version",
+          "direction_sign",
+          "total_month_count",
+          "eligible_regime_month_count",
+          "included_month_count",
+          "paired_post_filter_month_count",
+          "undetermined_count",
+          "is_empty_scope",
           "total_count",
           "included_count",
+          "coverage_ratio_label",
           "scope_ratio_label",
+          "paired_ratio_label",
           "mean_included_ic",
           "mean_post_filter_ic",
+          "mean_ic_delta",
           "rows"
         ],
         "title": "StudyValidationScopeEvaluationResponse",
@@ -44722,16 +45016,49 @@
       },
       "StudyValidationScopeLiteral": {
         "enum": [
-          "all_crash_3of3",
-          "failed_only_2of3",
+          "all_target_regime",
+          "failed_only",
           "inversion_pair",
           "full"
         ],
         "type": "string"
       },
       "StudyValidationScopeRowResponse": {
-        "description": "One monthly validation row preserving excluded positive months in-place.",
+        "description": "One monthly validation row preserving excluded months in-place.",
         "properties": {
+          "benchmark_max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Max Drawdown"
+          },
+          "benchmark_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Return"
+          },
+          "calibrated_ic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibrated Ic"
+          },
           "exclusion_reason": {
             "anyOf": [
               {
@@ -44743,9 +45070,23 @@
             ],
             "title": "Exclusion Reason"
           },
+          "failure_status": {
+            "$ref": "#/components/schemas/StudyFailureStatusLiteral"
+          },
           "included": {
             "title": "Included",
             "type": "boolean"
+          },
+          "is_inverted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Inverted"
           },
           "month": {
             "title": "Month",
@@ -44762,9 +45103,38 @@
             ],
             "title": "Post Filter Ic"
           },
+          "q4_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q4 Return"
+          },
+          "q5_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q5 Return"
+          },
           "raw_ic": {
-            "title": "Raw Ic",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Ic"
           },
           "regime": {
             "anyOf": [
@@ -44776,13 +45146,44 @@
               }
             ],
             "title": "Regime"
+          },
+          "regime_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Reason"
+          },
+          "trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Days"
           }
         },
         "required": [
           "month",
           "raw_ic",
+          "calibrated_ic",
           "post_filter_ic",
           "regime",
+          "regime_reason",
+          "trading_days",
+          "benchmark_return",
+          "benchmark_max_drawdown",
+          "q4_return",
+          "q5_return",
+          "is_inverted",
+          "failure_status",
           "included",
           "exclusion_reason"
         ],
@@ -44935,6 +45336,12 @@
             "title": "Anomalies",
             "type": "array"
           },
+          "blocking_unresolved_count": {
+            "default": 0,
+            "description": "Count of unresolved L1_REJECT_WRITE / L2_QUARANTINE_ROW anomalies",
+            "title": "Blocking Unresolved Count",
+            "type": "integer"
+          },
           "core_backup_estimated_bytes": {
             "anyOf": [
               {
@@ -45062,6 +45469,18 @@
             ],
             "title": "Recommended Action"
           },
+          "returned_sample_count": {
+            "default": 0,
+            "description": "Number of anomaly rows returned in this bounded sample",
+            "title": "Returned Sample Count",
+            "type": "integer"
+          },
+          "sample_limit": {
+            "default": 100,
+            "description": "Maximum number of anomaly rows returned in this sample",
+            "title": "Sample Limit",
+            "type": "integer"
+          },
           "scheduler": {
             "anyOf": [
               {
@@ -45096,6 +45515,12 @@
             },
             "title": "Strategy Gate Decisions",
             "type": "array"
+          },
+          "total_unresolved_count": {
+            "default": 0,
+            "description": "Count of all unresolved DQ anomalies across the catalog",
+            "title": "Total Unresolved Count",
+            "type": "integer"
           },
           "upstream_sources": {
             "items": {
@@ -50475,6 +50900,29 @@
           "cron": {
             "title": "Cron",
             "type": "string"
+          },
+          "cutoff_status": {
+            "default": "unknown",
+            "enum": [
+              "pending_window",
+              "ready",
+              "caught_up",
+              "overdue",
+              "unknown"
+            ],
+            "title": "Cutoff Status",
+            "type": "string"
+          },
+          "expected_business_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Business Date"
           },
           "failed_datasets": {
             "items": {
