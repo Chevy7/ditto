@@ -10,3 +10,4 @@ export {
 	type StrategyStudioPageProps,
 	type StrategyStudioPaperAccountOption,
 } from "./components/strategy-studio-page";
+export { strategiesListQueryOptions } from "./queries/strategy-queries";

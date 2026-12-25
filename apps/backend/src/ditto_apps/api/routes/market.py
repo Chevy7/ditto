@@ -39,7 +39,7 @@ from ditto_apps.api.query_clock import (
     clock_daily_end_bound,
     clock_to_shanghai_cutoff,
 )
-from ditto_apps.models.common import APIResponse, DataCoverageInfo
+from ditto_apps.models.envelope import APIResponse, DataCoverageInfo
 from ditto_apps.models.market import (
     Adjustment,
     CreateNextDayPlanRequest,

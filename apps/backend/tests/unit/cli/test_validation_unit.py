@@ -4,8 +4,8 @@ from datetime import UTC, date, datetime, tzinfo
 
 import pytest
 import typer
-from ditto_apps.cli.utils import validation
-from ditto_apps.cli.utils.validation import (
+from ditto_apps.cli import validation
+from ditto_apps.cli.validation import (
     shanghai_today,
     validate_date_format,
     validate_instrument_params,

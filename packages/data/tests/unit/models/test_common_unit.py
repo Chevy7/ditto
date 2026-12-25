@@ -2,7 +2,7 @@
 
 import pytest
 from ditto_data.models import Domain
-from ditto_data.models.common import InstrumentIdRange
+from ditto_data.models.taxonomy import InstrumentIdRange
 from ditto_data.quality.quality_types import DQSeverity
 from ditto_platform.foundation import OnDuplicate
 

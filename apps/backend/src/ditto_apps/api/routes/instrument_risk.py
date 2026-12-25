@@ -16,7 +16,7 @@ from ditto_application.queries.instrument_risk_profile import (
 from fastapi import APIRouter, Path, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.markets import (
     EarningsEventResponse,
     HolderTradeEventResponse,

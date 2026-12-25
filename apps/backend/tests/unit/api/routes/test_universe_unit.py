@@ -20,7 +20,7 @@ from ditto_application.commands.universe import (
 from ditto_application.exceptions import AppCommandError
 from ditto_apps.api.errors import BadRequestError, ForbiddenError, NotFoundError
 from ditto_apps.api.routes.universe import delete_universe, update_universe
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.universe import (
     CreateUniverseRequest,
     MemberResponse,

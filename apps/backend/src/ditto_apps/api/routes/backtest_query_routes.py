@@ -39,7 +39,7 @@ from ditto_apps.models.backtest import (
     TradeResponse,
     to_audit_record_response,
 )
-from ditto_apps.models.common import (
+from ditto_apps.models.envelope import (
     APIResponse,
     PaginationRequest,
     PaginationResponse,

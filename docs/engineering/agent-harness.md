@@ -187,12 +187,13 @@ schema、脚本和配置仍保守分类。产品与设计源 `apps/web/{DESIGN,P
 
 PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门（`Deep CI gate`）；仅 skill 文本或 `AGENTS.md` 选择 `skill-validation`（执行 `harness-validate`），`Deep CI gate` 快速放行；普通 `main` push 已取消默认 `macos-15` 排队（托管 macOS 收敛至 `platform-macos.yml` 活跃日增量巡检/按需/`release.yml` 同精确 SHA 硬门禁与 `deep-ci.yml` 周度全量巡检）。根配置、共享工具和未知范围选择完整检查。
 主分支和定期 CI 执行全套类型、行为、边界、平台、安全与制品验证。
-每周 mutation 证据任务已退役（2026-09-14 工程审计,#169）；发布仍要求对应提交完整 CI 与发布制品身份验证；Web/API 兼容继续遵守
+每周 mutation 证据任务已退役（2026-09-14 工程审计,#169）；发布仍要求对应提交完整 CI 与发布制品身份验证；Web/API 兼容继续遵守单提交 `apiContractSha256`
 [精确身份策略](../../contracts/openapi/README.md)。
 稳定 CI gate 始终运行，显式区分不适用与失败导致的跳过，缺失结果不会通过。
 
 ## 维护规则
 
+- **冻结 `tooling/` 功能边界（`local-228` `Z6` 封板）**：`tooling/{agent_harness,ci,contracts,dev,quality,release}` 自研工具链已达功能闭环，正式进入**维护冻结态（feature-frozen / maintenance-only）**——严禁扩建新的自研 Harness 子系统、跳步收据执行引擎、自定义测试运行器或元框架；仅允许随业务模块路径迁移同步路径映射、修复明确缺陷，以及在既有 `package_hygiene.py` / `frontend_gates.mjs` 内维护窄静态 AST 断言。
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
 - 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`，可选 metadata 不设仓库私有格式门。
 - Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。

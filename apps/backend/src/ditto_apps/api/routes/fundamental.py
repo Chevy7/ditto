@@ -22,13 +22,13 @@ from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import DateRangeError, FutureDateError
+from ditto_apps.api.identifier import resolve_identifier_or_404
 from ditto_apps.api.query_clock import clock_daily_end_bound
-from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.models.capital import (
     DisclosureRowsResponse,
     to_disclosure_rows,
 )
-from ditto_apps.models.common import (
+from ditto_apps.models.envelope import (
     APIResponse,
     DataCoverageInfo,
 )

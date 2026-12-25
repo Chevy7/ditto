@@ -20,7 +20,7 @@ from ditto_apps.api.routes._strategy_mappers import (
     to_alpha_input,
     to_universe_input,
 )
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.strategies import (
     RunScreenerRequest,
     ScreenerChangeListResponse,

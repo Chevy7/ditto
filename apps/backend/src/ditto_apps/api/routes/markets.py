@@ -22,7 +22,7 @@ from ditto_application.queries.markets import (
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import UnprocessableEntityError
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.markets import (
     AlfredVintageAnnotationResponse,
     CnUsSpreadPointResponse,

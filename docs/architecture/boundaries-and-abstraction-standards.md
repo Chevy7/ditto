@@ -1,6 +1,6 @@
 # Ditto 分层、模块化、命名与抽象层级规范
 
-> 日期：2026-05-04（2026-12-19 同步 ADR 0021–0024 单包 `tach`、嵌入式调度与五域存储基线）
+> 日期：2026-05-04（2026-12-25 同步 `local-228` `Z1–Z6` 零历史兼容清剿、`BacktestMarketPort` 依赖反转与五大质量门棘轮归零基线）
 > 状态：Accepted
 > 适用对象：后续 agent、个人开发者、架构审查者
 > 关联材料：`AGENTS.md`、各包 `AGENTS.md`、`tach.toml`、`docs/adr/README.md`
@@ -61,7 +61,7 @@ analysis 当前实现 research dataset control-plane、validation（Walk-Forward
 | `kernel` | 跨领域最小稳定语言 | 共享值对象、协议根、错误根、基础枚举 | 数据源、存储、回测、API、配置读取 |
 | `platform` | 通用技术能力 | 配置基础设施、观测、并发、通知等 | 业务规则、数据目录、交易语义 |
 | `data` | 数据平台平面 | 数据源、存储、目录、质量、摄取状态、数据查询 | 策略决策、回测执行、接口传输 |
-| `features` | 因子计算平面 | 表达式、因子、物化计划、评估 | 策略决策、交易执行、外部 I/O |
+| `features` | 因子计算平面 | 表达式、实时 Polars 因子面板、宏观四象限/ETF 轮动纯计算（`market_context`）、评估 | 策略决策、交易执行、外部 I/O |
 | `strategy` | 策略定义平面 | 策略 pipeline、alpha 模板、信号生成 | 交易执行、回测运行、数据存储 |
 | `portfolio` | 组合管理平面 | 持仓、会计、调仓、目标组合 | 交易执行、风控决策、数据源 |
 | `risk` | 风险管理平面 | 盘前/盘后风控、约束、暴露度、回撤 | 策略决策、回测运行、数据存储 |
@@ -158,26 +158,23 @@ Data 禁止：
 
 ### 4.4 Features
 
-`features` 是因子、衍生数据和发布安全语义的能力平面。表达式、因子和物化计划等计算核心应该保持无外部 I/O；feature-owned 的持久化适配器位于 `storage/`，并由 DI 在应用边界组合。
+`features` 是因子、市场语境指标与评估统计的能力平面。表达式、Polars 因子面板与宏观/ETF 上下文计算核心保持零外部 I/O（早期 v1 `derived_*` 预物化栈已于 `local-228` `Z3` 彻底退役）；feature-owned 的自定义因子/外部信号持久化适配器位于 `storage/`，并由 DI 在应用边界组合。
 
 目标内部层级：
 
 ```text
 contracts/models
   -> expression
-  -> factors
-  -> materialization
+  -> panel / factors / market_context
   -> evaluation
-  -> services/storage adapters
+  -> storage adapters
 ```
 
 规则：
 
-- `expression` 不应依赖 `materialization`。
-- `factors` 应依赖表达式和因子 spec，而不是依赖 application process。
-- `materialization` 负责计划和产物语义，不直接读写物理存储。
-- `evaluation` 负责评价指标，不启动数据摄取或回测流程。
-- 发布安全记录服务和发布安全运行时存储属于 `features`，不属于 `data.ingestion` 或 `data.storage.runtime`。
+- `expression` 保持零存储与零编排依赖。
+- `panel`、`factors` 与 `market_context` 仅依赖表达式契约与输入帧，不依赖 `application` process 或底层物理分区读取器。
+- `evaluation` 负责 IC/分位数评价指标，不启动数据摄取或回测流程。
 
 ### 4.4b Analysis
 
@@ -347,24 +344,16 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 `StrEnum` 可以作为边界兼容层，但不应承担完整目录职责。如果 enum 开始拥有 asset class、date schedule、schema、存储路径、数据源映射，就应该迁向 catalog。
 
-### 6.4 Helper/Utils 最小化
+### 6.4 Helper/Utils 零白名单封口
 
-新增 `helpers` / `utils` 前必须先判断是否能放入更具体子域。
+`tooling/quality/package_hygiene.py` 已于 `local-228` `Z6` 将 `_LEGACY_VAGUE_HELPER_MODULES` 历史白名单彻底归零删除：生产源码中**严禁新建任何名为 `helpers`、`utils` 或 `common` 的模块或目录**，所有纯函数辅助模块必须以具体领域职责命名并归入所属子域。
 
-| 不推荐 | 推荐 |
+| 禁止（静态门禁直接阻断） | 推荐（明确领域职责命名） |
 |---|---|
-| `utils/date.py` | `ingestion/date_range.py` |
-| `helpers/path.py` | `storage/pathing.py` |
-| `helpers/rules.py` | `quality/rule_selection.py` |
-| `helpers/factor.py` | `features/factors/...` |
-
-允许 helper 的条件：
-
-- 纯函数。
-- 无 I/O。
-- 无跨层依赖。
-- 没有业务状态。
-- 文件名表达具体能力，而不是 `misc`、`common`、`utils`。
+| `utils/ticker_utils.py` / `utils/timezone_utils.py` | `ticker_format.py` / `market_timezone.py` |
+| `models/common.py` | `models/envelope.py` / `models/taxonomy.py` |
+| `tushare/utils/http_utils.py` | `tushare/transport/gateway_response.py` |
+| `helpers/adjustment.py` | `adjustment.py` |
 
 ### 6.5 Public/Internal 边界
 
@@ -459,15 +448,15 @@ application 编排能力包；apps 暴露 application 并负责装配。
 应放：
 
 - 表达式语言能力：`features.expression`。
-- 因子 spec：`features.factors`。
-- 物化计划：`features.materialization`。
-- 数据保存：`data.storage` / `data.services`。
-- 用例编排：`application.processes.materialization`。
+- 实时 Polars 面板与因子目录：`features.panel` / `features.factors`。
+- 宏观与市场宽度纯函数上下文：`features.market_context`。
+- 自定义因子与外部信号落盘：`features.storage.sqlite`。
+- 用例查询与面板编排：`application.queries` / `application.processes`。
 
 不应放：
 
 - Capability packages 中实现因子计算。
-- Apps route 中拼接计算逻辑。
+- Apps route 或 `MarketsQueryFacade` 中手写原始 Polars 指标计算或越层直调 `LakePartitionReader`。
 - Data storage 中写 factor 算法。
 
 ### 8.4 新增回测执行模型
@@ -541,10 +530,12 @@ route 只做薄适配。若 route 中出现超过少量分支的业务计算，�
 | `strategy` 禁止依赖 `execution`、`backtest` | 防止下游依赖 | **已添加** ✅ |
 | `execution` 禁止依赖 `backtest` | 防止 runtime 污染执行 | **已添加** ✅ |
 | 生产包禁止依赖 `analysis` | 研究层隔离 | **已添加** ✅ |
-| `apps.api.routes` 禁止依赖 `ditto_data.services` / `ditto_data.storage` | route 保持传输适配 | 待添加 |
+| `apps.api.routes` 禁止依赖 `ditto_data.services` / `ditto_data.storage` / 物理存储 | route 保持传输适配 | **已添加** ✅（`local-228` `Z5`） |
 | `application.providers` 禁止读取 `os.environ` | 配置入口集中 | **已添加** ✅ |
 | `data.storage` 只允许依赖明确的 storage model/contracts | 收紧 storage-model 豁免 | 待添加 |
-| `helpers/utils` 新增文件需要架构审查 | 防止无语义目录扩张 | **已添加** ✅ |
+| `helpers/utils/common`、`*_v2/*_v3`、冲刺代号与非 Tushare `ts_code` 零白名单封禁 | 防止无语义目录、版本后缀与供应商字段泄漏 | **零白名单硬门禁已封口** ✅（`local-228` `Z4–Z6`） |
+
+个人量化工作站演进同时严守**反过度设计六不红线**（不拆微服务/外部库、不做前端自由拼窗/可视化连线 DAG、不搞多租户滚动升级兼容队列、不预抽单实现空接口、不将回测高速模拟账户强塞进 `Manual` 逐笔事件税务重放、冻结自研 `tooling/` 框架功能规模）。
 
 ## 12. Agent 开发检查清单
 
@@ -598,6 +589,7 @@ Ditto 当前已经有较强的分层和门禁。下一阶段要解决的是“�
 按[测试指南](../engineering/testing.md)选择。以当前执行结果为准，不复用旧 T0 通过计数。
 
 **功能性检查**：
-- Observability & dependency hygiene: OpenTelemetry SDK 已于 `local-223` 彻底退役；`tooling/quality/package_hygiene.py` 与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`、业务模块标准库 `logging` 与裸 `loguru` 导入，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
+- Observability, dependency & naming hygiene: OpenTelemetry SDK（`local-223`）、`orjson`（`local-225`）与 `jinja2`（`local-228` `Z4`）已彻底退役；`tooling/quality/package_hygiene.py`（**零历史 `_LEGACY_*` 白名单棘轮**）与 Ruff `TID251`/`ASYNC` 强制封禁 `opentelemetry`/`orjson`/`jinja2`、业务模块标准库 `logging`、裸 `loguru`、`ditto_backtest -> ditto_data`、`ditto_apps.api.routes -> ditto_data`/物理存储、非 `DittoError` 异常、`helpers/utils/common` 模块、`*_v2/*_v3`/冲刺代号文件名及非 `ditto_data/sources/tushare/` 目录的 `ts_code`，并将 `cvxpy`（仅 `ditto_portfolio`）与 `scipy`（仅 `ditto_portfolio` / `ditto_analysis`）隔离在声明包边界内
+- Web FSD & `queryOptions` hygiene: `apps/web/dependency-cruiser.config.mjs` 与 `tooling/quality/frontend_gates.mjs` 强制五层单向流、零裸色令牌、Feature Barrel 禁泄 `*Request/*Response` Wire DTO 及全站 100% `queryOptions()` 工厂调用（禁止组件/Hook 内联 `useQuery({...})`）
 - DQ settings: `config_root` injected via DI, path resolution independent of process CWD
-- Expression contracts: types owned by `expression.contracts`, `materialization` imports from canonical path
+- Expression contracts: types owned by `expression.contracts`, factor panel & AST dependency extractors import directly from canonical leaf modules

@@ -1,7 +1,7 @@
 """Tests for SourceAccessor."""
 
 import pytest
-from ditto_data.models.common import Source
+from ditto_data.models.taxonomy import Source
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.source import DataSources
 from pytest_mock import MockerFixture

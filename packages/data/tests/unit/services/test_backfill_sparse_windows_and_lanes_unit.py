@@ -24,7 +24,7 @@ from ditto_data.ingestion.fetchers.equities_smart import (
 )
 from ditto_data.ingestion.fetchers.etfs import fetch_etf_bar_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.tushare.utils.pagination import resolve_page_size
+from ditto_data.sources.tushare.transport.pagination import resolve_page_size
 from ditto_kernel.reference import ReferenceReaderPort
 
 

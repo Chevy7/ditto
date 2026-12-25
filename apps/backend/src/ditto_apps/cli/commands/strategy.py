@@ -15,7 +15,7 @@ from ditto_application.processes.strategy.track2_runner import (
 )
 from ditto_kernel.exceptions import DittoError
 
-from ditto_apps.cli.utils.output import output_json_dicts
+from ditto_apps.cli.output import output_json_dicts
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 
 app = typer.Typer(help="管理 5 积木策略与单轨 Track 2 回测")

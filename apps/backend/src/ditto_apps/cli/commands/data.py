@@ -20,7 +20,7 @@ from ditto_application.processes.ingestion.cli_facade import (
     run_readonly_proxy_probe,
 )
 
-from ditto_apps.cli.utils.validation import shanghai_today
+from ditto_apps.cli.validation import shanghai_today
 from ditto_apps.registry.infra.config import (
     resolve_runtime_secret,
     resolve_workstation_sqlite_override_from_env,

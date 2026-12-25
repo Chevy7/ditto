@@ -13,7 +13,7 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisQueryService,
 )
 from ditto_apps.api.routes.technical_analysis import query_technical_analysis
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.technical_analysis import (
     TechnicalAnalysisRequest,
     TechnicalAnalysisSnapshotResponse,

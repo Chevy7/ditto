@@ -39,9 +39,6 @@ export async function fetchInstrumentBars(
 	signal?: AbortSignal,
 ): Promise<InstrumentChart> {
 	const instrumentId = parseInstrumentId(value);
-	if (!range.startDate || !range.endDate || range.startDate > range.endDate) {
-		throw new Error("行情查询日期范围无效");
-	}
 	const hasClockDate = range.asOfDate !== undefined;
 	const hasClockPhase = range.phase !== undefined;
 	if (hasClockDate !== hasClockPhase) {

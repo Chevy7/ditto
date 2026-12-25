@@ -1,0 +1,723 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
+import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import {
+	bookSignalPlanLeg,
+	confirmSignalPlanLeg,
+	deleteSignalPlan,
+	formatPlanProgressShort,
+	type SignalPlanDetailResponse,
+	signalPlanKeys,
+	undoLastSignalPlanLeg,
+	upsertSignalPlan,
+	withdrawSignalPlanConfirm,
+} from "@/entities/account";
+import { describeApiError } from "@/lib/api-error-text";
+import { tradingKeys } from "../../api/query-keys";
+import { signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
+import { buildPlanComparisonMatrix } from "../model/signals-view-model";
+
+export interface SignalPlanExecutionPanelProps {
+	readonly signal: TodaySignalRowResponse;
+	readonly plan: SignalPlanDetailResponse | null;
+	readonly accountId: string;
+	readonly totalEquity: number;
+	readonly defaultPlannedShares: number;
+	readonly defaultStopPrice: number | null;
+	readonly defaultTargetPrice: number | null;
+	readonly existingIndustryWeightPct?: number | undefined;
+	readonly isHistoricalReadOnly: boolean;
+	readonly onOpenVeto: () => void;
+	readonly onOpen1RResize: () => void;
+	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
+}
+
+const INPUT_CLASS =
+	"w-full rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
+
+function fmtMoney(val: number): string {
+	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+}
+
+/**
+ * V15 Multi-Fill Execution Plan Panel (US 1–4 & US 8):
+ * - Enforces `planned = booked + confirmed_pending + remaining` with ShareConservationScale
+ * - Checking "已成交" hides whole-plan veto & 1R resize and preserves exact keyboard Tab flow:
+ *   confirmed checkbox -> 1x Tab executed_at -> 1x Tab primary "登记本笔..." button
+ * - Strictly separates "撤回本笔确认" (draft-only) vs "撤销第 N 笔登记" (immutable reversal returning restored draft)
+ * - Displays 4dp 1R risk ratio (e.g. `1.0012%`) in a fixed-height slot below price input (0px jump)
+ */
+export function SignalPlanExecutionPanel({
+	signal,
+	plan,
+	accountId,
+	totalEquity,
+	defaultPlannedShares,
+	defaultStopPrice,
+	defaultTargetPrice,
+	existingIndustryWeightPct = 0,
+	isHistoricalReadOnly,
+	onOpenVeto,
+	onOpen1RResize,
+	onFeedback,
+}: SignalPlanExecutionPanelProps) {
+	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
+	const restoredDraftRef = useRef<{
+		readonly signalId: string;
+		readonly shares: string;
+		readonly price: string;
+		readonly executedAt: string;
+	} | null>(null);
+
+	const side: "buy" | "sell" =
+		plan?.side ??
+		(signal.direction === "sell"
+			? "sell"
+			: signal.direction === "buy"
+				? "buy"
+				: signal.weight_delta_vs_manual < 0
+					? "sell"
+					: "buy");
+	const sideLabel = side === "sell" ? "卖出" : "买入";
+
+	const plannedShares = plan?.progress.planned_shares ?? Math.max(100, defaultPlannedShares);
+	const bookedShares = plan?.progress.booked_shares ?? 0;
+	const confirmedPending = plan?.confirmed_pending ?? null;
+	const confirmedPendingShares = plan?.progress.confirmed_pending_shares ?? 0;
+	const remainingBeforeConfirm = Math.max(0, plannedShares - bookedShares);
+	const remainingAfterConfirm =
+		plan?.progress.remaining_shares ?? Math.max(0, plannedShares - bookedShares - confirmedPendingShares);
+	const activeLegs = useMemo(() => (plan?.legs ?? []).filter((leg) => leg.status === "active"), [plan?.legs]);
+	const hasConfirmedPending = confirmedPending !== null;
+
+	const planPriceNum = plan ? Number(plan.plan_price) : signal.reference_price;
+	const stopPriceNum = plan?.stop_price != null ? Number(plan.stop_price) : defaultStopPrice;
+	const targetPriceNum = plan?.target_price != null ? Number(plan.target_price) : defaultTargetPrice;
+
+	const [draftSharesStr, setDraftSharesStr] = useState<string>(() =>
+		String(confirmedPending?.shares ?? (remainingBeforeConfirm > 0 ? remainingBeforeConfirm : plannedShares)),
+	);
+	const [draftPriceStr, setDraftPriceStr] = useState<string>(() =>
+		String(
+			confirmedPending?.price ??
+				(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price),
+		),
+	);
+	const [executedAtStr, setExecutedAtStr] = useState<string>(() => confirmedPending?.executed_at ?? "10:15:00");
+
+	// Reset local draft inputs cleanly when switching signal or when server booked/confirmed totals change,
+	// while preserving explicitly restored drafts from "撤回本笔确认" or "撤销第 N 笔登记" across the refetch.
+	const planSyncKey = `${signal.signal_id}|${plan?.plan_id ?? "none"}|${bookedShares}|${confirmedPending?.shares ?? 0}|${confirmedPending?.executed_at ?? ""}`;
+	useEffect(() => {
+		void planSyncKey;
+		if (confirmedPending) {
+			restoredDraftRef.current = null;
+			setDraftSharesStr(String(confirmedPending.shares));
+			setDraftPriceStr(String(confirmedPending.price));
+			setExecutedAtStr(confirmedPending.executed_at);
+			return;
+		}
+		if (restoredDraftRef.current && restoredDraftRef.current.signalId === signal.signal_id) {
+			const restored = restoredDraftRef.current;
+			restoredDraftRef.current = null;
+			setDraftSharesStr(restored.shares);
+			setDraftPriceStr(restored.price);
+			setExecutedAtStr(restored.executedAt);
+			return;
+		}
+		restoredDraftRef.current = null;
+		setDraftSharesStr(String(Math.max(0, plannedShares - bookedShares)));
+		setDraftPriceStr(String(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price));
+	}, [
+		bookedShares,
+		confirmedPending,
+		planPriceNum,
+		planSyncKey,
+		plannedShares,
+		signal.reference_price,
+		signal.signal_id,
+	]);
+
+	const draftSharesNum = Math.max(0, Math.round(Number(draftSharesStr) || 0));
+	const draftPriceNum = Number(draftPriceStr) || 0;
+	const remainingAfterDraft = Math.max(
+		0,
+		remainingBeforeConfirm - (hasConfirmedPending ? confirmedPendingShares : draftSharesNum),
+	);
+
+	// 4dp 1R calculation (US 8: prevents 1.0012% from rounding to 1.00%)
+	const riskEval = useMemo(() => {
+		const sharesFor1R = hasConfirmedPending
+			? confirmedPendingShares
+			: draftSharesNum > 0
+				? draftSharesNum
+				: plannedShares;
+		const effectiveEquity = totalEquity > 0 ? totalEquity : 250_000;
+		const budgetCny = effectiveEquity * 0.01;
+		const orderWeightPct = ((sharesFor1R * Math.max(draftPriceNum, 0)) / effectiveEquity) * 100;
+		const projectedIndustryWeightPct = Number(
+			Math.max(
+				0,
+				side === "sell" ? existingIndustryWeightPct - orderWeightPct : existingIndustryWeightPct + orderWeightPct,
+			).toFixed(2),
+		);
+		if (stopPriceNum === null || !Number.isFinite(stopPriceNum) || draftPriceNum <= stopPriceNum || sharesFor1R <= 0) {
+			return {
+				risk1rCny: null as number | null,
+				riskPct4dp: null as number | null,
+				exceedsBudget: false,
+				excessCny: 0,
+				industryWeightPct: projectedIndustryWeightPct,
+			};
+		}
+		const risk1rCny = sharesFor1R * (draftPriceNum - stopPriceNum);
+		const riskPct4dp = (risk1rCny / effectiveEquity) * 100;
+		const exceedsBudget = risk1rCny > budgetCny;
+		return {
+			risk1rCny,
+			riskPct4dp,
+			exceedsBudget,
+			excessCny: Math.max(0, risk1rCny - budgetCny),
+			industryWeightPct: projectedIndustryWeightPct,
+		};
+	}, [
+		confirmedPendingShares,
+		draftPriceNum,
+		draftSharesNum,
+		existingIndustryWeightPct,
+		hasConfirmedPending,
+		plannedShares,
+		side,
+		stopPriceNum,
+		totalEquity,
+	]);
+
+	const invalidateAll = async () => {
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }),
+			queryClient.invalidateQueries({ queryKey: signalsKeys.all }),
+			queryClient.invalidateQueries({ queryKey: tradingKeys.all }),
+		]);
+	};
+
+	const ensurePlanId = async (): Promise<string> => {
+		if (plan) return plan.plan_id;
+		const created = await upsertSignalPlan({
+			account_id: accountId || "manual-a",
+			signal_date: signal.signal_date,
+			basis_close_date: signal.signal_date,
+			earliest_executable_date: signal.intended_trade_date || signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side,
+			planned_shares: plannedShares,
+			plan_price: draftPriceNum > 0 ? draftPriceNum : Math.max(signal.reference_price, 0.01),
+			stop_price: stopPriceNum,
+			target_price: targetPriceNum,
+			risk_1r: riskEval.risk1rCny,
+		});
+		return created.plan_id;
+	};
+
+	const confirmMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可确认成交");
+			if (draftSharesNum <= 0 || draftSharesNum > remainingBeforeConfirm) {
+				throw new Error(`本笔股数须在 1 ~ ${remainingBeforeConfirm} 股之间`);
+			}
+			if (!Number.isFinite(draftPriceNum) || draftPriceNum <= 0) {
+				throw new Error("本笔成交价必须大于 0");
+			}
+			const rawTime = executedAtStr.trim() || "10:15:00";
+			const normalizedTime = /^\d{2}:\d{2}$/.test(rawTime) ? `${rawTime}:00` : rawTime;
+			if (!/^\d{2}:\d{2}:\d{2}$/.test(normalizedTime)) {
+				throw new Error("成交时刻须为 HH:MM:SS 格式");
+			}
+			const planId = await ensurePlanId();
+			return confirmSignalPlanLeg(planId, {
+				shares: draftSharesNum,
+				price: draftPriceNum,
+				executed_at: normalizedTime,
+			});
+		},
+		onSuccess: (updated) => {
+			onFeedback({
+				kind: "ok",
+				text: `已确认本笔成交待登记（${updated.confirmed_pending?.shares ?? 0} 股 @ ¥${updated.confirmed_pending?.price ?? ""}），尚未入账；按 Tab 核对时刻并登记。`,
+			});
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `确认本笔成交失败：${describeApiError(err)}` });
+		},
+	});
+
+	const withdrawMutation = useMutation({
+		mutationFn: async () => {
+			if (!plan) throw new Error("当前无已确认草稿");
+			return withdrawSignalPlanConfirm(plan.plan_id);
+		},
+		onSuccess: (res) => {
+			restoredDraftRef.current = {
+				signalId: signal.signal_id,
+				shares: String(res.cleared_shares),
+				price: String(res.cleared_price),
+				executedAt: res.cleared_executed_at,
+			};
+			setDraftSharesStr(String(res.cleared_shares));
+			setDraftPriceStr(String(res.cleared_price));
+			setExecutedAtStr(res.cleared_executed_at);
+			onFeedback({
+				kind: "ok",
+				text: `已撤回本笔确认（${res.cleared_shares} 股退回草稿，零账本写入）。`,
+			});
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `撤回确认失败：${describeApiError(err)}` });
+		},
+	});
+
+	const bookMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可登记成交");
+			if (!plan?.confirmed_pending) throw new Error("请先勾选「已成交」确认本笔后再登记");
+			// Pass edited executed_at directly into /book so backend atomically overrides confirmed_pending without 409
+			const rawTime = executedAtStr.trim();
+			const normalizedTime = /^\d{2}:\d{2}$/.test(rawTime) ? `${rawTime}:00` : rawTime;
+			const editedExecutedAt =
+				/^\d{2}:\d{2}:\d{2}$/.test(normalizedTime) && normalizedTime !== plan.confirmed_pending.executed_at
+					? normalizedTime
+					: undefined;
+			return bookSignalPlanLeg(plan.plan_id, {
+				actor: "trader",
+				signal_id: signal.signal_id,
+				trade_date: signal.intended_trade_date || signal.signal_date,
+				settlement_date: signal.intended_trade_date || signal.signal_date,
+				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
+				note: `分批执行 ${signal.ticker} ${sideLabel}`,
+			});
+		},
+		onSuccess: (res) => {
+			onFeedback({
+				kind: "ok",
+				text: `已登记第 ${res.booked_leg.leg_seq} 笔${sideLabel} ${res.booked_leg.shares} 股（${formatPlanProgressShort(res.plan.progress)}），全站 7 视图已同步。`,
+			});
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `登记分笔失败：${describeApiError(err)}` });
+		},
+	});
+
+	const undoLastLegMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销登记");
+			if (!plan) throw new Error("当前无可撤销记录");
+			return undoLastSignalPlanLeg(plan.plan_id, {
+				actor: "trader",
+				note: "撤销末笔分批登记（追加不可变 reversal 冲正）",
+			});
+		},
+		onSuccess: (res) => {
+			restoredDraftRef.current = {
+				signalId: signal.signal_id,
+				shares: String(res.restored_draft.shares),
+				price: String(res.restored_draft.price),
+				executedAt: res.restored_draft.executed_at,
+			};
+			setDraftSharesStr(String(res.restored_draft.shares));
+			setDraftPriceStr(String(res.restored_draft.price));
+			setExecutedAtStr(res.restored_draft.executed_at);
+			onFeedback({
+				kind: "ok",
+				text: `已追加不可变冲正事件 ${res.restored_draft.reversal_entry_id}，第 ${res.reversed_leg.leg_seq} 笔（${res.restored_draft.shares} 股 @ ${res.restored_draft.executed_at}）已退回可核对草稿。`,
+			});
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `撤销末笔登记失败：${describeApiError(err)}` });
+		},
+	});
+
+	const deletePlanMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可删除计划");
+			if (!plan) throw new Error("当前无已保存计划可删除");
+			return deleteSignalPlan(plan.plan_id);
+		},
+		onSuccess: () => {
+			onFeedback({ kind: "ok", text: `已删除未入账执行计划 ${plan?.plan_id ?? ""}` });
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `删除计划失败：${describeApiError(err)}` });
+		},
+	});
+
+	const glyphState =
+		bookedShares >= plannedShares && plannedShares > 0
+			? "booked"
+			: hasConfirmedPending
+				? "simulated"
+				: bookedShares > 0
+					? "booked"
+					: "planned";
+
+	const progressText = plan
+		? formatPlanProgressShort(plan.progress)
+		: `计划 ${plannedShares} 股 · 余 ${remainingBeforeConfirm} 股`;
+
+	const busy =
+		confirmMutation.isPending || withdrawMutation.isPending || bookMutation.isPending || undoLastLegMutation.isPending;
+
+	const comparisonMatrix = useMemo(
+		() =>
+			buildPlanComparisonMatrix({
+				plannedShares,
+				draftShares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
+				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
+				draftPrice: draftPriceNum > 0 ? draftPriceNum : signal.reference_price,
+				stopPrice: stopPriceNum,
+				totalEquity,
+			}),
+		[
+			confirmedPendingShares,
+			draftPriceNum,
+			draftSharesNum,
+			hasConfirmedPending,
+			planPriceNum,
+			plannedShares,
+			signal.reference_price,
+			stopPriceNum,
+			totalEquity,
+		],
+	);
+
+	return (
+		<section
+			aria-label="分批执行计划与守恒控制"
+			data-testid="signal-plan-execution-panel"
+			className="space-y-3 bg-(--surface-canvas) p-4 text-xs"
+		>
+			{/* Header with Tri-state glyph, current remaining headline & Risk comparison entry */}
+			<div className="flex flex-wrap items-start justify-between gap-2 border-b border-(--border-subtle) pb-2.5">
+				<div className="space-y-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
+						<h2 className="text-sm font-semibold text-(--text-primary)">
+							{signal.ticker} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
+						</h2>
+					</div>
+					<p className="font-data text-xs text-(--text-secondary)">今日计划 · 依据昨日收盘 · {progressText}</p>
+				</div>
+				{router ? (
+					<Link
+						to="/portfolio/risk"
+						search={{
+							plan_id: plan?.plan_id,
+							account_id: accountId || undefined,
+							shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
+							price: draftPriceNum,
+						}}
+						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+					>
+						<span>组合风险同一起点对比</span>
+						<DittoIcon name="arrow-right" size={12} />
+					</Link>
+				) : (
+					<a
+						href={`/portfolio/risk?${new URLSearchParams(
+							Object.entries({
+								plan_id: plan?.plan_id,
+								account_id: accountId || undefined,
+								shares: String(hasConfirmedPending ? confirmedPendingShares : draftSharesNum),
+								price: String(draftPriceNum),
+							}).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0),
+						).toString()}`}
+						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+					>
+						<span>组合风险同一起点对比</span>
+						<DittoIcon name="arrow-right" size={12} />
+					</a>
+				)}
+			</div>
+
+			{/* Share conservation 100-share segmented scale */}
+			<ShareConservationScale
+				plannedShares={plannedShares}
+				bookedShares={bookedShares}
+				confirmedPendingShares={confirmedPendingShares}
+				draftShares={hasConfirmedPending ? 0 : draftSharesNum}
+			/>
+
+			{/* Quantity & Price inputs (fixed geometry: 0px jump when crossing 1.00% 1R line) */}
+			<div className="grid gap-2 sm:grid-cols-2">
+				<label className="grid gap-1 text-(--text-secondary)">
+					本笔成交股数
+					<input
+						aria-label="本笔成交股数"
+						data-testid="plan-draft-shares-input"
+						type="number"
+						step="100"
+						min="0"
+						max={remainingBeforeConfirm}
+						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
+						value={draftSharesStr}
+						onChange={(e) => setDraftSharesStr(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					/>
+					<span
+						data-testid="plan-remaining-after-book-hint"
+						className="min-h-4 font-data text-xs text-(--text-tertiary)"
+					>
+						{hasConfirmedPending
+							? `本笔确认 ${confirmedPendingShares} 股 · 登记后还剩 ${remainingAfterConfirm} 股`
+							: `登记后还剩 ${remainingAfterDraft} 股`}
+					</span>
+				</label>
+
+				<label className="grid gap-1 text-(--text-secondary)">
+					本笔成交价
+					<input
+						aria-label="本笔成交价"
+						data-testid="plan-draft-price-input"
+						type="number"
+						step="0.01"
+						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
+						value={draftPriceStr}
+						onChange={(e) => setDraftPriceStr(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					/>
+					<span className="min-h-4 font-data text-xs text-(--text-tertiary)">
+						止损 {stopPriceNum !== null ? `¥${stopPriceNum.toFixed(2)}` : "未设"} · 目标{" "}
+						{targetPriceNum !== null ? `¥${targetPriceNum.toFixed(2)}` : "未设"}
+					</span>
+				</label>
+			</div>
+
+			{/* Fixed-height 4dp 1R + SW L1 industry verdict strip BELOW price input (guarantees 0px input jump) */}
+			<div
+				data-testid="plan-1r-ratio-4dp"
+				className="grid h-12 grid-cols-2 items-center gap-2 border-y border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1 font-data tabular-nums"
+			>
+				<div className="min-w-0">
+					<div className="truncate">
+						<span className="text-(--text-tertiary)">单票 1R 占比：</span>
+						<span
+							className={
+								riskEval.exceedsBudget ? "font-semibold text-(--status-danger-fg)" : "font-medium text-(--text-primary)"
+							}
+						>
+							{riskEval.riskPct4dp !== null ? `${riskEval.riskPct4dp.toFixed(4)}%` : "—"}
+						</span>
+					</div>
+					<div className="h-4 truncate text-xs text-(--status-danger-fg)">
+						{riskEval.exceedsBudget ? `超预算 +¥${fmtMoney(riskEval.excessCny)}` : "\u00a0"}
+					</div>
+				</div>
+				<div className="truncate text-right text-(--text-secondary)">
+					申万一级 {signal.industry || "未分类"} · 拟占 {riskEval.industryWeightPct.toFixed(1)}%
+				</div>
+			</div>
+
+			{/* V15 Fixed-Point 5-Column Comparison Table (原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整) */}
+			<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
+				<div className="overflow-x-auto">
+					<table className="w-full border-collapse font-tabular text-xs">
+						<thead>
+							<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
+								<th className="py-1 pr-2 text-left font-normal">核对项</th>
+								<th className="px-1.5 py-1 font-normal">原计划</th>
+								<th className="px-1.5 py-1 font-normal">同价原量</th>
+								<th className="px-1.5 py-1 font-medium text-(--text-primary)">当前试算</th>
+								<th className="px-1.5 py-1 font-normal">较原计划</th>
+								<th className="py-1 pl-1.5 font-normal">本次调整</th>
+							</tr>
+						</thead>
+						<tbody className="divide-y divide-(--border-subtle)/60">
+							{comparisonMatrix.rows.map((row) => (
+								<tr key={row.label} className="text-right">
+									<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
+									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
+									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.sameQty}</td>
+									<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
+									<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
+									<td className="py-1 pl-1.5 text-(--text-secondary)">{row.thisAdjustment}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				{!hasConfirmedPending && comparisonMatrix.suggestedShrinkShares !== null && (
+					<div className="flex items-center justify-end pt-1">
+						<Button
+							type="button"
+							size="xs"
+							variant="default"
+							data-testid="plan-shrink-1r-btn"
+							disabled={isHistoricalReadOnly || busy}
+							onClick={() => setDraftSharesStr(String(comparisonMatrix.suggestedShrinkShares))}
+						>
+							试算缩至 {comparisonMatrix.suggestedShrinkShares} 股
+						</Button>
+					</div>
+				)}
+			</div>
+
+			{/* Muscle-Memory Keyboard Flow Strip:
+			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
+			    Zero stray focusable elements inserted between these three controls! */}
+			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 space-y-2">
+				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
+					<div className="inline-flex h-8 items-center font-medium text-(--text-primary)">
+						<DittoCheckbox
+							testId="plan-confirm-checkbox"
+							ariaLabel="已成交"
+							label="已成交"
+							checked={hasConfirmedPending}
+							disabled={isHistoricalReadOnly || busy || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
+							onCheckedChange={(checked) => {
+								if (checked) {
+									confirmMutation.mutate();
+								} else {
+									withdrawMutation.mutate();
+								}
+							}}
+						/>
+					</div>
+
+					<label className="grid gap-0.5 text-(--text-secondary)">
+						<span>成交时刻（HH:MM:SS）</span>
+						<input
+							aria-label="分笔成交时刻"
+							data-testid="plan-executed-at-input"
+							type="text"
+							placeholder="10:15:00"
+							disabled={isHistoricalReadOnly}
+							value={executedAtStr}
+							onChange={(e) => setExecutedAtStr(e.currentTarget.value)}
+							className={INPUT_CLASS}
+						/>
+					</label>
+
+					<Button
+						type="button"
+						size="sm"
+						variant="default"
+						data-testid="plan-book-leg-btn"
+						disabled={!hasConfirmedPending || isHistoricalReadOnly || busy}
+						onClick={() => bookMutation.mutate()}
+					>
+						{bookMutation.isPending
+							? "登记中…"
+							: `登记本笔${sideLabel} ${hasConfirmedPending ? confirmedPendingShares : draftSharesNum} 股`}
+					</Button>
+				</div>
+
+				{/* Secondary actions: strictly separated draft withdraw vs immutable reversal undo */}
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2">
+					<div className="flex flex-wrap items-center gap-1.5">
+						{hasConfirmedPending ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								data-testid="plan-withdraw-confirm-btn"
+								disabled={isHistoricalReadOnly || busy}
+								onClick={() => withdrawMutation.mutate()}
+							>
+								撤回本笔确认
+							</Button>
+						) : (
+							<>
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									data-testid="plan-whole-veto-btn"
+									disabled={isHistoricalReadOnly || busy || plan?.status === "vetoed"}
+									onClick={onOpenVeto}
+								>
+									整笔否决
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									data-testid="plan-1r-resize-btn"
+									disabled={isHistoricalReadOnly || busy}
+									onClick={onOpen1RResize}
+								>
+									1R 改量
+								</Button>
+								{plan && (plan.legs?.length ?? 0) === 0 && (
+									<Button
+										type="button"
+										size="sm"
+										variant="destructive"
+										data-testid="plan-delete-pending-btn"
+										disabled={isHistoricalReadOnly || busy || deletePlanMutation.isPending}
+										onClick={() => deletePlanMutation.mutate()}
+									>
+										{deletePlanMutation.isPending ? "删除中…" : "删除待执行计划"}
+									</Button>
+								)}
+							</>
+						)}
+					</div>
+
+					{activeLegs.length > 0 && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="plan-undo-last-leg-btn"
+							disabled={hasConfirmedPending || isHistoricalReadOnly || busy}
+							title={hasConfirmedPending ? "存在待登记确认腿，已锁定撤销旧笔" : undefined}
+							onClick={() => undoLastLegMutation.mutate()}
+						>
+							撤销第 {activeLegs.length} 笔登记
+						</Button>
+					)}
+				</div>
+				{hasConfirmedPending && activeLegs.length > 0 && (
+					<p className="text-xs text-(--status-warn-fg)">
+						当前存在待登记成交，已锁定「撤销第 {activeLegs.length}{" "}
+						笔登记」以防误撤历史分笔；如需撤销旧笔请先「撤回本笔确认」。
+					</p>
+				)}
+			</div>
+
+			{/* Active & Reversed Booked Legs Audit Trail */}
+			{(plan?.legs?.length ?? 0) > 0 && (
+				<div className="space-y-1 border-t border-(--border-subtle) pt-2">
+					<p className="font-medium text-(--text-secondary)">已登记分笔流水（不可变账本溯源）</p>
+					<ul className="divide-y divide-(--border-subtle) rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas)">
+						{(plan?.legs ?? []).map((leg) => (
+							<li
+								key={leg.leg_id}
+								className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 font-data text-xs ${
+									leg.status === "reversed" ? "line-through text-(--text-tertiary)" : "text-(--text-primary)"
+								}`}
+							>
+								<span>
+									#{leg.leg_seq} · {leg.shares} 股 @ ¥{leg.price} · {leg.executed_at}
+								</span>
+								<span className="text-(--text-tertiary)">
+									{leg.status === "reversed"
+										? `已冲正 (${leg.reversal_entry_id ?? "reversal"})`
+										: `入账 ${leg.manual_entry_id}`}
+								</span>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+		</section>
+	);
+}

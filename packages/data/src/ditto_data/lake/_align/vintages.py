@@ -13,7 +13,7 @@ from ditto_kernel.lake_alignment import LakeAlignmentContractError, VintageAlign
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 
-from ditto_data.lake._align.common import (
+from ditto_data.lake._align.spine_context import (
     AlignmentContext,
     apply_date_map_column,
     finalize_aligned_output,

@@ -51,7 +51,7 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardFoldResponse,
     WalkForwardResponse,
 )
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.signals import StrategyPromotionPrecheckResponse
 from ditto_apps.models.strategies import (
     ActivateStrategyRequest,

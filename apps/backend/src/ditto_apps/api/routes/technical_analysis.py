@@ -20,7 +20,7 @@ from fastapi import APIRouter, Path
 
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.technical_analysis import (
     TechnicalAnalysisRequest,
     TechnicalAnalysisSnapshotResponse,

@@ -25,7 +25,7 @@ from ditto_data.lake.price_limits import (
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.tushare.utils.pagination import resolve_page_size
+from ditto_data.sources.tushare.transport.pagination import resolve_page_size
 from ditto_kernel.reference import InstrumentMasterRow
 
 

@@ -1,19 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { fetchSystemRuntimeStatus } from "../api/system-settings";
-
-const SETTINGS_STALE_TIME_MS = 60_000;
+import { systemDataHealthKeys, systemQueries } from "../queries/system-queries";
 
 export const systemSettingsKeys = {
 	all: ["system", "settings"] as const,
-	runtime: () => [...systemSettingsKeys.all, "runtime-status"] as const,
+	runtime: () => systemDataHealthKeys.runtimeStatus,
 };
 
 export function useSystemSettings() {
 	return {
-		runtime: useQuery({
-			queryKey: systemSettingsKeys.runtime(),
-			queryFn: fetchSystemRuntimeStatus,
-			staleTime: SETTINGS_STALE_TIME_MS,
-		}),
+		runtime: useQuery(systemQueries.runtimeStatus()),
 	};
 }

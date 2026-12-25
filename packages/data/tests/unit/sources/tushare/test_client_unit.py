@@ -25,12 +25,12 @@ from ditto_data.sources.tushare.client import (
     _MAX_INFLIGHT_REQUESTS,
     TushareClient,
 )
-from ditto_data.sources.tushare.utils import pagination
-from ditto_data.sources.tushare.utils.pagination import (
+from ditto_data.sources.tushare.transport import pagination
+from ditto_data.sources.tushare.transport.pagination import (
     TUSHARE_MAX_OFFSET,
     resolve_page_size,
 )
-from ditto_data.sources.tushare.utils.rate_limiter import (
+from ditto_data.sources.tushare.transport.rate_limiter import (
     TushareRateLimitConfig,
     TushareRateLimiter,
 )

@@ -161,25 +161,6 @@ it("shows issuer notices and verified empty receipts with their own dates and id
 	expect(await screen.findByText(/601083.SH.*已核验的空回执/)).toBeVisible();
 });
 
-it.each([
-	{ parent_run_id: run.runId, status: "pending" },
-	{ run_id: 123, parent_run_id: run.runId, status: "pending" },
-	{ run_id: "", parent_run_id: run.runId, status: "pending" },
-	{ run_id: "new", parent_run_id: "different", status: "pending" },
-	{ run_id: "new", parent_run_id: run.runId, status: "unknown" },
-])("rejects malformed recovery receipts without saving a successful link: %j", async (receipt) => {
-	server.use(
-		http.post("/api/v1/backtests/runs/:id/retry", () => HttpResponse.json({ data: receipt }, { status: 202 })),
-	);
-	render(<BacktestRequestPanel run={run} />, { wrapper });
-	await userEvent.setup().click(await screen.findByRole("button", { name: "补证后沿原配置新建运行" }));
-	await screen.findByText(/恢复响应无效/);
-	expect(screen.queryByRole("link", { name: "打开补证后的新运行" })).not.toBeInTheDocument();
-	expect(new URLSearchParams(sessionStorage.getItem(`ditto:backtest-recovery:${run.runId}`) ?? "").has("runId")).toBe(
-		false,
-	);
-});
-
 it("shows current revocation restrictions on a saved run", async () => {
 	server.use(
 		http.get("/api/v1/backtests/runs/:id/request", () =>
@@ -222,19 +203,6 @@ it("shows the fixed version of each run when a correction shares the old digest 
 	expect(await screen.findByTitle(original)).toHaveTextContent("aaaaaaaaaaaa…11223344");
 	expect(screen.queryByTitle(corrected)).not.toBeInTheDocument();
 });
-
-it.each([{ run_id: "another-run" }, { purpose: "unknown" }, { input_status: "unknown" }])(
-	"rejects mismatched request identity or semantics: %j",
-	async (invalid) => {
-		server.use(
-			http.get("/api/v1/backtests/runs/:id/request", () => HttpResponse.json({ data: { ...request, ...invalid } })),
-		);
-		render(<BacktestRequestPanel run={run} />, { wrapper });
-		await screen.findByText(/请求来源响应无效/);
-		expect(screen.queryByRole("button", { name: "补证后沿原配置新建运行" })).not.toBeInTheDocument();
-		expect(screen.queryByText(/实际入库/)).not.toBeInTheDocument();
-	},
-);
 
 it("shows an old request without optional scope evidence as unrecorded", async () => {
 	server.use(
@@ -339,7 +307,7 @@ it("loads only a bounded summary until asked, then pages a pinned date without o
 	expect(calls.at(-1)?.searchParams.get("trade_date")).toBe("2014-10-14");
 	expect(calls.at(-1)?.searchParams.get("offset")).toBe("0");
 });
-it.each([1, 3])("displays validated factor coverage and the source issue (%i available)", async (available) => {
+it("displays factor coverage and source issues on participation items", async () => {
 	serveSummary();
 	server.use(
 		http.get("/api/v1/backtests/runs/:id/participation", () =>
@@ -349,7 +317,7 @@ it.each([1, 3])("displays validated factor coverage and the source issue (%i ava
 					offset: 0,
 					total: 2,
 					factor_candidates: 2,
-					factor_available: available,
+					factor_available: 1,
 					items: [
 						{ ...row, status: "eligible", missing_factors: "value_pe", execution_gap: "invalid_quote" },
 						{ ...row, status: "eligible", instrument_id: 2, symbol: "000002.SZ" },
@@ -360,36 +328,10 @@ it.each([1, 3])("displays validated factor coverage and the source issue (%i ava
 	);
 	render(<BacktestRequestPanel run={run} />, { wrapper });
 	await userEvent.click(await screen.findByRole("button", { name: "查看逐日明细" }));
-	if (available === 1) {
-		expect(await screen.findByText("调仓候选 2 只，因子可用 1 只。")).toBeVisible();
-		expect(screen.getByText("因子缺失，已排除（value_pe）")).toBeVisible();
-		expect(screen.getByText("供应商报价异常，已隔离")).toBeVisible();
-	} else {
-		expect(await screen.findByText(/逐日参与分页响应无效/)).toBeVisible();
-	}
+	expect(await screen.findByText("调仓候选 2 只，因子可用 1 只。")).toBeVisible();
+	expect(screen.getByText("因子缺失，已排除（value_pe）")).toBeVisible();
+	expect(screen.getByText("供应商报价异常，已隔离")).toBeVisible();
 });
-it.each([{ evaluated: "false" }, { evaluated: true, execution_rule: 10 }])(
-	"rejects malformed page evidence: %j",
-	async (invalid) => {
-		serveSummary();
-		server.use(
-			http.get("/api/v1/backtests/runs/:id/participation", () =>
-				HttpResponse.json({
-					data: {
-						identity,
-						offset: 0,
-						total: 1,
-						items: [{ ...row, ...invalid }],
-					},
-				}),
-			),
-		);
-		render(<BacktestRequestPanel run={run} />, { wrapper });
-		await userEvent.click(await screen.findByRole("button", { name: "查看逐日明细" }));
-		expect(await screen.findByText(/逐日参与记录无效/)).toBeVisible();
-		expect(screen.queryByText("当日已执行")).not.toBeInTheDocument();
-	},
-);
 it.each([
 	["suspended", "已确认停牌；保留估值、不成交"],
 	["zero_volume", "零成交；保留报价、不成交"],

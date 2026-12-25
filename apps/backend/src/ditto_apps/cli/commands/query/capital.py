@@ -9,13 +9,13 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from rich.console import Console
 from rich.table import Table
 
-from ditto_apps.cli.utils.identifier import resolve_identifier_for_cli
-from ditto_apps.cli.utils.output import (
+from ditto_apps.cli.identifier import resolve_identifier_for_cli
+from ditto_apps.cli.output import (
     TABLE_DISPLAY_LIMIT,
     output_json,
     print_truncated_hint,
 )
-from ditto_apps.cli.utils.validation import parse_date
+from ditto_apps.cli.validation import parse_date
 from ditto_apps.models.capital import (
     to_margin_list,
     to_valuation_list,

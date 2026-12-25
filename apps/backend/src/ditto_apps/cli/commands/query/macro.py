@@ -8,13 +8,13 @@ from ditto_application.queries.macro import MacroQueryFacade
 from rich.console import Console
 from rich.table import Table
 
-from ditto_apps.cli.utils.output import (
+from ditto_apps.cli.output import (
     TABLE_DISPLAY_LIMIT,
     output_json,
     output_json_dicts,
     print_truncated_hint,
 )
-from ditto_apps.cli.utils.validation import validate_date_range
+from ditto_apps.cli.validation import validate_date_range
 from ditto_apps.models.macro import to_indicator_list
 from ditto_apps.registry.contexts.query import create_query_context
 

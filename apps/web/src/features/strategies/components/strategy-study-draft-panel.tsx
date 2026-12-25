@@ -4,12 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	createStudyDraft,
-	listStudyDrafts,
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
 	updateStudyDraft,
 } from "@/entities/query-clock";
+import { studyDraftsQueryOptions } from "../queries/strategy-queries";
 
 export interface StrategyStudyDraftPanelProps {
 	readonly strategyName: string;
@@ -50,10 +50,7 @@ export function StrategyStudyDraftPanel({
 	const [selectedStudyId, setSelectedStudyId] = useState<string>(initialStudyId ?? "");
 	const [activeMonth, setActiveMonth] = useState<string | null>(initialMonth ?? null);
 
-	const draftsQuery = useQuery({
-		queryKey: researchWorkspaceKeys.studyDrafts(),
-		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-	});
+	const draftsQuery = useQuery(studyDraftsQueryOptions());
 
 	const drafts = draftsQuery.data?.drafts ?? [];
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import {
+	findInlineUseQueryCalls,
 	findLeakedFeatureBarrelExports,
 	findRawColorPrimitives,
 	hasSprintCodenameFilename,
@@ -117,6 +118,34 @@ describe("frontend regex gates", () => {
 				assert.ok(errs.some((e) => e.includes("CreateDemoRequest") && e.includes("wire DTO")));
 				assert.ok(errs.some((e) => e.includes("ExtraResponse") && e.includes("wire DTO")));
 				assert.ok(errs.some((e) => e.includes("* from ./api/raw") && e.includes("wire DTO")));
+			},
+		);
+		assert.deepEqual(
+			findInlineUseQueryCalls(
+				'// 中文注释\nuseQuery(marketsQueries.overview());\nuseQueries({ queries: ids.map((id) => backtestNavQueryOptions(id)) });\nuseQuery({ queryKey: ["bad"], queryFn: f });\nuseQueries({ queries: ids.map((id) => ({ queryKey: [id], queryFn: f })) });\n',
+			),
+			[
+				{ line: 4, hook: "useQuery" },
+				{ line: 5, hook: "useQueries" },
+			],
+		);
+		await withFixtureWeb(
+			{
+				"src/features/markets/queries/markets-queries.ts":
+					'export const q = () => queryOptions({ queryKey: ["ok"], queryFn: f });\n',
+				"src/features/portfolio/accounts/queries/accounts-queries.ts":
+					'export const aq = () => queryOptions({ queryKey: ["acct"], queryFn: f });\n',
+				"src/features/markets/ok-view.tsx":
+					"export const Ok = () => { useQuery(q()); useQueries({ queries: ids.map(q) }); return <div />; };\n",
+				"src/features/markets/view.test.tsx":
+					'export const T = () => { useQuery({ queryKey: ["test"], queryFn: f }); return <div />; };\n',
+				"src/features/markets/bad-view.tsx":
+					'export const Bad = () => { useQuery({ queryKey: ["bad"], queryFn: f }); return <div />; };\n',
+			},
+			async (root) => {
+				const errs = await runFrontendGates(root);
+				assert.equal(errs.length, 1, JSON.stringify(errs));
+				assert.ok(errs[0].includes("bad-view.tsx:1:") && errs[0].includes("queryOptions() factory"));
 			},
 		);
 	});

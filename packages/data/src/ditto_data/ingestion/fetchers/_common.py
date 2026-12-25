@@ -52,7 +52,7 @@ from ditto_data.sources.tushare import build_tushare_instrument_lookup_df
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
-from ditto_data.sources.tushare.utils.pagination import supports_offset_pagination
+from ditto_data.sources.tushare.transport.pagination import supports_offset_pagination
 
 __all__ = [
     "assert_exchange_coverage",

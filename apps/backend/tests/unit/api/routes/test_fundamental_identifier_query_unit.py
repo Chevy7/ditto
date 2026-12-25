@@ -7,7 +7,7 @@ resolve_identifier_for_api util by the capital route tests, #321 G46–G51).
 
 import polars as pl
 import pytest
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.fundamental import (
     FinancialType,
     to_corporate_action_list,

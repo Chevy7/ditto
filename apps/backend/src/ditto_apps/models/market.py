@@ -27,7 +27,7 @@ from pydantic import (
 )
 
 from ditto_apps.models._date_helpers import DateField, format_date, format_float
-from ditto_apps.models.common import DataCoverageInfo, ReadSemantics
+from ditto_apps.models.envelope import DataCoverageInfo, ReadSemantics
 
 
 class Adjustment(StrEnum):

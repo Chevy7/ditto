@@ -30,7 +30,7 @@ from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.portfolio_comparison import (
     HistoryComparisonQueryParams,
     HistoryComparisonResponse,

@@ -24,7 +24,7 @@ from ditto_application.processes.research.workspace import (
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.research_workspace import (
     ConcentrationAblationCurvePointResponse,
     ConcentrationAblationRequest,

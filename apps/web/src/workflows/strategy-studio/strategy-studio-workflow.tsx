@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { fetchPaperAccounts, tradingKeys } from "@/features/portfolio";
+import { paperAccountsQueryOptions, tradingKeys } from "@/features/portfolio";
 import { StrategyStudioPage, type StrategyStudioPaperAccountOption } from "@/features/strategies";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
 
@@ -29,11 +29,7 @@ export function StrategyStudioWorkflow({ strategyId, initialStudyId, initialMont
 		});
 	}, [router]);
 
-	const paperAccountsQuery = useQuery({
-		queryKey: tradingKeys.paperAccounts(),
-		queryFn: fetchPaperAccounts,
-		staleTime: 30_000,
-	});
+	const paperAccountsQuery = useQuery(paperAccountsQueryOptions({ staleTime: 30_000 }));
 
 	const paperAccounts = useMemo<readonly StrategyStudioPaperAccountOption[]>(
 		() =>

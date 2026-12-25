@@ -28,7 +28,7 @@ from ditto_apps.models.blind_replay import (
     LockBlindReplayRequest,
     StepBlindReplayRequest,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 __all__ = ["router"]
 

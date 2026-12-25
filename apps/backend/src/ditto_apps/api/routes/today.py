@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.account_ledger import PendingCorporateActionResponse
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 from ditto_apps.models.today import (

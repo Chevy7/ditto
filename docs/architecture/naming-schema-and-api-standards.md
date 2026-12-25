@@ -10,7 +10,7 @@
 
 1. **禁止固化过程代号（Zero Evolutionary Version / Sprint Suffixes）**：
    - 领域包、目录、模块文件、公开类、公开函数、SQLite 表名、Parquet 表/列名、REST 子路径、OpenAPI DTO Schema、 Wire `error_code`、React 组件/Hook/QueryKey 以及测试文件名，**一律以持久业务职责命名，严禁携带 `v2`、`v3`、`new`、`legacy` 或冲刺批次代号（如 `n1c`、`n3a`、`s2b`）**。
-   - **唯一合法例外**：① HTTP 顶层版本前缀 `/api/v1/...`；② 一次性离线版本迁移工具（如 `migrate_storage_v2.py`）与明确用于导入旧格式的过渡端点（完成迁移后即退役）。
+   - **唯一合法例外**：HTTP 顶层版本前缀 `/api/v1/...`（全部历史离线迁移机与过渡导入端点均已于 `local-228` 退役，`package_hygiene.py` 与 `frontend_gates.mjs` 对版本后缀与冲刺代号实行零豁免硬门禁）。
 2. **领域通用语言同源（Ubiquitous Language）**：
    - 源码标识符严格对齐 [`CONTEXT.md`](../../CONTEXT.md) 与 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)：五域存储统一使用 `lake`、`reference`、`workstation`、`lake_catalog`、`runtime`（淘汰历史遗留的 `metadata`、`ditto_db`、`trading_db`、`state_control` 混称）；策略统一 `StrategySpec`（3 态 `draft | active | archived`）；三账户统一 `Model | Paper | Manual`；业务查询时钟统一 `QueryClock(as_of_date, phase)`。
 3. **跨栈唯一物理量纲与后缀铁律（对齐 Google AIP-140 / AIP-141）**：
@@ -65,11 +65,11 @@
 ### 2.2 三套纯净 SQLite 表设计规范（`reference` · `lake_catalog` · `workstation`）
 
 1. **严格按 RPO 归属分库，禁止跨界寄居**：
-   - `reference/reference.sqlite`（RPO=0，`v3` 共 7 张单数 `STRICT` 表，其中 5 张 `WITHOUT ROWID`）：存放全域 10 类正交 `asset_class`（`'stock' | 'etf' | 'index' | 'futures' | 'cb' | 'repo' | 'fx' | 'commodity' | 'crypto' | 'rate'`）主数据 `instrument`、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product` [可空 `spot_instrument_id`]、`taxonomy_sector`）、`instrument_alias`（含外键前导索引）与 `trading_calendar`；
-   - `catalog/lake_catalog.sqlite`（可重建，`v2` 共 6 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
-   - `workstation/workstation.sqlite`（RPO=0，`v7` 共 51 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
+   - `reference/reference.sqlite`（`reference_schema.sql`，RPO=0，单步基线 `v3` 共 7 张单数 `STRICT` 表，其中 5 张 `WITHOUT ROWID`）：存放全域 10 类正交 `asset_class`（`'stock' | 'etf' | 'index' | 'futures' | 'cb' | 'repo' | 'fx' | 'commodity' | 'crypto' | 'rate'`）主数据 `instrument`（含权威面值 `par_value`）、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product` [可空 `spot_instrument_id`]、`taxonomy_sector`）、`instrument_alias`（含外键前导索引）与 `trading_calendar`；
+   - `catalog/lake_catalog.sqlite`（`catalog_schema.sql`，可重建，单步基线 `v2` 共 6 张单数 `STRICT` 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
+   - `workstation/workstation.sqlite`（`workstation_schema.sql`，RPO=0，单步基线 `v8` 共 52 张单数 `STRICT` 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
 2. **表与列强约束规范（ISO/IEC 11179-5 全栈单数化 + `STRICT` + 紧凑表 `WITHOUT ROWID`）**：
-   - 三套 SQLite 共 **64 张关系表**统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；已由 Phase G5 `local-221` 一次性完成 `v6 → v7` / `v2 → v3` / `v1 → v2` 单数化封板）；
+   - 三套 SQLite 共 **65 张关系表**（`52 + 7 + 6`）统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；已于 `local-228` `Z2` 压平为无版本号后缀的单步基线 Schema `0 -> 8/3/2`，对历史中间 `user_version` 一律 fail-closed 报错阻断）；
    - 所有含证券标的的 RPO=0 `workstation` 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
    - 时间戳统一使用 `TEXT` UTC ISO-8601 固定格式（`YYYY-MM-DDTHH:MM:SS.ffffffZ`），业务日期统一 `TEXT`（`YYYY-MM-DD`）；缺失值一律使用 `NULL`，**严禁使用 `TIMESTAMP`/`DATE` 非标亲和类型或 `DEFAULT ''` 空字符串哨兵**；
    - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列；
@@ -89,7 +89,7 @@
    - 同步新建资源返回 `201 Created`；启动异步后台作业（回测运行、全湖冷启动）返回 `202 Accepted`；删除资源统一返回 `200 OK` + `APIResponse[DeleteReceipt]`（`{deleted_id: str, deleted: Literal[True]}`）；
    - 所有改变状态的非幂等写接口（账本记账/冲正、交割单导入、信号确认/分笔录单、Paper 订单、回测触发）统一通过标准 HTTP 请求头 **`Idempotency-Key`** 传递幂等键。
 3. **身份、PIT `QueryClock`、DTO 命名与 RFC 9457 错误明细**：
-   - **身份字段统一**：证券标的全接口统一 `instrument_id: int` + `ticker: str`（规范展示代码如 `"600519.SH"`，**严禁在 HTTP DTO 暴露供应商列名 `ts_code` 或混用 `standard_ticker` / `instrument_code` / `symbol_or_id`**）；基准指数统一 `benchmark_code: str`；日期区间统一 `start_date` / `end_date`；
+   - **身份字段统一**：证券标的全接口统一 `instrument_id: int` + `ticker: str`（规范展示代码如 `"600519.SH"`，**严禁在 HTTP DTO 或非 `packages/data/src/ditto_data/sources/tushare/` 内部领域层暴露供应商列名 `ts_code` 或混用 `standard_ticker` / `instrument_code` / `symbol_or_id`**，由 `package_hygiene.py` AST 门禁强制拦截）；基准指数统一 `benchmark_code: str`；日期区间统一 `start_date` / `end_date`；
    - **PIT 时钟统一**：凡读取历史行情、估值、财务、事件、风险、选股、复盘或因子数据的端点，必须统一接收 `QueryClockParams(as_of_date: date, phase: QueryPhase = "POST_CLOSE")`（淘汰 `asof`、`knowledge_cutoff` 三元组及缺 `phase` 的裸 `as_of_date`），并在 `APIResponse.read_semantics` 显式标注 `"pit_asof" | "frozen_snapshot" | "latest_available"`；
    - **DTO 与 `operationId` 命名**：请求体模型统一后缀 **`*Request`**（淘汰 `*Body` / `*RequestBody` / `*QueryBody`），响应模型统一后缀 **`*Response`**；`APIResponse[...]` 集合泛型一律使用 `list[T]`（严禁 `tuple[T, ...]` 产生 `APIResponse_tuple_*__________`）；`operationId` 严格遵循 `<tag>_<verb>_<resource>`（`^[a-z][a-z0-9_]*$`）；
    - **错误信封与追踪头**：`ErrorResponse` 保证所有异常分支均输出 `SCREAMING_SNAKE_CASE` 的 `error_code`；`422` 参数校验失败必须在 `ErrorResponse` 中附带兼容 **RFC 9457** 的字段级列表 `errors: list[ValidationFieldError]`（含 JSON Pointer `pointer`、`code`、`detail`）；OpenAPI 标准响应统一声明 `X-Request-ID` 与 `X-Trace-ID` 响应头。
@@ -130,9 +130,9 @@
    src/api/ (仅限 transport/errors/compatibility/generated 纯传输基座) + src/components/ui/ + src/lib/
    ```
    - **严禁将业务域 API 放入 `src/api/`** 充当跨 feature 后门；**严禁在 `src/components/**` 通用 UI 组件内直接调用 `useQuery` / `useMutation`**。
-   - `src/features/` 目录名与产品路由域严格同构：`today`、`markets`、`screener`、`instruments`、`research`、`strategies`、`backtests`、`portfolio`、`system`、`shell`、`navigation`。
+   - `src/features/` 目录名与产品路由域严格同构：`today`、`markets`、`screener`、`instruments`、`research`、`strategies`、`backtests`、`portfolio`（内部按 `accounts` / `signals` / `risk` / `reviews` 四子域内聚组织，对外保持单一公共 Barrel 与稳定路由）、`system`、`shell`、`navigation`。
    - Zustand 状态库仅承载全局持久偏好与工作台瞬态选择，统一放置于 `<feature>/stores/*-store.ts` 并导出 `use*Store`；可深链视图上下文一律托管于 TanStack Router `validateSearch`。
 2. **TanStack Query v5 `queryOptions()` 工厂、Barrel 封口与务实 ViewModel 准则**：
-   - 每个涉及服务端取数的业务域在 `features/<domain>/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；
+   - 全站所有服务端取数 100% 在 `{features,entities}/*/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂（`tooling/quality/frontend_gates.mjs` SWC AST 硬门禁禁止在 `queries/` 与测试文件外编写内联 `useQuery({...})` / `useQueries` 字面量配置）：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；业务 `api/*.ts` 适配层不重复手写已被后端 Pydantic 与 `src/api/transport.ts` 运行时契约覆盖的 Wire 格式正则重验；
    - **业务域公共出口（`features/<domain>/index.ts`）严禁向外重导出 `*Request / *Response` 后端传输 DTO 类型**（由 `tooling/quality/frontend_gates.mjs` 静态门禁强制拦截），确保后端字段微调的影响半径严格封装在单一业务域内部；
    - **务实 ViewModel 分层**：传输层 DTO 严格私有封装在所属业务域内部；域内无派生逻辑的只读叶子表格与指标卡可直接消费编译期强类型 DTO（免除零增值的 1:1 字段改名拷贝），凡涉及多接口聚合、单位或空态派生计算、乐观更新及跨业务域公开契约，必须经 `features/<domain>/model/*.ts` 纯函数映射为 `camelCase` ViewModel；单个 `.tsx` 组件文件目标 `<= 400` 行。

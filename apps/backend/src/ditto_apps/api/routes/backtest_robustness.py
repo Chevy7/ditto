@@ -38,7 +38,7 @@ from ditto_apps.models.backtest_robustness import (
     RebalanceTimingSensitivityResponse,
     RebalanceTimingSlotResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 __all__ = ["router"]
 

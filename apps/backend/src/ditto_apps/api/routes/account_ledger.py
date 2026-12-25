@@ -69,7 +69,7 @@ from ditto_apps.models.account_ledger import (
     StatementImportPreviewResponse,
     UploadManualAttachmentRequest,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 router = APIRouter(prefix="/portfolio/accounts", tags=["portfolio"])
 

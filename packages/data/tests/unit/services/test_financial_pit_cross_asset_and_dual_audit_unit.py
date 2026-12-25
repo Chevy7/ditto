@@ -67,7 +67,7 @@ from ditto_data.sources.eltdx.adapter import (
     EldtxXdxrRecord,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.sources.tushare.utils.pagination import (
+from ditto_data.sources.tushare.transport.pagination import (
     NO_OFFSET_ENDPOINTS,
     supports_offset_pagination,
 )

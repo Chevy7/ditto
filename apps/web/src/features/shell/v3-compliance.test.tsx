@@ -156,7 +156,7 @@ describe("v3 Interaction Framework Compliance", () => {
 		});
 
 		it("Unified Accounts page has at least one L1 unit", async () => {
-			const { UnifiedAccountsPage } = await import("@/features/portfolio/components/unified-accounts-page");
+			const { UnifiedAccountsPage } = await import("@/features/portfolio");
 			const wrapper = createWrapper();
 			render(<UnifiedAccountsPage activeTab="manual" onTabChange={() => {}} />, { wrapper });
 			await waitFor(() => {
@@ -166,7 +166,7 @@ describe("v3 Interaction Framework Compliance", () => {
 		});
 
 		it("Signals page has at least one L1 unit", async () => {
-			const { SignalsPage } = await import("@/features/portfolio/components/signals-page");
+			const { SignalsPage } = await import("@/features/portfolio");
 			const wrapper = createWrapper();
 			render(<SignalsPage />, { wrapper });
 			await waitFor(() => {

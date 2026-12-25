@@ -17,7 +17,7 @@ from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.market_workspace import (
     BatchUpsertWatchlistRequest,
     CreateObservationRequest,

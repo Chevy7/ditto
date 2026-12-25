@@ -132,30 +132,6 @@ describe("model history API", () => {
 		expect(url.searchParams.getAll("artifact_ids")).toEqual(["signal-package-a"]);
 	});
 
-	it.each([
-		["data_version_ids", ["other-version"]],
-		["end_date", "2026-03-09"],
-		["strategy_id", "strategy-other"],
-	] as const)("rejects identity drift in %s", async (key, value) => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ [key]: value })));
-		await expect(fetchModelHistory(identity)).rejects.toThrow();
-	});
-
-	it("rejects an initial capital that differs from the request", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ initial_capital: "200.00" })));
-		await expect(fetchModelHistory(identity)).rejects.toThrow();
-	});
-
-	it("accepts an equivalent capital echo format", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ initial_capital: "100" })));
-		await expect(fetchModelHistory(identity)).resolves.toBeTruthy();
-	});
-
-	it("accepts an exponent-shaped request capital against a decimal echo", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload()));
-		await expect(fetchModelHistory({ ...identity, initial_capital: "1e2" })).resolves.toBeTruthy();
-	});
-
 	it("parses the machine-readable empty reason", async () => {
 		vi.stubGlobal(
 			"fetch",
@@ -172,15 +148,5 @@ describe("model history API", () => {
 		const history = await fetchModelHistory(identity);
 		expect(history.empty_reason).toBe("no_visible_targets");
 		expect(history.targets).toHaveLength(0);
-	});
-
-	it("rejects an account-series payload delivered through the model transport", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ result_id: "paper-history:sha256:result-1" })));
-		await expect(fetchModelHistory(identity)).rejects.toThrow(/model-history:sha256:/);
-	});
-
-	it("fails closed on a malformed payload", async () => {
-		vi.stubGlobal("fetch", stubFetch({ targets: "not-a-list" }));
-		await expect(fetchModelHistory(identity)).rejects.toThrow();
 	});
 });

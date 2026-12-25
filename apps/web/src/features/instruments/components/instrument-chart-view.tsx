@@ -11,18 +11,13 @@ import type {
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { useSignalPlansProgress } from "@/entities/account";
 import {
-	fetchIntradayBars,
-	fetchIntradayVolumeProfile,
 	INTRADAY_LABEL_PRIORITY,
 	type IntradayOverlayLiteral,
-	intradayQueryKeys,
+	instrumentEntityQueries,
 	isIntradayBarPeriod,
-	listWatchlistItems,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
-	searchInstrumentCatalog,
 	useLiveMicrostructure,
-	watchlistItemsKeys,
 } from "@/entities/instrument";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
@@ -31,12 +26,7 @@ import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { shortIdentity } from "@/lib/short-identity";
-import {
-	createInstrumentObservation,
-	dualContextKeys,
-	fetchInstrumentDualContext,
-	listInstrumentObservations,
-} from "../api/dual-context";
+import { createInstrumentObservation, dualContextKeys } from "../api/dual-context";
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
 import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
@@ -60,6 +50,7 @@ import {
 	readIndicatorToggles,
 	writeIndicatorToggles,
 } from "../lib/indicator-overlays";
+import { instrumentQueries } from "../queries/instrument-queries";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentChartCanvas } from "./instrument-chart-canvas";
 import { InstrumentChartDecisionRail } from "./instrument-chart-decision-rail";
@@ -263,49 +254,27 @@ export function InstrumentChartView({
 
 	const intradayAdj = effectiveAdjustment === "qfq" ? "qfq" : "none";
 	const intradayAsOfDate = clockMode === "historical" ? clockAsOfDate : effectiveEndDate;
-	const intradayQuery = useQuery({
-		queryKey: intradayQueryKeys.intradayBars({
-			instrumentId: validInstrumentId ? numericInstrumentId : 0,
+	const intradayQuery = useQuery(
+		instrumentEntityQueries.intradayBars({
+			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
+			fetchInstrumentId: numericInstrumentId,
 			period: intradaySelected ? period : "15m",
 			adjustment: intradayAdj,
 			clockMode,
 			asOfDate: intradayAsOfDate ?? null,
+			lookbackDays: 10,
 			overlays: intradayOverlaysList,
+			refresh: clockMode === "live",
+			enabled: (intradaySelected || layoutMode === "1+2") && validInstrumentId,
 		}),
-		queryFn: ({ signal }) =>
-			fetchIntradayBars(
-				{
-					instrument_id: numericInstrumentId,
-					period: intradaySelected ? period : "15m",
-					adjustment: intradayAdj,
-					clock_mode: clockMode,
-					as_of_date: intradayAsOfDate ?? null,
-					lookback_days: 10,
-					overlays: [...intradayOverlaysList],
-					refresh: clockMode === "live",
-				},
-				signal,
-			),
-		enabled: (intradaySelected || layoutMode === "1+2") && validInstrumentId,
-		retry: false,
-	});
+	);
 
-	const watchlistQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
-		retry: false,
-	});
+	const watchlistQuery = useQuery(instrumentEntityQueries.watchlistItems({ retry: false }));
 	const watchlistItems = watchlistQuery.data ?? [];
 
 	const benchmarkMeta = useMemo(() => BENCHMARK_OPTIONS.find((item) => item.value === benchmark), [benchmark]);
 	const watchlistCompareId = benchmark.startsWith("watchlist:") ? benchmark.slice("watchlist:".length) : null;
-	const benchmarkCatalogQuery = useQuery({
-		queryKey: ["instrument-benchmark-resolve", benchmarkMeta?.searchQuery ?? ""],
-		queryFn: () => searchInstrumentCatalog(benchmarkMeta!.searchQuery!, 20),
-		enabled: Boolean(benchmarkMeta?.searchQuery),
-		staleTime: 5 * 60_000,
-		retry: false,
-	});
+	const benchmarkCatalogQuery = useQuery(instrumentQueries.benchmarkSearch(benchmarkMeta?.searchQuery));
 	const resolvedBenchmarkInstrument = useMemo(() => {
 		if (!benchmarkMeta?.canonicalTicker) return null;
 		const rows = benchmarkCatalogQuery.data ?? [];
@@ -376,25 +345,15 @@ export function InstrumentChartView({
 		!intradayQuery.isError && !intradayQuery.data?.fallback_to_daily && (intradayQuery.data?.bars?.length ?? 0) > 0;
 	const usingIntraday = intradaySelected && !intradayFallbackActive && hasValidIntradayBars;
 	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate ?? effectiveEndDate;
-	const volumeProfileQuery = useQuery({
-		queryKey: intradayQueryKeys.volumeProfile(
-			validInstrumentId ? numericInstrumentId : 0,
-			vpTradeDate,
-			clockMode === "historical" ? clockAsOfDate : null,
-		),
-		queryFn: ({ signal }) =>
-			fetchIntradayVolumeProfile(
-				{
-					instrument_id: numericInstrumentId,
-					trade_date: vpTradeDate,
-					num_bins: 32,
-					as_of_date: clockMode === "historical" ? clockAsOfDate : null,
-				},
-				signal,
-			),
-		enabled: usingIntraday && intradayToggles.vpoc && validInstrumentId && Boolean(vpTradeDate),
-		retry: false,
-	});
+	const volumeProfileQuery = useQuery(
+		instrumentEntityQueries.volumeProfile({
+			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
+			fetchInstrumentId: numericInstrumentId,
+			tradeDate: vpTradeDate,
+			asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+			enabled: usingIntraday && intradayToggles.vpoc && validInstrumentId && Boolean(vpTradeDate),
+		}),
+	);
 
 	const liveMicrostructure = useLiveMicrostructure({
 		instrumentIds: validInstrumentId ? [numericInstrumentId] : [],
@@ -410,19 +369,18 @@ export function InstrumentChartView({
 			: anchoredEndDate
 				? { asOfDate: anchoredEndDate, phase: clockPhase }
 				: {};
-	const dualContextQuery = useQuery({
-		queryKey: dualContextKeys.context(validInstrumentId ? numericInstrumentId : 0, dualContextClockParams),
-		queryFn: () => fetchInstrumentDualContext(numericInstrumentId, dualContextClockParams),
-		enabled: validInstrumentId,
-		retry: false,
-	});
+	const dualContextQuery = useQuery(
+		instrumentQueries.dualContext(
+			validInstrumentId ? numericInstrumentId : 0,
+			numericInstrumentId,
+			dualContextClockParams,
+			validInstrumentId,
+		),
+	);
 
-	const observationsQuery = useQuery({
-		queryKey: dualContextKeys.observations(validInstrumentId ? numericInstrumentId : 0),
-		queryFn: () => listInstrumentObservations({ instrumentId: numericInstrumentId }),
-		enabled: validInstrumentId,
-		retry: false,
-	});
+	const observationsQuery = useQuery(
+		instrumentQueries.observations(validInstrumentId ? numericInstrumentId : 0, numericInstrumentId, validInstrumentId),
+	);
 
 	const syncedPlansProgress = useSignalPlansProgress({
 		instrumentId: validInstrumentId ? numericInstrumentId : undefined,

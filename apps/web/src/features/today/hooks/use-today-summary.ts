@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { listWatchlistItems, watchlistItemsKeys } from "@/entities/instrument";
+import { instrumentEntityQueries } from "@/entities/instrument";
 import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { type HomeAccountOption, resolveHomeAccountId } from "../api/today-summary";
 import { todayQueries, todaySummaryKeys } from "../queries/today-queries";
@@ -17,11 +17,7 @@ export function useTodaySummary(defaultHomeAccount: string, availableAccounts: r
 		() => selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase }),
 		[mode, asOfDate, phase, liveDate, livePhase],
 	);
-	const watchlistQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: () => listWatchlistItems(),
-		staleTime: 30_000,
-	});
+	const watchlistQuery = useQuery(instrumentEntityQueries.watchlistItems({ staleTime: 30_000 }));
 	const watchlistIds = useMemo(
 		() => (watchlistQuery.data ?? []).map((item) => item.instrument_id),
 		[watchlistQuery.data],

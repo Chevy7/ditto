@@ -1,6 +1,6 @@
 """Tests for TushareRateLimiter and related classes."""
 
-from ditto_data.sources.tushare.utils.rate_limiter import (
+from ditto_data.sources.tushare.transport.rate_limiter import (
     TushareAPIGroup,
     TushareRateLimitConfig,
     TushareRateLimiter,

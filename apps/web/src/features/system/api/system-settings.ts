@@ -8,37 +8,19 @@ export type SystemRuntimeStatus = {
 	readonly version: string;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
-}
-
-function requiredString(record: Record<string, unknown>, key: string): string {
-	const value = record[key];
-	if (typeof value !== "string" || value.length === 0) throw new Error(`status.${key} is unavailable`);
-	return value;
-}
-
 export async function fetchSystemRuntimeStatus(): Promise<SystemRuntimeStatus> {
 	const response = await apiClient.get("/api/v1/system/status");
-	if (!isRecord(response) || !isRecord(response.features) || !isRecord(response.observability)) {
-		throw new Error("status response is incomplete");
-	}
-
-	const features = Object.entries(response.features).map(([name, enabled]) => {
-		if (typeof enabled !== "boolean") throw new Error(`status.features.${name} is invalid`);
-		return { enabled, name };
-	});
-	const structured = response.observability.structured;
-	if (typeof structured !== "boolean") throw new Error("status.observability.structured is invalid");
-
 	return {
-		environment: requiredString(response, "environment"),
-		features,
+		environment: response.environment,
+		features: Object.entries(response.features ?? {}).map(([name, enabled]) => ({
+			enabled: Boolean(enabled),
+			name,
+		})),
 		observability: {
-			level: requiredString(response.observability, "level"),
-			structured,
+			level: String(response.observability?.["level"] ?? ""),
+			structured: Boolean(response.observability?.["structured"]),
 		},
-		status: requiredString(response, "status"),
-		version: requiredString(response, "version"),
+		status: response.status,
+		version: response.version,
 	};
 }

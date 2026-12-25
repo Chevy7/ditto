@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from ditto_apps.api.query_clock import clock_daily_end_bound
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.intraday import (
     BootstrapCi95Response,
     IntradayTcaResponse,

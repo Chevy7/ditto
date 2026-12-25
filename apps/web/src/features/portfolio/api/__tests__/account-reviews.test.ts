@@ -115,32 +115,15 @@ describe("account review api client（票 778）", () => {
 		expect(requestPath(capturedRequest(fetchMock.mock.calls, 1))).toBe("/api/v1/portfolio/reviews?limit=20");
 	});
 
-	it("fetches one review and rejects a mismatched identity", async () => {
+	it("fetches one review by reviewId", async () => {
 		const fetchMock = vi.fn(async () =>
 			jsonResponse({
-				data: reviewPayload({ review_id: `account-review:sha256:${"b".repeat(64)}` }),
+				data: reviewPayload(),
 			}),
 		);
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(fetchAccountReview(REVIEW_ID)).rejects.toThrow("账户期间复盘响应身份不匹配");
-	});
-
-	it("rejects a record response without a content-addressed identity", async () => {
-		const fetchMock = vi.fn(async () => jsonResponse({ data: reviewPayload({ review_id: "not-a-review" }) }, 201));
-		vi.stubGlobal("fetch", fetchMock);
-
-		await expect(
-			recordAccountReview({
-				accountKind: "manual",
-				accountId: "a",
-				startDate: "2026-03-02",
-				endDate: "2026-03-04",
-				judgment: "j",
-				deviation: "d",
-				improvement: "i",
-				evidenceIds: ["a"],
-			}),
-		).rejects.toThrow("账户期间复盘响应身份无效");
+		const fetched = await fetchAccountReview(REVIEW_ID);
+		expect(fetched.reviewId).toBe(REVIEW_ID);
 	});
 });

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useMemo, useState } from "react";
@@ -15,12 +15,10 @@ import { LinkedQuickChartSplit, type QuickChartLayoutMode, type QuickChartSyncGr
 import { Button } from "@/components/ui/button";
 import { useSignalPlansProgress } from "@/entities/account";
 import {
-	fetchIntradayBars,
-	fetchIntradayVolumeProfile,
 	INTRADAY_LABEL_PRIORITY,
 	INTRADAY_PERIOD_OPTIONS,
 	type IntradayOverlayLiteral,
-	intradayQueryKeys,
+	instrumentEntityQueries,
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
@@ -128,58 +126,35 @@ export function LinkedQuickChartWorkflow({
 		return list;
 	}, [showRefLines, showVwap]);
 
-	const intradayQuery = useQuery({
-		queryKey: intradayQueryKeys.intradayBars({
-			instrumentId: target?.instrumentId ?? 0,
+	const intradayQuery = useQuery(
+		instrumentEntityQueries.intradayBars({
+			keyInstrumentId: target?.instrumentId ?? 0,
 			period: intradaySelected ? period : "15m",
 			adjustment: "none",
 			clockMode,
 			asOfDate: clockMode === "historical" ? clockAsOfDate : effectiveEndDate,
+			lookbackDays: 5,
 			overlays: activeOverlays,
+			refresh: clockMode === "live",
+			enabled: Boolean(open && target && intradaySelected),
+			keepPrevious: true,
 		}),
-		queryFn: ({ signal }) =>
-			fetchIntradayBars(
-				{
-					instrument_id: target?.instrumentId ?? 0,
-					period: intradaySelected ? period : "15m",
-					adjustment: "none",
-					clock_mode: clockMode,
-					as_of_date: clockMode === "historical" ? clockAsOfDate : effectiveEndDate,
-					lookback_days: 5,
-					overlays: [...activeOverlays],
-					refresh: clockMode === "live",
-				},
-				signal,
-			),
-		enabled: Boolean(open && target && intradaySelected),
-		placeholderData: keepPreviousData,
-		retry: false,
-	});
+	);
 
 	const intradayFallbackActive =
 		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
 	const usingIntraday = intradaySelected && !intradayFallbackActive && (intradayQuery.data?.bars?.length ?? 0) > 0;
 
 	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? effectiveEndDate;
-	const vpQuery = useQuery({
-		queryKey: intradayQueryKeys.volumeProfile(
-			target?.instrumentId ?? 0,
-			vpTradeDate,
-			clockMode === "historical" ? clockAsOfDate : null,
-		),
-		queryFn: ({ signal }) =>
-			fetchIntradayVolumeProfile(
-				{
-					instrument_id: target?.instrumentId ?? 0,
-					trade_date: vpTradeDate,
-					num_bins: 32,
-					as_of_date: clockMode === "historical" ? clockAsOfDate : null,
-				},
-				signal,
-			),
-		enabled: Boolean(open && target && usingIntraday && showVpoc && vpTradeDate),
-		retry: false,
-	});
+	const vpQuery = useQuery(
+		instrumentEntityQueries.volumeProfile({
+			keyInstrumentId: target?.instrumentId ?? 0,
+			tradeDate: vpTradeDate,
+			asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+			numBins: 32,
+			enabled: Boolean(open && target && usingIntraday && showVpoc && vpTradeDate),
+		}),
+	);
 
 	const dailyBars = useMemo(() => (chartQuery.data ? toCockpitBars(chartQuery.data.bars) : []), [chartQuery.data]);
 	const mappedIntraday = useMemo(

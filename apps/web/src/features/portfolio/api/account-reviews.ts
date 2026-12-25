@@ -71,9 +71,6 @@ export async function recordAccountReview(body: {
 			...(body.sessionId !== undefined ? { session_id: body.sessionId } : {}),
 		} satisfies RecordBody,
 	});
-	if (!result.review_id.startsWith("account-review:sha256:")) {
-		throw new Error("账户期间复盘响应身份无效");
-	}
 	return toReview(result);
 }
 
@@ -98,6 +95,5 @@ export async function fetchAccountReview(reviewId: string): Promise<AccountPerio
 	const result = await apiClient.get("/api/v1/portfolio/reviews/{review_id}", {
 		params: { path: { review_id: reviewId } },
 	});
-	if (result.review_id !== reviewId) throw new Error("账户期间复盘响应身份不匹配");
 	return toReview(result);
 }

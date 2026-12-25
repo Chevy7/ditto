@@ -1,45 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { fetchInstrumentCatalog, type InstrumentCatalog } from "@/features/instruments";
+import { instrumentQueries } from "@/features/instruments";
 import {
 	ReviewCockpitPage,
 	type ReviewCockpitPageProps,
 	type ReviewInstrumentLabel,
 	type ReviewStrategyOption,
 } from "@/features/portfolio";
-import { listStrategies, strategyKeys } from "@/features/strategies";
+import { strategiesListQueryOptions } from "@/features/strategies";
 
 export type PortfolioReviewWorkflowProps = Omit<ReviewCockpitPageProps, "strategyOptions" | "instrumentLabelsById">;
 
-const REVIEW_CATALOG_PAGE_LIMIT = 100;
-const REVIEW_CATALOG_MAX_PAGES = 10;
-
-async function fetchReviewInstrumentLabels(): Promise<readonly InstrumentCatalog["items"][number][]> {
-	const items: InstrumentCatalog["items"][number][] = [];
-	for (let page = 0; page < REVIEW_CATALOG_MAX_PAGES; page += 1) {
-		const res = await fetchInstrumentCatalog({
-			limit: REVIEW_CATALOG_PAGE_LIMIT,
-			offset: page * REVIEW_CATALOG_PAGE_LIMIT,
-		});
-		items.push(...res.items);
-		if (res.items.length < REVIEW_CATALOG_PAGE_LIMIT || items.length >= res.total) {
-			break;
-		}
-	}
-	return items;
-}
-
 export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
-	const strategiesQuery = useQuery({
-		queryKey: strategyKeys.list(),
-		queryFn: () => listStrategies(),
-		staleTime: 60_000,
-	});
-	const catalogQuery = useQuery({
-		queryKey: ["portfolio-review-instruments"],
-		queryFn: fetchReviewInstrumentLabels,
-		staleTime: 5 * 60_000,
-	});
+	const strategiesQuery = useQuery(strategiesListQueryOptions(undefined, { staleTime: 60_000 }));
+	const catalogQuery = useQuery(instrumentQueries.reviewCatalogLabels());
 
 	const strategyOptions = useMemo<readonly ReviewStrategyOption[]>(
 		() =>

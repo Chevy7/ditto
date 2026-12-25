@@ -19,7 +19,7 @@ from ditto_application.queries.market_context import (
 )
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.routes.market import get_market_context
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.market import MarketContextResponse
 
 

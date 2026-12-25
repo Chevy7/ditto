@@ -52,6 +52,7 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 
 1. 记录需求来源、本批可验收行为、范围与起始 SHA。复杂任务补齐关键拒绝/恢复场景和
    尚未确认的语义选择；跨栈契约、生成物及必要消费者保持同批交付。
+   方案设计与规范审查严守[根 AGENTS 反过度设计六不红线](../../AGENTS.md#简洁与必要性)（基于 `local-228` 单轨纯净基线交付，拒绝假想单实现抽象、多版本兼容队列与 `tooling/` 框架功能扩张）。
    大型迭代使用独立 worktree 和 `codex/` 分支；main 上有用户成果时保留原件，
    只迁入任务明确要求的材料。
 2. 按[测试指南](testing.md)实现并验证。`check-changed` 观察 pending/staged/untracked；

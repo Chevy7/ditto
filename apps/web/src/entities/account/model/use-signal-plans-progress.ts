@@ -3,10 +3,9 @@ import { useMemo } from "react";
 import {
 	formatPlanProgressShort,
 	type ListSignalPlansParams,
-	listSignalPlans,
 	type SignalPlanDetailResponse,
-	signalPlanKeys,
 } from "../api/signal-plans";
+import { signalPlanQueries } from "../queries/signal-plan-queries";
 
 export interface UseSignalPlansProgressOptions extends ListSignalPlansParams {
 	readonly enabled?: boolean | undefined;
@@ -27,12 +26,7 @@ export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = 
 		...(status ? { status } : {}),
 	};
 
-	const query = useQuery({
-		queryKey: signalPlanKeys.list(params),
-		queryFn: () => listSignalPlans(params),
-		enabled,
-		staleTime: 15_000,
-	});
+	const query = useQuery(signalPlanQueries.list(params, { enabled }));
 
 	const plans = query.data ?? [];
 

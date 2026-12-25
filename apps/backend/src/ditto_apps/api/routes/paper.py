@@ -53,7 +53,7 @@ from ditto_apps.api.query_clock import (
     clock_to_close_cutoff,
     clock_to_shanghai_cutoff,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.paper import (
     CreatePaperAccountRequest,
     CreatePaperSessionRequest,

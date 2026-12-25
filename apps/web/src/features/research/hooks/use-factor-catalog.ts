@@ -1,9 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { fetchFactorCatalog } from "../api/factor-catalog";
+import { factorLabQueries } from "../queries/factor-lab-queries";
 
 export function useFactorCatalog() {
-	return useQuery({
-		queryKey: ["research", "factor-catalog"],
-		queryFn: fetchFactorCatalog,
-	});
+	return useQuery(factorLabQueries.catalog());
 }

@@ -1,0 +1,574 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { ApiError } from "@/api/errors";
+import type { InstrumentAutocompleteOption } from "@/components/data";
+import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
+import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useSignalPlansProgress } from "@/entities/account";
+import { useLiveQuotes } from "@/entities/instrument";
+import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
+import {
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
+	correctManualAccountEvent,
+	fetchManualAccountLedger,
+	isConsolidatedManualAccountId,
+	type ManualAccountEvent,
+	type ManualAccountLedger,
+	type ManualEventRequest,
+	recordManualAccountEvent,
+	renameManualAccount,
+	reverseManualAccountEvent,
+} from "../../api/manual-accounts";
+import { tradingKeys } from "../../api/query-keys";
+import {
+	consolidatedManualRiskQueryOptions,
+	manualLedgerQueryOptions,
+	manualReversalPreviewQueryOptions,
+} from "../queries/accounts-queries";
+import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
+import { AccountIdentityStrip } from "./account-identity-strip";
+import { ManualAccountEntry } from "./manual-account-entry";
+import { ManualAccountEventComposer } from "./manual-account-event-composer";
+import {
+	buildLedgerChangeExplanation,
+	type LedgerChangeExplanation,
+	LedgerChangeExplanationStrip,
+	LedgerPanel,
+} from "./manual-account-ledger-panel";
+import { ConsolidatedIndustryExposure, PositionsTable, SnapshotSummary } from "./manual-account-positions-table";
+import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
+import { ManualHistoryPanel } from "./manual-history-panel";
+import { ManualSnapshotReconcilePanel } from "./manual-snapshot-reconcile-panel";
+import { ManualStatementImportPanel } from "./manual-statement-import-panel";
+
+const INPUT_CLASS =
+	"h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) disabled:opacity-60";
+
+interface ReversalDraft {
+	readonly target: ManualAccountEvent;
+	readonly reason: string;
+	readonly key: string;
+}
+
+interface ExplanationState {
+	readonly accountId: string;
+	readonly value: LedgerChangeExplanation;
+}
+
+function errorMessage(error: unknown): string {
+	if (error instanceof ApiError) return error.detail ?? describeApiError(error);
+	return describeApiError(error);
+}
+
+function localIsoDate(): string {
+	const now = new Date();
+	const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+	return local.toISOString().slice(0, 10);
+}
+
+function newReversalIdempotencyKey(): string {
+	return `manual-reversal:${crypto.randomUUID()}`;
+}
+
+export function ManualAccountWorkspace({
+	accountId,
+	asOf,
+	onAccountSelected,
+	onSwitchAccount,
+	instrumentOptions = [],
+	isSearchingInstruments = false,
+	onInstrumentSearchChange,
+	availableDataVersionIds = [],
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
+}: {
+	readonly accountId?: string | undefined;
+	readonly asOf?: string | undefined;
+	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
+	readonly onSwitchAccount?: (() => void) | undefined;
+	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
+	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
+	readonly availableDataVersionIds?: readonly string[] | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
+}) {
+	const effectiveAsOf = asOf ?? localIsoDate();
+	const isConsolidated = isConsolidatedManualAccountId(accountId);
+	const queryClient = useQueryClient();
+	const [message, setMessage] = useState<string | null>(null);
+	const [renamingAccount, setRenamingAccount] = useState(false);
+	const [renameDraft, setRenameDraft] = useState("");
+	const [renameBusy, setRenameBusy] = useState(false);
+	const [explanation, setExplanation] = useState<ExplanationState>();
+	const [correctionTarget, setCorrectionTarget] = useState<ManualAccountEvent>();
+	const [reversalDraft, setReversalDraft] = useState<ReversalDraft>();
+	const [importDrawerOpen, setImportDrawerOpen] = useState(false);
+	const [reconcileDrawerOpen, setReconcileDrawerOpen] = useState(false);
+
+	const activeExplanation = explanation?.accountId === accountId ? explanation?.value : undefined;
+	const activeCorrectionTarget = correctionTarget?.account_id === accountId ? correctionTarget : undefined;
+	const activeReversalDraft = reversalDraft?.target.account_id === accountId ? reversalDraft : undefined;
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+
+	const ledgerQuery = useQuery(manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated));
+	const consolidatedRiskQuery = useQuery(
+		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated),
+	);
+
+	const positionInstrumentIds = useMemo(
+		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
+		[ledgerQuery.data?.snapshot.positions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: positionInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+		enabled: Boolean(accountId),
+	});
+	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
+		accountId: isConsolidated ? undefined : accountId,
+		enabled: Boolean(accountId) && !isConsolidated,
+	});
+	const reversalPreviewQuery = useQuery(
+		manualReversalPreviewQueryOptions({
+			accountId,
+			reversesEventId: activeReversalDraft?.target.event_id,
+			asOf: effectiveAsOf,
+			isConsolidated,
+		}),
+	);
+
+	const refresh = async () => {
+		if (accountId) {
+			await queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf) });
+		}
+	};
+	const recordMutation = useMutation({
+		mutationFn: (body: ManualEventRequest) => recordManualAccountEvent(accountId ?? "", body),
+	});
+	const correctionMutation = useMutation({
+		mutationFn: ({ targetId, body }: { readonly targetId: string; readonly body: ManualEventRequest }) =>
+			correctManualAccountEvent(accountId ?? "", { corrects_event_id: targetId, replacement: body }),
+	});
+	const reversalMutation = useMutation({
+		mutationFn: ({
+			targetId,
+			reason,
+			key,
+		}: {
+			readonly targetId: string;
+			readonly reason: string;
+			readonly key: string;
+		}) =>
+			reverseManualAccountEvent(accountId ?? "", {
+				actor: "local-user",
+				idempotency_key: key,
+				note: reason,
+				reverses_event_id: targetId,
+				settlement_date: effectiveAsOf,
+				trade_date: effectiveAsOf,
+			}),
+	});
+	const busy = recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
+
+	if (!accountId) return <ManualAccountEntry asOf={effectiveAsOf} onAccountSelected={onAccountSelected} />;
+	if (ledgerQuery.isLoading) {
+		return (
+			<div className="p-6">
+				<LoadingSkeleton variant="panel" rows={8} />
+			</div>
+		);
+	}
+	if (ledgerQuery.isError || !ledgerQuery.data) {
+		return (
+			<div className="min-h-full bg-(--surface-panel-base)">
+				<AccountIdentityStrip kind="manual" accountId={accountId} />
+				<div
+					role="alert"
+					className="m-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-(--status-danger-fg) pl-3 py-2 text-xs"
+				>
+					<span>MANUAL 账本加载失败：{errorMessage(ledgerQuery.error)}</span>
+					<div className="flex gap-2">
+						<Button type="button" size="xs" variant="outline" onClick={() => void ledgerQuery.refetch()}>
+							重试
+						</Button>
+						{onSwitchAccount && (
+							<Button type="button" size="xs" variant="outline" onClick={onSwitchAccount}>
+								返回选择账户
+							</Button>
+						)}
+					</div>
+				</div>
+			</div>
+		);
+	}
+
+	const { account, events, snapshot } = ledgerQuery.data;
+
+	function recordExplanation(
+		action: "correction" | "reversal",
+		targetEventId: string,
+		before: ManualAccountLedger | undefined,
+		status: "created" | "replayed",
+	): void {
+		if (status !== "created" || !before || !accountId) {
+			setExplanation(undefined);
+			return;
+		}
+		const after = queryClient.getQueryData<ManualAccountLedger>(tradingKeys.manualLedger(accountId, effectiveAsOf));
+		setExplanation(
+			after ? { accountId, value: buildLedgerChangeExplanation(action, targetEventId, before, after) } : undefined,
+		);
+	}
+
+	async function submitEvent(body: ManualEventRequest): Promise<void> {
+		let before = ledgerQuery.data;
+		const correction = activeCorrectionTarget;
+		if (correction && accountId) {
+			before = await queryClient.fetchQuery({
+				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
+				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
+				staleTime: 0,
+			});
+		}
+		try {
+			if (correction) {
+				const receipt = await correctionMutation.mutateAsync({ targetId: correction.event_id, body });
+				setCorrectionTarget(undefined);
+				setMessage(
+					receipt.status === "replayed"
+						? "更正事件已重放（未重复入账）；原记录保持不变"
+						: "更正事件已追加；原记录保持不变",
+				);
+				await refresh();
+				recordExplanation("correction", correction.event_id, before, receipt.status);
+			} else {
+				const receipt = await recordMutation.mutateAsync(body);
+				setMessage(
+					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
+				);
+				await refresh();
+				setExplanation(undefined);
+			}
+		} catch (error) {
+			setMessage(errorMessage(error));
+			await refresh();
+		}
+	}
+
+	async function reverse(): Promise<void> {
+		const draft = activeReversalDraft;
+		if (!draft) return;
+		let before = ledgerQuery.data;
+		if (accountId) {
+			before = await queryClient.fetchQuery({
+				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
+				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
+				staleTime: 0,
+			});
+		}
+		try {
+			const receipt = await reversalMutation.mutateAsync({
+				targetId: draft.target.event_id,
+				reason: draft.reason.trim(),
+				key: draft.key,
+			});
+			setReversalDraft(undefined);
+			setMessage(
+				receipt.status === "replayed"
+					? "冲正事件已重放（未重复入账）；原记录仍可审计"
+					: "冲正事件已追加；原记录仍可审计",
+			);
+			await refresh();
+			recordExplanation("reversal", draft.target.event_id, before, receipt.status);
+		} catch (error) {
+			setMessage(errorMessage(error));
+			await refresh();
+		}
+	}
+
+	async function handleRenameAccount(): Promise<void> {
+		if (!accountId || !renameDraft.trim()) return;
+		setRenameBusy(true);
+		try {
+			await renameManualAccount(accountId, renameDraft.trim());
+			setRenamingAccount(false);
+			setMessage(`账户名称已更新为「${renameDraft.trim()}」（不可变流水保持不变）`);
+			await refresh();
+		} catch (error) {
+			setMessage(errorMessage(error));
+		} finally {
+			setRenameBusy(false);
+		}
+	}
+
+	const leftPane = (
+		<div className="flex flex-col gap-4 p-4">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
+				<div className="flex flex-wrap items-center gap-1.5">
+					{!isConsolidated && (
+						<>
+							{renamingAccount ? (
+								<>
+									<input
+										aria-label="新账户名称"
+										data-testid="manual-rename-account-input"
+										type="text"
+										value={renameDraft}
+										onChange={(e) => setRenameDraft(e.currentTarget.value)}
+										className={INPUT_CLASS}
+									/>
+									<Button
+										type="button"
+										size="xs"
+										data-testid="manual-rename-account-save"
+										disabled={!renameDraft.trim() || renameBusy}
+										onClick={() => void handleRenameAccount()}
+									>
+										{renameBusy ? "保存中…" : "保存名称"}
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => {
+											setRenamingAccount(false);
+											setRenameDraft(account.name);
+										}}
+									>
+										取消
+									</Button>
+								</>
+							) : (
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									data-testid="manual-rename-account-btn"
+									onClick={() => {
+										setRenameDraft(account.name);
+										setRenamingAccount(true);
+									}}
+								>
+									重命名账户
+								</Button>
+							)}
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="open-manual-reconcile-drawer"
+								onClick={() => setReconcileDrawerOpen(true)}
+							>
+								券商快照对账
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="open-manual-statement-import-drawer"
+								onClick={() => setImportDrawerOpen(true)}
+							>
+								交割单导入
+							</Button>
+						</>
+					)}
+					{!isConsolidated && onAccountSelected && (
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							data-testid="switch-to-all-manual-btn"
+							onClick={() => onAccountSelected(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
+						>
+							全部实盘合并 (ALL_MANUAL)
+						</Button>
+					)}
+					{onSwitchAccount && (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							aria-label={`切换账户（当前 ${account.name}）`}
+							onClick={onSwitchAccount}
+						>
+							切换账户
+						</Button>
+					)}
+				</div>
+			</div>
+
+			{isConsolidated && (
+				<div
+					data-testid="manual-consolidated-readonly-banner"
+					className="border-l-2 border-(--chart-combo-manual) bg-(--surface-canvas) px-3 py-2 text-xs"
+				>
+					<p className="font-semibold text-(--text-primary)">全部实盘合并 (ALL_MANUAL) · 虚拟只读聚合视图</p>
+					<p className="mt-0.5 text-(--text-secondary)">
+						已汇总全部活跃 Manual 实盘账户的总净资产、现金占比、合并持仓与申万一级行业集中度；写操作请切换至具体单账户。
+					</p>
+				</div>
+			)}
+
+			<SnapshotSummary
+				snapshot={snapshot}
+				showCashRatio={isConsolidated}
+				testId={isConsolidated ? "manual-consolidated-summary" : undefined}
+			/>
+
+			{isConsolidated && consolidatedRiskQuery.data && (
+				<ConsolidatedIndustryExposure risk={consolidatedRiskQuery.data} />
+			)}
+
+			{!isConsolidated && message && (
+				<div role="status" className="border-l-2 border-(--brand-accent) bg-(--surface-canvas) px-3 py-2 text-xs">
+					{message}
+				</div>
+			)}
+			{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
+
+			<ManualHistoryPanel
+				accountId={account.account_id}
+				asOf={effectiveAsOf}
+				ledgerRevision={ledgerQuery.data.ledger_revision}
+				defaultDataVersionIds={availableDataVersionIds}
+				consolidatedManual={isConsolidated}
+			/>
+
+			<PositionsTable
+				snapshot={snapshot}
+				liveQuotes={liveQuotes.quoteByInstrumentId}
+				liveQuotesActive={liveQuotes.isActive}
+				liveQuotesFetching={liveQuotes.isLiveFetching}
+				planByInstrumentId={planByInstrumentId}
+			/>
+
+			<ManualCashFlowPanel
+				decomposition={ledgerQuery.data.cash_flow}
+				realizedPnl={snapshot.realized_pnl}
+				unrealizedPnl={snapshot.unrealized_pnl}
+			/>
+
+			<LedgerPanel
+				events={events}
+				snapshotEventCount={snapshot.event_count}
+				ledgerHash={snapshot.ledger_hash}
+				valuationComplete={snapshot.valuation_complete}
+				busy={busy}
+				readOnly={isConsolidated}
+				reversalTarget={isConsolidated ? undefined : activeReversalDraft?.target}
+				reversalReason={activeReversalDraft?.reason ?? ""}
+				reversalPreview={isConsolidated ? null : (reversalPreviewQuery.data ?? null)}
+				reversalPreviewLoading={isConsolidated ? false : reversalPreviewQuery.isLoading}
+				onConfirmReversal={reverse}
+				onReversalReasonChange={(value) =>
+					setReversalDraft((current) =>
+						current ? { ...current, reason: value, key: newReversalIdempotencyKey() } : current,
+					)
+				}
+				onStartReversal={(event) => setReversalDraft({ target: event, reason: "", key: newReversalIdempotencyKey() })}
+				onCancelReversal={() => setReversalDraft(undefined)}
+				onStartCorrection={(event) => {
+					setReversalDraft(undefined);
+					setCorrectionTarget(event);
+				}}
+			/>
+		</div>
+	);
+
+	return (
+		<>
+			<WorkspaceSplitLayout
+				className="min-h-0 flex-1"
+				rightWidth="348px"
+				left={leftPane}
+				right={
+					!isConsolidated ? (
+						<div className="flex flex-col gap-3 bg-(--surface-canvas) p-4">
+							<ManualAccountEventComposer
+								key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
+								accountId={account.account_id}
+								asOf={effectiveAsOf}
+								busy={busy}
+								positions={snapshot.positions}
+								instrumentOptions={instrumentOptions}
+								isSearchingInstruments={isSearchingInstruments}
+								onInstrumentSearchChange={onInstrumentSearchChange}
+								correctionTarget={activeCorrectionTarget}
+								incomingPlanDraft={incomingPlanDraft}
+								onConsumeIncomingDraft={onConsumeIncomingDraft}
+								onSubmit={submitEvent}
+								onCancelCorrection={() => setCorrectionTarget(undefined)}
+							/>
+							<div className="flex items-center gap-2 border-t border-(--border-subtle) pt-3">
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									className="flex-1"
+									onClick={() => setReconcileDrawerOpen(true)}
+								>
+									券商快照对账
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									className="flex-1"
+									onClick={() => setImportDrawerOpen(true)}
+								>
+									导入券商交割单
+								</Button>
+							</div>
+						</div>
+					) : undefined
+				}
+			/>
+
+			{!isConsolidated && (
+				<>
+					<Sheet open={importDrawerOpen} onOpenChange={setImportDrawerOpen}>
+						<SheetContent className="w-full max-w-2xl overflow-y-auto p-5">
+							<SheetHeader>
+								<SheetTitle>券商交割单导入</SheetTitle>
+								<SheetDescription>支持五大券商与 Ditto 交割单文件预检、去重指纹校验与幂等入账。</SheetDescription>
+							</SheetHeader>
+							<div className="mt-4">
+								<ManualStatementImportPanel
+									key={account.account_id}
+									accountId={account.account_id}
+									events={events}
+									onImported={refresh}
+								/>
+							</div>
+						</SheetContent>
+					</Sheet>
+
+					<Sheet open={reconcileDrawerOpen} onOpenChange={setReconcileDrawerOpen}>
+						<SheetContent className="w-full max-w-2xl overflow-y-auto p-5">
+							<SheetHeader>
+								<SheetTitle>券商持仓与资金快照对账</SheetTitle>
+								<SheetDescription>对比券商实际资金/持仓快照与本地账本差异，并一键生成幂等调账草稿。</SheetDescription>
+							</SheetHeader>
+							<div className="mt-4">
+								<ManualSnapshotReconcilePanel
+									key={`reconcile-${account.account_id}`}
+									accountId={account.account_id}
+									asOf={effectiveAsOf}
+									currentCash={snapshot.cash.total}
+									onReconciled={refresh}
+								/>
+							</div>
+						</SheetContent>
+					</Sheet>
+				</>
+			)}
+		</>
+	);
+}

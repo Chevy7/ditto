@@ -79,16 +79,9 @@ export function triggerSystemWave(request: TriggerWaveActionRequest): Promise<Tr
 }
 
 export function triggerSystemRefetch(request: RefetchActionRequest): Promise<RefetchActionReceipt> {
-	const datasetKey = request.dataset_key.trim();
-	if (!datasetKey) {
-		throw new Error("dataset_key 不能为空");
-	}
-	if (request.start_date && request.end_date && request.end_date < request.start_date) {
-		throw new Error("重拉结束日期不能早于开始日期");
-	}
 	return apiClient.post("/api/v1/system/actions/refetch", {
 		body: {
-			dataset_key: datasetKey,
+			dataset_key: request.dataset_key.trim(),
 			...(request.target_date ? { target_date: request.target_date } : {}),
 			...(request.start_date ? { start_date: request.start_date } : {}),
 			...(request.end_date ? { end_date: request.end_date } : {}),

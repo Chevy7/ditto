@@ -11,11 +11,11 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_apps.api.utils.identifier import (
+from ditto_apps.api.identifier import (
     resolve_identifier_for_api as _resolve_identifier,
 )
 from ditto_apps.models.capital import to_margin_list, to_valuation_list
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_kernel import AmbiguousTickerError
 
 

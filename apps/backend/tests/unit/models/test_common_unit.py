@@ -13,7 +13,7 @@ class TestPaginationRequest:
 
     def test_default_values(self) -> None:
         """验证默认值: limit=20, offset=0."""
-        from ditto_apps.models.common import PaginationRequest
+        from ditto_apps.models.envelope import PaginationRequest
 
         req = PaginationRequest()
         assert req.limit == 20
@@ -21,7 +21,7 @@ class TestPaginationRequest:
 
     def test_custom_values(self) -> None:
         """验证自定义分页值."""
-        from ditto_apps.models.common import PaginationRequest
+        from ditto_apps.models.envelope import PaginationRequest
 
         req = PaginationRequest(limit=50, offset=200)
         assert req.limit == 50
@@ -29,7 +29,7 @@ class TestPaginationRequest:
 
     def test_limit_minimum_value(self) -> None:
         """验证 limit 最小值为 1."""
-        from ditto_apps.models.common import PaginationRequest
+        from ditto_apps.models.envelope import PaginationRequest
 
         # 边界值: 1 应该有效
         req = PaginationRequest(limit=1)
@@ -42,7 +42,7 @@ class TestPaginationRequest:
 
     def test_limit_maximum_value(self) -> None:
         """验证 limit 最大值为 100."""
-        from ditto_apps.models.common import PaginationRequest
+        from ditto_apps.models.envelope import PaginationRequest
 
         # 边界值: 100 应该有效
         req = PaginationRequest(limit=100)
@@ -55,7 +55,7 @@ class TestPaginationRequest:
 
     def test_offset_cannot_be_negative(self) -> None:
         """验证 offset 不能为负数."""
-        from ditto_apps.models.common import PaginationRequest
+        from ditto_apps.models.envelope import PaginationRequest
 
         with pytest.raises(ValidationError) as exc_info:
             PaginationRequest(offset=-1)
@@ -68,7 +68,7 @@ class TestPaginationResponse:
 
     def test_basic_response(self) -> None:
         """验证基本分页响应创建."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         resp = PaginationResponse(
             total=1000,
@@ -82,7 +82,7 @@ class TestPaginationResponse:
 
     def test_has_more_true(self) -> None:
         """验证 has_more 计算正确 (有更多数据)."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         resp = PaginationResponse(
             total=1000,
@@ -95,7 +95,7 @@ class TestPaginationResponse:
 
     def test_has_more_false(self) -> None:
         """验证 has_more 计算正确 (无更多数据)."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         resp = PaginationResponse(
             total=100,
@@ -108,7 +108,7 @@ class TestPaginationResponse:
 
     def test_has_more_at_last_page(self) -> None:
         """验证最后一页 has_more 为 False."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         # 假设总共 250 条，每页 100，在 offset=200 处
         resp = PaginationResponse(
@@ -122,7 +122,7 @@ class TestPaginationResponse:
 
     def test_has_more_middle_page(self) -> None:
         """验证中间页 has_more 为 True."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         resp = PaginationResponse(
             total=500,
@@ -135,7 +135,7 @@ class TestPaginationResponse:
 
     def test_model_dump(self) -> None:
         """验证 model_dump 序列化."""
-        from ditto_apps.models.common import PaginationResponse
+        from ditto_apps.models.envelope import PaginationResponse
 
         resp = PaginationResponse(
             total=1000,
@@ -156,7 +156,7 @@ class TestAPIResponse:
 
     def test_basic_response_with_data(self) -> None:
         """验证带数据的响应创建."""
-        from ditto_apps.models.common import APIResponse
+        from ditto_apps.models.envelope import APIResponse
 
         response = APIResponse[list[str]](
             data=["item1", "item2", "item3"],
@@ -167,7 +167,7 @@ class TestAPIResponse:
 
     def test_response_with_pagination(self) -> None:
         """验证带分页信息的响应."""
-        from ditto_apps.models.common import APIResponse, PaginationResponse
+        from ditto_apps.models.envelope import APIResponse, PaginationResponse
 
         pagination = PaginationResponse(
             total=100,
@@ -187,7 +187,7 @@ class TestAPIResponse:
 
     def test_response_with_dict_data(self) -> None:
         """验证带字典数据的响应."""
-        from ditto_apps.models.common import APIResponse
+        from ditto_apps.models.envelope import APIResponse
 
         response = APIResponse[dict[str, int]](
             data={"a": 1, "b": 2},
@@ -197,7 +197,7 @@ class TestAPIResponse:
 
     def test_response_with_none_data(self) -> None:
         """验证 data 字段不允许为 None（无泛型约束时）."""
-        from ditto_apps.models.common import APIResponse
+        from ditto_apps.models.envelope import APIResponse
 
         # APIResponse 的 data 是必需字段，不允许 None
         # 如果需要空数据，应该传入空列表或空字典
@@ -206,7 +206,7 @@ class TestAPIResponse:
 
     def test_model_dump(self) -> None:
         """验证 model_dump 序列化."""
-        from ditto_apps.models.common import APIResponse, PaginationResponse
+        from ditto_apps.models.envelope import APIResponse, PaginationResponse
 
         pagination = PaginationResponse(
             total=50,
@@ -226,7 +226,7 @@ class TestAPIResponse:
 
     def test_model_dump_exclude_none(self) -> None:
         """验证 exclude_none 时 pagination 被排除."""
-        from ditto_apps.models.common import APIResponse
+        from ditto_apps.models.envelope import APIResponse
 
         response = APIResponse[list[str]](
             data=["item1"],

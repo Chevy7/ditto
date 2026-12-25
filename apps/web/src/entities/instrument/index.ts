@@ -55,3 +55,4 @@ export {
 export * from "./model/intraday-chart-mapping";
 export { useInstrumentSearchOptions } from "./model/use-instrument-search";
 export { useLiveMicrostructure, useLiveQuotes, useTodayLivePulse } from "./model/use-live-quotes";
+export { instrumentEntityQueries } from "./queries/instrument-entity-queries";

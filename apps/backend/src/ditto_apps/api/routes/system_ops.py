@@ -20,7 +20,7 @@ from fastapi import APIRouter, Request, status
 from ditto_apps.api.errors import APIError, UnprocessableEntityError
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.intraday import (
     IntradayCacheHealthResponse,
     IntradaySourceHealthResponse,

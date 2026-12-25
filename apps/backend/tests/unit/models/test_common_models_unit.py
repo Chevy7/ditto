@@ -1,9 +1,9 @@
-"""Tests for common models in models/common.py."""
+"""Tests for common models in models/envelope.py."""
 
 from datetime import UTC, datetime
 
 import pytest
-from ditto_apps.models.common import ErrorResponse, ValidationFieldError
+from ditto_apps.models.envelope import ErrorResponse, ValidationFieldError
 
 
 @pytest.mark.unit

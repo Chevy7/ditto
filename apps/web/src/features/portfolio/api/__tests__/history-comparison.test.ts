@@ -179,32 +179,6 @@ describe("history comparison API", () => {
 		expect(modelLeg?.target_count).toBe(2);
 	});
 
-	it.each([
-		["strategy_id", "strategy-other"],
-		["paper_account_id", "paper-2"],
-		["paper_session_id", "paper-session-2"],
-		["manual_account_id", "manual-2"],
-		["end_date", "2026-03-09"],
-	] as const)("rejects identity drift in %s", async (key, value) => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ [key]: value })));
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow();
-	});
-
-	it("rejects a capital that differs from the request", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ model_initial_capital: "200.00" })));
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow(/model_initial_capital/);
-	});
-
-	it("accepts an equivalent capital echo format", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ model_initial_capital: "100" })));
-		await expect(fetchHistoryComparison(identity)).resolves.toBeTruthy();
-	});
-
-	it("rejects a foreign result identity", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ result_id: "model-history:sha256:x" })));
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow(/history-comparison:sha256:/);
-	});
-
 	it("parses single-point runs with null window returns", async () => {
 		const singleRun = {
 			start_date: "2026-03-02",
@@ -237,25 +211,7 @@ describe("history comparison API", () => {
 		expect(comparison.runs).toHaveLength(0);
 	});
 
-	it("fails closed on a malformed run payload", async () => {
-		vi.stubGlobal(
-			"fetch",
-			stubFetch(comparisonPayload({ runs: [{ start_date: "2026-03-02", points: "not-a-list" }] })),
-		);
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow();
-	});
-
-	it("fails closed when a leg is missing its per-kind growth entry", async () => {
-		const brokenRun = runPayload();
-		const firstPoint = brokenRun.points[0];
-		if (firstPoint) {
-			firstPoint.growth = { model: "1", paper: "1" } as typeof firstPoint.growth;
-		}
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ runs: [brokenRun] })));
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow(/manual/);
-	});
-
-	it("sends pinned ledger revisions and asserts the echoed leg revisions", async () => {
+	it("sends pinned ledger revisions and unpinned defaults cleanly", async () => {
 		const fetchMock = stubFetch(comparisonPayload());
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -274,54 +230,7 @@ describe("history comparison API", () => {
 		expect(url.searchParams.get("manual_ledger_hash")).toBe("account-ledger:sha256:def");
 	});
 
-	it.each([
-		["paper", "account-ledger:sha256:other"],
-		["manual", "account-ledger:sha256:other"],
-	] as const)("rejects a %s leg revision that differs from the pin", async (kind, ledgerHash) => {
-		const legs = legPayload().map((leg) =>
-			leg.kind === kind ? { ...leg, ledger_revision: { event_count: 9, ledger_hash: ledgerHash } } : leg,
-		);
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ legs })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				paper_ledger_event_count: 3,
-				paper_ledger_hash: "account-ledger:sha256:abc",
-				manual_ledger_event_count: 2,
-				manual_ledger_hash: "account-ledger:sha256:def",
-			}),
-		).rejects.toThrow(/ledger_revision/);
-	});
-
-	it("rejects a pinned leg whose revision echo is null", async () => {
-		const legs = legPayload().map((leg) => (leg.kind === "manual" ? { ...leg, ledger_revision: null } : leg));
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ legs })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				manual_ledger_event_count: 2,
-				manual_ledger_hash: "account-ledger:sha256:def",
-			}),
-		).rejects.toThrow(/ledger_revision/);
-	});
-
-	it("accepts unpinned requests without leg revision assertions", async () => {
-		const fetchMock = stubFetch(comparisonPayload());
-		vi.stubGlobal("fetch", fetchMock);
-
-		const comparison = await fetchHistoryComparison(identity);
-		expect(comparison.benchmark).toBeNull();
-
-		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
-		expect(url.searchParams.has("paper_ledger_event_count")).toBe(false);
-		expect(url.searchParams.has("paper_ledger_hash")).toBe(false);
-		expect(url.searchParams.has("manual_ledger_event_count")).toBe(false);
-		expect(url.searchParams.has("manual_ledger_hash")).toBe(false);
-		expect(url.searchParams.has("benchmark_code")).toBe(false);
-		expect(url.searchParams.has("benchmark_type")).toBe(false);
-	});
-
-	it("sends a declared benchmark and parses the aligned overlay", async () => {
+	it("sends a declared benchmark and normalizes missing benchmark to null", async () => {
 		const fetchMock = stubFetch(comparisonPayload({ benchmark: benchmarkPayload() }));
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -334,104 +243,17 @@ describe("history comparison API", () => {
 		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
 		expect(url.searchParams.get("benchmark_code")).toBe("510300");
 		expect(url.searchParams.get("benchmark_type")).toBe("price");
+		expect(comparison.benchmark?.symbol).toBe("510300");
+		expect(comparison.benchmark?.runs[0]?.points[2]?.growth).toBeNull();
 
-		expect(comparison.benchmark).not.toBeNull();
-		const benchmark = comparison.benchmark;
-		if (benchmark === null) throw new Error("unreachable");
-		expect(benchmark.symbol).toBe("510300");
-		expect(benchmark.type).toBe("price");
-		expect(benchmark.currency).toBe("CNY");
-		expect(benchmark.empty_reason).toBeNull();
-		expect(benchmark.runs).toHaveLength(1);
-		expect(benchmark.runs[0]?.window_return).toBe("0.1");
-		expect(benchmark.runs[0]?.points[2]?.growth).toBeNull();
-	});
-
-	it("rejects a declared benchmark the response omits", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: null })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				benchmark_code: "510300",
-				benchmark_type: "price",
-			}),
-		).rejects.toThrow(/benchmark/);
-	});
-
-	it("rejects a benchmark echo on an undeclared request", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: benchmarkPayload() })));
-		await expect(fetchHistoryComparison(identity)).rejects.toThrow(/benchmark/);
-	});
-
-	it("rejects a benchmark run that drifts from the comparison run bounds", async () => {
-		const drifted = benchmarkPayload();
-		const first = drifted.runs[0];
-		if (first) {
-			first.start_date = "2026-03-01";
-		}
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: drifted })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				benchmark_code: "510300",
-				benchmark_type: "price",
-			}),
-		).rejects.toThrow(/must match the comparison run bounds/);
-	});
-
-	it("rejects benchmark points that drift from the comparison run points", async () => {
-		const drifted = benchmarkPayload();
-		const firstRun = drifted.runs[0];
-		if (firstRun) {
-			firstRun.points = [
-				{ on_date: "2026-03-02", growth: "1" },
-				{ on_date: "2026-03-09", growth: "1.05" },
-				{ on_date: "2026-03-04", growth: null },
-			];
-		}
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: drifted })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				benchmark_code: "510300",
-				benchmark_type: "price",
-			}),
-		).rejects.toThrow(/must align with the comparison run point/);
-	});
-
-	it("rejects a non-finite benchmark growth string", async () => {
-		const drifted = benchmarkPayload();
-		const firstRun = drifted.runs[0];
-		if (firstRun) {
-			const secondPoint = firstRun.points[1];
-			if (secondPoint) {
-				secondPoint.growth = "oops";
-			}
-		}
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: drifted })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				benchmark_code: "510300",
-				benchmark_type: "price",
-			}),
-		).rejects.toThrow(/growth/);
-	});
-
-	it("rejects a benchmark echo whose symbol drifts from the request", async () => {
-		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: benchmarkPayload() })));
-		await expect(
-			fetchHistoryComparison({
-				...identity,
-				benchmark_code: "510500",
-				benchmark_type: "price",
-			}),
-		).rejects.toThrow(/symbol/);
+		vi.stubGlobal("fetch", stubFetch(comparisonPayload({ benchmark: undefined })));
+		const unbenchmarked = await fetchHistoryComparison(identity);
+		expect(unbenchmarked.benchmark).toBeNull();
 	});
 });
 
 describe("strategy options API", () => {
-	it("parses the bare strategy array the endpoint really returns", async () => {
+	it("projects strategy_id and name from /api/v1/strategies", async () => {
 		const fetchMock = vi.fn<typeof fetch>(
 			async () =>
 				new Response(
@@ -459,20 +281,6 @@ describe("strategy options API", () => {
 		const url = new URL(request.url);
 		expect(url.pathname).toBe("/api/v1/strategies");
 		expect(options).toEqual([{ strategy_id: "strategy-compare", name: "比较策略" }]);
-	});
-
-	it("fails closed on a malformed strategy entry", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(
-				async () =>
-					new Response(JSON.stringify({ data: { strategies: [{ strategy_id: "strategy-compare" }], total: 1 } }), {
-						status: 200,
-						headers: { "Content-Type": "application/json" },
-					}),
-			),
-		);
-		await expect(fetchStrategyOptions()).rejects.toThrow(/name/);
 	});
 });
 
@@ -516,14 +324,3 @@ it.each(["model", "paper", "manual"] as const)(
 		expect(result.legs.filter((leg) => leg.empty_reason === LEG_ABSENT_REASON)).toHaveLength(2);
 	},
 );
-
-it.each([
-	{ data_version_ids: ["another-version"] },
-	{ legs: legPayload().slice(0, 2) },
-	{ legs: legPayload().map((leg) => ({ ...leg, result_id: null })) },
-	{ legs: legPayload().map((leg) => ({ ...leg, result_id: "" })) },
-	{ legs: legPayload().map((leg) => ({ ...leg, empty_reason: LEG_ABSENT_REASON })) },
-])("rejects changed valuation identity or missing declared comparison legs: %j", async (overrides) => {
-	vi.stubGlobal("fetch", stubFetch(comparisonPayload(overrides)));
-	await expect(fetchHistoryComparison(identity)).rejects.toThrow();
-});

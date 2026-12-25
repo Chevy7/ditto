@@ -18,10 +18,10 @@ import {
 	type CalendarEventItemResponse,
 	createCalendarCustomEvent,
 	deleteCalendarCustomEvent,
-	fetchMarketsCalendar,
 	marketsCalendarKeys,
 	updateCalendarCustomEvent,
 } from "../api/calendar";
+import { marketsQueries } from "../queries/markets-queries";
 import { CalendarPersonalEventDrawer } from "./markets-calendar-drawer";
 
 export interface MarketsCalendarPageProps {
@@ -147,10 +147,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	);
 
 	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
-	const calendarQuery = useQuery({
-		queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey],
-		queryFn: () => fetchMarketsCalendar(calendarParams),
-	});
+	const calendarQuery = useQuery(marketsQueries.calendar(calendarParams, liveBoundaryKey));
 	const todayIso = isHistorical ? null : (calendarQuery.data?.clock.as_of_date ?? null);
 	const plansProgress = useSignalPlansProgress({ accountId, enabled: true });
 

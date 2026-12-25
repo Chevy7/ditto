@@ -1,7 +1,7 @@
 """输出格式化工具单元测试."""
 
 import pytest
-from ditto_apps.cli.utils.output import (
+from ditto_apps.cli.output import (
     print_backfill_summary,
     print_ingestion_result,
 )

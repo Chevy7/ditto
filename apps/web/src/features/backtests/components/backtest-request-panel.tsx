@@ -4,8 +4,8 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { describeApiError } from "@/lib/api-error-text";
-import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
-import { backtestKeys } from "../hooks/use-backtest-resources";
+import { retryBacktestRun } from "../api/backtests";
+import { backtestParticipationQueryOptions, backtestRequestQueryOptions } from "../queries/backtest-queries";
 import type { BacktestRequest, BacktestRun } from "../types";
 
 const RECEIPTS_PER_PAGE = 100;
@@ -60,12 +60,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 			return "";
 		}
 	});
-	const query = useQuery({
-		queryKey: [...backtestKeys.run(run.runId), "request"],
-		queryFn: () => fetchBacktestRequest(run.runId),
-		enabled: open,
-		refetchInterval: open && ["pending", "running"].includes(run.status) ? 2000 : false,
-	});
+	const query = useQuery(backtestRequestQueryOptions(run.runId, { open, status: run.status }));
 	const retry = useMutation({
 		mutationFn: retryBacktestRun,
 		onSuccess: ({ runId }) => {
@@ -83,11 +78,15 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const canRerun = request?.rerunAvailable === true;
 	const summary = request?.participationSummary;
 	const selectedDate = participationDate || summary?.start || "";
-	const details = useQuery({
-		queryKey: [...backtestKeys.run(run.runId), "participation", summary?.identity, selectedDate, participationOffset],
-		queryFn: () => fetchBacktestParticipation(run.runId, summary?.identity ?? "", selectedDate, participationOffset),
-		enabled: open && showParticipation && !!summary?.rows && !!selectedDate,
-	});
+	const details = useQuery(
+		backtestParticipationQueryOptions({
+			runId: run.runId,
+			identity: summary?.identity,
+			selectedDate,
+			offset: participationOffset,
+			enabled: open && showParticipation && !!summary?.rows && !!selectedDate,
+		}),
+	);
 	return (
 		<details
 			open={open}

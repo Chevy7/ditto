@@ -49,6 +49,82 @@ const COMP_NET = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu
 const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|a3[a-c]|s\d+[a-z])(?:[-_.]|$)/iu;
 const FEATURE_BARREL_PATH = /^src\/features\/[^/]+\/index\.tsx?$/u;
 const LEAKED_WIRE_DTO_EXPORT = /(?:Request|Response)$/u;
+const QUERY_FACTORY_MODULE = /^src\/(?:entities|features)\/[^/]+\/(?:[^/]+\/)?queries\/[^/]+\.tsx?$/u;
+const QUERY_HOOK_NAMES = new Set(["useQuery", "useSuspenseQuery", "useQueries", "useSuspenseQueries"]);
+
+function objectHasInlineQueryConfig(objExpr) {
+	return (objExpr.properties ?? []).some((prop) => {
+		if (prop.type === "Identifier") return prop.value === "queryKey" || prop.value === "queryFn";
+		if (prop.type === "KeyValueProperty" || prop.type === "MethodProperty") {
+			const key = prop.key?.value ?? prop.key?.name;
+			return key === "queryKey" || key === "queryFn";
+		}
+		return false;
+	});
+}
+
+export function findInlineUseQueryCalls(source, ext = ".ts") {
+	if (!TS_EXTS.has(ext) || !/\buse(?:Suspense)?Quer(?:y|ies)\b/u.test(source)) return [];
+	const ast = parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" });
+	const buf = Buffer.from(source, "utf8");
+	const lineStarts = [0];
+	for (let i = 0; i < buf.length; i += 1) if (buf[i] === 0x0a) lineStarts.push(i + 1);
+	const lineOf = (spanStart) => {
+		const offset = Math.max(0, (spanStart ?? 1) - 1);
+		let lo = 0;
+		let hi = lineStarts.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			if (lineStarts[mid] <= offset) lo = mid + 1;
+			else hi = mid - 1;
+		}
+		return Math.max(1, hi + 1);
+	};
+	const violations = [];
+	const stack = [ast];
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (!node || typeof node !== "object") continue;
+		if (Array.isArray(node)) {
+			stack.push(...node);
+			continue;
+		}
+		if (node.type === "CallExpression") {
+			const calleeName =
+				node.callee?.type === "Identifier"
+					? node.callee.value
+					: node.callee?.type === "MemberExpression" && node.callee.property?.type === "Identifier"
+						? node.callee.property.value
+						: null;
+			const firstArg = node.arguments?.[0]?.expression;
+			if (calleeName && QUERY_HOOK_NAMES.has(calleeName) && firstArg?.type === "ObjectExpression") {
+				if (calleeName === "useQuery" || calleeName === "useSuspenseQuery") {
+					violations.push({ line: lineOf(node.span?.start), hook: calleeName });
+				} else {
+					const queriesProp = (firstArg.properties ?? []).find(
+						(p) => p.type === "KeyValueProperty" && (p.key?.value ?? p.key?.name) === "queries",
+					);
+					const subStack = [queriesProp?.value];
+					while (subStack.length > 0) {
+						const sub = subStack.pop();
+						if (!sub || typeof sub !== "object") continue;
+						if (Array.isArray(sub)) {
+							subStack.push(...sub);
+							continue;
+						}
+						if (sub.type === "ObjectExpression" && objectHasInlineQueryConfig(sub)) {
+							violations.push({ line: lineOf(sub.span?.start), hook: calleeName });
+							break;
+						}
+						for (const v of Object.values(sub)) if (v && typeof v === "object") subStack.push(v);
+					}
+				}
+			}
+		}
+		for (const v of Object.values(node)) if (v && typeof v === "object") stack.push(v);
+	}
+	return violations.sort((a, b) => a.line - b.line);
+}
 
 export function hasSprintCodenameFilename(relativeWebPath) {
 	const base = path.basename(relativeWebPath);
@@ -163,6 +239,13 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 			if (FEATURE_BARREL_PATH.test(rel)) {
 				for (const name of findLeakedFeatureBarrelExports(text, path.extname(file))) {
 					errors.push(`${loc}: feature public barrel must not re-export wire DTO type '${name}'`);
+				}
+			}
+			if (!QUERY_FACTORY_MODULE.test(rel)) {
+				for (const v of findInlineUseQueryCalls(text, path.extname(file))) {
+					errors.push(
+						`${loc}:${v.line}: inline ${v.hook}({...}) configuration is forbidden outside queries/ factories; pass a queryOptions() factory`,
+					);
 				}
 			}
 		} catch (e) {

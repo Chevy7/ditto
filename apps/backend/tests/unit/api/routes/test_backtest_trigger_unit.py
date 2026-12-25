@@ -175,37 +175,6 @@ class TestErrorHandlerMapping:
         assert "编译失败" in api_exc.message
 
 
-class TestRaiseBusinessErrorBacktest:
-    """Tests for raise_business_error — backtest 路由使用 default_conflict=True."""
-
-    def test_not_found_raises_404(self) -> None:
-        """'not found' 错误映射为 404."""
-        from ditto_apps.api.errors import NotFoundError, raise_business_error
-
-        exc = AppCommandError("Run not found: missing")
-        with pytest.raises(NotFoundError) as exc_info:
-            raise_business_error(exc, default_conflict=True)
-        assert exc_info.value.status_code == 404
-
-    def test_generic_error_raises_409(self) -> None:
-        """非 not found 错误默认映射为 409（backtest 特有行为）。"""
-        from ditto_apps.api.errors import ConflictError, raise_business_error
-
-        exc = AppCommandError("Some other error")
-        with pytest.raises(ConflictError) as exc_info:
-            raise_business_error(exc, default_conflict=True)
-        assert exc_info.value.status_code == 409
-
-    def test_case_insensitive_matching(self) -> None:
-        """大小写不敏感匹配 'Not Found'."""
-        from ditto_apps.api.errors import NotFoundError, raise_business_error
-
-        exc = AppCommandError("Run Not Found: xyz")
-        with pytest.raises(NotFoundError) as exc_info:
-            raise_business_error(exc, default_conflict=True)
-        assert exc_info.value.status_code == 404
-
-
 class TestSingleTrackHandlerAndResolutionBoundaries:
     """Public-seam unit tests for Z3 5-block handlers, spec_resolution, and G2 purge."""
 

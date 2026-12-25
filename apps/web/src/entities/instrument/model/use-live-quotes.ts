@@ -1,19 +1,19 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import {
 	type ClockModeLiteral,
 	detectAshareMarketSession,
-	fetchLiveMicrostructure,
-	fetchLiveQuotes,
-	fetchTodayLivePulse,
-	intradayQueryKeys,
 	isTradingSessionActive,
 	type LiveQuoteItemResponse,
 	type MarketSessionLiteral,
 } from "../api/intraday";
+import {
+	instrumentEntityQueries,
+	LIVE_PULSE_POLL_INTERVAL_MS,
+	LIVE_QUOTES_POLL_INTERVAL_MS,
+} from "../queries/instrument-entity-queries";
 
-export const LIVE_QUOTES_POLL_INTERVAL_MS = 5_000;
-export const LIVE_PULSE_POLL_INTERVAL_MS = 10_000;
+export { LIVE_PULSE_POLL_INTERVAL_MS, LIVE_QUOTES_POLL_INTERVAL_MS };
 
 export interface UseLiveQuotesOptions {
 	readonly instrumentIds: readonly number[];
@@ -58,27 +58,14 @@ export function useLiveQuotes({
 	const session = detectAshareMarketSession(clockMode, nowMs);
 	const isActive = enabled && clockMode === "live" && isTradingSessionActive(session) && dedupedIds.length > 0;
 
-	const query = useQuery({
-		queryKey: intradayQueryKeys.liveQuotesExact(dedupedIds, clockMode, asOfDate),
-		queryFn: ({ signal }) =>
-			fetchLiveQuotes(
-				{
-					clock_mode: clockMode,
-					instrument_ids: dedupedIds,
-					...(asOfDate ? { as_of_date: asOfDate } : {}),
-				},
-				signal,
-			),
-		enabled: isActive,
-		placeholderData: keepPreviousData,
-		refetchInterval: (currentQuery) => {
-			if (!isActive) return false;
-			if (currentQuery.state.data?.short_circuited) return false;
-			return LIVE_QUOTES_POLL_INTERVAL_MS;
-		},
-		refetchIntervalInBackground: false,
-		retry: false,
-	});
+	const query = useQuery(
+		instrumentEntityQueries.liveQuotes({
+			ids: dedupedIds,
+			clockMode,
+			asOfDate,
+			isActive,
+		}),
+	);
 
 	const items = useMemo<readonly LiveQuoteItemResponse[]>(
 		() => (isActive && !query.data?.short_circuited ? (query.data?.items ?? []) : []),
@@ -118,26 +105,13 @@ export function useTodayLivePulse({ clockMode, asOfDate, enabled = true, nowMs }
 	const session = detectAshareMarketSession(clockMode, nowMs);
 	const isActive = enabled && clockMode === "live" && isTradingSessionActive(session);
 
-	const query = useQuery({
-		queryKey: intradayQueryKeys.livePulse(clockMode, asOfDate),
-		queryFn: ({ signal }) =>
-			fetchTodayLivePulse(
-				{
-					clock_mode: clockMode,
-					...(asOfDate ? { as_of_date: asOfDate } : {}),
-				},
-				signal,
-			),
-		enabled: isActive,
-		placeholderData: keepPreviousData,
-		refetchInterval: (currentQuery) => {
-			if (!isActive) return false;
-			if (currentQuery.state.data?.short_circuited) return false;
-			return LIVE_PULSE_POLL_INTERVAL_MS;
-		},
-		refetchIntervalInBackground: false,
-		retry: false,
-	});
+	const query = useQuery(
+		instrumentEntityQueries.livePulse({
+			clockMode,
+			asOfDate,
+			isActive,
+		}),
+	);
 
 	return {
 		query,
@@ -169,33 +143,16 @@ export function useLiveMicrostructure({
 	const session = detectAshareMarketSession(clockMode, nowMs);
 	const isActive = enabled && clockMode === "live" && isTradingSessionActive(session) && ids.length > 0;
 
-	const query = useQuery({
-		queryKey: [
-			...intradayQueryKeys.microstructure(ids, clockMode, asOfDate),
-			plannedOrderCnyById ?? null,
-			sideById ?? null,
-		] as const,
-		queryFn: ({ signal }) =>
-			fetchLiveMicrostructure(
-				{
-					instrument_ids: ids,
-					clock_mode: clockMode,
-					...(asOfDate ? { as_of_date: asOfDate } : {}),
-					...(plannedOrderCnyById ? { planned_order_cny_by_id: { ...plannedOrderCnyById } } : {}),
-					...(sideById ? { side_by_id: { ...sideById } } : {}),
-				},
-				signal,
-			),
-		enabled: isActive,
-		placeholderData: keepPreviousData,
-		refetchInterval: (currentQuery) => {
-			if (!isActive) return false;
-			if (currentQuery.state.data?.short_circuited) return false;
-			return LIVE_QUOTES_POLL_INTERVAL_MS;
-		},
-		refetchIntervalInBackground: false,
-		retry: false,
-	});
+	const query = useQuery(
+		instrumentEntityQueries.microstructure({
+			ids,
+			clockMode,
+			asOfDate,
+			plannedOrderCnyById,
+			sideById,
+			isActive,
+		}),
+	);
 
 	return {
 		query,

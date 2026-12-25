@@ -68,7 +68,7 @@ from ditto_apps.middleware import (
     HTTPObservabilityMiddleware,
     configure_exception_handlers,
 )
-from ditto_apps.models.common import ErrorResponse
+from ditto_apps.models.envelope import ErrorResponse
 
 _CONTRACT_VERSION_HEADER = "X-Ditto-API-Contract-Version"
 _OPERATION_ID = re.compile(r"^[a-z][a-z0-9_]*$")

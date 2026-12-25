@@ -111,9 +111,6 @@ export async function recordNextDayPlan(body: {
 	const result = await apiClient.post("/api/v1/markets/next-day-plans", {
 		body: payload,
 	});
-	if (!result.plan_id.startsWith("next-day-plan:sha256:")) {
-		throw new Error("次日计划响应身份无效");
-	}
 	return toPlan(result);
 }
 
@@ -136,6 +133,5 @@ export async function fetchNextDayPlan(planId: string): Promise<NextDayPlan> {
 	const result = await apiClient.get("/api/v1/markets/next-day-plans/{plan_id}", {
 		params: { path: { plan_id: planId } },
 	});
-	if (result.plan_id !== planId) throw new Error("次日计划响应身份不匹配");
 	return toPlan(result);
 }

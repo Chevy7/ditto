@@ -1,6 +1,6 @@
 # Ditto Agent 指南
 
-Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决策、Paper Trading 和手工账户管理工作站，不连接券商下单。Python/uv 与 React/TypeScript（Node 24 + pnpm 10）独立构建，以同一提交、跨栈契约和发布制品身份验收；Web/API 兼容仍要求精确身份匹配。
+Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决策、Paper Trading 和手工账户管理工作站，不连接券商下单。Python/uv 与 React/TypeScript（Node 24 + pnpm 10）独立构建，以同一提交、跨栈契约和发布制品身份验收；Web/API 兼容通过单提交 `apiContractSha256` 精确身份匹配保障（多队列 `cohort-compatibility-policy` 已于 `local-228` 退役）。
 
 ## 事实与阅读入口
 
@@ -19,12 +19,12 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 ## 关键不变量
 
 - 根 `Taskfile.yml` + `uv` + `pnpm` + `tooling/agent_harness/impact_scope.py`（原生 `tach` 依赖图与 Web dependency-cruiser）是唯一构建、验证与受影响范围控制面；验证范围的 fail-closed 选择权在 `tooling/agent_harness` 策略层。Web 使用 Node 24 + pnpm 10，根保留唯一 `pnpm-lock.yaml`。不以 pip/poetry/conda 或 npm/yarn/bun 修改环境。
-- 数据帧与表计算用 Polars；JSON 序列化统一单轨：HTTP 响应边界用 Pydantic v2 内置 `pydantic_core.to_json`，其余内部持久化、规范摘要、日志与外部解码统一用 `ditto_platform.foundation` 规范原语或 Python 标准库 `json`（`orjson` 已于 `local-225` 清退）。
-- `application` 编排能力包，`apps/backend` 是唯一 Python composition root；kernel 零第三方依赖、零 I/O。
-- 跨栈方向为 FastAPI → 本地 OpenAPI snapshot → generated types/runtime metadata → typed transport → feature adapter → UI。生成物通过生成器更新，组件使用 view model。
-- 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。
+- 数据帧与表计算用 Polars；JSON 序列化统一单轨：HTTP 响应边界用 Pydantic v2 内置 `pydantic_core.to_json`，其余内部持久化、规范摘要、日志与外部解码统一用 `ditto_platform.foundation` 规范原语或 Python 标准库 `json`（`orjson` 已于 `local-225` 清退，`jinja2` 已于 `local-228` 清退）。
+- `application` 编排能力包，`apps/backend` 是唯一 Python composition root；`kernel` 零第三方依赖、零 I/O（含零依赖 `LoggerPort`）；回测引擎 `ditto_backtest` 通过消费者拥有的 `BacktestMarketPort` 反转数据依赖（零 `ditto_data` / 裸 `loguru` 导入），并与异步 `/api/v1/backtests/runs` 单轨合流至 5 积木 `StrategySpec` Track 2 内核。
+- 跨栈方向为 FastAPI → 本地 OpenAPI snapshot → generated types/runtime metadata → typed transport → feature adapter → UI。生成物通过生成器更新，前端服务端取数 100% 统一通过 `queries/*.ts` `queryOptions()` 工厂声明，组件使用 view model。
+- 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。`package_hygiene.py` 对 `helpers`/`utils`/`common`、`*_v2`/`*_v3`、冲刺代号文件名、非 `DittoError` 异常及非 Tushare 目录 `ts_code` 实行零白名单豁免硬门禁。
 - 运行时 config/state/cache 显式定位；`workspace_root` 仅用于开发工具与测试。
-- PIT 查询 fail closed，统一以业务时间 `QueryClock(as_of_date, phase)` 与数据湖代际传播为准。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、三纯净 SQLite、数据湖四波次摄取、嵌入式调度补跑、分级热备或三账户单事件账本时使用 `ditto-data-lake`。
+- PIT 查询 fail closed，统一以业务时间 `QueryClock(as_of_date, phase)` 与数据湖代际传播为准。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、三套单步纯净 `STRICT` SQLite 基线（`8 / 3 / 2`，零 `_legacy_pre219_compat.sqlite`）、数据湖四波次摄取、嵌入式调度补跑、分级热备或三账户单事件账本时使用 `ditto-data-lake`。
 - 不通过 type ignore、宽泛 noqa、跳过 hooks 或 no-verify 规避有效质量门；只报告实际运行结果。
 
 ## 简洁与必要性
@@ -32,6 +32,8 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 选择满足已确认产品、研究和 Agent 需求的最小设计。新增抽象、配置、工具或流程应说明当前消费者或可验证的研究问题、收益及维护成本；仅为假想扩展预留的机制延后到需求出现。
 
 优先复用现有能力和成熟工具，让同一规则有一个权威实现。删除或合并前核对真实消费者与独有保障；PIT、资金与账本一致性、审批隔离、契约和恢复所需的复杂度予以保留。验证和交付按风险选取最小充分范围。
+
+严守**个人量化工作站反过度设计六不红线**（`local-228` 封板）：① 不拆微服务、不引入外部数据库或消息中间件（Postgres/ClickHouse/Redis/Kafka/Celery）；② 前端不引入微前端、Node BFF、GoldenLayout 自由拼窗或连线式可视化 DAG 画布；③ 不维护多租户滚动升级兼容队列（坚持单提交 `apiContractSha256` 精确匹配）；④ 不为无双实现的稳定内部模块预抽空泛单实现接口；⑤ 不将 Track 2 回测高速可变内存模拟账户强塞进 `Manual` 逐笔事件溯源 + FIFO 红利税重放模型；⑥ **冻结 `tooling/` 自研 Harness 功能边界**（仅允许随业务路径变更做 bugfix 与既有静态门禁微调，不再扩建新自研框架特性）。
 
 ## 工作与授权
 

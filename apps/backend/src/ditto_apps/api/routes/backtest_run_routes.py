@@ -41,7 +41,7 @@ from ditto_apps.models.backtest import (
     CreateBacktestRunRequest,
     RetryRunResponse,
 )
-from ditto_apps.models.common import APIResponse, DeleteReceipt
+from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 
 _DEFAULT_WORKBENCH_EXECUTOR = execute_workbench_backtest
 router = APIRouter()

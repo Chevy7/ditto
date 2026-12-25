@@ -14,7 +14,6 @@ import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date
 import {
 	type CapacityCurveResult,
 	computeCapacityCurve,
-	fetchClassicBacktestRecipes,
 	type ParameterSweepCell,
 	type ParameterSweepResult,
 	runParameterSweep,
@@ -22,6 +21,7 @@ import {
 	type WalkForwardFold,
 	type WalkForwardResult,
 } from "../api/dual-speed";
+import { backtestClassicRecipesQueryOptions } from "../queries/backtest-queries";
 import type { CapacityCurvePoint } from "../types";
 
 export interface BacktestParameterSweepProps {
@@ -44,11 +44,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 	const effectiveAsOf =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
-	const recipesQuery = useQuery({
-		queryKey: ["backtest", "classic-recipes"],
-		queryFn: fetchClassicBacktestRecipes,
-		staleTime: 10 * 60_000,
-	});
+	const recipesQuery = useQuery(backtestClassicRecipesQueryOptions());
 
 	const [expressionTemplate, setExpressionTemplate] = useState("ts_slope(etf.close, {win}) * ts_r2(etf.close, {win})");
 	const [assetClass, setAssetClass] = useState<"stock" | "etf">("etf");

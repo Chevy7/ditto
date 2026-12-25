@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun } from "@/features/backtests";
-import { listStrategies, strategyKeys } from "@/features/strategies";
+import { strategiesListQueryOptions } from "@/features/strategies";
 import { describeApiError } from "@/lib/api-error-text";
 
 interface BacktestCreateFormProps {
@@ -19,11 +19,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 			return new URLSearchParams();
 		}
 	});
-	const strategies = useQuery({
-		queryKey: strategyKeys.list(),
-		queryFn: () => listStrategies(),
-		staleTime: 60_000,
-	});
+	const strategies = useQuery(strategiesListQueryOptions(undefined, { staleTime: 60_000 }));
 	const queryClient = useQueryClient();
 	const [strategyId, setStrategyId] = useState(initialStrategyId || saved.get("strategyId") || "");
 	const [strategyVersion, setStrategyVersion] = useState(Number(saved.get("strategyVersion") ?? version));

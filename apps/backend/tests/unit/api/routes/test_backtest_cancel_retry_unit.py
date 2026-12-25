@@ -41,7 +41,7 @@ from ditto_apps.models.backtest import (
     CancelRunResponse,
     RetryRunResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 pytestmark = pytest.mark.asyncio
 

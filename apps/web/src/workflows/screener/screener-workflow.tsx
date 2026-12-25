@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { recordNextDayPlan } from "@/features/markets";
-import { fetchManualAccounts } from "@/features/portfolio";
+import { manualAccountsQueryOptions } from "@/features/portfolio";
 import { type ScreenerChangeFilter, ScreenerPage, type ScreenerViewTab } from "@/features/screener";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
@@ -17,11 +17,12 @@ export function ScreenerWorkflow({
 	readonly onTabChange?: (tab: ScreenerViewTab) => void;
 } = {}) {
 	const navigate = useNavigate();
-	const accountsQuery = useQuery({
-		queryKey: ["screener-manual-accounts"],
-		queryFn: fetchManualAccounts,
-		staleTime: 60_000,
-	});
+	const accountsQuery = useQuery(
+		manualAccountsQueryOptions({
+			queryKey: ["screener-manual-accounts"],
+			staleTime: 60_000,
+		}),
+	);
 
 	return (
 		<ScreenerPage

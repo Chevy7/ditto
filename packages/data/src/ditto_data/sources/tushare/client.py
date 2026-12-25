@@ -25,7 +25,7 @@ from ditto_data.sources.base import (
 )
 from ditto_data.sources.circuit_breaker import CircuitBreaker
 from ditto_data.sources.http_evidence import observe_provider_request
-from ditto_data.sources.tushare.utils.aimd_limiter import (
+from ditto_data.sources.tushare.transport.aimd_limiter import (
     AIMDCongestionController,
     CriticalityTier,
     compute_retry_wait,
@@ -36,17 +36,17 @@ from ditto_data.sources.tushare.utils.aimd_limiter import (
     is_transient_rate_limit_error,
     max_retry_attempts,
 )
-from ditto_data.sources.tushare.utils.http_utils import (
+from ditto_data.sources.tushare.transport.gateway_response import (
     invalid_response,
     map_http_error,
     response_to_dataframe,
     validate_tushare_response,
 )
-from ditto_data.sources.tushare.utils.pagination import (
+from ditto_data.sources.tushare.transport.pagination import (
     TUSHARE_MAX_OFFSET,
     resolve_page_size,
 )
-from ditto_data.sources.tushare.utils.rate_limiter import (
+from ditto_data.sources.tushare.transport.rate_limiter import (
     TushareAPIGroup,
     TushareRateLimitConfig,
     TushareRateLimiter,

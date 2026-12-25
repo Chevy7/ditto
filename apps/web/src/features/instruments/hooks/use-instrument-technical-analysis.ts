@@ -2,12 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useQueryClockStore } from "@/features/shell";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type InstrumentIdentity, parseInstrumentId } from "../api/instrument-workspace";
-import {
-	queryTechnicalAnalysis,
-	type TechnicalAnalysisRequest,
-	type TechnicalAnalysisSpecRequest,
-} from "../api/technical-analysis";
-import { instrumentKeys, useInstrumentDetail } from "./use-instrument-workspace";
+import type { TechnicalAnalysisRequest, TechnicalAnalysisSpecRequest } from "../api/technical-analysis";
+import { instrumentQueries } from "../queries/instrument-queries";
+import { useInstrumentDetail } from "./use-instrument-workspace";
 
 const V1_SPEC = {
 	algorithm_version: "technical-analysis.v1",
@@ -82,17 +79,15 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 				}
 			: null;
 
-	const analysis = useQuery({
-		queryKey: [...instrumentKeys.all, id, "technical-analysis", effectiveDate ?? "none", effectivePhase, body],
-		queryFn: () => {
-			if (!body || instrumentId === null) {
-				throw new Error("technical analysis requires an explicit observation date context");
-			}
-			return queryTechnicalAnalysis(instrumentId, body);
-		},
-		enabled: body !== null,
-		staleTime: Number.POSITIVE_INFINITY,
-	});
+	const analysis = useQuery(
+		instrumentQueries.technicalAnalysis({
+			id,
+			instrumentId,
+			effectiveDate,
+			effectivePhase,
+			body,
+		}),
+	);
 
 	return { analysis, effectiveDate, effectivePhase, identity };
 }

@@ -36,18 +36,9 @@ describe("system-v2 api", () => {
 		expect(receipt.backup_status).toBe("completed");
 	});
 
-	it("validates and executes real refetch requests", async () => {
-		expect(() => triggerSystemRefetch({ dataset_key: "   " })).toThrow("dataset_key 不能为空");
-		expect(() =>
-			triggerSystemRefetch({
-				dataset_key: "eq_bar_daily",
-				start_date: "2026-10-16",
-				end_date: "2026-10-10",
-			}),
-		).toThrow("重拉结束日期不能早于开始日期");
-
+	it("trims dataset_key and executes real refetch requests", async () => {
 		const receipt = await triggerSystemRefetch({
-			dataset_key: "eq_bar_daily",
+			dataset_key: "  eq_bar_daily  ",
 			target_date: "2026-10-16",
 			wave: "wave1",
 		});

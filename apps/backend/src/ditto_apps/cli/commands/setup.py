@@ -19,7 +19,7 @@ from ditto_application.processes.ingestion.system_actions import (
 )
 from ditto_platform.foundation import json_dumps
 
-from ditto_apps.cli.utils.validation import shanghai_today
+from ditto_apps.cli.validation import shanghai_today
 from ditto_apps.registry.infra.config import load_data_store_settings
 
 __all__ = [

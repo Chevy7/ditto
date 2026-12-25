@@ -21,7 +21,7 @@ from ditto_application.queries.research_catalog import (
 from fastapi import APIRouter
 
 from ditto_apps.api.json_values import to_json_mapping
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.research import FactorDescriptorResponse
 
 router = APIRouter(prefix="/research", tags=["research"])

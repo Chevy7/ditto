@@ -25,7 +25,7 @@ from ditto_apps.models.close_session import (
     CloseReadinessResponse,
     WorkstationBaselineStatus,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 
 router = APIRouter(prefix="/system", tags=["system"])
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")

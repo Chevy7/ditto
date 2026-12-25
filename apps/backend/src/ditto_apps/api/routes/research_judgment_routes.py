@@ -16,7 +16,7 @@ from ditto_application.queries.research_judgments import (
 )
 from fastapi import APIRouter, Path, Query, status
 
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.research_judgment import (
     CreateResearchJudgmentRequest,
     ResearchJudgmentResponse,

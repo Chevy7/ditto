@@ -27,8 +27,8 @@ from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import DateRangeError, UnprocessableEntityError
+from ditto_apps.api.identifier import resolve_identifier_or_404
 from ditto_apps.api.query_clock import clock_daily_end_bound
-from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.models.capital import (
     LEGACY_MARGIN_FRESHNESS,
@@ -44,7 +44,7 @@ from ditto_apps.models.capital import (
     to_top_inst_rows,
     to_top_list_rows,
 )
-from ditto_apps.models.common import APIResponse, DataCoverageInfo
+from ditto_apps.models.envelope import APIResponse, DataCoverageInfo
 
 router = APIRouter(prefix="/instruments", tags=["instruments"])
 

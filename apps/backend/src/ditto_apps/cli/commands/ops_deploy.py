@@ -17,7 +17,7 @@ from ditto_application.processes.maintenance.macos_deploy import (
 )
 from ditto_platform.foundation import get_environment
 
-from ditto_apps.cli.utils.output import output_json_dict
+from ditto_apps.cli.output import output_json_dict
 from ditto_apps.config import load_runtime_paths
 from ditto_apps.registry.infra.workstation_storage import (
     WORKSTATION_BASELINE_VERSION,

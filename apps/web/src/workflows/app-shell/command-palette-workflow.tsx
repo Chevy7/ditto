@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "@/components/shell";
-import { listStudyDrafts, parseMonthQueryToken, researchWorkspaceKeys } from "@/entities/query-clock";
-import { fetchInstrumentCatalog } from "@/features/instruments";
+import { parseMonthQueryToken, researchWorkspaceQueries } from "@/entities/query-clock";
+import { instrumentQueries } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
@@ -91,23 +91,20 @@ export function CommandPaletteWorkflow({
 	const isLikelyPinyinQuery = !isActionQuery && /^[a-zA-Z]{2,12}$/u.test(trimmedQuery);
 	const serverSearch = !isActionQuery && trimmedQuery && !isLikelyPinyinQuery ? trimmedQuery : undefined;
 
-	const catalogQuery = useQuery({
-		queryKey: ["command-palette", "instruments", serverSearch ?? "", isLikelyPinyinQuery ? "pinyin" : "default"],
-		queryFn: () =>
-			fetchInstrumentCatalog({
-				limit: isLikelyPinyinQuery ? 100 : 20,
-				...(serverSearch ? { search: serverSearch } : {}),
-			}),
-		enabled: open && !isActionQuery && !matchedMonthQuery,
-		staleTime: 60_000,
-	});
+	const catalogQuery = useQuery(
+		instrumentQueries.commandPaletteSearch({
+			serverSearch,
+			isLikelyPinyinQuery,
+			enabled: open && !isActionQuery && !matchedMonthQuery,
+		}),
+	);
 
-	const studyDraftsQuery = useQuery({
-		queryKey: researchWorkspaceKeys.studyDrafts({ monthQuery: matchedMonthQuery ?? undefined }),
-		queryFn: ({ signal }) => listStudyDrafts(matchedMonthQuery ? { monthQuery: matchedMonthQuery } : undefined, signal),
-		enabled: open && !isActionQuery && Boolean(matchedMonthQuery),
-		staleTime: 30_000,
-	});
+	const studyDraftsQuery = useQuery(
+		researchWorkspaceQueries.studyDrafts(matchedMonthQuery ? { monthQuery: matchedMonthQuery } : undefined, {
+			enabled: open && !isActionQuery && Boolean(matchedMonthQuery),
+			staleTime: 30_000,
+		}),
+	);
 
 	const items = useMemo<CommandPaletteItem[]>(() => {
 		const recents = open
