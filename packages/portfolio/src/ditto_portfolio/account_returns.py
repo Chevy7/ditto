@@ -659,6 +659,7 @@ class SevenTermEquityConservation:
     expected_ending_equity: Decimal
     residual: Decimal
     is_reconciled: bool
+    discrepancy_sources: tuple[str, ...] = ()
 
 
 class _CumulativeConservationState:
@@ -851,6 +852,18 @@ def compute_seven_term_equity_conservation(
         - trading_fees_and_charges
     )
     residual = _money(ending_equity - expected_ending)
+    discrepancy_sources: list[str] = []
+    if residual != Decimal("0.00"):
+        direction = "实际期末偏高" if residual > Decimal("0.00") else "实际期末偏低"
+        discrepancy_sources.append(
+            f"七项守恒残差 {residual:+.2f} CNY ({direction}, 零容差严禁抹平)"
+        )
+        if not open_snap.valuation_complete or not end_snap.valuation_complete:
+            discrepancy_sources.append("存在缺失行情估值快照, 可能影响期初或期末权益")
+        else:
+            discrepancy_sources.append(
+                "请核查未登记的交易手续费、红利税扣减、公司行为或期初现金差额"
+            )
 
     return SevenTermEquityConservation(
         opening_as_of=opening_as_of,
@@ -866,4 +879,5 @@ def compute_seven_term_equity_conservation(
         expected_ending_equity=expected_ending,
         residual=residual,
         is_reconciled=(residual == Decimal("0.00")),
+        discrepancy_sources=tuple(discrepancy_sources),
     )

@@ -167,6 +167,12 @@ export function CommandPaletteWorkflow({
 				keywords: [inst.ticker, inst.name, inst.exchange, ...(pinyin ? [pinyin] : [])],
 				onSelect: () => {
 					const path = `/instruments/${inst.instrument_id}`;
+					if (typeof window !== "undefined") {
+						useNavigationTrailStore.getState().pushFrame({
+							route: window.location.pathname,
+							label: "返回上一工作面",
+						});
+					}
 					recordRecentVisit(path, `${inst.ticker} ${inst.name}`);
 					void navigate({
 						to: "/instruments/$id",

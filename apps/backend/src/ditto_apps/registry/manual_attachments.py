@@ -5,7 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from dishka import Provider, Scope, provide
-from ditto_application.commands.account_ledger import ManualAccountCommandHandler
+from ditto_application.commands.account_ledger import (
+    ManualAccountCommandHandler,
+    OnboardingPriceLookup,
+)
 from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
 from ditto_application.contracts.attachment import AttachmentStorePort
 from ditto_data.config.data_store import DataStoreSettings
@@ -61,8 +64,9 @@ class ManualAccountAttachmentWiringProvider(Provider):
         journal: AccountEventJournalPort,
         attachment_store: AttachmentStorePort,
         reference_store: ReferenceReaderPort,
+        price_lookup: OnboardingPriceLookup,
     ) -> ManualAccountCommandHandler:
-        """Bind attachment validator, symbol resolver, and label lookup."""
+        """Bind attachment validator, symbol resolver, label & PIT price lookup."""
 
         def _label_lookup(instrument_id: int) -> tuple[str, str] | None:
             record = reference_store.get_instrument(instrument_id)
@@ -77,4 +81,5 @@ class ManualAccountAttachmentWiringProvider(Provider):
             symbol_resolver=build_reference_symbol_resolver(reference_store),
             instrument_label_lookup=_label_lookup,
             cb_profile_lookup=reference_store.get_cb_profile,
+            price_lookup=price_lookup,
         )

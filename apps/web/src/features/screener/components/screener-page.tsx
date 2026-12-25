@@ -6,6 +6,8 @@ import { useSignalPlansProgress } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	convertScreenerToStrategyDraft,
@@ -117,12 +119,36 @@ export function ScreenerPage({
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const planTriggerRef = useRef<HTMLElement | null>(null);
 
-	const initialObsDate =
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+	const screenerObsScope = useMemo(
+		() => ({
+			task: "screener-observation-date",
+			accountId: "global",
+			objectId: "screener",
+			clockKey: `${clockMode}:${clockMode === "historical" ? (clockAsOfDate ?? "") : "live"}`,
+			version: 1,
+		}),
+		[clockAsOfDate, clockMode],
+	);
+	const initialObsDate = useMemo(() => {
+		const saved = readScopedSessionDraft<{ observationDate: string }>(screenerObsScope);
+		if (saved.draft?.payload.observationDate) return saved.draft.payload.observationDate;
+		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+	}, [clockAsOfDate, clockLiveDate, clockMode, screenerObsScope]);
 	const [observationDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTabState] = useState<ScreenerViewTab>(initialTab);
 	const [changeFilter, setChangeFilterState] = useState<ScreenerChangeFilter>(initialFilter);
 	const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+
+	useEffect(() => {
+		if (!rulesDrawerOpen) return;
+		return attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				setRulesDrawerOpen(false);
+				return true;
+			},
+		});
+	}, [rulesDrawerOpen]);
 
 	useEffect(() => {
 		setActiveTabState(initialTab);
@@ -598,6 +624,7 @@ export function ScreenerPage({
 				onObservationDateChange={(raw) => {
 					const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
 					setObservationDate(clamped);
+					writeScopedSessionDraft(screenerObsScope, { observationDate: clamped }, `选股观察日 ${clamped}`);
 					setLatestRun(null);
 				}}
 				watchPending={watchMutation.isPending}

@@ -1,5 +1,10 @@
 import { create } from "zustand";
 import type { InstrumentAutocompleteOption } from "@/components/data";
+import {
+	clearScopedSessionDraftIfMatching,
+	readScopedSessionDraft,
+	writeScopedSessionDraft,
+} from "@/lib/scoped-session-draft";
 import type { ManualBusinessEventType } from "../../api/manual-accounts";
 
 export type ManualDraftDirection = "buy" | "sell" | "deposit" | "withdraw";
@@ -85,15 +90,42 @@ export function isManualDraftPopulated(draft: ManualEventDraftSnapshot | undefin
 
 interface ManualDraftsStoreState {
 	readonly draftsByAccount: Readonly<Record<string, Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>>>;
-	setDraft: (accountId: string, dir: ManualDraftDirection, draft: ManualEventDraftSnapshot) => void;
-	clearDraft: (accountId: string, dir: ManualDraftDirection) => void;
+	readonly storageUnprotected: boolean;
+	setDraft: (accountId: string, dir: ManualDraftDirection, draft: ManualEventDraftSnapshot, clockKey?: string) => void;
+	getScopedDraft: (
+		accountId: string,
+		dir: ManualDraftDirection,
+		clockKey?: string,
+	) => {
+		readonly draft: ManualEventDraftSnapshot | null;
+		readonly staleOriginNotice: string | null;
+		readonly storageUnprotected: boolean;
+	};
+	clearDraft: (accountId: string, dir: ManualDraftDirection, clockKey?: string) => void;
 	resetAll: () => void;
 }
 
-export const useManualDraftsStore = create<ManualDraftsStoreState>((set) => ({
+function buildManualScope(accountId: string, dir: ManualDraftDirection, clockKey?: string) {
+	return {
+		task: `manual-draft-${dir}`,
+		accountId,
+		objectId: dir,
+		clockKey: clockKey ?? "default",
+		version: 1,
+	};
+}
+
+export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) => ({
 	draftsByAccount: {},
-	setDraft: (accountId, dir, draft) =>
+	storageUnprotected: false,
+	setDraft: (accountId, dir, draft, clockKey) => {
+		const res = writeScopedSessionDraft(
+			buildManualScope(accountId, dir, clockKey ?? draft.tradeDate),
+			draft,
+			`${accountId} · ${dir} (${draft.tradeDate})`,
+		);
 		set((state) => ({
+			storageUnprotected: res.storageUnprotected,
 			draftsByAccount: {
 				...state.draftsByAccount,
 				[accountId]: {
@@ -101,8 +133,25 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set) => ({
 					[dir]: draft,
 				},
 			},
-		})),
-	clearDraft: (accountId, dir) =>
+		}));
+	},
+	getScopedDraft: (accountId, dir, clockKey) => {
+		const mem = get().draftsByAccount[accountId]?.[dir];
+		const read = readScopedSessionDraft<ManualEventDraftSnapshot>(buildManualScope(accountId, dir, clockKey));
+		if (read.draft) {
+			return { draft: read.draft.payload, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
+		}
+		if (read.staleOriginNotice) {
+			return { draft: null, staleOriginNotice: read.staleOriginNotice, storageUnprotected: read.storageUnprotected };
+		}
+		if (mem && (!clockKey || mem.tradeDate === clockKey)) {
+			return { draft: mem, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
+		}
+		return { draft: null, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
+	},
+	clearDraft: (accountId, dir, clockKey) => {
+		const existingDraft = get().draftsByAccount[accountId]?.[dir];
+		clearScopedSessionDraftIfMatching(buildManualScope(accountId, dir, clockKey ?? existingDraft?.tradeDate));
 		set((state) => {
 			const existing = state.draftsByAccount[accountId];
 			if (!existing || !(dir in existing)) return state;
@@ -114,6 +163,7 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set) => ({
 					[accountId]: nextAccountDrafts,
 				},
 			};
-		}),
-	resetAll: () => set({ draftsByAccount: {} }),
+		});
+	},
+	resetAll: () => set({ draftsByAccount: {}, storageUnprotected: false }),
 }));

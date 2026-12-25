@@ -244,6 +244,11 @@ class AccountEventDraft:
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
     executed_at: str | None = None
+    acquired_date: str | None = None
+    holding_period_tier: str | None = None
+    holding_tier_as_of_date: str | None = None
+    cum_taxable_div_per_share: Decimal | None = None
+    dividend_basis_status: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -283,6 +288,11 @@ class AccountEvent:
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
     executed_at: str | None = None
+    acquired_date: str | None = None
+    holding_period_tier: str | None = None
+    holding_tier_as_of_date: str | None = None
+    cum_taxable_div_per_share: Decimal | None = None
+    dividend_basis_status: str | None = None
     event_hash: str
 
 
@@ -382,7 +392,7 @@ def _attach_optional_phase3_fields(
     normalized_tags = _normalize_tags(draft.tags)
     normalized_signal_id = _normalize_optional_id(draft.signal_id, "signal_id")
     normalized_executed_at = _normalize_executed_at(draft.executed_at)
-    # Absent-when-unset keeps all pre-Phase-3/4 event hashes byte-stable.
+    # Absent-when-unset keeps all pre-Phase-3/4/C3 event hashes byte-stable.
     for key, val in (
         ("planned_entry", normalized_planned_entry),
         ("planned_stop", normalized_planned_stop),
@@ -395,6 +405,51 @@ def _attach_optional_phase3_fields(
             values[key] = val
     if normalized_tags:
         values["tags"] = normalized_tags
+    normalized_cum_div = (
+        _price(draft.cum_taxable_div_per_share)
+        if draft.cum_taxable_div_per_share is not None
+        else None
+    )
+    for opt_key, opt_val in (
+        ("acquired_date", draft.acquired_date),
+        ("holding_period_tier", draft.holding_period_tier),
+        ("holding_tier_as_of_date", draft.holding_tier_as_of_date),
+        ("cum_taxable_div_per_share", normalized_cum_div),
+        ("dividend_basis_status", draft.dividend_basis_status),
+    ):
+        if opt_val is not None:
+            values[opt_key] = opt_val
+    if draft.acquired_date is not None:
+        acq_dt = _parse_date(draft.acquired_date, "acquired_date")
+        trd_dt = _parse_date(draft.trade_date, "trade_date")
+        if acq_dt > trd_dt:
+            raise AccountLedgerError(
+                f"acquired_date {draft.acquired_date} cannot exceed "
+                f"trade_date {draft.trade_date}"
+            )
+    if draft.holding_tier_as_of_date is not None:
+        _parse_date(draft.holding_tier_as_of_date, "holding_tier_as_of_date")
+    if draft.holding_period_tier is not None and draft.holding_period_tier not in {
+        "lte_1m",
+        "gt_1m_lte_1y",
+        "gt_1y",
+    }:
+        raise AccountLedgerError(
+            f"invalid holding_period_tier: {draft.holding_period_tier!r}"
+        )
+    if draft.dividend_basis_status is not None and draft.dividend_basis_status not in {
+        "verified",
+        "tier_only",
+        "unknown",
+    }:
+        raise AccountLedgerError(
+            f"invalid dividend_basis_status: {draft.dividend_basis_status!r}"
+        )
+    if (
+        draft.cum_taxable_div_per_share is not None
+        and draft.cum_taxable_div_per_share < _ZERO
+    ):
+        raise AccountLedgerError("cum_taxable_div_per_share must be non-negative")
     return (
         normalized_planned_entry,
         normalized_planned_stop,
@@ -527,6 +582,15 @@ def create_account_event(
         tags=normalized_tags,
         signal_id=normalized_signal_id,
         executed_at=normalized_executed_at,
+        acquired_date=draft.acquired_date,
+        holding_period_tier=draft.holding_period_tier,
+        holding_tier_as_of_date=draft.holding_tier_as_of_date,
+        cum_taxable_div_per_share=(
+            _price(draft.cum_taxable_div_per_share)
+            if draft.cum_taxable_div_per_share is not None
+            else None
+        ),
+        dividend_basis_status=draft.dividend_basis_status,
         event_hash=event_hash,
     )
     account.assert_accepts(event)
@@ -767,24 +831,25 @@ def _event_values(
         "corrects_event_id": event.corrects_event_id,
         "replacement_event_type": event.replacement_event_type,
     }
-    if event.ticker is not None:
-        values[ticker_hash_key] = event.ticker
-    if event.flow_position is not None:
-        values["flow_position"] = event.flow_position
-    if event.planned_entry is not None:
-        values["planned_entry"] = event.planned_entry
-    if event.planned_stop is not None:
-        values["planned_stop"] = event.planned_stop
-    if event.planned_target is not None:
-        values["planned_target"] = event.planned_target
-    if event.risk_1r is not None:
-        values["risk_1r"] = event.risk_1r
+    for key, val in (
+        (ticker_hash_key, event.ticker),
+        ("flow_position", event.flow_position),
+        ("planned_entry", event.planned_entry),
+        ("planned_stop", event.planned_stop),
+        ("planned_target", event.planned_target),
+        ("risk_1r", event.risk_1r),
+        ("signal_id", event.signal_id),
+        ("executed_at", event.executed_at),
+        ("acquired_date", event.acquired_date),
+        ("holding_period_tier", event.holding_period_tier),
+        ("holding_tier_as_of_date", event.holding_tier_as_of_date),
+        ("cum_taxable_div_per_share", event.cum_taxable_div_per_share),
+        ("dividend_basis_status", event.dividend_basis_status),
+    ):
+        if val is not None:
+            values[key] = val
     if event.tags:
         values["tags"] = event.tags
-    if event.signal_id is not None:
-        values["signal_id"] = event.signal_id
-    if event.executed_at is not None:
-        values["executed_at"] = event.executed_at
     return values
 
 

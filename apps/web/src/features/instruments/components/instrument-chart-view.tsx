@@ -19,7 +19,7 @@ import {
 	mapVolumeProfileToSpec,
 	useLiveMicrostructure,
 } from "@/entities/instrument";
-import { PrivateResearchNotesPanel } from "@/entities/query-clock";
+import { type DecisionContextAnomaly, PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
 import { describeApiError } from "@/lib/api-error-text";
@@ -73,6 +73,14 @@ interface InstrumentChartViewProps {
 	readonly observeDate?: string | undefined;
 	/** 进入来源：screener 默认展示「明日候选」，signals 默认展示「今日已有计划」。 */
 	readonly source?: "screener" | "signals" | "watchlist" | "calendar" | undefined;
+	/** 账户上下文（从信号页/风控页携带）。 */
+	readonly accountId?: string | undefined;
+	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
+	readonly planId?: string | undefined;
+	/** 校验后的站内回跳路径。 */
+	readonly returnTo?: string | undefined;
+	/** URL 参数解析异常（显式提示，绝不静默退回当天）。 */
+	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
 	/** URL 深链周期 */
 	readonly initialPeriod?: BarPeriod | undefined;
 	/** URL 深链基准叠加 */
@@ -99,6 +107,10 @@ export function InstrumentChartView({
 	drill,
 	observeDate,
 	source,
+	accountId,
+	planId,
+	returnTo,
+	contextAnomalies = [],
 	initialPeriod,
 	initialBenchmark,
 	initialLayout,
@@ -383,10 +395,17 @@ export function InstrumentChartView({
 	);
 
 	const syncedPlansProgress = useSignalPlansProgress({
+		accountId: accountId || undefined,
 		instrumentId: validInstrumentId ? numericInstrumentId : undefined,
 		enabled: validInstrumentId,
 	});
-	const syncedPlan = validInstrumentId ? syncedPlansProgress.byInstrumentId.get(numericInstrumentId) : undefined;
+	const syncedPlan = useMemo(() => {
+		if (!validInstrumentId) return undefined;
+		if (planId) {
+			return syncedPlansProgress.plans.find((p) => p.plan_id === planId);
+		}
+		return syncedPlansProgress.byInstrumentId.get(numericInstrumentId);
+	}, [numericInstrumentId, planId, syncedPlansProgress.byInstrumentId, syncedPlansProgress.plans, validInstrumentId]);
 
 	// J/K rapid watchlist cycling inside /instruments/$id when watchlist items are present
 	useEffect(() => {
@@ -740,6 +759,22 @@ export function InstrumentChartView({
 		<div className="bg-(--surface-panel-base)">
 			<section aria-label="行情图表" className="min-w-0">
 				<h2 className="sr-only">行情图表</h2>
+
+				{contextAnomalies.length > 0 && (
+					<div
+						role="alert"
+						data-testid="chart-context-anomaly-banner"
+						className="border-b border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-3 py-2 text-xs text-(--status-danger-fg)"
+					>
+						<span className="font-semibold">来源上下文异常：</span>
+						{contextAnomalies.map((a) => a.message).join("；")}
+						{returnTo && (
+							<a href={returnTo} className="ml-2 underline underline-offset-2">
+								返回来源页
+							</a>
+						)}
+					</div>
+				)}
 
 				<InstrumentChartToolbar
 					id={id}

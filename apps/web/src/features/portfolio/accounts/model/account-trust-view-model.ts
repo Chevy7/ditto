@@ -19,6 +19,7 @@ export interface SevenTermConservationViewModel {
 	readonly expectedEndingEquity: number;
 	readonly residual: number;
 	readonly isReconciled: boolean;
+	readonly discrepancySources: readonly string[];
 }
 
 export interface AccountPerformanceSummaryViewModel {
@@ -73,6 +74,7 @@ export function mapSevenTermConservationDtoToViewModel(
 		expectedEndingEquity: toFiniteNumber(dto.expected_ending_equity),
 		residual: toFiniteNumber(dto.residual),
 		isReconciled: dto.is_reconciled,
+		discrepancySources: dto.discrepancy_sources ?? [],
 	};
 }
 

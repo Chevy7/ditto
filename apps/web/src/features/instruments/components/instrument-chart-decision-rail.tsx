@@ -55,6 +55,12 @@ export interface InstrumentChartDecisionRailProps {
 	readonly onResetTrialLevels?: (() => void) | undefined;
 }
 
+function fmtMd(iso: string | null | undefined): string | null {
+	if (!iso) return null;
+	const match = /^\d{4}-(\d{2}-\d{2})/.exec(iso.trim());
+	return match?.[1] ?? iso;
+}
+
 export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailProps) {
 	const {
 		numericInstrumentId,
@@ -241,11 +247,28 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 					<>
 						<div className="space-y-1 border-b border-(--border-subtle) pb-2">
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
-								<span className="text-sm font-semibold text-(--text-primary)">明日候选观察</span>
+								<span className="text-sm font-semibold text-(--text-primary)">
+									{(() => {
+										const obsMd = fmtMd(
+											dualContext.candidate_object?.temporal_context.observation_date ?? anchoredEndDate,
+										);
+										return obsMd ? `${obsMd} 候选观察` : "明日候选观察";
+									})()}
+								</span>
 								<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
-									{isPostCloseOrHistorical
-										? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
-										: "观察中 · 待今日收盘确认 · 最早明日开盘"}
+									{(() => {
+										const tc = dualContext.candidate_object?.temporal_context;
+										const basisMd = fmtMd(tc?.basis_close_date);
+										const execMd = fmtMd(tc?.earliest_executable_date);
+										if (basisMd && execMd) {
+											return isPostCloseOrHistorical
+												? `已收 ${basisMd} 确认 · 最早 ${execMd}`
+												: `待 ${basisMd} 收盘 · 最早 ${execMd}`;
+										}
+										return isPostCloseOrHistorical
+											? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
+											: "观察中 · 待收盘确认 · 最早下一交易日开盘";
+									})()}
 								</span>
 							</div>
 							{dualContext.candidate_object && (
@@ -310,9 +333,20 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 					<>
 						<div className="space-y-1 border-b border-(--border-subtle) pb-2">
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
-								<span className="text-sm font-semibold text-(--text-primary)">今日已有计划</span>
+								<span className="text-sm font-semibold text-(--text-primary)">
+									{(() => {
+										const sigMd = fmtMd(dualContext.today_plan_object?.signal_date ?? anchoredEndDate);
+										return sigMd ? `${sigMd} 已有计划` : "今日已有计划";
+									})()}
+								</span>
 								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-1.5 py-0.5 font-medium text-(--text-primary)">
-									今日计划 · 依据昨日收盘
+									{(() => {
+										const sigMd = fmtMd(dualContext.today_plan_object?.signal_date);
+										const basisMd = fmtMd(dualContext.today_plan_object?.basis_close_date);
+										if (sigMd && basisMd) return `${sigMd} 计划 · 依据 ${basisMd} 收盘`;
+										if (basisMd) return `计划 · 依据 ${basisMd} 收盘`;
+										return "计划 · 依据上一交易日收盘";
+									})()}
 								</span>
 							</div>
 							{activeTodayPlanProgress && (
@@ -355,7 +389,15 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							</dl>
 						)}
 
-						{hasRouter ? (
+						{clockMode === "historical" ? (
+							<div
+								data-testid="chart-create-plan-draft-link"
+								aria-disabled="true"
+								className="inline-flex w-full cursor-not-allowed items-center justify-center rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-strip) px-3 py-1.5 font-medium text-(--text-tertiary)"
+							>
+								历史只读模式已锁定建计划草稿
+							</div>
+						) : hasRouter ? (
 							<Link
 								to="/portfolio/accounts"
 								search={{

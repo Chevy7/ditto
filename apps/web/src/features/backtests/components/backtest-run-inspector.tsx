@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import {
 	backtestDisplayTitle,
@@ -30,6 +32,7 @@ export function BacktestRunInspector({
 	directCompareHref,
 	pinnedDate,
 }: BacktestRunInspectorProps) {
+	const router = useRouter({ warn: false });
 	const baseline = compareRuns[0] ?? null;
 	const variant = compareRuns[1] ?? null;
 
@@ -134,21 +137,60 @@ export function BacktestRunInspector({
 						)}
 
 						<div className="flex flex-wrap items-center gap-2">
-							<a
-								href={`/research/backtests/${encodeURIComponent(selected.runId)}`}
-								className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-center font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
-							>
-								打开回测结果
-								<DittoIcon name="arrow-right" size={13} />
-							</a>
-							{directCompareHref && (
-								<a
-									href={directCompareHref}
-									className="inline-flex items-center justify-center rounded-(--radius-sm) border border-(--brand-accent) px-3 py-2 font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+							{router ? (
+								<Link
+									to="/research/backtests/$id"
+									params={{ id: selected.runId }}
+									onClick={() => {
+										useNavigationTrailStore.getState().pushFrame({
+											route: "/research/backtests",
+											label: "回测目录",
+											selectionKey: selected.runId,
+										});
+									}}
+									className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-center font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
 								>
-									深度对比
+									打开回测结果
+									<DittoIcon name="arrow-right" size={13} />
+								</Link>
+							) : (
+								<a
+									href={`/research/backtests/${encodeURIComponent(selected.runId)}`}
+									className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-center font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
+								>
+									打开回测结果
+									<DittoIcon name="arrow-right" size={13} />
 								</a>
 							)}
+							{directCompareHref &&
+								(router && compareRuns[0]?.runId ? (
+									<Link
+										to="/research/backtests/$id"
+										params={{ id: compareRuns[0].runId }}
+										search={{
+											runs: compareRuns.map((r) => r.runId).join(","),
+											tab: "compare",
+											...(pinnedDate ? { pinnedDate } : {}),
+										}}
+										onClick={() => {
+											useNavigationTrailStore.getState().pushFrame({
+												route: "/research/backtests",
+												label: "回测目录",
+												selectionKey: selected.runId,
+											});
+										}}
+										className="inline-flex items-center justify-center rounded-(--radius-sm) border border-(--brand-accent) px-3 py-2 font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+									>
+										深度对比
+									</Link>
+								) : (
+									<a
+										href={directCompareHref}
+										className="inline-flex items-center justify-center rounded-(--radius-sm) border border-(--brand-accent) px-3 py-2 font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+									>
+										深度对比
+									</a>
+								))}
 						</div>
 					</div>
 				) : (

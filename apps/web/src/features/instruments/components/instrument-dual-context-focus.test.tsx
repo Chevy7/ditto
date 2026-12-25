@@ -86,10 +86,10 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			expect(screen.getByTestId("instrument-meta-plan-progress")).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
 		});
 
-		// From Screener -> defaults to "明日候选"
+		// From Screener -> defaults to "明日候选" with explicit triad dates
 		const rail = await screen.findByTestId("chart-decision-rail");
 		expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
-		expect(rail).toHaveTextContent("观察中 · 待今日收盘确认 · 最早明日开盘");
+		expect(rail).toHaveTextContent("待 10-15 收盘 · 最早 10-16");
 
 		// Save observation to SQLite
 		fireEvent.change(screen.getByTestId("chart-observation-note-input"), {

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, Literal, cast
+from typing import Final, Literal, Protocol, cast, runtime_checkable
 from zoneinfo import ZoneInfo
 
 from ditto_execution.statements import (
@@ -66,6 +67,13 @@ __all__ = [
     "CsvImportResult",
     "ManualAccountCommandHandler",
     "ManualEventInput",
+    "OnboardingCommitCommand",
+    "OnboardingCommitResult",
+    "OnboardingLotErrorRow",
+    "OnboardingLotInput",
+    "OnboardingPreviewCommand",
+    "OnboardingPreviewLotView",
+    "OnboardingPreviewResult",
     "RecordManualEventCommand",
     "ReverseManualEventCommand",
     "StatementImportPreviewResult",
@@ -80,6 +88,14 @@ _ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
 )
 _LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt"})
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+
+
+class OnboardingPriceLookup(Protocol):
+    """PIT-safe daily close lookup injected into onboarding previews."""
+
+    def __call__(self, instrument_id: int, cutoff_dt: date) -> Decimal | None:
+        """Return latest PIT-visible close <= cutoff_dt, or None when absent."""
+        ...
 
 
 def _coerce_instrument_id(value: InstrumentId | None) -> int | None:
@@ -485,6 +501,7 @@ class ManualAccountCommandHandler:
         symbol_resolver: SymbolResolver | None = None,
         instrument_label_lookup: InstrumentLabelLookup | None = None,
         cb_profile_lookup: Callable[[int], CBProfileRow | None] | None = None,
+        price_lookup: Callable[[int, date], Decimal | None] | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
@@ -493,6 +510,7 @@ class ManualAccountCommandHandler:
         self._symbol_resolver = symbol_resolver
         self._instrument_label_lookup = instrument_label_lookup
         self._cb_profile_lookup = cb_profile_lookup
+        self._price_lookup = price_lookup
 
     def reconcile_snapshot(
         self,
@@ -537,6 +555,426 @@ class ManualAccountCommandHandler:
         if not isinstance(updated, AccountDefinition):
             raise AppCommandError("unexpected rename_account return value")
         return updated
+
+    def _resolve_onboarding_lot_instrument(
+        self,
+        lot: OnboardingLotInput,
+        *,
+        cutoff_dt: date | None,
+    ) -> tuple[int | None, str, OnboardingLotErrorRow | None]:
+        raw_ticker = lot.ticker.strip().upper()
+        if not raw_ticker:
+            return (
+                None,
+                raw_ticker,
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index, field="ticker", reason="证券代码不能为空"
+                ),
+            )
+        if self._symbol_resolver is None:
+            return (
+                None,
+                raw_ticker,
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index, field="ticker", reason="证券解析器未配置"
+                ),
+            )
+        resolved = self._symbol_resolver(raw_ticker, cutoff_dt)
+        if resolved is None:
+            return (
+                None,
+                raw_ticker,
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="ticker",
+                    reason=f"无法识别证券代码: {raw_ticker}",
+                ),
+            )
+        instrument_id = _coerce_instrument_id(InstrumentId(resolved))
+        if instrument_id is None:
+            return (
+                None,
+                raw_ticker,
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="ticker",
+                    reason=f"无法识别证券代码: {raw_ticker}",
+                ),
+            )
+        resolved_ticker = raw_ticker
+        if self._instrument_label_lookup is not None:
+            label = self._instrument_label_lookup(InstrumentId(instrument_id))
+            if label is not None and label[0].strip():
+                resolved_ticker = label[0].strip().upper()
+        return instrument_id, resolved_ticker, None
+
+    @staticmethod
+    def _validate_onboarding_lot_dates(
+        lot: OnboardingLotInput,
+        *,
+        cutoff_dt: date | None,
+    ) -> tuple[str | None, list[OnboardingLotErrorRow]]:
+        errs: list[OnboardingLotErrorRow] = []
+        acq_iso: str | None = None
+        if lot.acquired_date is not None and lot.acquired_date.strip():
+            acq_iso = lot.acquired_date.strip()
+            try:
+                if cutoff_dt is not None and date.fromisoformat(acq_iso) > cutoff_dt:
+                    errs.append(
+                        OnboardingLotErrorRow(
+                            row_index=lot.row_index,
+                            field="acquired_date",
+                            reason=f"取得日 {acq_iso} 不能晚于对账单截止日",
+                        )
+                    )
+            except ValueError:
+                errs.append(
+                    OnboardingLotErrorRow(
+                        row_index=lot.row_index,
+                        field="acquired_date",
+                        reason=f"取得日格式无效: {acq_iso}",
+                    )
+                )
+        if lot.holding_tier_as_of_date is not None and (
+            lot.holding_tier_as_of_date.strip()
+        ):
+            tier_iso = lot.holding_tier_as_of_date.strip()
+            try:
+                if cutoff_dt is not None and date.fromisoformat(tier_iso) > cutoff_dt:
+                    errs.append(
+                        OnboardingLotErrorRow(
+                            row_index=lot.row_index,
+                            field="holding_tier_as_of_date",
+                            reason=f"期限档位观察日 {tier_iso} 不能晚于对账单截止日",
+                        )
+                    )
+            except ValueError:
+                errs.append(
+                    OnboardingLotErrorRow(
+                        row_index=lot.row_index,
+                        field="holding_tier_as_of_date",
+                        reason="期限档位观察日格式无效",
+                    )
+                )
+        return acq_iso, errs
+
+    def _validate_onboarding_lot(
+        self,
+        lot: OnboardingLotInput,
+        *,
+        cutoff_dt: date | None,
+    ) -> tuple[OnboardingPreviewLotView | None, tuple[OnboardingLotErrorRow, ...]]:
+        row_errors: list[OnboardingLotErrorRow] = []
+        instrument_id, resolved_ticker, ticker_err = (
+            self._resolve_onboarding_lot_instrument(lot, cutoff_dt=cutoff_dt)
+        )
+        if ticker_err is not None:
+            row_errors.append(ticker_err)
+        if lot.shares <= Decimal("0"):
+            row_errors.append(
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="shares",
+                    reason="持仓股数必须大于 0",
+                )
+            )
+        if lot.unit_cost < Decimal("0"):
+            row_errors.append(
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="unit_cost",
+                    reason="单位成本不能为负数",
+                )
+            )
+        acq_iso, date_errs = self._validate_onboarding_lot_dates(
+            lot, cutoff_dt=cutoff_dt
+        )
+        row_errors.extend(date_errs)
+        if (
+            lot.cum_taxable_div_per_share is not None
+            and lot.cum_taxable_div_per_share < Decimal("0")
+        ):
+            row_errors.append(
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="cum_taxable_div_per_share",
+                    reason="累计应税分红不能为负数",
+                )
+            )
+        if row_errors or instrument_id is None:
+            return None, tuple(row_errors)
+        basis_status = lot.dividend_basis_status or (
+            "verified"
+            if acq_iso is not None and lot.cum_taxable_div_per_share is not None
+            else ("tier_only" if lot.holding_period_tier is not None else "unknown")
+        )
+        effective_price = lot.market_price
+        if (
+            effective_price is None
+            and self._price_lookup is not None
+            and cutoff_dt is not None
+        ):
+            effective_price = self._price_lookup(instrument_id, cutoff_dt)
+        total_cost = (lot.shares * lot.unit_cost).quantize(Decimal("0.01"))
+        mv = (
+            (lot.shares * effective_price).quantize(Decimal("0.01"))
+            if effective_price is not None and effective_price >= Decimal("0")
+            else None
+        )
+        return (
+            OnboardingPreviewLotView(
+                row_index=lot.row_index,
+                instrument_id=instrument_id,
+                ticker=resolved_ticker,
+                shares=lot.shares,
+                unit_cost=lot.unit_cost,
+                total_cost_cny=total_cost,
+                acquired_date=acq_iso,
+                holding_period_tier=lot.holding_period_tier,
+                holding_tier_as_of_date=(
+                    lot.holding_tier_as_of_date.strip()
+                    if lot.holding_tier_as_of_date
+                    else None
+                ),
+                cum_taxable_div_per_share=lot.cum_taxable_div_per_share,
+                dividend_basis_status=basis_status,
+                market_price=effective_price,
+                market_value_cny=mv,
+            ),
+            (),
+        )
+
+    def preview_onboarding(
+        self, command: OnboardingPreviewCommand
+    ) -> OnboardingPreviewResult:
+        """Zero-write Day-0 preview returning per-row validation and digest."""
+        errors: list[OnboardingLotErrorRow] = []
+        acct_id = command.account_id.strip()
+        name = command.name.strip()
+        if not acct_id or acct_id.upper() == "ALL_MANUAL":
+            errors.append(
+                OnboardingLotErrorRow(
+                    row_index=None, field="account_id", reason="账户 ID 无效"
+                )
+            )
+        if not name:
+            errors.append(
+                OnboardingLotErrorRow(
+                    row_index=None, field="name", reason="账户名称不能为空"
+                )
+            )
+        cutoff_dt: date | None
+        try:
+            cutoff_dt = date.fromisoformat(command.cutoff_date.strip())
+        except ValueError:
+            cutoff_dt = None
+            errors.append(
+                OnboardingLotErrorRow(
+                    row_index=None,
+                    field="cutoff_date",
+                    reason="对账单截止日格式必须为 YYYY-MM-DD",
+                )
+            )
+        if command.opening_cash < Decimal("0"):
+            errors.append(
+                OnboardingLotErrorRow(
+                    row_index=None,
+                    field="opening_cash",
+                    reason="期初可用现金不能为负数",
+                )
+            )
+        views: list[OnboardingPreviewLotView] = []
+        for lot in command.lots:
+            view, lot_errs = self._validate_onboarding_lot(lot, cutoff_dt=cutoff_dt)
+            if view is not None:
+                views.append(view)
+            errors.extend(lot_errs)
+        total_shares = sum((v.shares for v in views), Decimal("0"))
+        total_cost = sum((v.total_cost_cny for v in views), Decimal("0.00"))
+        missing_quotes = tuple(
+            sorted({v.ticker for v in views if v.market_value_cny is None})
+        )
+        valuation_complete = len(missing_quotes) == 0
+        total_mv: Decimal | None = (
+            sum(
+                (v.market_value_cny for v in views if v.market_value_cny is not None),
+                Decimal("0.00"),
+            )
+            if valuation_complete
+            else None
+        )
+        est_equity: Decimal | None = (
+            (command.opening_cash + total_mv).quantize(Decimal("0.01"))
+            if total_mv is not None and command.opening_cash >= Decimal("0")
+            else None
+        )
+        digest = _compute_onboarding_digest(
+            account_id=acct_id,
+            name=name,
+            cutoff_date=command.cutoff_date.strip(),
+            opening_cash=command.opening_cash,
+            lots=views,
+        )
+        return OnboardingPreviewResult(
+            can_commit=len(errors) == 0,
+            preview_digest=digest,
+            account_id=acct_id,
+            name=name,
+            cutoff_date=command.cutoff_date.strip(),
+            opening_cash=command.opening_cash,
+            skip_opening_cash_event=(command.opening_cash == Decimal("0")),
+            total_shares=total_shares,
+            total_cost_cny=total_cost.quantize(Decimal("0.01")),
+            total_market_value_cny=total_mv,
+            estimated_equity_cny=est_equity,
+            valuation_complete=valuation_complete,
+            missing_quote_tickers=missing_quotes,
+            lots=tuple(views),
+            errors=tuple(errors),
+        )
+
+    def commit_onboarding(
+        self, command: OnboardingCommitCommand
+    ) -> OnboardingCommitResult:
+        """Atomically create Manual account + Day-0 opening events in one tx."""
+        preview = self.preview_onboarding(
+            OnboardingPreviewCommand(
+                account_id=command.account_id,
+                name=command.name,
+                cutoff_date=command.cutoff_date,
+                opening_cash=command.opening_cash,
+                lots=command.lots,
+                currency=command.currency,
+            )
+        )
+        if not preview.can_commit:
+            detail = "; ".join(
+                (
+                    f"row {e.row_index} {e.field}: {e.reason}"
+                    if e.row_index is not None
+                    else f"account {e.field}: {e.reason}"
+                )
+                for e in preview.errors
+            )
+            raise AppCommandError(f"建账校验失败: {detail}")
+        if preview.preview_digest != command.expected_preview_digest:
+            raise AppConflictError(
+                "建账预览已过期或被修改, 请重新核对预览后再确认入账",
+                code="ONBOARDING_PREVIEW_STALE",
+            )
+        existing_acct = self._journal.get_account(preview.account_id)
+        if existing_acct is not None:
+            existing_events = self._journal.list_events(preview.account_id)
+            idem_cash = f"{command.idempotency_key}:opening_cash"
+            idem_lot0 = f"{command.idempotency_key}:lot:0"
+            expected_count = (0 if preview.skip_opening_cash_event else 1) + len(
+                preview.lots
+            )
+            same_identity = (
+                existing_acct.name == preview.name
+                and existing_acct.opened_at.astimezone(_SHANGHAI_TZ).date().isoformat()
+                == preview.cutoff_date
+                and len(existing_events) == expected_count
+            )
+            same_idempotency = any(
+                ev.idempotency_key in {idem_cash, idem_lot0} for ev in existing_events
+            )
+            if same_identity and same_idempotency:
+                return OnboardingCommitResult(
+                    account_id=existing_acct.account_id,
+                    name=existing_acct.name,
+                    cutoff_date=preview.cutoff_date,
+                    opening_cash=preview.opening_cash,
+                    event_count=len(existing_events),
+                    lot_count=sum(
+                        1
+                        for ev in existing_events
+                        if ev.event_type is AccountEventType.OPENING_POSITION
+                    ),
+                    skip_opening_cash_event=preview.skip_opening_cash_event,
+                    preview_digest=preview.preview_digest,
+                    replayed=True,
+                )
+            raise AppConflictError(
+                f"账户已存在: {preview.account_id}",
+                code="ONBOARDING_ACCOUNT_EXISTS",
+            )
+        cutoff_dt = date.fromisoformat(preview.cutoff_date)
+        opened_at = datetime(
+            cutoff_dt.year, cutoff_dt.month, cutoff_dt.day, tzinfo=_SHANGHAI_TZ
+        )
+        account = AccountDefinition(
+            account_id=preview.account_id,
+            kind=AccountKind.MANUAL,
+            name=preview.name,
+            opened_at=opened_at,
+            currency=command.currency,
+        )
+        now = self._clock()
+        events: list[AccountEvent] = []
+        if not preview.skip_opening_cash_event:
+            idem_key = f"{command.idempotency_key}:opening_cash"
+            events.append(
+                create_account_event(
+                    account=account,
+                    draft=AccountEventDraft(
+                        event_type=AccountEventType.OPENING_CASH,
+                        event_id=_event_id(account.account_id, idem_key),
+                        trade_date=preview.cutoff_date,
+                        settlement_date=preview.cutoff_date,
+                        recorded_at=now,
+                        idempotency_key=idem_key,
+                        actor=command.actor,
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        currency=command.currency,
+                        gross_amount=preview.opening_cash,
+                        note="Day-0 存量账户期初可用现金",
+                    ),
+                )
+            )
+        for idx, lot in enumerate(preview.lots):
+            idem_key = f"{command.idempotency_key}:lot:{idx}"
+            events.append(
+                create_account_event(
+                    account=account,
+                    draft=AccountEventDraft(
+                        event_type=AccountEventType.OPENING_POSITION,
+                        event_id=_event_id(account.account_id, idem_key),
+                        trade_date=preview.cutoff_date,
+                        settlement_date=preview.cutoff_date,
+                        recorded_at=now,
+                        idempotency_key=idem_key,
+                        actor=command.actor,
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        instrument_id=InstrumentId(lot.instrument_id),
+                        ticker=lot.ticker,
+                        currency=command.currency,
+                        quantity=lot.shares,
+                        price=lot.unit_cost,
+                        gross_amount=lot.total_cost_cny,
+                        note="Day-0 存量账户期初持仓批次",
+                        acquired_date=lot.acquired_date,
+                        holding_period_tier=lot.holding_period_tier,
+                        holding_tier_as_of_date=lot.holding_tier_as_of_date,
+                        cum_taxable_div_per_share=lot.cum_taxable_div_per_share,
+                        dividend_basis_status=lot.dividend_basis_status,
+                    ),
+                )
+            )
+        if not isinstance(self._journal, _AtomicAccountJournalPort):
+            raise AppCommandError("configured account journal lacks atomic onboarding")
+        self._journal.create_account_with_events(account, tuple(events))
+        return OnboardingCommitResult(
+            account_id=account.account_id,
+            name=account.name,
+            cutoff_date=preview.cutoff_date,
+            opening_cash=preview.opening_cash,
+            event_count=len(events),
+            lot_count=len(preview.lots),
+            skip_opening_cash_event=preview.skip_opening_cash_event,
+            preview_digest=preview.preview_digest,
+            replayed=False,
+        )
 
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
@@ -717,6 +1155,25 @@ class ManualAccountCommandHandler:
             conflict_msg = f"idempotency_key payload conflict: {idempotency_key}"
             row_warnings.append(conflict_msg)
             return "conflict", None, conflict_msg, existing.event_id, None
+
+        opening_dates = [
+            item.trade_date
+            for item in active_events
+            if item.event_type
+            in {AccountEventType.OPENING_CASH, AccountEventType.OPENING_POSITION}
+        ]
+        if (
+            opening_dates
+            and ev.event_type
+            not in {AccountEventType.OPENING_CASH, AccountEventType.OPENING_POSITION}
+            and ev.trade_date <= max(opening_dates)
+        ):
+            cutoff_iso = max(opening_dates)
+            row_warnings.append(
+                f"期初截止日 {cutoff_iso} 及之前的记录已纳入期初持仓/现金, "
+                "自动跳过避免重复入账"
+            )
+            return "duplicate", None, None, None, None
 
         cross_status, matched, fee_diff, cross_warn = self._match_cross_channel_trade(
             ev, active_events
@@ -1383,3 +1840,163 @@ def _validate_executed_at_clock(
 def _event_id(account_id: str, idempotency_key: str) -> str:
     digest = sha256(f"{account_id}\x00{idempotency_key}".encode()).hexdigest()
     return f"account-event:{digest[:32]}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingLotInput:
+    """One pasted Day-0 holding lot submitted to the 3-step onboarding wizard."""
+
+    row_index: int
+    ticker: str
+    shares: Decimal
+    unit_cost: Decimal
+    acquired_date: str | None = None
+    holding_period_tier: Literal["lte_1m", "gt_1m_lte_1y", "gt_1y"] | None = None
+    holding_tier_as_of_date: str | None = None
+    cum_taxable_div_per_share: Decimal | None = None
+    dividend_basis_status: Literal["verified", "tier_only", "unknown"] | None = None
+    market_price: Decimal | None = None
+
+
+@runtime_checkable
+class _AtomicAccountJournalPort(Protocol):
+    def create_account_with_events(
+        self,
+        account: AccountDefinition,
+        events: Sequence[AccountEvent],
+    ) -> None: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingLotErrorRow:
+    """Per-row validation error preserving all other user-entered onboarding rows."""
+
+    row_index: int | None
+    field: str
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingPreviewLotView:
+    """Validated preview projection for one Day-0 PositionLot."""
+
+    row_index: int
+    instrument_id: int
+    ticker: str
+    shares: Decimal
+    unit_cost: Decimal
+    total_cost_cny: Decimal
+    acquired_date: str | None
+    holding_period_tier: str | None
+    holding_tier_as_of_date: str | None
+    cum_taxable_div_per_share: Decimal | None
+    dividend_basis_status: str
+    market_price: Decimal | None
+    market_value_cny: Decimal | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingPreviewCommand:
+    """Zero-write Day-0 onboarding preview input."""
+
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    lots: tuple[OnboardingLotInput, ...]
+    currency: Literal["CNY"] = "CNY"
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingPreviewResult:
+    """Zero-write Day-0 onboarding preview output with versioned digest."""
+
+    can_commit: bool
+    preview_digest: str
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    skip_opening_cash_event: bool
+    total_shares: Decimal
+    total_cost_cny: Decimal
+    total_market_value_cny: Decimal | None
+    estimated_equity_cny: Decimal | None
+    valuation_complete: bool
+    missing_quote_tickers: tuple[str, ...]
+    lots: tuple[OnboardingPreviewLotView, ...]
+    errors: tuple[OnboardingLotErrorRow, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingCommitCommand:
+    """Single-transaction atomic Day-0 onboarding commit input."""
+
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    lots: tuple[OnboardingLotInput, ...]
+    expected_preview_digest: str
+    idempotency_key: str
+    actor: str
+    currency: Literal["CNY"] = "CNY"
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnboardingCommitResult:
+    """Receipt emitted after atomic Day-0 onboarding commit or idempotent replay."""
+
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    event_count: int
+    lot_count: int
+    skip_opening_cash_event: bool
+    preview_digest: str
+    replayed: bool
+
+
+def _compute_onboarding_digest(
+    *,
+    account_id: str,
+    name: str,
+    cutoff_date: str,
+    opening_cash: Decimal,
+    lots: Sequence[OnboardingPreviewLotView],
+) -> str:
+    canonical_rows = [
+        {
+            "row_index": lot.row_index,
+            "instrument_id": lot.instrument_id,
+            "ticker": lot.ticker,
+            "shares": format(lot.shares, "f"),
+            "unit_cost": format(lot.unit_cost, "f"),
+            "acquired_date": lot.acquired_date,
+            "holding_period_tier": lot.holding_period_tier,
+            "holding_tier_as_of_date": lot.holding_tier_as_of_date,
+            "cum_taxable_div_per_share": (
+                format(lot.cum_taxable_div_per_share, "f")
+                if lot.cum_taxable_div_per_share is not None
+                else None
+            ),
+            "dividend_basis_status": lot.dividend_basis_status,
+            "market_price": (
+                format(lot.market_price, "f") if lot.market_price is not None else None
+            ),
+        }
+        for lot in lots
+    ]
+    raw = json.dumps(
+        {
+            "account_id": account_id.strip(),
+            "name": name.strip(),
+            "cutoff_date": cutoff_date.strip(),
+            "opening_cash": format(opening_cash, "f"),
+            "lots": canonical_rows,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"onboard-preview:sha256:{sha256(raw).hexdigest()}"

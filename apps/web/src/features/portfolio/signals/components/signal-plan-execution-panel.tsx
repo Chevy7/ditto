@@ -17,7 +17,14 @@ import {
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
 } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import {
+	clearScopedSessionDraftIfMatching,
+	readScopedSessionDraft,
+	writeScopedSessionDraft,
+} from "@/lib/scoped-session-draft";
 import { tradingKeys } from "../../api/query-keys";
 import { signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
 import { buildPlanComparisonMatrix } from "../model/signals-view-model";
@@ -68,6 +75,18 @@ export function SignalPlanExecutionPanel({
 }: SignalPlanExecutionPanelProps) {
 	const queryClient = useQueryClient();
 	const router = useRouter({ warn: false });
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	const draftScope = useMemo(
+		() => ({
+			task: "signal-plan-draft",
+			accountId: accountId || "none",
+			objectId: signal.signal_id,
+			clockKey: `${signal.signal_date}:${clockPhase}`,
+			version: plan?.plan_version ?? 0,
+		}),
+		[accountId, clockPhase, plan?.plan_version, signal.signal_date, signal.signal_id],
+	);
 	const restoredDraftRef = useRef<{
 		readonly signalId: string;
 		readonly shares: string;
@@ -102,16 +121,48 @@ export function SignalPlanExecutionPanel({
 	const stopPriceNum = plan?.stop_price != null ? Number(plan.stop_price) : defaultStopPrice;
 	const targetPriceNum = plan?.target_price != null ? Number(plan.target_price) : defaultTargetPrice;
 
-	const [draftSharesStr, setDraftSharesStr] = useState<string>(() =>
-		String(confirmedPending?.shares ?? (remainingBeforeConfirm > 0 ? remainingBeforeConfirm : plannedShares)),
-	);
-	const [draftPriceStr, setDraftPriceStr] = useState<string>(() =>
-		String(
+	const initialDraftReadRef = useRef<ReturnType<
+		typeof readScopedSessionDraft<{ shares: string; price: string; executedAt: string }>
+	> | null>(null);
+	if (initialDraftReadRef.current === null) {
+		initialDraftReadRef.current = readScopedSessionDraft<{ shares: string; price: string; executedAt: string }>(
+			draftScope,
+		);
+	}
+	const initialDraftRead = initialDraftReadRef.current;
+	const [draftSharesStr, setDraftSharesStr] = useState<string>(() => {
+		if (!confirmedPending && initialDraftRead.draft?.payload.shares) return initialDraftRead.draft.payload.shares;
+		return String(confirmedPending?.shares ?? (remainingBeforeConfirm > 0 ? remainingBeforeConfirm : plannedShares));
+	});
+	const [draftPriceStr, setDraftPriceStr] = useState<string>(() => {
+		if (!confirmedPending && initialDraftRead.draft?.payload.price) return initialDraftRead.draft.payload.price;
+		return String(
 			confirmedPending?.price ??
 				(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price),
-		),
-	);
-	const [executedAtStr, setExecutedAtStr] = useState<string>(() => confirmedPending?.executed_at ?? "10:15:00");
+		);
+	});
+	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
+		if (!confirmedPending && initialDraftRead.draft?.payload.executedAt)
+			return initialDraftRead.draft.payload.executedAt;
+		return confirmedPending?.executed_at ?? "10:15:00";
+	});
+	const [draftWarning, setDraftWarning] = useState<string | null>(() => {
+		if (initialDraftRead.storageUnprotected) return "当前浏览器存储不可用 · 未提交草稿未受保护";
+		return initialDraftRead.staleOriginNotice;
+	});
+
+	// Persist unconfirmed draft inputs only on explicit user edits so async hydration never overwrites sessionStorage.
+	const persistDraft = (nextShares: string, nextPrice: string, nextExecutedAt: string) => {
+		if (hasConfirmedPending || isHistoricalReadOnly) return;
+		const res = writeScopedSessionDraft(
+			draftScope,
+			{ shares: nextShares, price: nextPrice, executedAt: nextExecutedAt },
+			`${signal.ticker} (${signal.signal_date})`,
+		);
+		if (res.storageUnprotected) {
+			setDraftWarning("当前浏览器存储不可用 · 未提交草稿未受保护");
+		}
+	};
 
 	// Reset local draft inputs cleanly when switching signal or when server booked/confirmed totals change,
 	// while preserving explicitly restored drafts from "撤回本笔确认" or "撤销第 N 笔登记" across the refetch.
@@ -133,12 +184,26 @@ export function SignalPlanExecutionPanel({
 			setExecutedAtStr(restored.executedAt);
 			return;
 		}
+		const saved = readScopedSessionDraft<{ shares: string; price: string; executedAt: string }>(draftScope);
+		if (saved.draft) {
+			setDraftSharesStr(saved.draft.payload.shares);
+			setDraftPriceStr(saved.draft.payload.price);
+			setExecutedAtStr(saved.draft.payload.executedAt);
+			setDraftWarning(null);
+			return;
+		}
+		if (saved.storageUnprotected) {
+			setDraftWarning("当前浏览器存储不可用 · 未提交草稿未受保护");
+		} else {
+			setDraftWarning(saved.staleOriginNotice);
+		}
 		restoredDraftRef.current = null;
 		setDraftSharesStr(String(Math.max(0, plannedShares - bookedShares)));
 		setDraftPriceStr(String(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price));
 	}, [
 		bookedShares,
 		confirmedPending,
+		draftScope,
 		planPriceNum,
 		planSyncKey,
 		plannedShares,
@@ -254,6 +319,7 @@ export function SignalPlanExecutionPanel({
 			});
 		},
 		onSuccess: (updated) => {
+			clearScopedSessionDraftIfMatching(draftScope);
 			onFeedback({
 				kind: "ok",
 				text: `已确认本笔成交待登记（${updated.confirmed_pending?.shares ?? 0} 股 @ ¥${updated.confirmed_pending?.price ?? ""}），尚未入账；按 Tab 核对时刻并登记。`,
@@ -323,6 +389,7 @@ export function SignalPlanExecutionPanel({
 		},
 		onSuccess: (res) => {
 			bookIntentKeyRef.current = null;
+			clearScopedSessionDraftIfMatching(draftScope);
 			onFeedback({
 				kind: "ok",
 				text: `已登记第 ${res.booked_leg.leg_seq} 笔${sideLabel} ${res.booked_leg.shares} 股（${formatPlanProgressShort(res.plan.progress)}），全站 7 视图已同步。`,
@@ -478,9 +545,24 @@ export function SignalPlanExecutionPanel({
 							plan_id: plan?.plan_id,
 							account_id: accountId || undefined,
 							signal_date: signal.signal_date,
+							as_of_date: signal.signal_date,
+							basis_close_date: signal.signal_date,
+							phase: clockPhase,
 							plan_version: plan?.plan_version,
 							shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 							price: draftPriceNum,
+							returnTo: "/portfolio/signals",
+						}}
+						onClick={() => {
+							useNavigationTrailStore.getState().pushFrame({
+								route: "/portfolio/signals",
+								label: "次日信号",
+								selectionKey: signal.signal_id,
+								clockSnapshot: { mode: clockMode, asOfDate: signal.signal_date, phase: clockPhase },
+								accountId: accountId || undefined,
+								planId: plan?.plan_id,
+								planVersion: plan?.plan_version,
+							});
 						}}
 						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 					>
@@ -494,9 +576,13 @@ export function SignalPlanExecutionPanel({
 								plan_id: plan?.plan_id,
 								account_id: accountId || undefined,
 								signal_date: signal.signal_date,
+								as_of_date: signal.signal_date,
+								basis_close_date: signal.signal_date,
+								phase: clockPhase,
 								plan_version: plan?.plan_version != null ? String(plan.plan_version) : undefined,
 								shares: String(hasConfirmedPending ? confirmedPendingShares : draftSharesNum),
 								price: String(draftPriceNum),
+								returnTo: "/portfolio/signals",
 							}).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0),
 						).toString()}`}
 						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
@@ -506,6 +592,16 @@ export function SignalPlanExecutionPanel({
 					</a>
 				)}
 			</div>
+
+			{draftWarning && (
+				<div
+					role="status"
+					data-testid="signal-plan-draft-warning"
+					className="rounded-(--radius-3) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+				>
+					{draftWarning}
+				</div>
+			)}
 
 			{/* Share conservation 100-share segmented scale */}
 			<ShareConservationScale
@@ -528,7 +624,11 @@ export function SignalPlanExecutionPanel({
 						max={remainingBeforeConfirm}
 						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
 						value={draftSharesStr}
-						onChange={(e) => setDraftSharesStr(e.currentTarget.value)}
+						onChange={(e) => {
+							const next = e.currentTarget.value;
+							setDraftSharesStr(next);
+							persistDraft(next, draftPriceStr, executedAtStr);
+						}}
 						className={INPUT_CLASS}
 					/>
 					<span
@@ -550,7 +650,11 @@ export function SignalPlanExecutionPanel({
 						step="0.01"
 						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
 						value={draftPriceStr}
-						onChange={(e) => setDraftPriceStr(e.currentTarget.value)}
+						onChange={(e) => {
+							const next = e.currentTarget.value;
+							setDraftPriceStr(next);
+							persistDraft(draftSharesStr, next, executedAtStr);
+						}}
 						className={INPUT_CLASS}
 					/>
 					<span className="min-h-4 font-data text-xs text-(--text-tertiary)">
@@ -621,7 +725,11 @@ export function SignalPlanExecutionPanel({
 							variant="default"
 							data-testid="plan-shrink-1r-btn"
 							disabled={isHistoricalReadOnly || busy}
-							onClick={() => setDraftSharesStr(String(comparisonMatrix.suggestedShrinkShares))}
+							onClick={() => {
+								const next = String(comparisonMatrix.suggestedShrinkShares);
+								setDraftSharesStr(next);
+								persistDraft(next, draftPriceStr, executedAtStr);
+							}}
 						>
 							试算缩至 {comparisonMatrix.suggestedShrinkShares} 股
 						</Button>
@@ -660,7 +768,11 @@ export function SignalPlanExecutionPanel({
 							placeholder="10:15:00"
 							disabled={isHistoricalReadOnly}
 							value={executedAtStr}
-							onChange={(e) => setExecutedAtStr(e.currentTarget.value)}
+							onChange={(e) => {
+								const next = e.currentTarget.value;
+								setExecutedAtStr(next);
+								persistDraft(draftSharesStr, draftPriceStr, next);
+							}}
 							className={INPUT_CLASS}
 						/>
 					</label>

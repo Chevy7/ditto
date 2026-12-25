@@ -102,9 +102,12 @@ export function TodayHeroBand({
 				) : (
 					<div className="space-y-1">
 						<div className="ditto-figure text-(--text-tertiary)">—</div>
+						<p data-testid="today-uninitialized-account-copy" className="text-xs text-(--text-secondary)">
+							尚未建账 · 购买力与盈亏待建账后计算
+						</p>
 						<Link
 							to="/portfolio/accounts"
-							search={{ tab: "manual", account_id: undefined, session_id: undefined }}
+							search={{ tab: "manual", account_id: undefined, session_id: undefined, onboarding: "1" }}
 							className="text-xs text-(--text-link) underline underline-offset-2"
 						>
 							前往组合建账
@@ -150,7 +153,9 @@ export function TodayHeroBand({
 						<span className="text-xs text-(--text-tertiary)">项待关注</span>
 					</div>
 					<p className="font-tabular text-xs text-(--text-tertiary)">
-						待办信号 {pendingSignalCount} · 估值{vm?.valuationComplete === false ? "待补齐" : "完整"}
+						{vm
+							? `待办信号 ${pendingSignalCount} · 估值${vm.valuationComplete === false ? "待补齐" : "完整"}`
+							: `待办信号 ${pendingSignalCount} · 尚未建账`}
 					</p>
 				</div>
 			</HairlineBandCell>
@@ -166,7 +171,12 @@ export function TodayHeroBand({
 				</Link>
 				<Link
 					to="/portfolio/accounts"
-					search={{ tab: ledgerTab, account_id: undefined, session_id: undefined }}
+					search={{
+						tab: ledgerTab,
+						account_id: undefined,
+						session_id: undefined,
+						...(vm ? {} : { onboarding: "1" }),
+					}}
 					className="inline-flex items-center justify-end gap-1 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) hover:underline"
 				>
 					<span>资金核对</span>

@@ -183,6 +183,41 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
             ) from exc
         return account
 
+    def create_account_with_events(
+        self,
+        account: AccountDefinition,
+        events: tuple[AccountEvent, ...],
+    ) -> tuple[AccountDefinition, tuple[AccountEvent, ...]]:
+        """Atomically create an account and its Day-0 opening events in one tx."""
+        if account.account_id.strip().upper() == "ALL_MANUAL":
+            raise AccountLedgerError(
+                "ALL_MANUAL is a reserved virtual consolidated account identifier"
+            )
+        try:
+            with self._write_tx():
+                existing = self.get_account(account.account_id)
+                if existing is not None:
+                    raise AccountJournalConflictError(
+                        f"account identity conflict: {account.account_id}"
+                    )
+                self._db.execute(
+                    _INSERT_ACCOUNT,
+                    (
+                        account.account_id,
+                        account.kind.value,
+                        account.name,
+                        format_utc_iso(account.opened_at),
+                        account.currency,
+                    ),
+                )
+                for event in events:
+                    self._append_uncommitted(event)
+        except sqlite3.IntegrityError as exc:
+            raise AccountJournalConflictError(
+                f"atomic onboarding conflict: {account.account_id}"
+            ) from exc
+        return account, events
+
     def get_account(self, account_id: str) -> AccountDefinition | None:
         """Read one exact account definition."""
         row = self._db.execute(_SELECT_ACCOUNT, (account_id,)).fetchone()
@@ -428,26 +463,47 @@ def _serialize_event(event: AccountEvent) -> str:
         ),
         "event_hash": event.event_hash,
     }
-    if event.ticker is not None:
-        # Absent-when-unset keeps pre-ADR-0024 payloads byte-stable.
-        payload["ticker"] = event.ticker
-    if event.flow_position is not None:
-        # Absent-when-unset keeps pre-#260 payloads byte-stable.
-        payload["flow_position"] = event.flow_position.value
-    if event.planned_entry is not None:
-        payload["planned_entry"] = format(event.planned_entry, "f")
-    if event.planned_stop is not None:
-        payload["planned_stop"] = format(event.planned_stop, "f")
-    if event.planned_target is not None:
-        payload["planned_target"] = format(event.planned_target, "f")
-    if event.risk_1r is not None:
-        payload["risk_1r"] = format(event.risk_1r, "f")
+    # Absent-when-unset keeps pre-ADR-0024/C3 payloads byte-stable.
+    for key, val in (
+        ("ticker", event.ticker),
+        (
+            "flow_position",
+            event.flow_position.value if event.flow_position is not None else None,
+        ),
+        (
+            "planned_entry",
+            format(event.planned_entry, "f")
+            if event.planned_entry is not None
+            else None,
+        ),
+        (
+            "planned_stop",
+            format(event.planned_stop, "f") if event.planned_stop is not None else None,
+        ),
+        (
+            "planned_target",
+            format(event.planned_target, "f")
+            if event.planned_target is not None
+            else None,
+        ),
+        ("risk_1r", format(event.risk_1r, "f") if event.risk_1r is not None else None),
+        ("signal_id", event.signal_id),
+        ("executed_at", event.executed_at),
+        ("acquired_date", event.acquired_date),
+        ("holding_period_tier", event.holding_period_tier),
+        ("holding_tier_as_of_date", event.holding_tier_as_of_date),
+        (
+            "cum_taxable_div_per_share",
+            format(event.cum_taxable_div_per_share, "f")
+            if event.cum_taxable_div_per_share is not None
+            else None,
+        ),
+        ("dividend_basis_status", event.dividend_basis_status),
+    ):
+        if val is not None:
+            payload[key] = val
     if event.tags:
         payload["tags"] = event.tags
-    if event.signal_id is not None:
-        payload["signal_id"] = event.signal_id
-    if event.executed_at is not None:
-        payload["executed_at"] = event.executed_at
     return json_dumps(payload, sort_keys=True)
 
 
@@ -471,6 +527,7 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
     planned_stop_raw = _optional_text(payload, "planned_stop")
     planned_target_raw = _optional_text(payload, "planned_target")
     risk_1r_raw = _optional_text(payload, "risk_1r")
+    cum_div_raw = _optional_text(payload, "cum_taxable_div_per_share")
     tags_raw = payload.get("tags", ())
     if not isinstance(tags_raw, Sequence) or isinstance(tags_raw, str | bytes):
         raise ValueError("tags must be a sequence")
@@ -530,6 +587,13 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
             tags=tags,
             signal_id=_optional_text(payload, "signal_id"),
             executed_at=_optional_text(payload, "executed_at"),
+            acquired_date=_optional_text(payload, "acquired_date"),
+            holding_period_tier=_optional_text(payload, "holding_period_tier"),
+            holding_tier_as_of_date=_optional_text(payload, "holding_tier_as_of_date"),
+            cum_taxable_div_per_share=(
+                Decimal(cum_div_raw) if cum_div_raw is not None else None
+            ),
+            dividend_basis_status=_optional_text(payload, "dividend_basis_status"),
         ),
     )
     if event.event_hash != _text(payload, "event_hash"):

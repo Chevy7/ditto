@@ -199,6 +199,8 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 	const onKeyDown = (rawEvent: Event) => {
 		const event = rawEvent as KeyboardEvent;
 		if (event.defaultPrevented) return;
+		// Chinese/CJK IME composition owns Escape, Enter, and navigation keys.
+		if (event.isComposing || event.keyCode === 229) return;
 		const key = event.key;
 		const lower = key.toLowerCase();
 		const hasCommandMod = event.metaKey || event.ctrlKey;

@@ -142,6 +142,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 						expectedEndingEquity: 107500,
 						residual: 0,
 						isReconciled: true,
+						discrepancySources: [],
 					},
 				}}
 			/>,

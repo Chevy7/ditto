@@ -32,6 +32,8 @@ export interface DittoDslCodeMirrorProps {
 	readonly minHeightPx?: number | undefined;
 	readonly showLineNumbers?: boolean | undefined;
 	readonly testId?: string | undefined;
+	readonly initialSelection?: { readonly anchor: number; readonly head: number } | null | undefined;
+	readonly onSelectionChange?: ((sel: { readonly anchor: number; readonly head: number }) => void) | undefined;
 }
 
 const CM_CLASS: Record<DslTokenKind, string> = {
@@ -201,6 +203,8 @@ export function DittoDslCodeMirror({
 	minHeightPx = 112,
 	showLineNumbers = true,
 	testId = "ditto-dsl-codemirror",
+	initialSelection = null,
+	onSelectionChange,
 }: DittoDslCodeMirrorProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const viewRef = useRef<EditorView | null>(null);
@@ -208,10 +212,13 @@ export function DittoDslCodeMirror({
 	initialValueRef.current = value;
 	const initialDiagnosticRef = useRef(diagnostic);
 	initialDiagnosticRef.current = diagnostic;
+	const initialSelectionRef = useRef(initialSelection);
 	const onChangeRef = useRef(onChange);
 	onChangeRef.current = onChange;
 	const onEvaluateRef = useRef(onEvaluate);
 	onEvaluateRef.current = onEvaluate;
+	const onSelectionChangeRef = useRef(onSelectionChange);
+	onSelectionChangeRef.current = onSelectionChange;
 	const completionsRef = useRef(completions);
 	completionsRef.current = completions;
 
@@ -279,6 +286,14 @@ export function DittoDslCodeMirror({
 
 		const state = EditorState.create({
 			doc: initialValueRef.current,
+			...(initialSelectionRef.current
+				? {
+						selection: {
+							anchor: Math.min(initialSelectionRef.current.anchor, initialValueRef.current.length),
+							head: Math.min(initialSelectionRef.current.head, initialValueRef.current.length),
+						},
+					}
+				: {}),
 			extensions: [
 				...(showLineNumbers ? [lineNumbers()] : []),
 				highlightActiveLine(),
@@ -304,6 +319,10 @@ export function DittoDslCodeMirror({
 				),
 				EditorView.domEventHandlers({
 					keydown(event) {
+						// Ignore IME composition commits (Chinese Pinyin Enter / Esc)
+						if (event.isComposing || event.keyCode === 229) {
+							return false;
+						}
 						if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
 							event.preventDefault();
 							onEvaluateRef.current?.();
@@ -325,6 +344,10 @@ export function DittoDslCodeMirror({
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) {
 						onChangeRef.current(update.state.doc.toString());
+					}
+					if (update.selectionSet) {
+						const main = update.state.selection.main;
+						onSelectionChangeRef.current?.({ anchor: main.anchor, head: main.head });
 					}
 				}),
 			],

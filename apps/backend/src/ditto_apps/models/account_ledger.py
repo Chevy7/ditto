@@ -37,6 +37,13 @@ __all__ = [
     "ManualEventRequest",
     "ManualHistoryQueryParams",
     "ManualHistoryResponse",
+    "OnboardingCommitRequest",
+    "OnboardingCommitResponse",
+    "OnboardingLotErrorRowResponse",
+    "OnboardingLotRequest",
+    "OnboardingPreviewLotResponse",
+    "OnboardingPreviewRequest",
+    "OnboardingPreviewResponse",
     "PendingCorporateActionListResponse",
     "PendingCorporateActionResponse",
     "PortfolioPositionSnapshotResponse",
@@ -798,6 +805,120 @@ class SevenTermEquityConservationResponse(BaseModel):
     expected_ending_equity: Decimal
     residual: Decimal
     is_reconciled: bool
+    discrepancy_sources: tuple[str, ...] = ()
+
+
+class OnboardingLotRequest(BaseModel):
+    """One pasted Day-0 holding lot submitted to the onboarding wizard."""
+
+    model_config = _REQUEST_CONFIG
+
+    row_index: int = Field(ge=0, strict=False)
+    ticker: str = Field(max_length=64)
+    shares: Decimal = Field(strict=False)
+    unit_cost: Decimal = Field(strict=False)
+    acquired_date: str | None = Field(default=None, max_length=16)
+    holding_period_tier: Literal["lte_1m", "gt_1m_lte_1y", "gt_1y"] | None = None
+    holding_tier_as_of_date: str | None = Field(default=None, max_length=16)
+    cum_taxable_div_per_share: Decimal | None = Field(default=None, strict=False)
+    dividend_basis_status: Literal["verified", "tier_only", "unknown"] | None = None
+    market_price: Decimal | None = Field(default=None, strict=False)
+
+
+class OnboardingPreviewRequest(BaseModel):
+    """Zero-write Day-0 onboarding preview request."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=128)
+    cutoff_date: str = Field(min_length=1, max_length=16)
+    opening_cash: Decimal = Field(strict=False)
+    lots: tuple[OnboardingLotRequest, ...] = Field(default=(), strict=False)
+    currency: Literal["CNY"] = "CNY"
+
+
+class OnboardingLotErrorRowResponse(BaseModel):
+    """Per-row Day-0 validation error preserving sibling inputs."""
+
+    model_config = _RESPONSE_CONFIG
+
+    row_index: int | None
+    field: str
+    reason: str
+
+
+class OnboardingPreviewLotResponse(BaseModel):
+    """Validated preview projection of one Day-0 PositionLot."""
+
+    model_config = _RESPONSE_CONFIG
+
+    row_index: int
+    instrument_id: int
+    ticker: str
+    shares: Decimal
+    unit_cost: Decimal
+    total_cost_cny: Decimal
+    acquired_date: str | None
+    holding_period_tier: str | None
+    holding_tier_as_of_date: str | None
+    cum_taxable_div_per_share: Decimal | None
+    dividend_basis_status: str
+    market_price: Decimal | None
+    market_value_cny: Decimal | None
+
+
+class OnboardingPreviewResponse(BaseModel):
+    """Zero-write Day-0 onboarding preview payload and versioned digest."""
+
+    model_config = _RESPONSE_CONFIG
+
+    can_commit: bool
+    preview_digest: str
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    skip_opening_cash_event: bool
+    total_shares: Decimal
+    total_cost_cny: Decimal
+    total_market_value_cny: Decimal | None
+    estimated_equity_cny: Decimal | None
+    valuation_complete: bool
+    missing_quote_tickers: tuple[str, ...]
+    lots: tuple[OnboardingPreviewLotResponse, ...]
+    errors: tuple[OnboardingLotErrorRowResponse, ...]
+
+
+class OnboardingCommitRequest(BaseModel):
+    """Single-transaction atomic Day-0 onboarding commit request."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=128)
+    cutoff_date: str = Field(min_length=1, max_length=16)
+    opening_cash: Decimal = Field(strict=False)
+    lots: tuple[OnboardingLotRequest, ...] = Field(default=(), strict=False)
+    expected_preview_digest: str = Field(min_length=1, max_length=128)
+    actor: str = Field(default="trader", min_length=1, max_length=64)
+    currency: Literal["CNY"] = "CNY"
+
+
+class OnboardingCommitResponse(BaseModel):
+    """Receipt emitted after atomic Day-0 account onboarding or replay."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    name: str
+    cutoff_date: str
+    opening_cash: Decimal
+    event_count: int
+    lot_count: int
+    skip_opening_cash_event: bool
+    preview_digest: str
+    replayed: bool
 
 
 class AccountPerformanceSummaryResponse(BaseModel):

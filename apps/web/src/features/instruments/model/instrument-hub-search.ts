@@ -1,4 +1,4 @@
-import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { parseDecisionContextSearch } from "@/entities/query-clock";
 import type { InstrumentHubSearch, InstrumentHubTab } from "../components/instrument-hub-page";
 
 function optionalString(value: unknown): string | undefined {
@@ -29,11 +29,10 @@ function parseLayout(raw: unknown): InstrumentHubSearch["layout"] {
 export function parseInstrumentSearch(search: Record<string, unknown>): InstrumentHubSearch {
 	const tab = search["tab"];
 	const direction = optionalString(search["drillDirection"]);
-	// 观察日锚点（跨域跳转合同）：自选/筛选带入的最近完整交易日；经 Date
-	// 往返校验拒绝形似合法的假日期（2026-13-45 等），view 层同规则兜底。
-	const rawObserveDate = optionalString(search["observeDate"]);
-	const observeDate =
-		rawObserveDate !== undefined && isValidIsoCalendarDate(rawObserveDate) ? rawObserveDate : undefined;
+	// C3.1: Validate DecisionContext fields (observeDate, account_id, plan_id, phase, returnTo)
+	// and retain explicit anomalies instead of silently dropping invalid dates (e.g. 2026-13-70).
+	const ctx = parseDecisionContextSearch(search);
+	const observeDate = ctx.observeDate ?? ctx.asOfDate;
 	return {
 		tab: tab === "capital" || tab === "fundamentals" || tab === "technical" ? tab : "chart",
 		// 回测买卖点下钻上下文（跨域跳转合同）：对象=focusDate 标的、原因=runId、知识时间=drillAsOf。
@@ -47,17 +46,22 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 					}
 				: undefined,
 		observeDate,
+		account_id: ctx.accountId,
+		plan_id: ctx.planId,
+		plan_version: ctx.planVersion,
 		source: parseSource(search["source"]),
 		period: parsePeriod(search["period"]),
 		compare: parseCompare(search["compare"]),
 		layout: parseLayout(search["layout"]),
+		returnTo: ctx.returnTo,
+		contextAnomalies: ctx.anomalies.length > 0 ? ctx.anomalies : undefined,
 	};
 }
 
 /**
  * Serialize `InstrumentHubSearch` back into flat URL search params when switching `?tab=`,
  * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`),
- * `observeDate`, and dual-context entry `source` cleanly across tab switches.
+ * `observeDate`, `account_id`, `plan_id`, and dual-context entry `source` cleanly across tab switches.
  */
 export function serializeInstrumentSearch(
 	prev: InstrumentHubSearch,
@@ -66,6 +70,10 @@ export function serializeInstrumentSearch(
 	return {
 		tab: nextTab,
 		...(prev.observeDate ? { observeDate: prev.observeDate } : {}),
+		...(prev.account_id ? { account_id: prev.account_id } : {}),
+		...(prev.plan_id ? { plan_id: prev.plan_id } : {}),
+		...(prev.plan_version !== undefined ? { plan_version: String(prev.plan_version) } : {}),
+		...(prev.returnTo ? { returnTo: prev.returnTo } : {}),
 		...(prev.source ? { source: prev.source } : {}),
 		...(prev.period ? { period: prev.period } : {}),
 		...(prev.compare ? { compare: prev.compare } : {}),
