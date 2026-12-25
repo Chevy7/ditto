@@ -45,7 +45,7 @@ _STATIC_LOC_RE = re.compile(
 )
 _ROOT_CAUSE_RE = re.compile(
     r"^(?:E\s{2,}\S.*|error\[[^\]]+\]:.*|Found \d+ diagnostic.*|"
-    r".*(?:Error|Exception):.*)"
+    r".*(?:Error|Exception):(?:\s+.*|$))"
 )
 _NESTED_FAIL_RE = re.compile(r"^verify:\s+FAILURE\s+\[([^\]]+)\]\s+\(exit\s+(-?\d+)\)$")
 _PRE_PUSH_REF_FIELDS = 4

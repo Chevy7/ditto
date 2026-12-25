@@ -598,6 +598,14 @@ def test_pre_push_branch_deletion_without_local_main_and_lazy_default_base(
     capsys.readouterr()
     assert rm.main(["--event", "pre-push"]) == 0
     assert "no remote default branch; full gate required" in capsys.readouterr().err
+    summ = rm.summarize_failure(
+        rm.AffectedStep("test-fast", ["task", "test"]),
+        1,
+        "pkg/test_a.py::TestTrackingError::test_ok PASSED\n"
+        "E       AssertionError: boom\n"
+        "FAILED pkg/test_b.py::test_fail\n",
+    )
+    assert summ["root_cause"] == "E       AssertionError: boom"
 
 
 def test_run_tests_phase_public_seam_upfront_junit_and_single_midrun_fallback(
