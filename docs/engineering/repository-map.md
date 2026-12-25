@@ -54,13 +54,13 @@
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
-| `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
+| `tooling/` | 内部工具包：`agent_harness`（含 `policy.py`、`impact_scope.py`、`full_check.py`、`runner.py`、`shadow_receipt.py`）/ `ci`（含 `ci.py`、`main_evidence.py`、`platform_smoke_diagnosis.py`、`playwright_linux_deps.py`、`system_e2e_groups.py`）/ `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`platform_manifest.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
 | `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
-| `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
+| `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（9 条隔离车道，CI 经 `system_e2e_groups.py` 拆为 `primary` / `decision-factors` / `visual-backtest` / `markets-perf` 4 组并行并由 `system-e2e-verify` fail-closed 核验，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
 | `docs/` | 精炼后的 11 个单一职责文档域：`tasks`（活跃任务台账）/ `architecture` / `adr` / `runbooks` / `engineering` / `agents` / `design` / `plans` / `evidence` / `research` + `data/coverage-contract.yaml`（历史废旧文档与根 `artifacts/` 已于 2026-12-19 退出工作树） | `task harness-validate`；每周 lychee |
-| `.github/` | workflows（`ci.yml` 6 分片、`deep-ci.yml`、`security-quick.yml`、`security.yml`、`release.yml`、`notify.yml`、`shard-durations-refresh.yml`）、composite actions、CODEOWNERS、renovate、codecov.yml | `uses: ./.github/actions/...`；`test_repository_policy.py` |
+| `.github/` | workflows（`ci.yml` 6 后端分片 + 并行 `golden-snapshot` + 3 前端分片 `web-shards`、`deep-ci.yml` 4 组并行 `system-e2e` + `system-e2e-verify` + 独立并行 `backend-capacity`、`security-quick.yml`、`security.yml`、`release.yml`、`notify.yml`、`shard-durations-refresh.yml`）、`codeql/codeql-config.yml`、composite actions、CODEOWNERS、renovate、codecov.yml | `uses: ./.github/actions/...`；`test_repository_policy.py` |
 
 ## `scripts/` 内的活跃与辅助工具
 
@@ -75,7 +75,8 @@
 | `htmlcov/`、`coverage.*`、`.coverage` | `task test -- --cov` | 可随时删；`task clean` 覆盖 |
 | `.pytest_cache/`、`.ruff_cache/`、`.tach/`、`.hypothesis/` | 对应工具任意运行 | 可随时删 |
 | `build/`、`dist/` | test-shards / shard-durations-refresh / release 排练 | 可随时删；`task clean` 覆盖 `build/` |
-| `.cache/` | dev supervisor / system tests / 工具链缓存 | 无运行中服务时可删 |
+| `.cache/` | dev supervisor / system tests / 工具链缓存 / `ditto-agent-harness/`（影响图缓存、遥测与 V5 只读影子收据） | 无运行中服务时可删 |
+| `apps/web/.vitest-reports/`、`apps/web/.vitest-manifests/` | `pnpm --dir apps/web run test:coverage:shard` 与 `verify-web-shards.mjs` | 可随时删 |
 | `logs/` | 后端日志默认目录 | 可删（空态） |
 | `.tmp/` | 本地临时工作区 | 删除前甄别个人 scratch |
 | `.pixi/` | 无（工具链已统一 uv） | 已退役；忽略规则保留防旧 worktree 残留进 untracked |
@@ -83,6 +84,8 @@
 | `node_modules/`、`.venv/` | `task web-install` / `task python-install` | 可再生，重装耗时 |
 
 ## 已退役记录
+
+- **全栈验证与双层 CI 提效收口（2026-12-25，`local-229` `V0 → V5`，PR #141–#146）**：退役前端单一全局测试初始化文件 `apps/web/src/test/setup.ts`（拆为 `setup-base.ts` / `setup-dom.ts` 与受 `dependency-cruiser` 边界保护的按需 `setup-msw.ts`，纯逻辑单测分流至 `unit-node` 并接入 3 分片原生 V8 合并）；将原串行于 `deep-ci.yml` `system-e2e` 末尾的 `backend-capacity` 与串行于 `backend-tests` 末尾的 `golden-snapshot` 分别拆回独立并行作业，并将 `system-e2e` 拆为 4 组并行 + `system-e2e-verify`；新增 `platform_manifest.py` PR 预检、`playwright_linux_deps.py` 缓存校验、`.github/codeql/codeql-config.yml`、三阶段 `full_check.py`、内容校验影响图缓存与只读影子收据观察器 `shadow_receipt.py`。
 
 - **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5；硬行号红线后由 ADR 0023 修订废除）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`）。随后 ADR 0023 正式废除 `tooling/ ≤ 15K LOC` 硬卡线，完整回补 11 处 PreToolUse 绕过防御与独立清晰回归测试。
 

@@ -5,14 +5,15 @@
 ## 入口与环境
 
 - 从 Web 目录（`apps/web`）执行：
-  - `pnpm run test:unit`：运行 `src` 组件与逻辑单元测试；
-  - `pnpm run test:coverage`：生成原生 `@vitest/coverage-v8` 覆盖率报告（阈值见 [`vitest.config.ts`](../../vitest.config.ts)，并由根 `coverage_gate.py` 校验 PR Patch ≥ 90%）；
-  - `pnpm run test:scripts`：运行 `scripts/*.test.mjs` 工具与令牌/路由门禁脚本测试。
-- **纯逻辑测试按真实依赖声明 Node 环境**：不触碰 DOM、组件渲染或 MSW 的纯函数测试在首行标注 `// @vitest-environment node`，消除每文件 jsdom 启动开销；用到 `document`/`window`、Testing Library 或 DOM 匹配器的文件保持默认 jsdom。
+  - `pnpm run test:unit [files...]`：运行 `unit`（jsdom）与 `unit-node`（node）两个互斥单测项目；支持直接传入目标文件或名称过滤参数定向复测（如 `pnpm run test:unit src/lib/quant-decimal.test.ts`），无参运行全量单测；
+  - `pnpm run test:coverage`：生成原生 `@vitest/coverage-v8` 覆盖率报告（范围单源定义于 [`vitest-coverage-scope.mjs`](../../vitest-coverage-scope.mjs)，阈值见 [`vitest.config.ts`](../../vitest.config.ts)，并由根 `coverage_gate.py` 校验 PR Patch ≥ 90%）；远端 CI 通过 `test:coverage:shard`（3 分片）+ `scripts/verify-web-shards.mjs` + `test:coverage:merge` 合并原始 V8 计数并核验全部未触及源文件留在分母内；
+  - `pnpm run test:scripts [files...]`：运行 `scripts/*.test.{ts,mjs}` 工具与令牌/路由/分片门禁脚本测试（同样支持定向传参）。
+- **测试初始化分层与按需 MSW**：[`vitest.config.ts`](../../vitest.config.ts) 将不依赖 DOM 或网络拦截的纯逻辑/模型/契约单测划入 `unit-node`（`environment: "node"`，仅加载 `src/test/setup-base.ts`），需要 DOM 的组件测试留在 `unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`）。MSW 服务器剥离至按需引入的 `@/test/setup-msw`（由 `dependency-cruiser` 规则 `msw-node-server-only-through-setup-msw` 禁止绕过直引 `src/mocks/server.ts`），非网络测试零 MSW 启动与夹具加载税。
 - 从仓库根执行跨栈标准入口：
-  - `task check-web`：日常 Web 静态检查 + 单元测试 + 架构/令牌/路由审计；
+  - `task web-test [-- <files...>]` / `task web-scripts-test [-- <files...>]`：带位置参数透传的前端单测/脚本定向或全量入口；
+  - `task check-web`：日常 Web 静态检查 + 单元测试 + 脚本测试 + 架构/令牌/路由审计；
   - `task web-ci` / `task web-quality`：完整 Web 质量与覆盖率门禁；
-  - `task test-system`：生产构建 Web + 隔离真实 FastAPI 后端的全栈无 mock Playwright 系统测试（11 条旅程，覆盖全部 17 路由与 4 向 `@axe-core/playwright` 无障碍扫描）。
+  - `task test-system [-- --lane <lane> | --group <group>]`：生产构建 Web + 隔离真实 FastAPI 后端的全栈无 mock Playwright 系统测试（9 条隔离车道，CI 按 `tooling/ci/system_e2e_groups.py` 拆为 `primary` / `decision-factors` / `visual-backtest` / `markets-perf` 4 组并行，覆盖全部 17 路由与 4 向 `@axe-core/playwright` 无障碍扫描）。
 
 首次运行浏览器测试前从仓库根执行 `task browser-install` 准备锁定的 Chromium 与 WebKit。`routeTree.gen.ts` 与令牌产物通过既有生成脚本校验（`routes:check` / `build:tokens:check`），严禁手改生成物。
 
