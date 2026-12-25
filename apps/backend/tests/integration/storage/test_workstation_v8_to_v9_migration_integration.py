@@ -276,3 +276,138 @@ def test_factor_lab_monthly_returns_skip_gap_months() -> None:
     )
     assert "2026-03" not in res
     assert res["2026-04"] == pytest.approx(0.1)
+
+
+@pytest.mark.integration
+def test_workstation_v8_core_backup_archive_restore_drill_and_v9_cutover_rehearsal(
+    tmp_path: Path,
+) -> None:
+    """C5.4 isolated v8 core backup -> drill restore -> v8->v9 -> downgrade guard."""
+    from ditto_application.config.backup_spec import ditto_backup_layout
+    from ditto_data.reference.store import ReferenceStore
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupError,
+        WorkstationBackupService,
+    )
+
+    # 1. Seed isolated live-like state_root (workstation v8 + reference v3)
+    state_root = tmp_path / "state"
+    ws_path = state_root / "workstation" / "workstation.sqlite"
+    ref_path = state_root / "reference" / "reference.sqlite"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    ref_path.parent.mkdir(parents=True, exist_ok=True)
+
+    _create_v8_db(
+        ws_path,
+        rows=(
+            ("c5-s1", "all_crash_3of3"),
+            ("c5-s2", "failed_only_2of3"),
+            ("c5-s3", "inversion_pair"),
+            ("c5-s4", "full"),
+        ),
+    )
+    ReferenceStore(state_root, db_path=ref_path)
+
+    # 2. Take verified core .tar.gz backup + .sha256 sidecar
+    svc = WorkstationBackupService(ditto_backup_layout(state_root))
+    receipt = svc.backup(profile="core", force=True, min_free_bytes=1024)
+    assert receipt.archive_path is not None
+    assert receipt.archive_path.is_file()
+    assert Path(f"{receipt.archive_path}.sha256").is_file()
+
+    # 3. Restore v8 core archive into clean drill root and verify integrity & versions
+    drill_root = tmp_path / "drill_restore"
+    drill_svc = WorkstationBackupService(ditto_backup_layout(drill_root))
+    drill_res = drill_svc.restore(receipt.archive_path)
+    assert set(drill_res.restored_dbs) == {"workstation", "reference"}
+    assert "workstation" in drill_res.logical_hashes
+    assert "reference" in drill_res.logical_hashes
+    expected_v8_rows = {
+        "c5-s1": "all_crash_3of3",
+        "c5-s2": "failed_only_2of3",
+        "c5-s3": "inversion_pair",
+        "c5-s4": "full",
+    }
+    with closing(
+        sqlite3.connect(str(drill_root / "workstation" / "workstation.sqlite"))
+    ) as conn:
+        assert read_sqlite_user_version(conn) == 8
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        restored_rows = dict(
+            conn.execute(
+                "SELECT study_id, validation_scope FROM research_study_draft"
+            ).fetchall()
+        )
+        assert restored_rows == expected_v8_rows
+    with closing(
+        sqlite3.connect(str(drill_root / "reference" / "reference.sqlite"))
+    ) as conn:
+        assert read_sqlite_user_version(conn) == 3
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+    # 4. Migrate state_root workstation v8 -> v9 and verify enum migration & constraints
+    pool = SQLitePool(str(ws_path))
+    expected_v9_rows = {
+        "c5-s1": "all_target_regime",
+        "c5-s2": "failed_only",
+        "c5-s3": "inversion_pair",
+        "c5-s4": "full",
+    }
+    try:
+        initialize_workstation_storage(pool)
+        conn = pool.get_connection()
+        assert read_sqlite_user_version(conn) == 9
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        migrated = dict(
+            conn.execute(
+                "SELECT study_id, validation_scope FROM research_study_draft"
+            ).fetchall()
+        )
+        assert migrated == expected_v9_rows
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE research_study_draft SET validation_scope = 'all_crash_3of3' "
+                "WHERE study_id = 'c5-s1'"
+            )
+    finally:
+        pool.close_all()
+
+    # 5. In-place downgrade restore onto v9 MUST fail closed without mutating v9 DB
+    with pytest.raises(WorkstationBackupError, match="Refusing in-place downgrade"):
+        svc.restore(receipt.archive_path)
+    with closing(sqlite3.connect(str(ws_path))) as conn:
+        assert read_sqlite_user_version(conn) == 9
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        after_reject = dict(
+            conn.execute(
+                "SELECT study_id, validation_scope FROM research_study_draft"
+            ).fetchall()
+        )
+        assert after_reject == expected_v9_rows
+
+    # 6. DR restore of the preserved v8 archive into a fresh empty root succeeds cleanly
+    dr_root = tmp_path / "dr_recovery"
+    dr_res = WorkstationBackupService(ditto_backup_layout(dr_root)).restore(
+        receipt.archive_path
+    )
+    assert set(dr_res.restored_dbs) == {"workstation", "reference"}
+    with closing(
+        sqlite3.connect(str(dr_root / "workstation" / "workstation.sqlite"))
+    ) as conn:
+        assert read_sqlite_user_version(conn) == 8
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        dr_rows = dict(
+            conn.execute(
+                "SELECT study_id, validation_scope FROM research_study_draft"
+            ).fetchall()
+        )
+        assert dr_rows == expected_v8_rows
+    with closing(
+        sqlite3.connect(str(dr_root / "reference" / "reference.sqlite"))
+    ) as conn:
+        assert read_sqlite_user_version(conn) == 3
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

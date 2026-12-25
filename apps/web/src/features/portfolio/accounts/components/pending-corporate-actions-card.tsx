@@ -87,8 +87,8 @@ export function PendingCorporateActionsCard({
 			data-testid="pending-corporate-actions-card"
 			className={
 				compact
-					? "border-b border-(--border-subtle) bg-(--risk-medium-bg)/40 px-4 py-1.5 text-xs"
-					: "mx-4 my-1.5 rounded-(--radius-3) border border-(--risk-medium-fg)/30 bg-(--risk-medium-bg)/30 px-3 py-1.5 text-xs"
+					? "border-b border-(--border-subtle) bg-(--risk-medium-bg)/40 px-4 py-1 text-sm"
+					: "mx-4 my-1 rounded-(--radius-3) border border-(--risk-medium-fg)/30 bg-(--risk-medium-bg)/30 px-3 py-1 text-sm"
 			}
 		>
 			<summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 select-none">

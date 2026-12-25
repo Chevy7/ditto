@@ -344,31 +344,32 @@ export function ScreenerResultsPane({
 
 	return (
 		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
-			<div
+			<section
+				aria-label="选股时点与计划状态条"
 				data-testid="screener-dual-temporal-banner"
-				className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-0.5 text-xs"
+				className="flex h-6 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden whitespace-nowrap border-b border-(--border-subtle) bg-(--surface-canvas) px-3 text-xs leading-tight"
 			>
-				<div className="flex flex-wrap items-center gap-2">
-					<span className="font-medium text-(--brand-accent-stamp-fg)">
+				<div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
+					<span className="truncate font-medium text-(--brand-accent-stamp-fg)">
 						{isPostCloseOrHistorical
 							? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
 							: "观察中 · 待今日收盘确认 · 最早明日开盘"}
 					</span>
-					<span className="font-tabular text-(--text-tertiary)">
+					<span className="shrink-0 font-tabular text-(--text-tertiary)">
 						观察日 {temporalContext?.observation_date ?? observationDate}
 						{temporalContext?.earliest_executable_date
 							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
 							: ""}
 					</span>
-					<span aria-hidden="true" className="text-(--border-default)">
+					<span aria-hidden="true" className="shrink-0 text-(--border-default)">
 						|
 					</span>
-					<span className="text-(--text-secondary)">
+					<span className="truncate text-(--text-secondary)">
 						{isHistoricalReadOnly ? "当期计划 · 依据前一交易日收盘" : "今日计划 · 依据昨日收盘"}（活跃{" "}
 						{activeTodayPlansCount} 笔）
 					</span>
 				</div>
-				<div className="flex items-center gap-3">
+				<div className="flex shrink-0 flex-nowrap items-center gap-3">
 					{statusInfo && activeTab === "changes" && (
 						<span data-testid="screener-change-status" className="font-medium text-(--text-primary)">
 							{statusInfo.label}
@@ -378,7 +379,7 @@ export function ScreenerResultsPane({
 						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
 					)}
 				</div>
-			</div>
+			</section>
 
 			{feedback && (
 				<div

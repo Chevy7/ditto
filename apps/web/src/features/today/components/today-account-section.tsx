@@ -136,7 +136,7 @@ export function TodayAccountSection({
 
 			{/* Account fallback or degraded notices */}
 			{(fallbackReason || accountsDegraded) && (
-				<div className="flex flex-wrap items-center gap-2 border-b border-(--border-subtle) bg-(--feedback-banner-warning-bg) px-4 py-1.5 text-xs">
+				<div className="flex flex-wrap items-center gap-2 border-b border-(--border-subtle) bg-(--feedback-banner-warning-bg) px-4 py-1.5 text-sm">
 					{fallbackReason && (
 						<span role="status" data-testid="today-account-fallback-notice" className="text-(--text-secondary)">
 							{fallbackReason}
@@ -154,7 +154,7 @@ export function TodayAccountSection({
 			{vm && reconcileOpen && (
 				<div
 					data-testid="today-reconciliation-detail"
-					className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-3 text-xs"
+					className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-3 text-sm"
 				>
 					<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 						<span className="font-medium text-(--text-primary)">
@@ -279,7 +279,7 @@ export function TodayAccountSection({
 												>
 													{item.name}
 												</Link>
-												<span className="font-data text-xs text-(--text-tertiary)">{item.tsCode}</span>
+												<span className="font-data text-sm text-(--text-tertiary)">{item.tsCode}</span>
 												{hasAlert && (
 													<span className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-1 py-0.5 text-xs font-medium text-(--status-warn-fg)">
 														异动

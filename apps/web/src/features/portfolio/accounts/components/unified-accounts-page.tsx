@@ -494,15 +494,13 @@ export function UnifiedAccountsPage({
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-accounts-header"
-				className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2.5"
+				className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5"
 			>
-				<div className="flex flex-wrap items-baseline gap-(--density-gutter)">
-					<div>
-						<h1 className="text-xs font-medium text-(--text-secondary)">三账户账本 · 权益与流水</h1>
-						<p className="ditto-figure mt-0.5 text-(--text-primary)" data-testid="accounts-hero-equity">
-							{headerEquity}
-						</p>
-					</div>
+				<div className="flex flex-wrap items-baseline gap-3">
+					<h1 className="text-sm font-medium text-(--text-secondary)">三账户账本</h1>
+					<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
+						{headerEquity}
+					</p>
 					<span className="text-xs text-(--text-secondary)">{headerSubtext}</span>
 				</div>
 
@@ -521,7 +519,7 @@ export function UnifiedAccountsPage({
 								aria-selected={selected}
 								data-testid={`accounts-tab-${tab.id}`}
 								onClick={() => handleTabSelect(tab.id)}
-								className={`inline-flex h-7 items-center gap-1.5 rounded-(--radius-2) px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+								className={`inline-flex h-7 items-center gap-1.5 rounded-(--radius-2) px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 									selected
 										? "bg-(--surface-panel-base) text-(--text-primary) shadow-2xs"
 										: "text-(--text-secondary) hover:text-(--text-primary)"

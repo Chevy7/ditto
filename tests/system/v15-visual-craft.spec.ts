@@ -1,16 +1,162 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import routeManifest from "../../apps/web/src/config/route-manifest.json" with { type: "json" };
 import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
+import {
+	analyzePriceTagImageContrast,
+	auditPriceTagStripPills,
+	evaluateClipChain,
+	runDomVisualCraftAudit,
+	validateExplicitPlanIdentity,
+	validateStartingCashHonesty,
+	validateStudyScopeHonesty,
+} from "./visual-craft-audit";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
-const MAOTAI_ID = 100001;
+const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
+const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
 
-test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gates", () => {
-	test("All 17 authoritative routes pass 1366x768 Mist/Carbon craft, single h1, 0 horizontal overflow, 0 nested rounded cards, 0 native checkboxes/date inputs, 0 >=400 HTTP, and S3 layout invariants", async ({
+const MAOTAI_ID = 100001;
+const QDII_ETF_ID = 200001;
+
+const VIEWPORTS = [
+	{ width: 1366, height: 768, label: "1366x768" },
+	{ width: 1536, height: 920, label: "1536x920" },
+] as const;
+
+const THEMES = ["mist", "carbon"] as const;
+
+async function applyThemeAndSettle(page: Page, theme: "mist" | "carbon"): Promise<void> {
+	await page.evaluate(async (nextTheme) => {
+		document.documentElement.setAttribute("data-theme", nextTheme);
+		void document.documentElement.offsetHeight;
+		await document.fonts?.ready;
+		await new Promise<void>((resolve) => {
+			requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+		});
+	}, theme);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readRecord(obj: Record<string, unknown>, key: string): Record<string, unknown> {
+	const value = obj[key];
+	if (!isRecord(value)) {
+		throw new Error(`Expected object field '${key}'`);
+	}
+	return value;
+}
+
+function readFiniteNumber(obj: Record<string, unknown>, key: string): number {
+	const value = obj[key];
+	if (typeof value !== "number" || !Number.isFinite(value)) {
+		throw new Error(`Expected finite numeric field '${key}', got ${String(value)}`);
+	}
+	return value;
+}
+
+function readFiniteDecimal(obj: Record<string, unknown>, key: string): number {
+	const value = obj[key];
+	const parsed = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+	if (!Number.isFinite(parsed)) {
+		throw new Error(`Expected finite decimal field '${key}', got ${String(value)}`);
+	}
+	return parsed;
+}
+
+function parseCurrencyFromText(text: string): number {
+	const match = /¥\s*([−-]?[\d,]+(?:\.\d+)?)/.exec(text);
+	if (!match?.[1]) {
+		throw new Error(`Expected currency figure (¥...) in text: ${text}`);
+	}
+	const normalized = match[1].replaceAll(",", "").replace("−", "-");
+	const parsed = Number(normalized);
+	if (!Number.isFinite(parsed)) {
+		throw new Error(`Parsed non-finite currency figure from: ${text}`);
+	}
+	return parsed;
+}
+
+async function collectClipState(page: Page, selector: string, viewportHeight: number) {
+	return page.evaluate(
+		({ sel, vpH }) => {
+			const el = document.querySelector(sel);
+			if (!el) return null;
+			const rect = el.getBoundingClientRect();
+			const toRect = (r: DOMRect) => ({
+				top: r.top,
+				left: r.left,
+				right: r.right,
+				bottom: r.bottom,
+				width: r.width,
+				height: r.height,
+			});
+
+			const elPos = window.getComputedStyle(el).position;
+			const ancestors: Array<{
+				label: string;
+				rect: { top: number; left: number; right: number; bottom: number; width: number; height: number };
+				overflowY: string;
+				overflowX: string;
+			}> = [];
+			let cur = el.parentElement;
+			let escapedToViewport = elPos === "fixed";
+			while (cur && cur !== document.body && !escapedToViewport) {
+				const st = window.getComputedStyle(cur);
+				ancestors.push({
+					label: `${cur.tagName.toLowerCase()}[data-slot="${cur.getAttribute("data-slot") ?? ""}"][data-testid="${cur.getAttribute("data-testid") ?? ""}"]`,
+					rect: toRect(cur.getBoundingClientRect()),
+					overflowY: st.overflowY,
+					overflowX: st.overflowX,
+				});
+				if (st.position === "fixed") {
+					escapedToViewport = true;
+				}
+				cur = cur.parentElement;
+			}
+
+			const fixedOccluders: Array<{
+				label: string;
+				rect: { top: number; left: number; right: number; bottom: number; width: number; height: number };
+			}> = [];
+			for (const node of document.querySelectorAll("footer, [role='status'], [data-testid='status-bar'], header")) {
+				if (node.contains(el) || el.contains(node)) continue;
+				const st = window.getComputedStyle(node);
+				if (st.position !== "fixed" && st.position !== "sticky") continue;
+				const r = node.getBoundingClientRect();
+				if (r.width <= 0 || r.height <= 0) continue;
+				// Only bottom-docked bars act as bottom occluders
+				if (r.top >= vpH * 0.65) {
+					fixedOccluders.push({
+						label: `${node.tagName.toLowerCase()}[data-testid="${node.getAttribute("data-testid") ?? ""}"]`,
+						rect: toRect(r),
+					});
+				}
+			}
+
+			return {
+				elementRect: toRect(rect),
+				ancestors,
+				fixedOccluders,
+			};
+		},
+		{ sel: selector, vpH: viewportHeight },
+	);
+}
+
+// Synthetic lake price scale triggers the offline L1 intraday TCA calibration guard (422)
+// documented in tests/system/fixtures/n3_v15_workbench_app.py:1291.
+function isExpectedOfflineTca422(line: string): boolean {
+	return line.includes("status of 422");
+}
+
+test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Contrast & Self-Test Gates", () => {
+	test("1. C5.1 & C5.2: 68 base screens (17 routes x Mist/Carbon x 1366x768 & 1536x920) pass hygiene, jargon/UTC purge, scroll ratios, clip bounds, Axe AA, and <=45% <=12px typography", async ({
 		page,
 	}) => {
-		test.setTimeout(180_000);
+		test.setTimeout(300_000);
 		const browserErrors = captureBrowserErrors(page);
 		const httpFailures: string[] = [];
 		page.on("response", (response) => {
@@ -19,31 +165,16 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 			}
 		});
 
-		await page.setViewportSize({ width: 1366, height: 768 });
+		expect(routeManifest.productRoutes).toHaveLength(17);
 
-		// 1. Instrument chart 1366x768 geometry: compact 2-row toolbar (<= 96px) & ChartCockpit >= 500px
+		// Verify 4 distinct computed surface elevation tokens in both Mist and Carbon
+		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&observeDate=2026-06-05`, {
 			waitUntil: "networkidle",
 		});
-		await expect(page.getByText("内部 ID")).toHaveCount(0);
-		const toolbarBox = await page.getByTestId("instrument-chart-two-row-toolbar").boundingBox();
-		expect(toolbarBox).not.toBeNull();
-		expect(toolbarBox!.height, "instrument chart 2-row toolbar compact height").toBeLessThanOrEqual(96);
-		const chartRegion = page
-			.locator('[data-testid="chart-cockpit"], [data-chart-interaction-contract^="instrument-candles-"]')
-			.first();
-		await expect(chartRegion).toBeVisible();
-		const chartBox = await chartRegion.boundingBox();
-		expect(chartBox).not.toBeNull();
-		expect(chartBox!.height).toBeGreaterThanOrEqual(500);
-
-		// 2. Verify 4 distinct computed surface elevation tokens in both Mist and Carbon
-		for (const theme of ["mist", "carbon"] as const) {
-			await page.evaluate((nextTheme) => {
-				document.documentElement.setAttribute("data-theme", nextTheme);
-			}, theme);
-			const surfaceValues = await page.evaluate(() => {
-				const styles = window.getComputedStyle(document.documentElement);
+		for (const theme of THEMES) {
+			await applyThemeAndSettle(page, theme);
+			const distinctCount = await page.evaluate(() => {
 				const probe = (varName: string) => {
 					const el = document.createElement("div");
 					el.style.backgroundColor = `var(${varName})`;
@@ -56,115 +187,715 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 					document.documentElement.getAttribute("data-theme") === "carbon"
 						? ["--surface-app", "--surface-panel-base", "--surface-panel-elevated", "--surface-overlay"]
 						: ["--surface-canvas", "--surface-app", "--surface-panel-base", "--surface-panel-elevated"];
-				return names.map((name) => ({ name, raw: styles.getPropertyValue(name).trim(), rgb: probe(name) }));
+				return new Set(names.map(probe)).size;
 			});
-			const distinctRgb = new Set(surfaceValues.map((s) => s.rgb));
-			expect(distinctRgb.size, `theme=${theme} computed distinct surfaces`).toBe(4);
+			expect(distinctCount, `theme=${theme} distinct surface elevations`).toBe(4);
 		}
-		await page.evaluate(() => {
-			document.documentElement.setAttribute("data-theme", "mist");
-		});
+		await applyThemeAndSettle(page, "mist");
 
-		// 3. Full 17-route visual craft & DOM hygiene sweep from single-source route-manifest.json
-		expect(routeManifest.productRoutes).toHaveLength(17);
-		for (const route of routeManifest.productRoutes) {
-			await page.goto(`${webOrigin}${route.e2ePath}`, { waitUntil: "networkidle" });
-			await expect(page.locator("#root"), `route ${route.id} rendered`).not.toBeEmpty();
-			await expect(page.getByText("Not Found"), `route ${route.id} not 404`).toHaveCount(0);
+		const typoTotals = new Map<
+			string,
+			{ small: number; total: number; perRoute: Array<{ route: string; small: number; total: number; ratio: number }> }
+		>();
+		for (const vp of VIEWPORTS) {
+			for (const theme of THEMES) {
+				typoTotals.set(`${theme}@${vp.label}`, { small: 0, total: 0, perRoute: [] });
+			}
+		}
 
-			const craftAudit = await page.evaluate(() => {
-				const visible = (el: Element) => {
-					const box = el.getBoundingClientRect();
-					return box.width > 1 && box.height > 1;
-				};
-				const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")]
-					.filter(visible)
-					.map((el) => Number(el.tagName[1]));
-				const h1Count = headings.filter((lvl) => lvl === 1).length;
-				const skippedHeading = headings.some((lvl, idx) => lvl > (headings[idx - 1] ?? 0) + 1);
-				const overflowPx = document.documentElement.scrollWidth - window.innerWidth;
+		let measuredScreens = 0;
 
-				const main = document.querySelector("main") ?? document.body;
-				const nativeDateInputs = [...main.querySelectorAll('input[type="date"]')].filter(visible).length;
-				const nativeCheckboxes = [...main.querySelectorAll('input[type="checkbox"]')].filter(visible).length;
+		for (const vp of VIEWPORTS) {
+			await page.setViewportSize({ width: vp.width, height: vp.height });
+			const viewportMaxBottom = vp.height - 28 - 4; // 736 @ 768h, 888 @ 920h
 
-				// Detect nested rounded cards (rounded >= 6px with visible border nested inside another rounded bordered card)
-				const isRoundedCard = (el: Element) => {
-					const style = window.getComputedStyle(el);
-					const radius = Number.parseFloat(style.borderTopLeftRadius || "0");
-					const borderW = Number.parseFloat(style.borderTopWidth || "0");
-					const box = el.getBoundingClientRect();
-					return radius >= 6 && borderW >= 1 && box.width >= 160 && box.height >= 80;
-				};
-				let nestedRoundedCards = 0;
-				const candidates = [...main.querySelectorAll("section, article, div")].filter(isRoundedCard);
-				for (const el of candidates) {
-					let parent = el.parentElement;
-					while (parent && parent !== main) {
-						if (isRoundedCard(parent)) {
-							nestedRoundedCards += 1;
-							break;
-						}
-						parent = parent.parentElement;
+			for (const route of routeManifest.productRoutes) {
+				await page.goto(`${webOrigin}${route.e2ePath}`, { waitUntil: "networkidle" });
+				await expect(page.locator("#root"), `route ${route.id} @ ${vp.label} rendered`).not.toBeEmpty();
+				await expect(page.getByText("Not Found"), `route ${route.id} @ ${vp.label} not 404`).toHaveCount(0);
+
+				for (const theme of THEMES) {
+					await applyThemeAndSettle(page, theme);
+					const audit = await page.evaluate(runDomVisualCraftAudit, viewportMaxBottom);
+					measuredScreens += 1;
+
+					const tag = `${route.id} [${theme} ${vp.label}]`;
+					expect(audit.h1Count, `${tag} single visible h1`).toBe(1);
+					expect(audit.skippedHeading, `${tag} heading levels ${audit.headings.join(",")}`).toBe(false);
+					expect(audit.overflowPx, `${tag} zero horizontal overflow`).toBeLessThanOrEqual(2);
+					expect(audit.nativeDateInputs, `${tag} zero native date inputs`).toBe(0);
+					expect(audit.nativeCheckboxes, `${tag} zero native checkboxes`).toBe(0);
+					expect(audit.nestedRoundedCards, `${tag} zero nested rounded cards`).toBe(0);
+					expect(audit.jargonHits, `${tag} zero banned engineering jargon`).toEqual([]);
+					expect(audit.rawEnumHits, `${tag} zero raw backend enum leaks`).toEqual([]);
+					expect(audit.rawUtcHits, `${tag} zero raw UTC timestamps`).toEqual([]);
+					if (audit.minFigureFontPx !== null) {
+						expect(audit.minFigureFontPx, `${tag} hero .ditto-figure >= 28px`).toBeGreaterThanOrEqual(28);
 					}
+
+					if (route.id === "/system") {
+						expect(
+							audit.maxPrimaryPanelRatio,
+							`${tag} /system inner scroll ratio (${JSON.stringify(audit.scrollPanels)})`,
+						).toBeLessThanOrEqual(1.25);
+					}
+					if (route.id === "/system/settings") {
+						await expect(
+							page.getByTestId("settings-live-corner-preview"),
+							`${tag} right preview visible`,
+						).toBeVisible();
+					}
+
+					const bucket = typoTotals.get(`${theme}@${vp.label}`);
+					if (!bucket) throw new Error(`Missing typography bucket for ${theme}@${vp.label}`);
+					bucket.small += audit.typography.smallCount;
+					bucket.total += audit.typography.totalCount;
+					bucket.perRoute.push({
+						route: route.id,
+						small: audit.typography.smallCount,
+						total: audit.typography.totalCount,
+						ratio: audit.typography.ratio,
+					});
 				}
 
-				const scrollRatio = document.documentElement.scrollHeight / Math.max(window.innerHeight, 1);
-				const figures = [...main.querySelectorAll(".ditto-figure")].filter(visible);
-				const minFigureFontPx =
-					figures.length > 0
-						? Math.min(...figures.map((el) => Number.parseFloat(window.getComputedStyle(el).fontSize || "0")))
-						: null;
-				const bodyText = main.textContent ?? "";
-				const rawEnumLeak = /\b(?:not_initialized|circuit_open|missing_expected_session)\b/.test(bodyText);
+				// Run Axe WCAG 2.2 AA on both themes at BOTH 1366x768 and 1536x920 (all 68 base screens)
+				await expectNoSeriousA11yBothThemes(page);
 
-				return {
-					h1Count,
-					skippedHeading,
-					headings,
-					overflowPx,
-					nativeDateInputs,
-					nativeCheckboxes,
-					nestedRoundedCards,
-					scrollRatio,
-					minFigureFontPx,
-					rawEnumLeak,
-				};
-			});
-
-			expect(craftAudit.h1Count, `${route.id} single visible h1`).toBe(1);
-			expect(craftAudit.skippedHeading, `${route.id} heading levels ${craftAudit.headings.join(",")}`).toBe(false);
-			expect(craftAudit.overflowPx, `${route.id} zero horizontal overflow`).toBeLessThanOrEqual(2);
-			expect(craftAudit.nativeDateInputs, `${route.id} zero native date inputs`).toBe(0);
-			expect(craftAudit.nativeCheckboxes, `${route.id} zero native checkboxes`).toBe(0);
-			expect(craftAudit.nestedRoundedCards, `${route.id} zero nested rounded cards`).toBe(0);
-			expect(craftAudit.rawEnumLeak, `${route.id} zero raw backend enum leak`).toBe(false);
-			if (craftAudit.minFigureFontPx !== null) {
-				expect(craftAudit.minFigureFontPx, `${route.id} hero .ditto-figure >= 28px`).toBeGreaterThanOrEqual(28);
+				// Screener row 1 y <= 145px check at 1366x768 with populated 2026-06-05 snapshot (no silent skip)
+				if (route.id === "/markets/screener" && vp.label === "1366x768") {
+					await page.getByLabel("选股观察日").fill("2026-06-05");
+					await page.getByLabel("选股观察日").blur();
+					const firstRow = page.getByTestId("ditto-table-row").first();
+					await expect(firstRow, "/markets/screener first row MUST be visible").toBeVisible();
+					const rowBox = await firstRow.boundingBox();
+					expect(rowBox, "/markets/screener first row bounding box").not.toBeNull();
+					expect(rowBox!.y, "/markets/screener first row y <= 145px").toBeLessThanOrEqual(145);
+				}
 			}
-
-			if (route.id === "/system") {
-				expect(craftAudit.scrollRatio, "/system default overview single-screen height ratio").toBeLessThanOrEqual(1.25);
-			}
-			if (route.id === "/system/settings") {
-				await expect(
-					page.getByTestId("settings-live-corner-preview"),
-					"/system/settings right live preview immediately visible",
-				).toBeVisible();
-			}
-
-			await expectNoSeriousA11yBothThemes(page);
 		}
 
-		// 4. Historical QueryClock 2px amber horizon rule visible when stepping back
-		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
-		await page.getByTestId("query-clock-pill").click();
-		await page.getByTestId("query-clock-step-prev").click();
-		await expect(page.getByTestId("query-clock-time-travel-banner")).toBeVisible();
-		await page.keyboard.press("Escape");
-		await page.getByTestId("query-clock-banner-return-live").click();
+		expect(measuredScreens, "68 base screens measured").toBe(68);
 
-		expect(httpFailures, "0 HTTP >= 400 across all 17 routes").toEqual([]);
-		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+		// Report ALL 17 per-route deduplicated <= 12px typography counts per (theme, viewport) group
+		for (const [key, bucket] of typoTotals.entries()) {
+			const groupRatio = bucket.total > 0 ? bucket.small / bucket.total : 0;
+			const allRoutesSummary = [...bucket.perRoute]
+				.sort((a, b) => b.small - a.small)
+				.map((r) => `${r.route}:${r.small}/${r.total}`)
+				.join(", ");
+			console.info(
+				`[C5-typo] ${key}: ${bucket.small}/${bucket.total} = ${(groupRatio * 100).toFixed(1)}% (${allRoutesSummary})`,
+			);
+			expect(
+				groupRatio,
+				`C5.2 <=12px ratio for ${key}: ${bucket.small}/${bucket.total} = ${(groupRatio * 100).toFixed(1)}% (${allRoutesSummary})`,
+			).toBeLessThanOrEqual(0.45);
+		}
+
+		expect(httpFailures, "0 HTTP >= 400 across all 68 base screens").toEqual([]);
+		expect(browserErrors.filter((line) => !isExpectedOfflineTca422(line))).toEqual([]);
+	});
+
+	test("2. C5.1, C5.2 & C5.4: stateful core frames, real clip-chain bounds, inner scroll ratios, Canvas price-tag pill contrast >=4.5:1, and real DOM/API domain honesty", async ({
+		page,
+	}) => {
+		test.setTimeout(180_000);
+		const browserErrors = captureBrowserErrors(page);
+		const httpFailures: string[] = [];
+		page.on("response", (response) => {
+			if (response.status() >= 400) {
+				const path = new URL(response.url()).pathname;
+				if (response.status() === 422 && path.includes("intraday-tca")) return;
+				httpFailures.push(`${response.status()} ${path}`);
+			}
+		});
+
+		// A. /instruments/100001 chart geometry + 4-edge/occluder clip chain at both viewports + real pill interior contrast
+		const chartSelector = `[data-chart-interaction-contract="instrument-candles-${MAOTAI_ID}"]`;
+		for (const vp of VIEWPORTS) {
+			await page.setViewportSize({ width: vp.width, height: vp.height });
+			await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05`, {
+				waitUntil: "networkidle",
+			});
+			const maxBottom = vp.height - 28 - 4;
+			const clipReport = await collectClipState(page, chartSelector, vp.height);
+			expect(clipReport, `chart clipReport @ ${vp.label}`).not.toBeNull();
+			const chartClip = evaluateClipChain({
+				elementRect: clipReport!.elementRect,
+				clipAncestors: clipReport!.ancestors,
+				viewportMaxBottom: maxBottom,
+				viewportBounds: { minTop: 44, minLeft: 0, maxRight: vp.width, maxBottom },
+				fixedOccluders: clipReport!.fixedOccluders,
+			});
+			expect(chartClip.ok, `chart clip-chain @ ${vp.label}: ${chartClip.reason}`).toBe(true);
+		}
+
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05`, {
+			waitUntil: "networkidle",
+		});
+		await expect(page.getByText("内部 ID")).toHaveCount(0);
+		const toolbarBox = await page.getByTestId("instrument-chart-two-row-toolbar").boundingBox();
+		expect(toolbarBox).not.toBeNull();
+		expect(toolbarBox!.height, "chart 2-row toolbar height <= 96px").toBeLessThanOrEqual(96);
+
+		const chartHost = page.locator(chartSelector);
+		await expect(chartHost).toBeVisible();
+		const hostBox = await chartHost.boundingBox();
+		expect(hostBox).not.toBeNull();
+		expect(hostBox!.y, "chart host starts at y <= 175px at 1366x768").toBeLessThanOrEqual(175);
+		expect(hostBox!.height, "chart host height >= 500px").toBeGreaterThanOrEqual(500);
+
+		// Sample native-resolution Canvas right price-scale & top overlay pill strips (zero width>120 drop, zero stretching)
+		for (const theme of THEMES) {
+			await applyThemeAndSettle(page, theme);
+			const stripSamples = await page.evaluate((sel) => {
+				const host = document.querySelector(sel);
+				if (!host) return null;
+				const hostRect = host.getBoundingClientRect();
+				const dpr = window.devicePixelRatio || 1;
+				const probe = document.createElement("div");
+				const rawBg = window.getComputedStyle(document.documentElement).getPropertyValue("--chart-bg").trim();
+				probe.style.backgroundColor = rawBg || "rgb(255,255,255)";
+				document.body.appendChild(probe);
+				const resolvedBg = window.getComputedStyle(probe).backgroundColor;
+				probe.remove();
+				const rgbMatch = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(resolvedBg);
+				const bgTuple: [number, number, number] = rgbMatch
+					? [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])]
+					: [255, 255, 255];
+
+				// Group canvases by exact matching CSS rect (so layered overlays stay 1:1 native resolution)
+				const groups: Array<{ rect: DOMRect; canvases: HTMLCanvasElement[] }> = [];
+				for (const c of host.querySelectorAll("canvas")) {
+					if (c.width < 16 || c.height < 16) continue;
+					const r = c.getBoundingClientRect();
+					if (r.width < 20 || r.height < 100) continue;
+					const existing = groups.find(
+						(g) =>
+							Math.abs(g.rect.left - r.left) < 2 &&
+							Math.abs(g.rect.top - r.top) < 2 &&
+							Math.abs(g.rect.width - r.width) < 2 &&
+							Math.abs(g.rect.height - r.height) < 2,
+					);
+					if (existing) existing.canvases.push(c);
+					else groups.push({ rect: r, canvases: [c] });
+				}
+
+				const samples: Array<{
+					label: string;
+					width: number;
+					height: number;
+					dpr: number;
+					bg: [number, number, number];
+					data: number[];
+				}> = [];
+
+				for (const group of groups) {
+					const isRightPriceScale =
+						group.rect.left >= hostRect.left + hostRect.width * 0.65 &&
+						group.rect.width >= 35 &&
+						group.rect.width <= 140 &&
+						group.rect.height >= 120;
+					const isMainPane = group.rect.width >= hostRect.width * 0.5 && group.rect.height >= 150;
+					if (!isRightPriceScale && !isMainPane) continue;
+
+					// Sort canvases cleanly at their native pixel size; take highest-z overlay alone for main pane
+					// so candles/gridlines don't pollute pill segmentation, and composite all layers for price scale.
+					const targetCanvas = group.canvases[group.canvases.length - 1];
+					if (!targetCanvas) continue;
+					const off = document.createElement("canvas");
+					off.width = targetCanvas.width;
+					off.height = targetCanvas.height;
+					const ctx = off.getContext("2d");
+					if (!ctx) continue;
+					ctx.fillStyle = resolvedBg;
+					ctx.fillRect(0, 0, off.width, off.height);
+					if (isRightPriceScale) {
+						for (const c of group.canvases) {
+							ctx.drawImage(c, 0, 0);
+						}
+						const img = ctx.getImageData(0, 0, off.width, off.height);
+						samples.push({
+							label: "right-price-scale",
+							width: off.width,
+							height: off.height,
+							dpr,
+							bg: bgTuple,
+							data: Array.from(img.data),
+						});
+					} else {
+						// Main-pane top overlay layer holds CollisionPriceLabelsOverlay pills on right margin
+						ctx.drawImage(targetCanvas, 0, 0);
+						const stripW = Math.min(off.width, Math.round(180 * dpr));
+						const stripX = Math.max(0, off.width - stripW);
+						const img = ctx.getImageData(stripX, 0, stripW, off.height);
+						samples.push({
+							label: "main-pane-overlay-right",
+							width: stripW,
+							height: off.height,
+							dpr,
+							bg: bgTuple,
+							data: Array.from(img.data),
+						});
+					}
+				}
+				return samples;
+			}, chartSelector);
+
+			expect(stripSamples, `${theme} chart canvas strips extracted`).not.toBeNull();
+			expect(stripSamples!.length, `${theme} at least one price-tag strip`).toBeGreaterThanOrEqual(1);
+
+			let totalPillsChecked = 0;
+			const pillFailures: string[] = [];
+			for (const sample of stripSamples!) {
+				const report = auditPriceTagStripPills(sample.data, sample.width, sample.height, {
+					dpr: sample.dpr,
+					compositedOverBg: sample.bg,
+					threshold: 4.5,
+					minContrastPixels: 8,
+				});
+				console.info(
+					`[C5-canvas] ${theme}/${sample.label}: ${report.reason} (detected=${report.pillsDetected}, checked=${report.pillsChecked})`,
+				);
+				if (report.pillsChecked > 0) {
+					totalPillsChecked += report.pillsChecked;
+					if (!report.passed) {
+						pillFailures.push(`${sample.label}: ${report.reason}`);
+					}
+				}
+			}
+			expect(totalPillsChecked, `${theme} at least one real price-tag pill verified`).toBeGreaterThanOrEqual(1);
+			expect(pillFailures, `${theme} every detected price-tag pill passes >=4.5:1`).toEqual([]);
+		}
+		await applyThemeAndSettle(page, "mist");
+
+		// ETF precision check (3 decimals for 0.001 tick)
+		await page.goto(`${webOrigin}/instruments/${QDII_ETF_ID}?tab=chart`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("instrument-meta-price")).toContainText(/\.\d{3}/);
+
+		// B. /portfolio/signals verify mode inner-panel scroll ratio <= 1.20
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		const signalsAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		expect(
+			signalsAudit.maxPrimaryPanelRatio,
+			`/portfolio/signals verify inner scroll ratio (${JSON.stringify(signalsAudit.scrollPanels)})`,
+		).toBeLessThanOrEqual(1.2);
+
+		// C. /portfolio/accounts manual positions first row y <= 380px (no silent skip)
+		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
+			waitUntil: "networkidle",
+		});
+		const acctRow = page.getByTestId("ditto-table-row").first();
+		await expect(acctRow, "/portfolio/accounts first holding row MUST be visible").toBeVisible();
+		const acctRowBox = await acctRow.boundingBox();
+		expect(acctRowBox, "/portfolio/accounts first holding row bounding box").not.toBeNull();
+		expect(acctRowBox!.y, "/portfolio/accounts first holding row y <= 380px").toBeLessThanOrEqual(380);
+
+		// D. /portfolio/risk valid plan starting-cash honesty (real API + real rendered DOM!) + missing plan_id fail-closed
+		const riskRes = await page.request.get(
+			`${apiOrigin}/api/v1/portfolio/risk/overview?account_id=manual-n3-primary&as_of_date=2026-06-05`,
+			{ headers: API_HEADERS },
+		);
+		expect(riskRes.ok(), "risk overview API returns 2xx").toBe(true);
+		const riskEnvelope: unknown = await riskRes.json();
+		if (!isRecord(riskEnvelope)) throw new Error("Expected risk overview JSON object");
+		const riskData = readRecord(riskEnvelope, "data");
+		const availableCash = readFiniteNumber(riskData, "available_cash_cny");
+		const totalEquity = readFiniteNumber(riskData, "total_equity");
+
+		// Cross-check positionMarketValue independently from the Manual ledger snapshot endpoint
+		const ledgerRes = await page.request.get(
+			`${apiOrigin}/api/v1/portfolio/accounts/manual-n3-primary/ledger?as_of_date=2026-06-05`,
+			{ headers: API_HEADERS },
+		);
+		expect(ledgerRes.ok(), "ledger snapshot API returns 2xx").toBe(true);
+		const ledgerEnvelope: unknown = await ledgerRes.json();
+		if (!isRecord(ledgerEnvelope)) throw new Error("Expected ledger JSON object");
+		const ledgerData = readRecord(ledgerEnvelope, "data");
+		const ledgerSnap = readRecord(ledgerData, "snapshot");
+		const ledgerPositions = ledgerSnap["positions"];
+		if (!Array.isArray(ledgerPositions)) throw new Error("Expected snapshot.positions array");
+		const independentPosValue = ledgerPositions.reduce<number>((sum, pos) => {
+			if (!isRecord(pos)) throw new Error("Invalid ledger position row");
+			return sum + readFiniteDecimal(pos, "market_value");
+		}, 0);
+
+		await page.goto(
+			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-n3-exit-700&as_of_date=2026-06-05`,
+			{ waitUntil: "networkidle" },
+		);
+		const startingCashNode = page.getByTestId("risk-starting-cash-basis");
+		await expect(startingCashNode, "valid plan starting cash basis rendered").toBeVisible();
+		const displayedStartingCash = parseCurrencyFromText(await startingCashNode.innerText());
+		const cashCheck = validateStartingCashHonesty({
+			availableCash,
+			positionMarketValue: independentPosValue,
+			totalEquity,
+			displayedStartingCash,
+			tolerance: 1,
+		});
+		expect(cashCheck.passed, cashCheck.reason).toBe(true);
+
+		const validPlanMissingAlert = await page.getByTestId("risk-missing-explicit-plan").isVisible();
+		const pressedValidChips = await page.locator('[data-testid="risk-same-origin-section"] button[aria-pressed="true"]').allInnerTexts();
+		const validPlanFocused = pressedValidChips.some((txt) => txt.includes("100001")) ? "plan-n3-exit-700" : null;
+		const validIdentityCheck = validateExplicitPlanIdentity({
+			requestedPlanId: "plan-n3-exit-700",
+			activePlanIds: ["plan-n3-exit-700", "plan-n3-buy-smic"],
+			focusedPlanId: validPlanFocused,
+			missingPlanAlertVisible: validPlanMissingAlert,
+		});
+		expect(validIdentityCheck.passed, validIdentityCheck.reason).toBe(true);
+
+		// Stale/missing plan_id: inspect real DOM to ensure same-origin plan section did NOT fall back
+		await page.goto(`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-missing-c5`, {
+			waitUntil: "networkidle",
+		});
+		const missingAlertVisible = await page.getByTestId("risk-missing-explicit-plan").isVisible();
+		const fallbackSectionCount = await page.getByTestId("risk-same-origin-section").count();
+		const identityCheck = validateExplicitPlanIdentity({
+			requestedPlanId: "plan-missing-c5",
+			activePlanIds: ["plan-n3-exit-700", "plan-n3-buy-smic"],
+			focusedPlanId: fallbackSectionCount > 0 ? "dom-fallback-rendered" : null,
+			missingPlanAlertVisible: missingAlertVisible,
+		});
+		expect(identityCheck.passed, identityCheck.reason).toBe(true);
+		const riskAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		expect(
+			riskAudit.maxPrimaryPanelRatio,
+			`/portfolio/risk inner scroll ratio (${JSON.stringify(riskAudit.scrollPanels)})`,
+		).toBeLessThanOrEqual(1.25);
+
+		// E. /research/factors post-eval collapsed 56px summary bar + primary scroll ratio <= 1.25 + bottom chart <= 736px
+		await page.goto(`${webOrigin}/research/factors`, { waitUntil: "networkidle" });
+		await page.getByLabel("评估起始日").fill("2025-11-03");
+		await page.getByLabel("评估截止日").fill("2026-06-05");
+		await page.getByTestId("factor-eval-run").click();
+		const summaryBar = page.getByTestId("factor-collapsed-summary-bar");
+		await expect(summaryBar).toBeVisible({ timeout: 25_000 });
+		const summaryBox = await summaryBar.boundingBox();
+		expect(summaryBox!.height, "factor collapsed summary bar <= 60px").toBeLessThanOrEqual(60);
+		const factorAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		expect(
+			factorAudit.maxPrimaryPanelRatio,
+			`/research/factors post-eval primary scroll ratio (${JSON.stringify(factorAudit.scrollPanels)})`,
+		).toBeLessThanOrEqual(1.25);
+		const decayClip = await collectClipState(page, '[data-testid="factor-horizon-decay-zero-bars"]', 768);
+		expect(decayClip, "factor decay bars present").not.toBeNull();
+		const decayClipRes = evaluateClipChain({
+			elementRect: decayClip!.elementRect,
+			clipAncestors: decayClip!.ancestors,
+			viewportMaxBottom: 736,
+			viewportBounds: { minTop: 44, minLeft: 0, maxRight: 1366, maxBottom: 736 },
+			fixedOccluders: decayClip!.fixedOccluders,
+		});
+		expect(decayClipRes.ok, `factor decay chart clip-chain: ${decayClipRes.reason}`).toBe(true);
+
+		// Strategy study scope 3/3 -> 2/3 honesty check using real API data + real DOM badge text
+		const studyRes = await page.request.get(`${apiOrigin}/api/v1/research/study-drafts/study-n3-crash-3of3`, {
+			headers: API_HEADERS,
+		});
+		expect(studyRes.ok(), "study draft API returns 2xx").toBe(true);
+		const studyEnv: unknown = await studyRes.json();
+		if (!isRecord(studyEnv)) throw new Error("Expected study draft JSON object");
+		const studyData = readRecord(studyEnv, "data");
+		const scopeEval = readRecord(studyData, "scope_evaluation");
+		const snapshot = readRecord(studyData, "origin_snapshot");
+		const totalMonths = readFiniteNumber(scopeEval, "total_month_count");
+		const eligibleMonths = readFiniteNumber(scopeEval, "eligible_regime_month_count");
+		const rawObs = snapshot["monthly_observations"];
+		if (!Array.isArray(rawObs)) throw new Error("Expected monthly_observations array");
+		const calibratedIcs: Array<number | null> = rawObs.map((row) => {
+			if (!isRecord(row)) throw new Error("Invalid monthly observation row");
+			const ic = row["raw_ic"];
+			if (ic === null) return null;
+			if (typeof ic !== "number") {
+				throw new Error(`Expected numeric or null raw_ic, got ${String(ic)}`);
+			}
+			return ic;
+		});
+
+		await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=study-n3-crash-3of3`, {
+			waitUntil: "networkidle",
+		});
+		await page.getByTestId("study-scope-toggle-failed_only").click();
+		const badgeNode = page.getByTestId("study-scope-ratio-badge");
+		await expect(badgeNode).toHaveText(/^\s*2\s*\/\s*3\s*$/);
+		const badgeMatch = /^(\d+)\s*\/\s*(\d+)$/.exec((await badgeNode.innerText()).trim());
+		expect(badgeMatch, "anchored N / M badge format").not.toBeNull();
+		const studyHonesty = validateStudyScopeHonesty({
+			totalMonths,
+			eligibleMonths,
+			monthlyCalibratedIcs: calibratedIcs,
+			scope: "failed_only",
+			displayedNumerator: Number(badgeMatch![1]),
+			displayedDenominator: Number(badgeMatch![2]),
+		});
+		expect(studyHonesty.passed, studyHonesty.reason).toBe(true);
+
+		// F. /portfolio/review (!isComparable shows Brinson directly AND inner scroll ratio <= 1.30)
+		await page.goto(
+			`${webOrigin}/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,
+			{ waitUntil: "networkidle" },
+		);
+		await expect(page.getByTestId("brinson-attribution-chart")).toBeVisible();
+		const reviewAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		expect(
+			reviewAudit.maxPrimaryPanelRatio,
+			`/portfolio/review inner scroll ratio (${JSON.stringify(reviewAudit.scrollPanels)})`,
+		).toBeLessThanOrEqual(1.3);
+
+		expect(httpFailures, "0 unexpected HTTP >= 400 in Test 2").toEqual([]);
+		expect(browserErrors.filter((line) => !isExpectedOfflineTca422(line))).toEqual([]);
+	});
+
+	test("3. C5.3: 5 single-fault gate self-tests catch each injected defect and pass positive controls", async ({
+		page,
+	}) => {
+		const fillRect = (
+			buf: Uint8ClampedArray,
+			w: number,
+			x0: number,
+			y0: number,
+			rw: number,
+			rh: number,
+			color: [number, number, number],
+		) => {
+			for (let y = y0; y < y0 + rh; y += 1) {
+				for (let x = x0; x < x0 + rw; x += 1) {
+					const idx = (y * w + x) * 4;
+					buf[idx] = color[0];
+					buf[idx + 1] = color[1];
+					buf[idx + 2] = color[2];
+					buf[idx + 3] = 255;
+				}
+			}
+		};
+		const strokeRect = (
+			buf: Uint8ClampedArray,
+			w: number,
+			x0: number,
+			y0: number,
+			rw: number,
+			rh: number,
+			color: [number, number, number],
+		) => {
+			fillRect(buf, w, x0, y0, rw, 1, color);
+			fillRect(buf, w, x0, y0 + rh - 1, rw, 1, color);
+			fillRect(buf, w, x0, y0, 1, rh, color);
+			fillRect(buf, w, x0 + rw - 1, y0, 1, rh, color);
+		};
+
+		// Fault 1a/1b: Direct single-pill same-color check (Carbon & Mist) vs high-contrast control
+		const makeSolidBitmap = (w: number, h: number, bg: [number, number, number], glyph?: [number, number, number]) => {
+			const buf = new Uint8ClampedArray(w * h * 4);
+			fillRect(buf, w, 0, 0, w, h, bg);
+			if (glyph) fillRect(buf, w, 15, 10, 25, 5, glyph);
+			return buf;
+		};
+		const faultCarbonTag = analyzePriceTagImageContrast(makeSolidBitmap(60, 24, [19, 19, 21]), 60, 24);
+		expect(faultCarbonTag.passed, "fault 1a (carbon same-color) MUST fail").toBe(false);
+		expect(faultCarbonTag.reason).toContain("same-color");
+		const faultMistTag = analyzePriceTagImageContrast(makeSolidBitmap(60, 24, [252, 252, 253]), 60, 24);
+		expect(faultMistTag.passed, "fault 1b (mist same-color) MUST fail").toBe(false);
+		const controlTag = analyzePriceTagImageContrast(
+			makeSolidBitmap(60, 24, [19, 19, 21], [235, 236, 240]),
+			60,
+			24,
+		);
+		expect(controlTag.passed, "positive control (high-contrast tag) MUST pass").toBe(true);
+		expect(controlTag.contrastingPixels).toBeGreaterThanOrEqual(8);
+
+		// Fault 1c: Composite strip containing bright axis tick digits PLUS invisible same-color solid & outlined pills
+		const stripW = 120;
+		const stripH = 160;
+		const makeStrip = (solidGlyph: [number, number, number], outlinedGlyph: [number, number, number]) => {
+			const buf = new Uint8ClampedArray(stripW * stripH * 4);
+			fillRect(buf, stripW, 0, 0, stripW, stripH, [19, 19, 21]);
+			// Bright unrelated axis tick mark at top
+			fillRect(buf, stripW, 75, 12, 30, 6, [235, 236, 240]);
+			// Solid blue pill
+			fillRect(buf, stripW, 20, 40, 84, 22, [37, 99, 235]);
+			fillRect(buf, stripW, 30, 48, 40, 5, solidGlyph);
+			// Outlined amber pill with dark interior
+			fillRect(buf, stripW, 20, 80, 84, 22, [19, 19, 21]);
+			strokeRect(buf, stripW, 20, 80, 84, 22, [245, 158, 11]);
+			fillRect(buf, stripW, 30, 88, 40, 5, outlinedGlyph);
+			return buf;
+		};
+		const faultStripSolid = auditPriceTagStripPills(makeStrip([37, 99, 235], [235, 236, 240]), stripW, stripH);
+		expect(faultStripSolid.passed, "fault 1c-solid (invisible solid pill despite bright axis tick) MUST fail").toBe(
+			false,
+		);
+		const faultStripOutlined = auditPriceTagStripPills(makeStrip([255, 255, 255], [19, 19, 21]), stripW, stripH);
+		expect(
+			faultStripOutlined.passed,
+			"fault 1c-outlined (invisible outlined pill despite bright border & tick) MUST fail",
+		).toBe(false);
+		const controlStrip = auditPriceTagStripPills(makeStrip([255, 255, 255], [235, 236, 240]), stripW, stripH);
+		expect(controlStrip.passed, `positive control strip MUST pass: ${controlStrip.reason}`).toBe(true);
+		expect(controlStrip.pillsChecked).toBe(2);
+
+		// Fault 2: 704px overflow:hidden ancestor clipping a 712px time-axis element (reading real computed overflowY)
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.setContent(`
+			<div id="outer-clip" style="position:fixed;top:0;left:0;width:800px;height:704px;overflow:hidden;">
+				<div id="axis" style="position:absolute;top:690px;left:0;width:800px;height:22px;">15:00</div>
+			</div>
+		`);
+		const injectedClip = await page.evaluate(() => {
+			const outerEl = document.getElementById("outer-clip");
+			const axisEl = document.getElementById("axis");
+			if (!outerEl || !axisEl) return null;
+			const outer = outerEl.getBoundingClientRect();
+			const axis = axisEl.getBoundingClientRect();
+			const st = window.getComputedStyle(outerEl);
+			return {
+				overflowY: st.overflowY,
+				overflowX: st.overflowX,
+				outer: {
+					top: outer.top,
+					left: outer.left,
+					right: outer.right,
+					bottom: outer.bottom,
+					width: outer.width,
+					height: outer.height,
+				},
+				axis: {
+					top: axis.top,
+					left: axis.left,
+					right: axis.right,
+					bottom: axis.bottom,
+					width: axis.width,
+					height: axis.height,
+				},
+			};
+		});
+		expect(injectedClip).not.toBeNull();
+		const faultClip = evaluateClipChain({
+			elementRect: injectedClip!.axis,
+			clipAncestors: [
+				{
+					label: "#outer-clip",
+					rect: injectedClip!.outer,
+					overflowY: injectedClip!.overflowY,
+					overflowX: injectedClip!.overflowX,
+				},
+			],
+			viewportMaxBottom: 736,
+		});
+		expect(faultClip.ok, "fault 2 (704px clips 712px) MUST fail").toBe(false);
+		expect(faultClip.culpritAncestor).toBe("#outer-clip");
+		const controlClip = evaluateClipChain({
+			elementRect: injectedClip!.axis,
+			clipAncestors: [
+				{
+					label: "#outer-clip",
+					rect: { ...injectedClip!.outer, bottom: 736, height: 736 },
+					overflowY: injectedClip!.overflowY,
+					overflowX: injectedClip!.overflowX,
+				},
+			],
+			viewportMaxBottom: 736,
+		});
+		expect(controlClip.ok, "positive control (736px contains 712px) MUST pass").toBe(true);
+
+		// Fault 3: 0/2 rewritten as 2/3 denominator lie + non-finite IC guard
+		const faultScope = validateStudyScopeHonesty({
+			totalMonths: 7,
+			eligibleMonths: 2,
+			monthlyCalibratedIcs: [0.02, 0.04],
+			scope: "failed_only",
+			displayedNumerator: 2,
+			displayedDenominator: 3,
+		});
+		expect(faultScope.passed, "fault 3 (0/2 -> 2/3 lie) MUST fail").toBe(false);
+		expect(faultScope.reason).toContain("sample mismatch");
+		expect(
+			validateStudyScopeHonesty({
+				totalMonths: 7,
+				eligibleMonths: 2,
+				monthlyCalibratedIcs: [Number.NaN, 0.04],
+				scope: "failed_only",
+				displayedNumerator: 0,
+				displayedDenominator: 2,
+			}).passed,
+			"fault 3b (NaN calibrated IC) MUST fail",
+		).toBe(false);
+		expect(
+			validateStudyScopeHonesty({
+				totalMonths: 7,
+				eligibleMonths: 2,
+				monthlyCalibratedIcs: [0.02, 0.04],
+				scope: "failed_only",
+				displayedNumerator: 0,
+				displayedDenominator: 2,
+			}).passed,
+		).toBe(true);
+
+		// Fault 4: available_cash_cny overwritten by total_equity + NaN guard
+		const faultCash = validateStartingCashHonesty({
+			availableCash: 85_000,
+			positionMarketValue: 215_000,
+			totalEquity: 300_000,
+			displayedStartingCash: 300_000,
+		});
+		expect(faultCash.passed, "fault 4 (cash overwritten by equity) MUST fail").toBe(false);
+		expect(faultCash.reason).toContain("overwritten by totalEquity");
+		expect(
+			validateStartingCashHonesty({
+				availableCash: 85_000,
+				positionMarketValue: 215_000,
+				totalEquity: 300_000,
+				displayedStartingCash: Number.NaN,
+			}).passed,
+			"fault 4b (NaN starting cash) MUST fail",
+		).toBe(false);
+		expect(
+			validateStartingCashHonesty({
+				availableCash: 0,
+				positionMarketValue: 300_000,
+				totalEquity: 300_000,
+				displayedStartingCash: 0,
+			}).passed,
+			"positive control (true zero cash) MUST pass",
+		).toBe(true);
+
+		// Fault 5: missing/stale plan_id silently selecting activePlans[0] + spurious alert on valid plan
+		const faultPlan = validateExplicitPlanIdentity({
+			requestedPlanId: "plan-expired",
+			activePlanIds: ["plan-a", "plan-b"],
+			focusedPlanId: "plan-a",
+			missingPlanAlertVisible: false,
+		});
+		expect(faultPlan.passed, "fault 5 (stale plan selects first row) MUST fail").toBe(false);
+		expect(faultPlan.reason).toContain("plan identity violation");
+		expect(
+			validateExplicitPlanIdentity({
+				requestedPlanId: "plan-a",
+				activePlanIds: ["plan-a", "plan-b"],
+				focusedPlanId: "plan-a",
+				missingPlanAlertVisible: true,
+			}).passed,
+			"fault 5b (spurious missing alert on valid plan) MUST fail",
+		).toBe(false);
+		expect(
+			validateExplicitPlanIdentity({
+				requestedPlanId: "plan-expired",
+				activePlanIds: ["plan-a", "plan-b"],
+				focusedPlanId: null,
+				missingPlanAlertVisible: true,
+			}).passed,
+		).toBe(true);
+		expect(
+			validateExplicitPlanIdentity({
+				requestedPlanId: null,
+				activePlanIds: ["plan-a"],
+				focusedPlanId: "plan-a",
+				missingPlanAlertVisible: false,
+			}).passed,
+			"positive control (independent scenario) MUST pass",
+		).toBe(true);
 	});
 });

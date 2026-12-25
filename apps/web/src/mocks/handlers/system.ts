@@ -33,7 +33,7 @@ const DEFAULT_ALERT_RULES: AlertRulePreferenceResponse[] = [
 		rule_key: "backup_or_disk_low",
 		tier: "P0",
 		dedup_mode: "cooldown",
-		label: "SQLite 热备失败 / 磁盘低于 2 GiB",
+		label: "本地库热备失败 / 磁盘低于 2 GiB",
 		description: "热备校验失败或可用磁盘空间触发熔断阈值时告警",
 		enabled: true,
 		macos_enabled: true,

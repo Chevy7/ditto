@@ -103,9 +103,9 @@ export function HoldingDecayZeroBars({
 		<section
 			aria-labelledby={headingId}
 			data-testid={testId}
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3"
+			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5"
 		>
-			<header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+			<header className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
 				<h4 id={headingId} className="text-xs font-semibold text-(--text-primary)">
 					{title}
 				</h4>
@@ -119,7 +119,7 @@ export function HoldingDecayZeroBars({
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
 					role={onSelect ? "group" : "img"}
 					aria-label={`${title}（共用零基线比例柱图）`}
-					className="h-44 w-full"
+					className="h-28 w-full"
 				>
 					<title>{title}</title>
 

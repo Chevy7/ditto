@@ -206,10 +206,10 @@ export function FactorResearchQuestionsPanel({
 		<section
 			aria-label="三轴独立控制与 3 条核心研究问题"
 			data-testid="factor-research-questions"
-			className="space-y-3 rounded-(--radius-4) border border-(--border-default) bg-(--surface-panel-base) p-3 text-xs"
+			className="space-y-2 rounded-(--radius-4) border border-(--border-default) bg-(--surface-panel-base) p-2.5 text-xs"
 		>
 			{/* 3-Axis Strict Decoupling Control Bar */}
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2.5">
+			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 				<div className="flex flex-wrap items-center gap-3">
 					{/* Axis 1: Regime Highlight Band */}
 					<fieldset aria-label="轴一：环境高亮色带" className="inline-flex flex-wrap items-center gap-1 border-0 p-0">
@@ -300,14 +300,11 @@ export function FactorResearchQuestionsPanel({
 				</div>
 			</div>
 
-			{/* 3 Inline Research Questions Grid */}
-			<div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+			{/* 3 Inline Research Questions Rows */}
+			<div className="divide-y divide-(--border-subtle)">
 				{/* Q1: Crash Failure Month Localization & Study Draft Save */}
-				<article
-					data-testid="factor-question-crash"
-					className="flex flex-col justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
-				>
-					<div className="space-y-2">
+				<article data-testid="factor-question-crash" className="flex flex-col gap-1.5 py-2">
+					<div className="space-y-1.5">
 						<h4 className="font-semibold text-(--text-primary)">问题 ① · 急跌失效月专项定位</h4>
 						<p className="text-(--text-secondary)">
 							点击定位特定月份观察游标（绝不重置环境色带与验证范围），并可一键落库为策略研究草稿。
@@ -365,10 +362,7 @@ export function FactorResearchQuestionsPanel({
 				</article>
 
 				{/* Q2: Q4/Q5 Inversion Zoom Inset + Difference Bracket (HoldingDecayZeroBars) */}
-				<article
-					data-testid="factor-q4q5-inversion-inset"
-					className="flex flex-col justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
-				>
+				<article data-testid="factor-q4q5-inversion-inset" className="flex flex-col gap-1.5 py-2">
 					{q4Q5Inset ? (
 						<HoldingDecayZeroBars
 							title="问题 ② · Q4 / Q5 倒挂局部放大"
@@ -407,11 +401,8 @@ export function FactorResearchQuestionsPanel({
 				</article>
 
 				{/* Q3: Top-2 Concentration Ablation Toggle */}
-				<article
-					data-testid="factor-question-concentration"
-					className="flex flex-col justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
-				>
-					<div className="space-y-2">
+				<article data-testid="factor-question-concentration" className="flex flex-col gap-1.5 py-2">
+					<div className="space-y-1.5">
 						<h4 className="font-semibold text-(--text-primary)">问题 ③ · 收益集中度 Top-2 消融</h4>
 						<p className="text-(--text-secondary)">
 							一键检验多头超额是否过度依赖少数极端月份；开启后在分位图叠加压力 Q5 曲线并量化缩水百分点。

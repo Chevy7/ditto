@@ -95,7 +95,7 @@ export function TokenCornerInspector() {
 					{/* Left Column: Surfaces, 4-Way Heatmap, 9-Step Statistical Ramp, Locked Accounts */}
 					<div className="space-y-4">
 						<div>
-							<p className="mb-1.5 text-xs font-medium text-(--text-tertiary)">表面层级与非彩色 CTA</p>
+							<p className="mb-1.5 text-sm font-medium text-(--text-tertiary)">表面层级与非彩色 CTA</p>
 							<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 								<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-chrome) p-2">
 									<div className="font-data text-xs text-(--text-primary)">chrome</div>
@@ -124,7 +124,7 @@ export function TokenCornerInspector() {
 								{HEATMAP_CELLS.map((cell) => (
 									<div
 										key={cell.key}
-										className={`rounded-(--radius-2) py-1.5 text-center font-data text-xs font-medium ${cell.bg} ${cell.fg}`}
+										className={`rounded-(--radius-2) py-1.5 text-center font-data text-sm font-medium ${cell.bg} ${cell.fg}`}
 									>
 										{cell.label}
 									</div>
@@ -140,7 +140,7 @@ export function TokenCornerInspector() {
 								{STAT_CELLS.map((cell) => (
 									<div
 										key={cell.key}
-										className={`rounded-(--radius-2) py-1.5 text-center font-data text-xs font-medium ${cell.bg} ${cell.fg}`}
+										className={`rounded-(--radius-2) py-1.5 text-center font-data text-sm font-medium ${cell.bg} ${cell.fg}`}
 									>
 										{cell.label}
 									</div>
@@ -149,8 +149,8 @@ export function TokenCornerInspector() {
 						</div>
 
 						<div>
-							<p className="mb-1.5 text-xs font-medium text-(--text-tertiary)">三账户锁定身份色（Scale 3）与克制印章</p>
-							<div className="flex flex-wrap items-center gap-2 text-xs">
+							<p className="mb-1.5 text-sm font-medium text-(--text-tertiary)">三账户锁定身份色（Scale 3）与克制印章</p>
+							<div className="flex flex-wrap items-center gap-2 text-sm">
 								<span className="rounded-(--radius-2) bg-(--account-model-bg) px-2 py-0.5 font-medium text-(--account-model-fg)">
 									Model 目标组合
 								</span>
@@ -192,14 +192,14 @@ export function TokenCornerInspector() {
 							</span>
 						</div>
 
-						<div className="flex flex-wrap gap-3 border-y border-(--border-subtle) py-2 text-xs">
+						<div className="flex flex-wrap gap-3 border-y border-(--border-subtle) py-2 text-sm">
 							<span className="font-data text-(--brand-accent)">○ 原计划 94.80</span>
 							<span className="font-data text-(--status-warn-fg)">◇ 当前试算 96.45</span>
 							<span className="font-data font-semibold text-(--text-primary)">● 成交事实 96.40</span>
 						</div>
 
 						<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
-							<table className="w-full border-collapse text-xs">
+							<table className="w-full border-collapse text-sm">
 								<thead>
 									<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
 										<th className="px-2.5 py-1.5 text-left font-medium">标的与边角状态</th>

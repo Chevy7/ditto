@@ -317,10 +317,10 @@ export function ManualAccountWorkspace({
 	}
 
 	const leftPane = (
-		<div className="flex flex-col gap-4 p-4">
-			<div className="flex flex-wrap items-center justify-between gap-2">
+		<div className="flex flex-col gap-1.5 px-4 py-1.5 text-sm">
+			<div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
 				<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
-				<div className="flex flex-wrap items-center gap-1.5">
+				<div className="flex shrink-0 flex-nowrap items-center gap-1">
 					{!isConsolidated && (
 						<>
 							{renamingAccount ? (
@@ -416,7 +416,7 @@ export function ManualAccountWorkspace({
 			{isConsolidated && (
 				<div
 					data-testid="manual-consolidated-readonly-banner"
-					className="border-l-2 border-(--chart-combo-manual) bg-(--surface-canvas) px-3 py-2 text-xs"
+					className="border-l-2 border-(--chart-combo-manual) bg-(--surface-canvas) px-3 py-1.5 text-sm"
 				>
 					<p className="font-semibold text-(--text-primary)">全部实盘合并 (ALL_MANUAL) · 虚拟只读聚合视图</p>
 					<p className="mt-0.5 text-(--text-secondary)">

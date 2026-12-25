@@ -330,7 +330,11 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		);
 		await expect(page.getByTestId("review-cockpit-page")).toBeVisible();
 
-		// 1. CNE6-Lite 6-Style Carino Attribution Panel
+		// 1. CNE6-Lite 6-Style Carino Attribution Panel (lives inside collapsible secondary diagnostics)
+		const secondaryDiag = page.getByTestId("review-secondary-diagnostics");
+		if ((await secondaryDiag.getAttribute("open")) === null) {
+			await secondaryDiag.locator("summary").click();
+		}
 		const stylePanel = page.getByTestId("review-style-attribution-panel");
 		await expect(stylePanel).toBeVisible({ timeout: 25_000 });
 		for (const styleName of ["size", "beta", "momentum", "volatility", "value", "liquidity"]) {
@@ -340,7 +344,6 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		// 2. Bind Paper + Model comparators -> Live-vs-Backtest Drift Reconciliation panel renders real isolated Track 2 comparison!
 		await page.getByLabel("对照 Paper 账户", { exact: true }).selectOption("paper-n4-live");
 		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-n4-mom");
-		const secondaryDiag = page.getByTestId("review-secondary-diagnostics");
 		if ((await secondaryDiag.getAttribute("open")) === null) {
 			await secondaryDiag.locator("summary").click();
 		}

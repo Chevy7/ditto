@@ -515,7 +515,7 @@ export function StrategyStudioPage({
 							<IdentityText value={draft.spec_hash} />
 						</span>
 					</div>
-					<p className="mt-0.5 text-xs text-(--text-secondary)">
+					<p className="mt-0.5 text-sm text-(--text-secondary)">
 						{draft.source_screener_id ? `源自选股器 ${draft.source_screener_id} · ` : ""}
 						{draft.auto_follow_paper ? `Paper 自动跟跑已开启（${draft.paper_price_mode}）` : "Paper 自动跟跑未开启"}
 					</p>
@@ -557,7 +557,7 @@ export function StrategyStudioPage({
 								aria-label="Paper 跟跑撮合价"
 								value={paperPriceMode}
 								onChange={(e) => setPaperPriceMode(e.currentTarget.value as "next_open" | "next_vwap")}
-								className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-xs"
+								className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-sm"
 							>
 								<option value="next_open">Paper: 次日开盘价</option>
 								<option value="next_vwap">Paper: 次日 VWAP</option>
@@ -566,14 +566,14 @@ export function StrategyStudioPage({
 								aria-label="Paper 绑定方式"
 								value={paperBindingMode}
 								onChange={(e) => setPaperBindingMode(e.currentTarget.value as PaperBindingMode)}
-								className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-xs"
+								className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-sm"
 							>
 								<option value="auto_create_dedicated">新建 1:1 专属模拟盘</option>
 								<option value="bind_existing">绑定已有模拟账户</option>
 								<option value="none">仅激活策略（不绑定 Paper）</option>
 							</select>
 							{paperBindingMode === "auto_create_dedicated" && (
-								<label className="inline-flex items-center gap-1 text-xs text-(--text-secondary)">
+								<label className="inline-flex items-center gap-1 text-sm text-(--text-secondary)">
 									初始资金
 									<input
 										aria-label="专属模拟盘初始资金"
@@ -591,7 +591,7 @@ export function StrategyStudioPage({
 									aria-label="目标已有 Paper 账户"
 									value={targetPaperAccountId}
 									onChange={(e) => setTargetPaperAccountId(e.currentTarget.value)}
-									className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-xs"
+									className="h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 text-sm"
 								>
 									<option value="">选择已有 Paper 账户</option>
 									{paperAccounts.map((acc) => (
@@ -721,7 +721,7 @@ export function StrategyStudioPage({
 					<section
 						aria-label="策略激活与模拟账户绑定回执"
 						data-testid="strategy-v3-activation-readback"
-						className="grid gap-3 border-y border-(--chart-combo-paper)/50 py-2.5 text-xs sm:grid-cols-3"
+						className="grid gap-3 border-y border-(--chart-combo-paper)/50 py-2.5 text-sm sm:grid-cols-3"
 					>
 						<div>
 							<div className="font-semibold text-(--model-stable-fg)">1. 策略已激活</div>
@@ -770,7 +770,7 @@ export function StrategyStudioPage({
 					<div
 						role={feedback.kind === "error" ? "alert" : "status"}
 						data-testid="strategy-v3-feedback"
-						className={`border-l-2 pl-3 py-1.5 text-xs ${
+						className={`border-l-2 pl-3 py-1.5 text-sm ${
 							feedback.kind === "error"
 								? "border-(--status-danger-fg) text-(--status-danger-fg)"
 								: "border-(--brand-accent) text-(--text-primary)"
@@ -781,7 +781,7 @@ export function StrategyStudioPage({
 				)}
 
 				{!isDraft && (
-					<div className="border-l-2 border-(--border-strong) pl-3 py-1 text-xs text-(--text-secondary)">
+					<div className="border-l-2 border-(--border-strong) pl-3 py-1 text-sm text-(--text-secondary)">
 						当前版本处于 <strong>{draft.state.toUpperCase()}</strong> 冻结态，5
 						积木配置为只读；如需迭代参数请点击右上角「克隆为新草稿」。
 					</div>
@@ -800,7 +800,7 @@ export function StrategyStudioPage({
 					<section
 						aria-label="相对父版本差异"
 						data-testid="strategy-v3-parent-diff"
-						className="border-l-2 border-(--brand-accent) pl-3 py-1 text-xs"
+						className="border-l-2 border-(--brand-accent) pl-3 py-1 text-sm"
 					>
 						<h2 className="font-semibold text-(--text-primary)">
 							相对父版本 v{diffQuery.data.parent_version} 共变更 {diffQuery.data.diffs.length} 项字段
@@ -852,7 +852,7 @@ export function StrategyStudioPage({
 							<BaseDialog.Title className="text-sm font-semibold text-(--status-danger-fg)">
 								确认更换 Paper 模拟账户绑定
 							</BaseDialog.Title>
-							<p className="mt-2 text-xs leading-5 text-(--text-primary)">
+							<p className="mt-2 text-sm leading-5 text-(--text-primary)">
 								模拟账户 <strong className="font-data">{rebindConflict.targetAccountId}</strong> 当前正在自动跟跑策略{" "}
 								<strong>「{rebindConflict.boundStrategyName}」</strong>
 								。继续绑定将会解除原策略的自动跟跑并切换为当前策略「

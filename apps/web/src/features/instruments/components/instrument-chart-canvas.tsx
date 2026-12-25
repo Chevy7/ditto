@@ -210,7 +210,7 @@ export function InstrumentChartCanvas({
 
 	if (layoutMode !== "1+2") {
 		return (
-			<div ref={containerRef} className="px-2 py-0.5">
+			<div ref={containerRef} className="px-2 py-0">
 				{primaryChartNode}
 			</div>
 		);

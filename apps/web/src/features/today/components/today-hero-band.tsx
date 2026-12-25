@@ -81,7 +81,7 @@ export function TodayHeroBand({
 								</span>
 							)}
 						</div>
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-(--text-tertiary)">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-(--text-tertiary)">
 							<span>
 								基准{" "}
 								<span className={`font-tabular ${pctDirectionClass(csi300ChangeRate)}`}>
@@ -127,7 +127,7 @@ export function TodayHeroBand({
 						className="text-(--text-primary)"
 						testId="today-account-equity"
 					/>
-					<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--text-tertiary)">
+					<div className="flex flex-wrap items-center justify-between gap-2 text-sm text-(--text-tertiary)">
 						{vm ? (
 							<span className="font-tabular">
 								较上日 {vm.equityChange >= 0 ? "+" : "−"}¥
@@ -150,9 +150,9 @@ export function TodayHeroBand({
 						<span data-testid="today-alerts-count" className="ditto-figure-md text-(--text-primary)">
 							{triggerCount}
 						</span>
-						<span className="text-xs text-(--text-tertiary)">项待关注</span>
+						<span className="text-sm text-(--text-tertiary)">项待关注</span>
 					</div>
-					<p className="font-tabular text-xs text-(--text-tertiary)">
+					<p className="font-tabular text-sm text-(--text-tertiary)">
 						{vm
 							? `待办信号 ${pendingSignalCount} · 估值${vm.valuationComplete === false ? "待补齐" : "完整"}`
 							: `待办信号 ${pendingSignalCount} · 尚未建账`}
@@ -164,7 +164,7 @@ export function TodayHeroBand({
 			<HairlineBandCell className="justify-center gap-2 text-right">
 				<Link
 					to="/portfolio/signals"
-					className="inline-flex items-center justify-end gap-1 text-xs font-medium text-(--text-link) hover:underline"
+					className="inline-flex items-center justify-end gap-1 text-sm font-medium text-(--text-link) hover:underline"
 				>
 					<span>查看 {pendingSignalCount} 条待办</span>
 					<DittoIcon name="arrow-right" size={12} />
@@ -177,7 +177,7 @@ export function TodayHeroBand({
 						session_id: undefined,
 						...(vm ? {} : { onboarding: "1" }),
 					}}
-					className="inline-flex items-center justify-end gap-1 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) hover:underline"
+					className="inline-flex items-center justify-end gap-1 text-sm font-medium text-(--text-secondary) hover:text-(--text-primary) hover:underline"
 				>
 					<span>资金核对</span>
 					<DittoIcon name="arrow-right" size={12} />

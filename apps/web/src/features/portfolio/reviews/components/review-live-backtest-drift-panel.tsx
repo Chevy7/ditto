@@ -193,7 +193,7 @@ export function ReviewLiveBacktestDriftPanel({ drift }: ReviewLiveBacktestDriftP
 		<section
 			aria-label="实盘/Paper vs 回测逐日漂移对账"
 			data-testid="review-live-backtest-drift-panel"
-			className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 space-y-3 text-xs"
+			className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 space-y-3 text-sm"
 		>
 			<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div className="flex flex-wrap items-center gap-2">
@@ -291,7 +291,7 @@ export function ReviewLiveBacktestDriftPanel({ drift }: ReviewLiveBacktestDriftP
 						<div className="space-y-1.5">
 							<h3 className="font-semibold text-(--color-foreground)">成交价差与漏单明细</h3>
 							<div className="overflow-x-auto rounded-(--radius-sm) border border-(--color-border-subtle)">
-								<table aria-label="漂移成交差异明细" className="w-full border-collapse text-xs">
+								<table aria-label="漂移成交差异明细" className="w-full border-collapse text-sm">
 									<thead>
 										<tr className="border-b border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)">
 											<th scope="col" className="px-2 py-1 text-left font-medium">

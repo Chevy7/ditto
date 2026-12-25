@@ -66,7 +66,7 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 			return (
 				<span
 					data-testid={`factor-health-${row.strategy_id}-${row.factor_name}`}
-					className={`inline-flex items-center gap-1 rounded-(--radius-2) border px-1.5 py-0.5 text-xs font-medium ${badge.cls}`}
+					className={`inline-flex items-center gap-1 rounded-(--radius-2) border px-1.5 py-0.5 text-sm font-medium ${badge.cls}`}
 				>
 					<span aria-hidden="true">{badge.symbol}</span>
 					{badge.label}
@@ -451,14 +451,14 @@ export function RiskPage({
 							<span className="font-tabular text-base font-semibold text-(--text-primary)">
 								{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
 							</span>
-							<span className="font-tabular text-xs text-(--text-tertiary)">
+							<span className="font-tabular text-sm text-(--text-tertiary)">
 								观测 {overview.realized_account_observation_days} 日
 							</span>
 						</HairlineBandCell>
 					</HairlineBand>
 
 					{/* 4-Row Constraint Check Table (`● 当前 | ◇ 情景 | 约束 | 结论`) */}
-					<section aria-label="组合硬约束核查表" className="border-b border-(--border-subtle) px-4 py-3 text-xs">
+					<section aria-label="组合硬约束核查表" className="border-b border-(--border-subtle) px-4 py-3 text-sm">
 						<div className="mb-2 flex items-center justify-between gap-2">
 							<h2 className="ditto-sec-title text-(--text-primary)">核心风险约束核查</h2>
 							<span className="font-tabular text-(--text-tertiary)">● 当前 · ◇ 情景</span>
@@ -509,7 +509,7 @@ export function RiskPage({
 						<section
 							aria-label="同一起点组合风险互斥对比"
 							data-testid="risk-same-origin-section"
-							className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-xs"
+							className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-sm"
 						>
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div>
@@ -765,7 +765,7 @@ export function RiskPage({
 					)}
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2 text-xs">
+				<div className="flex flex-wrap items-center gap-2 text-sm">
 					<div className="inline-flex items-center gap-1 text-(--text-tertiary)">
 						<span>评估日</span>
 						<DittoDateInput

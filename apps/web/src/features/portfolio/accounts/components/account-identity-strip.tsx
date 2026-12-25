@@ -35,14 +35,14 @@ export function AccountIdentityStrip({
 		<section
 			aria-label="组合身份"
 			data-account-kind={kind}
-			className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-2"
+			className="flex min-h-7 flex-nowrap items-center gap-x-2 whitespace-nowrap px-1 py-0.5"
 		>
 			<span className={`rounded-full border px-2 py-0.5 font-data text-xs font-semibold tracking-wide ${copy.tone}`}>
 				{copy.label}
 			</span>
-			{accountId && <span className="font-data text-xs text-(--color-foreground)">{accountId}</span>}
-			{accountName && <span className="text-xs text-(--color-foreground-secondary)">{accountName}</span>}
-			<span className="text-xs text-(--color-foreground-tertiary)">{copy.boundary}</span>
+			{accountId && <span className="font-data text-sm text-(--color-foreground)">{accountId}</span>}
+			{accountName && <span className="text-sm text-(--color-foreground-secondary)">{accountName}</span>}
+			<span className="hidden text-xs text-(--color-foreground-tertiary) xl:inline">{copy.boundary}</span>
 		</section>
 	);
 }
