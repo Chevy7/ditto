@@ -40,7 +40,22 @@ _SENT_S = (
 _SENTINELS = tuple(s.encode() for s in _SENT_S.split(","))
 _SRC_MIN_PARTS, _OWNER_MIN_PARTS = 4, 2
 CACHE_REL = ".cache/ditto-agent-harness/impact_graph_cache.json"
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
+_CACHE_BODY_KEYS = frozenset(
+    {
+        "schema_version",
+        "fingerprint",
+        "incomplete",
+        "dependents",
+        "files",
+        "tests_by_dir",
+        "conftests",
+        "always_selected",
+        "opaque_modules",
+        "pit_tests",
+        "source_roots",
+    }
+)
 _SKIP_WALK_DIRS = frozenset(
     {"__pycache__", ".pytest_cache", ".ruff_cache", ".hypothesis", ".venv", ".git"}
 )
@@ -132,7 +147,10 @@ def is_production_source(path: str) -> bool:
 
 
 def diff_paths(root: Path, base: str, head: str) -> list[str]:
-    cmd = ["git", "diff", "--name-only", "--no-renames", base, head]
+    for ref in (base, head):
+        if not ref.strip() or ref.strip().startswith("-"):
+            raise ValueError(f"invalid git ref for diff_paths: {ref!r}")
+    cmd = ["git", "diff", "--name-only", "--no-renames", "--end-of-options", base, head]
     return [
         ln
         for ln in subprocess.check_output(cmd, cwd=root, text=True).splitlines()
@@ -288,9 +306,20 @@ def compute_graph_fingerprint(
     return hasher.hexdigest()
 
 
+def _build_tests_by_dir(files: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    tbd: dict[str, list[str]] = {}
+    for rel in sorted(files):
+        if not is_test_path(rel):
+            continue
+        par = Path(rel).parent
+        for d in (par, *par.parents):
+            tbd.setdefault(d.as_posix(), []).append(rel)
+    return {k: tuple(v) for k, v in tbd.items()}
+
+
 def _scan(root: Path, cands: Sequence[Path]):
     files, cfs, always, opaque, pit = (set() for _ in range(5))
-    tbd, inc = {}, False
+    inc = False
     for path in cands:
         rel = path.relative_to(root).as_posix()
         files.add(rel)
@@ -301,19 +330,17 @@ def _scan(root: Path, cands: Sequence[Path]):
             inc = True
             continue
         is_t = is_test_path(rel)
-        if is_t:
-            if (
-                b"pit" in raw or b"pytest_collection_modifyitems" in raw
-            ) and _has_pit_mark(tree):
-                pit.add(rel)
-            par = Path(rel).parent
-            for d in (par, *par.parents):
-                tbd.setdefault(d.as_posix(), []).append(rel)
+        if (
+            is_t
+            and (b"pit" in raw or b"pytest_collection_modifyitems" in raw)
+            and _has_pit_mark(tree)
+        ):
+            pit.add(rel)
         if path.name == "conftest.py":
             cfs.add(rel)
         if any(tok in raw for tok in _SENTINELS) and _is_opaque(tree, is_test=is_t):
             (always if is_t else opaque).add(rel)
-    return files, tbd, cfs, always, opaque, pit, inc
+    return files, _build_tests_by_dir(files), cfs, always, opaque, pit, inc
 
 
 def _configured_source_roots(root: Path) -> tuple[list[Path], tuple[str, ...]] | None:
@@ -365,58 +392,71 @@ def _build_tach_dependents(
     return CachedDependentMap(raw_map), declared
 
 
-def _try_load_cached_graph(
-    root: Path, fingerprint: str, ws: WorkspaceGraph
+def _canonical_cache_digest(body: Mapping[str, Any]) -> str:
+    canonical = json.dumps(
+        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _is_str_list(val: object) -> bool:
+    return isinstance(val, list) and all(isinstance(x, str) for x in val)
+
+
+def _is_str_list_dict(val: object) -> bool:
+    return isinstance(val, dict) and all(
+        isinstance(k, str) and _is_str_list(v) for k, v in val.items()
+    )
+
+
+def _parse_verified_cache_doc(
+    root: Path,
+    ws: WorkspaceGraph,
+    doc: Mapping[str, Any],
+    *,
+    expected_files: frozenset[str],
+    expected_source_roots: tuple[str, ...],
 ) -> ModuleGraph | None:
-    cache_path = root / CACHE_REL
-    if not cache_path.is_file():
-        return None
-    try:
-        doc = json.loads(cache_path.read_text("utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if (
-        not isinstance(doc, dict)
-        or doc.get("schema_version") != _CACHE_SCHEMA_VERSION
-        or doc.get("fingerprint") != fingerprint
-        or doc.get("incomplete") is not False
+    raw_deps, raw_tbd = doc["dependents"], doc["tests_by_dir"]
+    list_fields = (
+        doc["files"],
+        doc["conftests"],
+        doc["always_selected"],
+        doc["opaque_modules"],
+        doc["pit_tests"],
+        doc["source_roots"],
+    )
+    if not (
+        _is_str_list_dict(raw_deps)
+        and _is_str_list_dict(raw_tbd)
+        and all(_is_str_list(fld) for fld in list_fields)
     ):
         return None
-    try:
-        raw_deps = doc["dependents"]
-        raw_files = doc["files"]
-        raw_tbd = doc["tests_by_dir"]
-        raw_cfs = doc["conftests"]
-        raw_always = doc["always_selected"]
-        raw_opaque = doc["opaque_modules"]
-        raw_pit = doc["pit_tests"]
-        raw_sr = doc["source_roots"]
-        if not (
-            isinstance(raw_deps, dict)
-            and isinstance(raw_files, list)
-            and isinstance(raw_tbd, dict)
-            and isinstance(raw_cfs, list)
-            and isinstance(raw_always, list)
-            and isinstance(raw_opaque, list)
-            and isinstance(raw_pit, list)
-            and isinstance(raw_sr, list)
-            and all(isinstance(v, list) for v in raw_deps.values())
-            and all(isinstance(v, list) for v in raw_tbd.values())
-        ):
-            return None
-        dep_map = CachedDependentMap(raw_deps)
-        files = frozenset(str(x) for x in raw_files)
-        tbd = {str(k): tuple(str(x) for x in v) for k, v in raw_tbd.items()}
-        cfs = frozenset(str(x) for x in raw_cfs)
-        always = frozenset(str(x) for x in raw_always)
-        opaque = frozenset(str(x) for x in raw_opaque)
-        pit = frozenset(str(x) for x in raw_pit)
-        source_roots = tuple(str(x) for x in raw_sr)
-    except (KeyError, TypeError, AttributeError):
+    files = frozenset(doc["files"])
+    tbd = {k: tuple(v) for k, v in raw_tbd.items()}
+    cfs = frozenset(doc["conftests"])
+    always = frozenset(doc["always_selected"])
+    opaque = frozenset(doc["opaque_modules"])
+    pit = frozenset(doc["pit_tests"])
+    source_roots = tuple(doc["source_roots"])
+    expected_cfs = frozenset(f for f in files if Path(f).name == "conftest.py")
+    subsets_valid = (
+        files == expected_files
+        and source_roots == expected_source_roots
+        and cfs == expected_cfs
+        and always <= files
+        and opaque <= files
+        and pit <= files
+        and all(is_test_path(p) for p in always | pit)
+        and not any(is_test_path(p) for p in opaque)
+        and all(k in files and set(vs) <= files for k, vs in raw_deps.items())
+        and tbd == _build_tests_by_dir(files)
+    )
+    if not subsets_valid:
         return None
     return ModuleGraph(
         root,
-        dep_map,
+        CachedDependentMap(raw_deps),
         files,
         tbd,
         cfs,
@@ -426,6 +466,43 @@ def _try_load_cached_graph(
         ws,
         ws.incomplete,
         source_roots,
+    )
+
+
+def _try_load_cached_graph(
+    root: Path,
+    fingerprint: str,
+    ws: WorkspaceGraph,
+    *,
+    expected_files: frozenset[str],
+    expected_source_roots: tuple[str, ...],
+) -> ModuleGraph | None:
+    cache_path = root / CACHE_REL
+    if not cache_path.is_file():
+        return None
+    try:
+        doc = json.loads(cache_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    header_ok = (
+        isinstance(doc, dict)
+        and set(doc) == (_CACHE_BODY_KEYS | {"payload_sha256"})
+        and doc.get("schema_version") == _CACHE_SCHEMA_VERSION
+        and doc.get("fingerprint") == fingerprint
+        and doc.get("incomplete") is False
+    )
+    if not header_ok:
+        return None
+    payload_sha = doc.get("payload_sha256")
+    body = {k: doc[k] for k in _CACHE_BODY_KEYS}
+    if not isinstance(payload_sha, str) or _canonical_cache_digest(body) != payload_sha:
+        return None
+    return _parse_verified_cache_doc(
+        root,
+        ws,
+        doc,
+        expected_files=expected_files,
+        expected_source_roots=expected_source_roots,
     )
 
 
@@ -454,7 +531,7 @@ def _save_cached_graph(root: Path, fingerprint: str, graph: ModuleGraph) -> None
     ):
         return
     cache_path = root / CACHE_REL
-    payload = {
+    body = {
         "schema_version": _CACHE_SCHEMA_VERSION,
         "fingerprint": fingerprint,
         "incomplete": False,
@@ -469,6 +546,7 @@ def _save_cached_graph(root: Path, fingerprint: str, graph: ModuleGraph) -> None
         "pit_tests": sorted(graph.pit_tests),
         "source_roots": list(graph.source_roots),
     }
+    payload = {**body, "payload_sha256": _canonical_cache_digest(body)}
     tmp: Path | None = None
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -492,10 +570,18 @@ def load_module_graph(root: Path, *, use_cache: bool = True) -> ModuleGraph:
     resolved = root.resolve()
     ws = load_workspace_graph(resolved)
     cands = _collect_py_candidates(resolved)
+    expected_files = frozenset(p.relative_to(resolved).as_posix() for p in cands)
+    parsed_sr = _configured_source_roots(resolved)
     cache_enabled = use_cache and os.environ.get("DITTO_IMPACT_GRAPH_CACHE", "1") != "0"
     fingerprint = compute_graph_fingerprint(resolved, cands) if cache_enabled else None
-    if fingerprint is not None and not ws.incomplete:
-        cached = _try_load_cached_graph(resolved, fingerprint, ws)
+    if fingerprint is not None and not ws.incomplete and parsed_sr is not None:
+        cached = _try_load_cached_graph(
+            resolved,
+            fingerprint,
+            ws,
+            expected_files=expected_files,
+            expected_source_roots=parsed_sr[1],
+        )
         if cached is not None:
             return cached
 
@@ -504,12 +590,11 @@ def load_module_graph(root: Path, *, use_cache: bool = True) -> ModuleGraph:
     if dep_map is None:
         dep_map = CachedDependentMap({})
         inc = True
-    tmap = {k: tuple(sorted(v)) for k, v in tbd.items()}
     graph = ModuleGraph(
         resolved,
         dep_map,
         frozenset(files),
-        tmap,
+        tbd,
         frozenset(cfs),
         frozenset(always),
         frozenset(opaque),
@@ -542,14 +627,34 @@ def _incomplete_graph(root: Path) -> ModuleGraph:
     )
 
 
-def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
-    """Build a module graph for a historical git ref (deleted/renamed paths)."""
-    resolved = root.resolve()
-    clean_env = pm.clean_git_env()
+def _resolve_ref_roots(
+    resolved: Path, ref: str, clean_env: Mapping[str, str]
+) -> tuple[str, list[str]] | None:
+    cleaned = ref.strip()
+    if not cleaned or cleaned.startswith("-"):
+        return None
+    rev = subprocess.run(
+        [
+            "git",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            f"{cleaned}^{{commit}}",
+        ],
+        cwd=resolved,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit_sha = rev.stdout.strip()
+    if rev.returncode != 0 or not commit_sha:
+        return None
     names = (*SCAN_ROOTS, "conftest.py", "tach.toml")
     try:
         listed = subprocess.run(
-            ["git", "ls-tree", "--name-only", ref, "--", *names],
+            ["git", "ls-tree", "--name-only", commit_sha, "--", *names],
             cwd=resolved,
             env=clean_env,
             capture_output=True,
@@ -557,10 +662,19 @@ def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
             check=False,
         )
     except OSError:
-        return _incomplete_graph(resolved)
+        return None
     roots = [ln for ln in listed.stdout.splitlines() if ln]
-    if listed.returncode != 0 or not roots:
+    return (commit_sha, roots) if (listed.returncode == 0 and roots) else None
+
+
+def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
+    """Build a module graph for a historical git ref (deleted/renamed paths)."""
+    resolved = root.resolve()
+    clean_env = pm.clean_git_env()
+    resolved_ref = _resolve_ref_roots(resolved, ref, clean_env)
+    if resolved_ref is None:
         return _incomplete_graph(resolved)
+    commit_sha, roots = resolved_ref
     try:
         with tempfile.TemporaryDirectory(prefix="ditto-impact-base-") as td:
             td_path = Path(td)
@@ -568,7 +682,7 @@ def load_module_graph_for_ref(root: Path, ref: str) -> ModuleGraph:
             tree = td_path / "tree"
             tree.mkdir()
             arch = subprocess.run(
-                ["git", "archive", f"--output={archive}", ref, *roots],
+                ["git", "archive", f"--output={archive}", commit_sha, "--", *roots],
                 cwd=resolved,
                 env=clean_env,
                 capture_output=True,

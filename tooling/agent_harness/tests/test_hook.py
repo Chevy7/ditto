@@ -263,7 +263,10 @@ def test_verification_commands_match_changed_scope(tmp_path: Path) -> None:
     fix_c = vc("backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT)
     assert any("apps/backend/tests" in " ".join(c) for c in fix_c)
     mix = ["packages/risk/src/ditto_risk/checks.py", "unexpected/x.conf"]
-    assert ["task", "pit"] in vc(pm.classify_diff(mix), mix, root=ROOT)
+    assert ["task", "check", "--", "--include-pit"] in vc(
+        pm.classify_diff(mix), mix, root=ROOT
+    )
+    assert ["task", "pit"] not in vc(pm.classify_diff(mix), mix, root=ROOT)
 
 
 def test_stop_gate_and_invalid_stdin(tmp_path: Path) -> None:

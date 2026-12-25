@@ -92,7 +92,7 @@ task check-changed
   改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
   `conftest.py`）所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
   import 的模块；非代码输入
-  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。模块依赖图结果经全量文件内容/模式/未跟踪文件与配置 SHA-256 校验缓存于 `.cache/ditto-agent-harness/impact_graph_cache.json`（命中规划 `~0.14s–0.20s`，单字节篡改或新增未跟踪文件即刻失效重建）。选中文件做**单次合并**的
+  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。模块依赖图结果经全量文件内容/模式/未跟踪文件与配置 SHA-256、载荷校验和（`payload_sha256`）及全集引用一致性（`dependents` 键值与派生索引均受 `files` 封闭约束）缓存于 `.cache/ditto-agent-harness/impact_graph_cache.json`（命中规划 `~0.14s–0.20s`，单字节篡改、载荷损坏或新增未跟踪文件即刻失效冷建）。选中文件做**单次合并**的
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`，触及生产源码时同步输出本地 PR 改动行覆盖率预览），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
@@ -100,9 +100,9 @@ task check-changed
   全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s）与 `task arch-check`（仅测文件改动跳过 `arch-check`）。先并发完成静态检查阶段（任一静态失败立即 fail-fast，不启动测试车道），再并发执行测试车道（快车道、PIT 与工具链车道）；结尾汇总各步耗时。执行完整性与统一 JUnit 证据证明：所有通过的测试车道均调用与远端 CI 共用的 `tooling.quality.required_suite_evidence.verify_junit_report`，严格拒绝空测试报告、必测项（PIT 与契约）被跳过以及重复必测掩盖缺项；快车道一个用例都没选中（退出码 5）时升级 `task check`（PIT/tooling 车道退出码 5 不屏蔽快车道核验）。
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
   工作区任意 Python 文件不可读或不可解析时同样 fail closed。
-- `contract`、`contract-high-risk` 和 `cross-stack` 在 `task check` 之外运行 `task test-system`。默认走 `task check` 的范围若含根目录 `tests/` 下的文件，也会追加系统测试。高危路径还会触发 `task pit`。
+- `contract`、`contract-high-risk` 和 `cross-stack` 在 `task check` 之外运行 `task test-system`。默认走 `task check` 的范围若含根目录 `tests/` 下的文件，也会追加系统测试。高危路径通过 `task check -- --include-pit` 在第二阶段以精确 `nodeid` 差集完成零重复 PIT 验收。
 - `task check` 与 `task web-quality` 都会调用路由生成器。只读核对路由用 `pnpm --dir apps/web run routes:check`。新工作树可能缺少被 Git 忽略的路由树，按[路由检查指引](../../.agents/skills/ditto-contract-pipeline/references/pipeline-checklist.md#route-freshness)处理。
-- 根配置、Harness 实现、契约和跨栈改动开 PR 前显式运行 `task verify-push -- --full`，按三阶段顺序执行 `task check-static`（十秒纯静态屏障）、`task check-tests -- --include-pit`（受控总并发预算 + 同候选精确 `nodeid` 证据差集去重，仅补跑未在快车道通过的 PIT/契约/串行节点并经 `required_suite_evidence` 核验零遗漏）与 `task test-system`（自动安全复用同候选输入校验一致的 `apps/web/dist`）。
+- 根配置、Harness 实现、契约和跨栈改动开 PR 前显式运行 `task verify-push -- --full`（显式指定 `--base <ref>` 时自动透传至第二阶段，非法 `--base` fail-closed 阻断），按三阶段顺序执行 `task check-static`（十秒纯静态屏障）、`task check-tests -- --include-pit`（受控总并发预算 + 不相交前置串行 JUnit 与快车道同候选精确 `nodeid` 证据差集去重，仅补跑未通过的 PIT/契约节点并经 `required_suite_evidence` 核验零遗漏与零异常空集）与 `task test-system`（消费同一本地并发预算，自动安全复用同候选输入及除 `ditto-runtime-config.json` 外全树文件清单校验一致的 `apps/web/dist`）。
   回放验收：`python -m tooling.agent_harness.replay --since <sha>`，只凭源码改动的导入关系
   去够作者同提交改过的测试文件，够不到的逐个报告并以非零退出。
 

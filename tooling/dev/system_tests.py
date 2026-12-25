@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,11 +43,14 @@ from tooling.ci.system_e2e_groups import (
 )
 from tooling.dev import supervisor as sup
 from tooling.dev.toolchain import node_executable, validate_toolchain
+from tooling.quality.concurrency_budget import (
+    THREAD_CAP_KEYS,
+    compute_concurrency_budget,
+)
 
-_DEFAULT_WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
+_WEB_FINGERPRINT_SCHEMA = "ditto.web-build-fingerprint.v2"
+_MUTABLE_DIST_REL_FILES = frozenset({"ditto-runtime-config.json"})
 _MAX_PORT_ALLOC, _MAX_ATTEMPTS, _FIX_TIMEOUT, _TAIL = 64, 3, 60, 60
-_CAPS_S = "POLARS_MAX_THREADS,OMP_NUM_THREADS,OPENBLAS_NUM_THREADS,MKL_NUM_THREADS"
-_CAPS = _CAPS_S.split(",")
 _PRI_S = "cohort,workstation-v2,outage,timeout,compatibility,restart"
 PRIMARY_SPECS = tuple(f"{n}.spec.ts" for n in _PRI_S.split(","))
 SUPPORTED_PROJECTS = ("chromium", "webkit")
@@ -442,14 +446,14 @@ def _execute_lanes(
     conc, env = eff > 1, dict(ctx.env)
     if conc:
         cap = str(max(1, (os.cpu_count() or 1) // eff))
-        for name in _CAPS:
+        for name in THREAD_CAP_KEYS:
             env.setdefault(name, cap)
     rctx = _RunCtx(ctx.root, ctx.web_root, ctx.node, env, ctx.cancel, conc, ctx.project)
     outcomes: list[_LaneOutcome] = []
     ex = ThreadPoolExecutor(max_workers=eff)
     try:
         futs = (
-            [ex.submit(_run_primary, rctx, primary_ports, isolate=conc)]
+            [ex.submit(_run_primary, rctx, primary_ports, isolate=True)]
             if run_primary
             else []
         )
@@ -608,42 +612,82 @@ def web_build_inputs_digest(root: Path) -> str:
     return hasher.hexdigest()
 
 
-def _dist_artifact_digests(root: Path) -> tuple[str, str] | None:
-    meta_path = root / "apps/web/dist/ditto-build-metadata.json"
-    index_path = root / "apps/web/dist/index.html"
-    if not (meta_path.is_file() and index_path.is_file()):
-        return None
+def _is_regular_non_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return False
     try:
-        return (
-            hashlib.sha256(meta_path.read_bytes()).hexdigest(),
-            hashlib.sha256(index_path.read_bytes()).hexdigest(),
-        )
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _collect_immutable_dist_entries(dist_dir: Path) -> list[tuple[str, Path]] | None:
+    if dist_dir.is_symlink() or not dist_dir.is_dir():
+        return None
+    if not all(
+        _is_regular_non_symlink(dist_dir / name)
+        for name in ("ditto-build-metadata.json", "index.html")
+    ):
+        return None
+    entries: list[tuple[str, Path]] = []
+    for dirpath, dirnames, filenames in os.walk(dist_dir, followlinks=False):
+        cur = Path(dirpath)
+        dirnames.sort()
+        if any((cur / dname).is_symlink() for dname in dirnames):
+            return None
+        for fname in sorted(filenames):
+            full = cur / fname
+            if not _is_regular_non_symlink(full):
+                return None
+            rel = full.relative_to(dist_dir).as_posix()
+            if rel not in _MUTABLE_DIST_REL_FILES:
+                entries.append((rel, full))
+    entries.sort(key=lambda item: item[0])
+    return entries
+
+
+def _dist_tree_manifest_digest(root: Path) -> tuple[str, int] | None:
+    """Hash every immutable file in apps/web/dist, rejecting symlinks."""
+    entries = _collect_immutable_dist_entries(root / "apps/web/dist")
+    if entries is None:
+        return None
+    hasher = hashlib.sha256()
+    try:
+        for rel, full in entries:
+            st_mode = stat.S_IMODE(full.lstat().st_mode)
+            data = full.read_bytes()
+            rel_b = rel.encode("utf-8")
+            header = f"{len(rel_b)}:".encode("ascii") + rel_b
+            meta = f"|{st_mode:o}|{len(data)}:".encode("ascii")
+            hasher.update(header + meta + data + b"\n")
     except OSError:
         return None
+    return hasher.hexdigest(), len(entries)
 
 
 def _record_web_build_fingerprint(root: Path, input_sha256: str) -> None:
     fp_path = root / _WEB_FINGERPRINT_REL
-    digests = _dist_artifact_digests(root)
-    if digests is None:
+    manifest = _dist_tree_manifest_digest(root)
+    if manifest is None:
         fp_path.unlink(missing_ok=True)
         return
-    meta_sha, index_sha = digests
+    tree_sha, file_count = manifest
     payload = {
+        "schema": _WEB_FINGERPRINT_SCHEMA,
         "input_sha256": input_sha256,
-        "metadata_sha256": meta_sha,
-        "index_sha256": index_sha,
+        "dist_tree_sha256": tree_sha,
+        "dist_file_count": file_count,
     }
     atomic_bytes_write((json.dumps(payload, sort_keys=True) + "\n").encode(), fp_path)
 
 
 def web_build_reusable(root: Path, cohort: Mapping[str, str] | None = None) -> bool:
-    """Return True iff apps/web/dist matches cohort, policy, and build inputs."""
+    """Return True iff apps/web/dist matches cohort, policy, inputs, and dist tree."""
     if not web_build_matches_cohort(root, cohort):
         return False
     fp_path = root / _WEB_FINGERPRINT_REL
-    digests = _dist_artifact_digests(root)
-    if not fp_path.is_file() or digests is None:
+    manifest = _dist_tree_manifest_digest(root)
+    if not fp_path.is_file() or manifest is None:
         return False
     try:
         fp = json.loads(fp_path.read_text("utf-8"))
@@ -652,11 +696,12 @@ def web_build_reusable(root: Path, cohort: Mapping[str, str] | None = None) -> b
         return False
     if not isinstance(fp, dict):
         return False
-    meta_sha, index_sha = digests
+    tree_sha, file_count = manifest
     return (
-        fp.get("input_sha256") == cur_input
-        and fp.get("metadata_sha256") == meta_sha
-        and fp.get("index_sha256") == index_sha
+        fp.get("schema") == _WEB_FINGERPRINT_SCHEMA
+        and fp.get("input_sha256") == cur_input
+        and fp.get("dist_tree_sha256") == tree_sha
+        and fp.get("dist_file_count") == file_count
     )
 
 
@@ -706,7 +751,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             run_primary, lanes = _resolve_lanes(a.lane)
-            default_workers = _DEFAULT_WORKERS
+            default_workers = compute_concurrency_budget(env=os.environ).system_workers
         workers = default_workers if a.workers is None else a.workers
         if workers < 1:
             raise ValueError("--workers must be >= 1")

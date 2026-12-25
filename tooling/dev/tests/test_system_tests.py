@@ -323,10 +323,15 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
 
     def fake_run(cmd: list[str], _cwd: Path, _env: object) -> None:
         build_calls.append(cmd)
-        (root / "apps/web/dist/ditto-build-metadata.json").write_text(
-            json.dumps(meta), "utf-8"
-        )
-        (root / "apps/web/dist/index.html").write_text("<html>ok</html>", "utf-8")
+        dist = root / "apps/web/dist"
+        (dist / "assets").mkdir(parents=True, exist_ok=True)
+        for stale in (dist / "assets").iterdir():
+            if stale.is_symlink() or stale.is_file():
+                stale.unlink()
+        (dist / "ditto-build-metadata.json").write_text(json.dumps(meta), "utf-8")
+        (dist / "index.html").write_text("<html>ok</html>", "utf-8")
+        (dist / "assets/app-main.js").write_text("console.log('v1');\n", "utf-8")
+        (dist / "assets/app-main.css").write_text("body{margin:0}\n", "utf-8")
 
     monkeypatch.setattr(st, "_run", fake_run)
 
@@ -367,6 +372,47 @@ def test_web_build_auto_reuse_verifies_cohort_policy_and_source_inputs(
 
     # Missing/empty keys never falsely match None == None.
     assert st.web_build_matches_cohort(root, {"DITTO_GIT_SHA": ""}) is False
+
+    # Re-establish clean auto-reusable baseline, then verify full dist tree checks.
+    monkeypatch.setenv("DITTO_REUSE_WEB_BUILD", "auto")
+    (root / "contracts/cohorts/compatibility-policy.json").write_bytes(policy_bytes)
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert st.web_build_reusable(root, cohort) is True
+
+    # Dynamic runtime config writes do NOT invalidate immutable dist reuse.
+    (root / "apps/web/dist/ditto-runtime-config.json").write_text(
+        '{"apiOrigin":"http://127.0.0.1:19001"}\n', "utf-8"
+    )
+    assert st.web_build_reusable(root, cohort) is True
+
+    # 1. Single-byte JS chunk mutation (metadata + index.html unchanged) invalidates.
+    js_chunk = root / "apps/web/dist/assets/app-main.js"
+    js_chunk.write_text("console.log('v2');\n", "utf-8")
+    assert st.web_build_reusable(root, cohort) is False
+    before_n = len(build_calls)
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert len(build_calls) == before_n + 1
+    assert st.web_build_reusable(root, cohort) is True
+
+    # 2. Stray extra chunk in dist/assets invalidates reuse.
+    rogue = root / "apps/web/dist/assets/rogue.js"
+    rogue.write_text("alert(1);\n", "utf-8")
+    assert st.web_build_reusable(root, cohort) is False
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert st.web_build_reusable(root, cohort) is True
+
+    # 3. Deleted CSS chunk invalidates reuse.
+    (root / "apps/web/dist/assets/app-main.css").unlink()
+    assert st.web_build_reusable(root, cohort) is False
+    st._prepare_web_build(root, root / "apps/web", "/bin/pnpm", cohort)
+    assert st.web_build_reusable(root, cohort) is True
+
+    # 4. Symlink inside dist/assets invalidates reuse fail-closed.
+    outside = tmp_path / "outside.js"
+    outside.write_text("console.log('v1');\n", "utf-8")
+    js_chunk.unlink()
+    js_chunk.symlink_to(outside)
+    assert st.web_build_reusable(root, cohort) is False
 
 
 def test_system_e2e_groups_partition_isolation_and_fail_fast_annotations(
@@ -451,3 +497,74 @@ def test_system_e2e_groups_partition_isolation_and_fail_fast_annotations(
     assert "100%25" in captured.out
     assert not captured.out.rstrip().endswith("%2")
     assert "\n" not in captured.out.strip()
+
+
+def test_system_tests_consumes_local_concurrency_budget_and_preserves_group_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fr = tmp_path / "ws"
+    (fr / "apps/web/dist").mkdir(parents=True)
+    monkeypatch.setattr(st, "__file__", str(fr / "tooling/dev/system_tests.py"))
+    monkeypatch.setattr(st.shutil, "which", lambda _n: "/bin/pnpm")
+    monkeypatch.setattr(st, "validate_toolchain", lambda _r: None)
+    monkeypatch.setattr(st, "node_executable", lambda _r: "/bin/node")
+    monkeypatch.setattr(st, "_prepare_env", lambda *_a: {})
+    monkeypatch.setattr(st, "_prepare_web_build", lambda *_a: None)
+
+    real_execute_lanes = st._execute_lanes
+    seen_workers: list[int] = []
+
+    def _capture_exec(
+        _ctx: st._RunCtx,
+        _ports: tuple[int, int],
+        _run_primary: bool,
+        _lanes: list[st._FixtureLane],
+        workers: int,
+    ) -> list[st._LaneOutcome]:
+        seen_workers.append(workers)
+        return [st._LaneOutcome("primary", 0.5, None)]
+
+    monkeypatch.setattr(st, "_execute_lanes", _capture_exec)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.delenv("DITTO_LOCAL_SYSTEM_WORKERS", raising=False)
+
+    # 8-core local default follows LocalConcurrencyBudget (2 workers, not 4).
+    assert st.main([]) == 0
+    assert seen_workers[-1] == 2
+
+    # DITTO_LOCAL_SYSTEM_WORKERS overrides the ungrouped local default.
+    monkeypatch.setenv("DITTO_LOCAL_SYSTEM_WORKERS", "3")
+    assert st.main([]) == 0
+    assert seen_workers[-1] == 3
+
+    # Explicit --workers CLI flag overrides env budget.
+    assert st.main(["--workers", "1"]) == 0
+    assert seen_workers[-1] == 1
+
+    # Serial perf group (markets-perf) enforces workers=1 even when env budget is 3.
+    assert st.main(["--group", "markets-perf"]) == 0
+    assert seen_workers[-1] == 1
+
+    # Single-worker _execute_lanes still runs primary in isolated dist copy so
+    # apps/web/dist/ditto-runtime-config.json is never mutated in place.
+    seen_isolate: list[bool] = []
+    monkeypatch.setattr(
+        st,
+        "_run_primary",
+        lambda _ctx, _ports, *, isolate=False: (
+            seen_isolate.append(isolate) or st._LaneOutcome("primary", 0.1, None)
+        ),
+    )
+    ctx_one = st._RunCtx(
+        fr,
+        fr / "apps/web",
+        "/bin/node",
+        {},
+        st.threading.Event(),
+        False,
+        "chromium",
+    )
+    outcomes = real_execute_lanes(ctx_one, (18100, 18101), True, [], 1)
+    assert len(outcomes) == 1
+    assert outcomes[0].error is None
+    assert seen_isolate == [True]

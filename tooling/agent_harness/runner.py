@@ -35,6 +35,7 @@ from tooling.quality.required_suite_evidence import (
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
 MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 16
+FROZEN_PATHS_ENV = "DITTO_VERIFICATION_FROZEN_PATHS"
 _PYTEST_FAIL_RE = re.compile(
     r"^(?:FAILED|ERROR)\s+(?:collecting\s+)?"
     r"([^\s:]+\.py(?:::(?:[^\[\s]+(?:\[[^\]]*\])?))?)"
@@ -44,7 +45,7 @@ _STATIC_LOC_RE = re.compile(
 )
 _ROOT_CAUSE_RE = re.compile(
     r"^(?:E\s{2,}\S.*|error\[[^\]]+\]:.*|Found \d+ diagnostic.*|"
-    r".*(?:Error|Exception):.*)"
+    r".*(?:Error|Exception):(?:\s+.*|$))"
 )
 _NESTED_FAIL_RE = re.compile(r"^verify:\s+FAILURE\s+\[([^\]]+)\]\s+\(exit\s+(-?\d+)\)$")
 _PRE_PUSH_REF_FIELDS = 4
@@ -107,6 +108,7 @@ def sanitized_environment(root: Path | None = None) -> dict[str, str]:
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
         "_TYPER_FORCE_DISABLE_TERMINAL": "1",
     }
+    env.pop(FROZEN_PATHS_ENV, None)
     cwd = root if root is not None and root.is_dir() else Path.cwd()
     if (res := _git_run(cwd, "rev-parse", "--local-env-vars")).returncode == 0:
         for name in res.stdout.splitlines():
@@ -174,17 +176,21 @@ def _resolve_base_graph_for_deletions(
 ) -> impact_scope.ModuleGraph | None:
     if not any(p.endswith(".py") and p not in graph.files for p in code_paths):
         return None
-    ref = base_ref
-    if ref is None:
+    if base_ref is None:
         try:
             mb = _git_out(root, "merge-base", default_base_ref(root), "HEAD")
             ref = mb[0] if mb else "HEAD"
         except RuntimeError:
             ref = "HEAD"
-    elif ref != "HEAD":
-        mb_res = _git_run(root, "merge-base", ref, "HEAD")
-        if mb_res.returncode == 0 and mb_res.stdout.strip():
-            ref = mb_res.stdout.strip()
+    else:
+        try:
+            ref = validate_git_ref(root, base_ref)
+        except RuntimeError:
+            return None
+        if base_ref != "HEAD":
+            mb_res = _git_run(root, "merge-base", ref, "HEAD")
+            if mb_res.returncode == 0 and mb_res.stdout.strip():
+                ref = mb_res.stdout.strip()
     base_g = impact_scope.load_module_graph_for_ref(root, ref)
     return None if base_g.incomplete else base_g
 
@@ -293,8 +299,23 @@ def _web_fallback_commands(
     return cmds
 
 
+def _check_cmd(
+    task_name: str, *, include_pit: bool = False, base_ref: str | None = None
+) -> list[str]:
+    extra: list[str] = []
+    if include_pit:
+        extra.append("--include-pit")
+    if base_ref is not None:
+        extra.extend(["--base", base_ref])
+    return ["task", task_name, "--", *extra] if extra else ["task", task_name]
+
+
 def verification_commands(
-    level: str, paths: Sequence[str], *, root: Path | None = None
+    level: str,
+    paths: Sequence[str],
+    *,
+    root: Path | None = None,
+    base_ref: str | None = None,
 ) -> list[list[str]]:
     ws = root if root is not None else pm.git_root(Path.cwd())
     ob = (
@@ -308,7 +329,7 @@ def verification_commands(
         "skills": [["task", "harness-validate"]],
         "full": [
             ["task", "check-static"],
-            ["task", "check-tests", "--", "--include-pit"],
+            _check_cmd("check-tests", include_pit=True, base_ref=base_ref),
             ["task", "test-system"],
         ],
     }
@@ -339,21 +360,17 @@ def verification_commands(
     if level in {"backend", "high-risk"} and not ob.full_check_escalation:
         code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
         dirs, inc = impact_scope.plan_backend_scope(ws, code_paths)
-        base = (
-            [["task", "check"]]
-            if inc
-            else [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
-        )
-        if not inc and ob.harness_validate:
+        need_pit = level == "high-risk" or ob.pit_gate
+        if inc:
+            return [_check_cmd("check", include_pit=need_pit, base_ref=base_ref)]
+        base = [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
+        if ob.harness_validate:
             base.append(["task", "harness-validate"])
-        return (
-            [*base, ["task", "pit"]] if (level == "high-risk" or ob.pit_gate) else base
-        )
-    cmds = [["task", "check"]]
+        return [*base, ["task", "pit"]] if need_pit else base
+    need_pit = ob.pit_gate or level in {"contract-high-risk", "high-risk"}
+    cmds = [_check_cmd("check", include_pit=need_pit, base_ref=base_ref)]
     if ob.system_e2e or level in {"contract", "contract-high-risk", "cross-stack"}:
         cmds.append(["task", "test-system"])
-    if ob.pit_gate or level in {"contract-high-risk", "high-risk"}:
-        cmds.append(["task", "pit"])
     return cmds
 
 
@@ -530,6 +547,9 @@ class _RunTelemetry:
 
 _ACTIVE_TELEMETRY: contextvars.ContextVar[_RunTelemetry | None] = (
     contextvars.ContextVar("_active_telemetry", default=None)
+)
+_ACTIVE_FROZEN_PATHS: contextvars.ContextVar[tuple[str, ...] | None] = (
+    contextvars.ContextVar("_active_frozen_paths", default=None)
 )
 
 
@@ -721,10 +741,13 @@ def _run_escalation(
     log_to: Any,
     failures_out: list[dict[str, Any]] | None,
     telemetry: _RunTelemetry | None = None,
+    base_ref: str | None = None,
 ) -> int:
-    escalation_steps = [AffectedStep("check", ["task", "check"])]
-    if (plan.level == "high-risk" or plan.pit_files) and not pit_fully_verified:
-        escalation_steps.append(AffectedStep("pit", ["task", "pit"]))
+    need_pit = (
+        plan.level == "high-risk" or bool(plan.pit_files)
+    ) and not pit_fully_verified
+    esc_cmd = _check_cmd("check", include_pit=need_pit, base_ref=base_ref)
+    escalation_steps = [AffectedStep("check", esc_cmd)]
     for esc in escalation_steps:
         print(
             f"verify: escalating to {' '.join(esc.command)}",
@@ -820,6 +843,8 @@ def run_affected(
     event: str = "affected",
     failures_out: list[dict[str, Any]] | None = None,
     base_ref: str | None = None,
+    patch_base_ref: str | None = None,
+    frozen_paths: Sequence[str] | None = None,
 ) -> int:
     t0, junits, rc_final = time.monotonic(), {}, 1
     completed, escalated = False, False
@@ -854,21 +879,28 @@ def run_affected(
             return 1
         if escalate:
             escalated = True
+            esc_env = (
+                {**env, FROZEN_PATHS_ENV: json.dumps(list(frozen_paths))}
+                if frozen_paths is not None
+                else env
+            )
             rc_final = _run_escalation(
                 plan,
                 root,
-                env,
+                esc_env,
                 pit_fully_verified=pit_fully_verified,
                 out_format=out_format,
                 log_to=log_to,
                 failures_out=failures_out,
                 telemetry=tel,
+                base_ref=base_ref,
             )
             completed = rc_final not in {-2, -15, 130, 143}
             return rc_final
         if patch_cov is not None and patch_cov.json_path is not None:
+            eff_patch_base = patch_base_ref if patch_base_ref is not None else base_ref
             _emit_patch_coverage_preview(
-                root, patch_cov.json_path, log_to, base_ref=base_ref
+                root, patch_cov.json_path, log_to, base_ref=eff_patch_base
             )
         top = sorted(outcomes, key=lambda o: -o[3])
         summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
@@ -912,11 +944,16 @@ def execute_commands(
     env: dict[str, str],
     *,
     out_format: str = "text",
+    base_ref: str | None = None,
 ) -> VerificationResult:
     logs, t0, cap = [], time.monotonic(), out_format == "json"
     tel = _ACTIVE_TELEMETRY.get()
+    frozen_paths = _ACTIVE_FROZEN_PATHS.get()
     log_to = sys.stderr if cap else sys.stdout
-    for cmd in commands:
+    skip_trailing_pit = False
+    for idx, cmd in enumerate(commands):
+        if skip_trailing_pit and list(cmd) == ["task", "pit"]:
+            continue
         active = cmd
         for _ in range(2):
             label = shlex.join(active)
@@ -926,16 +963,30 @@ def execute_commands(
             step_env = env
             if (
                 list(active[:2]) == ["task", "test-system"]
-                and "DITTO_REUSE_WEB_BUILD" not in env
+                and "DITTO_REUSE_WEB_BUILD" not in step_env
             ):
-                step_env = {**env, "DITTO_REUSE_WEB_BUILD": "auto"}
+                step_env = {**step_env, "DITTO_REUSE_WEB_BUILD": "auto"}
+            if frozen_paths is not None and list(active[:2]) in (
+                ["task", "check"],
+                ["task", "check-tests"],
+            ):
+                step_env = {
+                    **step_env,
+                    FROZEN_PATHS_ENV: json.dumps(list(frozen_paths)),
+                }
             code, text = _run_cmd(active, root, step_env, cap)
             if tel is not None:
                 tel.record_stage(stage_key, time.monotonic() - cmd_t0)
             logs.append(f"$ {label}\nexit code: {code}")
             if not (code == _PYTEST_NO_TESTS and list(active[:2]) == ["task", "test"]):
                 break
-            active = ["task", "check"]
+            has_trailing_pit = any(
+                list(rem) == ["task", "pit"] for rem in commands[idx + 1 :]
+            )
+            skip_trailing_pit = skip_trailing_pit or has_trailing_pit
+            active = _check_cmd(
+                "check", include_pit=has_trailing_pit, base_ref=base_ref
+            )
         if code != 0:
             if tel is not None:
                 tel.record_failure(stage_key)
@@ -955,32 +1006,44 @@ def run_verification(
     out_format: str = "text",
     event: str = "verify",
     full: bool = False,
+    base_ref: str | None = None,
 ) -> VerificationResult:
     t0, ok, completed, escalated = time.monotonic(), False, False, False
     candidate_frozen_at = _utc_now_iso()
     head_sha, dirty = _candidate_identity(root)
+    eff_scope = "full" if full else level
     tel = _RunTelemetry(t0)
     token = _ACTIVE_TELEMETRY.set(tel)
+    fp_token = _ACTIVE_FROZEN_PATHS.set(tuple(paths))
     shadow_obs: shadow_receipt.ShadowObserver | None = None
     try:
-        if not (cmds := verification_commands(level, paths, root=root)):
+        if not (
+            cmds := verification_commands(
+                eff_scope, paths, root=root, base_ref=base_ref
+            )
+        ):
             ok = True
-            return VerificationResult(True, f"{level}: no verification", (), level)
+            return VerificationResult(
+                True, f"{eff_scope}: no verification", (), eff_scope
+            )
         env = sanitized_environment(root)
-        eff_scope = "full" if full else level
         step_specs = tuple((_sanitize_command_label(c), tuple(c), "") for c in cmds)
         shadow_obs = shadow_receipt.ShadowObserver.begin(
             root, scope=eff_scope, steps=step_specs, event=event, env=env
         )
-        res = execute_commands(cmds, root, env, out_format=out_format)
+        exec_kw: dict[str, Any] = {"out_format": out_format}
+        if base_ref is not None:
+            exec_kw["base_ref"] = base_ref
+        res = execute_commands(cmds, root, env, **exec_kw)
         ok = res.ok
         escalated = "task:check" in tel.stage_durations_ms and not any(
             list(c[:2]) == ["task", "check"] for c in cmds
         )
         sig_exit = any(f.get("exit_code") in {-2, -15, 130, 143} for f in res.failures)
         completed = not sig_exit
-        return res._replace(scope=level)
+        return res._replace(scope=eff_scope)
     finally:
+        _ACTIVE_FROZEN_PATHS.reset(fp_token)
         _ACTIVE_TELEMETRY.reset(token)
         outcome = "ok" if ok else "fail"
         cmd_name = f"{event} --full" if (full or level == "full") else event
@@ -1019,13 +1082,15 @@ def run_affected_verification(
     event: str = "check-changed",
     base_ref: str | None = None,
 ) -> VerificationResult:
-    eff_base = (
+    deletion_base = (
         base_ref
         if base_ref is not None
         else ("HEAD" if event == "check-changed" else None)
     )
-    if (plan := affected_plan(level, paths, root=root, base_ref=eff_base)) is None:
-        return run_verification(root, level, paths, out_format=out_format, event=event)
+    if (plan := affected_plan(level, paths, root=root, base_ref=deletion_base)) is None:
+        return run_verification(
+            root, level, paths, out_format=out_format, event=event, base_ref=base_ref
+        )
     fails, t0, env = [], time.monotonic(), sanitized_environment(root)
     code = run_affected(
         root,
@@ -1034,7 +1099,9 @@ def run_affected_verification(
         out_format=out_format,
         event=event,
         failures_out=fails,
-        base_ref=eff_base,
+        base_ref=base_ref,
+        patch_base_ref=deletion_base,
+        frozen_paths=paths,
     )
     err = "\n".join(format_failure_summary(f) for f in fails)
     msg = (
@@ -1082,6 +1149,25 @@ def _git_out(root: Path, *args: str) -> list[str]:
     return [ln for ln in r.stdout.splitlines() if ln]
 
 
+def validate_git_ref(root: Path, ref: str) -> str:
+    """Resolve ``ref`` to a commit SHA, rejecting empty, unknown, or option refs."""
+    cleaned = ref.strip()
+    if not cleaned or cleaned.startswith("-"):
+        raise RuntimeError(f"invalid git ref: {ref!r}")
+    res = _git_run(
+        root,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        f"{cleaned}^{{commit}}",
+    )
+    sha = res.stdout.strip()
+    if res.returncode != 0 or not sha:
+        raise RuntimeError(f"cannot resolve git commit ref: {ref!r}")
+    return sha
+
+
 def default_base_ref(root: Path) -> str:
     for ref in ("origin/main", "main"):
         if _git_run(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
@@ -1090,32 +1176,78 @@ def default_base_ref(root: Path) -> str:
 
 
 def branch_changed_paths(root: Path, base_ref: str, head: str = "HEAD") -> list[str]:
-    if not (mb := _git_out(root, "merge-base", base_ref, head)):
+    base_sha = validate_git_ref(root, base_ref)
+    head_sha = validate_git_ref(root, head)
+    if not (mb := _git_out(root, "merge-base", base_sha, head_sha)):
         raise RuntimeError(f"cannot find merge-base between {base_ref} and {head}")
-    return sorted(set(impact_scope.diff_paths(root, mb[0], head)))
+    return sorted(set(impact_scope.diff_paths(root, mb[0], head_sha)))
+
+
+def _effective_pre_push_base(root: Path, base_ref: str | None) -> str | None:
+    if base_ref is not None:
+        return validate_git_ref(root, base_ref)
+    try:
+        return default_base_ref(root)
+    except RuntimeError:
+        return None
+
+
+def _merge_base_pair(
+    root: Path,
+    base_ref: str | None,
+    target: str,
+    *,
+    allow_parent_fallback: bool = False,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    eff_base = _effective_pre_push_base(root, base_ref)
+    if eff_base is None:
+        return [], ["no remote default branch; full gate required"]
+    mb = _git_run(root, "merge-base", eff_base, target)
+    mb_sha = mb.stdout.strip() if mb.returncode == 0 else ""
+    if mb_sha:
+        return [(mb_sha, target)], []
+    if base_ref is not None:
+        raise RuntimeError(f"cannot find merge-base between {base_ref} and {target}")
+    if (
+        allow_parent_fallback
+        and _git_run(root, "cat-file", "-e", f"{target}~1^{{commit}}").returncode == 0
+    ):
+        return [(f"{target}~1", target)], []
+    return [], ["no remote default branch; full gate required"]
 
 
 def _push_pairs(
-    root: Path, stdin_text: str, base_ref: str
-) -> tuple[list[tuple[str, str]], bool]:
-    pairs, saw_ref = [], False
+    root: Path, stdin_text: str, base_ref: str | None, head_sha: str
+) -> tuple[list[tuple[str, str]], list[str], bool]:
+    pairs: list[tuple[str, str]] = []
+    notes: list[str] = []
+    saw_ref = False
     for ps in (ln.split() for ln in stdin_text.splitlines()):
         if len(ps) < _PRE_PUSH_REF_FIELDS:
             continue
         saw_ref, ls, rs = True, ps[1], ps[3]
         if ls == ZERO_SHA:
             continue
+        ls_res = _git_run(root, "rev-parse", "--verify", "--quiet", f"{ls}^{{commit}}")
+        if ls_res.returncode != 0 or ls_res.stdout.strip() != head_sha:
+            raise ValueError("requires the pushed commit to be checked out")
         has_r = (
             rs != ZERO_SHA
             and _git_run(root, "cat-file", "-e", f"{rs}^{{commit}}").returncode == 0
         )
-        mb = () if has_r else _git_out(root, "merge-base", base_ref, ls)
-        pairs.append((rs if has_r else (mb[0] if mb else f"{ls}~1"), ls))
-    return pairs, saw_ref
+        if has_r:
+            pairs.append((rs, ls))
+            continue
+        mb_pairs, mb_notes = _merge_base_pair(
+            root, base_ref, ls, allow_parent_fallback=True
+        )
+        pairs.extend(mb_pairs)
+        notes.extend(mb_notes)
+    return pairs, notes, saw_ref
 
 
 def _resolve_pre_push_pairs(
-    root: Path, stdin_text: str, base_ref: str, head_sha: str
+    root: Path, stdin_text: str, base_ref: str | None, head_sha: str
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
     ks = ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "PRE_COMMIT_LOCAL_BRANCH")
     from_ref, to_ref, local_br = (os.environ.get(k, "").strip() for k in ks)
@@ -1126,19 +1258,14 @@ def _resolve_pre_push_pairs(
         if not target or _git_out(root, "rev-parse", target)[0] != head_sha:
             raise ValueError("requires the pushed commit to be checked out")
         if not from_ref or not from_ref.strip("0"):
-            mb = _git_run(root, "merge-base", target, base_ref)
-            if mb.returncode != 0 or not mb.stdout.strip():
-                return [], ["no remote default branch; full gate required"], False
-            return [(mb.stdout.strip(), target)], [], False
+            mb_pairs, mb_notes = _merge_base_pair(root, base_ref, target)
+            return mb_pairs, mb_notes, False
         return [(from_ref, target)], [], False
-    pairs, saw_ref = _push_pairs(root, stdin_text, base_ref)
-    if saw_ref and not pairs:
-        return [], [], True
-    if not saw_ref:
-        pairs = [(_git_out(root, "merge-base", base_ref, "HEAD")[0], head_sha)]
-    if any(_git_out(root, "rev-parse", ls)[0] != head_sha for _, ls in pairs):
-        raise ValueError("requires the pushed commit to be checked out")
-    return pairs, [], False
+    pairs, notes, saw_ref = _push_pairs(root, stdin_text, base_ref, head_sha)
+    if saw_ref:
+        return ([], [], True) if (not pairs and not notes) else (pairs, notes, False)
+    mb_pairs, mb_notes = _merge_base_pair(root, base_ref, head_sha)
+    return mb_pairs, mb_notes, False
 
 
 def _collect_push_paths(
@@ -1160,20 +1287,27 @@ def _collect_push_paths(
     return sorted(paths)
 
 
-def _pre_push_escalated_commands(root: Path, paths: Sequence[str]) -> list[list[str]]:
+def _pre_push_escalated_commands(
+    root: Path, paths: Sequence[str], *, base_ref: str | None = None
+) -> list[list[str]]:
     ob = pm.compute_obligations(paths, root=root) if paths else None
-    cmds = [["task", "check"]]
+    need_pit = ob is not None and ob.pit_gate
+    cmds = [_check_cmd("check", include_pit=need_pit, base_ref=base_ref)]
     if ob is not None and ob.system_e2e:
         cmds.append(["task", "test-system"])
-    if ob is not None and ob.pit_gate:
-        cmds.append(["task", "pit"])
     return cmds
 
 
-def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
+def _run_pre_push(
+    root: Path,
+    stdin_text: str,
+    base_ref: str | None = None,
+) -> int:
     def report(msg: str) -> None:
         print(f"pre-push: {msg}", file=sys.stderr, flush=True)
 
+    if base_ref is not None:
+        validate_git_ref(root, base_ref)
     if _git_out(root, "status", "--porcelain"):
         report("requires a clean worktree; commit or stash pending changes")
         return 1
@@ -1189,9 +1323,14 @@ def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
         return 0
     paths = _collect_push_paths(root, pairs, notes)
     cmds = (
-        _pre_push_escalated_commands(root, paths)
+        _pre_push_escalated_commands(root, paths, base_ref=base_ref)
         if notes
-        else verification_commands(pm.classify_diff(paths, root=root), paths, root=root)
+        else verification_commands(
+            pm.classify_diff(paths, root=root),
+            paths,
+            root=root,
+            base_ref=base_ref,
+        )
     )
     for note in notes:
         report(note)
@@ -1266,7 +1405,12 @@ def verify_paths(
         cmds = (
             [(s.label, s.command) for s in plan.steps]
             if plan
-            else [("", c) for c in verification_commands(run_level, paths, root=root)]
+            else [
+                ("", c)
+                for c in verification_commands(
+                    run_level, paths, root=root, base_ref=base_ref
+                )
+            ]
         )
         mode = "affected" if plan else "full"
         esc_reasons = list(ob.escalation_reasons)
@@ -1304,6 +1448,7 @@ def verify_paths(
             out_format=out_format,
             event="verify-push",
             full=True,
+            base_ref=base_ref,
         )
     else:
         res = run_affected_verification(
@@ -1322,14 +1467,17 @@ def verify_paths(
 def _resolve_verify_push_paths(
     root: Path, base_arg: str | None, *, full: bool
 ) -> list[str]:
+    worktree_paths = set(pm.changed_paths(root))
+    if base_arg is not None:
+        return sorted(set(branch_changed_paths(root, base_arg)) | worktree_paths)
     try:
-        base = base_arg or default_base_ref(root)
-        branch_paths = branch_changed_paths(root, base)
+        default_base = default_base_ref(root)
+        branch_paths = branch_changed_paths(root, default_base)
     except RuntimeError:
         if not full:
             raise
-        branch_paths = []
-    return sorted(set(branch_paths) | set(pm.changed_paths(root)))
+        return sorted(worktree_paths)
+    return sorted(set(branch_paths) | worktree_paths)
 
 
 def _main_push(root: Path, args: argparse.Namespace) -> int:
@@ -1338,8 +1486,11 @@ def _main_push(root: Path, args: argparse.Namespace) -> int:
         _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
         return 0
     if args.event == "pre-push":
-        base = args.base or default_base_ref(root)
-        return _run_pre_push(root, "" if sys.stdin.isatty() else sys.stdin.read(), base)
+        return _run_pre_push(
+            root,
+            "" if sys.stdin.isatty() else sys.stdin.read(),
+            args.base,
+        )
     paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(
         root,
@@ -1364,9 +1515,13 @@ def main(argv: list[str] | None = None) -> int:
         root = pm.git_root(Path.cwd())
         if args.event in {"pre-push", "verify-push"}:
             return _main_push(root, args)
+        if args.base is not None:
+            validate_git_ref(root, args.base)
         paths = pm.changed_paths(root)
         target_fn = run_verification if args.full else run_affected_verification
         extra_kw: dict[str, Any] = {"full": True} if args.full else {}
+        if args.base is not None:
+            extra_kw["base_ref"] = args.base
         inner = partial(
             target_fn, out_format=args.format, event="check-changed", **extra_kw
         )
@@ -1378,6 +1533,15 @@ def main(argv: list[str] | None = None) -> int:
 
         _capture.__name__ = target_fn.__name__
         resp = verification_decision(root, paths, verifier=_capture)
+        if not resp and args.full and not paths:
+            full_res = _capture(root, "full", ())
+            if not full_res.ok:
+                resp = {
+                    "decision": "block",
+                    "reason": f"Verification (full) failed.\n\n{full_res.summary}"[
+                        -MAX_FEEDBACK:
+                    ],
+                }
         blocked = resp.get("decision") == "block"
         if blocked:
             msg = resp["reason"]
@@ -1385,7 +1549,9 @@ def main(argv: list[str] | None = None) -> int:
             fallback = VerificationResult(False, msg, (fail,))
         else:
             msg = (
-                "Changed-scope verification passed." if paths else "No pending changes."
+                "Changed-scope verification passed."
+                if (paths or args.full)
+                else "No pending changes."
             )
             fallback = VerificationResult(True, "", (), "none")
         res = captured[-1] if captured else fallback

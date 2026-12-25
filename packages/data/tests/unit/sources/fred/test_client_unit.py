@@ -259,6 +259,7 @@ class TestFredClientGetSeriesObservations:
         self,
         respx_mock,
         caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Provider credentials must never enter observable HTTP client logs."""
         secret = "unit-test-fred-secret"
@@ -269,6 +270,13 @@ class TestFredClientGetSeriesObservations:
             )
         )
 
+        # Isolate process-global httpx logger filters from prior xdist tests
+        # (e.g. TwelveDataClient installing ditto_platform's <redacted> filter)
+        # so FredClient's own filter is verified deterministically first, then
+        # verify secret redaction holds even when prior platform filters exist.
+        httpx_logger = logging.getLogger("httpx")
+        prior_filters = list(httpx_logger.filters)
+        monkeypatch.setattr(httpx_logger, "filters", [])
         with caplog.at_level(logging.INFO, logger="httpx"):
             FredClient(api_key=secret).get_series_observations(
                 series_id="UNRATE",
@@ -279,6 +287,22 @@ class TestFredClientGetSeriesObservations:
         rendered = "\n".join(record.getMessage() for record in caplog.records)
         assert secret not in rendered
         assert "api_key=%3Credacted%3E" in rendered
+
+        if prior_filters:
+            caplog.clear()
+            monkeypatch.setattr(httpx_logger, "filters", list(prior_filters))
+            with caplog.at_level(logging.INFO, logger="httpx"):
+                FredClient(api_key=secret).get_series_observations(
+                    series_id="UNRATE",
+                    observation_start="2024-01-01",
+                    observation_end="2024-01-31",
+                )
+            coexisting = "\n".join(record.getMessage() for record in caplog.records)
+            assert secret not in coexisting
+            assert any(
+                marker in coexisting
+                for marker in ("api_key=%3Credacted%3E", "api_key=<redacted>")
+            )
 
     def test_successful_fetch_returns_dataframe(self, respx_mock) -> None:
         """成功获取返回 polars DataFrame."""
