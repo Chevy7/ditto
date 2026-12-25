@@ -173,7 +173,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(execPanel).toContainText("10:15:00");
 
 		await execPanel.getByLabel("本笔成交股数").fill("200");
-		await expect(execPanel).toContainText("登记后还剩 100 股");
+		await expect(execPanel).toContainText("若登记本笔草稿后余 100 股");
 		await execPanel.getByTestId("plan-executed-at-input").fill("10:40:00");
 		await execPanel.getByTestId("plan-confirm-checkbox").click();
 		// Locked while confirmed_pending exists
