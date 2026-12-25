@@ -1247,8 +1247,8 @@ def test_high_risk_dual_exit5_escalates_check_and_pit_and_solo_pit_fails(
     monkeypatch.setattr(rm, "_run_cmd", _fake_run_cmd)
     rc = rm.run_affected(tmp_path, plan, {}, out_format="text")
     assert rc == 0
-    assert ["task", "check"] in executed_cmds
-    assert ["task", "pit"] in executed_cmds
+    assert ["task", "check", "--", "--include-pit"] in executed_cmds
+    assert ["task", "pit"] not in executed_cmds
 
     # Case 2: Solo pit lane exits 5 (no fast escalation) -> fail closed on evidence.
     solo_plan = rm.AffectedPlan(
@@ -1312,8 +1312,8 @@ def test_high_risk_dual_exit5_escalates_check_and_pit_and_solo_pit_fails(
     monkeypatch.setattr(rm, "_run_cmd", _fake_partial_pit)
     rc_partial = rm.run_affected(tmp_path, partial_plan, {}, out_format="text")
     assert rc_partial == 0
-    assert ["task", "check"] in executed_cmds
-    assert ["task", "pit"] in executed_cmds
+    assert ["task", "check", "--", "--include-pit"] in executed_cmds
+    assert ["task", "pit"] not in executed_cmds
 
 
 def test_run_affected_emits_advisory_patch_coverage_preview_without_failing(

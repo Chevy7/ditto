@@ -19,35 +19,34 @@ from typing import Any, NamedTuple
 
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
+from tooling.quality.concurrency_budget import (
+    LocalConcurrencyBudget,
+    compute_concurrency_budget,
+)
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
     JUnitReport,
     check_no_disqualified_required_nodes,
+    collect_marker_dump,
     compute_remaining_required_nodes,
     load_marker_dump,
     required_from_dump,
     verify_combined_required_suite_evidence,
+    verify_empty_junit_report,
     verify_junit_report,
 )
 from tooling.quality.test_selection import (
     CONTRACT_CONFORMANCE_FILES,
     UPFRONT_SERIAL_EXPR,
+    expected_upfront_serial_nodes,
 )
 
 _MIN_PARALLEL_CPUS = 2
 _SMALL_CPU_CEILING = 2
-_LOW_MEM_GIB = 12.0
-_DEFAULT_MEM_BYTES = 16 * 1024**3
 _PYTEST_NO_TESTS = 5
 _MIN_PORCELAIN_REC_LEN = 4
 _PGROUP_TERM_GRACE_S = 2.0
 _PGROUP_POLL_STEP_S = 0.05
-_THREAD_CAP_KEYS = (
-    "POLARS_MAX_THREADS",
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-)
 _SERIAL_TRIGGER_FILES: tuple[str, ...] = (
     "apps/backend/src/ditto_apps/main.py",
     "apps/backend/src/ditto_apps/registry/container.py",
@@ -72,82 +71,6 @@ _PHASE1_STATIC_STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("harness-type", ("task", "harness-type")),
     ("platform-manifest", ("task", "platform-manifest-check")),
 )
-
-
-class LocalConcurrencyBudget(NamedTuple):
-    """Unified CPU and memory concurrency budget for local test runners."""
-
-    cpu_count: int
-    memory_gib: float
-    pytest_workers: int
-    vitest_workers: int
-    system_workers: int
-    thread_cap_env: dict[str, str]
-
-
-def _detect_memory_bytes() -> int:
-    if sys.platform == "darwin":
-        res = subprocess.run(
-            ["sysctl", "-n", "hw.memsize"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res.returncode == 0 and res.stdout.strip().isdigit():
-            return int(res.stdout.strip())
-    try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        if isinstance(pages, int) and isinstance(page_size, int) and pages > 0:
-            return pages * page_size
-    except (AttributeError, OSError, ValueError):
-        pass
-    return _DEFAULT_MEM_BYTES
-
-
-def _env_positive_int(env: Mapping[str, str], key: str) -> int | None:
-    raw = env.get(key, "").strip()
-    if raw.isdigit() and int(raw) >= 1:
-        return int(raw)
-    return None
-
-
-def compute_concurrency_budget(
-    *,
-    cpu_count: int | None = None,
-    memory_bytes: int | None = None,
-    env: Mapping[str, str] | None = None,
-) -> LocalConcurrencyBudget:
-    """Compute bounded local worker counts to prevent CPU/RAM thrashing."""
-    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 4))
-    mem_b = memory_bytes if memory_bytes is not None else _detect_memory_bytes()
-    mem_gib = round(mem_b / (1024**3), 2)
-    src_env = os.environ if env is None else env
-
-    if cpus <= _SMALL_CPU_CEILING:
-        py_default = 1
-        web_default = 1
-    else:
-        py_default = min(4, max(2, cpus // 2))
-        if mem_gib < _LOW_MEM_GIB:
-            py_default = min(py_default, 2)
-        web_default = min(2, max(1, cpus // 4))
-        if py_default + web_default > max(_MIN_PARALLEL_CPUS, cpus - 1):
-            web_default = max(1, max(_MIN_PARALLEL_CPUS, cpus - 1) - py_default)
-    sys_default = min(2, max(1, cpus // 4))
-
-    py_w = _env_positive_int(src_env, "DITTO_LOCAL_PYTEST_WORKERS") or py_default
-    web_w = _env_positive_int(src_env, "DITTO_LOCAL_VITEST_WORKERS") or web_default
-    sys_w = _env_positive_int(src_env, "DITTO_LOCAL_SYSTEM_WORKERS") or sys_default
-
-    return LocalConcurrencyBudget(
-        cpu_count=cpus,
-        memory_gib=mem_gib,
-        pytest_workers=py_w,
-        vitest_workers=web_w,
-        system_workers=sys_w,
-        thread_cap_env=dict.fromkeys(_THREAD_CAP_KEYS, "1"),
-    )
 
 
 def discover_upfront_serial_integration_tests(
@@ -359,6 +282,7 @@ class EvidencePaths(NamedTuple):
 
     fast_junit: Path
     markers_json: Path
+    upfront_junit: Path | None = None
 
 
 def _worktree_signature(root: Path) -> str | None:
@@ -407,18 +331,15 @@ def _worktree_signature(root: Path) -> str | None:
 
 
 def _resolve_changed_paths(root: Path, base_ref: str | None) -> list[str]:
-    paths: set[str] = set()
-    try:
-        paths.update(pm.changed_paths(root))
-    except (RuntimeError, subprocess.SubprocessError):
-        pass
+    paths = set(pm.changed_paths(root))
     if base_ref is not None:
         paths.update(rm.branch_changed_paths(root, base_ref))
-    else:
-        try:
-            paths.update(rm.branch_changed_paths(root, rm.default_base_ref(root)))
-        except RuntimeError:
-            pass
+        return sorted(paths)
+    try:
+        default_base = rm.default_base_ref(root)
+    except RuntimeError:
+        return sorted(paths)
+    paths.update(rm.branch_changed_paths(root, default_base))
     return sorted(paths)
 
 
@@ -449,24 +370,30 @@ def build_tests_phase_steps(
     upfront: list[rm.AffectedStep] = []
     serial_targets = discover_upfront_serial_integration_tests(root, changed_paths)
     if serial_targets:
+        upfront_cmd = [
+            "uv",
+            "run",
+            "--no-sync",
+            "pytest",
+            "--strict-markers",
+            "--strict-config",
+            "--import-mode=importlib",
+            "-q",
+            "-n",
+            "0",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+            "-m",
+            UPFRONT_SERIAL_EXPR,
+        ]
+        if evidence is not None and evidence.upfront_junit is not None:
+            upfront_cmd.append(f"--junitxml={evidence.upfront_junit}")
+        upfront_cmd.extend(serial_targets)
         upfront.append(
             rm.AffectedStep(
                 "upfront-serial-integration",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "pytest",
-                    "-q",
-                    "-n",
-                    "0",
-                    "--no-cov",
-                    "-p",
-                    "no:cacheprovider",
-                    "-m",
-                    UPFRONT_SERIAL_EXPR,
-                    *serial_targets,
-                ],
+                upfront_cmd,
                 "serial-optional",
             )
         )
@@ -559,13 +486,14 @@ def _run_remainder_suite(
     *,
     label: str,
     required_nodes: Sequence[str],
-    fast_report: JUnitReport,
+    base_reports: Sequence[JUnitReport],
     scratch: Path,
 ) -> bool:
     """Run exact remaining required nodeids and verify combined JUnit fail-closed."""
-    check_no_disqualified_required_nodes(required_nodes, [fast_report])
-    remaining = compute_remaining_required_nodes(required_nodes, [fast_report])
-    reports: list[JUnitReport] = [fast_report]
+    check_no_disqualified_required_nodes(required_nodes, base_reports)
+    remaining = compute_remaining_required_nodes(required_nodes, base_reports)
+    reports: list[JUnitReport] = list(base_reports)
+    prior_label = "upfront/test-fast" if len(base_reports) > 1 else "test-fast"
     if remaining:
         sel_file = scratch / f"{label}-selection.txt"
         rem_junit = scratch / f"{label}-junit.xml"
@@ -600,7 +528,7 @@ def _run_remainder_suite(
         )
         print(
             f"verify: {label}: {len(required_nodes) - len(remaining)}/"
-            f"{len(required_nodes)} verified in test-fast; "
+            f"{len(required_nodes)} verified in {prior_label}; "
             f"running {len(remaining)} remaining node(s)",
             flush=True,
         )
@@ -626,19 +554,82 @@ def _run_remainder_suite(
     else:
         print(
             f"verify: {label}: all {len(required_nodes)} required node(s) "
-            "verified in test-fast",
+            f"verified in {prior_label}",
             flush=True,
         )
     verify_combined_required_suite_evidence(required_nodes, reports)
     return True
 
 
+def _verify_upfront_serial_report(
+    evidence: EvidencePaths,
+    dump: Mapping[str, Sequence[str]],
+    serial_targets: Sequence[str],
+) -> JUnitReport | None:
+    """Prove upfront-serial-integration executed every expected node with 0 skips."""
+    if not serial_targets:
+        return None
+    expected = expected_upfront_serial_nodes(dump, serial_targets)
+    upfront_path = evidence.upfront_junit
+    if not expected:
+        if upfront_path is not None and upfront_path.is_file():
+            verify_empty_junit_report(upfront_path, label="upfront-serial-integration")
+        return None
+    if upfront_path is None or not upfront_path.is_file():
+        raise EvidenceError(
+            "upfront-serial-integration missing junit report for "
+            f"{len(expected)} required serial test(s)"
+        )
+    report = verify_junit_report(
+        upfront_path,
+        label="upfront-serial-integration",
+        expected_tests=len(expected),
+        allow_skips=False,
+        disallow_duplicate_cases=True,
+    )
+    verify_combined_required_suite_evidence(expected, [report])
+    return report
+
+
 def _run_full_required_fallback(
-    root: Path, env: Mapping[str, str], *, scratch: Path, include_pit: bool
+    root: Path,
+    env: Mapping[str, str],
+    *,
+    scratch: Path,
+    include_pit: bool,
+    serial_targets: Sequence[str] = (),
 ) -> bool:
     """Run full required suites with zero-skip JUnit enforcement after tree drift."""
+    fb_steps: list[rm.AffectedStep] = []
+    upfront_fb_junit = scratch / "upfront-full-junit.xml"
+    if serial_targets:
+        fb_steps.append(
+            rm.AffectedStep(
+                "upfront-serial-integration",
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "pytest",
+                    "--strict-markers",
+                    "--strict-config",
+                    "--import-mode=importlib",
+                    "-q",
+                    "-n",
+                    "0",
+                    "--no-cov",
+                    "-p",
+                    "no:cacheprovider",
+                    "-m",
+                    UPFRONT_SERIAL_EXPR,
+                    f"--junitxml={upfront_fb_junit}",
+                    *serial_targets,
+                ],
+                "serial-optional",
+            )
+        )
     con_junit = scratch / "contract-full-junit.xml"
-    fb_steps = [
+    fb_steps.append(
         rm.AffectedStep(
             "contract-conformance",
             [
@@ -651,7 +642,7 @@ def _run_full_required_fallback(
             ],
             "contract",
         )
-    ]
+    )
     pit_junit = scratch / "pit-full-junit.xml"
     if include_pit:
         fb_steps.append(
@@ -668,10 +659,31 @@ def _run_full_required_fallback(
                 "pit",
             )
         )
-    ok_fb, _, _ = run_phase_steps(root, fb_steps, env, max_workers=1, fail_fast=True)
+    ok_fb, _, _ = run_phase_steps(
+        root,
+        fb_steps,
+        env,
+        max_workers=1,
+        fail_fast=True,
+        inherit_env=False,
+        unset_env=("MARKER_DUMP",),
+    )
     if not ok_fb:
         return False
     try:
+        if serial_targets:
+            fb_dump = collect_marker_dump(
+                scratch / "markers-full.json", target_paths=serial_targets
+            )
+            _verify_upfront_serial_report(
+                EvidencePaths(
+                    fast_junit=con_junit,
+                    markers_json=scratch / "markers-full.json",
+                    upfront_junit=upfront_fb_junit,
+                ),
+                fb_dump,
+                serial_targets,
+            )
         verify_junit_report(
             con_junit,
             label="contract-conformance",
@@ -704,8 +716,9 @@ def _run_required_suites_with_dedup(
     include_pit: bool,
     candidate_stable: bool,
     pre_sig: str | None = None,
+    serial_targets: Sequence[str] = (),
 ) -> bool:
-    """Verify contract (and optional PIT) suites via exact nodeid diff fail-closed."""
+    """Verify upfront serial, contract, and PIT suites via exact nodeid diff."""
     if not candidate_stable:
         print(
             "verify: candidate mutated mid-run; running full required suites",
@@ -713,7 +726,11 @@ def _run_required_suites_with_dedup(
             flush=True,
         )
         return _run_full_required_fallback(
-            root, env, scratch=scratch, include_pit=include_pit
+            root,
+            env,
+            scratch=scratch,
+            include_pit=include_pit,
+            serial_targets=serial_targets,
         )
     if not evidence.fast_junit.is_file() or not evidence.markers_json.is_file():
         print(
@@ -726,6 +743,7 @@ def _run_required_suites_with_dedup(
 
     try:
         dump = load_marker_dump(evidence.markers_json)
+        upfront_report = _verify_upfront_serial_report(evidence, dump, serial_targets)
         contract_nodes = required_from_dump(
             dump, pit_marker=False, paths=CONTRACT_CONFORMANCE_FILES
         )
@@ -736,18 +754,27 @@ def _run_required_suites_with_dedup(
             allow_skips=True,
             disallow_duplicate_cases=True,
         )
+        base_reports: list[JUnitReport] = (
+            [upfront_report, fast_report]
+            if upfront_report is not None
+            else [fast_report]
+        )
         ok = _run_remainder_suite(
             root,
             env,
             label="contract",
             required_nodes=contract_nodes,
-            fast_report=fast_report,
+            base_reports=base_reports,
             scratch=scratch,
         )
         if ok and include_pit:
             if pre_sig is not None and _worktree_signature(root) != pre_sig:
                 ok = _run_full_required_fallback(
-                    root, env, scratch=scratch, include_pit=True
+                    root,
+                    env,
+                    scratch=scratch,
+                    include_pit=True,
+                    serial_targets=serial_targets,
                 )
             else:
                 ok = _run_remainder_suite(
@@ -755,12 +782,16 @@ def _run_required_suites_with_dedup(
                     env,
                     label="pit",
                     required_nodes=pit_nodes,
-                    fast_report=fast_report,
+                    base_reports=base_reports,
                     scratch=scratch,
                 )
         if ok and pre_sig is not None and _worktree_signature(root) != pre_sig:
             ok = _run_full_required_fallback(
-                root, env, scratch=scratch, include_pit=include_pit
+                root,
+                env,
+                scratch=scratch,
+                include_pit=include_pit,
+                serial_targets=serial_targets,
             )
     except EvidenceError as err:
         print(
@@ -781,19 +812,30 @@ def run_tests_phase(
     include_pit: bool = False,
 ) -> bool:
     """Phase 2: upfront serial integration, budgeted pool, and exact nodeid dedup."""
-    budget_env = {**env, **budget.thread_cap_env}
+    budget_env = {
+        k: v for k, v in {**env, **budget.thread_cap_env}.items() if k != "MARKER_DUMP"
+    }
+    serial_targets = discover_upfront_serial_integration_tests(root, changed_paths)
     with tempfile.TemporaryDirectory(prefix="ditto-full-check-") as td:
         scratch = Path(td)
         evidence = EvidencePaths(
             fast_junit=scratch / "fast-junit.xml",
             markers_json=scratch / "markers.json",
+            upfront_junit=scratch / "upfront-junit.xml" if serial_targets else None,
         )
         upfront, pool_steps = build_tests_phase_steps(
             root, budget, changed_paths, evidence=evidence
         )
+        pre_sig = _worktree_signature(root)
         if upfront:
             ok_upfront, _, _ = run_phase_steps(
-                root, upfront, budget_env, max_workers=1, fail_fast=True
+                root,
+                upfront,
+                budget_env,
+                max_workers=1,
+                fail_fast=True,
+                inherit_env=False,
+                unset_env=("MARKER_DUMP",),
             )
             if not ok_upfront:
                 return False
@@ -801,13 +843,19 @@ def run_tests_phase(
         print(
             f"verify: local concurrency budget: cpus={budget.cpu_count} "
             f"ram={budget.memory_gib:.1f}GiB pytest=-n{budget.pytest_workers} "
-            f"vitest=--maxWorkers={budget.vitest_workers}",
+            f"vitest=--maxWorkers={budget.vitest_workers} "
+            f"system=--workers={budget.system_workers}",
             flush=True,
         )
-        pre_sig = _worktree_signature(root)
         pool_workers = 1 if budget.cpu_count <= _SMALL_CPU_CEILING else 2
         ok_pool, _, _ = run_phase_steps(
-            root, pool_steps, budget_env, max_workers=pool_workers, fail_fast=True
+            root,
+            pool_steps,
+            budget_env,
+            max_workers=pool_workers,
+            fail_fast=True,
+            inherit_env=False,
+            unset_env=("MARKER_DUMP",),
         )
         if not ok_pool:
             return False
@@ -821,6 +869,7 @@ def run_tests_phase(
             include_pit=include_pit,
             candidate_stable=stable,
             pre_sig=pre_sig,
+            serial_targets=serial_targets,
         )
 
 

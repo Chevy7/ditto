@@ -333,6 +333,8 @@ tasks:
     cmds:
     - task: check-static
     - task: check-tests
+      vars:
+        CLI_ARGS: '{{.CLI_ARGS}}'
   backend-ci:
     cmds:
     - task: python-environment-check

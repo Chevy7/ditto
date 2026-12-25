@@ -405,6 +405,82 @@ def test_init_submodule_closure_leaf_modules_and_content_verified_cache(
     assert (git_ws / isc.CACHE_REL).is_file()
 
 
+def test_cached_graph_rejects_payload_tampering_and_referential_drift(
+    tmp_path: Path,
+) -> None:
+    """Payload checksum and referential subset checks rebuild on any tampering."""
+    root = tmp_path / "tamper_ws"
+    _write_files(
+        root,
+        {
+            "tach.toml": _TACH,
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/identity.py": "IDENT = 1\n",
+            "packages/app/tests/test_identity.py": (
+                "from ditto_app.identity import IDENT\n"
+            ),
+            "packages/app/tests/test_other.py": "def test_o(): assert True\n",
+        },
+    )
+    g_cold = isc.load_module_graph(root, use_cache=False)
+    cold_sel = isc.select_affected_tests(
+        g_cold, ["packages/app/src/ditto_app/identity.py"]
+    )
+    assert cold_sel.selected == ("packages/app/tests/test_identity.py",)
+    isc.load_module_graph(root, use_cache=True)
+    good_doc = json.loads((root / isc.CACHE_REL).read_text("utf-8"))
+
+    # 1. Valid JSON with 1-char corrupt dependents key (identity.py -> identitx.py).
+    bad_key_doc = json.loads(json.dumps(good_doc))
+    id_deps = bad_key_doc["dependents"].pop("packages/app/src/ditto_app/identity.py")
+    bad_key_doc["dependents"]["packages/app/src/ditto_app/identitx.py"] = id_deps
+
+    # 1b. Same corrupt key EVEN WITH forged payload_sha256 -> referential check rejects.
+    forged_key_doc = json.loads(json.dumps(bad_key_doc))
+    forged_body = {k: v for k, v in forged_key_doc.items() if k != "payload_sha256"}
+    forged_key_doc["payload_sha256"] = isc._canonical_cache_digest(forged_body)
+
+    # 2. Dropped dependents entry (all remaining keys in files; caught by payload SHA).
+    dropped_dep_doc = json.loads(json.dumps(good_doc))
+    dropped_dep_doc["dependents"].pop("packages/app/src/ditto_app/identity.py")
+
+    # 3. Ghost test reference in dependents value list (even forged).
+    ghost_val_doc = json.loads(json.dumps(good_doc))
+    ghost_val_doc["dependents"]["packages/app/src/ditto_app/identity.py"].append(
+        "packages/app/tests/test_ghost.py"
+    )
+    ghost_body = {k: v for k, v in ghost_val_doc.items() if k != "payload_sha256"}
+    ghost_val_doc["payload_sha256"] = isc._canonical_cache_digest(ghost_body)
+
+    # 4. Truncated files list / drifted source_roots (even forged).
+    trunc_files_doc = json.loads(json.dumps(good_doc))
+    trunc_files_doc["files"] = trunc_files_doc["files"][:-1]
+    trunc_body = {k: v for k, v in trunc_files_doc.items() if k != "payload_sha256"}
+    trunc_files_doc["payload_sha256"] = isc._canonical_cache_digest(trunc_body)
+    drifted_sr_doc = json.loads(json.dumps(good_doc))
+    drifted_sr_doc["source_roots"] = ["packages/drifted/src"]
+    sr_body = {k: v for k, v in drifted_sr_doc.items() if k != "payload_sha256"}
+    drifted_sr_doc["payload_sha256"] = isc._canonical_cache_digest(sr_body)
+
+    for tampered_doc in (
+        bad_key_doc,
+        forged_key_doc,
+        dropped_dep_doc,
+        ghost_val_doc,
+        trunc_files_doc,
+        drifted_sr_doc,
+    ):
+        (root / isc.CACHE_REL).write_text(
+            json.dumps(tampered_doc, separators=(",", ":")), encoding="utf-8"
+        )
+        g_recovered = isc.load_module_graph(root, use_cache=True)
+        rec_sel = isc.select_affected_tests(
+            g_recovered, ["packages/app/src/ditto_app/identity.py"]
+        )
+        assert rec_sel == cold_sel
+
+
 def test_deleted_and_renamed_module_dual_side_and_transitive_init_closure(
     tmp_path: Path,
 ) -> None:
@@ -659,3 +735,218 @@ def test_exact_nodeid_dedup_fail_closed_on_missing_corrupt_or_skipped_evidence(
         is True
     )
     assert fallback_labels == ["contract-conformance", "pit"]
+
+
+def test_upfront_serial_disjoint_expr_junit_dedup_and_exit5_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upfront serial JUnit folds into PIT dedup and rejects unexpected exit-5/skips."""
+    from tooling.quality.test_selection import (
+        FAST_LANE_EXPR,
+        UPFRONT_SERIAL_EXPR,
+        expected_upfront_serial_nodes,
+    )
+
+    assert UPFRONT_SERIAL_EXPR.startswith("(serial or e2e) and ")
+    assert "not serial" in FAST_LANE_EXPR
+    assert "not e2e" in FAST_LANE_EXPR
+
+    int_pit = "apps/backend/tests/integration/api/test_etf_api.py::test_pit_ser"
+    int_plain = "apps/backend/tests/integration/storage/test_schema.py::test_schema_ser"
+    int_slow = "apps/backend/tests/integration/test_snap.py::test_slow_ser"
+    pkg_pit_ser = "packages/data/tests/test_pit_serial.py::test_pkg_pit_ser"
+    pit_fast = "packages/data/tests/test_pit_fast.py::test_fast_pit"
+    pit_e2e_nodes = [
+        f"tests/e2e/test_pit_journey.py::test_pit_e2e_{idx}" for idx in (1, 2, 3)
+    ]
+    c0, c1, c2 = (
+        f"{fc.CONTRACT_CONFORMANCE_FILES[0]}::test_c0",
+        f"{fc.CONTRACT_CONFORMANCE_FILES[1]}::test_c1",
+        f"{fc.CONTRACT_CONFORMANCE_FILES[2]}::test_c2",
+    )
+
+    dump = {
+        c0: ["integration"],
+        c1: ["integration"],
+        c2: ["integration"],
+        int_pit: ["integration", "serial", "pit"],
+        int_plain: ["integration", "serial"],
+        int_slow: ["integration", "serial", "slow"],
+        pkg_pit_ser: ["integration", "serial", "pit"],
+        pit_fast: ["unit", "pit"],
+        **{n: ["e2e", "pit"] for n in pit_e2e_nodes},
+    }
+    markers_json = tmp_path / "markers.json"
+    markers_json.write_text(json.dumps(dump), encoding="utf-8")
+
+    serial_targets = (
+        "apps/backend/tests/integration/api/test_etf_api.py",
+        "apps/backend/tests/integration/storage/test_schema.py",
+        "apps/backend/tests/integration/test_snap.py",
+    )
+    assert expected_upfront_serial_nodes(dump, serial_targets) == [int_pit, int_plain]
+
+    def _write_junit(
+        dest: Path, nodeids: list[str], *, skipped: set[str] | None = None
+    ) -> None:
+        sk = skipped or set()
+        cases = []
+        for n in nodeids:
+            head, sep, param = n.partition("[")
+            parts = head.split("::")
+            cn = parts[0].removesuffix(".py").replace("/", ".")
+            nm = parts[-1] + sep + param
+            inner = "<skipped/>" if n in sk else ""
+            cases.append(f'<testcase classname="{cn}" name="{nm}">{inner}</testcase>')
+        joined = "".join(cases)
+        dest.write_text(
+            f'<testsuites><testsuite tests="{len(cases)}" errors="0" '
+            f'failures="0" skipped="{len(sk)}">{joined}</testsuite></testsuites>',
+            encoding="utf-8",
+        )
+
+    upfront_junit = tmp_path / "upfront.xml"
+    fast_junit = tmp_path / "fast.xml"
+    _write_junit(upfront_junit, [int_pit, int_plain])
+    _write_junit(fast_junit, [c0, c1, c2, pit_fast])
+
+    recorded_rem: dict[str, list[str]] = {}
+
+    def _fake_run_phase(
+        _root: Path,
+        steps: tuple[rm.AffectedStep, ...],
+        _env: dict[str, str],
+        **_kw: object,
+    ) -> tuple[bool, list[dict[str, object]], dict[str, int]]:
+        for step in steps:
+            sel_arg = next(
+                (
+                    a.split("=", 1)[1]
+                    for a in step.command
+                    if a.startswith("--selection-input=")
+                ),
+                None,
+            )
+            junit_arg = next(
+                (
+                    a.split("=", 1)[1]
+                    for a in step.command
+                    if a.startswith("--junitxml=")
+                ),
+                None,
+            )
+            if sel_arg and junit_arg:
+                nodes = Path(sel_arg).read_text("utf-8").splitlines()
+                recorded_rem[step.label] = nodes
+                _write_junit(Path(junit_arg), nodes)
+        return True, [], {}
+
+    monkeypatch.setattr(fc, "run_phase_steps", _fake_run_phase)
+
+    ev = fc.EvidencePaths(
+        fast_junit=fast_junit,
+        markers_json=markers_json,
+        upfront_junit=upfront_junit,
+    )
+    assert (
+        fc._run_required_suites_with_dedup(
+            tmp_path,
+            {},
+            evidence=ev,
+            scratch=tmp_path,
+            include_pit=True,
+            candidate_stable=True,
+            serial_targets=serial_targets,
+        )
+        is True
+    )
+    # int_pit already passed in upfront_junit -> NEVER re-run in pit-remainder;
+    # pkg_pit_ser + all 3 PIT+E2E nodes ARE run once in pit-remainder!
+    assert recorded_rem["pit-remainder"] == [pkg_pit_ser, *pit_e2e_nodes]
+    assert "contract-remainder" not in recorded_rem
+
+    # Counterexample A: exit-code 5 (missing or tests="0" upfront_junit) when
+    # marker-dump proves serial tests exist MUST fail closed!
+    empty_upfront = tmp_path / "empty-upfront.xml"
+    _write_junit(empty_upfront, [])
+    for bad_upfront in (tmp_path / "nonexistent-upfront.xml", empty_upfront):
+        assert (
+            fc._run_required_suites_with_dedup(
+                tmp_path,
+                {},
+                evidence=fc.EvidencePaths(
+                    fast_junit=fast_junit,
+                    markers_json=markers_json,
+                    upfront_junit=bad_upfront,
+                ),
+                scratch=tmp_path,
+                include_pit=True,
+                candidate_stable=True,
+                serial_targets=serial_targets,
+            )
+            is False
+        )
+
+    # Counterexample B: skipped non-PIT serial test in upfront_junit fails closed.
+    skipped_upfront = tmp_path / "skipped-upfront.xml"
+    _write_junit(skipped_upfront, [int_pit, int_plain], skipped={int_plain})
+    assert (
+        fc._run_required_suites_with_dedup(
+            tmp_path,
+            {},
+            evidence=fc.EvidencePaths(
+                fast_junit=fast_junit,
+                markers_json=markers_json,
+                upfront_junit=skipped_upfront,
+            ),
+            scratch=tmp_path,
+            include_pit=True,
+            candidate_stable=True,
+            serial_targets=serial_targets,
+        )
+        is False
+    )
+
+    # Counterexample C: duplicate execution across upfront_junit and fast_junit fails.
+    dup_fast = tmp_path / "dup-fast.xml"
+    _write_junit(dup_fast, [c0, c1, c2, pit_fast, int_pit])
+    assert (
+        fc._run_required_suites_with_dedup(
+            tmp_path,
+            {},
+            evidence=fc.EvidencePaths(
+                fast_junit=dup_fast,
+                markers_json=markers_json,
+                upfront_junit=upfront_junit,
+            ),
+            scratch=tmp_path,
+            include_pit=True,
+            candidate_stable=True,
+            serial_targets=serial_targets,
+        )
+        is False
+    )
+
+    # Adjacent boundary: slow-only target file has expected_upfront == [] in dump ->
+    # pytest exit-5 (tests="0" upfront_junit) is legitimately accepted!
+    slow_only_targets = ("apps/backend/tests/integration/test_snap.py",)
+    assert expected_upfront_serial_nodes(dump, slow_only_targets) == []
+    recorded_rem.clear()
+    _write_junit(fast_junit, [c0, c1, c2, pit_fast])
+    assert (
+        fc._run_required_suites_with_dedup(
+            tmp_path,
+            {},
+            evidence=fc.EvidencePaths(
+                fast_junit=fast_junit,
+                markers_json=markers_json,
+                upfront_junit=empty_upfront,
+            ),
+            scratch=tmp_path,
+            include_pit=True,
+            candidate_stable=True,
+            serial_targets=slow_only_targets,
+        )
+        is True
+    )
+    assert recorded_rem["pit-remainder"] == [int_pit, pkg_pit_ser, *pit_e2e_nodes]

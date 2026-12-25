@@ -293,8 +293,23 @@ def _web_fallback_commands(
     return cmds
 
 
+def _check_cmd(
+    task_name: str, *, include_pit: bool = False, base_ref: str | None = None
+) -> list[str]:
+    extra: list[str] = []
+    if include_pit:
+        extra.append("--include-pit")
+    if base_ref is not None:
+        extra.extend(["--base", base_ref])
+    return ["task", task_name, "--", *extra] if extra else ["task", task_name]
+
+
 def verification_commands(
-    level: str, paths: Sequence[str], *, root: Path | None = None
+    level: str,
+    paths: Sequence[str],
+    *,
+    root: Path | None = None,
+    base_ref: str | None = None,
 ) -> list[list[str]]:
     ws = root if root is not None else pm.git_root(Path.cwd())
     ob = (
@@ -308,7 +323,7 @@ def verification_commands(
         "skills": [["task", "harness-validate"]],
         "full": [
             ["task", "check-static"],
-            ["task", "check-tests", "--", "--include-pit"],
+            _check_cmd("check-tests", include_pit=True, base_ref=base_ref),
             ["task", "test-system"],
         ],
     }
@@ -339,21 +354,17 @@ def verification_commands(
     if level in {"backend", "high-risk"} and not ob.full_check_escalation:
         code_paths = [p for p in paths if not pm.is_doc_or_skill_path(p)]
         dirs, inc = impact_scope.plan_backend_scope(ws, code_paths)
-        base = (
-            [["task", "check"]]
-            if inc
-            else [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
-        )
-        if not inc and ob.harness_validate:
+        need_pit = level == "high-risk" or ob.pit_gate
+        if inc:
+            return [_check_cmd("check", include_pit=need_pit, base_ref=base_ref)]
+        base = [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
+        if ob.harness_validate:
             base.append(["task", "harness-validate"])
-        return (
-            [*base, ["task", "pit"]] if (level == "high-risk" or ob.pit_gate) else base
-        )
-    cmds = [["task", "check"]]
+        return [*base, ["task", "pit"]] if need_pit else base
+    need_pit = ob.pit_gate or level in {"contract-high-risk", "high-risk"}
+    cmds = [_check_cmd("check", include_pit=need_pit, base_ref=base_ref)]
     if ob.system_e2e or level in {"contract", "contract-high-risk", "cross-stack"}:
         cmds.append(["task", "test-system"])
-    if ob.pit_gate or level in {"contract-high-risk", "high-risk"}:
-        cmds.append(["task", "pit"])
     return cmds
 
 
@@ -721,10 +732,14 @@ def _run_escalation(
     log_to: Any,
     failures_out: list[dict[str, Any]] | None,
     telemetry: _RunTelemetry | None = None,
+    base_ref: str | None = None,
 ) -> int:
-    escalation_steps = [AffectedStep("check", ["task", "check"])]
-    if (plan.level == "high-risk" or plan.pit_files) and not pit_fully_verified:
-        escalation_steps.append(AffectedStep("pit", ["task", "pit"]))
+    need_pit = (
+        plan.level == "high-risk" or bool(plan.pit_files)
+    ) and not pit_fully_verified
+    esc_base = None if base_ref == "HEAD" else base_ref
+    esc_cmd = _check_cmd("check", include_pit=need_pit, base_ref=esc_base)
+    escalation_steps = [AffectedStep("check", esc_cmd)]
     for esc in escalation_steps:
         print(
             f"verify: escalating to {' '.join(esc.command)}",
@@ -863,6 +878,7 @@ def run_affected(
                 log_to=log_to,
                 failures_out=failures_out,
                 telemetry=tel,
+                base_ref=base_ref,
             )
             completed = rc_final not in {-2, -15, 130, 143}
             return rc_final
@@ -912,6 +928,7 @@ def execute_commands(
     env: dict[str, str],
     *,
     out_format: str = "text",
+    base_ref: str | None = None,
 ) -> VerificationResult:
     logs, t0, cap = [], time.monotonic(), out_format == "json"
     tel = _ACTIVE_TELEMETRY.get()
@@ -935,7 +952,7 @@ def execute_commands(
             logs.append(f"$ {label}\nexit code: {code}")
             if not (code == _PYTEST_NO_TESTS and list(active[:2]) == ["task", "test"]):
                 break
-            active = ["task", "check"]
+            active = _check_cmd("check", base_ref=base_ref)
         if code != 0:
             if tel is not None:
                 tel.record_failure(stage_key)
@@ -955,6 +972,7 @@ def run_verification(
     out_format: str = "text",
     event: str = "verify",
     full: bool = False,
+    base_ref: str | None = None,
 ) -> VerificationResult:
     t0, ok, completed, escalated = time.monotonic(), False, False, False
     candidate_frozen_at = _utc_now_iso()
@@ -963,7 +981,9 @@ def run_verification(
     token = _ACTIVE_TELEMETRY.set(tel)
     shadow_obs: shadow_receipt.ShadowObserver | None = None
     try:
-        if not (cmds := verification_commands(level, paths, root=root)):
+        if not (
+            cmds := verification_commands(level, paths, root=root, base_ref=base_ref)
+        ):
             ok = True
             return VerificationResult(True, f"{level}: no verification", (), level)
         env = sanitized_environment(root)
@@ -972,7 +992,10 @@ def run_verification(
         shadow_obs = shadow_receipt.ShadowObserver.begin(
             root, scope=eff_scope, steps=step_specs, event=event, env=env
         )
-        res = execute_commands(cmds, root, env, out_format=out_format)
+        exec_kw: dict[str, Any] = {"out_format": out_format}
+        if base_ref is not None:
+            exec_kw["base_ref"] = base_ref
+        res = execute_commands(cmds, root, env, **exec_kw)
         ok = res.ok
         escalated = "task:check" in tel.stage_durations_ms and not any(
             list(c[:2]) == ["task", "check"] for c in cmds
@@ -1025,7 +1048,10 @@ def run_affected_verification(
         else ("HEAD" if event == "check-changed" else None)
     )
     if (plan := affected_plan(level, paths, root=root, base_ref=eff_base)) is None:
-        return run_verification(root, level, paths, out_format=out_format, event=event)
+        fb_base = None if eff_base == "HEAD" else eff_base
+        return run_verification(
+            root, level, paths, out_format=out_format, event=event, base_ref=fb_base
+        )
     fails, t0, env = [], time.monotonic(), sanitized_environment(root)
     code = run_affected(
         root,
@@ -1162,11 +1188,10 @@ def _collect_push_paths(
 
 def _pre_push_escalated_commands(root: Path, paths: Sequence[str]) -> list[list[str]]:
     ob = pm.compute_obligations(paths, root=root) if paths else None
-    cmds = [["task", "check"]]
+    need_pit = ob is not None and ob.pit_gate
+    cmds = [_check_cmd("check", include_pit=need_pit)]
     if ob is not None and ob.system_e2e:
         cmds.append(["task", "test-system"])
-    if ob is not None and ob.pit_gate:
-        cmds.append(["task", "pit"])
     return cmds
 
 
@@ -1266,7 +1291,12 @@ def verify_paths(
         cmds = (
             [(s.label, s.command) for s in plan.steps]
             if plan
-            else [("", c) for c in verification_commands(run_level, paths, root=root)]
+            else [
+                ("", c)
+                for c in verification_commands(
+                    run_level, paths, root=root, base_ref=base_ref
+                )
+            ]
         )
         mode = "affected" if plan else "full"
         esc_reasons = list(ob.escalation_reasons)
@@ -1304,6 +1334,7 @@ def verify_paths(
             out_format=out_format,
             event="verify-push",
             full=True,
+            base_ref=base_ref,
         )
     else:
         res = run_affected_verification(
@@ -1322,14 +1353,16 @@ def verify_paths(
 def _resolve_verify_push_paths(
     root: Path, base_arg: str | None, *, full: bool
 ) -> list[str]:
+    worktree_paths = set(pm.changed_paths(root))
+    if base_arg is not None:
+        return sorted(set(branch_changed_paths(root, base_arg)) | worktree_paths)
     try:
-        base = base_arg or default_base_ref(root)
-        branch_paths = branch_changed_paths(root, base)
+        default_base = default_base_ref(root)
     except RuntimeError:
         if not full:
             raise
-        branch_paths = []
-    return sorted(set(branch_paths) | set(pm.changed_paths(root)))
+        return sorted(worktree_paths)
+    return sorted(set(branch_changed_paths(root, default_base)) | worktree_paths)
 
 
 def _main_push(root: Path, args: argparse.Namespace) -> int:
@@ -1364,9 +1397,17 @@ def main(argv: list[str] | None = None) -> int:
         root = pm.git_root(Path.cwd())
         if args.event in {"pre-push", "verify-push"}:
             return _main_push(root, args)
-        paths = pm.changed_paths(root)
+        paths = (
+            sorted(
+                set(pm.changed_paths(root)) | set(branch_changed_paths(root, args.base))
+            )
+            if args.base is not None
+            else pm.changed_paths(root)
+        )
         target_fn = run_verification if args.full else run_affected_verification
         extra_kw: dict[str, Any] = {"full": True} if args.full else {}
+        if args.base is not None:
+            extra_kw["base_ref"] = args.base
         inner = partial(
             target_fn, out_format=args.format, event="check-changed", **extra_kw
         )

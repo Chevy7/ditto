@@ -13,30 +13,29 @@ import yaml
 
 from tooling.agent_harness import full_check as fc
 from tooling.agent_harness import runner as rm
+from tooling.quality.concurrency_budget import compute_concurrency_budget
 from tooling.quality.test_selection import UPFRONT_SERIAL_EXPR
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_concurrency_budget_scales_safely_and_honors_overrides() -> None:
-    tiny = fc.compute_concurrency_budget(cpu_count=2, memory_bytes=8 * 1024**3, env={})
+    tiny = compute_concurrency_budget(cpu_count=2, memory_bytes=8 * 1024**3, env={})
     assert (tiny.pytest_workers, tiny.vitest_workers, tiny.system_workers) == (1, 1, 1)
 
-    small = fc.compute_concurrency_budget(cpu_count=4, memory_bytes=8 * 1024**3, env={})
+    small = compute_concurrency_budget(cpu_count=4, memory_bytes=8 * 1024**3, env={})
     assert small.pytest_workers == 2
     assert small.vitest_workers == 1
     assert small.system_workers == 1
     assert small.thread_cap_env["POLARS_MAX_THREADS"] == "1"
     assert small.thread_cap_env["OMP_NUM_THREADS"] == "1"
 
-    mac16 = fc.compute_concurrency_budget(
-        cpu_count=10, memory_bytes=16 * 1024**3, env={}
-    )
+    mac16 = compute_concurrency_budget(cpu_count=10, memory_bytes=16 * 1024**3, env={})
     assert 2 <= mac16.pytest_workers <= 4
     assert 1 <= mac16.vitest_workers <= 2
     assert mac16.pytest_workers + mac16.vitest_workers <= 8
 
-    override = fc.compute_concurrency_budget(
+    override = compute_concurrency_budget(
         cpu_count=10,
         memory_bytes=16 * 1024**3,
         env={
@@ -93,9 +92,7 @@ def test_discover_upfront_serial_integration_and_trigger_liveness(
         == ()
     )
 
-    budget = fc.compute_concurrency_budget(
-        cpu_count=8, memory_bytes=16 * 1024**3, env={}
-    )
+    budget = compute_concurrency_budget(cpu_count=8, memory_bytes=16 * 1024**3, env={})
     upfront, pool = fc.build_tests_phase_steps(
         tmp_path, budget, ["apps/backend/tests/integration/test_api_startup.py"]
     )
@@ -297,7 +294,7 @@ def test_web_package_scripts_and_taskfile_phase_parity() -> None:
     )
     _, ev_pool = fc.build_tests_phase_steps(
         REPO_ROOT,
-        fc.compute_concurrency_budget(cpu_count=8, memory_bytes=16 * 1024**3, env={}),
+        compute_concurrency_budget(cpu_count=8, memory_bytes=16 * 1024**3, env={}),
         [],
         evidence=ev,
     )
@@ -331,3 +328,101 @@ def test_run_phase_steps_unset_env_strips_parent_marker_dump(
     )
     assert ok is True
     assert fails == []
+
+
+def test_explicit_base_propagates_to_phase2_fails_closed_and_macos_readme_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Explicit --base propagates to Phase 2, bad --base fails closed, docs align."""
+    from tooling.agent_harness.tests._git_helpers import git as _git
+    from tooling.agent_harness.tests._git_helpers import init_repo as _init
+
+    repo = tmp_path / "hist_repo"
+    _init(repo)
+    (repo / "README.md").write_text("# base\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c0")
+    parent_sha = rm._git_out(repo, "rev-parse", "HEAD")[0]
+
+    # Merge a SQL + integration test commit onto main so HEAD == main has 0 diff.
+    sql_rel = "apps/backend/src/ditto_apps/registry/infra/workstation_schema.sql"
+    int_rel = "apps/backend/tests/integration/test_schema_serial.py"
+    for rel, body in (
+        (sql_rel, "CREATE TABLE t (id INTEGER PRIMARY KEY) STRICT;\n"),
+        (int_rel, "def test_ser(): assert True\n"),
+    ):
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c1-merged-on-main")
+    _git(repo, "branch", "-M", "main")
+
+    monkeypatch.chdir(repo)
+    capsys.readouterr()
+
+    # 1. Dry-run --full --base <parent_sha> forwards --base to check-tests.
+    assert (
+        rm.main(["--event", "verify-push", "--full", "--base", parent_sha, "--dry-run"])
+        == 0
+    )
+    dry_out = capsys.readouterr().out
+    assert f"task check-tests -- --include-pit --base {parent_sha}" in dry_out
+
+    # 2. Execution --full --base <parent_sha> forwards --base to check-tests.
+    executed: list[list[str]] = []
+
+    def _capture_exec(
+        cmds: list[list[str]],
+        _root: Path,
+        _env: dict[str, str],
+        **_kw: object,
+    ) -> rm.VerificationResult:
+        executed.extend(list(c) for c in cmds)
+        return rm.VerificationResult(True, "", (), "full")
+
+    monkeypatch.setattr(rm, "execute_commands", _capture_exec)
+    assert rm.main(["--event", "verify-push", "--full", "--base", parent_sha]) == 0
+    assert executed == [
+        ["task", "check-static"],
+        ["task", "check-tests", "--", "--include-pit", "--base", parent_sha],
+        ["task", "test-system"],
+    ]
+
+    # 3. Phase 2 full_check with --base <parent_sha> sees the SQL change and
+    #    selects the integration test even on a clean merged main checkout!
+    seen_phase2_paths: list[str] = []
+
+    def _spy_tests_phase(
+        _root: Path,
+        _env: object,
+        _budget: object,
+        *,
+        changed_paths: list[str],
+        include_pit: bool = False,
+    ) -> bool:
+        assert include_pit is True
+        seen_phase2_paths.extend(changed_paths)
+        return True
+
+    monkeypatch.setattr(fc, "run_tests_phase", _spy_tests_phase)
+    assert fc.main(["--phase", "tests", "--include-pit", "--base", parent_sha]) == 0
+    assert sql_rel in seen_phase2_paths
+    assert fc.discover_upfront_serial_integration_tests(repo, seen_phase2_paths) == (
+        int_rel,
+    )
+
+    # 4. Invalid explicit --base fails closed in BOTH runner (--full) and full_check!
+    capsys.readouterr()
+    assert (
+        rm.main(["--event", "verify-push", "--full", "--base", "no-such-ref-xyz"]) == 1
+    )
+    assert (
+        fc.main(["--phase", "tests", "--include-pit", "--base", "no-such-ref-xyz"]) == 1
+    )
+
+    # 5. deploy/macos/README.md matches staged --full commands (no stale $ task pit).
+    macos_doc = (REPO_ROOT / "deploy/macos/README.md").read_text(encoding="utf-8")
+    assert "task check-static" in macos_doc
+    assert "task check-tests -- --include-pit" in macos_doc
+    assert "`$ task check`、`$ task test-system`、`$ task pit`" not in macos_doc

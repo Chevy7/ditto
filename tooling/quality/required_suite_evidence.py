@@ -309,6 +309,32 @@ def verify_junit_report(
     )
 
 
+def verify_empty_junit_report(path: Path, *, label: str = "") -> None:
+    """Validate that a pytest exit-5 JUnit report genuinely recorded 0 tests/errors."""
+    prefix = f"{label}: " if label else ""
+    try:
+        raw_text = path.read_text("utf-8")
+    except OSError as err:
+        raise EvidenceError(f"{prefix}junit report unreadable ({path}): {err}") from err
+    try:
+        root = ET.fromstring(raw_text)  # noqa: S314 - internal test junit artifact
+    except ET.ParseError as err:
+        raise EvidenceError(f"{prefix}junit report malformed ({path}): {err}") from err
+    suites = list(root.iter("testsuite"))
+    if not suites:
+        raise EvidenceError(f"{prefix}junit report contains no <testsuite> ({path})")
+    tot = sum(_parse_int_attr(s, "tests", required=True) for s in suites)
+    errs = sum(_parse_int_attr(s, "errors") for s in suites)
+    fails = sum(_parse_int_attr(s, "failures") for s in suites)
+    hskip = sum(_parse_int_attr(s, "skipped") for s in suites)
+    cases = list(root.iter("testcase"))
+    if tot != 0 or errs != 0 or fails != 0 or hskip != 0 or cases:
+        raise EvidenceError(
+            f"{prefix}expected empty junit report (0 tests), got "
+            f"tests={tot}, cases={len(cases)}, e={errs}, f={fails}, s={hskip}"
+        )
+
+
 def _verify_junit(junit_pat: str, nodes_pat: str) -> dict[tuple[str, str], list[str]]:
     junits, nodes = _glob(junit_pat), _glob(nodes_pat)
     if not junits:
