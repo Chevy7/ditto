@@ -415,12 +415,19 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
         {
             "tach.toml": _TACH,
             "pyproject.toml": '[project]\nname = "demo"\n',
-            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/__init__.py": (
+                "from ditto_app.account import Account\n__all__ = ['Account']\n"
+            ),
             "packages/app/src/ditto_app/identity.py": "IDENT = 1\n",
             "packages/app/src/ditto_app/cf_only.py": "CF = 1\n",
+            "packages/app/src/ditto_app/account.py": "class Account: pass\n",
             "packages/app/tests/conftest.py": ("from ditto_app.cf_only import CF\n"),
             "packages/app/tests/test_identity.py": (
                 "from ditto_app.identity import IDENT\n"
+            ),
+            "packages/app/tests/test_account.py": (
+                "from ditto_app import Account\n"
+                "def test_acc(): assert Account is not None\n"
             ),
             "packages/app/tests/test_other.py": "def test_o(): assert True\n",
         },
@@ -430,8 +437,29 @@ def test_cached_graph_rejects_payload_tampering_and_referential_drift(
         g_cold, ["packages/app/src/ditto_app/identity.py"]
     )
     assert cold_sel.selected == ("packages/app/tests/test_identity.py",)
+    # Case-insensitive APFS regression: `from ditto_app import Account` where
+    # `account.py` shares class name `Account` must BOTH select `test_account.py`
+    # when `account.py` changes AND hit the v3 cache on warm reload!
+    acc_sel = isc.select_affected_tests(
+        g_cold, ["packages/app/src/ditto_app/account.py"]
+    )
+    assert "packages/app/tests/test_account.py" in acc_sel.selected
     isc.load_module_graph(root, use_cache=True)
     good_doc = json.loads((root / isc.CACHE_REL).read_text("utf-8"))
+    assert set(good_doc["dependents"]) <= set(good_doc["files"])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            isc,
+            "_build_tach_dependents",
+            lambda *_a, **_k: (_ for _ in ()).throw(
+                AssertionError("warm v3 cache must hit without rebuilding tach graph")
+            ),
+        )
+        g_warm = isc.load_module_graph(root, use_cache=True)
+    assert (
+        isc.select_affected_tests(g_warm, ["packages/app/src/ditto_app/account.py"])
+        == acc_sel
+    )
 
     # 1. Valid JSON with 1-char corrupt dependents key (identity.py -> identitx.py).
     bad_key_doc = json.loads(json.dumps(good_doc))

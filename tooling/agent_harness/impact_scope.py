@@ -359,6 +359,76 @@ def _configured_source_roots(root: Path) -> tuple[list[Path], tuple[str, ...]] |
     return roots, tuple(sorted(set(declared)))
 
 
+def _safe_file_id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _build_inode_index(
+    root: Path, canonical_files: frozenset[str]
+) -> dict[tuple[int, int], str]:
+    return {
+        fid: rel
+        for rel in sorted(canonical_files)
+        if (fid := _safe_file_id(root / rel)) is not None
+    }
+
+
+def _resolve_canonical_rel(
+    root: Path,
+    raw_path: str,
+    canonical_files: frozenset[str],
+    inode_index: dict[tuple[int, int], str],
+) -> str | None:
+    norm = raw_path.replace("\\", "/")
+    if norm in canonical_files:
+        return norm
+    if not inode_index:
+        inode_index.update(_build_inode_index(root, canonical_files))
+    fid = _safe_file_id(root / norm)
+    return None if fid is None else inode_index.get(fid)
+
+
+def _canonicalize_tach_dependents(
+    root: Path,
+    raw_map: Mapping[str, Any],
+    canonical_files: frozenset[str],
+) -> dict[str, list[str]] | None:
+    """Fold case-insensitive filesystem aliases (e.g. macOS APFS) onto ``files``."""
+    inode_index: dict[tuple[int, int], str] = {}
+    merged: dict[str, dict[str, None]] = {}
+    for raw_key, raw_vals in raw_map.items():
+        if not (
+            isinstance(raw_key, str)
+            and isinstance(raw_vals, (list, tuple))
+            and all(isinstance(v, str) for v in raw_vals)
+        ):
+            return None
+        canon_key = _resolve_canonical_rel(root, raw_key, canonical_files, inode_index)
+        if canon_key is None:
+            continue
+        resolved_vals = [
+            cv
+            for v in raw_vals
+            if (cv := _resolve_canonical_rel(root, v, canonical_files, inode_index))
+            is not None
+        ]
+        targets = [canon_key]
+        init_rel = f"{Path(canon_key).parent.as_posix()}/__init__.py"
+        if (
+            raw_key.replace("\\", "/") != canon_key
+            and init_rel in canonical_files
+            and init_rel != canon_key
+        ):
+            targets.append(init_rel)
+        for target_key in targets:
+            merged.setdefault(target_key, {}).update(dict.fromkeys(resolved_vals))
+    return {k: list(vs) for k, vs in merged.items()}
+
+
 def _build_tach_dependents(
     root: Path, conftests: Iterable[str]
 ) -> tuple[CachedDependentMap | None, tuple[str, ...]]:
@@ -586,14 +656,22 @@ def load_module_graph(root: Path, *, use_cache: bool = True) -> ModuleGraph:
             return cached
 
     files, tbd, cfs, always, opaque, pit, inc = _scan(resolved, cands)
+    canon_files = frozenset(files)
     dep_map, source_roots = _build_tach_dependents(resolved, cfs)
-    if dep_map is None:
+    canon_deps = (
+        _canonicalize_tach_dependents(resolved, dep_map.dependents, canon_files)
+        if dep_map is not None
+        else None
+    )
+    if canon_deps is None:
         dep_map = CachedDependentMap({})
         inc = True
+    else:
+        dep_map = CachedDependentMap(canon_deps)
     graph = ModuleGraph(
         resolved,
         dep_map,
-        frozenset(files),
+        canon_files,
         tbd,
         frozenset(cfs),
         frozenset(always),

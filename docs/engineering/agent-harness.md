@@ -16,7 +16,7 @@ tooling/agent_harness/       验证、hooks 和测试
   runner.py                  check-changed、pre-push 与 verify-push 阶梯执行器
   shadow_receipt.py          闭合输入影子验证收据记录器（只记录不跳步）
   lease.py                   common-dir 单写者 lease
-tooling/ci/                  双层 CI 选择器（ci.py）、主干证据（main_evidence.py）、Linux 浏览器依赖校验（playwright_linux_deps.py）与系统 E2E 分组校验（system_e2e_groups.py）
+tooling/ci/                  双层 CI 选择器（ci.py）、主干证据（main_evidence.py）、跨 attempt 制品选片（attempt_artifacts.py）、macOS 发行证明与活跃日巡检（macos_platform_proof.py）、单源饥饿诊断（platform_smoke_diagnosis.py）、Linux 浏览器依赖校验（playwright_linux_deps.py）与系统 E2E 分组校验（system_e2e_groups.py）
 .codex/hooks.json            Codex 薄适配
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
@@ -92,7 +92,7 @@ task check-changed
   改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
   `conftest.py`）所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
   import 的模块；非代码输入
-  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。模块依赖图结果经全量文件内容/模式/未跟踪文件与配置 SHA-256、载荷校验和（`payload_sha256`）及全集引用一致性（`dependents` 键值与派生索引均受 `files` 封闭约束）缓存于 `.cache/ditto-agent-harness/impact_graph_cache.json`（命中规划 `~0.14s–0.20s`，单字节篡改、载荷损坏或新增未跟踪文件即刻失效冷建）。选中文件做**单次合并**的
+  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。模块依赖图在构建时对大小写不敏感文件系统（如 macOS APFS 下 `Account.py` 与 `account.py` 同 inode 别名）按规范磁盘路径与所属包 `__init__.py` 双向合流反向依赖，结果经全量文件内容/模式/未跟踪文件与配置 SHA-256、载荷校验和（`payload_sha256`）及全集引用一致性（`dependents` 键值与派生索引均受 `files` 封闭约束）缓存于 `.cache/ditto-agent-harness/impact_graph_cache.json`（同机 ABBA 配对实测冷建 `10.28s–11.00s` → 热命中 `0.18s–0.19s`，单字节篡改、载荷损坏或新增未跟踪文件即刻失效冷建）。选中文件做**单次合并**的
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`，触及生产源码时同步输出本地 PR 改动行覆盖率预览），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
@@ -113,14 +113,14 @@ task check-changed
 在本地验证运行前后按实际执行步骤推导闭合输入集（全量受管/未跟踪源码、测试、`routeTree.gen.ts`、
 跨目录系统测试夹具种子、监督脚本、契约/配置/工作流/文档/锁文件、行为环境变量白名单、
 平台/已安装工具版本与本地/UTC/上海三时区业务日历日）执行双重内容摘要核验，向
-`.cache/ditto-agent-harness/shadow_receipts.jsonl` 仅记录逐步命中归因、扣除哈希开销后的
-净关键路径省时与假阳性审计事件（可通过 `python -m tooling.agent_harness.shadow_receipt summary`
+`.cache/ditto-agent-harness/shadow_receipts.jsonl` 仅记录逐步命中归因、全部已观测轮次（含 `miss` 与 `hit`）累计哈希开销（`total_hashing_overhead_ms`）、
+全成本净关键路径省时（`net_critical_path_saved_ms = potential_saved_ms - total_hashing_overhead_ms`，允许为负数，不截断为 `0`）、
+连续成功代码候选链（`consecutive_passing_candidates`，遇到任何非用户中断 `aborted` 的真实执行失败或差异失效即归零重计）与假阳性审计事件（可通过 `python -m tooling.agent_harness.shadow_receipt summary`
 查看，`DITTO_HARNESS_SHADOW_RECEIPTS=0` 可关闭；远端 CI 存在任意非空 `CI`/`GITHUB_ACTIONS`
-时自动禁用；起始/结束双哈希本身不覆盖运行中途篡改后又还原的 ABA 窗口）。当前阶段
-`EXECUTION_SKIP_ENABLED = False`，**绝不跳过任何实际测试执行**；正常终止但出现任何一次
+时自动禁用；起始/结束双哈希本身不覆盖运行中途篡改后又还原的 ABA 窗口，且当 `task test-system` 在新 `HEAD` SHA 上原位重编 `apps/web/dist` 时会因前后产物摘要变化记为 `mid_run_mutation` 而不缓存收据）。当前阶段
+`EXECUTION_SKIP_ENABLED = False`，**绝不跳过任何实际测试执行**（`local-230` 工作树 7 次完整 `--full` 实测为 `0` 命中、`7` 未命中、`total_hashing_overhead_ms = 10,578ms`、`net_critical_path_saved_ms = -10,578ms`）；正常终止但出现任何一次
 “启动前预测命中而实跑失败”或持久化状态/日志损坏时，立即落盘独立不可压缩哨兵文件并永久标记
-`scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在满足连续 ≥30 个通过的
-不同代码候选、零假阳性、存在真实净省时后经维护者二次明确授权。
+`scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在同时满足 `consecutive_passing_candidates >= 30`、`shadow_hits > 0`、`net_critical_path_saved_ms > 0`、零假阳性且未失效后，经维护者二次明确授权。
 
 hooks 定义或 timeout 修改后，Codex 会要求重新审阅相应定义。代码更新不改写用户的
 enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语义和设计依据见

@@ -816,9 +816,14 @@ def _make_record(
     predicted_hit: bool = False,
     discrepancy: bool = False,
     potential_saved_ms: int = 0,
-    net_saved_ms: int = 0,
+    net_saved_ms: int | None = None,
     step_hits: tuple[str, ...] = (),
 ) -> ShadowRecord:
+    eff_net_saved = (
+        potential_saved_ms - ctx.hashing_overhead_ms
+        if net_saved_ms is None
+        else net_saved_ms
+    )
     return ShadowRecord(
         schema=SCHEMA,
         recorded_at=ctx.now_iso,
@@ -833,7 +838,7 @@ def _make_record(
         duration_ms=ctx.duration_ms,
         hashing_overhead_ms=ctx.hashing_overhead_ms,
         potential_saved_ms=potential_saved_ms,
-        net_critical_path_saved_ms=net_saved_ms,
+        net_critical_path_saved_ms=eff_net_saved,
         step_hits=step_hits,
         code_digest=ctx.code_digest,
         pre_digest=ctx.pre_digest,
@@ -897,14 +902,12 @@ def _evaluate_shadow_state(
 
     if ctx.begin_prior_digest == ctx.post_digest:
         if ctx.ok:
-            net = max(0, ctx.duration_ms - ctx.hashing_overhead_ms)
             return (
                 _make_record(
                     ctx,
                     verdict="shadow_hit_confirmed",
                     predicted_hit=True,
                     potential_saved_ms=ctx.duration_ms,
-                    net_saved_ms=net,
                     step_hits=ctx.step_labels,
                 ),
                 False,
@@ -1191,8 +1194,72 @@ def _read_summary_snapshot(
         return _empty_state(invalidated=True), True, [], True, False
 
 
-def _positive_int(val: object) -> int:
-    return val if isinstance(val, int) and not isinstance(val, bool) and val > 0 else 0
+_NON_CANDIDATE_MISS_REASONS = frozenset(
+    {
+        "aborted",
+        "corrupt_state",
+        "mid_run_mutation",
+        "runtime_escalation",
+        "scheme_invalidated",
+        "unhashable_input",
+    }
+)
+
+
+def _non_negative_int(val: object) -> tuple[int, bool]:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val, True
+    return 0, False
+
+
+def _classify_summary_record(
+    entry: Mapping[str, Any],
+) -> tuple[str, int, int, str | None, bool, bool]:
+    """Return ``(kind, hash_ms, saved_ms, code_candidate, resets_streak, corrupt)``."""
+    actual_ok = entry.get("actual_ok")
+    discrepancy = entry.get("discrepancy")
+    hash_ms, hash_valid = _non_negative_int(entry.get("hashing_overhead_ms"))
+    pot_ms, pot_valid = _non_negative_int(entry.get("potential_saved_ms"))
+    corrupt = not (
+        isinstance(actual_ok, bool)
+        and isinstance(discrepancy, bool)
+        and hash_valid
+        and pot_valid
+    )
+    verdict = entry.get("verdict")
+    miss_reason = entry.get("miss_reason")
+    if discrepancy is True or verdict == "shadow_hit_false_positive":
+        return "false_positive", hash_ms, 0, None, True, corrupt
+    if verdict == "shadow_hit_confirmed":
+        if actual_ok is not True:
+            return "false_positive", hash_ms, 0, None, True, True
+        kind, saved_ms, resets = "hit", pot_ms, False
+    elif verdict == "miss":
+        is_clean_abort = miss_reason == "aborted" and actual_ok is False
+        invalid_miss = miss_reason in {"corrupt_state", "scheme_invalidated"}
+        resets = corrupt or invalid_miss or (actual_ok is False and not is_clean_abort)
+        kind, saved_ms = "miss", 0
+    else:
+        return "miss", hash_ms, 0, None, True, True
+
+    code_d = entry.get("code_digest")
+    is_passing_code = (
+        not corrupt
+        and not resets
+        and actual_ok is True
+        and entry.get("scope") != "skills"
+        and miss_reason not in _NON_CANDIDATE_MISS_REASONS
+        and isinstance(code_d, str)
+        and bool(code_d)
+    )
+    return (
+        kind,
+        hash_ms,
+        saved_ms,
+        str(code_d) if is_passing_code else None,
+        resets,
+        corrupt,
+    )
 
 
 def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
@@ -1200,32 +1267,31 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
     state, state_corrupt, records, log_corrupt, sentinel = _read_summary_snapshot(
         root / _CACHE_REL
     )
-    hits = misses = false_positives = potential_saved_ms = net_saved_ms = 0
+    hits = misses = false_positives = 0
+    total_hashing_overhead_ms = confirmed_hit_saved_ms = 0
     code_candidates: set[str] = set()
+    streak_candidates: set[str] = set()
     for entry in records:
-        verdict = entry.get("verdict")
-        if entry.get("discrepancy") is True or verdict == "shadow_hit_false_positive":
-            false_positives += 1
-        elif verdict == "shadow_hit_confirmed":
-            hits += 1
-        elif verdict == "miss":
-            misses += 1
-        else:
-            log_corrupt = True
-            misses += 1
-        potential_saved_ms += _positive_int(entry.get("potential_saved_ms"))
-        net_saved_ms += _positive_int(entry.get("net_critical_path_saved_ms"))
-        code_d = entry.get("code_digest")
-        is_passing_code = (
-            entry.get("actual_ok") is True
-            and entry.get("scope") != "skills"
-            and entry.get("miss_reason") not in {"mid_run_mutation", "aborted"}
-            and isinstance(code_d, str)
-            and bool(code_d)
+        kind, hash_ms, saved_ms, candidate, resets, rec_corrupt = (
+            _classify_summary_record(entry)
         )
-        if is_passing_code:
-            code_candidates.add(str(code_d))
+        total_hashing_overhead_ms += hash_ms
+        confirmed_hit_saved_ms += saved_ms
+        if rec_corrupt:
+            log_corrupt = True
+        if kind == "false_positive":
+            false_positives += 1
+        elif kind == "hit":
+            hits += 1
+        else:
+            misses += 1
+        if resets:
+            streak_candidates.clear()
+        elif candidate is not None:
+            code_candidates.add(candidate)
+            streak_candidates.add(candidate)
 
+    net_saved_ms = confirmed_hit_saved_ms - total_hashing_overhead_ms
     invalidated = (
         bool(state.get("scheme_invalidated"))
         or state_corrupt
@@ -1233,8 +1299,9 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
         or sentinel
         or false_positives > 0
     )
+    consecutive_passing = 0 if invalidated else len(streak_candidates)
     promotion_ready = (
-        len(code_candidates) >= PROMOTION_MIN_CANDIDATES
+        consecutive_passing >= PROMOTION_MIN_CANDIDATES
         and hits > 0
         and net_saved_ms > 0
         and false_positives == 0
@@ -1246,10 +1313,12 @@ def summarize_shadow_receipts(root: Path) -> dict[str, Any]:
         "promotion_min_candidates": PROMOTION_MIN_CANDIDATES,
         "observed_runs": len(records),
         "unique_candidates": len(code_candidates),
+        "consecutive_passing_candidates": consecutive_passing,
         "shadow_hits": hits,
         "shadow_misses": misses,
         "false_positives": false_positives,
-        "potential_saved_ms": potential_saved_ms,
+        "total_hashing_overhead_ms": total_hashing_overhead_ms,
+        "potential_saved_ms": confirmed_hit_saved_ms,
         "net_critical_path_saved_ms": net_saved_ms,
         "scheme_invalidated": invalidated,
         "promotion_gate_ready": promotion_ready,
