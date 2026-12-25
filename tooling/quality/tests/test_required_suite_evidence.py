@@ -524,6 +524,66 @@ def test_generic_marker_selector_snapshot_capacity_and_cli_guards(
     assert main(["--junit-file", str(cap_xml), "--marker", "capacity"]) == 0
     assert seen_targets == [()]
 
+    # --contract-conformance enforces all 3 CONTRACT_CONFORMANCE_FILES.
+    from tooling.quality.test_selection import CONTRACT_CONFORMANCE_FILES
+
+    c0, c1, c2 = CONTRACT_CONFORMANCE_FILES
+    con_dump = tmp_path / "con-markers.json"
+    con_dump.write_text(
+        json.dumps(
+            {
+                f"{c0}::test_c0": ["integration"],
+                f"{c1}::test_c1": ["integration"],
+                f"{c2}::test_c2": ["integration"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    con_xml_full = tmp_path / "con-full.xml"
+    con_cases = "".join(
+        f'<testcase classname="{_to_junit(n)[0]}" name="{_to_junit(n)[1]}"/>'
+        for n in (f"{c0}::test_c0", f"{c1}::test_c1", f"{c2}::test_c2")
+    )
+    con_xml_full.write_text(
+        f'<testsuites><testsuite tests="3" errors="0" failures="0" skipped="0">'
+        f"{con_cases}</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "--junit-file",
+                str(con_xml_full),
+                "--markers",
+                str(con_dump),
+                "--contract-conformance",
+            ]
+        )
+        == 0
+    )
+
+    # Dropping the 3rd contract file fails closed!
+    con_xml_partial = tmp_path / "con-partial.xml"
+    partial_cases = "".join(
+        f'<testcase classname="{_to_junit(n)[0]}" name="{_to_junit(n)[1]}"/>'
+        for n in (f"{c0}::test_c0", f"{c1}::test_c1")
+    )
+    con_xml_partial.write_text(
+        f'<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        f"{partial_cases}</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    with pytest.raises(EvidenceError, match="test_openapi_naming_and_aip140_standards"):
+        main(
+            [
+                "--junit-file",
+                str(con_xml_partial),
+                "--markers",
+                str(con_dump),
+                "--contract-conformance",
+            ]
+        )
+
 
 def test_verify_empty_junit_report_and_scoped_collect_marker_dump(
     tmp_path: Path,

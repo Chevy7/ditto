@@ -20,7 +20,7 @@
 		"test:unit": "vitest run --project unit --project unit-node",
 		"test:browser-ui": "vitest run --project browser-ui",
 		"test:coverage": "pnpm run routes:generate && vitest run --project unit --project unit-node --coverage",
-		"test:coverage:shard": "pnpm run routes:generate && vitest run --project unit --project unit-node --coverage --reporter=blob",
+		"test:coverage:shard": "pnpm run routes:generate && vitest run --project unit --project unit-node --coverage --reporter=default --reporter=blob",
 		"test:coverage:merge": "vitest run --project unit --project unit-node --coverage --merge-reports=.vitest-reports",
 		"routes:generate": "node scripts/generate-route-tree.mjs",
 		"routes:check": "node scripts/generate-route-tree.mjs --check",

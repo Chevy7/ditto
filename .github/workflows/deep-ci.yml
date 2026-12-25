@@ -184,22 +184,25 @@ jobs:
       - name: Run supervised system test group
         run: >-
           XDG_DATA_HOME="$HOME/.local/share"
-          task test-system -- --group "${{ matrix.group }}" --commit "$GITHUB_SHA"
+          task test-system --
+          --group "${{ matrix.group }}"
+          --commit "$GITHUB_SHA"
+          --run-attempt "${{ github.run_attempt }}"
         env:
           DITTO_REUSE_WEB_BUILD: '1'
       - name: Upload system group manifest
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: system-e2e-manifest-${{ matrix.group }}-${{ github.run_id }}
+          name: system-e2e-manifest-${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: build/system-e2e/manifest-${{ matrix.group }}.json
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
-      - name: Upload system browser evidence
-        if: ${{ always() }}
+      - name: Upload system failure debug evidence
+        if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: system-e2e-${{ matrix.group }}-${{ github.run_id }}
+          name: system-e2e-debug-${{ matrix.group }}-${{ github.run_id }}-a${{ github.run_attempt }}
           path: build/system-e2e
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
@@ -217,14 +220,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          pattern: system-e2e-manifest-*-${{ github.run_id }}
-          path: build/system-e2e-manifests
-          merge-multiple: true
+          pattern: system-e2e-manifest-*-${{ github.run_id }}-a*
+          path: build/system-e2e-attempt-manifests
+          merge-multiple: false
       - name: Verify all 4 groups and 9 lanes passed once
         run: >-
           python3 -m tooling.ci.system_e2e_groups verify
+          --attempts-dir build/system-e2e-attempt-manifests
           --dir build/system-e2e-manifests
           --commit "$GITHUB_SHA"
+          --max-attempt "${{ github.run_attempt }}"
   backend-capacity:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'backend-capacity') }}
@@ -301,7 +306,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: release-evidence-${{ github.run_id }}
+          name: release-evidence-${{ github.run_id }}-a${{ github.run_attempt }}
           path: dist
           if-no-files-found: error
           retention-days: 14

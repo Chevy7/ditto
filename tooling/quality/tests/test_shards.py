@@ -18,6 +18,7 @@ from tooling.quality.test_shards import (
     partition,
     prune_durations,
     refresh_durations,
+    select_highest_attempt_shards,
     verify_manifests,
 )
 
@@ -303,3 +304,74 @@ def test_run_shard_clamps_parallel_workers_to_host_cpus(
         monkeypatch.setattr(os, "cpu_count", lambda v=cpu_val: v)
         ts.run_shard(tmp_path / f"s-{cpu_val}", "abc", 0, 1)
         assert seen_nw == [expected]
+
+
+def test_select_highest_attempt_shards_isolates_attempts_and_blocks_fallback(
+    tmp_path: Path,
+) -> None:
+    inv = [("a.py::test_a", False), ("b.py::test_b", True), ("c.py::test_c", False)]
+    attempts_dir = tmp_path / "attempts"
+    out_dir = tmp_path / "staged"
+    attempts_dir.mkdir()
+
+    def _stage(
+        idx: int,
+        attempt: int,
+        *,
+        status: str = "passed",
+        commit: str = "sha230",
+        cov_bytes: bytes | None = None,
+    ) -> Path:
+        adir = attempts_dir / f"backend-shard-{idx}-51700-a{attempt}"
+        adir.mkdir(parents=True, exist_ok=True)
+        payload = (
+            cov_bytes if cov_bytes is not None else f"cov-{idx}-a{attempt}".encode()
+        )
+        cov_path = adir / f".coverage.shard-{idx}"
+        cov_path.write_bytes(payload)
+        (adir / f"nodes-{idx}-False.txt").write_text("a.py::test_a\n", "utf-8")
+        (adir / f"junit-{idx}-False.xml").write_text("<testsuites/>\n", "utf-8")
+        rep = {
+            "index": idx,
+            "count": 3,
+            "commit": commit,
+            "run_attempt": attempt,
+            "status": status,
+            "inventory": inv,
+            "selected": partition(inv, idx, 3, {}),
+            "coverage_sha256": hashlib.sha256(payload).hexdigest(),
+        }
+        (adir / f"shard-{idx}.json").write_text(json.dumps(rep), "utf-8")
+        return adir
+
+    # E2 Primary Example: shard 0 failed in attempt 1 and passed in attempt 2;
+    # shards 1 and 2 passed in attempt 1 only -> selects (0@a2, 1@a1, 2@a1).
+    _stage(0, 1, status="failed", cov_bytes=b"old-broken-cov")
+    _stage(0, 2, status="passed", cov_bytes=b"fresh-good-cov")
+    _stage(1, 1, status="passed")
+    _stage(2, 1, status="passed")
+
+    chosen = select_highest_attempt_shards(
+        attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+    )
+    assert chosen == {0: 2, 1: 1, 2: 1}
+    assert (out_dir / ".coverage.shard-0").read_bytes() == b"fresh-good-cov"
+    assert (out_dir / "junit-0-False.xml").is_file()
+
+    # E2 Adjacent Boundary: if shard 1 has passing attempt 1 AND a failed or stale
+    # attempt 2, aggregator MUST fail closed and NEVER fall back to attempt 1!
+    _stage(1, 2, status="failed")
+    with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )
+
+    shutil_rm = attempts_dir / "backend-shard-1-51700-a2"
+    for child in shutil_rm.iterdir():
+        child.unlink()
+    shutil_rm.rmdir()
+    _stage(1, 2, status="passed", commit="wrong-sha")
+    with pytest.raises(ShardError, match="failed, duplicate or stale shard"):
+        select_highest_attempt_shards(
+            attempts_dir, out_dir, commit="sha230", count=3, max_attempt=2
+        )

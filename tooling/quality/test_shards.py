@@ -7,6 +7,8 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,7 @@ _PYTEST_RUN_S = (
     " --cov --cov-report="
 )
 _PYTEST_RUN = _PYTEST_RUN_S.split()
+_ATTEMPT_DIR_RE = re.compile(r"^backend-shard-(\d+)-(\d+)-a(\d+)$")
 
 
 class ShardError(ValueError):
@@ -166,6 +169,116 @@ def partition(
     return sorted(bkts[index])
 
 
+def _default_run_attempt() -> int:
+    raw = os.environ.get("GITHUB_RUN_ATTEMPT", "").strip()
+    if not raw:
+        return 1
+    _need(raw.isdigit() and int(raw) >= 1, f"invalid GITHUB_RUN_ATTEMPT: {raw!r}")
+    return int(raw)
+
+
+def _allowed_shard_filenames(idx: int) -> frozenset[str]:
+    return frozenset(
+        {
+            f"shard-{idx}.json",
+            f".coverage.shard-{idx}",
+            f"nodes-{idx}-False.txt",
+            f"nodes-{idx}-True.txt",
+            f"junit-{idx}-False.xml",
+            f"junit-{idx}-True.xml",
+        }
+    )
+
+
+def _parse_attempt_subdirs(
+    attempts_dir: Path, count: int, max_attempt: int | None
+) -> dict[int, dict[int, Path]]:
+    _need(
+        not attempts_dir.is_symlink() and attempts_dir.is_dir(),
+        f"attempts directory does not exist: {attempts_dir}",
+    )
+    by_idx: dict[int, dict[int, Path]] = {}
+    run_id: str | None = None
+    for entry in sorted(attempts_dir.iterdir(), key=lambda p: p.name):
+        _need(
+            not entry.is_symlink() and entry.is_dir(),
+            f"unexpected non-directory or symlink in attempts_dir: {entry.name}",
+        )
+        m = _ATTEMPT_DIR_RE.fullmatch(entry.name)
+        if m is None:
+            raise ShardError(f"unrecognized shard attempt directory: {entry.name}")
+        idx, rid, attempt = int(m.group(1)), m.group(2), int(m.group(3))
+        _need(0 <= idx < count, f"out-of-range shard index {idx} in {entry.name}")
+        _need(
+            attempt >= 1 and (max_attempt is None or attempt <= max_attempt),
+            f"invalid run_attempt {attempt} in {entry.name}",
+        )
+        if run_id is None:
+            run_id = rid
+        else:
+            _need(run_id == rid, f"mixed workflow run_ids: {run_id} vs {rid}")
+        bucket = by_idx.setdefault(idx, {})
+        _need(attempt not in bucket, f"duplicate attempt {attempt} for shard {idx}")
+        bucket[attempt] = entry
+    return by_idx
+
+
+def select_highest_attempt_shards(
+    attempts_dir: Path,
+    output_dir: Path,
+    *,
+    commit: str,
+    count: int,
+    max_attempt: int | None = None,
+) -> dict[int, int]:
+    """Stage strictly the highest ``run_attempt`` directory per shard."""
+    _need(count >= 1, f"invalid shard count: {count}")
+    _need(
+        max_attempt is None or max_attempt >= 1, f"invalid max_attempt: {max_attempt}"
+    )
+    by_idx = _parse_attempt_subdirs(attempts_dir, count, max_attempt)
+    res_att, res_out = attempts_dir.resolve(), output_dir.resolve()
+    _need(
+        res_att != res_out and not res_out.is_relative_to(res_att),
+        "attempts_dir and output_dir must be distinct non-nested directories",
+    )
+    selected_dirs: list[tuple[int, int, Path]] = []
+    for idx in range(count):
+        bucket = by_idx.get(idx)
+        if not bucket:
+            raise ShardError(f"missing shard {idx}/{count} in attempts_dir")
+        # Pick highest attempt BEFORE inspecting contents — never fall back.
+        best_attempt = max(bucket)
+        best_dir = bucket[best_attempt]
+        allowed = _allowed_shard_filenames(idx)
+        for child in sorted(best_dir.iterdir(), key=lambda p: p.name):
+            _need(
+                not child.is_symlink() and child.is_file() and child.name in allowed,
+                f"unexpected or symlink entry in {best_dir.name}: {child.name}",
+            )
+        manifest_path = best_dir / f"shard-{idx}.json"
+        _need(manifest_path.is_file(), f"missing shard-{idx}.json in {best_dir.name}")
+        try:
+            rep = json.loads(manifest_path.read_text("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            raise ShardError(f"malformed shard-{idx}.json in {best_dir.name}") from err
+        _need(
+            isinstance(rep, dict) and rep.get("run_attempt") == best_attempt,
+            f"shard-{idx}.json run_attempt mismatch in {best_dir.name}",
+        )
+        selected_dirs.append((idx, best_attempt, best_dir))
+
+    shutil.rmtree(res_out, ignore_errors=True)
+    res_out.mkdir(parents=True, exist_ok=True)
+    chosen: dict[int, int] = {}
+    for idx, best_attempt, best_dir in selected_dirs:
+        for child in sorted(best_dir.iterdir(), key=lambda p: p.name):
+            shutil.copy2(child, res_out / child.name)
+        chosen[idx] = best_attempt
+    verify_manifests(res_out, commit, count)
+    return chosen
+
+
 def verify_manifests(directory: Path, commit: str, count: int) -> list[Path]:
     """Reject missing, stale, changed or incomplete shard evidence."""
     manifests = sorted(directory.glob("shard-*.json"))
@@ -173,10 +286,14 @@ def verify_manifests(directory: Path, commit: str, count: int) -> list[Path]:
     inv: list[tuple[str, bool]] | None = None
     seen, cov_files = set(), []
     for path in manifests:
+        _need(not path.is_symlink() and path.is_file(), f"invalid manifest: {path}")
         rep = json.loads(path.read_text("utf-8"))
         idx = rep["index"]
+        ra = rep.get("run_attempt", 1)
+        bad_ra = not isinstance(ra, int) or isinstance(ra, bool) or ra < 1
         bad = (
-            rep["commit"] != commit
+            bad_ra
+            or rep["commit"] != commit
             or rep["count"] != count
             or rep["status"] != "passed"
             or idx in seen
@@ -193,7 +310,11 @@ def verify_manifests(directory: Path, commit: str, count: int) -> list[Path]:
         if not rep["selected"]:
             continue
         data = directory / f".coverage.shard-{idx}"
-        ok = data.is_file() and _sha256(data) == rep["coverage_sha256"]
+        ok = (
+            not data.is_symlink()
+            and data.is_file()
+            and _sha256(data) == rep["coverage_sha256"]
+        )
         _need(ok, "missing or changed shard coverage")
         cov_files.append(data)
     _need(seen == set(range(count)), "shard index set is incomplete")
@@ -221,8 +342,22 @@ def _begin_cov(
     return data, rp
 
 
-def run_shard(output: Path, commit: str, index: int, count: int) -> None:
+def run_shard(
+    output: Path,
+    commit: str,
+    index: int,
+    count: int,
+    *,
+    run_attempt: int | None = None,
+) -> None:
     """Run parallel then serial test lanes within one isolated runner."""
+    eff_attempt = _default_run_attempt() if run_attempt is None else run_attempt
+    _need(
+        isinstance(eff_attempt, int)
+        and not isinstance(eff_attempt, bool)
+        and eff_attempt >= 1,
+        f"invalid run_attempt: {eff_attempt!r}",
+    )
     with tempfile.TemporaryDirectory(prefix=f"shard-scratch-{index}-") as td:
         scratch, inv_p = Path(td), Path(td) / f"inventory-{index}.json"
         p_mod = "tooling.quality.pytest_inventory"
@@ -232,6 +367,7 @@ def run_shard(output: Path, commit: str, index: int, count: int) -> None:
         sel = partition(inv, index, count)
         rep: dict[str, object] = {
             "commit": commit,
+            "run_attempt": eff_attempt,
             "index": index,
             "count": count,
             "inventory": inv,
@@ -328,20 +464,31 @@ def refresh_durations(
     return payload
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """Run a shard or combine authenticated shard coverage."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=("run", "combine"))
     p.add_argument("--output", type=Path, default=Path("build/test-shards"))
+    p.add_argument("--attempts-dir", type=Path, default=None)
     p.add_argument("--commit", required=True)
     p.add_argument("--count", type=int, default=DEFAULT_SHARD_COUNT)
     p.add_argument("--index", type=int, default=0)
-    a = p.parse_args()
+    p.add_argument("--run-attempt", type=int, default=None)
+    p.add_argument("--max-attempt", type=int, default=None)
+    a = p.parse_args(argv)
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
     if a.mode == "run":
-        run_shard(a.output, a.commit, a.index, a.count)
+        run_shard(a.output, a.commit, a.index, a.count, run_attempt=a.run_attempt)
     else:
+        if a.attempts_dir is not None:
+            select_highest_attempt_shards(
+                a.attempts_dir,
+                a.output,
+                commit=a.commit,
+                count=a.count,
+                max_attempt=a.max_attempt,
+            )
         data = verify_manifests(a.output, a.commit, a.count)
         _run("-m", "coverage", "combine", "--keep", *map(str, data))
         _run("-m", "coverage", "json", "-o", "coverage.json")

@@ -725,6 +725,51 @@ def _prepare_web_build(
         (root / _WEB_FINGERPRINT_REL).unlink(missing_ok=True)
 
 
+def _resolve_run_attempt(explicit: int | None) -> int:
+    raw_env = os.environ.get("GITHUB_RUN_ATTEMPT", "").strip()
+    if explicit is not None:
+        attempt = explicit
+    elif raw_env:
+        if not raw_env.isdigit():
+            raise ValueError(f"invalid GITHUB_RUN_ATTEMPT: {raw_env!r}")
+        attempt = int(raw_env)
+    else:
+        attempt = 1
+    if attempt < 1:
+        raise ValueError("--run-attempt must be >= 1")
+    return attempt
+
+
+def _parse_system_cli(
+    argv: Sequence[str] | None,
+) -> tuple[argparse.Namespace, bool, list[_FixtureLane], int, int]:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--lane", action="append", default=[])
+    p.add_argument("--group", default=None)
+    p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--commit", default=None)
+    p.add_argument("--run-attempt", type=int, default=None)
+    p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
+    a = p.parse_args(argv)
+    run_attempt = _resolve_run_attempt(a.run_attempt)
+    if a.group is not None and a.lane:
+        raise ValueError("--group and --lane are mutually exclusive")
+    if a.group is not None:
+        run_primary, lanes, default_workers = resolve_group(a.group)
+        if default_workers == 1 and a.workers is not None and a.workers != 1:
+            raise ValueError(
+                f"group '{a.group}' requires workers=1 isolation "
+                f"(got --workers {a.workers})"
+            )
+    else:
+        run_primary, lanes = _resolve_lanes(a.lane)
+        default_workers = compute_concurrency_budget(env=os.environ).system_workers
+    workers = default_workers if a.workers is None else a.workers
+    if workers < 1:
+        raise ValueError("--workers must be >= 1")
+    return a, run_primary, lanes, workers, run_attempt
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _interrupt)
     root = Path(__file__).resolve().parents[2]
@@ -733,28 +778,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("System tests require pnpm.", file=sys.stderr)
         return 1
     try:
-        p = argparse.ArgumentParser(description=__doc__)
-        p.add_argument("--lane", action="append", default=[])
-        p.add_argument("--group", default=None)
-        p.add_argument("--workers", type=int, default=None)
-        p.add_argument("--commit", default=None)
-        p.add_argument("--project", choices=SUPPORTED_PROJECTS, default="chromium")
-        a = p.parse_args(argv)
-        if a.group is not None and a.lane:
-            raise ValueError("--group and --lane are mutually exclusive")
-        if a.group is not None:
-            run_primary, lanes, default_workers = resolve_group(a.group)
-            if default_workers == 1 and a.workers is not None and a.workers != 1:
-                raise ValueError(
-                    f"group '{a.group}' requires workers=1 isolation "
-                    f"(got --workers {a.workers})"
-                )
-        else:
-            run_primary, lanes = _resolve_lanes(a.lane)
-            default_workers = compute_concurrency_budget(env=os.environ).system_workers
-        workers = default_workers if a.workers is None else a.workers
-        if workers < 1:
-            raise ValueError("--workers must be >= 1")
+        a, run_primary, lanes, workers, run_attempt = _parse_system_cli(argv)
         validate_toolchain(root)
         node, (ap, wp) = node_executable(root), _acquire_ports()
         cache_root, bout = root / ".cache/ditto-system", root / "build/system-e2e"
@@ -783,6 +807,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         manifest = {
             "schema": _GROUP_MANIFEST_SCHEMA,
             "commit": commit,
+            "run_attempt": run_attempt,
+            "status": "failed" if failed else "passed",
             "group": a.group,
             "project": a.project,
             "workers": workers,

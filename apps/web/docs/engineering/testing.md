@@ -6,9 +6,9 @@
 
 - 从 Web 目录（`apps/web`）执行：
   - `pnpm run test:unit [files...]`：运行 `unit`（jsdom）与 `unit-node`（node）两个互斥单测项目；支持直接传入目标文件或名称过滤参数定向复测（如 `pnpm run test:unit src/lib/quant-decimal.test.ts`），无参运行全量单测；
-  - `pnpm run test:coverage`：生成原生 `@vitest/coverage-v8` 覆盖率报告（范围单源定义于 [`vitest-coverage-scope.mjs`](../../vitest-coverage-scope.mjs)，阈值见 [`vitest.config.ts`](../../vitest.config.ts)，并由根 `coverage_gate.py` 校验 PR Patch ≥ 90%）；远端 CI 通过 `test:coverage:shard`（3 分片）+ `scripts/verify-web-shards.mjs` + `test:coverage:merge` 合并原始 V8 计数并核验全部未触及源文件留在分母内；
+  - `pnpm run test:coverage`：生成原生 `@vitest/coverage-v8` 覆盖率报告（范围单源定义于 [`vitest-coverage-scope.mjs`](../../vitest-coverage-scope.mjs)，阈值见 [`vitest.config.ts`](../../vitest.config.ts)，并由根 `coverage_gate.py` 校验 PR Patch ≥ 90%）；远端 CI 通过 `test:coverage:shard`（3 分片 `--reporter=default --reporter=blob`，按最高 `run_attempt` 隔离制品并在失败时向 `$GITHUB_STEP_SUMMARY` 直出定位摘要）+ `scripts/verify-web-shards.mjs`（含非零执行用例数校验）+ `test:coverage:merge` 合并原始 V8 计数并核验全部未触及源文件留在分母内；
   - `pnpm run test:scripts [files...]`：运行 `scripts/*.test.{ts,mjs}` 工具与令牌/路由/分片门禁脚本测试（同样支持定向传参）。
-- **测试初始化分层与按需 MSW**：[`vitest.config.ts`](../../vitest.config.ts) 将不依赖 DOM 或网络拦截的纯逻辑/模型/契约单测划入 `unit-node`（`environment: "node"`，仅加载 `src/test/setup-base.ts`），需要 DOM 的组件测试留在 `unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`）。MSW 服务器剥离至按需引入的 `@/test/setup-msw`（由 `dependency-cruiser` 规则 `msw-node-server-only-through-setup-msw` 禁止绕过直引 `src/mocks/server.ts`），非网络测试零 MSW 启动与夹具加载税。
+- **测试初始化分层与按需 MSW**：[`vitest.config.ts`](../../vitest.config.ts) 将不依赖 DOM 或网络拦截的纯逻辑/模型/契约单测划入 `unit-node`（`environment: "node"`，仅加载 `src/test/setup-base.ts`），需要 DOM 的组件测试留在 `unit`（`environment: "jsdom"`，加载 `src/test/setup-dom.ts`，在保持 `5s` 单测硬超时不变的前提下将 Testing Library `asyncUtilTimeout` 设为 `2500ms` 以覆盖 `React.lazy` 冷分块编译）。MSW 服务器剥离至按需引入的 `@/test/setup-msw`（由 `dependency-cruiser` 规则 `msw-node-server-only-through-setup-msw` 禁止绕过直引 `src/mocks/server.ts`），非网络测试零 MSW 启动与夹具加载税。
 - 从仓库根执行跨栈标准入口：
   - `task web-test [-- <files...>]` / `task web-scripts-test [-- <files...>]`：带位置参数透传的前端单测/脚本定向或全量入口；
   - `task check-web`：日常 Web 静态检查 + 单元测试 + 脚本测试 + 架构/令牌/路由审计；

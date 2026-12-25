@@ -30,7 +30,7 @@ from tooling.quality.test_shards import (
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MANIFEST = Path(__file__).with_name("shard_durations.json")
 _JUNIT_RE = re.compile(r"^junit-[A-Za-z0-9_.-]+\.xml$")
-_SHARD_ART_RE = re.compile(r"^backend-shard-(\d+)-(\d+)$")
+_SHARD_ART_RE = re.compile(r"^backend-shard-(\d+)-(\d+)(?:-a(\d+))?$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _ZERO_SHA = "0" * 40
 _MAIN_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
@@ -224,6 +224,23 @@ def extract_junit_files(
     return sorted(extracted)
 
 
+def _parse_shard_artifact_entry(
+    a: object, rid: int
+) -> tuple[str, int, int, int] | None:
+    if not isinstance(a, dict) or a.get("expired"):
+        return None
+    name, aid = str(a.get("name", "")), a.get("id")
+    if not isinstance(aid, int) or isinstance(aid, bool):
+        return None
+    if name == f"tested-commit-{rid}":
+        return ("tested-commit", -1, 1, aid)
+    m = _SHARD_ART_RE.fullmatch(name)
+    if m is None or int(m.group(2)) != rid:
+        return None
+    attempt = int(m.group(3)) if m.group(3) is not None else 1
+    return ("shard", int(m.group(1)), attempt, aid) if attempt >= 1 else None
+
+
 def _complete_shard_artifacts(
     repo: str,
     rid: int,
@@ -232,25 +249,23 @@ def _complete_shard_artifacts(
     strict: bool = False,
 ) -> tuple[dict[int, int], int | None] | None:
     arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
-    by_idx: dict[int, int] = {}
+    ranked_by_idx: dict[int, tuple[int, int]] = {}
     tested_commit_aid: int | None = None
-    tc_name = f"tested-commit-{rid}"
     for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
-        if not isinstance(a, dict) or a.get("expired"):
+        parsed = _parse_shard_artifact_entry(a, rid)
+        if parsed is None:
             continue
-        name, aid = str(a.get("name", "")), a.get("id")
-        if not isinstance(aid, int) or isinstance(aid, bool):
-            continue
-        if name == tc_name:
+        kind, idx, attempt, aid = parsed
+        if kind == "tested-commit":
             tested_commit_aid = max(tested_commit_aid or -1, aid)
             continue
-        if (m := _SHARD_ART_RE.fullmatch(name)) and int(m.group(2)) == rid:
-            i = int(m.group(1))
-            if i >= shard_count:
-                if strict:
-                    raise ShardRefreshError(f"run {rid} has shard {i} >= {shard_count}")
-                return None
-            by_idx[i] = max(by_idx.get(i, -1), aid)
+        if idx >= shard_count:
+            if strict:
+                raise ShardRefreshError(f"run {rid} has shard {idx} >= {shard_count}")
+            return None
+        if (attempt, aid) > ranked_by_idx.get(idx, (-1, -1)):
+            ranked_by_idx[idx] = (attempt, aid)
+    by_idx = {i: pair[1] for i, pair in ranked_by_idx.items()}
     if set(by_idx) != set(range(shard_count)):
         if strict:
             raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")

@@ -14,6 +14,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from tooling.quality.test_selection import CONTRACT_CONFORMANCE_FILES
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PYTEST_NO_TESTS = 5
 _DUMP_ARGS_S = (
@@ -512,19 +514,30 @@ def run_junit_file_checks(
 
 def _validate_cli_args(
     p: argparse.ArgumentParser, a: argparse.Namespace
-) -> tuple[list[str], bool]:
+) -> tuple[list[str], list[str], bool]:
     if any(not m.strip() for m in a.marker):
         p.error("--marker must be non-empty")
     if any(not sel.strip() for sel in a.path):
         p.error("--path must be non-empty")
     all_markers = list(dict.fromkeys([*(["pit"] if a.pit_marker else []), *a.marker]))
-    if not (all_markers or a.path):
-        p.error("at least one selector (--pit-marker, --marker, or --path) is required")
+    all_paths = list(
+        dict.fromkeys(
+            [
+                *(CONTRACT_CONFORMANCE_FILES if a.contract_conformance else ()),
+                *a.path,
+            ]
+        )
+    )
+    if not (all_markers or all_paths):
+        p.error(
+            "at least one selector (--pit-marker, --marker, --contract-conformance, "
+            "or --path) is required"
+        )
     shard_mode = bool(a.nodes_glob or a.junit_glob)
     file_mode = a.junit_file is not None
     if shard_mode == file_mode or (shard_mode and not (a.nodes_glob and a.junit_glob)):
         p.error("specify either (--nodes-glob and --junit-glob) or --junit-file")
-    return all_markers, file_mode
+    return all_markers, all_paths, file_mode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -535,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
     for f in ("--dump-to", "--markers", "--junit-file"):
         p.add_argument(f, type=Path)
     p.add_argument("--pit-marker", action="store_true")
+    p.add_argument("--contract-conformance", action="store_true")
     p.add_argument("--marker", action="append", default=[])
     p.add_argument("--path", action="append", default=[])
     a = p.parse_args(argv)
@@ -545,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
             a.junit_file,
             a.markers,
             a.pit_marker,
+            a.contract_conformance,
             a.marker,
             a.path,
         )
@@ -554,19 +569,19 @@ def main(argv: list[str] | None = None) -> int:
         n = len(collect_marker_dump(a.dump_to))
         sys.stdout.write(json.dumps({"dumped": n}) + "\n")
         return 0
-    all_markers, file_mode = _validate_cli_args(p, a)
+    all_markers, all_paths, file_mode = _validate_cli_args(p, a)
     if a.markers is not None:
         dump = load_marker_dump(a.markers)
     else:
         with tempfile.TemporaryDirectory() as td:
-            scoped = () if all_markers else tuple(a.path)
+            scoped = () if all_markers else tuple(all_paths)
             dump = collect_marker_dump(Path(td) / "markers.json", target_paths=scoped)
-    req = required_from_dump(dump, markers=all_markers, paths=a.path)
+    req = required_from_dump(dump, markers=all_markers, paths=all_paths)
     if file_mode:
         res = run_junit_file_checks(req, junit_file=a.junit_file)
     else:
         res = run_checks(req, nodes_glob=a.nodes_glob, junit_glob=a.junit_glob)
-    res["suites"] = [*all_markers, *a.path]
+    res["suites"] = [*all_markers, *all_paths]
     sys.stdout.write(json.dumps(res, sort_keys=True) + "\n")
     return 0
 

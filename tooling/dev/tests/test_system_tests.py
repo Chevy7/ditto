@@ -465,7 +465,9 @@ def test_system_e2e_groups_partition_isolation_and_fail_fast_annotations(
         "lanes": ["primary"],
         "passed": ["primary"],
         "project": "chromium",
+        "run_attempt": 1,
         "schema": "ditto.system-e2e-group.v1",
+        "status": "passed",
         "workers": 1,
     }
     # If _prepare_web_build raises, reserved ports must be released from _RESERVED.
@@ -568,3 +570,84 @@ def test_system_tests_consumes_local_concurrency_budget_and_preserves_group_isol
     assert len(outcomes) == 1
     assert outcomes[0].error is None
     assert seen_isolate == [True]
+
+
+def test_system_e2e_groups_selects_highest_attempt_and_blocks_failed_fallback(
+    tmp_path: Path,
+) -> None:
+    from tooling.ci import system_e2e_groups as seg
+
+    attempts_dir = tmp_path / "e2e-attempts"
+    out_dir = tmp_path / "e2e-staged"
+    attempts_dir.mkdir()
+
+    def _stage_group(
+        g: seg.LaneGroup,
+        attempt: int,
+        *,
+        status: str = "passed",
+        commit: str = "sha230",
+        failed: list[str] | None = None,
+    ) -> None:
+        gdir = attempts_dir / f"system-e2e-manifest-{g.name}-51700-a{attempt}"
+        gdir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema": seg.SCHEMA,
+            "commit": commit,
+            "run_attempt": attempt,
+            "status": status,
+            "group": g.name,
+            "project": "chromium",
+            "workers": g.workers,
+            "lanes": list(g.lanes),
+            "passed": [] if failed else list(g.lanes),
+            "failed": failed or [],
+        }
+        (gdir / f"manifest-{g.name}.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+    # E2 Primary: decision-factors failed in attempt 1 and passed in attempt 2;
+    # remaining 3 groups passed in attempt 1.
+    for grp in seg.SYSTEM_E2E_GROUPS:
+        if grp.name == "decision-factors":
+            _stage_group(grp, 1, status="failed", failed=[grp.lanes[0]])
+            _stage_group(grp, 2, status="passed")
+        else:
+            _stage_group(grp, 1, status="passed")
+
+    rc = seg.main(
+        [
+            "verify",
+            "--attempts-dir",
+            str(attempts_dir),
+            "--dir",
+            str(out_dir),
+            "--commit",
+            "sha230",
+            "--max-attempt",
+            "2",
+        ]
+    )
+    assert rc == 0
+
+    # E2 Adjacent Boundary: if markets-perf has passing attempt 1 AND failed attempt 2,
+    # verify MUST fail closed (exit 1) and NEVER fall back to attempt 1!
+    mp_grp = seg.GROUPS_BY_NAME["markets-perf"]
+    _stage_group(mp_grp, 2, status="failed", failed=["today-markets-v2"])
+    assert (
+        seg.main(
+            [
+                "verify",
+                "--attempts-dir",
+                str(attempts_dir),
+                "--dir",
+                str(out_dir),
+                "--commit",
+                "sha230",
+                "--max-attempt",
+                "2",
+            ]
+        )
+        == 1
+    )
