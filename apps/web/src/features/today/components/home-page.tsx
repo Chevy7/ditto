@@ -337,7 +337,7 @@ export function HomePage({
 					)}
 					<DataLineageCapsule summary={vm?.dataLineageSummary} testId="today-data-lineage-capsule" />
 				</div>
-				<div className="flex items-center gap-3 text-xs text-(--text-tertiary)">
+				<div className="flex items-center gap-3 text-sm text-(--text-tertiary)">
 					{clockMode !== "historical" && preOpenRequestItems.length > 0 && (
 						<Button
 							type="button"
@@ -390,7 +390,7 @@ export function HomePage({
 						<section
 							aria-label="09:20 盘前复核摘要"
 							data-testid="today-preopen-summary-strip"
-							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs"
+							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-sm"
 						>
 							{todayPreOpenError ? (
 								<span role="alert" className="text-(--risk-critical-fg)">
@@ -536,7 +536,7 @@ export function HomePage({
 					)}
 
 					{/* Compact single-line market breadth + macro pulse strip */}
-					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs">
+					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-sm">
 						<div className="flex flex-wrap items-center gap-3">
 							<span className="text-(--text-tertiary)">市场宽度</span>
 							<span data-testid="today-breadth-primary" className="font-tabular font-semibold text-(--text-primary)">
@@ -573,7 +573,7 @@ export function HomePage({
 						<div
 							role="status"
 							data-testid="today-data-unavailable"
-							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--feedback-banner-warning-bg) px-4 py-1.5 text-xs text-(--text-primary)"
+							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--feedback-banner-warning-bg) px-4 py-1.5 text-sm text-(--text-primary)"
 						>
 							<span>当前业务时点黄金湖暂无完整日线快照，以下指标按实际可得范围如实展示。</span>
 							<Button asChild size="xs" variant="outline">
@@ -604,7 +604,7 @@ export function HomePage({
 					{signalPlansProgress.plans.length > 0 && (
 						<div
 							data-testid="today-execution-plans-strip"
-							className="flex flex-wrap items-center gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs"
+							className="flex flex-wrap items-center gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-sm"
 						>
 							<span className="font-medium text-(--text-secondary)">
 								分批执行进度（{signalPlansProgress.plans.length}）：

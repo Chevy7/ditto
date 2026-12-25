@@ -42,8 +42,8 @@ function ProportionalWaveClockAxis({
 	];
 
 	return (
-		<div data-testid="system-proportional-clock-axis" className="border-b border-(--border-subtle) px-4 py-3">
-			<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+		<div data-testid="system-proportional-clock-axis" className="border-b border-(--border-subtle) px-4 py-1.5">
+			<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-sm">
 				<span className="font-medium text-(--text-primary)">08:00–23:00 每日四波次时钟轴（Asia/Shanghai）</span>
 				<span className="font-data text-(--text-tertiary)">
 					08:45 盘前 · 09:30–15:00 交易 · 17:30 / 20:15 / 22:15 盘后
@@ -53,7 +53,7 @@ function ProportionalWaveClockAxis({
 				viewBox="0 0 900 66"
 				role="img"
 				aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
-				className="h-16 w-full"
+				className="h-12 w-full"
 			>
 				<rect x={0} y={28} width={900} height={3} rx={1.5} fill="var(--border-subtle)" />
 				<rect
@@ -158,7 +158,7 @@ export function SystemOverviewLeft({
 				data-info-level="l1"
 				data-info-unit="system-overview"
 				data-testid="system-affected-banner"
-				className={`border-b border-(--border-subtle) px-4 py-3 ${
+				className={`border-b border-(--border-subtle) px-4 py-2 ${
 					hero.tone === "critical"
 						? "bg-(--feedback-banner-critical-bg)"
 						: hero.tone === "warning"
@@ -167,7 +167,7 @@ export function SystemOverviewLeft({
 				}`}
 			>
 				<div data-testid="system-business-status-hero">
-					<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+					<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
 						<span className="font-medium text-(--text-secondary)">现在能做什么</span>
 						<span className="font-data tabular-nums text-(--text-tertiary)">
 							最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 表 ·{" "}
@@ -176,14 +176,14 @@ export function SystemOverviewLeft({
 							{health.drift_logs.length} 漂移
 						</span>
 					</div>
-					<p className="ditto-verdict mt-1 text-(--text-primary)">{hero.headline}</p>
-					<p className="mt-1 text-xs text-(--text-secondary)">{hero.detail}</p>
+					<p className="ditto-verdict mt-0.5 text-(--text-primary)">{hero.headline}</p>
+					<p className="mt-0.5 text-sm text-(--text-secondary)">{hero.detail}</p>
 				</div>
 
 				{recommendedRecovery && (
 					<div
 						data-testid="system-recommended-action"
-						className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2 text-xs"
+						className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-1.5 text-sm"
 					>
 						<span className="text-(--text-primary)">建议动作：{recommendedRecovery.description}</span>
 						{recommendedRecovery.buttonLabel && (
@@ -207,7 +207,7 @@ export function SystemOverviewLeft({
 				<section
 					aria-label="五大核心用途就绪条"
 					data-testid="system-use-readiness"
-					className="grid grid-cols-2 divide-x divide-(--border-subtle) border-b border-(--border-subtle) bg-(--surface-canvas) text-xs sm:grid-cols-3 lg:grid-cols-5"
+					className="grid grid-cols-2 divide-x divide-(--border-subtle) border-b border-(--border-subtle) bg-(--surface-canvas) text-sm sm:grid-cols-3 lg:grid-cols-5"
 				>
 					{health.use_readiness.map((useItem) => {
 						const useRecovery = parseRecoveryAction(useItem.recovery_action);
@@ -224,7 +224,7 @@ export function SystemOverviewLeft({
 							<div
 								key={useItem.use_key}
 								data-testid={`system-use-${useItem.use_key}`}
-								className="flex min-w-0 flex-col items-start gap-1 px-3 py-2"
+								className="flex min-w-0 flex-col items-start gap-0.5 px-2.5 py-1.5"
 							>
 								<div className="flex w-full items-center gap-1.5 whitespace-nowrap">
 									<span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
@@ -261,24 +261,24 @@ export function SystemOverviewLeft({
 			<ProportionalWaveClockAxis waves={health.waves} selectedWaveKey={selectedWaveKey} />
 
 			{/* Band 4: Compact 4-row clickable wave status table */}
-			<section aria-label="四波次调度状态表" data-testid="system-waves-timeline" className="px-4 py-3">
-				<div className="mb-2 flex items-center justify-between text-xs">
+			<section aria-label="四波次调度状态表" data-testid="system-waves-timeline" className="px-4 py-2">
+				<div className="mb-1 flex items-center justify-between text-sm">
 					<h2 className="font-semibold text-(--text-primary)">每日 4 波次调度状态</h2>
 					<span className="text-(--text-tertiary)">点击任意波次在右侧查看详情与失败表</span>
 				</div>
 				{health.waves.length === 0 ? (
-					<p className="py-4 text-xs text-(--text-tertiary)">当前暂无已注册波次记录。</p>
+					<p className="py-4 text-sm text-(--text-tertiary)">当前暂无已注册波次记录。</p>
 				) : (
 					<div className="overflow-x-auto border-t border-(--border-subtle)">
-						<table className="w-full border-collapse text-xs">
+						<table className="w-full border-collapse text-sm">
 							<thead>
 								<tr className="border-b border-(--border-subtle) text-(--text-tertiary)">
-									<th className="py-2 pr-2 text-left font-medium">波次</th>
-									<th className="px-2 py-2 text-left font-medium">计划时刻</th>
-									<th className="px-2 py-2 text-left font-medium">状态</th>
-									<th className="px-2 py-2 text-right font-medium">表就绪</th>
-									<th className="px-2 py-2 text-right font-medium">最近耗时</th>
-									<th className="py-2 pl-2 text-right font-medium">操作</th>
+									<th className="py-1.5 pr-2 text-left font-medium whitespace-nowrap">波次</th>
+									<th className="px-1.5 py-1.5 text-left font-medium whitespace-nowrap">计划时刻</th>
+									<th className="px-1.5 py-1.5 text-left font-medium whitespace-nowrap">状态</th>
+									<th className="px-1.5 py-1.5 text-right font-medium whitespace-nowrap">表就绪</th>
+									<th className="px-1.5 py-1.5 text-right font-medium whitespace-nowrap">最近耗时</th>
+									<th className="py-1.5 pl-1.5 text-right font-medium whitespace-nowrap">操作</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--border-subtle)">
@@ -302,18 +302,18 @@ export function SystemOverviewLeft({
 												isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--interaction-hover-subtle-bg)"
 											}`}
 										>
-											<td className="py-2 pr-2 font-medium text-(--text-primary)">
-												<div>{wave.label}</div>
+											<td className="py-1 pr-2 font-medium text-(--text-primary)">
+												<div className="leading-tight">{wave.label}</div>
 												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
-													<div className="truncate font-data text-(--status-warn-fg)">
+													<div className="truncate font-data text-xs text-(--status-warn-fg)">
 														异常：{wave.failed_datasets.join(", ")}
 													</div>
 												)}
 											</td>
-											<td className="px-2 py-2 font-data tabular-nums text-(--text-secondary)">
-												<div>{wave.schedule_time_shanghai}</div>
+											<td className="px-1.5 py-1 font-data tabular-nums text-(--text-secondary) whitespace-nowrap">
+												<div className="leading-tight">{wave.schedule_time_shanghai}</div>
 												{wave.expected_business_date && (
-													<div className="text-(--text-tertiary)">
+													<div className="text-xs leading-tight text-(--text-tertiary)">
 														应到 {wave.expected_business_date}
 														{wave.cutoff_status && wave.cutoff_status !== "unknown"
 															? ` · ${
@@ -329,21 +329,23 @@ export function SystemOverviewLeft({
 													</div>
 												)}
 											</td>
-											<td className="px-2 py-2">
+											<td className="px-1.5 py-1 whitespace-nowrap">
 												<StatusBadge
 													label={statusLabelZh(wave.latest_status)}
 													variant={statusBadgeVariant(wave.latest_status)}
 													size="sm"
 												/>
 											</td>
-											<td className="px-2 py-2 text-right font-data tabular-nums text-(--text-primary)">
+											<td className="px-1.5 py-1 text-right font-data tabular-nums text-(--text-primary) whitespace-nowrap">
 												{wave.ready_datasets}/{wave.total_datasets}
 											</td>
-											<td className="px-2 py-2 text-right font-data tabular-nums text-(--text-secondary)">
-												<div>{formatDurationMs(wave.last_duration_ms)}</div>
-												<div className="text-(--text-tertiary)">{formatIsoShort(wave.last_run_at)}</div>
+											<td className="px-1.5 py-1 text-right font-data tabular-nums text-(--text-secondary) whitespace-nowrap">
+												<div className="leading-tight">{formatDurationMs(wave.last_duration_ms)}</div>
+												<div className="text-xs leading-tight text-(--text-tertiary)">
+													{formatIsoShort(wave.last_run_at)}
+												</div>
 											</td>
-											<td className="py-2 pl-2 text-right">
+											<td className="py-1 pl-1.5 text-right whitespace-nowrap">
 												<Button
 													type="button"
 													size="xs"

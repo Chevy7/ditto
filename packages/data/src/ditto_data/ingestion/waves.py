@@ -118,7 +118,7 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
     ),
     "wave3": WaveSpec(
         wave="wave3",
-        label="夜间稽核、补拉与 SQLite 热备波",
+        label="夜间稽核、补拉与本地库热备波",
         schedule_time_shanghai="22:15",
         cron="15 22 * * 1-5",
         datasets=("etf_nav_daily", "macro_cn_indicator_vintages"),

@@ -126,7 +126,7 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 
 				{/* 5-Row Live Density Holdings Table */}
 				<div className="overflow-x-auto border-b border-(--border-subtle)">
-					<table className="w-full border-collapse text-xs">
+					<table className="w-full border-collapse text-sm">
 						<thead>
 							<tr className="border-b border-(--border-subtle) text-(--text-tertiary)">
 								<th className="py-1.5 pr-2 text-left font-medium">标的 / 边角样例</th>

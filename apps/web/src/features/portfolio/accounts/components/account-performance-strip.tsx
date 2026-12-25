@@ -44,7 +44,7 @@ export function AccountPerformanceStrip({
 		<section
 			aria-label="双轨收益率与七项净值守恒"
 			data-testid="account-performance-strip"
-			className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs"
+			className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-sm"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
 				<div className="flex flex-wrap items-center gap-4 whitespace-nowrap font-tabular">

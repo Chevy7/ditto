@@ -563,7 +563,7 @@ export function FactorQuadrantDiagnostics({
 	const comparedEntry = scratchpad.find((item) => item.id === compareScratchpadId) ?? null;
 
 	return (
-		<div className="space-y-3" data-testid="factor-quadrant-diagnostics">
+		<div className="space-y-2" data-testid="factor-quadrant-diagnostics">
 			{/* View switcher + compact KPI summary strip */}
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<SegmentedControl<"primary" | "secondary">
@@ -605,15 +605,15 @@ export function FactorQuadrantDiagnostics({
 			</div>
 
 			{diagnosticsTab === "primary" && (
-				<div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
+				<div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
 					{/* Left 62%: 3 Core First-Screen Charts (Q1-Q5 NAV + Monthly Rank IC Slider + Holding Decay) */}
-					<div className="space-y-2.5">
+					<div className="space-y-1.5">
 						<ChartCockpit
 							chartId="factor-lab-quantiles"
 							rangeId="factor-lab-shared"
 							ariaLabel="A 股分位净值与纯多头扣费净超额曲线"
 							series={quantileChartSeries}
-							height={190}
+							height={136}
 							showRightEndLabels
 							identity={{
 								dataSourceName: `factor-lab-quantiles · H=${result.holdingPeriod}d`,
@@ -631,7 +631,7 @@ export function FactorQuadrantDiagnostics({
 								autoFocusTargetMonth={autoFocusTargetMonth}
 							/>
 						)}
-						<div className="space-y-1.5">
+						<div className="space-y-1">
 							<HoldingDecayZeroBars
 								title="多期持有 IC 衰减（共用零基线）"
 								subtitle={`当前 H=${result.holdingPeriod}d`}

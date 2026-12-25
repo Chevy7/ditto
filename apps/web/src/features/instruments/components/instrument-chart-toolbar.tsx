@@ -189,7 +189,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 			{/* Row 1 (<= 32px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
 			<div
 				data-testid="instrument-chart-toolbar-row1"
-				className="flex min-h-7 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0.5"
+				className="flex min-h-6 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0"
 			>
 				<div className="flex shrink-0 flex-nowrap items-center gap-2.5">
 					{isHalted && (
@@ -276,7 +276,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						data-testid="chart-benchmark-select"
 						value={benchmark}
 						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
-						className="h-7 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						className="h-6 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
 						<optgroup label="宽基指数">
 							{BENCHMARK_OPTIONS.map((opt) => (
@@ -330,7 +330,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 			<div
 				data-testid="instrument-chart-toolbar-row2"
 				data-info-unit="instrument-chart-indicators"
-				className="flex min-h-7 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-3 py-0.5"
+				className="flex min-h-6 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-3 py-0"
 			>
 				<div data-testid="chart-周期-control">
 					<SegmentedControl
@@ -379,7 +379,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 				<Popover>
 					<PopoverTrigger
 						data-testid="chart-indicators-popover-trigger"
-						className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 					>
 						<span>指标</span>
 						{activeIndicatorCount > 0 && (
@@ -454,7 +454,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 				<Popover>
 					<PopoverTrigger
 						data-testid="chart-range-adj-popover-trigger"
-						className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 					>
 						<span>区间与复权（{adjustment === "none" ? "原始" : adjustment === "qfq" ? "前复权" : "后复权"}）</span>
 						<DittoIcon name="caret-down" size={11} className="text-(--text-tertiary)" />

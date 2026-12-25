@@ -182,7 +182,7 @@ export function CockpitReadoutToolbar(props: {
 	const firstGap = gaps[0];
 
 	return (
-		<div className="mb-0.5 flex min-h-6 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+		<div className="mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
 			{candleDataWindow}
 			{!candleDataWindow && pinnedTime !== null && (
 				<span

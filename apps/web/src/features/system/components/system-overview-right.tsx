@@ -57,7 +57,7 @@ export function SystemOverviewRight({
 			: "—";
 
 	return (
-		<div className="flex flex-col divide-y divide-(--border-subtle) text-xs">
+		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* 1. Selected Wave Inspector */}
 			{selectedWave && (
 				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-3">

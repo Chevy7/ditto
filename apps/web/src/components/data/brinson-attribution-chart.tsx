@@ -29,7 +29,8 @@ export interface BrinsonAttributionChartProps {
 
 function formatSignedPct(fraction: number): string {
 	const pct = fraction * 100;
-	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
+	if (Math.abs(pct) < 0.005) return "0.00%";
+	const sign = pct > 0 ? "+" : "−";
 	return `${sign}${Math.abs(pct).toFixed(2)}%`;
 }
 
@@ -104,7 +105,7 @@ export function BrinsonAttributionChart({
 							</span>
 						)}
 					</div>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
+					<p className="mt-0.5 text-sm text-(--color-foreground-secondary)">
 						组合 {formatSignedPct(portfolioReturn)} vs 基准 {formatSignedPct(benchmarkReturn)} · 超额{" "}
 						<span className="font-data tabular-nums text-(--color-foreground)">{formatSignedPct(excessReturn)}</span>
 						{benchmarkCaliber === "equal_weight_fallback" && benchmarkFallbackReason
@@ -164,7 +165,7 @@ export function BrinsonAttributionChart({
 								<div
 									key={item.bucket}
 									data-testid={`${testId}-row-${item.bucket}`}
-									className="grid grid-cols-[minmax(108px,1.2fr)_72px_minmax(156px,1.4fr)_74px_74px_74px_78px] items-center gap-2 py-1.5 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
+									className="grid grid-cols-[minmax(108px,1.2fr)_72px_minmax(156px,1.4fr)_74px_74px_74px_78px] items-center gap-2 py-1.5 text-sm hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
 									<span className="truncate font-medium text-(--color-foreground)" title={item.bucket}>
 										{item.bucket}

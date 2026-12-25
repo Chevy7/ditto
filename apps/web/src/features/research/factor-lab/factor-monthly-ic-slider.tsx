@@ -143,9 +143,9 @@ export function FactorMonthlyIcSlider({
 	return (
 		<section
 			aria-label="月度 Rank IC 单停靠点键盘观察条"
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3"
+			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5"
 		>
-			<div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+			<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
 					<h3 className="font-semibold text-(--text-primary)">月度 Rank IC 观察游标（单停靠点 ←/→/Home/End）</h3>
 					{regimeHighlight && (
@@ -207,7 +207,7 @@ export function FactorMonthlyIcSlider({
 				}}
 				className="cursor-pointer rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-1 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
-				<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="h-28 w-full" aria-hidden="true">
+				<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="h-16 w-full" aria-hidden="true">
 					<line x1={PAD_X} x2={SVG_W - PAD_X} y1={zeroY} y2={zeroY} stroke="var(--chart-zero-line)" strokeWidth={1} />
 					{observations.map((obs, idx) => {
 						const slotX = PAD_X + idx * slotW;
@@ -281,7 +281,7 @@ export function FactorMonthlyIcSlider({
 					})}
 				</svg>
 			</div>
-			<p className="mt-1 text-xs text-(--text-tertiary)">
+			<p className="mt-0.5 text-xs leading-tight text-(--text-tertiary)">
 				Tab 离开图表后不再拦截方向键；⌘K 搜索按 Esc 取消将精准恢复当前观察月焦点。
 			</p>
 		</section>

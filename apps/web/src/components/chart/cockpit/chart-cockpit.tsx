@@ -133,7 +133,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	}, [series, identity, asOf, nowMs, chartId, exportName]);
 
 	return (
-		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-1">
+		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-0.5">
 			<CockpitReadoutToolbar
 				chartId={chartId}
 				theme={theme}

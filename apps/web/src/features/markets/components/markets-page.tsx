@@ -255,7 +255,7 @@ export function MarketsPage({
 			<footer
 				data-info-level="l2"
 				data-info-unit="market-boundary"
-				className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs"
+				className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-sm"
 			>
 				<span className="font-medium text-(--text-secondary)">市场覆盖</span>
 				<span className="text-(--text-tertiary)">

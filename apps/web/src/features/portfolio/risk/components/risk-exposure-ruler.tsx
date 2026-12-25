@@ -31,7 +31,7 @@ export function RiskExposureRuler({
 	const limitX = Math.min(100, (limitPct / scaleMaxPct) * 100);
 
 	return (
-		<section aria-label={title} className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3.5 text-xs">
+		<section aria-label={title} className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3.5 text-sm">
 			<div className="flex flex-wrap items-baseline justify-between gap-2">
 				<h2 className="ditto-sec-title text-(--text-primary)">{title}</h2>
 				<span className="font-tabular text-(--text-tertiary)">
@@ -98,7 +98,7 @@ export function RiskExposureRuler({
 								</svg>
 
 								{isExpanded && sectorHoldings.length > 0 && (
-									<div className="border-l-2 border-(--border-default) pl-3 pt-1 text-xs text-(--text-secondary)">
+									<div className="border-l-2 border-(--border-default) pl-3 pt-1 text-sm text-(--text-secondary)">
 										{sectorHoldings.map((h) => (
 											<div
 												key={h.instrument_id}

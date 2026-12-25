@@ -144,7 +144,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 			aria-label="双对象决策侧栏"
 			data-testid="chart-decision-rail"
 			data-object-mode={activeObjectMode}
-			className="hairline-divider space-y-3 border-t bg-(--surface-canvas) p-3 text-xs lg:border-t-0 lg:border-l"
+			className="hairline-divider space-y-3 border-t bg-(--surface-canvas) p-3 text-sm lg:border-t-0 lg:border-l"
 		>
 			{liveMicroActive && activeMicroItem && (
 				<div data-testid="chart-rail-dom-orderbook">

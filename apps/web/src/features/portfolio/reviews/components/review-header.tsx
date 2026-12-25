@@ -28,7 +28,7 @@ import {
 } from "../model/review-view-model";
 
 const SELECT_CLASS =
-	"h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
+	"h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
 export interface ReviewHeaderProps {
 	readonly cockpit: ReviewCockpitResponse | undefined;
@@ -159,10 +159,10 @@ export function ReviewHeader({
 							</span>
 						)}
 					</div>
-					<p className="truncate text-xs text-(--text-secondary)">{conclusion.subtitle}</p>
+					<p className="truncate text-sm text-(--text-secondary)">{conclusion.subtitle}</p>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2 text-xs">
+				<div className="flex flex-wrap items-center gap-2 text-sm">
 					<SegmentedControl<ReviewTabId>
 						ariaLabel="深度复盘视图切换"
 						size="xs"
@@ -175,7 +175,7 @@ export function ReviewHeader({
 						<Menu>
 							<MenuTrigger
 								data-testid="review-export-menu-trigger"
-								className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-sm font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							>
 								<DittoIcon name="download" size={13} />
 								<span>导出</span>
@@ -229,7 +229,7 @@ export function ReviewHeader({
 			</header>
 
 			{/* Row 2: Unified Scope & 3-Track Comparator Control Strip (zero duplicate comparator dropdowns) */}
-			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs">
+			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-sm">
 				<div className="flex flex-wrap items-center gap-1.5">
 					<select
 						aria-label="复盘账户"
@@ -259,7 +259,7 @@ export function ReviewHeader({
 								type="button"
 								aria-pressed={periodPreset === key}
 								onClick={() => onApplyPreset(key)}
-								className={`h-7 px-2 text-xs ${
+								className={`h-7 px-2 text-sm ${
 									periodPreset === key
 										? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
 										: "bg-(--surface-panel-base) text-(--text-secondary)"
@@ -332,7 +332,7 @@ export function ReviewHeader({
 				<section
 					aria-label="资金变化与核账恒等式"
 					data-testid="review-cash-identity"
-					className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-(--border-subtle) px-4 py-2 text-xs"
+					className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-(--border-subtle) px-4 py-2 text-sm"
 				>
 					{(() => {
 						const pnlParts = splitCurrencyParts(cash.net_pnl_after_fees, { signed: true, digits: 2 });

@@ -96,8 +96,8 @@ ALERT_RULE_SPECS: Final[tuple[AlertRuleSpec, ...]] = (
         tier="P0",
         dedup_mode="cooldown",
         level=NotificationLevel.CRITICAL,
-        label="SQLite 热备失败",
-        description="定时或手动 SQLite 在线热备校验失败时触发双通道告警。",
+        label="本地库热备失败",
+        description="定时或手动本地库在线热备校验失败时触发双通道告警。",
     ),
     _spec(
         "ops_disk_low_circuit_breaker",

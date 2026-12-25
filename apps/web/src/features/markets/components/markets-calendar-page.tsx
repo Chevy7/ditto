@@ -284,10 +284,10 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			<header
 				data-info-level="l1"
 				data-info-unit="markets-calendar-header"
-				className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs"
+				className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
 			>
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="text-sm font-semibold text-(--text-primary)">事件日历</h1>
+					<h1 className="text-base font-semibold text-(--text-primary)">事件日历</h1>
 					<SegmentedControl
 						ariaLabel="事件类别筛选"
 						value={category}
@@ -383,7 +383,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			data-info-unit="calendar-month-grid"
 			className="flex min-h-0 flex-1 flex-col p-(--density-panel-padding)"
 		>
-			<div className="grid grid-cols-7 border-b border-(--border-subtle) pb-1.5 text-center text-xs font-medium text-(--text-tertiary)">
+			<div className="grid grid-cols-7 border-b border-(--border-subtle) pb-1.5 text-center text-sm font-medium text-(--text-tertiary)">
 				{WEEKDAY_HEADERS.map((wd) => (
 					<div key={wd}>周{wd}</div>
 				))}
@@ -416,7 +416,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 							}`}
 						>
 							<span className="flex w-full items-center justify-between gap-1">
-								<span className="font-data text-xs font-medium text-(--text-primary)">{cell.dayNum}</span>
+								<span className="font-data text-sm font-medium text-(--text-primary)">{cell.dayNum}</span>
 								{isToday && (
 									<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1 text-xs font-semibold text-(--brand-accent-stamp-fg)">
 										今天
@@ -428,7 +428,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 									{dayEvents.slice(0, 2).map((ev) => (
 										<div
 											key={ev.event_id}
-											className={`truncate rounded-(--radius-2) px-1 text-xs ${
+											className={`truncate rounded-(--radius-2) px-1 text-sm ${
 												ev.holding_alert_active
 													? "bg-(--status-warn-bg) font-medium text-(--status-warn-fg)"
 													: ev.holding_alert_status === "exited"
@@ -452,7 +452,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	);
 
 	const rightPane = (
-		<div className="flex min-h-0 flex-1 flex-col divide-y divide-(--border-subtle) text-xs">
+		<div className="flex min-h-0 flex-1 flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* Selected Day Detail */}
 			<section
 				aria-label="选中日期持仓与退出进度详情"
@@ -460,7 +460,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				className="p-(--density-panel-padding) space-y-2.5"
 			>
 				<div className="flex items-center justify-between">
-					<h2 className="text-xs font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
+					<h2 className="text-sm font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
 					<span className="font-tabular text-(--text-tertiary)">{selectedDayEvents.length} 项</span>
 				</div>
 				{selectedDayEvents.length === 0 ? (
@@ -529,7 +529,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				className="flex min-h-0 flex-1 flex-col"
 			>
 				<header className="flex items-center justify-between border-b border-(--border-subtle) px-3 py-2">
-					<h2 className="text-xs font-semibold text-(--text-primary)">本月事件倒计时</h2>
+					<h2 className="text-sm font-semibold text-(--text-primary)">本月事件倒计时</h2>
 					<span className="font-tabular text-(--text-tertiary)">共 {events.length} 项</span>
 				</header>
 

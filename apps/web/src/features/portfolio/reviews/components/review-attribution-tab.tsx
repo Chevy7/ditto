@@ -126,6 +126,40 @@ export function ReviewAttributionTab({
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
 
+	const brinsonBlock = (
+		<BrinsonAttributionChart
+			portfolioReturn={cockpit.brinson.portfolio_return}
+			benchmarkReturn={cockpit.brinson.benchmark_return}
+			excessReturn={cockpit.brinson.excess_return}
+			totalAllocation={cockpit.brinson.total_allocation}
+			totalSelection={cockpit.brinson.total_selection}
+			totalInteraction={cockpit.brinson.total_interaction}
+			residualError={cockpit.brinson.residual_error}
+			benchmarkIndexCode={cockpit.brinson.benchmark_code}
+			benchmarkCaliber={cockpit.brinson.benchmark_caliber}
+			benchmarkFallbackReason={
+				cockpit.brinson.benchmark_fallback_reason == null
+					? null
+					: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
+			}
+			buckets={cockpit.brinson.buckets.map((b) => ({
+				bucket: b.bucket,
+				avgPortfolioWeight: b.avg_portfolio_weight,
+				avgBenchmarkWeight: b.avg_benchmark_weight,
+				portfolioReturn: b.portfolio_return,
+				benchmarkReturn: b.benchmark_return,
+				allocationEffect: b.allocation_effect,
+				selectionEffect: b.selection_effect,
+				interactionEffect: b.interaction_effect,
+				totalEffect: b.total_effect,
+			}))}
+		/>
+	);
+
+	const excessPct = cockpit.brinson.excess_return * 100;
+	const brinsonExcessText =
+		Math.abs(excessPct) < 0.005 ? "0.00%" : `${excessPct > 0 ? "+" : "−"}${Math.abs(excessPct).toFixed(2)}%`;
+
 	const leftPane = (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base)">
 			{/* 8-Step Closed Execution Alpha Waterfall (or honest non-comparable notice without duplicate dropdowns) */}
@@ -168,7 +202,7 @@ export function ReviewAttributionTab({
 				) : (
 					<section
 						data-testid="execution-alpha-waterfall-incomparable"
-						className="space-y-2 border-l-2 border-(--status-warn-fg) pl-3 text-xs"
+						className="space-y-2 border-l-2 border-(--status-warn-fg) pl-3 text-sm"
 					>
 						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布（缺少独立对照）</h2>
 						<p className="text-(--text-secondary)">
@@ -192,46 +226,19 @@ export function ReviewAttributionTab({
 				)}
 			</div>
 
-			{/* Secondary Attribution & Calendar Diagnostics (collapsed by default when waterfall present for <= 1.30 scroll ratio & direct Tab->Evidence) */}
-			<details
-				open={!isComparable}
-				data-testid="review-secondary-diagnostics"
-				className="border-t border-(--border-subtle) px-4 py-2"
-			>
-				<summary className="cursor-pointer list-none text-xs font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
-					展开基准 Brinson · 风格归因 · 实盘漂移 · 月度盈亏日历
+			{/* Show Brinson directly on first screen when 3-track waterfall is incomparable */}
+			{!isComparable && <div className="px-4 py-3">{brinsonBlock}</div>}
+
+			{/* Secondary Attribution & Calendar Diagnostics (collapsed by default for <= 1.30 scroll ratio & direct Tab->Evidence) */}
+			<details data-testid="review-secondary-diagnostics" className="border-t border-(--border-subtle) px-4 py-2">
+				<summary className="cursor-pointer list-none text-sm font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
+					{isComparable
+						? `展开基准 Brinson（超额 ${brinsonExcessText}）· 风格归因 · 实盘漂移 · 月度盈亏日历`
+						: "展开风格归因 · 实盘漂移 · 月度盈亏日历"}
 				</summary>
 				<div className="divide-y divide-(--border-subtle) pt-2">
-					{/* Brinson Attribution */}
-					<div className="py-3">
-						<BrinsonAttributionChart
-							portfolioReturn={cockpit.brinson.portfolio_return}
-							benchmarkReturn={cockpit.brinson.benchmark_return}
-							excessReturn={cockpit.brinson.excess_return}
-							totalAllocation={cockpit.brinson.total_allocation}
-							totalSelection={cockpit.brinson.total_selection}
-							totalInteraction={cockpit.brinson.total_interaction}
-							residualError={cockpit.brinson.residual_error}
-							benchmarkIndexCode={cockpit.brinson.benchmark_code}
-							benchmarkCaliber={cockpit.brinson.benchmark_caliber}
-							benchmarkFallbackReason={
-								cockpit.brinson.benchmark_fallback_reason == null
-									? null
-									: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
-							}
-							buckets={cockpit.brinson.buckets.map((b) => ({
-								bucket: b.bucket,
-								avgPortfolioWeight: b.avg_portfolio_weight,
-								avgBenchmarkWeight: b.avg_benchmark_weight,
-								portfolioReturn: b.portfolio_return,
-								benchmarkReturn: b.benchmark_return,
-								allocationEffect: b.allocation_effect,
-								selectionEffect: b.selection_effect,
-								interactionEffect: b.interaction_effect,
-								totalEffect: b.total_effect,
-							}))}
-						/>
-					</div>
+					{/* Brinson Attribution (collapsed here only when 3-track waterfall occupies top slot) */}
+					{isComparable && <div className="py-3">{brinsonBlock}</div>}
 
 					{/* CNE6-Lite 6-Style Attribution */}
 					{cockpit.style_attribution && (
@@ -296,7 +303,7 @@ export function ReviewAttributionTab({
 						{selectedCalendarDate && (
 							<div
 								data-testid="review-calendar-day-detail"
-								className="space-y-1 border-t border-(--border-subtle) pt-2 text-xs"
+								className="space-y-1 border-t border-(--border-subtle) pt-2 text-sm"
 							>
 								<p className="font-semibold text-(--text-primary)">{selectedCalendarDate} 当日明细</p>
 								{selectedDayCell ? (
@@ -335,7 +342,7 @@ export function ReviewAttributionTab({
 			<aside
 				aria-label="瀑布归因个案证据栏"
 				data-testid="review-waterfall-evidence-rail"
-				className="space-y-2 px-4 py-3.5 text-xs"
+				className="space-y-2 px-4 py-3.5 text-sm"
 			>
 				<div className="flex items-baseline justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">
@@ -400,7 +407,7 @@ export function ReviewAttributionTab({
 			</aside>
 
 			{/* Top-10 Contributors */}
-			<section aria-label="Top-10 盈亏贡献榜" className="space-y-2 px-4 py-3.5 text-xs">
+			<section aria-label="Top-10 盈亏贡献榜" className="space-y-2 px-4 py-3.5 text-sm">
 				<h2 className="ditto-sec-title text-(--text-primary)">Top-10 盈亏贡献榜</h2>
 				{cockpit.top_contributors.length === 0 ? (
 					<p className="py-2 text-(--text-tertiary)">当前期间暂无个股贡献样本。</p>
@@ -426,7 +433,7 @@ export function ReviewAttributionTab({
 			<section
 				aria-label="偏差优先计划与理由对照"
 				data-testid="review-plan-deviations"
-				className="space-y-2 px-4 py-3.5 text-xs"
+				className="space-y-2 px-4 py-3.5 text-sm"
 			>
 				<h2 className="ditto-sec-title text-(--text-primary)">次日计划对照（优先展开已确认偏差）</h2>
 				{planDeviations.length === 0 ? (
@@ -503,7 +510,7 @@ export function ReviewAttributionTab({
 			</section>
 
 			{/* Per-trade MAE/MFE & 1R Table */}
-			<section aria-label="周期逐笔交易复盘表" className="space-y-2 px-4 py-3.5 text-xs">
+			<section aria-label="周期逐笔交易复盘表" className="space-y-2 px-4 py-3.5 text-sm">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
 					{selectedLegId && (

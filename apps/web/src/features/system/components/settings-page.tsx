@@ -97,8 +97,8 @@ export function SystemSettingsPage({
 	const fallbackNotice = computeHomeAccountFallbackNotice(defaultHomeAccount, availableAccounts);
 
 	const header = (
-		<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
-			<h1 className="text-sm font-semibold text-(--text-primary)">偏好设置</h1>
+		<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+			<h1 className="text-base font-semibold text-(--text-primary)">偏好设置</h1>
 			<span className="text-(--text-tertiary)">
 				左侧调整即时生效 · 右侧预览界面密度与可读性 · 上游凭据仅由后端环境变量管理
 			</span>
@@ -112,7 +112,7 @@ export function SystemSettingsPage({
 			left={
 				<div
 					data-reading-container="settings"
-					className="flex max-w-6xl flex-col divide-y divide-(--border-subtle) text-xs"
+					className="flex max-w-6xl flex-col divide-y divide-(--border-subtle) text-sm"
 				>
 					{/* 1. Appearance, Color Polarity, Density, Home Account */}
 					<section
@@ -174,7 +174,7 @@ export function SystemSettingsPage({
 									data-testid="settings-home-account-select"
 									value={trimmedAccount}
 									onChange={(e) => setDefaultHomeAccount(e.target.value)}
-									className="h-7 min-w-52 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary)"
+									className="h-7 min-w-52 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-sm text-(--text-primary)"
 								>
 									<option value="">自动选择（优先首个可用实盘/模拟账户）</option>
 									{trimmedAccount && !hasExactAccount && (

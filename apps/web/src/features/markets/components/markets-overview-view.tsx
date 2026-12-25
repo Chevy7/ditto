@@ -189,7 +189,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					<p data-testid="markets-verdict-headline" className="ditto-verdict text-(--text-primary)">
 						{verdict.headline}
 					</p>
-					<p className="mt-1 text-xs text-(--text-secondary)">{verdict.summary}</p>
+					<p className="mt-1 text-sm text-(--text-secondary)">{verdict.summary}</p>
 				</HairlineBandCell>
 
 				<HairlineBandCell
@@ -205,7 +205,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						suffix="%"
 						className="text-(--text-primary)"
 					/>
-					<span className="text-xs text-(--text-tertiary)">权益风险溢价 · {q1?.index_code ?? "000300.SH"}</span>
+					<span className="text-sm text-(--text-tertiary)">权益风险溢价 · {q1?.index_code ?? "000300.SH"}</span>
 				</HairlineBandCell>
 
 				<HairlineBandCell
@@ -223,7 +223,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						suffix="%"
 						className="text-(--text-primary)"
 					/>
-					<span className="truncate text-xs text-(--text-tertiary)">
+					<span className="truncate text-sm text-(--text-tertiary)">
 						{topIndustryName ? `领涨：${topIndustryName} ${formatSignedPct(topIndustryRate)}` : "等待申万截面"}
 						{unclassifiedSummary && unclassifiedSummary.stock_count > 0
 							? ` · 未分类 ${unclassifiedSummary.stock_count} 只另列`
@@ -243,7 +243,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						suffix="%"
 						className={pctDirectionClass(leadingEtf?.return_20d)}
 					/>
-					<span className="truncate text-xs text-(--text-tertiary)">
+					<span className="truncate text-sm text-(--text-tertiary)">
 						{leadingEtf ? `${leadingEtf.name} (${leadingEtf.ticker})` : "等待 ETF 轮动截面"}
 					</span>
 				</HairlineBandCell>
@@ -257,8 +257,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				<section aria-label="跨资产归一走势" className="flex min-w-0 flex-col bg-(--surface-panel-base) p-3">
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<div>
-							<h2 className="text-xs font-semibold text-(--text-primary)">跨资产归一走势</h2>
-							<p className="text-xs text-(--text-tertiary)">{crossAssetSeries?.subtitle ?? "等待宏观序列加载"}</p>
+							<h2 className="text-sm font-semibold text-(--text-primary)">跨资产归一走势</h2>
+							<p className="text-sm text-(--text-tertiary)">{crossAssetSeries?.subtitle ?? "等待宏观序列加载"}</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("macro")}>
 							<span className="inline-flex items-center gap-1">
@@ -287,8 +287,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				<section aria-label="核心 ETF 轮动速览" className="flex min-w-0 flex-col bg-(--surface-canvas) p-3">
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<div>
-							<h2 className="text-xs font-semibold text-(--text-primary)">核心 ETF 轮动</h2>
-							<p className="text-xs text-(--text-tertiary)">按 20D 动量排序 · 点击标的名看图</p>
+							<h2 className="text-sm font-semibold text-(--text-primary)">核心 ETF 轮动</h2>
+							<p className="text-sm text-(--text-tertiary)">按 20D 动量排序 · 点击标的名看图</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("etf")}>
 							<span className="inline-flex items-center gap-1">
@@ -300,10 +300,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					{etfQuery.isLoading ? (
 						<LoadingSkeleton variant="table" />
 					) : topEtfs.length === 0 ? (
-						<p className="py-8 text-center text-xs text-(--text-tertiary)">暂无 ETF 轮动数据。</p>
+						<p className="py-8 text-center text-sm text-(--text-tertiary)">暂无 ETF 轮动数据。</p>
 					) : (
 						<div className="overflow-x-auto">
-							<table className="w-full border-collapse text-xs">
+							<table className="w-full border-collapse text-sm">
 								<thead>
 									<tr className="border-b border-(--border-subtle) text-left text-(--text-tertiary)">
 										<th className="py-1.5 pr-2 font-medium">标的</th>
@@ -379,8 +379,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 			<section aria-label="申万一级行业动量热力图" className="bg-(--surface-panel-base) p-3">
 				<div className="mb-2 flex items-center justify-between gap-2">
 					<div className="flex items-baseline gap-2">
-						<h2 className="text-xs font-semibold text-(--text-primary)">申万一级行业动量扩散</h2>
-						<span className="text-xs text-(--text-tertiary)">
+						<h2 className="text-sm font-semibold text-(--text-primary)">申万一级行业动量扩散</h2>
+						<span className="text-sm text-(--text-tertiary)">
 							共 {industries.length} 个行业 · 点击进入树图下钻成分股
 						</span>
 					</div>
@@ -406,7 +406,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 								type="button"
 								data-heat={heatBucket(group.weighted_change_rate)}
 								onClick={() => onSelectView("industry")}
-								className="heat-cell flex items-center justify-between gap-1 rounded-(--radius-2) border border-(--border-subtle) px-2 py-1.5 text-left text-xs transition-opacity hover:opacity-90"
+								className="heat-cell flex items-center justify-between gap-1 rounded-(--radius-2) border border-(--border-subtle) px-2 py-1.5 text-left text-sm transition-opacity hover:opacity-90"
 							>
 								<span className="truncate font-medium">{group.industry_name}</span>
 								<span className="shrink-0 font-tabular">{formatSignedPct(group.weighted_change_rate)}</span>

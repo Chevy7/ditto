@@ -264,7 +264,7 @@ export function BacktestListPage({
 			<header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--border-subtle) px-4 py-2">
 				<div className="min-w-0">
 					<h1 className="text-base font-semibold text-(--text-primary)">回测记录与绩效对比</h1>
-					<p className="text-xs text-(--text-secondary)" data-testid="compare-selection-count">
+					<p className="text-sm text-(--text-secondary)" data-testid="compare-selection-count">
 						{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
 					</p>
 				</div>
@@ -281,7 +281,7 @@ export function BacktestListPage({
 							writeScopedSessionDraft(backtestListScope, { search: next, selectedRunId }, "回测列表筛选与选中项");
 						}}
 						placeholder="搜索策略名、运行标识或状态…"
-						className="h-8 w-full rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						className="h-8 w-full rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-3 text-sm focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					/>
 				</label>
 				<select
@@ -291,7 +291,7 @@ export function BacktestListPage({
 						setStatus(event.currentTarget.value);
 						setPageOffset(0);
 					}}
-					className="h-8 rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-2 text-xs"
+					className="h-8 rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-2 text-sm"
 				>
 					<option value="all">全部状态</option>
 					<option value="active">进行中</option>
@@ -371,7 +371,7 @@ export function BacktestListPage({
 							<section
 								aria-label="内置经典配方"
 								data-testid="backtest-classic-recipes"
-								className="flex flex-wrap items-center gap-2 border-b border-(--border-subtle) pb-2.5 text-xs"
+								className="flex flex-wrap items-center gap-2 border-b border-(--border-subtle) pb-2.5 text-sm"
 							>
 								<span className="font-medium text-(--text-secondary)">一键极速配方（Track 1）：</span>
 								{(recipesQuery.data ?? []).map((recipe) => (
@@ -470,7 +470,7 @@ export function BacktestListPage({
 								/>
 							)}
 							{filteredCatalogCount > PAGE_SIZE && (
-								<div className="flex items-center justify-between border-t border-(--border-subtle) pt-2 text-xs text-(--text-secondary)">
+								<div className="flex items-center justify-between border-t border-(--border-subtle) pt-2 text-sm text-(--text-secondary)">
 									<span className="font-tabular">
 										第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页 · 共 {filteredCatalogCount} 条
 									</span>

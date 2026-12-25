@@ -131,8 +131,8 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel })
 		>
 			<div className="mb-1.5 flex items-center justify-between gap-2 border-b border-(--border-subtle) pb-1">
 				<div className="flex min-w-0 items-baseline gap-1.5">
-					<h3 className="truncate text-xs font-semibold text-(--text-primary)">{group.title}</h3>
-					<span className="shrink-0 font-tabular text-xs text-(--text-tertiary)">{group.items.length}</span>
+					<h3 className="truncate text-sm font-semibold text-(--text-primary)">{group.title}</h3>
+					<span className="shrink-0 font-tabular text-sm text-(--text-tertiary)">{group.items.length}</span>
 				</div>
 				<FreshnessBadge state={headerState} />
 			</div>
@@ -146,7 +146,7 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel })
 						<div
 							key={item.ticker}
 							data-testid={`live-quote-row-${item.ticker}`}
-							className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 py-1 text-xs hover:bg-(--interaction-hover-subtle-bg)"
+							className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 py-1 text-sm hover:bg-(--interaction-hover-subtle-bg)"
 						>
 							<div className="flex min-w-0 flex-col">
 								<div className="flex min-w-0 items-baseline gap-1.5">
@@ -176,7 +176,7 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel })
 								{spreadText ? (
 									<span
 										data-testid={`live-spread-${item.ticker}`}
-										className="truncate font-tabular text-xs text-(--text-secondary)"
+										className="truncate font-tabular text-sm text-(--text-secondary)"
 									>
 										{spreadText}
 									</span>
@@ -208,7 +208,7 @@ export function MarketsLiveGlobalBoard() {
 			<section
 				data-testid="markets-live-global-board"
 				aria-label="全球实时行情矩阵"
-				className="flex items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs text-(--text-secondary)"
+				className="flex items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-sm text-(--text-secondary)"
 			>
 				<h2 className="font-semibold text-(--text-primary)">全球实时行情矩阵</h2>
 				<span>历史时点回放模式已暂停实时行情轮询（零前视隔离）。</span>
@@ -226,9 +226,9 @@ export function MarketsLiveGlobalBoard() {
 			aria-label="全球实时行情矩阵"
 			className="flex min-w-0 flex-col border-b border-(--border-subtle) bg-(--surface-panel-base)"
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs">
+			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-sm">
 				<div className="flex flex-wrap items-baseline gap-2">
-					<h2 className="text-xs font-semibold text-(--text-primary)">全球实时行情矩阵</h2>
+					<h2 className="text-sm font-semibold text-(--text-primary)">全球实时行情矩阵</h2>
 					<span className="text-(--text-tertiary)">
 						六组跨市场按需直连 · 仅内存态不入历史湖 · 点击标的查看 16 年日 K
 					</span>
@@ -259,7 +259,7 @@ export function MarketsLiveGlobalBoard() {
 			) : liveQuery.isError ? (
 				<div
 					role="alert"
-					className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-(--text-secondary)"
+					className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm text-(--text-secondary)"
 				>
 					<span>全球实时行情暂不可达，历史数据湖视图不受影响。</span>
 					<Button type="button" size="xs" variant="outline" onClick={() => void liveQuery.refetch()}>
