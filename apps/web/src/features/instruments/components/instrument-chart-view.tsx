@@ -9,7 +9,7 @@ import type {
 	CollisionPriceLabelSpec,
 } from "@/components/chart";
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
-import { useSignalPlansProgress } from "@/entities/account";
+import { indexSignalPlans, signalPackageQuery } from "@/entities/account";
 import {
 	INTRADAY_LABEL_PRIORITY,
 	type IntradayOverlayLiteral,
@@ -21,7 +21,6 @@ import {
 	useLiveMicrostructure,
 } from "@/entities/instrument";
 import { type DecisionContextAnomaly, PrivateResearchNotesPanel } from "@/entities/query-clock";
-import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
 import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -31,6 +30,8 @@ import { createInstrumentObservation, dualContextKeys } from "../api/dual-contex
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
 import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
+import { useInstrumentPlan } from "../hooks/use-instrument-plan";
+import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import {
 	buildDisplayBarsWithMissingSessions,
 	buildDualObjectChartOverlays,
@@ -77,6 +78,7 @@ interface InstrumentChartViewProps {
 	/** 账户上下文（从信号页/风控页携带）。 */
 	readonly accountId?: string | undefined;
 	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
+	readonly planVersion?: number | undefined;
 	readonly planId?: string | undefined;
 	/** 校验后的站内回跳路径。 */
 	readonly returnTo?: string | undefined;
@@ -109,6 +111,7 @@ export function InstrumentChartView({
 	observeDate,
 	source,
 	accountId,
+	planVersion,
 	planId,
 	returnTo,
 	contextAnomalies = [],
@@ -198,7 +201,15 @@ export function InstrumentChartView({
 	// Focus Mode F shortcut + layered Esc (priority: "default" runs BEFORE AppShell's "fallback" trail.pop)
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			if (
+				event.defaultPrevented ||
+				event.isComposing ||
+				event.keyCode === 229 ||
+				event.metaKey ||
+				event.ctrlKey ||
+				event.altKey
+			)
+				return;
 			if (isEditableKeyboardTarget(event.target)) return;
 			if (event.key === "f" || event.key === "F") {
 				event.preventDefault();
@@ -231,9 +242,7 @@ export function InstrumentChartView({
 	};
 
 	const detail = useInstrumentDetail(id);
-	const clockMode = useQueryClockStore((state) => state.mode);
-	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
-	const clockPhase = useQueryClockStore((state) => state.phase);
+	const { mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase } = useActiveQueryClockKey();
 	const intradaySelected = isIntradayBarPeriod(period);
 	const numericInstrumentId = Number(id);
 	const validInstrumentId = Number.isInteger(numericInstrumentId) && numericInstrumentId > 0;
@@ -376,37 +385,23 @@ export function InstrumentChartView({
 	});
 	const activeMicroItem = liveMicrostructure.query.data?.items?.[0] ?? null;
 
-	const dualContextClockParams =
-		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate)
-			? { asOfDate: clockAsOfDate, phase: clockPhase }
-			: anchoredEndDate
-				? { asOfDate: anchoredEndDate, phase: clockPhase }
-				: {};
-	const dualContextQuery = useQuery(
-		instrumentQueries.dualContext(
-			validInstrumentId ? numericInstrumentId : 0,
-			numericInstrumentId,
-			dualContextClockParams,
-			validInstrumentId,
-		),
-	);
-
+	const {
+		syncedPlan,
+		dualContext,
+		fetching,
+		clockDate,
+		failed: sourceFailed,
+		retry: retrySource,
+	} = useInstrumentPlan(numericInstrumentId, {
+		source,
+		accountId,
+		planId,
+		planVersion,
+		observeDate,
+	});
 	const observationsQuery = useQuery(
 		instrumentQueries.observations(validInstrumentId ? numericInstrumentId : 0, numericInstrumentId, validInstrumentId),
 	);
-
-	const syncedPlansProgress = useSignalPlansProgress({
-		accountId: accountId || undefined,
-		instrumentId: validInstrumentId ? numericInstrumentId : undefined,
-		enabled: validInstrumentId,
-	});
-	const syncedPlan = useMemo(() => {
-		if (!validInstrumentId) return undefined;
-		if (planId) {
-			return syncedPlansProgress.plans.find((p) => p.plan_id === planId);
-		}
-		return syncedPlansProgress.byInstrumentId.get(numericInstrumentId);
-	}, [numericInstrumentId, planId, syncedPlansProgress.byInstrumentId, syncedPlansProgress.plans, validInstrumentId]);
 
 	// J/K rapid watchlist cycling inside /instruments/$id when watchlist items are present
 	useEffect(() => {
@@ -437,10 +432,7 @@ export function InstrumentChartView({
 		});
 	}, [anchoredEndDate, numericInstrumentId, router, watchlistItems]);
 
-	const dualContext = dualContextQuery.data ?? null;
-	const hasBothObjects = Boolean(
-		dualContext?.has_both_objects || (dualContext?.candidate_object && (dualContext?.today_plan_object || syncedPlan)),
-	);
+	const hasBothObjects = Boolean(dualContext?.candidate_object && (syncedPlan || dualContext.today_plan_object));
 	const defaultObjectMode: ChartObjectMode =
 		source === "screener"
 			? "tomorrow_candidate"
@@ -725,14 +717,68 @@ export function InstrumentChartView({
 		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
 	);
 
-	const activeTodayPlanProgress = syncedPlan?.progress ?? dualContext?.today_plan_object?.progress ?? null;
-	const activeTodayPlanMeta = syncedPlan ?? dualContext?.today_plan_object ?? null;
-	const activeTodayPlanAccountId = accountId ?? syncedPlan?.account_id ?? undefined;
-	const defaultTrialEntry =
-		activeTodayPlanMeta?.plan_price != null
-			? Number(activeTodayPlanMeta.plan_price)
-			: (dualContext?.candidate_object?.planned_entry ?? null);
-	const defaultTrialStop = activeTodayPlanMeta?.stop_price != null ? Number(activeTodayPlanMeta.stop_price) : null;
+	const activeTodayPlanMeta =
+		activeObjectMode === "today_plan" ? (syncedPlan ?? dualContext?.today_plan_object ?? null) : null;
+	const activeTodayPlanProgress = activeTodayPlanMeta?.progress ?? null;
+	const activeTodayPlanAccountId = accountId ?? activeTodayPlanMeta?.account_id ?? undefined;
+	const candidate = activeObjectMode === "tomorrow_candidate" ? dualContext?.candidate_object : null;
+	const defaultTrialEntry = activeTodayPlanMeta
+		? Number(activeTodayPlanMeta.plan_price)
+		: (candidate?.planned_entry ?? null);
+	const defaultTrialStop =
+		activeTodayPlanMeta?.stop_price != null
+			? Number(activeTodayPlanMeta.stop_price)
+			: (candidate?.planned_stop ?? null);
+	const lookupPlan = activeTodayPlanMeta && syncedPlan && !syncedPlan.signal_id ? syncedPlan : undefined;
+	const packageQuery = useQuery(
+		signalPackageQuery({
+			signalDate: lookupPlan?.signal_date ?? "",
+			manualAccountId: lookupPlan?.account_id,
+			clockMode,
+			phase: clockPhase,
+			clockAsOfDate: clockDate ?? effectiveEndDate,
+		}),
+	);
+	const targetId =
+		syncedPlan?.signal_id ??
+		(lookupPlan
+			? indexSignalPlans(packageQuery.data?.signals ?? [], [lookupPlan]).byPlan.get(lookupPlan.plan_id)?.signal_id
+			: undefined);
+	const planHref =
+		syncedPlan && targetId
+			? `/portfolio/signals?${new URLSearchParams({
+					signal_id: targetId,
+					signal_date: syncedPlan.signal_date,
+					account_id: syncedPlan.account_id,
+					plan_id: syncedPlan.plan_id,
+					plan_version: String(syncedPlan.plan_version),
+					mode: "verify",
+					...(clockMode === "historical" && clockAsOfDate
+						? { as_of_date: clockAsOfDate, phase: clockPhase, historical: "1" }
+						: {}),
+				})}`
+			: undefined;
+	const actionable = syncedPlan?.progress.actionable_remaining_shares;
+	const planError = sourceFailed
+		? "计划或候选读取失败"
+		: fetching
+			? "正在核对原计划"
+			: activeTodayPlanMeta?.status === "blocked"
+				? "该计划已拦截，仅供核对"
+				: (syncedPlan?.progress.stopped_remaining_shares ?? 0) > 0 && actionable === 0
+					? "余量已停执，仅供核对"
+					: planId && !syncedPlan
+						? "原计划已过期或不属于该账户，请返回信号台重新核对"
+						: !activeTodayPlanMeta
+							? "未找到与来源匹配的计划"
+							: activeTodayPlanMeta.status === "vetoed"
+								? "该计划已否决，仅供核对"
+								: isHalted
+									? "停牌中，仅供核对"
+									: clockMode === "historical"
+										? "历史只读，仅供核对"
+										: null;
+	const reviewHref = source === "signals" && returnTo?.startsWith("/portfolio/signals?") ? returnTo : planHref;
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
 
@@ -751,14 +797,12 @@ export function InstrumentChartView({
 				planPrice: activeTodayPlanMeta?.plan_price,
 				stopPrice: activeTodayPlanMeta?.stop_price,
 				targetPrice: activeTodayPlanMeta?.target_price,
-				quantity: activeTodayPlanProgress
-					? activeTodayPlanProgress.remaining_shares || activeTodayPlanProgress.planned_shares
-					: undefined,
+				quantity: actionable,
 			}),
 		[
 			activeTodayPlanAccountId,
 			activeTodayPlanMeta,
-			activeTodayPlanProgress,
+			actionable,
 			detail.data?.name,
 			detail.data?.ticker,
 			dualContext?.name,
@@ -775,6 +819,14 @@ export function InstrumentChartView({
 			<section aria-label="行情图表" className="min-w-0">
 				<h2 className="sr-only">行情图表</h2>
 
+				{sourceFailed && (
+					<div role="alert" className="px-2 text-sm">
+						计划或候选读取失败，操作已暂停。{" "}
+						<button type="button" className="min-h-6 underline" onClick={retrySource}>
+							重新核对看图来源
+						</button>
+					</div>
+				)}
 				{contextAnomalies.length > 0 && (
 					<div
 						role="alert"
@@ -825,9 +877,10 @@ export function InstrumentChartView({
 					hasDualContext={Boolean(dualContext)}
 					hasBothObjects={hasBothObjects}
 					activeObjectMode={activeObjectMode}
-					onSwitchObjectMode={() =>
-						setObjectModeOverride(activeObjectMode === "tomorrow_candidate" ? "today_plan" : "tomorrow_candidate")
-					}
+					onSwitchObjectMode={() => {
+						setTrialOverride(null);
+						setObjectModeOverride(activeObjectMode === "tomorrow_candidate" ? "today_plan" : "tomorrow_candidate");
+					}}
 					intradaySelected={intradaySelected}
 					intradayToggles={intradayToggles}
 					onIntradayToggleChange={(key, value) => setIntradayToggles((prev) => ({ ...prev, [key]: value }))}
@@ -957,6 +1010,11 @@ export function InstrumentChartView({
 
 					{showRightRail && (
 						<InstrumentChartDecisionRail
+							reviewHref={reviewHref}
+							planError={planError}
+							isHalted={isHalted}
+							actionableShares={actionable}
+							allowManualTransfer={source === undefined && !planError && !!syncedPlan && (actionable ?? 0) > 0}
 							numericInstrumentId={numericInstrumentId}
 							ticker={detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId)}
 							name={detail.data?.name ?? dualContext?.name ?? String(numericInstrumentId)}
@@ -972,7 +1030,7 @@ export function InstrumentChartView({
 							observationNote={observationNote}
 							onObservationNoteChange={setObservationNote}
 							onSaveObservation={() => saveObservationMutation.mutate()}
-							savingObservation={saveObservationMutation.isPending}
+							savingObservation={saveObservationMutation.isPending || sourceFailed || fetching}
 							observationFeedback={observationFeedback}
 							observations={observationsQuery.data ?? []}
 							watchlistItems={watchlistItems}

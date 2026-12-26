@@ -46,6 +46,7 @@ export interface DittoTableProps<T> {
 	readonly onActiveRowChange?: (row: T, index: number) => void;
 	readonly onToggleQuickChart?: (row: T, rowElement: HTMLElement | null) => void;
 	readonly onEnterRow?: (row: T, rowElement: HTMLElement | null) => void;
+	readonly initialExpandedKey?: string | undefined;
 	readonly renderExpandedRow?: (row: T) => ReactNode;
 	readonly enableGlobalKeys?: boolean;
 	readonly virtualizeThreshold?: number;
@@ -174,6 +175,7 @@ export function DittoTable<T extends object>({
 	onActiveRowChange,
 	onToggleQuickChart,
 	onEnterRow,
+	initialExpandedKey,
 	renderExpandedRow,
 	enableGlobalKeys = false,
 	virtualizeThreshold = DEFAULT_VIRTUALIZE_THRESHOLD,
@@ -194,7 +196,9 @@ export function DittoTable<T extends object>({
 	const initialViewState = useMemo(() => readTableViewState(tableId), [tableId]);
 	const [customizeOpen, setCustomizeOpen] = useState(false);
 	const [internalActiveKey, setInternalActiveKey] = useState<string | null>(() => initialViewState.activeKey);
-	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
+	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(
+		() => new Set(initialExpandedKey ? [initialExpandedKey] : []),
+	);
 	const [scrollTop, setScrollTop] = useState(() => initialViewState.scrollTop);
 	const [liveRowHeightPx, setLiveRowHeightPx] = useState<number>(() => readLiveDensityRowHeightPx(null));
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -456,13 +460,13 @@ export function DittoTable<T extends object>({
 			const rowEl = rowRefs.current.get(key) ?? null;
 			if (kind === "space") {
 				onToggleQuickChart?.(row, rowEl);
-			} else if (renderExpandedRow) {
+			} else if (renderExpandedRow && !(onEnterRow && expandedKeys.has(key))) {
 				toggleExpand(key);
 			} else {
 				onEnterRow?.(row, rowEl);
 			}
 		},
-		[activeIndex, sortedRows, getRowKey, onToggleQuickChart, renderExpandedRow, toggleExpand, onEnterRow],
+		[activeIndex, sortedRows, getRowKey, expandedKeys, onToggleQuickChart, renderExpandedRow, toggleExpand, onEnterRow],
 	);
 
 	useEffect(() => {
@@ -483,6 +487,15 @@ export function DittoTable<T extends object>({
 	}, [enableGlobalKeys, activateIndex, activeIndex, triggerActiveAction]);
 
 	const handleRowKeyDown = (event: ReactKeyboardEvent<HTMLTableRowElement>, row: T, index: number) => {
+		if (
+			event.defaultPrevented ||
+			event.nativeEvent.isComposing ||
+			event.nativeEvent.keyCode === 229 ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.altKey
+		)
+			return;
 		const lower = event.key.toLowerCase();
 		if (lower === "j" || event.key === "ArrowDown") {
 			event.preventDefault();
@@ -504,7 +517,7 @@ export function DittoTable<T extends object>({
 		}
 		if (event.key === "Enter") {
 			if (isInteractiveElement(event.target)) return;
-			if (renderExpandedRow) {
+			if (renderExpandedRow && !(onEnterRow && expandedKeys.has(getRowKey(row)))) {
 				event.preventDefault();
 				toggleExpand(getRowKey(row));
 			} else if (onEnterRow) {
@@ -671,6 +684,7 @@ export function DittoTable<T extends object>({
 
 			<div
 				ref={scrollContainerRef}
+				data-scroll-pane={`table-${tableId}`}
 				onScroll={shouldVirtualize ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
 				className={cn("min-w-0 overflow-auto", shouldVirtualize ? maxHeightClass : "")}
 			>
@@ -800,6 +814,7 @@ export function DittoTable<T extends object>({
 												tabIndex={isRovingFocus ? 0 : -1}
 												data-testid="ditto-table-row"
 												data-row-key={key}
+												data-expanded={renderExpandedRow ? isExpanded : undefined}
 												data-selected={isSelected ? "true" : undefined}
 												{...rowAttrs}
 												onClick={() => {
@@ -837,6 +852,17 @@ export function DittoTable<T extends object>({
 																column.widthClass,
 															)}
 														>
+															{colIdx === 0 && renderExpandedRow && (
+																<button
+																	type="button"
+																	aria-label={`${isExpanded ? "收起" : "展开"}第 ${rowIdx + 1} 行详情`}
+																	aria-expanded={isExpanded}
+																	className="mr-1 inline-flex size-6 items-center justify-center rounded align-middle text-(--text-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+																	onClick={() => toggleExpand(key)}
+																>
+																	<DittoIcon name={isExpanded ? "caret-down" : "caret-right"} size={14} />
+																</button>
+															)}
 															{column.render(row, rowIdx)}
 														</td>
 													);

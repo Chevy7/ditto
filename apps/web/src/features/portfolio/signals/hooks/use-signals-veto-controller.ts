@@ -5,6 +5,7 @@ import {
 	previewSignalVeto,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
+	signalsKeys,
 	unvetoSignalPlan,
 	type VetoPreviewModeLiteral,
 	type VetoPreviewResponse,
@@ -12,7 +13,7 @@ import {
 } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
-import { deleteSignalVeto, recordSignalVeto, signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
+import { deleteSignalVeto, recordSignalVeto, type TodaySignalRowResponse } from "../../api/signals";
 import { type SignalFeedback, VETO_REASONS, type VetoDraft, wholeVetoBlock } from "../model/signals-view-model";
 
 export interface UseSignalsVetoControllerOptions {

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { createContext, useContext } from "react";
 import {
 	type QueryClockKey,
 	type QueryClockPhase,
@@ -49,13 +50,31 @@ export function hasValidId(id: string): boolean {
 	}
 }
 
-function useActiveQueryClockKey(): QueryClockKey {
+export const InstrumentSourceClock = createContext<QueryClockKey | null>(null);
+export function useActiveQueryClockKey(): QueryClockKey {
+	const source = useContext(InstrumentSourceClock);
+
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
 	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
-	return selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase });
+	const global = selectQueryClockKey({ mode, asOfDate, phase, liveDate, livePhase });
+	if (!source?.asOfDate) return global;
+	if (
+		global.mode === "historical" &&
+		global.asOfDate &&
+		(global.asOfDate < source.asOfDate || (global.asOfDate === source.asOfDate && global.phase === "PRE_OPEN"))
+	)
+		return global;
+	if (
+		source.mode === "live" &&
+		global.mode === "live" &&
+		source.asOfDate === global.asOfDate &&
+		source.phase === global.phase
+	)
+		return global;
+	return { ...source, mode: "historical" };
 }
 
 function previousCalendarDay(isoDate: string): string {

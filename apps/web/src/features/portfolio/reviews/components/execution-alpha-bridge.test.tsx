@@ -227,181 +227,190 @@ describe("Stage A3A Execution Bridge UI", () => {
 		expect(fileInput.accept).toContain(".xls");
 	});
 
-	it("rejects a mixed selection until a valid subset is explicitly selected", async () => {
-		const user = userEvent.setup();
-		const writeText = vi.fn().mockResolvedValue(undefined);
-		Object.defineProperty(navigator, "clipboard", {
-			configurable: true,
-			value: { writeText },
-		});
+	it.each(["buy", "sell", undefined] as const)(
+		"rejects a mixed selection until a valid subset is explicitly selected (plan side %s)",
+		async (side) => {
+			const user = userEvent.setup();
+			const writeText = vi.fn().mockResolvedValue(undefined);
+			Object.defineProperty(navigator, "clipboard", {
+				configurable: true,
+				value: { writeText },
+			});
 
-		server.use(
-			http.get("/api/v1/portfolio/signals/today", () =>
-				HttpResponse.json({
-					data: {
-						signal_date: "2026-10-15",
-						lake_generation_id: 10,
-						active_strategy_count: 1,
-						veto_count: 1,
-						signals: [
-							{
-								signal_id: "sig-ok-buy",
-								strategy_id: "strat-1",
-								strategy_name: "核心动量",
-								signal_date: "2026-10-15",
-								intended_trade_date: "2026-10-15",
-								instrument_id: 1000001,
-								ticker: "600519.SH",
-								name: "贵州茅台",
-								industry: "食品饮料",
-								direction: "buy",
-								rank: 1,
-								score: 0.95,
-								target_weight: 0.25,
-								paper_current_weight: 0,
-								manual_current_weight: 0,
-								weight_delta_vs_manual: 0.25,
-								reference_price: 100.0,
-								is_suspended: false,
-								is_one_word_limit: false,
-								has_recent_unlock_30d: false,
-								is_vetoed: false,
-								veto_reason_code: null,
-							},
-							{
-								signal_id: "sig-vetoed",
-								strategy_id: "strat-1",
-								strategy_name: "核心动量",
-								signal_date: "2026-10-15",
-								intended_trade_date: "2026-10-15",
-								instrument_id: 1000002,
-								ticker: "000001.SZ",
-								name: "平安银行",
-								industry: "银行",
-								direction: "buy",
-								rank: 2,
-								score: 0.85,
-								target_weight: 0.2,
-								paper_current_weight: 0,
-								manual_current_weight: 0,
-								weight_delta_vs_manual: 0.2,
-								reference_price: 12.0,
-								is_suspended: false,
-								is_one_word_limit: false,
-								has_recent_unlock_30d: false,
-								is_vetoed: true,
-								veto_reason_code: "THESIS_INVALIDATED",
-							},
-							{
-								signal_id: "sig-hold",
-								strategy_id: "strat-1",
-								strategy_name: "核心动量",
-								signal_date: "2026-10-15",
-								intended_trade_date: "2026-10-15",
-								instrument_id: 1000003,
-								ticker: "300750.SZ",
-								name: "宁德时代",
-								industry: "电力设备",
-								direction: "hold",
-								rank: 3,
-								score: 0.75,
-								target_weight: 0.2,
-								paper_current_weight: 0.2,
-								manual_current_weight: 0.2,
-								weight_delta_vs_manual: 0.0,
-								reference_price: 210.0,
-								is_suspended: false,
-								is_one_word_limit: false,
-								has_recent_unlock_30d: false,
-								is_vetoed: false,
-								veto_reason_code: null,
-							},
-							{
-								signal_id: "sig-fully-booked",
-								strategy_id: "strat-1",
-								strategy_name: "核心动量",
-								signal_date: "2026-10-15",
-								intended_trade_date: "2026-10-15",
-								instrument_id: 1000004,
-								ticker: "601318.SH",
-								name: "中国平安",
-								industry: "非银金融",
-								direction: "buy",
-								rank: 4,
-								score: 0.7,
-								target_weight: 0.15,
-								paper_current_weight: 0,
-								manual_current_weight: 0,
-								weight_delta_vs_manual: 0.15,
-								reference_price: 55.0,
-								is_suspended: false,
-								is_one_word_limit: false,
-								has_recent_unlock_30d: false,
-								is_vetoed: false,
-								veto_reason_code: null,
-							},
-						],
-					},
-				}),
-			),
-			http.get("/api/v1/portfolio/signal-plans", () =>
-				HttpResponse.json({
-					data: {
-						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
-						plans: [
-							{
-								plan_id: "plan-booked-1",
-								signal_id: "sig-fully-booked",
-								strategy_id: "strat-1",
-								instrument_id: 1000004,
-								signal_date: "2026-10-15",
-								direction: "buy",
-								plan_price: "55.00",
-								stop_price: null,
-								target_price: null,
-								note: "",
-								account_id: "manual-a",
-								progress: {
-									status: "fully_booked",
-									planned_shares: 300,
-									booked_shares: 300,
-									confirmed_pending_shares: 0,
-									remaining_shares: 0,
-									fill_ratio: 1,
-									progress_label: "已全额登记 300 / 300 股",
-									linked_event_ids: ["ev-1"],
+			server.use(
+				http.get("/api/v1/portfolio/signals/today", () =>
+					HttpResponse.json({
+						data: {
+							signal_date: "2026-10-15",
+							lake_generation_id: 10,
+							active_strategy_count: 1,
+							veto_count: 1,
+							signals: [
+								{
+									signal_id: "sig-ok-buy",
+									strategy_id: "strat-1",
+									strategy_name: "核心动量",
+									signal_date: "2026-10-15",
+									intended_trade_date: "2026-10-15",
+									instrument_id: 1000001,
+									ticker: "600519.SH",
+									name: "贵州茅台",
+									industry: "食品饮料",
+									direction: "buy",
+									rank: 1,
+									score: 0.95,
+									target_weight: 0.25,
+									paper_current_weight: 0,
+									manual_current_weight: 0,
+									weight_delta_vs_manual: 0.25,
+									reference_price: 100.0,
+									is_suspended: false,
+									is_one_word_limit: false,
+									has_recent_unlock_30d: false,
+									is_vetoed: false,
+									veto_reason_code: null,
 								},
-								created_at: "2026-10-15T09:00:00Z",
-								updated_at: "2026-10-15T09:30:00Z",
-							},
-						],
-					},
-				}),
-			),
-		);
+								{
+									signal_id: "sig-vetoed",
+									strategy_id: "strat-1",
+									strategy_name: "核心动量",
+									signal_date: "2026-10-15",
+									intended_trade_date: "2026-10-15",
+									instrument_id: 1000002,
+									ticker: "000001.SZ",
+									name: "平安银行",
+									industry: "银行",
+									direction: "buy",
+									rank: 2,
+									score: 0.85,
+									target_weight: 0.2,
+									paper_current_weight: 0,
+									manual_current_weight: 0,
+									weight_delta_vs_manual: 0.2,
+									reference_price: 12.0,
+									is_suspended: false,
+									is_one_word_limit: false,
+									has_recent_unlock_30d: false,
+									is_vetoed: true,
+									veto_reason_code: "THESIS_INVALIDATED",
+								},
+								{
+									signal_id: "sig-hold",
+									strategy_id: "strat-1",
+									strategy_name: "核心动量",
+									signal_date: "2026-10-15",
+									intended_trade_date: "2026-10-15",
+									instrument_id: 1000003,
+									ticker: "300750.SZ",
+									name: "宁德时代",
+									industry: "电力设备",
+									direction: "hold",
+									rank: 3,
+									score: 0.75,
+									target_weight: 0.2,
+									paper_current_weight: 0.2,
+									manual_current_weight: 0.2,
+									weight_delta_vs_manual: 0.0,
+									reference_price: 210.0,
+									is_suspended: false,
+									is_one_word_limit: false,
+									has_recent_unlock_30d: false,
+									is_vetoed: false,
+									veto_reason_code: null,
+								},
+								{
+									signal_id: "sig-fully-booked",
+									strategy_id: "strat-1",
+									strategy_name: "核心动量",
+									signal_date: "2026-10-15",
+									intended_trade_date: "2026-10-15",
+									instrument_id: 1000004,
+									ticker: "601318.SH",
+									name: "中国平安",
+									industry: "非银金融",
+									direction: "buy",
+									rank: 4,
+									score: 0.7,
+									target_weight: 0.15,
+									paper_current_weight: 0,
+									manual_current_weight: 0,
+									weight_delta_vs_manual: 0.15,
+									reference_price: 55.0,
+									is_suspended: false,
+									is_one_word_limit: false,
+									has_recent_unlock_30d: false,
+									is_vetoed: false,
+									veto_reason_code: null,
+								},
+							],
+						},
+					}),
+				),
+				http.get("/api/v1/portfolio/signal-plans", () =>
+					HttpResponse.json({
+						data: {
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+							plans: [
+								{
+									plan_id: "plan-booked-1",
+									signal_id: "sig-fully-booked",
+									strategy_id: "strat-1",
+									instrument_id: 1000004,
+									signal_date: "2026-10-15",
+									side,
+									plan_version: 1,
+									status: "fully_booked",
+									plan_price: "55.00",
+									stop_price: null,
+									target_price: null,
+									note: "",
+									account_id: "manual-a",
+									progress: {
+										status: "fully_booked",
+										planned_shares: 300,
+										booked_shares: 300,
+										confirmed_pending_shares: 0,
+										remaining_shares: 0,
+										fill_ratio: 1,
+										progress_label: "已全额登记 300 / 300 股",
+										linked_event_ids: ["ev-1"],
+									},
+									created_at: "2026-10-15T09:00:00Z",
+									updated_at: "2026-10-15T09:30:00Z",
+								},
+							],
+						},
+					}),
+				),
+			);
 
-		render(<SignalsPage />, { wrapper: createWrapper() });
+			render(<SignalsPage />, { wrapper: createWrapper() });
 
-		await user.click(await screen.findByRole("button", { name: "批量" }));
-		await screen.findByTestId("signals-order-basket-bar");
-		for (const id of ["sig-ok-buy", "sig-fully-booked"])
-			await user.click(screen.getByTestId(`signal-batch-check-${id}`));
-		const copy = screen.getByTestId("signals-basket-copy-btn");
-		expect(copy).toBeDisabled();
-		expect(screen.getByTestId("signals-order-basket-bar")).toHaveTextContent("601318");
-		await user.click(copy);
-		expect(writeText).not.toHaveBeenCalled();
-		await user.click(screen.getByTestId("signal-batch-check-sig-fully-booked"));
-		await waitFor(() => expect(copy).toBeEnabled());
-		expect(screen.getByTestId("signals-order-check")).toHaveTextContent(/已移出.*601318/);
-		await user.click(copy);
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		const payload = String(writeText.mock.calls[0]?.[0]);
-		expect(payload).toContain("600519.SH");
-		expect(payload).not.toContain("000001.SZ");
-		expect(payload).not.toContain("300750.SZ");
-		expect(payload).not.toContain("601318.SH");
-	});
+			await user.click(await screen.findByRole("button", { name: "批量" }));
+			await screen.findByTestId("signals-order-basket-bar");
+			for (const id of ["sig-ok-buy", "sig-fully-booked"])
+				await user.click(screen.getByTestId(`signal-batch-check-${id}`));
+			const copy = screen.getByTestId("signals-basket-copy-btn");
+			expect(copy).toBeDisabled();
+			if (side !== "buy") {
+				expect(screen.getByTestId("signals-order-basket-bar")).toHaveTextContent("计划归属或方向不明");
+				expect(screen.getByTestId("signal-fill-btn-sig-fully-booked")).toBeDisabled();
+			}
+			expect(screen.getByTestId("signals-order-basket-bar")).toHaveTextContent("601318");
+			await user.click(copy);
+			expect(writeText).not.toHaveBeenCalled();
+			await user.click(screen.getByTestId("signal-batch-check-sig-fully-booked"));
+			await waitFor(() => expect(copy).toBeEnabled());
+			expect(screen.getByTestId("signals-order-check")).toHaveTextContent(/已移出.*601318/);
+			await user.click(copy);
+			await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+			const payload = String(writeText.mock.calls[0]?.[0]);
+			expect(payload).toContain("600519.SH");
+			expect(payload).not.toContain("000001.SZ");
+			expect(payload).not.toContain("300750.SZ");
+			expect(payload).not.toContain("601318.SH");
+		},
+	);
 
 	it("disables mutually exclusive sibling cash drafts after committing one cash adjustment", async () => {
 		const user = userEvent.setup();

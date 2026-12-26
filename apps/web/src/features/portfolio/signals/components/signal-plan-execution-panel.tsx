@@ -13,6 +13,7 @@ import {
 	formatPlanProgressShort,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
+	signalsKeys,
 	stopSignalPlanRemaining,
 	undoLastSignalPlanLeg,
 	upsertSignalPlan,
@@ -29,11 +30,13 @@ import {
 } from "@/lib/scoped-session-draft";
 import { tradingKeys } from "../../api/query-keys";
 import { riskKeys } from "../../api/risk";
-import { signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
+import type { TodaySignalRowResponse } from "../../api/signals";
+import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-receipt";
 import { buildPlanComparisonMatrix, type OrderProposal, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
-
 export interface SignalPlanExecutionPanelProps {
+	readonly onSaveReview?: (source: SignalReceipt) => void;
+	readonly origin?: SignalReceipt | undefined;
 	readonly signal: TodaySignalRowResponse;
 	readonly plan: SignalPlanDetailResponse | null;
 	readonly accountId: string;
@@ -71,6 +74,8 @@ function fmtMoney(val: number): string {
  * - Displays 4dp 1R risk ratio (e.g. `1.0012%`) in a fixed-height slot below price input (0px jump)
  */
 export function SignalPlanExecutionPanel({
+	origin,
+	onSaveReview,
 	signal,
 	plan,
 	accountId,
@@ -641,6 +646,19 @@ export function SignalPlanExecutionPanel({
 		phase: valuationPhase ?? clockPhase,
 		lake_generation_id: generation ?? undefined,
 	};
+	const source = signalSearch({
+		...origin,
+		mode: origin?.mode ?? "verify",
+		signalId: signal.signal_id,
+		accountId,
+		signalDate: signal.signal_date,
+		planId: plan?.plan_id,
+		version: plan?.plan_version,
+		date: valuationClock.as_of_date,
+		phase: valuationClock.phase,
+		generation: valuationClock.lake_generation_id,
+		historical: isHistoricalReadOnly,
+	});
 	const riskSearch = {
 		...valuationClock,
 		plan_id: plan?.plan_id,
@@ -651,7 +669,7 @@ export function SignalPlanExecutionPanel({
 		plan_version: plan?.plan_version,
 		shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 		price: draftPriceNum,
-		returnTo: `/portfolio/signals?${new URLSearchParams({ signal_id: signal.signal_id, account_id: accountId, signal_date: signal.signal_date, mode: "verify" })}`,
+		returnTo: signalHref(source),
 	};
 	const riskLabel = plan ? "组合风险同一起点对比" : "独立风险试算（无计划）";
 	const linkStyle =
@@ -681,23 +699,27 @@ export function SignalPlanExecutionPanel({
 						to="/portfolio/risk"
 						search={riskSearch}
 						className={linkStyle}
-						onClick={() =>
+						data-testid="signal-risk-link"
+						onClick={(event: React.MouseEvent<HTMLAnchorElement>) => {
+							if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+							event.preventDefault();
+							if (origin) onSaveReview?.(origin);
 							useNavigationTrailStore.getState().pushFrame({
 								route: "/portfolio/signals",
-								search: {
-									signal_id: signal.signal_id,
-									signal_date: signal.signal_date,
-									account_id: accountId,
-									mode: "verify",
-								},
+								destination: "/portfolio/risk",
+								search: source,
 								label: "次日信号",
 								selectionKey: signal.signal_id,
+								focusSelector: '[data-testid="signal-risk-link"]',
 								clockSnapshot: { mode: clockMode, asOfDate: valuationClock.as_of_date, phase: valuationClock.phase },
 								accountId: accountId || undefined,
 								planId: plan?.plan_id,
 								planVersion: plan?.plan_version,
-							})
-						}
+							});
+							void router
+								.navigate({ to: "/portfolio/signals", search: source, replace: true, resetScroll: false })
+								.then(() => router.navigate({ to: "/portfolio/risk", search: riskSearch }));
+						}}
 					>
 						<span>{riskLabel}</span>
 						<DittoIcon name="arrow-right" size={12} />

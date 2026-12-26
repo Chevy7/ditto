@@ -47965,6 +47965,11 @@
               }
             ]
           },
+          "has_package": {
+            "default": false,
+            "title": "Has Package",
+            "type": "boolean"
+          },
           "lake_generation_id": {
             "anyOf": [
               {
@@ -81933,6 +81938,18 @@
               ],
               "description": "估值日 (显式指定时保留原信号日)",
               "title": "As Of Date"
+            }
+          },
+          {
+            "description": "无可见信号包时回到最近有包的交易日",
+            "in": "query",
+            "name": "is_latest_visible",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "无可见信号包时回到最近有包的交易日",
+              "title": "Is Latest Visible",
+              "type": "boolean"
             }
           },
           {

@@ -108,6 +108,7 @@ class TodaySignalsResponse(BaseModel):
     active_strategy_count: int
     signals: tuple[TodaySignalRowResponse, ...]
     veto_count: int
+    has_package: bool = False
     data_lineage_summary: DataLineageSummaryResponse | None = None
     strategy_lineage_summaries: tuple[StrategyDataLineageSummaryResponse, ...] = ()
 

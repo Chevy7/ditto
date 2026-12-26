@@ -1,7 +1,12 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { restoreTrailFrameDom, useNavigationTrailStore } from "@/features/navigation";
+import {
+	consumeHistoryReturn,
+	restoreTrailFrameDom,
+	returnThroughHistory,
+	useNavigationTrailStore,
+} from "@/features/navigation";
 import { useBlindReplayCanvasStore, useQueryClockStore, useUIPreferences, WorkspaceShell } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { QueryClockPillWorkflow, QueryClockTimeTravelBanner } from "./query-clock-pill-workflow";
@@ -57,8 +62,16 @@ export function AppShell({ children }: AppShellProps) {
 		setActionFeedback(message);
 	}, []);
 
+	useEffect(() => {
+		window.addEventListener("popstate", consumeHistoryReturn, true);
+		return () => window.removeEventListener("popstate", consumeHistoryReturn, true);
+	}, []);
+
 	const popTrail = useCallback(() => {
-		const frame = useNavigationTrailStore.getState().popFrame();
+		const trail = useNavigationTrailStore.getState();
+		// A dated frame belongs only to the immediately following history entry.
+		if (trail.frames.at(-1)?.destination) return returnThroughHistory();
+		const frame = trail.popFrame();
 		if (!frame) return false;
 		if (frame.search) {
 			void navigate({ to: frame.route, search: frame.search });
@@ -70,12 +83,55 @@ export function AppShell({ children }: AppShellProps) {
 
 	useEffect(() => {
 		if (!pendingRestore || pendingRestore.route !== pathname) return;
-		const frame = useNavigationTrailStore.getState().consumePendingRestore();
-		if (!frame) return;
-		const rafId = window.requestAnimationFrame(() => {
-			restoreTrailFrameDom(frame);
+		const frame = pendingRestore;
+		// Data-driven panes mount after their account and plan requests resolve.
+		let observer: MutationObserver | undefined;
+		let raf = 0;
+		function finish(restore: boolean) {
+			observer?.disconnect();
+			cancelAnimationFrame(raf);
+			window.clearTimeout(timeout);
+			if (useNavigationTrailStore.getState().pendingRestore !== frame) return;
+			if (restore) restoreTrailFrameDom(frame);
+			useNavigationTrailStore.getState().consumePendingRestore();
+		}
+		function check() {
+			if (frame.destination && frame.focusSelector) {
+				try {
+					const el = document.querySelector<HTMLElement>(frame.focusSelector);
+					if (!el || el.closest("[hidden],[inert]")) return;
+				} catch {
+					finish(false);
+					return;
+				}
+			}
+			finish(true);
+		}
+		const timeout = window.setTimeout(() => finish(false), 6000);
+		if (frame.destination) {
+			observer = new MutationObserver(() => {
+				if (!raf)
+					raf = window.requestAnimationFrame(() => {
+						raf = 0;
+						check();
+					});
+			});
+			observer.observe(document.body, {
+				subtree: true,
+				childList: true,
+				attributes: true,
+				attributeFilter: ["hidden", "inert"],
+			});
+		}
+		raf = window.requestAnimationFrame(() => {
+			raf = 0;
+			check();
 		});
-		return () => window.cancelAnimationFrame(rafId);
+		return () => {
+			observer?.disconnect();
+			cancelAnimationFrame(raf);
+			window.clearTimeout(timeout);
+		};
 	}, [pathname, pendingRestore]);
 
 	useEffect(() => {

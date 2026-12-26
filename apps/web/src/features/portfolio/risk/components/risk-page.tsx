@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
@@ -8,10 +9,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
 	type BatchSimulateResponse,
 	formatPlanProgressShort,
+	indexSignalPlans,
 	type SignalPlanDetailResponse,
+	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
 import { type DecisionContextAnomaly, type QueryClockPhase, useQueryClockStore } from "@/entities/query-clock";
+import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
@@ -21,6 +25,7 @@ import type {
 	PortfolioRiskScenarioRecomputeResponse,
 	ScenarioTradeDraftRequest,
 } from "../../api/risk";
+import { signalComparison } from "../../signals/model/signal-receipt";
 import {
 	ACCOUNT_STATE_COPY,
 	buildRiskConstraintRows,
@@ -302,6 +307,38 @@ export function RiskPage({
 			focusedPlan.plan_version !== initialPlanVersion,
 	);
 
+	const router = useRouter({ warn: false });
+	const legacy =
+		returnTo && focusedPlan && !focusedPlan.signal_id && !beyondSnapshot && !riskQuery.isError
+			? focusedPlan
+			: undefined;
+	const sourceSignals = useQuery(
+		signalPackageQuery({
+			signalDate: legacy?.signal_date ?? "",
+			manualAccountId: legacy?.account_id,
+			clockMode,
+			clockAsOfDate: asOfDate,
+			phase,
+		}),
+	);
+	const verifiedSignal =
+		legacy &&
+		sourceSignals.isSuccess &&
+		!sourceSignals.isFetching &&
+		sourceSignals.data.lake_generation_id === overview?.lake_generation_id
+			? indexSignalPlans(sourceSignals.data.signals, [legacy]).byPlan.get(legacy.plan_id)
+			: undefined;
+	const comparisonPlan = verifiedSignal && legacy ? { ...legacy, signal_id: verifiedSignal.signal_id } : focusedPlan;
+	const compareSearch =
+		plansReady &&
+		!planConflict &&
+		!stalePlanVersion &&
+		!contextAnomalies.length &&
+		!isRevaluedLatest &&
+		!beyondSnapshot &&
+		!riskQuery.isError
+			? signalComparison(returnTo, comparisonPlan, overview)
+			: null;
 	const useLinkDraft = focusedPlan?.plan_id === initialPlanId && acceptedPlanVersion === null;
 	const trade =
 		focusedPlan && !planConflict && !stalePlanVersion && !contextAnomalies.length
@@ -400,7 +437,20 @@ export function RiskPage({
 					<span className="font-semibold">来源上下文异常：</span>
 					{contextAnomalies.map((a) => a.message).join("；")}
 					{returnTo && (
-						<a href={returnTo} className="ml-2 underline underline-offset-2">
+						<a
+							href={returnTo}
+							onClick={(event) => {
+								if (
+									!event.metaKey &&
+									!event.ctrlKey &&
+									!event.shiftKey &&
+									!event.altKey &&
+									returnThroughHistory("/portfolio/signals")
+								)
+									event.preventDefault();
+							}}
+							className="ml-2 underline underline-offset-2"
+						>
 							返回来源页
 						</a>
 					)}
@@ -421,8 +471,44 @@ export function RiskPage({
 						{isRevaluedLatest ? `按 ${asOfDate} 重估` : `估值 ${asOfDate}`} · {phase === "PRE_OPEN" ? "盘前" : "盘后"}
 						{overview?.lake_generation_id != null && ` · 行情代际 ${overview.lake_generation_id}`}
 					</span>
+					{router && compareSearch && focusedPlan && (
+						<Link
+							to="/portfolio/signals"
+							data-testid="risk-compare-basket"
+							className="inline-flex min-h-6 items-center text-(--text-link) underline"
+							search={{ ...compareSearch, returnTo: router.state.location.href }}
+							onClick={(event: React.MouseEvent<HTMLAnchorElement>) => {
+								if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+								useNavigationTrailStore.getState().pushFrame({
+									route: "/portfolio/risk",
+									search: router.state.location.search,
+									destination: "/portfolio/signals",
+									label: "组合风险",
+									focusSelector: '[data-testid="risk-compare-basket"]',
+									accountId: focusedPlan.account_id,
+									planId: focusedPlan.plan_id,
+									planVersion: focusedPlan.plan_version,
+								});
+							}}
+						>
+							逐笔比较
+						</Link>
+					)}
 					{returnTo && !contextAnomalies.length && (
-						<a className="text-(--text-link) underline" href={returnTo}>
+						<a
+							className="text-(--text-link) underline"
+							href={returnTo}
+							onClick={(event) => {
+								if (
+									!event.metaKey &&
+									!event.ctrlKey &&
+									!event.shiftKey &&
+									!event.altKey &&
+									returnThroughHistory("/portfolio/signals")
+								)
+									event.preventDefault();
+							}}
+						>
 							返回来源页
 						</a>
 					)}

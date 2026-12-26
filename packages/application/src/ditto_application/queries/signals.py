@@ -112,6 +112,7 @@ class TodaySignalsView:
     active_strategy_count: int
     signals: tuple[TodaySignalRow, ...]
     veto_count: int
+    has_package: bool = False
     lake_generation_id: int | None = None
     data_lineage_summary: DataLineageSummary | None = None
     strategy_lineage_summaries: tuple[StrategyDataLineageView, ...] = ()
@@ -164,6 +165,7 @@ class SignalsQueryFacade:
         *,
         signal_date: date,
         valuation_clock: QueryClock | None = None,
+        is_latest_visible: bool = False,
         manual_account_id: str | None = None,
         paper_account_id: str | None = None,
         strategy_id: str | None = None,
@@ -195,6 +197,17 @@ class SignalsQueryFacade:
                 and p.data_lineage_summary.aligned_business_date is not None
                 and p.data_lineage_summary.aligned_business_date < signal_date
             )
+        # Only the Today queue opts in. A package with zero items closes the day.
+        if is_latest_visible and not packages:
+            prior = self._signal_store.previous_package_date(
+                signal_date, strategy_id=strategy_id
+            )
+            if prior is not None:
+                signal_date = prior
+                packages = self._signal_store.list_by_date(
+                    prior, strategy_id=strategy_id
+                )
+                pre_open = False
         vetoes = (
             self._veto_store.list_signal_vetoes(
                 start_date=signal_date,
@@ -314,6 +327,7 @@ class SignalsQueryFacade:
             active_strategy_count=len(active_specs),
             signals=tuple(rows),
             veto_count=len(vetoes),
+            has_package=bool(packages),
             data_lineage_summary=lineage_summary,
             strategy_lineage_summaries=per_strategy_lineages,
         )

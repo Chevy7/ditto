@@ -196,7 +196,7 @@ export function SignalsHeader({
 				</div>
 
 				<div className="flex flex-wrap items-center gap-2 text-xs">
-					{(showMorningAuctionPill || anomalyCount > 0) && hasSignals && (
+					{(auctionAnomalyOnly || ((showMorningAuctionPill || anomalyCount > 0) && hasSignals)) && (
 						<button
 							type="button"
 							aria-pressed={auctionAnomalyOnly}
@@ -302,7 +302,7 @@ export function SignalsHeader({
 							</option>
 						))}
 					</select>
-					{hasNettedPortfolioSignals && (
+					{(nettedPortfolioOnly || hasNettedPortfolioSignals) && (
 						<DittoCheckbox
 							checked={nettedPortfolioOnly}
 							onCheckedChange={onNettedPortfolioOnlyChange}

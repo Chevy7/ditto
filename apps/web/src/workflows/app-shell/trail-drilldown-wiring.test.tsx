@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ vi.mock("@tanstack/react-router", async () => {
 	return {
 		...actual,
 		useNavigate: () => mockNavigate,
-		useRouter: () => ({ routesById: {} }),
+		useRouter: () => ({ routesById: {}, navigate: mockNavigate }),
 		useLocation: () => ({ pathname: "/" }),
 		useMatches: () => [],
 		Link: ({
@@ -53,7 +53,7 @@ function renderWithQuery(ui: ReactNode) {
 
 describe("Spec A4: Global navigation trail stack push across all 6 drill-down surfaces", () => {
 	beforeEach(() => {
-		mockNavigate.mockReset();
+		mockNavigate.mockReset().mockResolvedValue(undefined);
 		useNavigationTrailStore.getState().clearTrail();
 		useQueryClockStore.getState().reset();
 	});
@@ -115,6 +115,25 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 		expect(frames).toHaveLength(1);
 		expect(frames[0]?.route).toBe("/markets/screener");
 		expect(frames[0]?.selectionKey).toBe("100001");
+		await waitFor(() =>
+			expect(mockNavigate).toHaveBeenNthCalledWith(
+				2,
+				expect.objectContaining({
+					to: "/instruments/$id",
+					params: { id: "100001" },
+					search: expect.objectContaining({ source: "screener" }),
+				}),
+			),
+		);
+		expect(mockNavigate).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				to: "/markets/screener",
+				replace: true,
+				resetScroll: false,
+				search: expect.objectContaining({ row: 100001 }),
+			}),
+		);
 	});
 
 	it("pushes trail frame when drilling down from Signals to instrument chart", async () => {

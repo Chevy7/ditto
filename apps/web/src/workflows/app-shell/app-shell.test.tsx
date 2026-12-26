@@ -388,6 +388,68 @@ describe("AppShell workflow", () => {
 		// test Tier 4 directly with split closed:
 	});
 
+	it("restores focus only after the original asynchronous pane becomes interactive", async () => {
+		const store = useNavigationTrailStore.getState();
+		store.pushFrame({
+			route: "/",
+			destination: "/portfolio/risk",
+			label: "信号",
+			focusSelector: "#restored-link",
+			scrollTopByPane: { test: 112 },
+		});
+		store.popFrame();
+		renderWithQuery(
+			<AppShell>
+				<div>Loading</div>
+			</AppShell>,
+		);
+		const pane = document.createElement("div");
+		pane.setAttribute("data-scroll-pane", "test");
+		pane.hidden = true;
+		const link = document.createElement("a");
+		link.href = "/portfolio/risk";
+		link.id = "restored-link";
+		pane.appendChild(link);
+		screen.getByText("Loading").appendChild(pane);
+		try {
+			await new Promise((resolve) => window.requestAnimationFrame(resolve));
+			expect(link).not.toHaveFocus();
+			expect(useNavigationTrailStore.getState().pendingRestore).not.toBeNull();
+			pane.hidden = false;
+			await waitFor(() => expect(link).toHaveFocus());
+			expect(pane.scrollTop).toBe(112);
+			expect(useNavigationTrailStore.getState().pendingRestore).toBeNull();
+		} finally {
+			pane.remove();
+		}
+	});
+	it("discards a bad saved selector without changing the destination", async () => {
+		const store = useNavigationTrailStore.getState();
+		store.pushFrame({ route: "/", destination: "/portfolio/risk", label: "信号", focusSelector: "[" });
+		store.popFrame();
+		renderWithQuery(
+			<AppShell>
+				<div>Ready</div>
+			</AppShell>,
+		);
+		await waitFor(() => expect(useNavigationTrailStore.getState().pendingRestore).toBeNull());
+		expect(mockNavigate).not.toHaveBeenCalled();
+	});
+
+	it("does not use an unrelated dated return when Escape is pressed after a direct URL", () => {
+		useNavigationTrailStore
+			.getState()
+			.pushFrame({ route: "/portfolio/signals", destination: "/portfolio/risk", label: "信号台" });
+		renderWithQuery(
+			<AppShell>
+				<div>Direct chart</div>
+			</AppShell>,
+		);
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(mockNavigate).not.toHaveBeenCalled();
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+	});
+
 	it("pops trail on Escape when no overlays or splits are open and clears trail on G+M navigation", () => {
 		useNavigationTrailStore.getState().pushFrame({
 			route: "/markets/watchlist",

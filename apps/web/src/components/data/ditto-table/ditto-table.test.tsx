@@ -270,6 +270,11 @@ describe("DittoTable", () => {
 		fireEvent.keyDown(rows[1]!, { key: "Enter" });
 		expect(screen.getByTestId("expanded-2")).toHaveTextContent("详情：600519.SH");
 
+		expect(rows[1]).not.toHaveAttribute("aria-expanded");
+		const collapse = within(rows[1]!).getByRole("button", { name: "收起第 2 行详情", expanded: true });
+		fireEvent.click(collapse);
+		expect(screen.queryByTestId("expanded-2")).toBeNull();
+		fireEvent.click(within(rows[1]!).getByRole("button", { name: "展开第 2 行详情", expanded: false }));
 		// Pressing Enter again collapses
 		fireEvent.keyDown(rows[1]!, { key: "Enter" });
 		expect(screen.queryByTestId("expanded-2")).toBeNull();

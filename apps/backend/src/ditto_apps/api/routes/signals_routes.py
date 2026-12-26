@@ -58,6 +58,9 @@ async def get_today_signals(
     as_of_date: Annotated[
         date | None, Query(description="估值日 (显式指定时保留原信号日)")
     ] = None,
+    is_latest_visible: Annotated[
+        bool, Query(description="无可见信号包时回到最近有包的交易日")
+    ] = False,
     manual_account_id: Annotated[str | None, Query(min_length=1)] = None,
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
@@ -69,6 +72,7 @@ async def get_today_signals(
     view = await asyncio.to_thread(
         query.get_today_signals,
         signal_date=effective_signal_date,
+        is_latest_visible=is_latest_visible,
         valuation_clock=QueryClock(as_of_date or signal_date, phase),
         manual_account_id=manual_account_id,
         paper_account_id=paper_account_id,

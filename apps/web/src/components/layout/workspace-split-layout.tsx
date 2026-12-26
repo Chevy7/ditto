@@ -131,6 +131,7 @@ export function WorkspaceSplitLayout({
 				{/* Left primary working surface */}
 				<div
 					data-slot="split-pane-left"
+					data-scroll-pane="split-left"
 					data-pane-focused={focusedPane === "left" ? "true" : undefined}
 					onFocusCapture={() => handleFocusPane("left")}
 					className={cn(
@@ -147,6 +148,7 @@ export function WorkspaceSplitLayout({
 				{useThreeCol && (
 					<div
 						data-slot="split-pane-center"
+						data-scroll-pane="split-center"
 						data-pane-focused={focusedPane === "center" ? "true" : undefined}
 						onFocusCapture={() => handleFocusPane("center")}
 						className={cn(
@@ -162,6 +164,7 @@ export function WorkspaceSplitLayout({
 				{hasRightColumn && (
 					<aside
 						data-slot="split-pane-right"
+						data-scroll-pane="split-right"
 						data-pane-focused={focusedPane === "right" ? "true" : undefined}
 						onFocusCapture={() => handleFocusPane("right")}
 						className={cn(

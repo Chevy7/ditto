@@ -505,6 +505,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({
 			data: {
 				signal_date: "2026-10-15",
+				has_package: true,
 				active_strategy_count: 1,
 				veto_count: 0,
 				data_lineage_summary: {

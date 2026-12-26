@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a604cb0a74a841f2e6d9e9bc550636749035f304f3ce6ad1356eb9fa51993f73
+ * Schema SHA-256: 97d0ce9a5dacb9cec043d5ec97923d50716a0a0efbedaa429c3df0b7f9f2275d
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -22090,6 +22090,11 @@ export interface components {
             /** Active Strategy Count */
             active_strategy_count: number;
             data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
+            /**
+             * Has Package
+             * @default false
+             */
+            has_package: boolean;
             /** Lake Generation Id */
             lake_generation_id?: number | null;
             /**
@@ -39179,6 +39184,8 @@ export interface operations {
                 phase?: components["schemas"]["QueryPhase"];
                 /** @description 估值日 (显式指定时保留原信号日) */
                 as_of_date?: string | null;
+                /** @description 无可见信号包时回到最近有包的交易日 */
+                is_latest_visible?: boolean;
                 manual_account_id?: string | null;
                 paper_account_id?: string | null;
                 strategy_id?: string | null;

@@ -217,7 +217,138 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		}
 	});
 
-	test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({
+    test("Today opens the dated queue and preserves both signal returns through risk and comparison",async({page},testInfo)=>{
+        test.setTimeout(100_000);
+        const errors=captureBrowserErrors(page);
+        await page.setViewportSize({width:1366,height:768});
+        await page.clock.setFixedTime(new Date("2026-12-26T08:00:00Z"));
+        await page.addInitScript(()=>localStorage.setItem("ditto-ui-prefs",JSON.stringify({state:{defaultHomeAccount:"manual-n3-primary"},version:3})));
+        const traces:unknown[]=[];
+        for (const entry of ["today-signal-badge","today-signals-body","today-primary-signals"]) {
+            // The simulated workstation date may differ from the server clock across midnight.
+            const health=page.waitForResponse(r=>r.request().method()==="GET" && new URL(r.url()).pathname==="/api/v1/system/data-health");
+            await page.goto(webOrigin,{waitUntil:"networkidle"});
+            const response=await health;
+            expect(response.ok()).toBe(true);
+            const {as_of_date,phase}=(await response.json()).data.current_clock;
+            expect(await page.evaluate(()=>new Date().toISOString().slice(0,10))).toBe("2026-12-26");
+            expect(as_of_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+            expect(["PRE_OPEN","POST_CLOSE"]).toContain(phase);
+            const action=page.getByTestId(entry);
+            await expect(action).toBeVisible();
+            const href=await action.getAttribute("href");
+            expect(href).toContain("account_id=manual-n3-primary");
+            expect(href).toContain("signal_date=2026-06-05");
+            expect(href).toContain("queue_count=2");
+            expect(href).toContain("plan_id=plan-n3-exit-700");
+            expect(href).toMatch(/plan_version=[1-9]/);
+            expect(href).toContain("lake_generation_id=");
+            expect(href).toContain(`as_of_date=${as_of_date}`);
+            expect(href).toContain(`phase=${phase}`);
+            await action.focus();
+            await page.keyboard.press("Enter");
+            await expect(page.getByLabel("信号日期")).toHaveValue("2026-06-05");
+            await expect(page.getByLabel("对照 Manual 账户")).toHaveValue("manual-n3-primary");
+            for(const id of ["sig-n3-buy-smic","sig-n3-exit-700"]) await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible();
+            traces.push({entry,href,as_of_date,phase,rows:await page.locator("[data-row-key]").evaluateAll(rows=>rows.map(r=>r.getAttribute("data-row-key")))});
+        }
+        const panel=page.getByTestId("signal-plan-execution-panel");
+        const link=page.getByTestId("signal-risk-link");
+        const compare=page.getByTestId("risk-compare-basket");
+        const route=async(method:string,label:string)=>{
+            if(method==="esc")await page.keyboard.press("Escape");
+            else if(method==="browser")await page.goBack();
+            else await page.getByRole("link",{name:label}).click();
+        };
+        await page.getByTestId("signals-strategy-filter").selectOption("strat-n3-alpha");
+        const smic=page.locator('[data-row-key="sig-n3-buy-smic"]');
+        const openChart=smic.getByRole("link",{name:"看图"});
+        const smicCheck=page.getByTestId("signal-batch-check-sig-n3-buy-smic");
+        await smicCheck.click();
+        await expect(smicCheck).toBeChecked();
+        for(const back of ["esc","browser","quick"]){
+          await smic.click();
+          await expect(panel).toContainText("688981");
+          if(back==="quick"){
+              await smic.focus();
+              await page.keyboard.press("Space");
+              await page.getByTestId("quick-chart-expand").click();
+          }else await openChart.click();
+          await expect(page.getByTestId("chart-decision-rail")).toHaveAttribute("data-object-mode","today_plan");
+          await expect(page.getByTestId("chart-review-plan")).toHaveAttribute("href",/sig-n3-buy-smic/);
+          await route(back==="quick"?"esc":back,"");
+          await expect(openChart).toBeFocused();
+          await expect(smicCheck).toBeChecked();
+          await expect(panel).toContainText("688981");
+          await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
+          await expect(page).toHaveURL(/signal_id=sig-n3-buy-smic/);
+          traces.push({back,chartOrigin:page.url()});
+        }
+        await panel.getByLabel("替代止损申报价").fill("83.14");
+        await panel.getByRole("button",{name:"按替代止损复算"}).click();
+        await expect(panel).toContainText("替代止损 ¥83.14");
+        for(const [id,code,quantity,method] of [
+            ["sig-n3-buy-smic","688981","201","esc"],
+            ["sig-n3-exit-700","600519","300","button"],
+            ["sig-n3-buy-smic","688981","200","browser"]
+        ] as const) {
+            const row=page.locator(`[data-row-key="${id}"]`);
+            await row.click();
+            await expect(panel).toContainText(code);
+            await panel.getByLabel("本笔成交股数").fill(quantity);
+            await link.focus();
+            const pane=page.locator('[data-slot="split-pane-right"]');
+            const top=await pane.evaluate(el=>el.scrollTop);
+            await page.keyboard.press("Enter");
+            await expect(compare).toBeVisible();
+            const risk=page.url();
+            await compare.focus();
+            await page.keyboard.press("Enter");
+            await expect(page.getByTestId("signals-layout-split")).toHaveAttribute("data-signals-layout","batch");
+            await expect(panel).toContainText(code);
+            await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
+            await expect(smicCheck).toBeChecked();
+            if(code==="688981")await expect(panel).toContainText("替代止损 ¥83.14");
+            const comparison=page.waitForRequest(r=>r.method()==="POST"&&r.url().includes("/batch-simulate")&&!r.postDataJSON().order_check);
+            await page.getByTestId("signals-batch-compare-btn").click();
+            const calculation=(await comparison).postDataJSON();
+            expect(calculation.items).toHaveLength(1);
+            expect(calculation.items[0]).toMatchObject({plan_id:"plan-n3-buy-smic"});
+            expect(Number(calculation.items[0].stop_price)).toBe(83.125);
+            expect(Number(calculation.items[0].proposed_stop)).toBe(83.14);
+            await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();
+            traces.push({id,method,calculation});
+            const batch=page.url();
+            if(method==="browser"){
+                await page.clock.setFixedTime(new Date("2026-12-26T08:10:00Z"));
+                await page.reload();
+            }
+            await expect(page.getByRole("link",{name:"返回组合风险"})).toBeVisible();
+            await route(method,"返回组合风险");
+            await expect(compare).toBeFocused();
+            await route(method,"返回来源页");
+            await expect(link).toBeFocused();
+            await expect(panel).toContainText(code);
+            await expect(panel.getByLabel("本笔成交股数")).toHaveValue(quantity);
+            if(code==="688981")await expect(panel).toContainText("替代止损 ¥83.14");
+            await expect(smicCheck).toBeChecked();
+            await expect(page.getByTestId("signals-layout-split")).toHaveAttribute("data-signals-layout","verify");
+            await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
+            await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(top);
+            traces.push({id,quantity,method,risk,batch,result:page.url(),top,at:await page.evaluate(()=>new Date().toISOString())});
+            await testInfo.attach(`return-${method}`,{body:await page.screenshot(),contentType:"image/png"});
+        }
+        await testInfo.attach("dated-returns",{body:JSON.stringify(traces),contentType:"application/json"});
+        const expired=new URL(page.url());
+        expired.searchParams.set("plan_version","9999");
+        await page.goto(expired.href);
+        await expect(page.getByTestId("signal-receipt-changed")).toContainText("版本");
+        await expect(panel).toHaveCount(0);
+        await expect(page.locator('[data-row-key="sig-n3-exit-700"]')).toBeVisible();
+        expect(errors).toEqual([]);
+    });
+
+    test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({
 		page,
 	}, testInfo) => {
 		test.setTimeout(90_000);
@@ -441,7 +572,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByTestId("manual-draft-tab-withdraw").click();
 		await expect(page.getByLabel("总额")).toHaveValue("12000");
 
-		// Real SPA cross-page incoming plan draft (Accounts -> Command Palette -> Instrument Chart -> "建计划草稿")
+		// Real SPA cross-page incoming plan draft (Accounts -> Command Palette -> Instrument Chart -> existing-plan Manual draft)
 		// arriving onto populated BUY draft -> overwrite guard asks "替换为新标的" / "保留原稿" without losing draft
 		await page.getByTestId("manual-draft-tab-buy").click();
 		await page.getByRole("button", { name: "打开全局命令" }).click();
@@ -450,7 +581,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await paletteDialog.locator("input").first().fill("688981");
 		await paletteDialog.getByText("中芯国际").first().click();
 		await expect(page).toHaveURL(/\/instruments\/100002/);
-		const draftLink = page.getByTestId("chart-create-plan-draft-link");
+		const draftLink = page.getByTestId("chart-transfer-manual-draft");
 		await expect(draftLink).toBeVisible();
 		await draftLink.click();
 		await expect(page).toHaveURL(/\/portfolio\/accounts/);
@@ -518,7 +649,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 	test("3. Stage N3B (T04-T05 + T11): /markets/calendar 3-source & personal CRUD reload, SQLite Watchlist persistence, Screener RankCrossingPlot locked K1/K2 bounding-box, Chart dual-object switch & Focus Mode F + Esc unwind", async ({
 		page,
-	}) => {
+	},testInfo) => {
 		test.setTimeout(90_000);
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1440, height: 860 });
@@ -636,7 +767,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(Math.abs(plotBoxAfter!.height - plotBoxBefore!.height)).toBeLessThanOrEqual(0.5);
 
 		// 4. Chart dual-object in-place switching from Screener -> preserves weekly timeframe + saves SQLite observation
-		await page.getByTestId(`screener-open-chart-${MAOTAI_ID}`).click();
+		const firstRow=page.locator('[data-table-id="screener-changes"] [data-row-key="100001"]');
+        await firstRow.focus();
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("screener-expanded-100001")).toBeVisible();
+        await page.getByTestId(`screener-open-chart-${MAOTAI_ID}`).click();
 		await expect(page).toHaveURL(new RegExp(`/instruments/${MAOTAI_ID}.*source=screener`));
 		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
 
@@ -659,7 +794,97 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(switchBtn).toContainText("切回明日候选");
 
-		// 5. Focus Mode 'F' + persistent halt indicator + 2-stage Esc unwind (1st Esc exits Focus Mode, 2nd Esc unwinds trail)
+        const chartId=`instrument-candles-${MAOTAI_ID}`;
+        const chart=page.locator(`[data-chart-interaction-contract="${chartId}"]`);
+        for (const [period, mode] of [["5m","tomorrow_candidate"],["15m","today_plan"]] as const){
+            const bar=page.getByRole("button",{name:period,exact:true});
+            const response=page.waitForResponse(r=>r.url().includes(`/instruments/${MAOTAI_ID}/intraday/bars`)&&r.url().includes(`period=${period}`));
+            await bar.click();
+            expect((await response).ok()).toBeTruthy();
+            await expect(chart).toHaveAttribute("data-chart-visible-range",/.+/);
+            await expect(page.getByRole("main")).toContainText(/06-05 \d\d:\d\d/);
+            const before=await chart.getAttribute("data-chart-visible-range");
+            await chart.press("+");
+            await expect.poll(()=>chart.getAttribute("data-chart-visible-range")).not.toBe(before);
+            const tool=page.getByTestId(`chart-draw-horizontal-${chartId}`);
+            await tool.click();
+            await chart.click({position:{x:135,y:90}});
+            const clear=page.getByTestId(`chart-draw-clear-${chartId}`);
+            await expect(clear).toContainText("清除(1)");
+            if(await tool.getAttribute("aria-pressed")==="true")await tool.click();
+            await chart.press("Enter");
+            await expect(chart).toHaveAttribute("data-chart-pinned-time",/.+/);
+            const pinned=await chart.getAttribute("data-chart-pinned-time");
+            const zoom=await chart.getAttribute("data-chart-visible-range");
+            const drawing=()=>page.evaluate(id=>localStorage.getItem(`ditto.chart-drawings.v1.${id}`),MAOTAI_ID);
+            const line=await drawing();
+            expect(line).toContain("horizontal");
+            await switchBtn.click();
+            await expect(rail).toHaveAttribute("data-object-mode",mode);
+            await expect(bar).toHaveAttribute("aria-pressed","true");
+            await expect(chart).toHaveAttribute("data-chart-visible-range",zoom??"");
+            await expect(chart).toHaveAttribute("data-chart-pinned-time",pinned??"");
+            await expect(clear).toContainText("清除(1)");
+            expect(await drawing()).toBe(line);
+            await testInfo.attach(`dual-${period}`,{body:JSON.stringify({mode,period,pinned,zoom,line}),contentType:"application/json"});
+            await chart.press("Escape");
+            await expect(chart).not.toHaveAttribute("data-chart-pinned-time",/.+/);
+            await clear.click();
+        }
+
+        // A single Escape unwinds only the active layer, and preserves the original screen and filter.
+        await page.getByRole("button",{name:"打开全局命令"}).click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).not.toBeVisible();
+        await expect(page).toHaveURL(/instruments\/100001/);
+        await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",isComposing:true,bubbles:true})));
+        await expect(page).toHaveURL(/instruments\/100001/);
+        await page.keyboard.press("Escape");
+        const originalRow=page.locator('[data-row-key="100001"]').first();
+        await expect(originalRow).toBeFocused();
+        expect(new URL(page.url()).searchParams.get("detail")).toBe("true");
+        await expect(page.getByTestId("screener-expanded-100001")).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("filter")).toBe("added");
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(/instruments\/100001/);
+        await page.goBack();
+        await expect(originalRow).toBeFocused();
+        // Test actual movement rather than clamping J/K at the sole filtered match.
+        await page.getByTestId("screener-filter-all").click();
+        const rows=page.locator('[data-table-id="screener-changes"] tr[data-row-key]');
+        await expect(rows.nth(1)).toBeVisible();
+        const start=rows.first();
+        const startId=await start.getAttribute("data-row-key");
+        await start.focus();
+        if(await start.getAttribute("data-expanded")!=="true")await page.keyboard.press("Enter");
+        await expect(start).toHaveAttribute("data-expanded","true");
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`/instruments/${startId}`));
+        await page.keyboard.press("Escape");
+        await expect(start).toBeFocused();
+        await page.keyboard.press("j");
+        await expect(rows.nth(1)).toBeFocused();
+        const nextId=await rows.nth(1).getAttribute("data-row-key");
+        expect(nextId).not.toBe(startId);
+        await page.keyboard.press("k");
+        await expect(start).toBeFocused();
+        await page.keyboard.press("Space");
+        await expect(page).toHaveURL(/markets\/screener/);
+        const quick=page.locator('[data-testid^="quick-chart-period-"]').first();
+        await expect(quick).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(quick).toBeHidden();
+        await expect(page).toHaveURL(/markets\/screener/);
+        await start.focus();
+        await page.keyboard.press("Space");
+        await page.getByTestId("quick-chart-expand").click();
+        await expect(page).toHaveURL(/source=screener/);
+        await expect(page.getByTestId("chart-decision-rail")).toHaveAttribute("data-object-mode","tomorrow_candidate");
+        await page.keyboard.press("Escape");
+        await expect(start).toBeFocused();
+        await testInfo.attach("screener-keys",{body:JSON.stringify({startId,nextId,keys:["Enter","Escape","j","k","Space","Escape"],url:page.url()}),contentType:"application/json"});
+        // 5. Direct URL without a return receipt. Esc exits focus, then stays on this chart.
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
 		await page.goto(`${webOrigin}/instruments/${HALT_ID}?source=screener&observeDate=2026-06-05`, {
 			waitUntil: "networkidle",
@@ -682,7 +907,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("chart-decision-rail")).toBeVisible();
 		await expect(page).toHaveURL(new RegExp(`/instruments/${HALT_ID}`));
 
-		expect(browserErrors).toEqual([]);
+		await page.keyboard.press("Escape");
+        await expect(page).toHaveURL(new RegExp(`/instruments/${HALT_ID}`));
+        await expect(rail).toContainText("停牌中");
+        expect(browserErrors).toEqual([]);
 	});
 
 	test("Screener distinguishes both phases of one observation day regardless of the live clock", async ({ page }) => {

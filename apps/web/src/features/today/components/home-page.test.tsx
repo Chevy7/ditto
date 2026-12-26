@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
@@ -123,7 +124,72 @@ describe("Today v2 (HomePage)", () => {
 		expect(detail).toHaveTextContent("恒等式核对一致");
 	});
 
-	it("renders watchlist alerts, active strategy signals, and supports J/K/Space quick-chart navigation", async () => {
+	it.each(["unique", "unrelated", "ambiguous"] as const)(
+		"keeps the plan strip tied to a unique signal for %s",
+		async (kind) => {
+			useQueryClockStore.getState().setLiveBoundary("2026-12-26", "PRE_OPEN");
+			const row = {
+				signal_id: "row-one",
+				strategy_id: "alpha",
+				instrument_id: 1000001,
+				signal_date: "2026-10-15",
+				name: "贵州茅台",
+				ticker: "600519.SH",
+				direction: "buy",
+				is_vetoed: false,
+			};
+			server.use(
+				http.get("/api/v1/portfolio/signals/today", () =>
+					HttpResponse.json({
+						data: {
+							signal_date: row.signal_date,
+							has_package: true,
+							active_strategy_count: 2,
+							lake_generation_id: 18,
+							signals: kind === "ambiguous" ? [row, { ...row, strategy_id: "beta", signal_id: "row-two" }] : [row],
+						},
+					}),
+				),
+			);
+			await upsertSignalPlan({
+				plan_id: "loose-1",
+				account_id: "manual-main",
+				signal_date: row.signal_date,
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: row.signal_date,
+				instrument_id: kind === "unrelated" ? 1000002 : row.instrument_id,
+				side: "buy",
+				planned_shares: 700,
+				plan_price: 60,
+				stop_price: 55,
+				status: "pending",
+			});
+			render(<HomePage />, { wrapper: createWrapper() });
+			const link = await screen.findByTestId("today-plan-progress-loose-1");
+			const badge = await screen.findByTestId("today-signal-badge");
+			if (kind === "unique") {
+				const href = link.getAttribute("href") ?? "";
+				for (const part of [
+					"plan_id=loose-1",
+					"plan_version=1",
+					"signal_id=row-one",
+					"signal_date=2026-10-15",
+					"account_id=manual-main",
+					"as_of_date=2026-12-26",
+					"phase=PRE_OPEN",
+					"lake_generation_id=18",
+				])
+					expect(href).toContain(part);
+			} else {
+				expect(link.closest("a")).toBeNull();
+				expect(link).toHaveTextContent("未能唯一匹配原信号");
+				expect(badge.getAttribute("href")).not.toContain("plan_id=");
+			}
+		},
+	);
+
+	it("separates alert count from strategy runs, links all three queue entries, and supports J/K/Space quick-chart navigation", async () => {
+		useQueryClockStore.setState({ mode: "live", liveDate: "2026-12-26", livePhase: "PRE_OPEN", phase: "PRE_OPEN" });
 		const onSelectQuickChart = vi.fn();
 		render(
 			<HomePage
@@ -147,8 +213,18 @@ describe("Today v2 (HomePage)", () => {
 			{ wrapper: createWrapper() },
 		);
 
-		expect(await screen.findByTestId("today-alerts-count")).toHaveTextContent("2");
-		expect(screen.getByText("ETF 斜率动量轮动")).toBeInTheDocument();
+		expect(await screen.findByTestId("today-alerts-count")).toHaveTextContent("1");
+		const badge = await screen.findByTestId("today-signal-badge");
+		expect(badge).toHaveTextContent("历史 2026-10-15");
+		const href = badge.getAttribute("href");
+		expect(href).toContain("signal_id=sig-20261015-600519");
+		expect(href).toContain("account_id=manual-main");
+		expect(href).toContain("signal_date=2026-10-15");
+		expect(href).toContain("as_of_date=2026-12-26");
+		expect(href).toContain("phase=PRE_OPEN");
+		expect(screen.getByTestId("today-signals-body")).toHaveAttribute("href", href);
+		expect(screen.getByTestId("today-primary-signals")).toHaveAttribute("href", href);
+		expect(screen.queryByText("ETF 斜率动量轮动")).not.toBeInTheDocument();
 
 		// Click contribution row & open via row Spacebar
 		const contribRow = screen.getByTestId("today-contribution-row-1000001");
@@ -336,7 +412,8 @@ describe("Today v2 (HomePage)", () => {
 		expect(screen.getByTestId("today-dateline")).toHaveTextContent("PRE_OPEN");
 		expect(screen.getByText("当日该账户无持仓或成交贡献记录。")).toBeInTheDocument();
 		expect(screen.getByText("当前自选标的在此时点无越线或排雷告警。")).toBeInTheDocument();
-		expect(screen.getByText("当前暂无活跃策略生成新信号。")).toBeInTheDocument();
+		expect(screen.getAllByText(/模拟账户 · 切换到手工账户核对信号/).length).toBeGreaterThan(0);
+		expect(screen.queryByTestId("today-primary-signals")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("today-reconciliation-toggle"));
 		expect(screen.getByTestId("today-reconciliation-detail")).toHaveTextContent("存在估值缺口");

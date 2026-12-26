@@ -5,7 +5,7 @@ import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
-import { useNavigationTrailStore } from "@/features/navigation";
+
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import type {
@@ -25,6 +25,7 @@ function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
 }
 
 export interface ScreenerResultsPaneProps {
+	readonly restoredInstrument?: number | null;
 	readonly activeTab: ScreenerViewTab;
 	readonly observationDate: string;
 	readonly temporalContext?:
@@ -50,6 +51,7 @@ export interface ScreenerResultsPaneProps {
 	readonly isHistoricalReadOnly: boolean;
 	readonly clockAsOfDate: string | null;
 	readonly screenerId: string;
+	readonly onOpenChart: (instrumentId: number, expanded: boolean) => void;
 	readonly onSelectInstrument: (instrumentId: number) => void;
 	readonly onToggleQuickChart: (instrumentId: number, rowEl: HTMLElement | null, forceOpen?: boolean) => void;
 	readonly onOpenPlanModal: (item: ScreenerChangeItemResponse, source: ScreenerChangeSourceResponse) => void;
@@ -74,6 +76,8 @@ export function ScreenerResultsPane({
 	isHistoricalReadOnly,
 	clockAsOfDate,
 	screenerId,
+	restoredInstrument,
+	onOpenChart,
 	onSelectInstrument,
 	onToggleQuickChart,
 	onOpenPlanModal,
@@ -195,13 +199,10 @@ export function ScreenerResultsPane({
 				render: (row) => {
 					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
 					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
-					const pushScreenerTrail = () => {
-						useNavigationTrailStore.getState().pushFrame({
-							route: "/markets/screener",
-							label: "选股器",
-							selectionKey: String(row.instrument_id),
-							focusSelector: `[data-testid="screener-open-chart-${row.instrument_id}"]`,
-						});
+					const pushScreenerTrail = (event: React.MouseEvent<HTMLAnchorElement>) => {
+						if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+						if (router) event.preventDefault();
+						onOpenChart(row.instrument_id, event.currentTarget.closest("tr")?.dataset["expanded"] === "true");
 					};
 					return (
 						<div className="flex flex-col items-start gap-1">
@@ -235,6 +236,7 @@ export function ScreenerResultsPane({
 			},
 		],
 		[
+			onOpenChart,
 			fixedCrossingThresholds.k1,
 			fixedCrossingThresholds.k2,
 			fixedCrossingThresholds.maxRank,
@@ -406,6 +408,8 @@ export function ScreenerResultsPane({
 					) : (
 						<DittoTable
 							tableId="screener-changes"
+							initialExpandedKey={restoredInstrument ? String(restoredInstrument) : undefined}
+							onEnterRow={(row) => onOpenChart(row.instrument_id, true)}
 							caption="选股器每日新增与退出变化清单"
 							tableAriaLabel="选股器每日新增与退出变化清单"
 							rows={filteredChangeItems}

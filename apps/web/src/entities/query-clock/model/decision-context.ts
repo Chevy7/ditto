@@ -165,7 +165,7 @@ export function parseDecisionContextSearch(search: Readonly<Record<string, unkno
 	let planVersion: number | undefined;
 	if (planVersionRaw !== undefined) {
 		const parsed = Number(planVersionRaw);
-		if (Number.isInteger(parsed) && parsed > 0) {
+		if (Number.isSafeInteger(parsed) && parsed > 0) {
 			planVersion = parsed;
 		} else {
 			anomalies.push({

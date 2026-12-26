@@ -311,10 +311,11 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		});
 
 		// A. /instruments/100001 chart geometry + 4-edge/occluder clip chain at both viewports + real pill interior contrast
-		const chartSelector = `[data-chart-interaction-contract="instrument-candles-${MAOTAI_ID}"]`;
-		for (const vp of VIEWPORTS) {
+		const planChart=`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05&account_id=manual-n3-primary&plan_id=plan-n3-exit-700&plan_version=1`;
+        const chartSelector = `[data-chart-interaction-contract="instrument-candles-${MAOTAI_ID}"]`;
+        for (const vp of VIEWPORTS) {
 			await page.setViewportSize({ width: vp.width, height: vp.height });
-			await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05`, {
+			await page.goto(planChart, {
 				waitUntil: "networkidle",
 			});
 			const maxBottom = vp.height - 28 - 4;
@@ -331,10 +332,12 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		}
 
 		await page.setViewportSize({ width: 1366, height: 768 });
-		await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05`, {
+		await page.goto(planChart, {
 			waitUntil: "networkidle",
 		});
-		await expect(page.getByText("内部 ID")).toHaveCount(0);
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("700 股");
+        await expect(page.getByTestId("chart-decision-rail")).toHaveAttribute("data-object-mode","today_plan");
+        await expect(page.getByText("内部 ID")).toHaveCount(0);
 		const toolbarBox = await page.getByTestId("instrument-chart-two-row-toolbar").boundingBox();
 		expect(toolbarBox).not.toBeNull();
 		expect(toolbarBox!.height, "chart 2-row toolbar height <= 96px").toBeLessThanOrEqual(96);

@@ -3,6 +3,8 @@ import type { ScreenerChangeFilter, ScreenerViewTab } from "@/features/screener"
 import { ScreenerWorkflow } from "@/workflows/screener";
 
 export interface ScreenerRouteSearch {
+	readonly row?: number | undefined;
+	readonly detail?: boolean | undefined;
 	readonly filter?: ScreenerChangeFilter | undefined;
 	readonly tab?: ScreenerViewTab | undefined;
 }
@@ -17,6 +19,8 @@ function parseTab(raw: unknown): ScreenerViewTab | undefined {
 
 export const Route = createFileRoute("/markets/screener")({
 	validateSearch: (search: Record<string, unknown>): ScreenerRouteSearch => ({
+		row: Number.isSafeInteger(search["row"]) && Number(search["row"]) > 0 ? Number(search["row"]) : undefined,
+		detail: search["detail"] === true,
 		filter: parseFilter(search["filter"]),
 		tab: parseTab(search["tab"]),
 	}),
@@ -28,6 +32,8 @@ function ScreenerRouteComponent() {
 	const navigate = Route.useNavigate();
 	return (
 		<ScreenerWorkflow
+			initialInstrument={search.row}
+			initialDetail={search.detail}
 			initialFilter={search.filter ?? "all"}
 			onFilterChange={(filter) => {
 				void navigate({ search: (prev: ScreenerRouteSearch) => ({ ...prev, filter }), replace: true });
