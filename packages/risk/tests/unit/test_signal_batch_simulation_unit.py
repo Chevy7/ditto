@@ -123,6 +123,7 @@ def test_batch_simulate_leave_one_out_three_states_exact_v15_numbers() -> None:
         )
     )
     assert s1.cash_basis == "pre_booking"
+    assert s1.buys_first_cash == -2310.0
     assert s1.baseline_confirmed_cash == pytest.approx(253038.0, abs=0.01)
     assert s1.full_batch_cash == pytest.approx(72520.0, abs=0.01)
     assert s1.var_status == "uncomputed"
@@ -156,6 +157,7 @@ def test_batch_simulate_leave_one_out_three_states_exact_v15_numbers() -> None:
             focus_plan_id="plan-will-700",
         )
     )
+    assert s2.buys_first_cash == -2310.0
     assert s2.baseline_confirmed_cash == pytest.approx(285108.0, abs=0.01)
     assert s2.full_batch_cash == pytest.approx(72520.0, abs=0.01)
 
@@ -163,6 +165,7 @@ def test_batch_simulate_leave_one_out_three_states_exact_v15_numbers() -> None:
         o for o in s2.leave_one_out_cash_options if o.plan_id == "plan-will-700"
     )
     assert will_opt_2.fixed_confirmed_shares == 300
+    assert will_opt_2.fixed_cash_delta == 32070.0
     assert will_opt_2.removable_shares == 400
     assert will_opt_2.can_remove is True
     assert will_opt_2.cash_delta_if_removed == pytest.approx(-42760.0, abs=0.01)
@@ -185,6 +188,7 @@ def test_batch_simulate_leave_one_out_three_states_exact_v15_numbers() -> None:
             focus_plan_id="plan-will-700",
         )
     )
+    assert s3.buys_first_cash == -2310.0
     assert s3.baseline_confirmed_cash == pytest.approx(327868.0, abs=0.01)
     will_opt_3 = next(
         o for o in s3.leave_one_out_cash_options if o.plan_id == "plan-will-700"
@@ -531,3 +535,21 @@ def test_explicit_zero_uses_no_cash_and_preserves_etf_order_precision() -> None:
     assert comparison.whole_plan_scenario.shares == 9000
     assert comparison.whole_plan_scenario.price == pytest.approx(6.212)
     assert comparison.whole_plan_scenario.ending_cash == 44092
+
+
+def test_booked_exit_without_position_has_no_cash_or_exposure_delta() -> None:
+    result = simulate_signal_batch(
+        BatchSimulateInput(
+            starting_cash=327868.0,
+            total_equity=327868.0,
+            holdings=(),
+            items=(_v15_will_sell(booked_shares=700, remaining_unconfirmed_shares=0),),
+            focus_plan_id="plan-will-700",
+        )
+    )
+    assert result.full_batch_cash == result.buys_first_cash == 327868.0
+    assert result.single_position_risks[0].shares == 0
+    assert result.single_position_risks[0].industry_weight_after == 0
+    assert not result.leave_one_out_cash_options[0].can_remove
+    assert result.same_origin_comparison is not None
+    assert result.same_origin_comparison.this_leg_scenario.shares == 0

@@ -530,6 +530,7 @@ class LeaveOneOutCashOptionResponse(BaseModel):
     name: str
     side: SignalPlanSideLiteral
     fixed_confirmed_shares: int
+    fixed_cash_delta: float
     removable_shares: int
     can_remove: bool
     cash_delta_if_removed: float
@@ -632,6 +633,7 @@ class BatchSimulateResponse(BaseModel):
     starting_cash: float
     cash_basis: CashBasisLiteral
     baseline_confirmed_cash: float
+    buys_first_cash: float
     full_batch_cash: float
     full_batch_is_shortfall: bool
     full_batch_shortfall_amount: float

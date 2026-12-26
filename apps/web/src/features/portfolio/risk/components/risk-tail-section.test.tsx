@@ -48,6 +48,9 @@ function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRis
 		current_holdings_simulated_120d_risk: {
 			label: "120日现仓回推",
 			window_days: 120,
+			min_days: 2,
+			moments_min_days: 4,
+			adjustment_min_days: 20,
 			sample_days: sampleDays,
 			max_drawdown_rate: -0.082,
 			annualized_volatility_rate: 0.174,
@@ -64,9 +67,67 @@ function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRis
 }
 
 describe("RiskTailSection", () => {
+	it.each([
+		["insufficient_history", 23, -0.0075, "-0.75%", "实绩可算", "现仓收益不足"],
+		["ready", 6, null, "—", "实绩样本不足", "现仓模拟可算"],
+		["ready", 19, null, "—", "实绩样本不足", "现仓模拟可算"],
+		["ready", 20, 0, "0.00%", "实绩可算", "现仓模拟可算"],
+	] as const)("separates %s from %i observed equity days", async (state, days, dd, value, real, tail) => {
+		const base = buildOverview([], state === "ready" ? 120 : 0);
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({ data: { accounts: [{ account_id: "manual-main", account_name: "主账户" }] } }),
+			),
+			http.get("/api/v1/portfolio/risk/overview", () =>
+				HttpResponse.json({
+					data: {
+						...base,
+						account_state: state,
+						realized_account_observation_days: days,
+						realized_account_max_drawdown_rate: dd,
+						current_holdings_simulated_120d_risk: {
+							...base.current_holdings_simulated_120d_risk,
+							max_drawdown_rate: state === "ready" ? 0 : null,
+						},
+					},
+				}),
+			),
+		);
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<RiskPage initialAccountId="manual-main" initialAsOfDate="2026-06-05" initialPhase="POST_CLOSE" />
+			</QueryClientProvider>,
+		);
+		const msg = await screen.findByTestId("risk-account-state-banner");
+		expect(msg).toHaveTextContent(real);
+		expect(msg).toHaveTextContent(tail);
+		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent(value);
+		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent(`观测 ${days} 日 · 至少 20 日`);
+	});
+
+	it("names the independent window, moment and adjustment limits", () => {
+		const base = buildOverview([0, 0], 2);
+		render(
+			<RiskTailSection
+				overview={{
+					...base,
+					current_holdings_simulated_120d_risk: {
+						...base.current_holdings_simulated_120d_risk,
+						return_skewness: null,
+						return_excess_kurtosis: null,
+						cornish_fisher_var_95_rate: null,
+					},
+				}}
+			/>,
+		);
+		const group = screen.getByTestId("risk-simulated-120d");
+		expect(group).toHaveTextContent("窗口未满");
+		expect(group).toHaveTextContent("偏度与峰度至少 4 日");
+		expect(group).toHaveTextContent("修正 VaR 至少 20 日");
+	});
 	it("renders real FatTailHistogram when backend provides >= 5 daily_return_rates", () => {
 		const returns = [-0.035, -0.022, -0.014, -0.008, -0.002, 0.003, 0.007, 0.012, 0.018, 0.025];
-		render(<RiskTailSection overview={buildOverview(returns, 120)} />);
+		render(<RiskTailSection overview={buildOverview(Array.from({ length: 12 }, () => returns).flat(), 120)} />);
 		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("120 / 120 日");
 		expect(screen.getByTestId("fat-tail-histogram")).toBeInTheDocument();
 		expect(screen.getByTestId("risk-crowding-alerts")).toHaveTextContent("高相关性集中");

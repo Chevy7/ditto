@@ -14,7 +14,7 @@ import {
 	type OrderBasketFormat,
 	type OrderBasketRowInput,
 } from "../lib/order-basket-export";
-import { type ReviewLine, readBasketReview, saveBasketReview } from "../model/basket-review";
+import { DEFAULT_FEE_PERCENT, type ReviewLine, readBasketReview, saveBasketReview } from "../model/basket-review";
 import type { SignalReceipt } from "../model/signal-receipt";
 import {
 	type OrderProposal,
@@ -82,7 +82,9 @@ export function useSignalsBatchBasket({
 	const simAsOfDate = effectiveClockAsOfDate ?? signalDate;
 	const simPhase: QueryClockPhase = effectiveClockPhase;
 	const [snapshotId] = useState(() => crypto.randomUUID());
-	const [restored, setRestored] = useState(() => readBasketReview(origin));
+	const [savedReview] = useState(() => readBasketReview(origin));
+	const [restored, setRestored] = useState(() => savedReview?.lines ?? null);
+	const [feePercent, setFeePercent] = useState(() => savedReview?.feePercent ?? DEFAULT_FEE_PERCENT);
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>(initialSelection ?? []);
 	const [excludeRemainingInstrumentIds, setExcludeRemainingInstrumentIds] = useState<readonly number[]>(
@@ -249,11 +251,13 @@ export function useSignalsBatchBasket({
 					excluded,
 				});
 			}
-			if (!saveBasketReview(source, lines)) onFeedback({ kind: "error", text: "未能保存试算条件，返回时需重新勾选" });
+			if (!saveBasketReview(source, lines, feePercent))
+				onFeedback({ kind: "error", text: "未能保存试算条件，返回时需重新勾选" });
 		},
 		[
 			batchSelectedIds,
 			excludeRemainingInstrumentIds,
+			feePercent,
 			factsFailed,
 			factsPending,
 			getPlanForSignal,
@@ -291,7 +295,9 @@ export function useSignalsBatchBasket({
 				focus_plan_id: selectedBatchItems.some((item) => item.plan_id === selectedPlan?.plan_id)
 					? (selectedPlan?.plan_id ?? null)
 					: null,
-				focus_instrument_id: selectedSignal?.instrument_id ?? null,
+				focus_instrument_id: selectedBatchItems.some((item) => item.instrument_id === selectedSignal?.instrument_id)
+					? (selectedSignal?.instrument_id ?? null)
+					: null,
 			},
 			ledgerHash,
 			ready,
@@ -326,7 +332,6 @@ export function useSignalsBatchBasket({
 		else if (!plan && !(Number(getPlanForRow(row).entry) > 0)) reason = "缺少有效申报价";
 		if (reason) excludedBasketRows.push({ ticker: row.ticker, reason });
 	}
-	const [feePercent, setFeePercent] = useState("0.03");
 	const feeRate = QuantDecimal.from(feePercent).div(100).toFixed(6);
 	const empty = !batchSelectedIds.length;
 	const missing = lost || staleReview;

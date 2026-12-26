@@ -191,6 +191,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 
 	it("keeps custom scenario VaR & stress honestly '未重算' until user clicks '重算协方差 VaR 与压力测试', then renders exact 95% VaR & 3-tier macro stress shocks", async () => {
 		const recomputePayloads: unknown[] = [];
+		let missing = false;
 		server.use(
 			http.post("/api/v1/portfolio/risk/scenario-recompute", async ({ request }) => {
 				const body = (await request.json()) as Record<string, unknown>;
@@ -223,21 +224,21 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 							cash_weight: 0.185,
 							stress_shocks: [
 								{
-									tier_id: "mild",
+									tier_id: "mild_correction",
 									label: "温和回调 (-5%)",
 									market_shock_rate: -0.05,
 									estimated_return_rate: -0.0383,
 									estimated_pnl_cny: -9_498,
 								},
 								{
-									tier_id: "moderate",
+									tier_id: "moderate_drawdown",
 									label: "中度压力 (-10%)",
 									market_shock_rate: -0.1,
 									estimated_return_rate: -0.0766,
 									estimated_pnl_cny: -18_997,
 								},
 								{
-									tier_id: "extreme",
+									tier_id: "extreme_tail_crash",
 									label: "极端股灾 (-20%)",
 									market_shock_rate: -0.2,
 									estimated_return_rate: -0.1532,
@@ -249,33 +250,43 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 							var_95_daily_rate: 0.0212,
 							daily_volatility_rate: 0.0129,
 							annualized_volatility_rate: 0.1925,
-							portfolio_beta: 1.05,
+							portfolio_beta: missing ? null : 1.05,
 							gross_exposure_ratio: 0.895,
 							cash_weight: 0.105,
-							stress_shocks: [
-								{
-									tier_id: "mild",
-									label: "温和回调 (-5%)",
-									market_shock_rate: -0.05,
-									estimated_return_rate: -0.047,
-									estimated_pnl_cny: -11_656,
-								},
-								{
-									tier_id: "moderate",
-									label: "中度压力 (-10%)",
-									market_shock_rate: -0.1,
-									estimated_return_rate: -0.094,
-									estimated_pnl_cny: -23_312,
-								},
-								{
-									tier_id: "extreme",
-									label: "极端股灾 (-20%)",
-									market_shock_rate: -0.2,
-									estimated_return_rate: -0.188,
-									estimated_pnl_cny: -46_624,
-								},
-							],
+							stress_shocks: missing
+								? []
+								: [
+										{
+											tier_id: "mild_correction",
+											label: "温和回调 (-5%)",
+											market_shock_rate: -0.05,
+											estimated_return_rate: -0.047,
+											estimated_pnl_cny: -11_656,
+										},
+										{
+											tier_id: "moderate_drawdown",
+											label: "中度压力 (-10%)",
+											market_shock_rate: -0.1,
+											estimated_return_rate: -0.094,
+											estimated_pnl_cny: -23_312,
+										},
+										{
+											tier_id: "extreme_tail_crash",
+											label: "极端股灾 (-20%)",
+											market_shock_rate: -0.2,
+											estimated_return_rate: -0.188,
+											estimated_pnl_cny: -46_624,
+										},
+									],
 						},
+						covariance_min_days: 5,
+						beta_samples: missing
+							? [
+									{ instrument_id: 1000001, days: 0, min_days: 10, reason: "missing_benchmark", value: null },
+									{ instrument_id: 1000002, days: 9, min_days: 10, reason: "insufficient_overlap", value: null },
+									{ instrument_id: 1000003, days: 19, min_days: 10, reason: "flat_benchmark", value: null },
+								]
+							: [{ instrument_id: 1000001, days: 118, min_days: 10, reason: null, value: 1.05 }],
 						scenario_liquidity: null,
 						note: null,
 					},
@@ -337,7 +348,23 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		expect(stressTable).toHaveTextContent("-9.40%");
 		expect(stressTable).toHaveTextContent("极端股灾 (-20%)");
 		expect(stressTable).toHaveTextContent("-18.80%");
+		expect(screen.getByTestId("risk-stress-summary")).toHaveTextContent("温和回调 (-5%)");
+		expect(screen.getByTestId("risk-stress-summary")).toHaveTextContent("-18.80%");
 
+		expect(recomputePanel).toHaveTextContent("118 / 120 日");
+		expect(recomputePanel).toHaveTextContent("窗口未满");
+		expect(recomputePanel).toHaveTextContent("至少 10 日");
+		missing = true;
+		fireEvent.click(screen.getByTestId("risk-recompute-scenario-btn"));
+		await waitFor(() => expect(recomputePanel).toHaveTextContent("缺基准行情"));
+		expect(recomputePanel).toHaveTextContent("重叠样本不足");
+		expect(recomputePanel).toHaveTextContent("基准无波动");
+		expect(recomputePanel).toHaveTextContent("压力测试：缺基准配对");
+		expect(recomputePanel).toHaveTextContent("VaR：已重算");
+		expect(sameOriginHonesty).not.toHaveTextContent("压力测试：已重算");
+		expect(stressTable).not.toHaveTextContent("-18.80%");
+
+		expect(screen.queryByTestId("risk-stress-summary")).toBeNull();
 		// Switching covariance method marks current result stale -> back to 未重算
 		fireEvent.change(screen.getByLabelText("协方差估计模型"), { target: { value: "ledoit_wolf" } });
 		expect(screen.getByTestId("risk-scenario-recompute-panel")).toHaveTextContent("VaR：未重算");

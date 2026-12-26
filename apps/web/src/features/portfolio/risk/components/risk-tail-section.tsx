@@ -9,7 +9,15 @@ export interface RiskTailSectionProps {
 export function RiskTailSection({ overview }: RiskTailSectionProps) {
 	const sim = overview.current_holdings_simulated_120d_risk;
 	const dailyReturns = sim.daily_return_rates ?? [];
-	const hasHistogramData = sim.sample_days > 0 && dailyReturns.length >= 5;
+	const hasHistogramData = dailyReturns.length === sim.sample_days && dailyReturns.length >= 5;
+	const insufficient = sim.sample_days === 0 || sim.sample_days < sim.min_days;
+	const missing = [];
+	if (sim.sample_days < sim.moments_min_days) missing.push(`偏度与峰度至少 ${sim.moments_min_days} 日`);
+	if (sim.sample_days < sim.adjustment_min_days) missing.push(`修正 VaR 至少 ${sim.adjustment_min_days} 日`);
+	if (sim.sample_days >= sim.moments_min_days && sim.return_skewness == null)
+		missing.push(
+			sim.annualized_volatility_rate === 0 ? "收益无波动，偏度、峰度与修正 VaR 不适用" : "偏度或峰度缺测，无法修正 VaR",
+		);
 
 	return (
 		<section
@@ -22,12 +30,17 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 					现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算）
 				</h2>
 				<span className="font-tabular text-(--text-tertiary)">
-					样本 {sim.sample_days} / {sim.window_days} 日
+					共同收益 {sim.sample_days} / {sim.window_days} 日{sim.sample_days < sim.window_days && " · 窗口未满"}
 				</span>
 			</div>
-			{sim.sample_days === 0 ? (
+			{insufficient ? (
 				<p className="mt-1.5 text-(--text-tertiary)">
-					样本不足（0/{sim.window_days} 日），暂不展示 120 日模拟尾险与肥尾分位。
+					{overview.account_state === "missing_account"
+						? "无账户"
+						: overview.account_state === "empty_positions"
+							? "空仓，无现仓回推"
+							: "样本不足"}
+					{sim.min_days != null && ` · 模拟回撤、波动与分位值至少 ${sim.min_days} 日`}
 				</p>
 			) : (
 				<div className="mt-2 space-y-3">
@@ -68,6 +81,10 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 							</div>
 						</div>
 					</div>
+					{missing.length > 0 && <p className="text-sm text-(--text-secondary)">{missing.join(" · ")}</p>}
+					{dailyReturns.length !== sim.sample_days && (
+						<p className="text-sm">分布明细仅 {dailyReturns.length} 日，未绘制</p>
+					)}
 					{hasHistogramData && (
 						<FatTailHistogram
 							returns={dailyReturns}

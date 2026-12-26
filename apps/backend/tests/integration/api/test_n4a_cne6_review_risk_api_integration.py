@@ -471,6 +471,14 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     )
     assert r_risk.status_code == 200, r_risk.text
     risk_data = r_risk.json()["data"]
+    simulated = risk_data["current_holdings_simulated_120d_risk"]
+    assert (
+        simulated["sample_days"]
+        == len(simulated["daily_return_rates"])
+        == len(days) - 1
+    )
+    assert simulated["min_days"] == 2
+    assert simulated["adjustment_min_days"] == 20
     assert risk_data["scenario_var_status"] == "uncomputed"
 
     corr = risk_data["correlation_matrix_120d"]
@@ -505,6 +513,14 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     )
     assert r_scen.status_code == 200, r_scen.text
     scen = r_scen.json()["data"]
+    assert scen["window_days"] == 120
+    assert 5 <= scen["sample_days"] < len(days)
+    assert scen["covariance_min_days"] == 5
+    assert len(scen["beta_samples"]) == 3
+    for sample in scen["beta_samples"]:
+        assert sample["min_days"] == 10
+        assert sample["days"] == len(days) - 1
+        assert sample["reason"] is None
     assert scen["status"] == "computed"
     assert scen["covariance_method_used"] == "cne6_lite"
     assert scen["min_covariance_eigenvalue"] > 0.0
@@ -513,6 +529,20 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert scen["delta_var_95_daily_rate"] < 0.0
     assert len(scen["scenario"]["stress_shocks"]) == 3
 
+    bounded = client.post(
+        "/api/v1/portfolio/risk/scenario-recompute",
+        json={
+            "account_id": "manual-n4a",
+            "as_of_date": days[-1].isoformat(),
+            "window_days": 60,
+            "target_weights": {"1": 0.75},
+            "covariance_method": "cne6_lite",
+        },
+    )
+    assert bounded.status_code == 200
+    shorter = bounded.json()["data"]
+    assert shorter["sample_days"] == 60
+    assert {s["days"] for s in shorter["beta_samples"]} == {60}
     # Explicit target_weights + ledoit_wolf method
     r_lw = client.post(
         "/api/v1/portfolio/risk/scenario-recompute",

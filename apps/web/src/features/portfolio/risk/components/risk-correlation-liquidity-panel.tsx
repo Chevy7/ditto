@@ -254,8 +254,9 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 					</div>
 					{correlationMatrix && (
 						<span className="font-tabular text-xs text-(--text-secondary)">
-							有效样本 {correlationMatrix.sample_days} / {correlationMatrix.window_days} 日 ·{" "}
-							{correlationMatrix.instrument_ids.length} 只持仓
+							收益日期并集 {correlationMatrix.sample_days} / {correlationMatrix.window_days} 日
+							{correlationMatrix.min_overlap_days != null && ` · 每对至少重合 ${correlationMatrix.min_overlap_days} 日`}{" "}
+							· {correlationMatrix.instrument_ids.length} 只持仓
 						</span>
 					)}
 				</div>

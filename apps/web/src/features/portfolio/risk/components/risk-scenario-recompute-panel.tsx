@@ -160,6 +160,7 @@ export function RiskScenarioRecomputePanel({
 	}
 
 	const isComputed = result?.status === "computed" && result.scenario !== null;
+	const hasStress = isComputed && result.scenario?.portfolio_beta != null && result.scenario.stress_shocks.length > 0;
 
 	return (
 		<section
@@ -172,9 +173,7 @@ export function RiskScenarioRecomputePanel({
 					<h2 className="text-sm font-semibold text-(--text-primary)">
 						按需协方差 VaR 与三档宏观压力测试重算（CNE6-Lite / Ledoit-Wolf）
 					</h2>
-					<p className="mt-0.5 text-(--text-secondary)">
-						自定义试算草稿默认保持诚实「未重算」，点击按钮后基于历史协方差矩阵实时精确重算 95% 日 VaR 与三档宏观冲击。
-					</p>
+					<p className="mt-0.5 text-(--text-secondary)">试算不改账本。压力损益按沪深 300 的历史配对估计。</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-1.5">
 					<span
@@ -188,12 +187,12 @@ export function RiskScenarioRecomputePanel({
 					</span>
 					<span
 						className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-							isComputed
+							hasStress
 								? "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)"
 								: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
 						}`}
 					>
-						压力测试：{isComputed ? "已重算" : "未重算"}
+						压力测试：{hasStress ? "已重算" : isComputed ? "缺基准配对" : "未重算"}
 					</span>
 				</div>
 			</div>
@@ -339,7 +338,8 @@ export function RiskScenarioRecomputePanel({
 					role="status"
 					className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-3 py-2 text-(--risk-medium-fg)"
 				>
-					有效历史收益窗口不足（样本 {result.sample_days} / {result.window_days} 日）：
+					协方差未算出 · 共同收益 {result.sample_days} / {result.window_days} 日
+					{result.covariance_min_days != null && ` · 至少 ${result.covariance_min_days} 日`}
 					{result.note ?? "暂无法构建正定协方差矩阵。"}
 				</p>
 			)}
@@ -387,7 +387,8 @@ export function RiskScenarioRecomputePanel({
 						<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 							<div className="font-sans text-(--color-foreground-secondary)">情景组合 Beta / 总敞口</div>
 							<div className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-								β {result.scenario.portfolio_beta.toFixed(2)} · {fmtRatePct(result.scenario.gross_exposure_ratio, 1)}
+								β {result.scenario.portfolio_beta?.toFixed(2) ?? "—"} ·{" "}
+								{fmtRatePct(result.scenario.gross_exposure_ratio, 1)}
 							</div>
 							<div className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
 								现金占比 {fmtRatePct(result.scenario.cash_weight, 1)}
@@ -397,7 +398,9 @@ export function RiskScenarioRecomputePanel({
 						<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 							<div className="font-sans text-(--color-foreground-secondary)">协方差矩阵口径与正定性</div>
 							<div className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-								{result.covariance_method_used} · {result.sample_days}/{result.window_days}d
+								{result.covariance_method_used} · {result.sample_days} / {result.window_days} 日
+								{result.covariance_min_days != null && ` · 至少 ${result.covariance_min_days} 日`}
+								{result.sample_days < result.window_days && " · 窗口未满"}
 							</div>
 							<div className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
 								λ_min{" "}
@@ -407,6 +410,29 @@ export function RiskScenarioRecomputePanel({
 						</div>
 					</div>
 
+					{result.beta_samples?.length > 0 && (
+						<details className="text-sm text-(--text-secondary)">
+							<summary>沪深 300 配对 · 至少 {result.beta_samples[0]?.min_days} 日 · 估计 β 限于 0.2–2.5</summary>
+							{result.beta_samples.map((s) => (
+								<p key={s.instrument_id}>
+									证券 #{s.instrument_id} · {s.days} / {result.window_days} 日 ·{" "}
+									{s.reason === "missing_benchmark"
+										? "缺基准行情"
+										: s.reason === "flat_benchmark"
+											? "基准无波动"
+											: s.reason === "insufficient_overlap"
+												? "重叠样本不足"
+												: `β ${s.value?.toFixed(2) ?? "—"}`}
+								</p>
+							))}
+						</details>
+					)}
+					{(result.scenario.portfolio_beta == null || result.baseline?.portfolio_beta == null) && (
+						<p role="status">
+							{result.scenario.portfolio_beta == null ? "情景" : ""}
+							{result.baseline?.portfolio_beta == null ? "基线" : ""}缺可用基准配对，无法估计 β 和对应压力损益。
+						</p>
+					)}
 					{/* 3-Tier Macro Stress Shock Table */}
 					<div
 						data-testid="risk-scenario-stress-shocks"
@@ -433,6 +459,16 @@ export function RiskScenarioRecomputePanel({
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--color-border-subtle) font-data tabular-nums">
+								{result.scenario.stress_shocks.length === 0 &&
+									result.baseline?.stress_shocks.map((shock) => (
+										<tr key={shock.tier_id}>
+											<td>{shock.label}</td>
+											<td>{fmtSignedRatePct(shock.market_shock_rate, 1)}</td>
+											<td>{fmtSignedRatePct(shock.estimated_return_rate)}</td>
+											<td>—</td>
+											<td>—</td>
+										</tr>
+									))}
 								{result.scenario.stress_shocks.map((shock) => {
 									const baseShock = result.baseline?.stress_shocks.find((item) => item.tier_id === shock.tier_id);
 									return (

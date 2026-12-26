@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 97d0ce9a5dacb9cec043d5ec97923d50716a0a0efbedaa429c3df0b7f9f2275d
+ * Schema SHA-256: dbadee1f1264fb5e312cc92caa8abd100f1d4e7ec1d7b98427efa6a3fd60a844
  * Generator: ditto-operation-response-contracts 6
  */
 

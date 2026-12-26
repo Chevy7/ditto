@@ -27,7 +27,6 @@ import type {
 } from "../../api/risk";
 import { signalComparison } from "../../signals/model/signal-receipt";
 import {
-	ACCOUNT_STATE_COPY,
 	buildRiskConstraintRows,
 	EVALUATION_BADGE,
 	fmtOpt,
@@ -35,6 +34,7 @@ import {
 	fmtRiskMoney,
 	RISK_SCENARIO_OPTIONS,
 	type RiskScenarioMode,
+	riskEvidence,
 	riskPlanTrade,
 } from "../model/risk-view-model";
 import { riskQueries } from "../queries/risk-queries";
@@ -308,27 +308,40 @@ export function RiskPage({
 	);
 
 	const router = useRouter({ warn: false });
-	const legacy =
-		returnTo && focusedPlan && !focusedPlan.signal_id && !beyondSnapshot && !riskQuery.isError
+	const sourcePlan =
+		focusedPlan && !planConflict && !stalePlanVersion && !beyondSnapshot && !riskQuery.isError
 			? focusedPlan
 			: undefined;
 	const sourceSignals = useQuery(
 		signalPackageQuery({
-			signalDate: legacy?.signal_date ?? "",
-			manualAccountId: legacy?.account_id,
+			signalDate: sourcePlan?.signal_date ?? "",
+			manualAccountId: sourcePlan?.account_id,
 			clockMode,
 			clockAsOfDate: asOfDate,
 			phase,
 		}),
 	);
-	const verifiedSignal =
-		legacy &&
-		sourceSignals.isSuccess &&
-		!sourceSignals.isFetching &&
-		sourceSignals.data.lake_generation_id === overview?.lake_generation_id
-			? indexSignalPlans(sourceSignals.data.signals, [legacy]).byPlan.get(legacy.plan_id)
-			: undefined;
-	const comparisonPlan = verifiedSignal && legacy ? { ...legacy, signal_id: verifiedSignal.signal_id } : focusedPlan;
+	const sourcePlanNames = useMemo(
+		() =>
+			sourcePlan &&
+			sourceSignals.isSuccess &&
+			!sourceSignals.isFetching &&
+			sourceSignals.data.lake_generation_id === overview?.lake_generation_id
+				? indexSignalPlans(sourceSignals.data.signals, restored ? [sourcePlan] : activePlans).byPlan
+				: undefined,
+		[
+			sourcePlan,
+			sourceSignals.data,
+			sourceSignals.isSuccess,
+			sourceSignals.isFetching,
+			overview?.lake_generation_id,
+			activePlans,
+			restored,
+		],
+	);
+	const verifiedSignal = sourcePlan ? sourcePlanNames?.get(sourcePlan.plan_id) : undefined;
+	const comparisonPlan =
+		verifiedSignal && sourcePlan ? { ...sourcePlan, signal_id: verifiedSignal.signal_id } : focusedPlan;
 	const compareSearch =
 		plansReady &&
 		!planConflict &&
@@ -404,6 +417,14 @@ export function RiskPage({
 	const sameOrigin =
 		restored?.comparison ??
 		(plansReady && !sameOriginQuery.isFetching && sameOriginQuery.isSuccess ? sameOriginQuery.data : undefined);
+	const selectedRisk = sameOrigin?.single_position_risks?.find((r) => r.instrument_id === focusedPlan?.instrument_id);
+	const selectedSector = selectedRisk?.industry;
+	const sectorEvidence =
+		selectedSector && selectedSector !== "Unclassified" && selectedSector !== "未分类"
+			? sameOrigin?.industry_exposures.find((s) => s.industry === selectedSector)
+			: undefined;
+	const showPlan =
+		!!focusedPlan && !stalePlanVersion && !planConflict && !contextAnomalies.length && scenarioMode !== "current";
 	const noPositions = overview?.account_state === "missing_account" || overview?.account_state === "empty_positions";
 	const constraintRows = useMemo(() => {
 		if (!overview) return [];
@@ -412,18 +433,125 @@ export function RiskPage({
 			(sameOrigin?.same_origin_comparison && totalEquityForCompare > 0
 				? sameOrigin.same_origin_comparison.this_leg_scenario.ending_cash / totalEquityForCompare
 				: null);
-		const scenSector = sameOrigin?.same_origin_comparison?.this_leg_scenario.industry_weight_after ?? null;
+		const scenSector = sectorEvidence
+			? (sameOrigin?.same_origin_comparison?.this_leg_scenario.industry_weight_after ?? null)
+			: null;
 		return buildRiskConstraintRows({
 			overview,
 			scenarioCashWeight: scenCash,
 			scenarioIndustryWeight: scenSector,
+			focusSector: showPlan ? (sectorEvidence ?? null) : undefined,
 		});
-	}, [overview, recomputedScenario?.scenario?.cash_weight, sameOrigin, totalEquityForCompare]);
+	}, [
+		overview,
+		recomputedScenario?.scenario?.cash_weight,
+		sameOrigin,
+		totalEquityForCompare,
+		sectorEvidence,
+		showPlan,
+	]);
 
-	const stressShocks = recomputedScenario?.scenario?.stress_shocks ?? recomputedScenario?.baseline?.stress_shocks ?? [];
-	const mildShock = stressShocks.find((s) => s.tier_id === "mild");
-	const moderateShock = stressShocks.find((s) => s.tier_id === "moderate");
-	const extremeShock = stressShocks.find((s) => s.tier_id === "extreme");
+	const stressShocks = recomputedScenario?.scenario?.stress_shocks;
+	const overviewFacts = overview ? (
+		<>
+			{/* Balance and inception history */}
+			{/* Honest Account State Ribbon */}
+			{(() => {
+				const stateMeta = riskEvidence(overview);
+				return (
+					<div
+						data-testid="risk-account-state-banner"
+						data-account-state={overview.account_state}
+						className={`border-b px-4 py-2 text-xs ${stateMeta.tone}`}
+					>
+						<span className="font-semibold">{stateMeta.title}</span>
+						<span className="ml-2">{stateMeta.detail}</span>
+					</div>
+				);
+			})()}
+			{/* Single Flat HairlineBand for Primary Account Figures */}
+			<HairlineBand className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+				<HairlineBandCell label="总权益">
+					<span className="font-tabular text-base font-semibold text-(--text-primary)">
+						{overview.account_state === "missing_account"
+							? "—"
+							: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
+					</span>
+				</HairlineBandCell>
+				<HairlineBandCell label="现金占比">
+					<span className="font-tabular text-base font-semibold text-(--text-primary)">
+						{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
+					</span>
+				</HairlineBandCell>
+				<HairlineBandCell label="持仓标的">
+					<span className="font-tabular text-base font-semibold text-(--text-primary)">
+						{overview.account_state === "missing_account" ? "—" : `${overview.position_count} 只`}
+					</span>
+				</HairlineBandCell>
+				<HairlineBandCell label="Top-1 / Top-5">
+					<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+						{noPositions
+							? "—"
+							: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
+					</span>
+				</HairlineBandCell>
+				<HairlineBandCell label="HHI 集中度">
+					<span className="font-tabular text-base font-semibold text-(--text-primary)">
+						{noPositions ? "—" : overview.hhi.toFixed(3)}
+					</span>
+				</HairlineBandCell>
+				<HairlineBandCell
+					label={
+						<span>
+							历史最大回撤<span className="sr-only">（账户历史实绩最大回撤）</span>
+						</span>
+					}
+					testId="risk-realized-drawdown"
+				>
+					<span className="font-tabular text-base font-semibold text-(--text-primary)">
+						{fmtRatePctOrDash(riskEvidence(overview).drawdown, 2)}
+					</span>
+					<span className="font-tabular text-sm text-(--text-tertiary)">
+						观测 {overview.realized_account_observation_days} 日
+						{overview.realized_drawdown_min_days != null && ` · 至少 ${overview.realized_drawdown_min_days} 日`}
+					</span>
+				</HairlineBandCell>
+			</HairlineBand>
+		</>
+	) : null;
+	const detailEvidence = overview ? (
+		<>
+			{/* V15 Horizontal Exposure Rulers (0%–50% with 30% limit tick & ADV liquidation days) */}
+			<RiskExposureRuler
+				title="申万一级行业暴露标尺"
+				items={overview.industry_exposures}
+				liquidityByIndustry={overview.liquidity_days_to_liquidate?.by_industry}
+				holdingsLiquidity={overview.liquidity_days_to_liquidate?.holdings}
+			/>
+			{overview.market_cap_exposures.length > 0 && (
+				<RiskExposureRuler
+					title="市值分层暴露（亿元 RMB 口径）"
+					items={overview.market_cap_exposures}
+					limitPct={60}
+					scaleMaxPct={100}
+				/>
+			)}
+
+			{/* Honest 120d Simulated Tail Risk Summary + Real FatTailHistogram */}
+			<RiskTailSection overview={overview} />
+
+			{stressShocks && stressShocks.length > 0 && (
+				<HairlineBand testId="risk-stress-summary" className="mt-auto grid-cols-1 sm:grid-cols-3">
+					{stressShocks.map((tier) => (
+						<HairlineBandCell key={tier.tier_id} label={tier.label}>
+							<strong className="font-tabular text-base">{fmtRatePctOrDash(tier.estimated_return_rate)}</strong>
+							<span className="font-tabular text-sm">¥{fmtRiskMoney(tier.estimated_pnl_cny)}</span>
+						</HairlineBandCell>
+					))}
+				</HairlineBand>
+			)}
+		</>
+	) : null;
 
 	const leftPane = (
 		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
@@ -555,20 +683,6 @@ export function RiskPage({
 				</div>
 			) : (
 				<>
-					{/* Honest Account State Ribbon */}
-					{(() => {
-						const stateMeta = ACCOUNT_STATE_COPY[overview.account_state];
-						return (
-							<div
-								data-testid="risk-account-state-banner"
-								data-account-state={overview.account_state}
-								className={`border-b px-4 py-2 text-xs ${stateMeta.tone}`}
-							>
-								<span className="font-semibold">{stateMeta.title}</span>
-								<span className="ml-2">{stateMeta.detail}</span>
-							</div>
-						);
-					})()}
 					{!isConsolidatedManual &&
 						effectiveAccountId &&
 						!plansReady &&
@@ -634,101 +748,6 @@ export function RiskPage({
 						</div>
 					)}
 
-					{/* Single Flat HairlineBand for Primary Account Figures */}
-					<HairlineBand className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-						<HairlineBandCell label="总权益">
-							<span className="font-tabular text-base font-semibold text-(--text-primary)">
-								{overview.account_state === "missing_account"
-									? "—"
-									: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="现金占比">
-							<span className="font-tabular text-base font-semibold text-(--text-primary)">
-								{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="持仓标的">
-							<span className="font-tabular text-base font-semibold text-(--text-primary)">
-								{overview.account_state === "missing_account" ? "—" : `${overview.position_count} 只`}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="Top-1 / Top-5">
-							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{noPositions
-									? "—"
-									: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="HHI 集中度">
-							<span className="font-tabular text-base font-semibold text-(--text-primary)">
-								{noPositions ? "—" : overview.hhi.toFixed(3)}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell
-							label={
-								<span>
-									历史最大回撤<span className="sr-only">（账户历史实绩最大回撤）</span>
-								</span>
-							}
-							testId="risk-realized-drawdown"
-						>
-							<span className="font-tabular text-base font-semibold text-(--text-primary)">
-								{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
-							</span>
-							<span className="font-tabular text-sm text-(--text-tertiary)">
-								观测 {overview.realized_account_observation_days} 日
-							</span>
-						</HairlineBandCell>
-					</HairlineBand>
-
-					{/* 4-Row Constraint Check Table (`● 当前 | ◇ 情景 | 约束 | 结论`) */}
-					<section aria-label="组合硬约束核查表" className="border-b border-(--border-subtle) px-4 py-3 text-sm">
-						<div className="mb-2 flex items-center justify-between gap-2">
-							<h2 className="ditto-sec-title text-(--text-primary)">核心风险约束核查</h2>
-							<span className="font-tabular text-(--text-tertiary)">● 当前 · ◇ 情景</span>
-						</div>
-						<table className="w-full border-collapse font-tabular">
-							<thead>
-								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
-									<th className="py-1.5 pr-2 text-left font-normal">约束维度</th>
-									<th className="px-2 py-1.5 font-normal">● 当前</th>
-									<th className="px-2 py-1.5 font-normal">◇ 情景</th>
-									<th className="px-2 py-1.5 font-normal">约束阈值</th>
-									<th className="py-1.5 pl-2 font-normal">结论</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-(--border-subtle)/60">
-								{constraintRows.map((row) => (
-									<tr key={row.id} className="text-right">
-										<td className="py-1.5 pr-2 text-left font-sans font-medium text-(--text-primary)">{row.label}</td>
-										<td className="px-2 py-1.5 text-(--text-primary)">{row.currentText}</td>
-										<td className="px-2 py-1.5 text-(--text-secondary)">{row.scenarioText}</td>
-										<td className="px-2 py-1.5 text-(--text-tertiary)">{row.limitText}</td>
-										<td className="py-1.5 pl-2 font-sans">
-											<span
-												className={
-													row.status === "breach"
-														? "font-semibold text-(--status-danger-fg)"
-														: row.status === "warn"
-															? "font-medium text-(--status-warn-fg)"
-															: row.status === "ok"
-																? "text-(--status-ok-fg)"
-																: "text-(--text-tertiary)"
-												}
-											>
-												{row.verdictText}
-											</span>
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</section>
-
-					{/* Honest 120d Simulated Tail Risk Summary + Real FatTailHistogram */}
-					<RiskTailSection overview={overview} />
-
 					{/* Same-Starting-Point Mutually Exclusive Execution Plan Comparison */}
 					{focusedPlan &&
 						!planConflict &&
@@ -738,15 +757,21 @@ export function RiskPage({
 							<section
 								aria-label="同一起点组合风险互斥对比"
 								data-testid="risk-same-origin-section"
-								className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-sm"
+								className="space-y-1.5 border-b border-(--border-subtle) px-4 py-2 text-sm"
 							>
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div>
 										<h2 className="ditto-sec-title text-(--text-primary)">
-											同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
+											<span data-testid="risk-focus" className="text-2xl font-semibold text-(--text-primary)">
+												{verifiedSignal
+													? `${verifiedSignal.name} ${verifiedSignal.ticker}`
+													: `证券待解析 #${focusedPlan.instrument_id}`}{" "}
+												· {focusedPlan.side === "buy" ? "买入" : "卖出"} {focusedPlan.planned_shares} 股
+											</span>
 										</h2>
 										<p className="font-tabular text-(--text-tertiary)">
-											同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
+											{focusedPlan.signal_date} · 计划 v{focusedPlan.plan_version} ·{" "}
+											{formatPlanProgressShort(focusedPlan.progress)}
 										</p>
 									</div>
 									<div className="flex flex-wrap items-center gap-1.5">
@@ -763,7 +788,8 @@ export function RiskPage({
 															: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
 													}`}
 												>
-													#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
+													{sourcePlanNames?.get(plan.plan_id)?.name ?? `#${plan.instrument_id}`} ·{" "}
+													{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股
 												</button>
 											))}
 									</div>
@@ -814,7 +840,9 @@ export function RiskPage({
 												</span>
 												<span>
 													压力测试：
-													{recomputedScenario?.status === "computed" || sameOrigin.stress_status !== "uncomputed"
+													{(recomputedScenario?.status === "computed" &&
+														recomputedScenario.scenario?.portfolio_beta != null) ||
+													sameOrigin.stress_status !== "uncomputed"
 														? "已重算"
 														: "未重算"}
 												</span>
@@ -822,9 +850,7 @@ export function RiskPage({
 										</div>
 
 										<div data-testid="risk-mutually-exclusive-compare" className="space-y-1.5">
-											<p className="text-(--text-tertiary)">
-												以下两情景共用同一起点，互斥不可相加（对比「仅做本笔」与「整笔做完」）：
-											</p>
+											<p className="text-(--text-tertiary)">仅做本笔与整笔做完互斥，起点相同，不可相加。</p>
 											<div className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle)/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
 												<div data-testid="risk-scenario-this-leg" className="space-y-1 py-2 pr-3 font-tabular">
 													<div className="font-sans font-semibold text-(--text-primary)">
@@ -834,14 +860,14 @@ export function RiskPage({
 														现金变动：
 														{sameOrigin.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
 														{fmtRiskMoney(sameOrigin.same_origin_comparison.this_leg_scenario.cash_delta)} · 后余额 ¥
-														{fmtRiskMoney(sameOrigin.same_origin_comparison.this_leg_scenario.ending_cash)}
+														<strong className="text-xl text-(--text-primary)">
+															{fmtRiskMoney(sameOrigin.same_origin_comparison.this_leg_scenario.ending_cash)}
+														</strong>
 													</div>
 													<div className="text-(--text-tertiary)">
-														行业拟占：
-														{(sameOrigin.same_origin_comparison.this_leg_scenario.industry_weight_after * 100).toFixed(
-															1,
-														)}
-														%
+														{sectorEvidence
+															? `${sectorEvidence.industry}拟占 ${(sameOrigin.same_origin_comparison.this_leg_scenario.industry_weight_after * 100).toFixed(1)}%`
+															: "行业权重待核"}
 													</div>
 												</div>
 												<div data-testid="risk-scenario-whole-plan" className="space-y-1 py-2 sm:pl-3 font-tabular">
@@ -852,14 +878,14 @@ export function RiskPage({
 														现金变动：
 														{sameOrigin.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
 														{fmtRiskMoney(sameOrigin.same_origin_comparison.whole_plan_scenario.cash_delta)} · 后余额 ¥
-														{fmtRiskMoney(sameOrigin.same_origin_comparison.whole_plan_scenario.ending_cash)}
+														<strong className="text-xl text-(--text-primary)">
+															{fmtRiskMoney(sameOrigin.same_origin_comparison.whole_plan_scenario.ending_cash)}
+														</strong>
 													</div>
 													<div className="text-(--text-tertiary)">
-														行业拟占：
-														{(
-															sameOrigin.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
-														).toFixed(1)}
-														%
+														{sectorEvidence
+															? `${sectorEvidence.industry}拟占 ${(sameOrigin.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100).toFixed(1)}%`
+															: "行业权重待核"}
 													</div>
 												</div>
 											</div>
@@ -869,22 +895,53 @@ export function RiskPage({
 							</section>
 						)}
 
-					{/* V15 Horizontal Exposure Rulers (0%–50% with 30% limit tick & ADV liquidation days) */}
-					<RiskExposureRuler
-						title="申万一级行业暴露标尺"
-						items={overview.industry_exposures}
-						liquidityByIndustry={overview.liquidity_days_to_liquidate?.by_industry}
-						holdingsLiquidity={overview.liquidity_days_to_liquidate?.holdings}
-					/>
-					{overview.market_cap_exposures.length > 0 && (
-						<RiskExposureRuler
-							title="市值分层暴露（亿元 RMB 口径）"
-							items={overview.market_cap_exposures}
-							limitPct={60}
-							scaleMaxPct={100}
-						/>
-					)}
+					{!showPlan && overviewFacts}
+					{/* 4-Row Constraint Check Table (`● 当前 | ◇ 情景 | 约束 | 结论`) */}
+					<section aria-label="组合硬约束核查表" className="border-b border-(--border-subtle) px-4 py-3 text-sm">
+						<div className="mb-2 flex items-center justify-between gap-2">
+							<h2 className="ditto-sec-title text-(--text-primary)">核心风险约束核查</h2>
+							<span className="font-tabular text-(--text-tertiary)">● 当前 · ◇ 情景</span>
+						</div>
+						<table className="w-full border-collapse font-tabular">
+							<thead>
+								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
+									<th className="py-1.5 pr-2 text-left font-normal">约束维度</th>
+									<th className="px-2 py-1.5 font-normal">● 当前</th>
+									<th className="px-2 py-1.5 font-normal">◇ 情景</th>
+									<th className="px-2 py-1.5 font-normal">约束阈值</th>
+									<th className="py-1.5 pl-2 font-normal">结论</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-(--border-subtle)/60">
+								{constraintRows.map((row) => (
+									<tr key={row.id} className="text-right">
+										<td className="py-1.5 pr-2 text-left font-sans font-medium text-(--text-primary)">{row.label}</td>
+										<td className="px-2 py-1.5 text-(--text-primary)">{row.currentText}</td>
+										<td className="px-2 py-1.5 text-(--text-secondary)">{row.scenarioText}</td>
+										<td className="px-2 py-1.5 text-(--text-tertiary)">{row.limitText}</td>
+										<td className="py-1.5 pl-2 font-sans">
+											<span
+												className={
+													row.status === "breach"
+														? "font-semibold text-(--status-danger-fg)"
+														: row.status === "warn"
+															? "font-medium text-(--status-warn-fg)"
+															: row.status === "ok"
+																? "text-(--status-ok-fg)"
+																: "text-(--text-tertiary)"
+												}
+											>
+												{row.verdictText}
+											</span>
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</section>
 
+					{showPlan && overviewFacts}
+					{!showPlan && detailEvidence}
 					{/* On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute */}
 					{!restored && overview.account_state !== "missing_account" && advancedOpen && (
 						<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
@@ -911,40 +968,6 @@ export function RiskPage({
 							</Suspense>
 						</div>
 					)}
-
-					{/* Bottom 3-Cell Macro Stress HairlineBand */}
-					<HairlineBand className="mt-auto grid-cols-1 sm:grid-cols-3">
-						<HairlineBandCell label="压力 · 沪深300 −5%">
-							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{mildShock ? fmtRatePctOrDash(mildShock.estimated_return_rate, 2) : "未重算"}
-							</span>
-							<span className="font-tabular text-xs text-(--text-tertiary)">
-								{mildShock
-									? `约 ¥${Math.round(mildShock.estimated_pnl_cny).toLocaleString("en-US")}`
-									: "点击高级试算重算"}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="压力 · 主仓行业 −10%">
-							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{moderateShock ? fmtRatePctOrDash(moderateShock.estimated_return_rate, 2) : "未重算"}
-							</span>
-							<span className="font-tabular text-xs text-(--text-tertiary)">
-								{moderateShock
-									? `约 ¥${Math.round(moderateShock.estimated_pnl_cny).toLocaleString("en-US")}`
-									: "温和/中度冲击"}
-							</span>
-						</HairlineBandCell>
-						<HairlineBandCell label="极端股灾 −20% / 尾部压力">
-							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{extremeShock ? fmtRatePctOrDash(extremeShock.estimated_return_rate, 2) : "未重算"}
-							</span>
-							<span className="font-tabular text-xs text-(--text-tertiary)">
-								{extremeShock
-									? `约 ¥${Math.round(extremeShock.estimated_pnl_cny).toLocaleString("en-US")}`
-									: "协方差模型估算"}
-							</span>
-						</HairlineBandCell>
-					</HairlineBand>
 				</>
 			)}
 		</div>
@@ -952,6 +975,12 @@ export function RiskPage({
 
 	const rightPane = overview ? (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
+			{showPlan && (
+				<>
+					<h2 className="ditto-sec-title px-4 pt-3">组合证据 · 现有持仓</h2>
+					{detailEvidence}
+				</>
+			)}
 			{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
 				<Suspense
 					fallback={

@@ -717,6 +717,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             for o in data["leave_one_out_cash_options"]
             if o["instrument_id"] == 603501
         )
+        assert data["buys_first_cash"] == -2310.0
+        assert will_opt["fixed_cash_delta"] == 32070.0
         assert will_opt["removable_shares"] == 400
         assert will_opt["cash_after_removing"] == pytest.approx(29760.0, abs=0.01)
         assert will_opt["is_shortfall"] is False

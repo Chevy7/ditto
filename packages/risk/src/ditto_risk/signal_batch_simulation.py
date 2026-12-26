@@ -113,6 +113,7 @@ class LeaveOneOutCashOption:
     name: str
     side: SignalSide
     fixed_confirmed_shares: int
+    fixed_cash_delta: float
     removable_shares: int
     can_remove: bool
     cash_delta_if_removed: float
@@ -192,6 +193,7 @@ class BatchSimulateResult:
     starting_cash: float
     cash_basis: CashBasis
     baseline_confirmed_cash: float
+    buys_first_cash: float
     full_batch_cash: float
     full_batch_is_shortfall: bool
     full_batch_shortfall_amount: float
@@ -369,7 +371,7 @@ def _compute_industry_exposures(
             ) + _signed_market_value(item.side, eff_remaining, plan_price)
 
     all_industries = sorted(
-        set(pre_values) | set(confirmed_deltas) | set(remaining_deltas)
+        set(pre_values) | {_normalize_industry(item.industry) for item in items}
     )
     limit_value = total_equity * max_industry_weight
     deltas: list[IndustryExposureDelta] = []
@@ -411,7 +413,7 @@ def _compute_leave_one_out_options(
     full_batch_cash: Decimal,
 ) -> tuple[LeaveOneOutCashOption, ...]:
     options: list[LeaveOneOutCashOption] = []
-    for item, (plan_price, _confirmed_price, _stop) in zip(
+    for item, (plan_price, confirmed_price, _stop) in zip(
         items, item_prices, strict=True
     ):
         removable = _effective_remaining_shares(item)
@@ -432,6 +434,11 @@ def _compute_leave_one_out_options(
                 name=item.name,
                 side=item.side,
                 fixed_confirmed_shares=item.confirmed_pending_shares,
+                fixed_cash_delta=_q_money(
+                    _signed_cash(
+                        item.side, item.confirmed_pending_shares, confirmed_price
+                    )
+                ),
                 removable_shares=removable,
                 can_remove=can_remove,
                 cash_delta_if_removed=_q_money(delta_if_removed),
@@ -457,7 +464,7 @@ def _compute_single_position_risks(
     ):
         eff_remaining = _effective_remaining_shares(item)
         unbooked = item.confirmed_pending_shares + eff_remaining
-        eval_shares = unbooked if unbooked > 0 else item.planned_shares
+        eval_shares = unbooked
         if unbooked > 0:
             weighted_notional = (
                 Decimal(item.confirmed_pending_shares) * confirmed_price
@@ -470,7 +477,12 @@ def _compute_single_position_risks(
         ind = _normalize_industry(item.industry)
         ind_exp = exposure_by_ind[ind]
 
-        if item.side == "buy" and stop_price is not None and eff_price > stop_price:
+        if (
+            unbooked
+            and item.side == "buy"
+            and stop_price is not None
+            and eff_price > stop_price
+        ):
             risk_1r_cny = Decimal(eval_shares) * (eff_price - stop_price)
             ratio = risk_1r_cny / total_equity
             exceeds_1r = risk_1r_cny > risk_budget_cny
@@ -562,7 +574,7 @@ def _build_same_origin_comparison(
             else plan_price
         )
     else:
-        leg_shares = focus.remaining_unconfirmed_shares
+        leg_shares = _effective_remaining_shares(focus)
         leg_price = plan_price
     leg_label = f"本笔 {leg_shares} 股"
 
@@ -648,29 +660,20 @@ def simulate_signal_batch(request: BatchSimulateInput) -> BatchSimulateResult:
     )
     item_prices = [_validate_item(item) for item in request.items]
 
-    confirmed_cash_delta = sum(
-        (
-            _signed_cash(item.side, item.confirmed_pending_shares, confirmed_price)
-            for item, (_pp, confirmed_price, _sp) in zip(
-                request.items, item_prices, strict=True
-            )
-            if item.confirmed_pending_shares > 0
-        ),
-        _ZERO,
-    )
-    remaining_cash_delta = sum(
-        (
-            _signed_cash(item.side, _effective_remaining_shares(item), plan_price)
-            for item, (plan_price, _cp, _sp) in zip(
-                request.items, item_prices, strict=True
-            )
-            if _effective_remaining_shares(item) > 0
-        ),
-        _ZERO,
-    )
-
-    baseline_confirmed_cash = starting_cash + confirmed_cash_delta
-    full_batch_cash = baseline_confirmed_cash + remaining_cash_delta
+    # The booked proceeds are in the ledger once. Pending sales belong only to
+    # the scenario. Even a confirmed sale cannot fund the buys-first test.
+    baseline_confirmed_cash = starting_cash
+    full_batch_cash = starting_cash
+    buys_first_cash = starting_cash
+    for item, (price, confirmed_price, _) in zip(
+        request.items, item_prices, strict=True
+    ):
+        fixed = _signed_cash(item.side, item.confirmed_pending_shares, confirmed_price)
+        unconfirmed = _signed_cash(item.side, _effective_remaining_shares(item), price)
+        baseline_confirmed_cash += fixed
+        full_batch_cash += fixed + unconfirmed
+        if item.side == "buy":
+            buys_first_cash += fixed + unconfirmed
     full_shortfall = full_batch_cash < _ZERO
 
     leave_one_out = _compute_leave_one_out_options(
@@ -721,6 +724,7 @@ def simulate_signal_batch(request: BatchSimulateInput) -> BatchSimulateResult:
             request.items, request.starting_cash_includes_booked
         ),
         baseline_confirmed_cash=_q_money(baseline_confirmed_cash),
+        buys_first_cash=_q_money(buys_first_cash),
         full_batch_cash=_q_money(full_batch_cash),
         full_batch_is_shortfall=full_shortfall,
         full_batch_shortfall_amount=(

@@ -202,13 +202,14 @@ describe("Reopening a dated signal", () => {
 				proposal: null,
 			},
 		];
-		expect(saveBasketReview(receipt, lines)).toBe(true);
-		expect(readBasketReview(receipt)).toEqual(lines);
+		expect(saveBasketReview(receipt, lines, "0")).toBe(true);
+		expect(readBasketReview(receipt)).toEqual({ lines, feePercent: "0" });
 		expect(readBasketReview({ ...receipt, accountId: "other" })).toBeNull();
 		expect(readBasketReview({ ...receipt, generation: 17 })).toBeNull();
 		const first = render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
 		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
 		expect(screen.queryByText("清除旧试算并重选")).toBeNull();
+		expect(screen.getByLabelText("指令预估费率百分比")).toHaveValue(0);
 		first.unmount();
 		await upsertSignalPlan({ ...plan, planned_shares: 500 });
 		render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
@@ -229,7 +230,7 @@ describe("Reopening a dated signal", () => {
 			excluded: false,
 		};
 		expect(saveBasketReview(receipt, [line])).toBe(true);
-		expect(readBasketReview(receipt)).toEqual([line]);
+		expect(readBasketReview(receipt)).toEqual({ lines: [line], feePercent: "0.03" });
 		for (const edited of [
 			{ ...line, proposal: { ...line.proposal, version: 1 } },
 			{ ...line, proposal: { ...line.proposal, stop: "NaN" } },
@@ -352,6 +353,9 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		});
 		expect(within(execPanel).getByTestId("plan-withdraw-confirm-btn")).toHaveTextContent("撤回本笔确认");
 
+		expect(within(execPanel).getByRole("heading", { name: /贵州茅台.*卖出.*已成交 400 股，待登记/ })).toBeVisible();
+		expect(execPanel).toHaveTextContent("仍可安排 300 股");
+		expect(execPanel).toHaveTextContent("不改账本");
 		// Keyboard muscle memory: confirmed checkbox -> 1x Tab executed_at -> 1x Tab primary "登记本笔卖出 400 股"
 		confirmCheckbox.focus();
 		expect(document.activeElement).toBe(confirmCheckbox);
@@ -504,9 +508,20 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.click(screen.getByTestId("signals-batch-compare-btn"));
 		const axis = await screen.findByTestId("shared-zero-cash-axis");
 		expect(axis).toBeInTheDocument();
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("勾选范围 · 贵州茅台卖出");
+		expect(axis).toHaveTextContent("全选执行后");
+		expect(axis).toHaveTextContent("仅计待登记");
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("暂不计入余 400 股");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
+
+		await user.click(screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ }));
+		const restore = await screen.findByRole("button", { name: /恢复贵州茅台未确认余量/ });
+		expect(restore).toHaveTextContent("已暂不计入 400 股");
+		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("按当前范围执行后");
+		await user.click(restore);
+		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("全选执行后");
 
 		// Open Veto Preview on BUY_SMIC_SIGNAL (NOT in batch -> mode="not_in_batch", batch cash delta = ¥0.00)
 		await user.click(screen.getByTestId("signal-veto-btn-sig-buy-smic"));

@@ -152,7 +152,7 @@ _STOCKS: tuple[tuple[int, str, str, str, str, str, str, float, float], ...] = (
         5.5e11,
         140.0,
     ),
-    (100006, "002475.SZ", "002475", "立讯精密", "SZSE", "main", "电子", 2.6e11, 38.0),
+    (100006, "603501.SH", "603501", "韦尔股份", "SSE", "main", "电子", 2.6e11, 38.0),
     (100007, "601398.SH", "601398", "工商银行", "SSE", "main", "银行", 1.8e12, 6.0),
     (
         100008,
@@ -778,6 +778,17 @@ def _seed_backtest_runs(
         meta_pool.close_all()
 
 
+# Each account starts with the same ledger. The browser performs confirmation
+# and booking so every pending/recorded amount has a real UI receipt.
+_CASH_ACCOUNTS = ("none", "pending300", "pending700", "booked300", "booked700")
+_CASH_ITEMS = (
+    ("sell", 100006, "603501.SH", "韦尔股份", 700, "106.90", "电子"),
+    ("smic", SMIC_ID, "688981.SH", "中芯国际", 1600, "96.45", "电子"),
+    ("catl", CATL_ID, "300750.SZ", "宁德时代", 300, "150.40", "电力设备"),
+    ("fund", CSI_300_ETF_ID, "510300.SH", "沪深300ETF", 9000, "6.212", "ETF"),
+)
+
+
 def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
     meta_pool = SQLitePool(str(state_root / "workstation/workstation.sqlite"))
     try:
@@ -979,6 +990,49 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                         has_recent_unlock_30d=False,
                         industry="电力设备",
                     ),
+                ),
+            )
+        )
+        sig_store.save_package(
+            EodSignalPackage(
+                package_id="pkg-n3-cash",
+                strategy_id="strat-n3-alpha",
+                strategy_version=1,
+                strategy_name="V15 核心质量动量策略",
+                signal_date=D_DAY2,
+                intended_trade_date=D_DAY2,
+                data_lineage_summary=EodDataLineageSummary(
+                    aligned_business_date=D_START,
+                    max_lake_generation_id=0,
+                    referenced_dataset_count=1,
+                ),
+                spec_hash="n3-alpha-v1-hash",
+                created_at=now,
+                items=tuple(
+                    EodSignalItem(
+                        signal_id=f"cash-{sid}",
+                        instrument_id=iid,
+                        ticker=ticker,
+                        name=name,
+                        direction="sell" if sid == "sell" else "buy",
+                        target_weight=0.2,
+                        score=0.9,
+                        rank=rank,
+                        reference_price=float(price),
+                        is_one_word_limit=False,
+                        is_suspended=False,
+                        has_recent_unlock_30d=False,
+                        industry=industry,
+                    )
+                    for rank, (
+                        sid,
+                        iid,
+                        ticker,
+                        name,
+                        _shares,
+                        price,
+                        industry,
+                    ) in enumerate(_CASH_ITEMS, start=1)
                 ),
             )
         )
@@ -1195,6 +1249,41 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
             )
         )
 
+        for state in _CASH_ACCOUNTS:
+            cash_account = AccountDefinition(
+                account_id=f"manual-n3-zz-{state}",
+                kind=AccountKind.MANUAL,
+                name=f"四笔比较 {state}",
+                currency="CNY",
+                opened_at=datetime(2026, 5, 28, tzinfo=UTC),
+            )
+            journal.create_account(cash_account)
+            journal.append(
+                _make_event(
+                    cash_account,
+                    f"cash-{state}-start",
+                    AccountEventType.OPENING_CASH,
+                    D_PRIOR,
+                    gross_amount=Decimal("327868.00"),
+                    net_cash=Decimal("327868.00"),
+                    note="期初资金",
+                )
+            )
+            journal.append(
+                _make_event(
+                    cash_account,
+                    f"cash-{state}-position",
+                    AccountEventType.BUY,
+                    D_START,
+                    instrument_id=InstrumentId(100006),
+                    quantity=Decimal("700"),
+                    price=Decimal("106.90"),
+                    gross_amount=Decimal("74830"),
+                    net_cash=Decimal("-74830"),
+                    executed_at="10:00:00",
+                    note="建仓韦尔",
+                )
+            )
         paper = AccountDefinition(
             account_id="paper-n3-review",
             kind=AccountKind.PAPER,
@@ -1265,6 +1354,32 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
     try:
         t_client = SQLiteClient(t_pool)
         plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)
+        for state in _CASH_ACCOUNTS:
+            for sid, iid, _ticker, _name, shares, px, _industry in _CASH_ITEMS:
+                plan_store.save_plan(
+                    SignalExecutionPlanRecord(
+                        plan_id=f"cash-{state}-{sid}",
+                        account_id=f"manual-n3-zz-{state}",
+                        strategy_id="strat-n3-alpha",
+                        signal_id=f"cash-{sid}",
+                        signal_date=D_DAY2.isoformat(),
+                        basis_close_date=D_START.isoformat(),
+                        earliest_executable_date=D_DAY2.isoformat(),
+                        instrument_id=iid,
+                        side="sell" if sid == "sell" else "buy",
+                        planned_shares=shares,
+                        plan_price=Decimal(px),
+                        stop_price=Decimal(px) - Decimal("0.01"),
+                        target_price=None,
+                        risk_1r=Decimal("0.01") * shares,
+                        plan_version=1,
+                        status="pending",
+                        confirmed_pending=None,
+                        legs=(),
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
         for sid, iid, shares, price, stop in (
             ("sig-n3-etf", CSI_300_ETF_ID, 9000, "6.212", "6.100"),
             ("sig-n3-over", SMIC_ID, 200, "95.64", "70"),

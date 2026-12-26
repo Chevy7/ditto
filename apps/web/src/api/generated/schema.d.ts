@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 97d0ce9a5dacb9cec043d5ec97923d50716a0a0efbedaa429c3df0b7f9f2275d
+ * Schema SHA-256: dbadee1f1264fb5e312cc92caa8abd100f1d4e7ec1d7b98427efa6a3fd60a844
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7847,6 +7847,8 @@ export interface components {
             as_of_date: string | null;
             /** Baseline Confirmed Cash */
             baseline_confirmed_cash: number;
+            /** Buys First Cash */
+            buys_first_cash: number;
             cash_basis: components["schemas"]["CashBasisLiteral"];
             /** Conflict Count */
             conflict_count: number;
@@ -7926,6 +7928,19 @@ export interface components {
         BatchUpsertWatchlistRequest: {
             /** Items */
             items: components["schemas"]["BatchUpsertWatchlistItemRequest"][];
+        };
+        /** BenchmarkBetaResponse */
+        BenchmarkBetaResponse: {
+            /** Days */
+            days: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Min Days */
+            min_days: number;
+            /** Reason */
+            reason: ("missing_benchmark" | "insufficient_overlap" | "flat_benchmark") | null;
+            /** Value */
+            value: number | null;
         };
         /**
          * BenchmarkNavResponse
@@ -13142,6 +13157,8 @@ export interface components {
             instrument_ids: number[];
             /** Matrix */
             matrix: (number | null)[][];
+            /** Min Overlap Days */
+            min_overlap_days: number;
             /** Names */
             names: string[];
             /** Sample Days */
@@ -14245,6 +14262,8 @@ export interface components {
             cash_after_removing: number;
             /** Cash Delta If Removed */
             cash_delta_if_removed: number;
+            /** Fixed Cash Delta */
+            fixed_cash_delta: number;
             /** Fixed Confirmed Shares */
             fixed_confirmed_shares: number;
             /** Instrument Id */
@@ -17912,6 +17931,8 @@ export interface components {
             baseline_weights: {
                 [key: string]: number;
             };
+            /** Beta Samples */
+            beta_samples: components["schemas"]["BenchmarkBetaResponse"][];
             /**
              * Covariance Method Requested
              * @enum {string}
@@ -17922,6 +17943,8 @@ export interface components {
              * @enum {string}
              */
             covariance_method_used: "cne6_lite" | "ledoit_wolf" | "insufficient_history";
+            /** Covariance Min Days */
+            covariance_min_days: number;
             /** Delta Annualized Volatility Rate */
             delta_annualized_volatility_rate: number | null;
             /** Delta Var 95 Daily Rate */
@@ -19890,7 +19913,7 @@ export interface components {
             /** Gross Exposure Ratio */
             gross_exposure_ratio: number;
             /** Portfolio Beta */
-            portfolio_beta: number;
+            portfolio_beta: number | null;
             /** Stress Shocks */
             stress_shocks: components["schemas"]["MacroStressShockTierResponse"][];
             /** Var 95 Daily Rate */
@@ -20682,6 +20705,8 @@ export interface components {
          * @description Explicitly labeled 120d current-holdings back-projected risk simulation.
          */
         SimulatedHoldingsRiskResponse: {
+            /** Adjustment Min Days */
+            adjustment_min_days: number;
             /** Annualized Volatility Rate */
             annualized_volatility_rate: number | null;
             /** Cornish Fisher Var 95 Rate */
@@ -20699,6 +20724,10 @@ export interface components {
             label: string;
             /** Max Drawdown Rate */
             max_drawdown_rate: number | null;
+            /** Min Days */
+            min_days: number;
+            /** Moments Min Days */
+            moments_min_days: number;
             /** Return Excess Kurtosis */
             return_excess_kurtosis?: number | null;
             /** Return Skewness */

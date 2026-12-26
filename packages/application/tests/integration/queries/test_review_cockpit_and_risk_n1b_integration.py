@@ -1177,6 +1177,12 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
         assert ov_ready_before.realized_account_max_drawdown_rate is None
         assert ov_ready_before.realized_account_observation_days < 20
         assert ov_ready_before.realized_drawdown_min_days == 20
+        simulated = ov_ready_before.current_holdings_simulated_120d_risk
+        assert (
+            simulated.min_days,
+            simulated.moments_min_days,
+            simulated.adjustment_min_days,
+        ) == (2, 4, 20)
         assert (
             ov_ready_before.current_holdings_simulated_120d_risk.max_drawdown_rate
             == pytest.approx(-0.25, abs=0.0005)

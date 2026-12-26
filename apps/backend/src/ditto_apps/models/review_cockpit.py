@@ -547,6 +547,9 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
     daily_return_rates: tuple[float, ...] = ()
+    min_days: int
+    moments_min_days: int
+    adjustment_min_days: int
 
 
 class FactorCrowdingAlertResponse(BaseModel):
@@ -589,6 +592,7 @@ class HoldingsCorrelationMatrixResponse(BaseModel):
     names: tuple[str, ...]
     matrix: tuple[tuple[float | None, ...], ...]
     top_pairs: tuple[CorrelatedPairResponse, ...]
+    min_overlap_days: int
 
 
 class HoldingLiquidityItemResponse(BaseModel):
@@ -653,7 +657,7 @@ class ScenarioCovarianceRiskResponse(BaseModel):
     daily_volatility_rate: float
     annualized_volatility_rate: float
     var_95_daily_rate: float
-    portfolio_beta: float
+    portfolio_beta: float | None
     stress_shocks: tuple[MacroStressShockTierResponse, ...]
 
 
@@ -684,6 +688,18 @@ class PortfolioRiskScenarioRecomputeRequest(BaseModel):
     covariance_method: Literal["cne6_lite", "ledoit_wolf"] = "cne6_lite"
 
 
+class BenchmarkBetaResponse(BaseModel):
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    days: int
+    value: float | None
+    reason: (
+        Literal["missing_benchmark", "insufficient_overlap", "flat_benchmark"] | None
+    )
+    min_days: int
+
+
 class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     """On-demand custom scenario 95% covariance VaR & 3-tier macro stress output."""
 
@@ -704,6 +720,8 @@ class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     scenario_weights: dict[str, float]
     baseline: ScenarioCovarianceRiskResponse | None
     scenario: ScenarioCovarianceRiskResponse | None
+    beta_samples: tuple[BenchmarkBetaResponse, ...]
+    covariance_min_days: int
     delta_var_95_daily_rate: float | None
     delta_annualized_volatility_rate: float | None
     scenario_liquidity: PortfolioLiquiditySummaryResponse | None

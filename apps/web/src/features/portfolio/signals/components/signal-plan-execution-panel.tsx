@@ -673,27 +673,46 @@ export function SignalPlanExecutionPanel({
 	};
 	const riskLabel = plan ? "组合风险同一起点对比" : "独立风险试算（无计划）";
 	const linkStyle =
-		"inline-flex items-center gap-1 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)";
+		"col-start-2 row-start-1 inline-flex items-center gap-1 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)";
 	return (
 		<section
 			aria-label="分批执行计划与守恒控制"
 			data-testid="signal-plan-execution-panel"
-			className="space-y-3 bg-(--surface-canvas) p-4 text-xs"
+			className="space-y-2 bg-(--surface-canvas) px-4 py-3 text-sm"
 		>
-			{/* Header with Tri-state glyph, current remaining headline & Risk comparison entry */}
-			<div className="flex flex-wrap items-start justify-between gap-2 border-b border-(--border-subtle) pb-2.5">
-				<div className="space-y-1">
-					<div className="flex flex-wrap items-center gap-2">
-						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
-						<h2 className="text-xl font-semibold leading-tight text-(--text-primary)">
-							{signal.ticker} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
-						</h2>
-					</div>
-					<p className="font-data text-xs text-(--text-secondary)">
-						{plan && `依据 ${plan.basis_close_date} 收盘 · `}信号 {signal.signal_date} · 最早执行{" "}
-						{plan?.earliest_executable_date ?? signal.intended_trade_date} · {progressText}
-					</p>
-				</div>
+			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-2">
+				<h2 className="contents">
+					<span className="flex items-center gap-2 text-sm font-medium text-(--text-primary)">
+						<TriStateDecisionGlyph state={glyphState} label="单笔核对" />
+						<strong className="text-base">
+							{signal.name} · {sideLabel}
+						</strong>
+						<span className="font-tabular text-(--text-secondary)">{signal.ticker}</span>
+					</span>
+					<strong
+						data-testid="signal-quantity-headline"
+						className="col-span-2 row-start-2 font-tabular text-3xl leading-tight font-semibold text-(--text-primary)"
+					>
+						{hasConfirmedPending
+							? `已成交 ${confirmedPendingShares} 股，待登记`
+							: plan?.status === "vetoed" || signal.is_vetoed
+								? "已否决，暂停执行"
+								: plan?.stopped_remaining_shares
+									? `已登记 ${bookedShares} 股，余量已停止`
+									: bookedShares > 0
+										? remainingBeforeConfirm === 0
+											? `已全部登记 ${bookedShares} 股`
+											: `已登记 ${bookedShares} 股，当前剩余 ${remainingBeforeConfirm} 股`
+										: !plan
+											? "待建计划"
+											: `当前剩余 ${remainingBeforeConfirm} 股`}
+					</strong>
+				</h2>
+				<p className="col-span-2 row-start-3 text-sm text-(--text-secondary)">
+					{plan && `依据 ${plan.basis_close_date} 收盘 · `}信号 {signal.signal_date} · 最早执行{" "}
+					{plan?.earliest_executable_date ?? signal.intended_trade_date}
+					{bookedShares > 0 && <span> · {progressText}</span>}
+				</p>
 				{router ? (
 					<Link
 						to="/portfolio/risk"
@@ -768,7 +787,7 @@ export function SignalPlanExecutionPanel({
 				plannedShares={plannedShares}
 				bookedShares={bookedShares}
 				confirmedPendingShares={confirmedPendingShares}
-				draftShares={hasConfirmedPending ? 0 : draftSharesNum}
+				locked={signal.is_vetoed || plan?.status === "vetoed" || !!plan?.stopped_remaining_shares}
 			/>
 
 			{recordingWithoutAllocation && (
@@ -805,8 +824,10 @@ export function SignalPlanExecutionPanel({
 						className="min-h-4 font-data text-xs text-(--text-tertiary)"
 					>
 						{hasConfirmedPending
-							? `本笔确认 ${confirmedPendingShares} 股 · 若登记后还剩 ${remainingAfterConfirm} 股`
-							: `若登记本笔草稿后余 ${remainingAfterDraft} 股`}
+							? `本笔确认 ${confirmedPendingShares} 股 · 尚未入账`
+							: remainingBeforeConfirm === 0
+								? "无未确认余量"
+								: `仅预览 · 若登记本笔草稿后余 ${remainingAfterDraft} 股`}
 					</span>
 				</label>
 
@@ -886,7 +907,7 @@ export function SignalPlanExecutionPanel({
 				</div>
 			</div>
 
-			{/* V15 Fixed-Point 5-Column Comparison Table (原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整) */}
+			{/* Show only the independent comparison columns. */}
 			{plan && !hasConfirmedPending && side === "buy" && theoreticalStop != null && (
 				<div className="flex flex-wrap items-center gap-2 text-xs">
 					<label>
@@ -944,15 +965,16 @@ export function SignalPlanExecutionPanel({
 			)}
 			<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
 				<div className="overflow-x-auto">
-					<table className="w-full border-collapse font-tabular text-xs">
+					<table className="w-full border-collapse font-tabular text-sm">
 						<thead>
 							<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
 								<th className="py-1 pr-2 text-left font-normal">核对项</th>
 								<th className="px-1.5 py-1 font-normal">原计划</th>
-								<th className="px-1.5 py-1 font-normal">同价原量</th>
-								<th className="px-1.5 py-1 font-medium text-(--text-primary)">当前试算</th>
-								<th className="px-1.5 py-1 font-normal">较原计划</th>
-								<th className="py-1 pl-1.5 font-normal">本次调整</th>
+
+								<th className="px-1.5 py-1 font-medium text-(--text-primary)">
+									{hasConfirmedPending ? "成交待登记" : "当前试算"}
+								</th>
+								<th className="px-1.5 py-1 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-(--border-subtle)/60">
@@ -960,10 +982,9 @@ export function SignalPlanExecutionPanel({
 								<tr key={row.label} className="text-right">
 									<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
 									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
-									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.sameQty}</td>
+
 									<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
 									<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
-									<td className="py-1 pl-1.5 text-(--text-secondary)">{row.thisAdjustment}</td>
 								</tr>
 							))}
 						</tbody>
@@ -1090,7 +1111,7 @@ export function SignalPlanExecutionPanel({
 								disabled={isHistoricalReadOnly || busy}
 								onClick={() => withdrawMutation.mutate()}
 							>
-								撤回本笔确认
+								撤回本笔确认 · {signal.name.slice(0, 2)} {confirmedPendingShares} 股回到草稿，不改账本
 							</Button>
 						) : (
 							<>
@@ -1164,7 +1185,8 @@ export function SignalPlanExecutionPanel({
 							title={hasConfirmedPending ? "存在待登记确认腿，已锁定撤销旧笔" : undefined}
 							onClick={() => undoLastLegMutation.mutate()}
 						>
-							撤销第 {activeLegs.length} 笔登记
+							撤销第 {activeLegs.length} 笔登记 · 冲正{signal.name.slice(0, 2)}
+							{sideLabel} {activeLegs.at(-1)?.shares} 股
 						</Button>
 					)}
 				</div>

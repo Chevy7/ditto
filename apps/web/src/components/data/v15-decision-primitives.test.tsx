@@ -118,10 +118,29 @@ describe("V15 Shared Visual Primitives", () => {
 			expect(screen.getByText(/可用 ¥29,760/)).toBeInTheDocument();
 			expect(screen.getByText(/无可移除余量/)).toBeInTheDocument();
 
-			fireEvent.click(screen.getByRole("button", { name: "试算移除余量" }));
+			fireEvent.click(screen.getByRole("button", { name: /试算移除余量.*移除 700/ }));
 			expect(onRemove).toHaveBeenCalledTimes(1);
 		});
 
+		it("keeps cents, true zero and booked shares distinct from an unbooked confirmation", () => {
+			render(
+				<SharedZeroCashAxis
+					rows={[
+						{
+							id: "done",
+							label: "已登记",
+							cashAfter: 0,
+							canRemove: false,
+							fixedConfirmedShares: 0,
+							removableShares: 0,
+						},
+						{ id: "tiny", label: "一分", cashAfter: -0.01 },
+					]}
+				/>,
+			);
+			expect(screen.getByTestId("shared-zero-row-done")).not.toHaveTextContent("全部已确认");
+			expect(screen.getByTestId("shared-zero-row-tiny")).toHaveTextContent("缺口 ¥0.01");
+		});
 		it("renders empty message when no rows exist", () => {
 			render(<SharedZeroCashAxis rows={[]} />);
 			expect(screen.getByText(/暂无可比较/)).toBeInTheDocument();

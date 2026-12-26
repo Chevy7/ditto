@@ -354,6 +354,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 
 		let baselineConfirmedCash = startingCash;
 		let fullBatchCash = startingCash;
+		let buysFirst = startingCash;
 
 		for (const item of items) {
 			const side = item.side ?? "buy";
@@ -364,7 +365,9 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 				item.remaining_unconfirmed_shares ??
 				Math.max(0, (item.planned_shares ?? 0) - (item.booked_shares ?? 0) - confirmedShares);
 			baselineConfirmedCash += itemDelta(side, confirmedShares, confirmedPrice);
-			fullBatchCash += itemDelta(side, confirmedShares, confirmedPrice) + itemDelta(side, remainingShares, price);
+			const change = itemDelta(side, confirmedShares, confirmedPrice) + itemDelta(side, remainingShares, price);
+			fullBatchCash += change;
+			if (side === "buy") buysFirst += change;
 		}
 
 		const leaveOneOut = items.map((item) => {
@@ -384,6 +387,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 				name: item.name ?? "",
 				side,
 				fixed_confirmed_shares: confirmedShares,
+				fixed_cash_delta: itemDelta(side, confirmedShares, item.confirmed_pending_price ?? price),
 				removable_shares: removableShares,
 				can_remove: canRemove,
 				cash_delta_if_removed: Number(removedCashDelta.toFixed(2)),
@@ -518,6 +522,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			starting_cash: startingCash,
 			cash_basis: cashBasis,
 			baseline_confirmed_cash: Number(baselineConfirmedCash.toFixed(2)),
+			buys_first_cash: Number(buysFirst.toFixed(2)),
 			full_batch_cash: Number(fullBatchCash.toFixed(2)),
 			full_batch_is_shortfall: fullBatchCash < 0,
 			full_batch_shortfall_amount: fullBatchCash < 0 ? Number(Math.abs(fullBatchCash).toFixed(2)) : 0,

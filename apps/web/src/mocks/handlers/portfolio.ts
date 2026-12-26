@@ -1273,6 +1273,9 @@ export const portfolioHandlers: RequestHandler[] = [
 				realized_account_max_drawdown_rate: consolidated ? -0.039 : -0.042,
 				realized_account_observation_days: 60,
 				current_holdings_simulated_120d_risk: {
+					min_days: 2,
+					moments_min_days: 4,
+					adjustment_min_days: 20,
 					label: "120d_current_holdings_simulation",
 					window_days: 120,
 					sample_days: 120,
@@ -1291,6 +1294,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					],
 				},
 				correlation_matrix_120d: {
+					min_overlap_days: 5,
 					window_days: 120,
 					sample_days: 118,
 					instrument_ids: [1000001, 1000002, 1000003],
@@ -1465,6 +1469,8 @@ export const portfolioHandlers: RequestHandler[] = [
 				status: "computed",
 				covariance_method_requested: method,
 				covariance_method_used: method,
+				beta_samples: [],
+				covariance_min_days: 5,
 				window_days: body.window_days ?? 120,
 				sample_days: 118,
 				total_equity: 248_000,

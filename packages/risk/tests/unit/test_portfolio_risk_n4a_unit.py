@@ -9,9 +9,11 @@ import numpy as np
 import pytest
 from ditto_risk.portfolio_risk import (
     PositionLiquidityInput,
+    ScenarioCovarianceRiskSummary,
     compute_holdings_correlation_matrix,
     compute_liquidity_days_to_liquidate,
     compute_scenario_covariance_risk,
+    estimate_benchmark_betas,
 )
 
 
@@ -221,3 +223,64 @@ def test_scenario_covariance_risk_var95_diversification_and_3tier_stress_shocks(
     assert half_cash.stress_shocks[1].estimated_return_rate == pytest.approx(
         -0.06, abs=1e-4
     )
+
+
+def test_unavailable_benchmark_does_not_invent_beta_or_stress() -> None:
+    def evaluate(weights: list[float]) -> ScenarioCovarianceRiskSummary:
+        return compute_scenario_covariance_risk(
+            weights=weights,
+            covariance=np.eye(2) * 0.001,
+            total_equity=100_000,
+            asset_betas=[None, 0.0],
+        )
+
+    missing = evaluate([0.1, 0.2])
+    assert missing.var_95_daily_rate < 0
+    assert missing.portfolio_beta is None
+    assert not missing.stress_shocks
+    flat = evaluate([0.0, 0.2])
+    assert flat.portfolio_beta == 0.0
+    assert len(flat.stress_shocks) == 3
+
+
+def test_overlapping_correlation_windows_and_missing_price() -> None:
+    dates = _trading_days(date(2025, 1, 1), 140)
+    prices = [(d, 50.0 + (i % 5)) for i, d in enumerate(dates)]
+    corr = compute_holdings_correlation_matrix(
+        instruments=((1, "A", "A"), (2, "B", "B")),
+        adjusted_closes_by_instrument={1: prices[:-19], 2: prices[19:]},
+        window_days=120,
+    )
+    assert corr.sample_days == 120
+    assert corr.top_pairs[0].overlap_days == 101
+    assert corr.top_pairs[0].correlation == 1.0
+
+
+@pytest.mark.parametrize("count", [9, 10, 19, 20, 21])
+def test_benchmark_overlap_and_bounded_window(count: int) -> None:
+    dates = _trading_days(date(2024, 1, 1), count + 1)
+    series = [(d, 10.0 + i % 4) for i, d in enumerate(dates)]
+
+    def check(benchmark: list[tuple[date, float]]) -> None:
+        (sample,) = estimate_benchmark_betas(
+            instrument_ids=[1], closes={1: series}, benchmark=benchmark, window_days=20
+        )
+        assert sample.min_days == 10
+        if not benchmark:
+            assert sample.days == 0
+            assert sample.reason == "missing_benchmark"
+            assert sample.value is None
+        elif count < 10:
+            assert sample.reason == "insufficient_overlap"
+            assert sample.value is None
+        elif len({px for _, px in benchmark}) == 1:
+            assert sample.reason == "flat_benchmark"
+            assert sample.value is None
+        else:
+            assert sample.days == min(20, count)
+            assert sample.reason is None
+            assert sample.value == pytest.approx(1.0)
+
+    check([])
+    check([(day, 42.0) for day in dates])
+    check(series)
