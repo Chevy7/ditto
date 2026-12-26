@@ -376,12 +376,17 @@ export function StrategyListPage() {
 											</div>
 											<ul className="space-y-1.5 border-l border-(--border-subtle) pl-3">
 												{topicDrafts.map((draft) => {
-													const exclusionNote =
-														draft.validation_scope === "failed_only"
-															? "仅纳入方向校正后失效月（正例与零值不计入均值）"
-															: draft.requires_reevaluation
-																? "旧规则草稿 · 只读待重评"
-																: "全量纳入无剔除";
+													const manual = draft.origin_snapshot["validation_excluded_months"];
+													const exclusionNote = draft.requires_reevaluation
+														? "旧规则草稿 · 只读待重评"
+														: [
+																draft.validation_scope === "failed_only"
+																	? "仅纳入方向校正后失效月（正例与零值不计入均值）"
+																	: STUDY_SCOPE_LABELS[draft.validation_scope],
+																Array.isArray(manual) && manual.length ? `手动排除 ${manual.join("、")}` : null,
+															]
+																.filter(Boolean)
+																.join(" · ");
 													const primaryStrategyId = rows[0]?.strategy_id;
 													return (
 														<li

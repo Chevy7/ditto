@@ -1,3 +1,4 @@
+import type { SignalPlanDetailResponse } from "@/entities/account";
 import { QuantDecimal, simulatePreTrade1R } from "@/lib/quant-decimal";
 import type { PreOpenCheckItemResponse, TodaySignalRowResponse } from "../../api/signals";
 
@@ -17,6 +18,12 @@ export const DEFAULT_1R_CAPITAL = 250_000;
 export const DEFAULT_1R_RISK_PCT = 1.0;
 export const DEFAULT_1R_STOP_RATIO = 0.92;
 export const DEFAULT_1R_TARGET_RATIO = 1.18;
+
+export function wholeVetoBlock(plan: SignalPlanDetailResponse | null): string | null {
+	if (plan?.confirmed_pending) return "已有待登记成交腿，禁止整笔否决";
+	if ((plan?.progress.booked_shares ?? 0) > 0) return "已有登记成交，只能停止执行余量";
+	return null;
+}
 
 export const VETO_REASONS: readonly [
 	{ readonly code: string; readonly label: string },

@@ -44,6 +44,12 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly onSelectHorizon: (horizon: number) => void;
 	readonly scratchpad: readonly ScratchpadEntry[];
 	readonly onRestoreScratchpad: (entry: ScratchpadEntry) => void;
+	readonly excludedMonths: readonly string[];
+	readonly toggleExclusion: (month: string) => void;
+	readonly pinnedMonth: string | null;
+	readonly setPinnedMonth: (month: string | null) => void;
+	readonly diagnosticsTab: "primary" | "secondary";
+	readonly onDiagnosticsTabChange: (tab: "primary" | "secondary") => void;
 	readonly activeBottomTab: "scratchpad" | "cross-section" | "combiner";
 	readonly onBottomTabChange: (tab: "scratchpad" | "cross-section" | "combiner") => void;
 	readonly candidateFactors: readonly { readonly name: string; readonly expression: string }[];
@@ -65,6 +71,8 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly universeScope?: string | undefined;
 	readonly startDate?: string | undefined;
 	readonly endDate?: string | undefined;
+	readonly validationTarget?: string;
+	readonly onValidationTargetChange?: (target: string) => void;
 	readonly regimeHighlight?: string | null | undefined;
 	readonly onRegimeHighlightChange?: ((regime: string | null) => void) | undefined;
 	readonly observationMonth?: string | null | undefined;
@@ -118,6 +126,12 @@ export function FactorQuadrantDiagnostics({
 	onSelectHorizon,
 	scratchpad,
 	onRestoreScratchpad,
+	excludedMonths,
+	toggleExclusion,
+	pinnedMonth,
+	setPinnedMonth,
+	diagnosticsTab,
+	onDiagnosticsTabChange,
 	activeBottomTab,
 	onBottomTabChange,
 	candidateFactors,
@@ -136,6 +150,8 @@ export function FactorQuadrantDiagnostics({
 	universeScope = "csi800",
 	startDate = "2024-01-01",
 	endDate = "2026-10-15",
+	validationTarget = "急跌",
+	onValidationTargetChange,
 	regimeHighlight = null,
 	onRegimeHighlightChange,
 	observationMonth = null,
@@ -151,8 +167,8 @@ export function FactorQuadrantDiagnostics({
 	regimeDimension = "erp",
 	onRegimeDimensionChange,
 }: FactorQuadrantDiagnosticsProps) {
+	const [hoverMonth, setHoverMonth] = useState<string | null>(null);
 	const [crossSectionSide, setCrossSectionSide] = useState<"top" | "bottom">("top");
-	const [diagnosticsTab, setDiagnosticsTab] = useState<"primary" | "secondary">("primary");
 	const [activeHoldingKey, setActiveHoldingKey] = useState<string | null>(null);
 	const [compareScratchpadId, setCompareScratchpadId] = useState<string | null>(null);
 	const [combineMethod, setCombineMethod] = useState<CombineMethodParam>("icir_weighted");
@@ -224,11 +240,20 @@ export function FactorQuadrantDiagnostics({
 	}, [result.monthlyIc]);
 
 	// Quadrant ②: Q1..Q5 + Long-only Excess & Net Excess NAV
+	const monthEnds = useMemo(() => {
+		// The service computes each month from the last finite top-quantile NAV.
+		const prices = result.quantileNav["5"] ?? result.quantileNav["Q5"];
+		const ends = new Map<string, string>();
+		result.dates.forEach((date, index) => {
+			if (Number.isFinite(prices?.[index])) ends.set(date.slice(0, 7), date);
+		});
+		return ends;
+	}, [result.dates, result.quantileNav]);
 	const quantileChartSeries = useMemo<readonly CockpitSeriesSpec[]>(() => {
 		const times = result.dates.map(dateToUnix);
 		const specs: CockpitSeriesSpec[] = Object.entries(result.quantileNav).map(([key, values], index) => ({
 			id: `quantile-${key}`,
-			label: key,
+			label: /^\d+$/.test(key) ? `Q${key}` : key,
 			color: QUANTILE_COLORS[index % QUANTILE_COLORS.length] ?? QUANTILE_COLORS[0],
 			lineWidth: index === Object.keys(result.quantileNav).length - 1 ? 2 : 1,
 			bars: times.map((time, idx) => ({ time, close: values[idx] ?? null, volume: null })),
@@ -258,15 +283,14 @@ export function FactorQuadrantDiagnostics({
 		if (ablationActive && ablationResult && ablationResult.ablation.curve_points.length > 0) {
 			specs.push({
 				id: "q5-top2-ablated",
-				label: "压力 Q5（剔除最佳2月）",
+				label: "压力 Q5（去最佳两月）",
 				color: "var(--status-warn-fg)",
 				lineStyle: "dotted",
 				lineWidth: 2,
-				bars: ablationResult.ablation.curve_points.map((pt) => ({
-					time: dateToUnix(`${pt.month}-28`),
-					close: pt.ablated_q5_nav,
-					volume: null,
-				})),
+				bars: ablationResult.ablation.curve_points.flatMap((pt) => {
+					const end = monthEnds.get(pt.month);
+					return end ? [{ time: dateToUnix(end), close: pt.ablated_q5_nav, volume: null }] : [];
+				}),
 				format: (v) => v.toFixed(3),
 			});
 		}
@@ -274,6 +298,7 @@ export function FactorQuadrantDiagnostics({
 	}, [
 		ablationActive,
 		ablationResult,
+		monthEnds,
 		result.dates,
 		result.longOnlyExcessNav,
 		result.longOnlyNetExcessNav,
@@ -571,7 +596,7 @@ export function FactorQuadrantDiagnostics({
 					ariaLabel="因子诊断视图切换"
 					size="xs"
 					value={diagnosticsTab}
-					onValueChange={setDiagnosticsTab}
+					onValueChange={onDiagnosticsTabChange}
 					options={[
 						{ value: "primary", label: "核心核验", testId: "factor-view-tab-primary" },
 						{ value: "secondary", label: "回归与稳定性", testId: "factor-view-tab-secondary" },
@@ -611,7 +636,7 @@ export function FactorQuadrantDiagnostics({
 						<ChartCockpit
 							chartId="factor-lab-quantiles"
 							rangeId="factor-lab-shared"
-							ariaLabel="A 股分位净值与纯多头扣费净超额曲线"
+							ariaLabel={`${assetClass === "etf" ? "ETF" : "A 股"}分位净值与纯多头扣费净超额曲线`}
 							series={quantileChartSeries}
 							height={136}
 							showRightEndLabels
@@ -623,10 +648,14 @@ export function FactorQuadrantDiagnostics({
 						/>
 						{onObservationMonthChange && (
 							<FactorMonthlyIcSlider
+								onHoverMonth={setHoverMonth}
+								onPinMonth={setPinnedMonth}
 								monthlyIc={result.monthlyIc}
 								regimeNames={result.regimeIc.map((r) => r.regime)}
 								regimeHighlight={regimeHighlight}
 								observationMonth={observationMonth}
+								hoverMonth={hoverMonth}
+								pinnedMonth={pinnedMonth}
 								onObservationMonthChange={onObservationMonthChange}
 								autoFocusTargetMonth={autoFocusTargetMonth}
 							/>
@@ -676,8 +705,14 @@ export function FactorQuadrantDiagnostics({
 						onObservationMonthChange &&
 						onValidationScopeChange &&
 						onAblationChange &&
+						onValidationTargetChange &&
 						onOpenFalsifiedArchive ? (
 							<FactorResearchQuestionsPanel
+								monthEnds={monthEnds}
+								excludedMonths={excludedMonths}
+								toggleExclusion={toggleExclusion}
+								validationTarget={validationTarget}
+								onValidationTargetChange={onValidationTargetChange}
 								result={result}
 								presetKey={presetKey}
 								assetClass={assetClass}
@@ -687,6 +722,8 @@ export function FactorQuadrantDiagnostics({
 								regimeHighlight={regimeHighlight}
 								onRegimeHighlightChange={onRegimeHighlightChange}
 								observationMonth={observationMonth}
+								hoverMonth={hoverMonth}
+								pinnedMonth={pinnedMonth}
 								onObservationMonthChange={onObservationMonthChange}
 								validationScope={validationScope}
 								onValidationScopeChange={onValidationScopeChange}
@@ -798,8 +835,14 @@ export function FactorQuadrantDiagnostics({
 						onObservationMonthChange &&
 						onValidationScopeChange &&
 						onAblationChange &&
+						onValidationTargetChange &&
 						onOpenFalsifiedArchive && (
 							<FactorResearchQuestionsPanel
+								monthEnds={monthEnds}
+								excludedMonths={excludedMonths}
+								toggleExclusion={toggleExclusion}
+								validationTarget={validationTarget}
+								onValidationTargetChange={onValidationTargetChange}
 								result={result}
 								presetKey={presetKey}
 								assetClass={assetClass}
@@ -809,6 +852,8 @@ export function FactorQuadrantDiagnostics({
 								regimeHighlight={regimeHighlight}
 								onRegimeHighlightChange={onRegimeHighlightChange}
 								observationMonth={observationMonth}
+								hoverMonth={hoverMonth}
+								pinnedMonth={pinnedMonth}
 								onObservationMonthChange={onObservationMonthChange}
 								validationScope={validationScope}
 								onValidationScopeChange={onValidationScopeChange}
@@ -887,10 +932,14 @@ export function FactorQuadrantDiagnostics({
 
 							{onObservationMonthChange && (
 								<FactorMonthlyIcSlider
+									onHoverMonth={setHoverMonth}
+									onPinMonth={setPinnedMonth}
 									monthlyIc={result.monthlyIc}
 									regimeNames={result.regimeIc.map((r) => r.regime)}
 									regimeHighlight={regimeHighlight}
 									observationMonth={observationMonth}
+									hoverMonth={hoverMonth}
+									pinnedMonth={pinnedMonth}
 									onObservationMonthChange={onObservationMonthChange}
 									autoFocusTargetMonth={autoFocusTargetMonth}
 								/>
@@ -927,7 +976,7 @@ export function FactorQuadrantDiagnostics({
 							<ChartCockpit
 								chartId="factor-lab-quantiles"
 								rangeId="factor-lab-shared"
-								ariaLabel="A 股分位净值与纯多头扣费净超额曲线"
+								ariaLabel={`${assetClass === "etf" ? "ETF" : "A 股"}分位净值与纯多头扣费净超额曲线`}
 								series={quantileChartSeries}
 								height={280}
 								showRightEndLabels

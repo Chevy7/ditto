@@ -54,7 +54,9 @@ _REGIME_ALIASES: Final[Mapping[str, BenchmarkRegimeLabel]] = {
 }
 
 
-def normalize_regime_label(raw: str | None) -> BenchmarkRegimeLabel:
+def normalize_regime_label(
+    raw: str | None, *, exact: bool = False
+) -> BenchmarkRegimeLabel:
     """Normalize canonical or Chinese regime labels; unknown values fail closed."""
     if raw is None:
         return "undetermined"
@@ -64,6 +66,8 @@ def normalize_regime_label(raw: str | None) -> BenchmarkRegimeLabel:
     direct = _REGIME_ALIASES.get(cleaned.lower())
     if direct is not None:
         return direct
+    if exact:
+        return "undetermined"
     for token, canonical in (
         ("急跌", "crash"),
         ("修复", "recovery"),

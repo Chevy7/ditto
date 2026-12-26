@@ -163,6 +163,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 
 	it("toggles 3/3 vs 2/3 validation scope keeping positive month in-place and rendering 待对照 for null post_filter_ic", async () => {
 		const user = userEvent.setup();
+		let cloned = false;
 		let currentScope: "all_target_regime" | "failed_only" = "all_target_regime";
 
 		const makeDraft = (scope: "all_target_regime" | "failed_only") => ({
@@ -185,6 +186,10 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 			updated_at: "2026-09-30T15:30:00Z",
 			scope_evaluation: {
 				validation_scope: scope,
+				target_regime: "crash",
+				paired_post_filter_month_count: 1,
+				paired_ratio_label: scope === "failed_only" ? "1 / 2" : "1 / 3",
+				mean_ic_delta: 0.08,
 				total_count: 3,
 				included_count: scope === "failed_only" ? 2 : 3,
 				scope_ratio_label: scope === "failed_only" ? "仅验证失效月 2 / 3" : "全部急跌月 3 / 3",
@@ -221,8 +226,18 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 
 		server.use(
 			http.get("/api/v1/research/study-drafts", () =>
-				HttpResponse.json({ data: { drafts: [makeDraft(currentScope)] } }),
+				HttpResponse.json({
+					data: {
+						drafts: [makeDraft(currentScope), ...(cloned ? [{ ...makeDraft(currentScope), study_id: "copy-1" }] : [])],
+					},
+				}),
 			),
+			http.post("/api/v1/research/study-drafts", async ({ request }) => {
+				const payload = await request.json();
+				expect(payload).toMatchObject({ validation_scope: "failed_only" });
+				cloned = true;
+				return HttpResponse.json({ data: { ...makeDraft(currentScope), study_id: "copy-1" } }, { status: 201 });
+			}),
 			http.put("/api/v1/research/study-drafts/:studyId", async ({ request }) => {
 				const body = (await request.json()) as { validation_scope?: "all_target_regime" | "failed_only" };
 				if (body.validation_scope) currentScope = body.validation_scope;
@@ -236,6 +251,9 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(await screen.findByTestId("study-scope-row-2026-06")).toHaveTextContent("待对照");
 		expect(screen.getByTestId("study-scope-row-2026-06")).not.toHaveTextContent("0.000");
 
+		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("急跌月过滤后，IC 是否改善");
+		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("缺同月对照 2026-06、2026-09");
 		// Switch from 3/3 to 2/3
 		await user.click(screen.getByTestId("study-scope-toggle-failed_only"));
 
@@ -246,9 +264,15 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveTextContent("+0.100");
 		expect(screen.getByTestId("study-scope-ratio-badge")).toHaveTextContent("2 / 3");
 
+		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByTestId("study-scope-paired-badge")).toHaveTextContent("1 / 2");
+		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("同月配对 IC 变化 +0.080");
+		expect(screen.getByTestId("strategy-study-draft-panel")).not.toHaveTextContent("缺同月对照 2026-06、2026-09");
 		// Save as distinct draft identity
 		await user.click(screen.getByTestId("study-draft-save-new"));
 		await waitFor(() => {
+			expect(cloned).toBe(true);
+			expect(screen.getByTestId("study-draft-select")).toHaveValue("copy-1");
 			expect(screen.getByTestId("study-draft-save-new")).not.toBeDisabled();
 		});
 	});

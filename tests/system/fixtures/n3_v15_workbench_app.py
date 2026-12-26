@@ -1244,6 +1244,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 origin_snapshot_json=json.dumps(
                     {
                         "rule_version": "regime_rule_v1",
+                        "target_regime": "crash",
                         "monthly_observations": [
                             {
                                 "month": "2026-03",

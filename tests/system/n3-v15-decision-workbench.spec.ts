@@ -434,9 +434,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(replacement.getByTestId("plan-book-leg-btn")).toContainText("200 股");
 		await expect(replacement).toContainText("已登记 400 / 700 股");
 		await testInfo.attach("new-tab-reopened", { body: await replacement.screenshot(), contentType: "image/png" });
-		await replacement.getByTestId("plan-withdraw-confirm-btn").click();
-		await expect(replacement.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
-		await expect(replacement.getByTestId("plan-withdraw-confirm-btn")).toHaveCount(0);
+        const finalWithdrawal = second.waitForResponse(response => response.url().endsWith("/withdraw-confirm"));
+        await replacement.getByTestId("plan-withdraw-confirm-btn").click();
+        expect((await finalWithdrawal).status()).toBe(200);
+        await expect(replacement.getByTestId("plan-withdraw-confirm-btn")).toHaveCount(0);
+        await expect(replacement.getByTestId("plan-stop-remaining-btn")).toBeEnabled();
+        await expect(replacement).toContainText("已登记 400 / 700 股");
+        await expect(replacement.getByLabel("本笔成交股数")).toHaveValue("200");
+        await expect(replacement.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
+        await expect(second.getByTestId("signal-veto-btn-sig-n3-exit-700")).toHaveCount(0);
 		await second.close();
 	});
 
@@ -649,11 +655,48 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(Math.abs(runBoxLong!.y - runBoxShort!.y)).toBeLessThanOrEqual(1);
 		await dslInput.fill("ts_pct_change(eq.close, 5)");
 
+		const evaluated = page.waitForResponse(
+			(r) => r.url().endsWith("/research/factors/evaluate") && r.request().method() === "POST",
+		);
 		await runBtn.click();
+		const original = await evaluated;
+		expect(original.ok()).toBe(true);
+		expect(original.request().postDataJSON()).toMatchObject({ top_k: 20, cost_bps_one_way: 15 });
+		const monthly = (await original.json()).data.monthly_ic;
+		expect(monthly.length).toBeGreaterThan(2);
 		const icSlider = page.getByTestId("factor-monthly-ic-slider");
 		await expect(icSlider).toBeVisible({ timeout: 25_000 });
 
+		const size = page.viewportSize();
+		const originalTheme = await page.getByTestId("theme-pair-mist").getAttribute("aria-pressed") === "true" ? "mist" : "carbon";
+		for (const [width, height] of [[1366, 768], [1536, 864]] as const) {
+			await page.setViewportSize({ width, height });
+			for (const theme of ["mist", "carbon"]) {
+				await page.getByTestId(`theme-pair-${theme}`).click();
+				await expect(page.getByTestId(`theme-pair-${theme}`)).toHaveAttribute("aria-pressed", "true");
+				await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+				await expect(page.getByTestId("factor-collapsed-summary-bar")).toHaveCSS("height", "56px");
+				await expect(page.getByTestId("factor-save-study-draft")).toBeInViewport({ ratio: 1 });
+				await expect(page.getByTestId("factor-horizon-decay-zero-bars")).toBeInViewport({ ratio: 1 });
+				const tickHeights = await icSlider.locator("svg text").evaluateAll((nodes) =>
+					nodes.map((node) => node.getBoundingClientRect().height),
+				);
+				expect(tickHeights.length).toBeGreaterThan(1);
+				expect(Math.min(...tickHeights)).toBeGreaterThanOrEqual(11);
+				await test.info().attach(`lab-${width}-${theme}`, {
+					body: await page.screenshot({ animations: "disabled" }),
+					contentType: "image/png",
+				});
+			}
+		}
+		await page.getByTestId(`theme-pair-${originalTheme}`).click();
+		if (size) await page.setViewportSize(size);
+
 		// Decouple Axis 1 (Regime Highlight), Axis 2 (Observation Month), Axis 3 (Validation Scope)
+		const lastMonth = monthly.at(-1);
+		const lastKey = `${lastMonth.year}-${String(lastMonth.month).padStart(2, "0")}`;
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText(`末月预览 ${lastKey}`);
+		await expect(page.getByTestId("factor-research-questions")).toContainText(`末月预览 ${lastKey}`);
 		const initialMonthText = (await icSlider.getAttribute("aria-valuetext")) ?? "";
 		const regimeBtn = page.locator("[data-testid^='factor-axis-regime-']").nth(1);
 		await regimeBtn.click();
@@ -690,14 +733,84 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		// Top-2 concentration ablation toggle
 		const ablationBtn = page.getByTestId("factor-top2-ablation-toggle");
 		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
-		await ablationBtn.click();
-		await expect(ablationBtn).toContainText("恢复全样本");
-		await expect(page.getByTestId("factor-ablation-summary")).toContainText("pp");
+		const verifyPressure = async (source: typeof original) => {
+			const evaluation = (await source.json()).data;
+			const monthly = evaluation.monthly_ic;
+			expect(evaluation.holding_period).toBe(source.request().postDataJSON().holding_period);
+			expect(evaluation.expression).toBe(source.request().postDataJSON().expression);
+			const computed = page.waitForResponse(
+				(r) => r.url().endsWith("/research/factors/concentration-ablation") && r.request().method() === "POST",
+			);
+			await ablationBtn.click();
+			const pressure = await computed;
+			const payload = pressure.request().postDataJSON();
+			expect(payload.top_k).toBe(2);
+			expect(payload.expression).toBeUndefined();
+			expect(payload.monthly_points).toHaveLength(monthly.length);
+			const result = (await pressure.json()).data.ablation;
+            expect(monthly).toHaveLength(7);
+            expect([...result.ablated_months].sort()).toEqual(evaluation.holding_period===5 ? ["2025-12","2026-04"] : ["2025-12","2026-01"]);
+            expect(result.curve_points).toHaveLength(monthly.length);
+			let full = 1;
+			let stressed = 1;
+			for (const [index, point] of monthly.entries()) {
+				const month = `${point.year}-${String(point.month).padStart(2, "0")}`;
+				expect(payload.monthly_points[index]).toMatchObject({ month, q5_return: point.q5_return });
+				expect(point.q5_return).not.toBeNull();
+				const row = result.curve_points[index];
+				expect(row.month).toEqual(month);
+				full *= 1 + point.q5_return;
+				if (!result.ablated_months.includes(month)) stressed *= 1 + point.q5_return;
+				expect(row.full_q5_nav).toBeCloseTo(full, 7);
+				expect(row.ablated_q5_nav).toBeCloseTo(stressed, 7);
+			}
+			await test
+				.info()
+				.attach(`evaluated-months-${evaluation.holding_period}`, {
+					body: JSON.stringify({ input: source.request().postDataJSON(), monthly, payload, result }),
+					contentType: "application/json",
+				});
+			await expect(ablationBtn).toContainText("恢复全样本");
+			await expect(page.getByTestId("factor-ablation-summary")).toContainText("pp");
+			await test.info().attach(`pressure-${evaluation.holding_period}`, {
+				body: await page.screenshot(), contentType: "image/png",
+			});
+			return { monthly, result };
+		};
+		await verifyPressure(original);
 		await ablationBtn.click();
 		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
+		const nextEvaluation = page.waitForResponse(
+			(r) => r.url().endsWith("/research/factors/evaluate") && r.request().method() === "POST",
+		);
+		await page.getByTestId("factor-horizon-btn-20").click();
+		const changed = await nextEvaluation;
+		expect(changed.request().postDataJSON()).toEqual({ ...original.request().postDataJSON(), holding_period: 20 });
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText("H=20d");
+		await expect(page.getByTestId("factor-stale-inputs-badge")).toHaveCount(0);
+        const longer = await verifyPressure(changed);
+        await page.getByTestId("factor-axis-regime-上行").click();
+        await page.getByTestId("factor-axis-scope-full").click();
+        await icSlider.press("End");
+        await page.getByRole("button",{name:"固定 2026-05"}).click();
+        await icSlider.press("Home");
+        await page.getByRole("button",{name:"排除 2025-11 验证"}).click();
 
 		// Save study draft & archive falsified hypothesis
+		const study = page.waitForResponse(
+			(r) => r.url().endsWith("/research/study-drafts") && r.request().method() === "POST",
+		);
 		await page.getByTestId("factor-save-study-draft").click();
+		const saved = (await (await study).json()).data;
+		expect(saved.origin_snapshot.target_regime).toBe("急跌");
+        expect(saved.origin_snapshot.pinned_month).toBe("2026-05");
+        expect(saved.origin_snapshot.validation_excluded_months).toEqual(["2025-11"]);
+        expect(saved.regime_highlight).toBe("上行");
+        expect(saved.validation_scope).toBe("full");
+        expect(saved.cost_bps).toBe(15);
+		expect(saved.origin_snapshot.holding_period).toBe(20);
+		expect(saved.ablated_months).toEqual(longer.result.ablated_months);
+		expect(saved.origin_snapshot.monthly_observations).toHaveLength(longer.monthly.length);
 		await expect(page.getByTestId("factor-study-draft-receipt")).toBeVisible();
 
 		await page.getByTestId("factor-falsified-archive-trigger").click();
@@ -707,11 +820,52 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("factor-falsified-archive-panel")).toContainText("剔除极值月后年化显著缩水");
 		await page.keyboard.press("Escape");
 
-		// Cmd+K shorthand month search ("26-03") -> click result navigates directly to Factor Lab at 2026-03
+		const repeat = page.waitForResponse(
+			(r) => r.url().endsWith("/research/factors/concentration-ablation") && r.request().method() === "POST",
+		);
+		await page.goto(`${webOrigin}/research/factors?studyId=${encodeURIComponent(saved.study_id)}`);
+		const reopened = (await (await repeat).json()).data.ablation;
+		expect(reopened.curve_points).toEqual(longer.result.curve_points);
+		await expect(page.getByRole("region", { name: "保存的研究月表" })).toContainText("收益置零");
+
+        const verifySavedStudy = async (via: string) => {
+            const table=page.getByRole("region",{name:"保存的研究月表"});
+            await expect(table).toContainText("观察 2026-03 · 原固定 2026-05 · 高亮 上行");
+            await expect(table.locator("tbody tr")).toHaveCount(7);
+            await expect(page.getByTestId("saved-observation-2026-03").getByRole("button")).toBeFocused();
+            for(const [i,point] of longer.monthly.entries()) {
+                const curve=longer.result.curve_points[i];
+                const cells=table.getByTestId(`saved-observation-${curve.month}`).getByRole("cell");
+                await expect(cells.nth(1)).toContainText(point.regime_reason??"");
+                await expect(cells.nth(2)).toHaveText(`${point.mean_ic>0?"+":""}${point.mean_ic.toFixed(3)}`);
+                await expect(cells.nth(3)).toHaveText("待对照");
+                await expect(cells.nth(4)).toContainText(i===0?"已手动排除":"已纳入");
+                await expect(cells.nth(5)).toHaveText(longer.result.ablated_months.includes(curve.month)?"收益置零":"保留");
+                await expect(cells.nth(6)).toHaveText(`${curve.full_q5_nav.toFixed(8)} / ${curve.ablated_q5_nav.toFixed(8)}`);
+            }
+            await test.info().attach(`study-from-${via}`,{body:await page.screenshot(),contentType:"image/png"});
+            await test.info().attach(`study-from-${via}-rows`,{body:JSON.stringify({study:saved,rows:await table.locator("tbody tr").allTextContents()}),contentType:"application/json"});
+        };
+        await page.keyboard.press("ControlOrMeta+k");
+        await page.getByTestId("command-palette-input").fill("26-03");
+        await page.getByTestId(`command-item-study-${saved.study_id}-2026-03`).click();
+        await verifySavedStudy("search");
+        await page.goto(`${webOrigin}/research/strategies`);
+        await page.getByTestId(`study-bookmark-${saved.study_id}-2026-03`).click();
+        await verifySavedStudy("library");
+
+        // Cmd+K shorthand month search ("26-03") -> click result navigates directly to Factor Lab at 2026-03
 		await page.keyboard.press("ControlOrMeta+k");
 		await page.getByTestId("command-palette-input").fill("26-03");
 		await page.getByTestId("command-item-study-study-n3-crash-3of3-2026-03").click();
 		await expect(page).toHaveURL(/\/research\/factors\?.*month=2026-03/);
+
+		const savedMarch = page.getByTestId("saved-observation-2026-03");
+		await expect(savedMarch).toContainText("-0.062");
+		await expect(savedMarch.getByRole("button")).toBeFocused();
+		await test.info().attach("example-study-from-search", { body: await page.screenshot(), contentType: "image/png" });
+		await page.keyboard.press("ArrowRight");
+		await expect(page.getByTestId("saved-observation-2026-05")).toContainText("待对照");
 
 		// 2. Strategy Studio 3/3 vs 2/3 (本次未纳入 · 原读数为正 & 待对照) + Strategy Library topic grouping
 		await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=study-n3-crash-3of3`, {
@@ -736,6 +890,45 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			"href",
 			"/research/factors?month=2026-06&studyId=study-n3-crash-3of3",
 		);
+
+		await page.getByTestId("study-bookmark-study-n3-crash-3of3-2026-06").click();
+		const savedJune = page.getByTestId("saved-observation-2026-06");
+		await expect(savedJune).toContainText("+0.100");
+		await expect(savedJune).toContainText("本次未纳入");
+		await expect(savedJune.getByRole("button")).toBeFocused();
+		await test.info().attach("example-study-from-library", { body: await page.screenshot(), contentType: "image/png" });
+
+		// Isolated substitute for the index. Only the fixture's 11 named stocks have tradable data.
+		const pools = `${apiOrigin}/api/v1/markets/universes`;
+		const pool = { universe_id: "csi800", name: "中证 800 · 隔离样本" };
+		const ids = Array.from({length: 12}, (_, i) => 100001 + i).filter(id => id !== HALT_ID);
+		const create = await page.request.post(pools, { headers: API_HEADERS, data: pool });
+		expect(create.ok(), await create.text()).toBe(true);
+		const add = await page.request.put(`${pools}/${pool.universe_id}`, { headers: API_HEADERS,
+			data: { name: pool.name, effective_date: "2025-11-03", members: ids.map(String) } });
+		expect(add.ok(), await add.text()).toBe(true);
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.goto(`${webOrigin}/research/factors`, {waitUntil:"networkidle"});
+		await page.getByTestId("factor-asset-etf").click();
+		await page.getByTestId("factor-asset-stock").click();
+		await page.getByLabel("评估起始日").fill("2025-11-03");
+		await page.getByLabel("评估截止日").fill("2026-06-05");
+		await dslInput.fill("ts_pct_change(eq.close, 5)");
+		await page.getByTestId("factor-open-universe-drawer").click();
+		await page.getByRole("row").filter({hasText:pool.name}).getByRole("button",{name:"选用"}).click();
+		await expect(page.getByTestId("factor-open-universe-drawer")).toContainText(`${pool.name} (11)`);
+		const poolResponse = page.waitForResponse(r => r.url().endsWith("/research/factors/evaluate") && r.request().method()==="POST");
+		await runBtn.click();
+		const poolResult=await poolResponse;
+		expect(poolResult.ok()).toBe(true);
+		expect(poolResult.request().postDataJSON().instrument_ids.sort()).toEqual(ids);
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText(pool.name);
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toHaveCSS("height", "56px");
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText("末月预览");
+		await expect(page.getByTestId("factor-horizon-decay-zero-bars")).toBeInViewport({ ratio: 1 });
+		await expect(page.getByTestId("factor-save-study-draft")).toBeInViewport({ ratio: 1 });
+		await test.info().attach("isolated-csi800-selection", { body: await page.screenshot({animations:"disabled"}), contentType:"image/png" });
+		if (size) await page.setViewportSize(size);
 
 		// 3. Backtest First-Divergence-Day Separation + 4-item Cost Breakdown + Saved Comparison Evidence Reopen
 		await page.goto(`${webOrigin}/research/backtests`, { waitUntil: "networkidle" });

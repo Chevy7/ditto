@@ -583,7 +583,13 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			if (k === "oscillation" || k === "震荡") return "oscillation";
 			return "undetermined";
 		};
-		const parseRatioSuffix = (text: string): [number, number] => {
+		const parseRatioSuffix = (text: string, eligible: number): [number, number] => {
+			if (eligible === 0) {
+				expect(text).toMatch(/ —$/);
+				expect(text).not.toMatch(/\d+\s*\/\s*\d+/);
+				// Only the independent audit uses the two counts. No undefined ratio in the UI.
+				return [0, 0];
+			}
 			const m = /\((\d+)\s*\/\s*(\d+)\)/.exec(text);
 			if (!m?.[1] || !m?.[2]) {
 				throw new Error(`Expected (K/E) ratio suffix in button text: ${text}`);
@@ -641,7 +647,7 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			await expect(page.getByTestId("factor-undetermined-months-badge")).toHaveCount(0);
 		}
 		const allTargetBtn = page.getByTestId("factor-axis-scope-all_target_regime");
-		const [allNum, allDen] = parseRatioSuffix((await allTargetBtn.innerText()).trim());
+		const [allNum, allDen] = parseRatioSuffix((await allTargetBtn.innerText()).trim(), factorTargetIcs.length);
 		const factorAllHonesty = validateStudyScopeHonesty({
 			totalMonths: evalMonthly.length,
 			eligibleMonths: factorTargetIcs.length,
@@ -654,7 +660,7 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 
 		const failedBtn = page.getByTestId("factor-axis-scope-failed_only");
 		await failedBtn.click();
-		const [failNum, failDen] = parseRatioSuffix((await failedBtn.innerText()).trim());
+		const [failNum, failDen] = parseRatioSuffix((await failedBtn.innerText()).trim(), factorTargetIcs.length);
 		const factorFailHonesty = validateStudyScopeHonesty({
 			totalMonths: evalMonthly.length,
 			eligibleMonths: factorTargetIcs.length,
@@ -758,13 +764,14 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 				end_date: "2026-06-05",
 				cost_bps: 15,
 				question_type: "crash_breadth",
-				regime_highlight: "急跌",
+				regime_highlight: "上行",
 				validation_scope: "all_target_regime",
 				ablated_months: [],
 				observation_months: ["2026-03", "2026-05", "2026-06"],
 				active_month: "2026-06",
 				origin_snapshot: {
 					rule_version: "regime_rule_v1",
+					target_regime: "crash",
 					monthly_observations: [
 						{ month: "2026-02", raw_ic: 0.075, post_filter_ic: null, regime: "上行" },
 						{ month: "2026-03", raw_ic: -0.062, post_filter_ic: 0.018, regime: "急跌" },
@@ -778,7 +785,12 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		expect(mixedCreateRes.ok(), "mixed study draft created").toBe(true);
 		const mixedEnv: unknown = await mixedCreateRes.json();
 		if (!isRecord(mixedEnv)) throw new Error("Expected mixed study draft JSON object");
-		const mixedId = String(readRecord(mixedEnv, "data")["study_id"]);
+		const created = readRecord(mixedEnv, "data");
+		expect(created["regime_highlight"]).toBe("上行");
+		const mixedScope = readRecord(created, "scope_evaluation");
+		expect(mixedScope["target_regime"]).toBe("crash");
+		expect(mixedScope["coverage_ratio_label"]).toBe("3 / 5");
+		const mixedId = String(created["study_id"]);
 		await verifyStudyDraftHonesty(mixedId);
 
 		// F. /portfolio/review (!isComparable shows Brinson directly AND inner scroll ratio <= 1.30)

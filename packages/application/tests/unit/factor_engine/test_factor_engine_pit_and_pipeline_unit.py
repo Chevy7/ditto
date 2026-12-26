@@ -944,6 +944,17 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
         )
     )
     assert empty_eq.is_empty()
+    empty_study = FactorLabService(panel_builder=builder).evaluate(
+        FactorEvaluationRequest(
+            expression="eq.close",
+            clock=clock,
+            start_date=date(2025, 1, 6),
+            end_date=date(2025, 1, 20),
+            instrument_ids=(999_999,),
+            holding_period=20,
+        )
+    )
+    assert empty_study.diagnostics.holding_period == 20
 
     empty_etf = builder.build_panel(
         PanelBuildRequest(

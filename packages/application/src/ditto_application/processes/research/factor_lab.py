@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import Literal, Protocol
 
 from ditto_analysis.research.benchmark_regime import (
+    REGIME_RULE_VERSION,
     MonthlyBenchmarkRegime,
     classify_monthly_benchmark_regimes,
 )
@@ -274,6 +275,8 @@ class FactorLabApplicationService:
     visibility bounds and return dimensionless factor scores, IC metrics, and
     orthogonalized composite weights.
     """
+
+    regime_rule_version = REGIME_RULE_VERSION
 
     def __init__(
         self,

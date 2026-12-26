@@ -10,13 +10,13 @@
 
 ## 一、当前活跃主线
 
-**Frontier**　[local-233 执行清单](tickets/local-233.md#implementation-decisions) 已认领 M1。首批从 06-05 盘前信号进入风险的双时相余额与 06-04 依据日开始。M3 七个月研究对照可并行准备。
+**Frontier**　[local-233 执行清单](tickets/local-233.md#implementation-decisions) 已完成 M1 计划与账本核对（#171）。M3 复验月点、验证与压力范围，M2 接续核对风险与四种离线文件。
 
 上一轮工程在 `78caa5f52` 完成首次切版，`local-231`、`local-232` 合入后于 `040062d10` 完成热切版。两次历史结果均保留。本轮按候选身份另验，父票承接正式切版核对、连续 5 + 20 个交易日、跟跑期恢复及 5 人首见。`v0.1.0` Tag 继续暂缓，留待维护者裁决。
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-233](tickets/local-233.md) | **V15 的 100 分计划与日用决策复验**。39 条故事，34 项复评与 5 项验收交接。 | `ready-for-agent` · Codex 实施 M1 | 无阻塞。M1–M8 分批交付，M9 复核同一候选并向父票交接。 |
+| [local-233](tickets/local-233.md) | **V15 的 100 分计划与日用决策复验**。39 条故事，34 项复评与 5 项验收交接。 | `ready-for-agent` · M1 已合入，M3、M2 实施中 | 无阻塞。M1–M8 分批交付，M9 复核同一候选并向父票交接。 |
 | [local-235](tickets/local-235.md) | **全局技能、性能判断与 Ditto 零自建宿主回调** | `ready-for-human` · 个人配置已切换 | [实测与交接](tickets/local-235.md#本批实测)记录 Git 和宿主结果。ZCode、Antigravity 新会话行为未验。 |
 | [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。保留原 42 条故事、27 步、5 个 PR 及 R/T/F 原题。 | `ready-for-human` · C1–C5 工程已完成，真人待验 | 可准备跟跑与首见。新候选正式验收待 `local-233` 交接及获授权的正式切版核对。 |
 | `local-232` | **Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-232.md`） | `F1`（PR #166 `8641f4811`）、`F2`（PR #167 `b120ea5ab`）、`F3`（PR #168 `040062d10`）完成并核销。 |

@@ -59,6 +59,10 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await page.getByTestId("factor-eval-run").click();
 		await expect(page.getByTestId("factor-quadrant-diagnostics")).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toBeVisible();
+		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText("ETF 池");
+		await expect(page.getByTestId("factor-save-study-draft")).toBeInViewport({ ratio: 1 });
+		await expect(page.getByTestId("factor-horizon-decay-zero-bars")).toBeInViewport({ ratio: 1 });
+		await test.info().attach("etf-evaluation", { body: await page.screenshot(), contentType: "image/png" });
 		await page.getByTestId("factor-view-tab-secondary").click();
 
 		// Isolated statistics diverging palette invariant across CN/Intl toggle + real Lake v2 evaluation rows

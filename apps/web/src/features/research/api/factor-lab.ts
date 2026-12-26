@@ -188,6 +188,7 @@ export type RollingRidgeFold = {
 	readonly weights: Readonly<Record<string, number>>;
 };
 
+export const EVALUATION_COST_BPS = 15;
 export type FactorEvaluateResult = {
 	readonly expression: string;
 	readonly dependencies: readonly string[];
@@ -366,7 +367,7 @@ export async function evaluateFactorExpression(
 			holding_period: input.holdingPeriod,
 			n_quantiles: input.nQuantiles ?? 5,
 			rolling_ir_window: input.rollingIrWindow ?? 60,
-			cost_bps_one_way: input.costBpsOneWay ?? 15,
+			cost_bps_one_way: input.costBpsOneWay ?? EVALUATION_COST_BPS,
 			top_k: input.topK ?? 20,
 			regime_dimension: input.regimeDimension ?? "erp",
 			ridge_alphas: [0.1, 1.0, 10.0, 100.0],
@@ -381,6 +382,12 @@ export async function evaluateFactorExpression(
 		timeoutMs: LONG_API_TIMEOUT_MS,
 		...(signal ? { signal } : {}),
 	});
+
+	// With next-open entry the engine can promote one requested day to two sessions.
+	const validPeriod =
+		dto.holding_period === input.holdingPeriod || (input.holdingPeriod === 1 && dto.holding_period === 2);
+	if (!validPeriod || dto.expression?.trim() !== input.expression.trim())
+		throw new Error("评估回执的公式或持有期不符，请重新评估");
 
 	return {
 		expression: dto.expression,

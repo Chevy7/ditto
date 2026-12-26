@@ -153,7 +153,9 @@ async def evaluate_factor_expression(
                 mean_ic=m.mean_ic,
                 days=m.days,
                 benchmark_code=reg.benchmark_code if reg is not None else bench_code,
-                rule_version=reg.rule_version if reg is not None else None,
+                rule_version=reg.rule_version
+                if reg is not None
+                else service.regime_rule_version,
                 regime=reg.regime if reg is not None else "undetermined",
                 regime_reason=(
                     reg.regime_reason

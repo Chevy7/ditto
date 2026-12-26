@@ -8,6 +8,7 @@ import {
 	type ConcentrationAblationResponse,
 	PrivateResearchNotesPanel,
 	type StudyValidationScopeLiteral,
+	toDisplayRegime,
 	useQueryClockStore,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
@@ -56,6 +57,7 @@ import {
 	type ScratchpadEntry,
 	saveStrategyBlock2Draft,
 } from "./scratchpad-storage";
+import { StudyMonthTable } from "./study-month-table";
 
 export interface FactorLabPageProps {
 	readonly initialFactor?: string;
@@ -98,10 +100,10 @@ export function FactorLabPage({
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
 	const initialResume = useMemo<FactorResumeContext | null>(() => {
-		if (!resumeFromRecent || initialFactor || initialPreset) return null;
+		if (!resumeFromRecent || initialFactor || initialPreset || initialStudyId) return null;
 		const snapshot = readRecentResearchSnapshot();
 		return snapshot?.kind === "factor" ? (snapshot.factorResumeContext ?? null) : null;
-	}, [initialFactor, initialPreset, resumeFromRecent]);
+	}, [initialFactor, initialPreset, initialStudyId, resumeFromRecent]);
 
 	const factorDraftScope = useMemo(
 		() => ({
@@ -187,6 +189,7 @@ export function FactorLabPage({
 	);
 	const [regimeDimension, setRegimeDimension] = useState<MacroRegimeDimensionParam>("erp");
 
+	const [pendingUniverse, setPendingUniverse] = useState<string | null>(null);
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
 	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
@@ -198,6 +201,13 @@ export function FactorLabPage({
 	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
 
 	// Stage N3C strictly decoupled 3-axis research state (changing one NEVER resets the other two)
+	const [validationTarget, setValidationTarget] = useState("急跌");
+	const [excludedMonths, setExcludedMonths] = useState<readonly string[]>([]);
+	const toggleExclusion = (month: string) =>
+		setExcludedMonths((old) => (old.includes(month) ? old.filter((item) => item !== month) : [...old, month]));
+	const [pinnedMonth, setPinnedMonth] = useState<string | null>(null);
+	const [diagnosticsTab, setDiagnosticsTab] = useState<"primary" | "secondary">("primary");
+	const [evaluationId, setEvaluationId] = useState(0);
 	const [regimeHighlight, setRegimeHighlight] = useState<string | null>(null);
 	const [observationMonth, setObservationMonth] = useState<string | null>(() => initialMonth ?? null);
 	const [validationScope, setValidationScope] = useState<StudyValidationScopeLiteral>("all_target_regime");
@@ -211,9 +221,28 @@ export function FactorLabPage({
 		studyHydratedRef.current = initialStudyId;
 		const draft = studyDraftQuery.data;
 		setExpression(draft.formula);
+		setSelectedUniverse(null);
+		const source = draft.universe_scope;
+		setPendingUniverse(source === "all_stock" || source === "all_etf" ? null : source);
 		if (isValidIsoCalendarDate(draft.start_date)) setStartDate(draft.start_date);
 		if (isValidIsoCalendarDate(draft.end_date)) setEndDate(draft.end_date);
 		setRegimeHighlight(draft.regime_highlight ?? null);
+		setEvalResult(null);
+		setDiagnosticsTab("primary");
+		setEditorExpanded(true);
+		abortRef.current?.abort();
+		abortRef.current = null;
+		const origin = draft.origin_snapshot;
+		const target = origin["target_regime"];
+		setValidationTarget(typeof target === "string" ? toDisplayRegime(target) : "急跌");
+		if (source === "all_stock" || source === "all_etf") setAssetClass(source === "all_stock" ? "stock" : "etf");
+		else if (origin["asset_class"] === "etf" || origin["asset_class"] === "stock") setAssetClass(origin["asset_class"]);
+		if (
+			typeof origin["holding_period"] === "number" &&
+			Number.isSafeInteger(origin["holding_period"]) &&
+			origin["holding_period"] > 0
+		)
+			setHoldingPeriod(origin["holding_period"]);
 		setValidationScope(draft.validation_scope);
 		setObservationMonth(initialMonth ?? draft.active_month ?? draft.observation_months.at(-1) ?? null);
 	}, [initialMonth, initialStudyId, studyDraftQuery.data]);
@@ -225,6 +254,7 @@ export function FactorLabPage({
 	}, [initialMonth]);
 
 	const [evalResult, setEvalResult] = useState<FactorEvaluateResult | null>(null);
+	const [showPoolIssue, setShowPoolIssue] = useState(false);
 	const [errorLocation, setErrorLocation] = useState<DslErrorLocation | null>(null);
 	const [correlationResult, setCorrelationResult] = useState<FactorCorrelationResult | null>(null);
 	const [correlationError, setCorrelationError] = useState<string | null>(null);
@@ -242,6 +272,14 @@ export function FactorLabPage({
 	const dictionaryQuery = useFactorSchemaDictionary();
 	const presetsQuery = useFactorPresets();
 	const universesQuery = useUniverses();
+	useEffect(() => {
+		if (!pendingUniverse) return;
+		const matched = universesQuery.data?.find((u) => u.universeId === pendingUniverse);
+		if (matched) {
+			setSelectedUniverse(matched);
+			setPendingUniverse(null);
+		}
+	}, [pendingUniverse, universesQuery.data]);
 	const evaluateMutation = useEvaluateFactorMutation();
 	const correlationMutation = useFactorCorrelationMutation();
 	const combineMutation = useFactorCombineMutation();
@@ -282,6 +320,13 @@ export function FactorLabPage({
 		readonly blockedReason: string | null;
 		readonly instrumentIds: readonly number[] | null;
 	} => {
+		if (initialStudyId && !studyDraftQuery.data)
+			return { blockedReason: "尚未取得指定草稿，无法按原条件评估", instrumentIds: null };
+		if (pendingUniverse)
+			return {
+				blockedReason: `原资产池 ${pendingUniverse} 尚未匹配，核对或重新选择资产池后再评估`,
+				instrumentIds: null,
+			};
 		if (!selectedUniverse) return { blockedReason: null, instrumentIds: null };
 		if (universeMembersQuery.isLoading) {
 			return {
@@ -291,19 +336,22 @@ export function FactorLabPage({
 		}
 		if (universeMembersQuery.isError) {
 			return {
-				blockedReason: `资产池「${selectedUniverse.name}」成员读取失败，已 fail-closed 拦截全市场评估。`,
+				blockedReason: `资产池「${selectedUniverse.name}」成员读取失败，请重试。`,
 				instrumentIds: null,
 			};
 		}
 		if (universeMemberIds.length === 0) {
 			return {
-				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
+				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只），请更换日期或资产池。`,
 				instrumentIds: null,
 			};
 		}
 		return { blockedReason: null, instrumentIds: universeMemberIds };
 	}, [
 		effectiveWindow.end,
+		initialStudyId,
+		studyDraftQuery.data,
+		pendingUniverse,
 		selectedUniverse,
 		universeMemberIds,
 		universeMembersQuery.isError,
@@ -323,13 +371,9 @@ export function FactorLabPage({
 				return;
 			}
 			const universeCheck = resolveUniverseConstraint();
+			setShowPoolIssue(Boolean(universeCheck.blockedReason));
 			if (universeCheck.blockedReason) {
-				setErrorLocation({
-					line: 1,
-					column: 1,
-					message: universeCheck.blockedReason,
-					lineText: expr.split("\n")[0] ?? "",
-				});
+				setErrorLocation(null);
 				return;
 			}
 			abortRef.current?.abort();
@@ -363,6 +407,12 @@ export function FactorLabPage({
 				{
 					onSuccess: (res) => {
 						if (abortRef.current !== controller) return;
+						setAblationActive(false);
+						setAblationResult(null);
+						setExcludedMonths([]);
+						setPinnedMonth(null);
+						setEvaluationId((id) => id + 1);
+						setLongFormulaExpanded(false);
 						setEvalResult(res);
 						setErrorLocation(null);
 						setLastEvalSignature(
@@ -450,14 +500,14 @@ export function FactorLabPage({
 
 	// Apply initialPreset once presets load
 	useEffect(() => {
-		if (!initialPreset || presetAppliedRef.current || !presetsQuery.data) return;
+		if (initialStudyId || !initialPreset || presetAppliedRef.current || !presetsQuery.data) return;
 		const matched = presetsQuery.data.find((p) => p.presetId === initialPreset);
 		if (!matched) return;
 		presetAppliedRef.current = true;
 		setExpression(matched.expression);
 		setAssetClass(matched.assetClass);
 		setHoldingPeriod(matched.holdingPeriod);
-	}, [initialPreset, presetsQuery.data]);
+	}, [initialStudyId, initialPreset, presetsQuery.data]);
 
 	useEffect(
 		() => () => {
@@ -601,6 +651,7 @@ export function FactorLabPage({
 		return count;
 	}, [mask]);
 
+	const poolIssue = showPoolIssue ? resolveUniverseConstraint().blockedReason : null;
 	return (
 		<div
 			data-testid="factor-lab-page"
@@ -642,7 +693,7 @@ export function FactorLabPage({
 					>
 						证伪档案库
 					</Button>
-					{evalResult && (
+					{evalResult && !evalInputsStale && (
 						<Button
 							type="button"
 							size="xs"
@@ -684,12 +735,34 @@ export function FactorLabPage({
 
 			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
 
+			{poolIssue && (
+				<p role="alert" data-testid="factor-pool-issue" className="px-4 py-1 text-sm text-(--status-warn-fg)">
+					{poolIssue}
+				</p>
+			)}
+			{pendingUniverse && !showPoolIssue && (
+				<p role="status" className="px-4 py-1 text-xs">
+					原资产池 {pendingUniverse} 尚未匹配。月表来自保存时的记录，重算请先核对资产池。
+				</p>
+			)}
+			{studyDraftQuery.data && !evalResult && (
+				<StudyMonthTable draft={studyDraftQuery.data} month={observationMonth} onMonth={setObservationMonth} />
+			)}
+			{initialStudyId && studyDraftQuery.isError && (
+				<p role="alert">
+					指定研究草稿读取失败，请从策略库重新核对。
+					<Button size="xs" type="button" onClick={() => void studyDraftQuery.refetch()}>
+						重试
+					</Button>
+				</p>
+			)}
 			{openResearchOpen && (
 				<div className="border-b border-(--border-subtle) px-4 py-3">
 					<FactorOpenResearchPanel
 						currentExpression={expression}
 						assetClass={assetClass}
-						evalResult={evalResult}
+						evalResult={evalInputsStale ? null : evalResult}
+						stale={evalInputsStale}
 						legacyScratchpad={scratchpad}
 						onLoadExpression={(expr, nextAsset) => {
 							setExpression(expr);
@@ -703,7 +776,7 @@ export function FactorLabPage({
 			{evalResult && !editorExpanded ? (
 				<div
 					data-testid="factor-collapsed-summary-bar"
-					className="flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden border-b border-(--border-subtle) bg-(--surface-canvas) px-4 text-sm"
+					className={`flex ${longFormulaExpanded ? "min-h-14 py-2" : "h-14 overflow-hidden"} shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 text-sm`}
 				>
 					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
 						<button
@@ -719,6 +792,9 @@ export function FactorLabPage({
 						<span className="text-xs text-(--text-secondary)">
 							{selectedUniverse ? selectedUniverse.name : assetClass === "etf" ? "ETF 池" : "A 股全市场"} ·{" "}
 							{effectiveWindow.start} ~ {effectiveWindow.end} · H={holdingPeriod}d
+							{!evalInputsStale &&
+								evalResult.holdingPeriod !== holdingPeriod &&
+								` · 实际 ${evalResult.holdingPeriod} 交易日`}
 						</span>
 						{evalInputsStale && (
 							<span
@@ -908,8 +984,21 @@ export function FactorLabPage({
 				</section>
 			)}
 
-			{evalResult ? (
+			{evalResult && evalInputsStale ? (
+				<p role="status" className="density-panel-padding text-sm text-(--text-secondary)">
+					评估条件已变化。重新评估后可查看月点、验证范围与压力结果。
+				</p>
+			) : evalResult ? (
 				<FactorQuadrantDiagnostics
+					key={evaluationId}
+					excludedMonths={excludedMonths}
+					toggleExclusion={toggleExclusion}
+					pinnedMonth={pinnedMonth}
+					setPinnedMonth={setPinnedMonth}
+					diagnosticsTab={diagnosticsTab}
+					onDiagnosticsTabChange={setDiagnosticsTab}
+					validationTarget={validationTarget}
+					onValidationTargetChange={setValidationTarget}
 					result={evalResult}
 					onSelectHorizon={(h) => {
 						setHoldingPeriod(h);
@@ -941,7 +1030,7 @@ export function FactorLabPage({
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
 					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
 					assetClass={assetClass}
-					universeScope={selectedUniverse?.universeId ?? "csi800"}
+					universeScope={selectedUniverse?.universeId ?? (assetClass === "etf" ? "all_etf" : "all_stock")}
 					startDate={effectiveWindow.start}
 					endDate={effectiveWindow.end}
 					regimeHighlight={regimeHighlight}
@@ -967,7 +1056,7 @@ export function FactorLabPage({
 						runEvaluation({ regimeDimension: nextDim });
 					}}
 				/>
-			) : (
+			) : initialStudyId ? null : (
 				<section
 					data-testid="factor-lab-empty-state"
 					className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
@@ -1012,7 +1101,9 @@ export function FactorLabPage({
 				open={falsifiedArchiveOpen}
 				onOpenChange={setFalsifiedArchiveOpen}
 				currentFormula={expression}
-				currentUniverse={selectedUniverse?.universeId ?? "csi800"}
+				currentUniverse={
+					selectedUniverse?.universeId ?? pendingUniverse ?? (assetClass === "etf" ? "all_etf" : "all_stock")
+				}
 			/>
 
 			<FactorUniverseDrawer
@@ -1021,6 +1112,7 @@ export function FactorLabPage({
 				selectedUniverseId={selectedUniverse?.universeId ?? null}
 				asOfDate={effectiveClockCutoff ?? effectiveWindow.end}
 				onSelectUniverse={(universe) => {
+					setPendingUniverse(null);
 					setSelectedUniverse(universe);
 				}}
 			/>

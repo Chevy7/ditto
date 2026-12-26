@@ -238,11 +238,11 @@ class SqliteResearchWorkspaceStore:
         return _row_to_study_draft(row) if row is not None else None
 
     def upsert_study_draft(
-        self, record: ResearchStudyDraftRecord
-    ) -> ResearchStudyDraftRecord:
-        """Insert or update one research study draft."""
+        self, record: ResearchStudyDraftRecord, *, create_only: bool = False
+    ) -> ResearchStudyDraftRecord | None:
+        """Return None if a create-only write would replace an existing draft."""
         try:
-            self._client.execute(
+            cur = self._client.execute(
                 """
                 INSERT INTO research_study_draft (
                     study_id, preset_key, formula, universe_scope,
@@ -268,6 +268,7 @@ class SqliteResearchWorkspaceStore:
                     checked_at = excluded.checked_at,
                     origin_snapshot_json = excluded.origin_snapshot_json,
                     updated_at = excluded.updated_at
+                WHERE NOT ?
                 """,
                 (
                     record.study_id,
@@ -287,6 +288,7 @@ class SqliteResearchWorkspaceStore:
                     record.checked_at,
                     record.origin_snapshot_json,
                     record.updated_at.isoformat(),
+                    create_only,
                 ),
             )
             self._client.commit()
@@ -295,7 +297,7 @@ class SqliteResearchWorkspaceStore:
             raise ResearchWorkspaceStorageError(
                 f"failed to upsert study draft {record.study_id}: {exc}"
             ) from exc
-        return record
+        return record if cur.rowcount else None
 
     def delete_study_draft(self, study_id: str) -> bool:
         """Delete one study draft; return True if removed."""

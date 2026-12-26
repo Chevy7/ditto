@@ -7,8 +7,10 @@ import {
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
+	toDisplayRegime,
 	updateStudyDraft,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { studyDraftsQueryOptions } from "../queries/strategy-queries";
 
 export interface StrategyStudyDraftPanelProps {
@@ -57,14 +59,15 @@ export function StrategyStudyDraftPanel({
 	useEffect(() => {
 		if (initialStudyId) {
 			setSelectedStudyId(initialStudyId);
+			setActiveMonth(initialMonth ?? null);
 		}
-	}, [initialStudyId]);
+	}, [initialStudyId, initialMonth]);
 
 	const activeDraft: ResearchStudyDraftResponse | null = useMemo(() => {
 		if (drafts.length === 0) return null;
 		if (selectedStudyId) {
 			const exact = drafts.find((d) => d.study_id === selectedStudyId);
-			if (exact) return exact;
+			return exact ?? null;
 		}
 		return drafts[0] ?? null;
 	}, [drafts, selectedStudyId]);
@@ -88,10 +91,11 @@ export function StrategyStudyDraftPanel({
 				end_date: activeDraft?.end_date ?? endDate,
 				cost_bps: activeDraft?.cost_bps ?? 0,
 				question_type: activeDraft?.question_type ?? "crash_breadth",
-				regime_highlight: activeDraft?.regime_highlight ?? "急跌",
+				regime_highlight: activeDraft?.regime_highlight ?? null,
 				validation_scope: scope,
 				ablated_months: activeDraft ? [...activeDraft.ablated_months] : [],
-				observation_months: activeDraft ? [...activeDraft.observation_months] : [],
+				observation_months:
+					activeDraft && activeDraft.observation_months.length <= 60 ? [...activeDraft.observation_months] : [],
 				active_month: activeMonth ?? activeDraft?.active_month ?? null,
 				...(activeDraft?.origin_snapshot ? { origin_snapshot: activeDraft.origin_snapshot } : {}),
 			}),
@@ -102,17 +106,29 @@ export function StrategyStudyDraftPanel({
 	});
 
 	const scopeEval = activeDraft?.scope_evaluation ?? null;
+	const missing =
+		scopeEval?.rows.filter((row) => row.included && (row.raw_ic == null || row.post_filter_ic == null)) ?? [];
+	const selectedMonth = activeMonth ?? activeDraft?.active_month;
+	const question = !scopeEval
+		? "研究草稿"
+		: scopeEval.validation_scope === "inversion_pair"
+			? "Q4 与 Q5 倒挂时，过滤是否有效？"
+			: scopeEval.validation_scope === "full"
+				? "全样本过滤后，IC 是否改善？"
+				: `${toDisplayRegime(scopeEval.target_regime)}月过滤后，IC 是否改善？`;
 
 	return (
 		<section
-			aria-label="因子课题研究草稿与 3/3 vs 2/3 验证范围对照"
+			aria-label="因子课题研究草稿与验证范围对照"
 			data-testid="strategy-study-draft-panel"
 			className="space-y-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
 		>
 			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 				<div className="space-y-0.5">
 					<div className="flex flex-wrap items-center gap-2">
-						<h2 className="text-sm font-semibold text-(--text-primary)">研究草稿验证范围对照（3 / 3 vs 2 / 3）</h2>
+						<h2 className="text-sm font-semibold text-(--text-primary)">
+							{question} · {activeDraft ? STUDY_SCOPE_LABELS[activeDraft.validation_scope] : "验证范围"}
+						</h2>
 						{activeDraft && (
 							<span
 								data-testid="study-scope-ratio-badge"
@@ -150,14 +166,18 @@ export function StrategyStudyDraftPanel({
 								data-testid="study-draft-reevaluation-badge"
 								className="rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs text-(--text-warning)"
 							>
-								旧规则无来源 · 只读待重评
+								验证条件待核 · 只读
 							</span>
 						)}
 					</div>
-					<p className="text-(--text-secondary)">
-						切为「仅验证失效月 2 / 3」时正例月保留在原行并标明「本次未纳入 · 原读数为正」；缺过滤后 IC
-						缺对照时显示「待对照」，不以零替代。
-					</p>
+					{scopeEval && (
+						<p className="text-(--text-secondary)">
+							{scopeEval.paired_post_filter_month_count > 0 && scopeEval.mean_ic_delta != null
+								? `同月配对 IC 变化 ${formatSignedIc(scopeEval.mean_ic_delta)}`
+								: "缺同月有效对照，无法判断改善"}
+							{missing.length > 0 && <span> · 缺同月对照 {missing.map((row) => row.month).join("、")}</span>}
+						</p>
+					)}
 				</div>
 
 				<div className="flex flex-wrap items-center gap-2">
@@ -166,9 +186,18 @@ export function StrategyStudyDraftPanel({
 							aria-label="选择已保存研究草稿"
 							data-testid="study-draft-select"
 							value={activeDraft?.study_id ?? ""}
-							onChange={(e) => setSelectedStudyId(e.currentTarget.value)}
+							onChange={(e) => {
+								setSelectedStudyId(e.currentTarget.value);
+								setActiveMonth(null);
+							}}
+							disabled={updateScopeMutation.isPending || saveAsDistinctDraftMutation.isPending}
 							className="h-7 rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2 font-data text-xs text-(--text-primary)"
 						>
+							{!activeDraft && (
+								<option value="" disabled>
+									重新选择草稿
+								</option>
+							)}
 							{drafts.map((d) => (
 								<option key={d.study_id} value={d.study_id}>
 									{d.preset_key} · {STUDY_SCOPE_LABELS[d.validation_scope]} ({d.study_id})
@@ -181,20 +210,33 @@ export function StrategyStudyDraftPanel({
 						size="xs"
 						variant="outline"
 						data-testid="study-draft-save-new"
-						disabled={saveAsDistinctDraftMutation.isPending}
-						onClick={() =>
-							saveAsDistinctDraftMutation.mutate(
-								activeDraft?.validation_scope === "all_target_regime" ? "failed_only" : "all_target_regime",
-							)
+						disabled={
+							saveAsDistinctDraftMutation.isPending || activeDraft?.requires_reevaluation === true || !activeDraft
 						}
+						onClick={() => saveAsDistinctDraftMutation.mutate(activeDraft?.validation_scope ?? "all_target_regime")}
 					>
 						{saveAsDistinctDraftMutation.isPending ? "另存中…" : "另存独立草稿身份"}
 					</Button>
 				</div>
 			</header>
 
-			{draftsQuery.isLoading ? (
+			{updateScopeMutation.isError && (
+				<p role="alert">范围未保存。{describeApiError(updateScopeMutation.error)} 请重试。</p>
+			)}
+			{saveAsDistinctDraftMutation.isError && (
+				<p role="alert">另存失败。{describeApiError(saveAsDistinctDraftMutation.error)} 请重试。</p>
+			)}
+			{draftsQuery.isError ? (
+				<p role="alert">
+					草稿暂时无法读取。{describeApiError(draftsQuery.error)}
+					<Button type="button" onClick={() => void draftsQuery.refetch()}>
+						重试
+					</Button>
+				</p>
+			) : draftsQuery.isLoading ? (
 				<p className="text-(--text-tertiary)">正在读取持久化研究草稿…</p>
+			) : selectedStudyId && !activeDraft ? (
+				<p role="alert">找不到指定研究草稿，请在列表中重新选择。</p>
 			) : !activeDraft ? (
 				<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-3">
 					<span className="text-(--text-secondary)">
@@ -243,7 +285,7 @@ export function StrategyStudyDraftPanel({
 						<div className="flex flex-wrap items-center gap-1.5">
 							<span className="text-(--text-tertiary)">观察月书签：</span>
 							{activeDraft.observation_months.map((month) => {
-								const isFocused = (activeMonth ?? activeDraft.active_month) === month;
+								const isFocused = selectedMonth === month;
 								return (
 									<Link
 										key={month}
@@ -269,7 +311,7 @@ export function StrategyStudyDraftPanel({
 							className="rounded-(--radius-3) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
 						>
 							结论适用范围已收窄：仅基于失效目标环境月评估（
-							{scopeEval?.scope_ratio_label ?? "—"}），原正例与零值月保留在表内作诚实对照而不计入均值。
+							{scopeEval?.scope_ratio_label ?? "—"}），正值和零值月份保留在表内，不计入均值。
 						</p>
 					)}
 					{activeDraft.requires_reevaluation && (
@@ -277,7 +319,7 @@ export function StrategyStudyDraftPanel({
 							data-testid="study-draft-readonly-notice"
 							className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) px-2.5 py-1.5 text-xs text-(--text-secondary)"
 						>
-							该草稿源自旧规则且缺基准判定依据，当前仅支持只读查看；请重新评估生成带规则版本的新草稿。
+							该草稿缺少验证目标或规则依据。原件只读，须重新评估后另存。
 						</p>
 					)}
 
@@ -298,13 +340,21 @@ export function StrategyStudyDraftPanel({
 										<tr
 											key={row.month}
 											data-testid={`study-scope-row-${row.month}`}
+											aria-selected={selectedMonth === row.month}
 											data-included={row.included ? "true" : "false"}
 											className={
-												row.included ? "bg-(--surface-panel-base)" : "bg-(--surface-canvas) text-(--text-tertiary)"
+												selectedMonth === row.month
+													? "bg-(--interaction-selected-bg)"
+													: row.included
+														? "bg-(--surface-panel-base)"
+														: "bg-(--surface-canvas) text-(--text-tertiary)"
 											}
 										>
-											<td className="px-2.5 py-1.5 font-medium text-(--text-primary)">{row.month}</td>
-											<td className="px-2 py-1.5 font-sans">{row.regime ?? "—"}</td>
+											<td className="px-2.5 py-1.5 font-medium text-(--text-primary)">
+												{row.month}
+												{selectedMonth === row.month ? " · 观察" : ""}
+											</td>
+											<td className="px-2 py-1.5 font-sans">{toDisplayRegime(row.regime)}</td>
 											<td className="px-2 py-1.5 text-right">
 												{row.raw_ic === null ? "—" : formatSignedIc(row.raw_ic)}
 											</td>
@@ -320,7 +370,7 @@ export function StrategyStudyDraftPanel({
 													<span className="text-(--text-secondary)">已纳入验证范围</span>
 												) : (
 													<span className="rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) px-1.5 py-0.5 text-xs text-(--text-secondary)">
-														{row.exclusion_reason || "本次未纳入 · 原读数为正"}
+														{row.exclusion_reason || "未纳入，原因待核"}
 													</span>
 												)}
 											</td>
