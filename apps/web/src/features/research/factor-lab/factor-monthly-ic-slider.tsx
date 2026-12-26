@@ -21,11 +21,16 @@ export const UNDETERMINED_REGIME_LABEL = "环境未判定";
 
 const REGIME_DISPLAY_MAP: Readonly<Record<string, string>> = {
 	crash: "急跌",
+	急跌: "急跌",
 	recovery: "修复",
+	修复: "修复",
 	uptrend: "上行",
+	上行: "上行",
 	oscillation: "震荡",
+	震荡: "震荡",
 	undetermined: UNDETERMINED_REGIME_LABEL,
 	未判定: UNDETERMINED_REGIME_LABEL,
+	环境未判定: UNDETERMINED_REGIME_LABEL,
 };
 
 function toDisplayRegime(raw: string | null | undefined): string {

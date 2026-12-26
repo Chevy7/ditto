@@ -165,17 +165,34 @@ def test_g1_inversion_pair_excludes_unclosed_or_short_months() -> None:
             q5_return=-0.01,
             is_unclosed=True,
         ),
+        StudyMonthObservationInput(
+            month="2026-08",
+            raw_ic=-0.02,
+            regime="undetermined",
+            trading_days=9,
+            q4_return=0.03,
+            q5_return=0.01,
+        ),
+        StudyMonthObservationInput(
+            month="2026-09",
+            raw_ic=-0.02,
+            regime="undetermined",
+            trading_days=10,
+            q4_return=0.03,
+            q5_return=0.01,
+        ),
     )
 
     res = evaluate_study_validation_scope(
         observations, validation_scope="inversion_pair"
     )
-    assert res.eligible_regime_month_count == 1
-    assert res.included_month_count == 1
-    assert res.scope_ratio_label == "1 / 1"
+    assert res.eligible_regime_month_count == 2
+    assert res.included_month_count == 2
+    assert res.scope_ratio_label == "2 / 2"
     by_month = {r.month: r for r in res.rows}
     assert by_month["2026-04"].included is True
-    for excluded_ym in ("2026-05", "2026-06", "2026-07"):
+    assert by_month["2026-09"].included is True
+    for excluded_ym in ("2026-05", "2026-06", "2026-07", "2026-08"):
         row = by_month[excluded_ym]
         assert row.included is False
         assert row.exclusion_reason == "本次未纳入 · 当月未完结或有效交易日不足 10 日"

@@ -202,3 +202,18 @@
     - `Correctness`：闭合 1 项 `error`（混合 `tier_only(gt_1y)` 豁免批次与 `verified` 应税批次卖出时静默吞掉 `verified` 应补税额 → 回落发出 `dividend_tax_withholding`，若同时存在暴露未核实批次则附保底税额说明）与 4 项 `warning`（`risk.tsx` 双次 `validateSearch` 保留 `as_of_date != observeDate` 冲突、补齐 `basis_close_date` 清除与拒绝非法 `plan_version` 回退；`manual-account-event-composer.tsx` 只读态 `incomingPlanDraft` 不覆写 `sessionStorage`；`use-signals-workbench.ts` 仅真实 `buy`/`sell` 成交或计划已入账分笔升相且与 `sizer` 统一；`pending-corporate-actions-card.tsx` 拦截 `< 0.005` 亚分输入误舍入为 `0.00`）。
   - 审查修复定向复测：后端 38/38 passed（6.56s），前端 42/42 passed（10.17s）。
 - **待办与下一步**：提交审查修复并完成 `task verify-push -- --full` → 释放租约 → 推送并开 PR `F1` → 等待远端 `CI gate` / `Deep CI gate` 与自动评审落单清零 → squash 合并并清理 `F1` 工作树 → 基于最新 `origin/main` 启动 Batch `F2`。
+
+### 2026-12-26 · Batch `F2`（因子研究三轴口径、首月/多分组月度收益单源化、`G1` 残月排除与 ETF 零滞后净值对齐）
+
+- **目标与已确认决定**：闭合 E4、Finding 3/4、ETF 零滞后同日净值匹配、`G1`（`inversion_pair` 排除当月未完结或有效截面交易日 `< 10` 日的残月），并在 `tests/system/v15-visual-craft.spec.ts` 中对 `/research/factors` 与混合环境研究草稿接入 `validateStudyScopeHonesty`（零 OpenAPI / 路由变更）。
+- **分支 / 工作树 / 基线**：
+  - 分支：`codex/local-232-f2-factor-study-and-etf-nav`
+  - 工作树：`/Users/chevy/Desktop/code/ditto-wt-local-232-f2`
+  - 比较基线：`origin/main@8641f4811a76b8d0f3d82a5fe14e5aca2427c24c`（PR #166 `F1` squash 合并提交）
+  - 实现首提：`a0dff758c1cf94836d11123fa0a9fa2eacc97aaf`（随后附三轴审查根因修复提交）
+- **三轴独立审查（`8641f4811...a0dff758c`）与集中根因修复**：
+  - `Spec`：指出 `is_unclosed` 缺生产写入路径、HTTP `/evaluate` vs `/concentration-ablation` 缺真实接口同源断言、以及 `factor-lab` 缺少 `trading_days=9/10` 边界断言 → 在 `workspace.py` 新增 `_apply_month_closure_to_observations`（月末未完结且 `undetermined` 的边界月自动标 `is_unclosed=True`，并校验 `is_unclosed` 为可选 `bool`），在 `test_factor_lab_and_dual_speed_api.py` 挂载 `research_workspace_router` 补齐真实 HTTP 8 位小数全等校验与月中残月排除测试，在 `test_concentration_ablation_unit.py` 补齐 `9/10` 交易日边界测试。
+  - `Standards`：在 `concentration_ablation.py` 插值 `MIN_VALID_TRADING_DAYS`；在 `factor-monthly-ic-slider.tsx` 补齐中文四态恒等映射并简化 `factor-research-questions-panel.tsx` `crashMonths` 过滤；在 `v15-visual-craft.spec.ts` 收紧 `mean_ic` 类型校验、断言零未判定时无徽标并动态计算 `failed_only` 分子。
+  - `Correctness`：恢复 `factor_lab.py` `compute_monthly_top_quantile_returns` 的 `len(nav_series) != len(dates)` 护栏、`_is_next_month` 缺月跳过与 `prev_nav <= 0` 省略（同时保留首月自 `1.0` 起算）；迁移 `test_workstation_v8_to_v9_migration_integration.py` 的缺月测试至新共享函数；修复 `workspace.py` `_derive_monthly_points_from_diagnostics` 改用 `max(q_nav.keys(), default=None)` 防止无 `quantiles` 属性或顶部空分组越界。
+- **定向验证**：`ruff check` / `biome format` 全绿；后端定向 5 套件（31/31 passed，含 API 同源与残月用例 5.62s）、前端 `factor-lab-study-axes.test.tsx`（6/6 passed，842ms）。
+- **待办与下一步**：提交审查修复 → 跑 `task verify-push && task test-system -- --lane v15-visual-craft` → 释放租约 → 推送并开 PR `F2` → 等待远端 `CI gate` / `Deep CI gate` 与自动评审落单清零 → squash 合并并清理 `F2` 工作树 → 启动 Batch `F3`。

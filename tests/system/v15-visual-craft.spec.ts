@@ -608,7 +608,13 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			if (reg === "undetermined") factorUndetermined += 1;
 			if (reg === "crash") {
 				const ic = row["mean_ic"];
-				factorTargetIcs.push(typeof ic === "number" ? ic : null);
+				if (ic === null) {
+					factorTargetIcs.push(null);
+				} else if (typeof ic === "number") {
+					factorTargetIcs.push(ic);
+				} else {
+					throw new Error(`Expected numeric or null mean_ic, got ${String(ic)}`);
+				}
 			}
 		}
 
@@ -625,6 +631,8 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			await expect(page.getByTestId("factor-undetermined-months-badge")).toHaveText(
 				`待判 ${factorUndetermined} 月`,
 			);
+		} else {
+			await expect(page.getByTestId("factor-undetermined-months-badge")).toHaveCount(0);
 		}
 		const allTargetBtn = page.getByTestId("factor-axis-scope-all_target_regime");
 		const [allNum, allDen] = parseRatioSuffix((await allTargetBtn.innerText()).trim());
@@ -716,7 +724,8 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			expect(allHonesty.passed, allHonesty.reason).toBe(true);
 
 			await page.getByTestId("study-scope-toggle-failed_only").click();
-			await expect(badgeNode).toHaveText(/^\s*2\s*\/\s*3\s*$/);
+			const expectedFailedCount = calibratedIcs.filter((ic) => ic !== null && ic < 0).length;
+			await expect(badgeNode).toHaveText(new RegExp(`^\\s*${expectedFailedCount}\\s*/\\s*${eligibleMonths}\\s*$`));
 			const badgeMatch = /^(\d+)\s*\/\s*(\d+)$/.exec((await badgeNode.innerText()).trim());
 			expect(badgeMatch, "anchored N / M badge format").not.toBeNull();
 			const studyHonesty = validateStudyScopeHonesty({

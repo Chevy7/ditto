@@ -296,7 +296,11 @@ def _evaluate_row_inclusion(
     """Return ``(is_eligible, included, exclusion_reason)`` for one month."""
     if validation_scope == "inversion_pair":
         if _is_observation_incomplete_for_inversion(obs):
-            return False, False, "本次未纳入 · 当月未完结或有效交易日不足 10 日"
+            return (
+                False,
+                False,
+                f"本次未纳入 · 当月未完结或有效交易日不足 {MIN_VALID_TRADING_DAYS} 日",
+            )
         if is_inverted is not True:
             reason = (
                 "本次未纳入 · Q4/Q5 数据缺失待判"

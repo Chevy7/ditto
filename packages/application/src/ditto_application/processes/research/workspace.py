@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 import math
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol, cast, runtime_checkable
 from uuid import uuid4
 
+from ditto_analysis.research.benchmark_regime import normalize_regime_label
 from ditto_analysis.research.blind_replay import (
     BlindReplayBar,
     BlindReplayDecisionAction,
@@ -455,9 +457,7 @@ def _extract_study_observations(
                 ),
                 q4_return=_parse_finite_float(rec.get("q4_return")),
                 q5_return=_parse_finite_float(rec.get("q5_return")),
-                is_unclosed=bool(rec.get("is_unclosed"))
-                if isinstance(rec.get("is_unclosed"), bool)
-                else False,
+                is_unclosed=rec.get("is_unclosed") is True,
             )
         )
     return tuple(obs)
@@ -502,6 +502,12 @@ def _validate_study_snapshot_observations(
                 error_code="STUDY_DRAFT_INVALID",
             )
         seen.add(norm_m)
+        raw_unclosed = rec.get("is_unclosed")
+        if raw_unclosed is not None and not isinstance(raw_unclosed, bool):
+            raise AppValidationError(
+                f"monthly_observations[{norm_m}].is_unclosed must be bool",
+                error_code="STUDY_DRAFT_INVALID",
+            )
 
 
 def _serialize_bars(bars: Sequence[BlindReplayBar]) -> str:
@@ -791,13 +797,53 @@ class ResearchWorkspaceService:
         self._intraday_bar_loader = intraday_bar_loader
         self._replay_lock = threading.RLock()
 
+    def _apply_month_closure_to_observations(
+        self,
+        observations: tuple[StudyMonthObservationInput, ...],
+        *,
+        date_end_iso: str,
+    ) -> tuple[StudyMonthObservationInput, ...]:
+        """Mark undetermined boundary month observations as unclosed mid-month."""
+        if not observations or not date_end_iso:
+            return observations
+        try:
+            end_dt = date.fromisoformat(date_end_iso[:10])
+        except ValueError:
+            return observations
+        end_ym = f"{end_dt.year:04d}-{end_dt.month:02d}"
+        cal_month_last = date(
+            end_dt.year,
+            end_dt.month,
+            calendar.monthrange(end_dt.year, end_dt.month)[1],
+        )
+        open_days = self._reference_store.list_trading_days(
+            date(end_dt.year, end_dt.month, 1),
+            cal_month_last,
+        )
+        last_open_day = open_days[-1] if open_days else cal_month_last
+        if end_dt >= last_open_day:
+            return observations
+        return tuple(
+            replace(o, is_unclosed=True)
+            if (
+                o.month == end_ym
+                and not o.is_unclosed
+                and normalize_regime_label(o.regime) == "undetermined"
+            )
+            else o
+            for o in observations
+        )
+
     def _hydrate_study_draft(
         self, record: ResearchStudyDraftRecord
     ) -> ResearchStudyDraftView:
         ablated = _loads_str_tuple(record.ablated_months_json)
         obs_months = _loads_str_tuple(record.observation_months_json)
         snapshot = _loads_dict(record.origin_snapshot_json)
-        obs_inputs = _extract_study_observations(snapshot)
+        obs_inputs = self._apply_month_closure_to_observations(
+            _extract_study_observations(snapshot),
+            date_end_iso=record.date_end,
+        )
         raw_dir = snapshot.get("direction_sign")
         if raw_dir is None or (raw_dir == 1 and not isinstance(raw_dir, bool)):
             direction_sign = 1
@@ -1669,7 +1715,7 @@ def _derive_monthly_points_from_diagnostics(
     monthly_ic_map = {
         f"{m.year:04d}-{m.month:02d}": float(m.mean_ic) for m in diagnostics.monthly_ic
     }
-    n_q = max((q.quantile for q in diagnostics.quantiles), default=None)
+    n_q = max(q_nav.keys(), default=None)
     top_monthly = compute_monthly_top_quantile_returns(dates, q_nav, n_quantiles=n_q)
     all_months = sorted(
         set(top_monthly.top_by_month) | set(top_monthly.second_top_by_month)

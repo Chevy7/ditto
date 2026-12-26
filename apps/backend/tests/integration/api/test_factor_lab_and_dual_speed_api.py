@@ -10,7 +10,10 @@ import numpy as np
 import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_analysis.storage.sqlite.research import SQLiteResearchJudgmentStore
+from ditto_analysis.storage.sqlite.research import (
+    SQLiteResearchJudgmentStore,
+    SqliteResearchWorkspaceStore,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
@@ -19,6 +22,9 @@ from ditto_application.processes.research.factor_lab import (
 )
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
+)
+from ditto_application.processes.research.workspace import (
+    ResearchWorkspaceService,
 )
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.backtest_trade import (
@@ -35,6 +41,9 @@ from ditto_apps.api.routes.backtest_query_routes import (
 from ditto_apps.api.routes.factor_lab_routes import router as factor_lab_router
 from ditto_apps.api.routes.research_judgment_routes import (
     router as judgment_router,
+)
+from ditto_apps.api.routes.research_workspace import (
+    router as research_workspace_router,
 )
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -186,6 +195,13 @@ def _build_test_app(
     client = SQLiteClient(pool)
     judgment_store = SQLiteResearchJudgmentStore(client)
     judgment_store.init_schema()
+    workspace_store = SqliteResearchWorkspaceStore(client, ensure_schema=True)
+    research_workspace = ResearchWorkspaceService(
+        research_store=workspace_store,
+        factor_lab=factor_lab,
+        lake_query=lake_query,
+        catalog_store=cat_store,
+    )
     record_judgment = RecordResearchJudgment(
         recorder=judgment_store,
         clock=lambda: datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
@@ -318,12 +334,17 @@ def _build_test_app(
         def provide_backtest_query(self) -> BacktestQueryFacade:
             return _MinimalBacktestFacade()
 
+        @provide
+        def provide_research_workspace(self) -> ResearchWorkspaceService:
+            return research_workspace
+
     app = FastAPI()
     configure_exception_handlers(app)
     app.include_router(factor_lab_router, prefix="/api/v1")
     app.include_router(dual_speed_router, prefix="/api/v1")
     app.include_router(backtest_query_router, prefix="/api/v1/backtests")
     app.include_router(judgment_router, prefix="/api/v1")
+    app.include_router(research_workspace_router, prefix="/api/v1")
     container = make_async_container(_Provider())
     setup_dishka(container, app)
     return app, pool, trial_counter_store
@@ -759,6 +780,16 @@ def test_factor_evaluate_and_ablation_single_source_first_month_and_dynamic_quan
     assert ws_pts[1].q4_return == eval_top.second_top_by_month["2025-12"]
     assert ws_pts[1].q5_return == eval_top.top_by_month["2025-12"]
 
+    # Edge cases: length mismatch returns {}, gap month skipped, prev_nav<=0 omitted
+    mismatch = compute_monthly_top_quantile_returns(
+        ["2025-11-28", "2025-12-31"], {5: [1.05]}, n_quantiles=5
+    )
+    assert mismatch.top_by_month == {}
+    non_pos = compute_monthly_top_quantile_returns(
+        ["2025-11-28", "2025-12-31"], {5: [0.0, 1.1]}, n_quantiles=5
+    )
+    assert "2025-12" not in non_pos.top_by_month
+
     # 2. HTTP /api/v1/research/factors/evaluate returns non-null month-0 q4/q5 returns
     app, pool, _ = _build_test_app(tmp_path)
     try:
@@ -795,5 +826,118 @@ def test_factor_evaluate_and_ablation_single_source_first_month_and_dynamic_quan
             # For n_quantiles=4, top-2 are Q3/Q4 (never silently None from hardcoded Q5)
             assert m4[0]["q4_return"] is not None
             assert m4[0]["q5_return"] is not None
+
+            # 3. Real HTTP parity: /evaluate vs /concentration-ablation (n_quantiles=5)
+            r_eval_def = client.post(
+                "/api/v1/research/factors/evaluate",
+                json={
+                    "expression": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "n_quantiles": 5,
+                },
+            )
+            assert r_eval_def.status_code == 200, r_eval_def.text
+            eval_monthly = r_eval_def.json()["data"]["monthly_ic"]
+            assert eval_monthly[0]["q5_return"] is not None
+            r_ablate = client.post(
+                "/api/v1/research/factors/concentration-ablation",
+                json={
+                    "expression": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "top_k": 1,
+                },
+            )
+            assert r_ablate.status_code == 200, r_ablate.text
+            ablate_data = r_ablate.json()["data"]
+            expected_full = 1.0
+            for row in eval_monthly:
+                expected_full *= 1.0 + float(row["q5_return"])
+            assert ablate_data["ablation"]["full_total_return_rate"] == round(
+                expected_full - 1.0, 8
+            )
+            expected_inv_months = [
+                f"{row['year']:04d}-{row['month']:02d}"
+                for row in eval_monthly
+                if row["q4_return"] is not None
+                and row["q5_return"] is not None
+                and float(row["q4_return"]) > float(row["q5_return"])
+            ]
+            assert [
+                inv["month"] for inv in ablate_data["q4_q5_inversions"]
+            ] == expected_inv_months
+
+            # 4. Mid-month missing-benchmark draft excludes unclosed month from E
+            r_draft_bad = client.post(
+                "/api/v1/research/study-drafts",
+                json={
+                    "preset_key": "momentum_5d",
+                    "formula": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2026-05-01",
+                    "end_date": "2026-06-18",
+                    "question_type": "holding_inversion",
+                    "validation_scope": "inversion_pair",
+                    "origin_snapshot": {
+                        "rule_version": "regime_rule_v1",
+                        "direction_sign": 1,
+                        "monthly_observations": [
+                            {
+                                "month": "2026-06",
+                                "raw_ic": 0.02,
+                                "trading_days": 12,
+                                "regime": "undetermined",
+                                "is_unclosed": "yes",
+                            }
+                        ],
+                    },
+                },
+            )
+            assert r_draft_bad.status_code == 422, r_draft_bad.text
+
+            r_draft = client.post(
+                "/api/v1/research/study-drafts",
+                json={
+                    "preset_key": "momentum_5d",
+                    "formula": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2026-05-01",
+                    "end_date": "2026-06-18",
+                    "question_type": "holding_inversion",
+                    "validation_scope": "inversion_pair",
+                    "origin_snapshot": {
+                        "rule_version": "regime_rule_v1",
+                        "direction_sign": 1,
+                        "monthly_observations": [
+                            {
+                                "month": "2026-05",
+                                "raw_ic": -0.04,
+                                "trading_days": 20,
+                                "regime": "crash",
+                                "q4_return": 0.02,
+                                "q5_return": -0.01,
+                            },
+                            {
+                                "month": "2026-06",
+                                "raw_ic": 0.01,
+                                "trading_days": 12,
+                                "regime": "undetermined",
+                                "regime_reason": "缺少独立宽基基准序列, 环境未判定",
+                                "q4_return": 0.03,
+                                "q5_return": 0.00,
+                            },
+                        ],
+                    },
+                },
+            )
+            assert r_draft.status_code == 201, r_draft.text
+            scope_eval = r_draft.json()["data"]["scope_evaluation"]
+            assert scope_eval["eligible_regime_month_count"] == 1
+            assert scope_eval["included_month_count"] == 1
+            june_row = next(r for r in scope_eval["rows"] if r["month"] == "2026-06")
+            assert june_row["included"] is False
+            assert (
+                june_row["exclusion_reason"]
+                == "本次未纳入 · 当月未完结或有效交易日不足 10 日"
+            )
     finally:
         pool.close_all()

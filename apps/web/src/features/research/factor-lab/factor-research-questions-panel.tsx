@@ -94,7 +94,7 @@ export function FactorResearchQuestionsPanel({
 	);
 
 	const crashMonths = useMemo(() => {
-		return observations.filter((o) => o.regime.includes("急跌") || o.regime.toLowerCase() === "crash");
+		return observations.filter((o) => o.regime === "急跌");
 	}, [observations]);
 
 	const scopeDenominators = useMemo(() => {

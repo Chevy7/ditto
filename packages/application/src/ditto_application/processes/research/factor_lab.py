@@ -72,24 +72,36 @@ class MonthlyTopQuantileReturns:
     top_by_month: dict[str, float]
 
 
+def _is_next_month(prev_ym: str, curr_ym: str) -> bool:
+    py, pm = int(prev_ym[:4]), int(prev_ym[5:7])
+    cy, cm = int(curr_ym[:4]), int(curr_ym[5:7])
+    expected_y, expected_m = (py + 1, 1) if pm == 12 else (py, pm + 1)
+    return cy == expected_y and cm == expected_m
+
+
 def _series_to_monthly_returns(
     dates: Sequence[str],
     nav_series: Sequence[float | None] | None,
 ) -> dict[str, float]:
-    if not dates or not nav_series:
+    if not dates or not nav_series or len(nav_series) != len(dates):
         return {}
     last_by_ym: dict[str, float] = {}
-    for d_iso, nav_v in zip(dates, nav_series, strict=False):
+    for d_iso, nav_v in zip(dates, nav_series, strict=True):
         if nav_v is None:
             continue
         parsed = float(nav_v)
         if math.isfinite(parsed):
-            last_by_ym[str(d_iso)[:7]] = parsed
+            last_by_ym[d_iso[:7]] = parsed
     monthly: dict[str, float] = {}
-    prev_nav = 1.0
+    prev_ym: str | None = None
+    prev_nav: float | None = None
     for ym in sorted(last_by_ym):
         cur_nav = last_by_ym[ym]
-        monthly[ym] = round((cur_nav / prev_nav) - 1.0, 8) if prev_nav > 0.0 else 0.0
+        if prev_ym is None:
+            monthly[ym] = round(cur_nav - 1.0, 8)
+        elif prev_nav is not None and prev_nav > 0.0 and _is_next_month(prev_ym, ym):
+            monthly[ym] = round((cur_nav / prev_nav) - 1.0, 8)
+        prev_ym = ym
         prev_nav = cur_nav
     return monthly
 

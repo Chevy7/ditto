@@ -435,7 +435,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 					month: 3,
 					days: 22,
 					meanIc: -0.06,
-					regime: "crash",
+					regime: "急跌",
 					q4Return: 0.02,
 					q5Return: -0.01,
 					ruleVersion: "regime_rule_v1",
