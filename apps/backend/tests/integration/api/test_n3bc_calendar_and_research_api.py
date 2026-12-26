@@ -154,7 +154,8 @@ def _seed_backtest_run(
             {
                 "run_id": run_id,
                 "initial_cash": 100000.0,
-                "fee_statement": {"fills": fills},
+                "planned_sessions": [row["trade_date"] for row in nav_rows],
+                "fee_statement": {"currency": "CNY", "fills": fills},
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -965,12 +966,9 @@ def test_n3c_research_workspace_and_divergence_http(
         assert div_data["first_divergence_date"] == "2026-10-12"
         assert "2026-10-12" not in div_data["post_5d_window_dates"]
         assert div_data["post_5d_window_dates"] == ["2026-10-13", "2026-10-14"]
-        assert len(div_data["post_5d_impact_contributors"]) == 1
-        assert div_data["post_5d_impact_contributors"][0]["instrument_id"] == 688981
-        assert (
-            div_data["post_5d_impact_contributors"][0]["includes_divergence_day"]
-            is False
-        )
+        # Unit NAV with no archived account amount or matched price generation.
+        # A fill's CNY P&L cannot stand in for a holding's contribution in pp.
+        assert div_data["post_5d_impact_contributors"] == []
         assert div_data["cost_breakdown"]["baseline"]["commission"] == pytest.approx(
             45.0
         )
@@ -1489,6 +1487,10 @@ def test_first_divergence_status_over_http(tmp_path: Path) -> None:
                     pl.DataFrame(
                         {"trade_date": days[:count], "nav": values}
                     ).write_parquet(path)
+                    evidence = path.with_name("backtest_report.json")
+                    frozen = json.loads(evidence.read_bytes())
+                    frozen["planned_sessions"] = days[:count]
+                    evidence.write_text(json.dumps(frozen), encoding="utf-8")
                 b, v = ("run-var", "run-base") if reverse else ("run-base", "run-var")
                 params = {"baseline_run_id": b, "variant_run_id": v}
                 response = client.get(route, params=params)
@@ -1642,6 +1644,44 @@ def test_first_divergence_status_missing_inputs(tmp_path: Path) -> None:
             missing = result.json()["data"]["analysis"]
             assert missing["comparison_status"] == "incomparable_no_overlap"
             assert missing["same_day_return_diff_pp"] is None
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+def test_first_divergence_status_frozen_window_fees_and_units(tmp_path: Path) -> None:
+    client, ctx = _make_client(tmp_path)
+    root = tmp_path / "artifacts" / "backtest-reports"
+    route = "/api/v1/backtests/compare-divergence"
+    ids = {"baseline_run_id": "run-base", "variant_run_id": "run-var"}
+
+    def compare() -> dict[str, Any]:
+        response = client.get(route, params=ids)
+        assert response.status_code == 200, response.text
+        return response.json()["data"]["analysis"]
+
+    try:
+        data = compare()
+        assert data["post_5d_impact_contributors"] == []
+        report_file = root / "run-var" / "backtest_report.json"
+        report = json.loads(report_file.read_bytes())
+        report["fee_statement"]["fills"][0].pop("slippage")
+        report_file.write_text(json.dumps(report), encoding="utf-8")
+        assert compare()["cost_breakdown"] is None
+        report["fee_statement"]["fills"][0]["slippage"] = 0.0
+        report_file.write_text(json.dumps(report), encoding="utf-8")
+        assert compare()["cost_breakdown"]["variant"]["slippage"] == 10
+        path = root / "run-var" / "nav.parquet"
+        complete = pl.read_parquet(path)
+        report["planned_sessions"] = complete["trade_date"].to_list()
+        report_file.write_text(json.dumps(report), encoding="utf-8")
+        for shorter in (complete.slice(1), complete.head(4)):
+            shorter.write_parquet(path)
+            assert compare()["comparison_status"] == "incomparable_no_overlap"
+        complete.write_parquet(path)
+        assert compare()["first_divergence_date"] == "2026-10-12"
+        report_file.unlink()
+        assert compare()["comparison_status"] == "incomparable_no_overlap"
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

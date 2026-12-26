@@ -410,6 +410,8 @@ export function buildPinnedDaySecurityComparison(params: {
 export type MultiRunMetricsRow = {
 	readonly runId: string;
 	readonly strategyId: string;
+	readonly strategyVersion?: string;
+	readonly strategyName?: string | null | undefined;
 	readonly period: string;
 	readonly initialCash: string;
 	readonly finalNav: string;
@@ -439,6 +441,8 @@ function metricsRow(run: BacktestRun, read: ReportReadState): MultiRunMetricsRow
 		return {
 			runId: run.runId,
 			strategyId: run.strategyId,
+			strategyVersion: run.strategyVersion,
+			strategyName: run.strategyName,
 			period: "—",
 			initialCash: "—",
 			finalNav: "—",
@@ -452,6 +456,8 @@ function metricsRow(run: BacktestRun, read: ReportReadState): MultiRunMetricsRow
 	return {
 		runId: run.runId,
 		strategyId: run.strategyId,
+		strategyVersion: run.strategyVersion,
+		strategyName: run.strategyName,
 		period:
 			read.report.periodStart && read.report.periodEnd ? `${read.report.periodStart} → ${read.report.periodEnd}` : "—",
 		initialCash: money(read.report.initialCash),

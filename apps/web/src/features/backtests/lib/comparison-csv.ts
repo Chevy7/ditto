@@ -52,7 +52,9 @@ export function toComparisonCsv(
 		"fee_policy",
 		"engine_version",
 		"comparison_conclusion",
-		...(evidence ? ["actual_coverage", "shared_window_return", "shared_window_opening_nav"] : []),
+		...(evidence
+			? ["actual_coverage", "shared_window_return", "shared_window_opening_nav", "strategy_version", "strategy_name"]
+			: []),
 	];
 	const common = evidence?.commonWindow;
 	const dataRows = rows.map((row) => {
@@ -84,6 +86,8 @@ export function toComparisonCsv(
 							.join(" · "),
 						windowRow?.returnLabel ?? "",
 						windowRow ? String(windowRow.openingNav) : "",
+						row.strategyVersion ?? "",
+						row.strategyName ?? "",
 					]
 				: []),
 		]

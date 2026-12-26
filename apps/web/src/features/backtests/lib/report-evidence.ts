@@ -119,6 +119,7 @@ export function reportPath(rows: readonly BacktestNavPoint[], basis?: ReportBasi
 export function benchmarkPath(
 	rows: readonly BacktestNavPoint[],
 	curve?: Pick<BacktestBenchmark, "dates" | "navs" | "benchmarkReturn">,
+	plannedSessions?: readonly string[] | null,
 ): {
 	status: "missing" | "invalid" | "partial" | "conflict" | "matched" | "series_only";
 	periodPct: number | null;
@@ -131,6 +132,8 @@ export function benchmarkPath(
 		rows.length < 2 ||
 		start == null ||
 		end == null ||
+		(plannedSessions != null &&
+			(plannedSessions.length !== rows.length || !plannedSessions.every((day, i) => day === rows[i]?.tradeDate))) ||
 		curve.dates.length !== rows.length ||
 		!curve.dates.every((d, i) => rows[i]?.tradeDate === d)
 	)

@@ -125,6 +125,7 @@ def test_first_divergence_day_strictly_separates_same_day_from_post_5d_impact() 
     assert res.post_5d_impact_contributors[0].includes_divergence_day is False
 
     # Exact 4-item cost breakdown (commission, stamp_duty, transfer_fee, slippage).
+    assert res.cost_breakdown is not None
     assert res.cost_breakdown.baseline.commission == pytest.approx(30.0)
     assert res.cost_breakdown.baseline.stamp_duty == pytest.approx(50.0)
     assert res.cost_breakdown.baseline.transfer_fee == pytest.approx(1.0)

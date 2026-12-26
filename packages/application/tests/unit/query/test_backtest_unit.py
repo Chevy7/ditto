@@ -1321,3 +1321,23 @@ def test_report_availability_covers_all_six_states(
     s6 = f6.get_run("r-ok")
     assert s6 is not None
     assert s6.report_availability == "ready"
+
+
+def test_unindexed_report_does_not_prove_the_series_is_present() -> None:
+    runs = MagicMock()
+    runs.get_run.return_value = _make_run_record()
+    artifacts = MagicMock()
+    artifacts.list_for_runs.return_value = [_make_artifact_record()]
+    reader = MagicMock()
+    reader.read_json.return_value = _sample_report_json()
+    facade = _make_facade(
+        run_model=runs, artifact_service=artifacts, artifact_reader=reader
+    )
+    reader.exists.side_effect = lambda name: name.endswith(".json")
+    summary = facade.get_run("run-001")
+    assert summary is not None
+    assert summary.missing_artifacts == ("nav.parquet",)
+    reader.exists.side_effect = lambda name: name.endswith(".parquet")
+    summary = facade.get_run("run-001")
+    assert summary is not None
+    assert summary.missing_artifacts == ("backtest_report.json",)

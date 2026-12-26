@@ -25,6 +25,8 @@ export interface BenchmarkCalendarPoint {
 
 export interface BacktestDivergencePanelProps {
 	readonly baselineRunId: string;
+	readonly baselineLabel?: string | undefined;
+	readonly variantLabel?: string | undefined;
 	readonly variantRunId: string;
 	readonly activeSubTab: string;
 	readonly cursorDate: string | null;
@@ -349,6 +351,8 @@ function RealCalendarDualSvg({
  */
 export function BacktestDivergencePanel({
 	baselineRunId,
+	baselineLabel,
+	variantLabel,
 	variantRunId,
 	activeSubTab,
 	cursorDate,
@@ -374,6 +378,8 @@ export function BacktestDivergencePanel({
 		),
 	);
 
+	const fullPeriod = divergenceQuery.data?.analysis.aligned_series;
+	const savedIdentity = `${baselineRunId} ${baselineLabel || "—"} → ${variantRunId} ${variantLabel || "—"} · 全期 ${fullPeriod?.[0]?.trade_date ?? "—"} 至 ${fullPeriod?.at(-1)?.trade_date ?? "—"}`;
 	const saveEvidenceMutation = useMutation({
 		mutationFn: () =>
 			createComparisonEvidence({
@@ -384,6 +390,7 @@ export function BacktestDivergencePanel({
 				zoom_start: zoomStart || null,
 				zoom_end: zoomEnd || null,
 				snapshot_readings: {
+					comparison_identity: savedIdentity,
 					comparison_status: divergenceQuery.data?.analysis.comparison_status ?? null,
 					post_window_observed_days: divergenceQuery.data?.analysis.post_window_observed_days ?? null,
 					common_date_count: divergenceQuery.data?.analysis.common_date_count ?? null,
@@ -602,6 +609,9 @@ export function BacktestDivergencePanel({
 			</div>
 
 			{/* 4-Item Cost Breakdown Comparison Table */}
+			{analysis && !costs && analysis.comparison_status !== "incomparable_no_overlap" && (
+				<p className="text-xs text-(--text-secondary)">缺完整逐笔费用，暂不比较四项费用。</p>
+			)}
 			{analysis && costs && analysis.comparison_status !== "incomparable_no_overlap" && (
 				<div className="space-y-1.5">
 					<h4 className="font-semibold text-(--text-primary)">4 项执行成本对照单（佣金 / 印花税 / 过户费 / 滑点）</h4>
@@ -691,8 +701,12 @@ export function BacktestDivergencePanel({
 						data-testid="saved-evidence-receipt"
 						className="rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2.5 py-1.5 font-data text-xs text-(--text-primary)"
 					>
-						已保存比较证据 {savedReceipt.evidence_id} · 游标日 {savedReceipt.cursor_date ?? "未固定"} · 缩放窗{" "}
-						{savedReceipt.zoom_start ?? "—"} → {savedReceipt.zoom_end ?? "—"} · 子标签 {savedReceipt.active_tab}
+						已保存比较证据 {savedReceipt.evidence_id} ·{" "}
+						{typeof savedReceipt.snapshot_readings["comparison_identity"] === "string"
+							? savedReceipt.snapshot_readings["comparison_identity"]
+							: `${savedReceipt.baseline_run_id} → ${savedReceipt.variant_run_id}`}{" "}
+						· 游标日 {savedReceipt.cursor_date ?? "未固定"} · 缩放窗 {savedReceipt.zoom_start ?? "—"} →{" "}
+						{savedReceipt.zoom_end ?? "—"} · 子标签 {savedReceipt.active_tab}
 					</div>
 				)}
 

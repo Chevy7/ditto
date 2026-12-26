@@ -144,6 +144,6 @@ export function runOutcome(run: BacktestRun): string {
 	if (run.status !== "completed") return backtestStatusLabel(run.status);
 	const notice = backtestReportNotice(run);
 	if (notice) return notice;
-	if (run.reportAvailability === "ready" && run.reportState === "available") return "报告与净值可读";
+	if (run.reportAvailability === "ready" && run.reportState === "available") return "报告与净值已归档";
 	return run.reportState === "available" ? "报告可读 · 净值待核" : "产物待核";
 }

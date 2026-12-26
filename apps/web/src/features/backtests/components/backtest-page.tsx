@@ -19,7 +19,7 @@ import {
 } from "@/lib/recent-research";
 import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest, pollBacktestRun } from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
-import { useReportComparison } from "../hooks/use-report-comparison";
+import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
 import { backtestStatusLabel, backtestStatusVariant, formatRunTime, runOutcome, runProgress } from "../lib/run-display";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
@@ -78,13 +78,26 @@ function WorkbenchPanel({
 	);
 }
 
-export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickChart }: BacktestPageProps = {}) {
+export function BacktestPage(props: BacktestPageProps = {}) {
+	const clock = useReportClock();
+	return <ReportWorkspace key={clock ?? "live"} {...props} clock={clock} />;
+}
+function ReportWorkspace({
+	routeSearch: propRouteSearch,
+	onOpenTradeQuickChart,
+	clock,
+}: BacktestPageProps & { clock: string | null }) {
 	const { id } = useParams({ strict: false }) as { id?: string };
-	const routeSearch = useMemo<BacktestRouteSearch>(() => {
+	const urlSearch = useMemo<BacktestRouteSearch>(() => {
 		if (propRouteSearch) return propRouteSearch;
 		if (typeof window === "undefined" || !window.location.search) return {};
 		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
 	}, [propRouteSearch]);
+	// A standalone cursor describes a report. A live comparison URL belongs to the live workspace.
+	const routeSearch: BacktestRouteSearch =
+		clock && (urlSearch.runs || urlSearch.baseline || urlSearch.variant)
+			? { tab: urlSearch.tab ?? "overview" }
+			: urlSearch;
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
@@ -445,7 +458,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									<span>
 										{run.errorMessage ||
 											(run.reportState === "missing"
-												? "原报告不可用，点右上「口径明细与 ID」查看请求与冻结来源。"
+												? `${runOutcome(run)} · 查看原请求与冻结来源`
 												: `${runOutcome(run)} · 查看原请求与冻结版本`)}
 									</span>
 									<a
@@ -498,7 +511,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 											</>
 										) : (
 											<p className="text-xs text-(--color-foreground-secondary)">
-												{run.reportState === "missing" ? "原报告缺失，净值不可用。" : "本次运行尚无完成的净值报告。"}
+												{run.reportState === "missing"
+													? `${runOutcome(run)}，暂无法核对净值。`
+													: "本次运行尚无完成的净值报告。"}
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
@@ -527,7 +542,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
 										{report && <BacktestRunCoverage report={report} />}
 										{run.reportState === "missing" ? (
-											<p className="text-xs text-(--color-foreground-secondary)">原报告缺失，收益统计不可用。</p>
+											<p className="text-xs text-(--color-foreground-secondary)">
+												{runOutcome(run)}，暂无法核对收益统计。
+											</p>
 										) : (
 											<BacktestReturnsView jobId={runId} />
 										)}

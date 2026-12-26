@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StageProgressBar } from "@/components/data";
@@ -19,7 +19,11 @@ import { useBacktestRuns } from "../hooks";
 import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
 import { backtestStatusLabel } from "../lib/run-display";
-import { backtestClassicRecipesQueryOptions, backtestRunStatusCountsQueryOptions } from "../queries/backtest-queries";
+import {
+	backtestClassicRecipesQueryOptions,
+	backtestRunDetailQueryOptions,
+	backtestRunStatusCountsQueryOptions,
+} from "../queries/backtest-queries";
 import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import { type BacktestRun, isBacktestInProgress } from "../types";
 import { BacktestFastScreenResult } from "./backtest-fast-screen-result";
@@ -106,17 +110,13 @@ function BacktestDirectory({
 	const recipesQuery = useQuery(backtestClassicRecipesQueryOptions());
 	const runs = query.data ?? [];
 	const statusCountsQuery = useQuery(backtestRunStatusCountsQueryOptions({ search: search.trim() || undefined }));
-	const runCacheRef = useRef<Map<string, BacktestRun>>(new Map());
-	for (const run of runs) {
-		runCacheRef.current.set(run.runId, run);
-	}
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(
 		typeof saved?.selectedRunId === "string" ? saved.selectedRunId : null,
 	);
 	useEffect(() => {
 		writeScopedSessionDraft(backtestListScope, { search, selectedRunId, status, pageOffset }, "回测列表筛选与选中项");
 	}, [backtestListScope, search, selectedRunId, status, pageOffset]);
-	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
+	const [pinnedDate, setPinnedDate] = useState<string | null>(clock ? null : initialPinnedDate);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 	const [trackMode, setTrackMode] = useState<"track1" | "track2">("track1");
@@ -212,11 +212,18 @@ function BacktestDirectory({
 	}, [runs, status]);
 
 	const selected = filtered.find((run) => run.runId === selectedRunId) ?? filtered[0] ?? null;
-	const compareRuns = useMemo(() => {
-		const byId = new Map<string, BacktestRun>(runCacheRef.current);
-		for (const r of runs) byId.set(r.runId, r);
-		return compareIds.map((id) => byId.get(id)).filter((r): r is BacktestRun => r !== undefined);
-	}, [compareIds, runs]);
+	// Preserve the saved pair even if the page was restored in the middle of the catalog.
+	const pageRuns = new Map(runs.map((run) => [run.runId, run]));
+	const offPage = useQueries({
+		queries: compareIds.filter((id) => !pageRuns.has(id)).map((id) => backtestRunDetailQueryOptions(id)),
+	});
+	for (const item of offPage) if (item.data && !item.isError) pageRuns.set(item.data.runId, item.data);
+	const compareRuns: BacktestRun[] = [];
+	for (const id of compareIds) {
+		const run = pageRuns.get(id);
+		if (!run) break;
+		compareRuns.push(run);
+	}
 	const catalogCounts = statusCountsQuery.data;
 	const totalCatalogCount =
 		catalogCounts !== undefined ? Object.values(catalogCounts).reduce((acc, n) => acc + n, 0) : runs.length;
@@ -250,17 +257,17 @@ function BacktestDirectory({
 					? compareIds
 					: [...compareIds, runId].slice(0, MAX_COMPARE_RUNS)
 				: compareIds.filter((id) => id !== runId);
-			onCompareSearchChange?.({ runs: nextRuns, pinnedDate });
+			if (!clock) onCompareSearchChange?.({ runs: nextRuns, pinnedDate });
 		},
-		[compareIds, onCompareSearchChange, pinnedDate, setIncluded],
+		[clock, compareIds, onCompareSearchChange, pinnedDate, setIncluded],
 	);
 
 	const handlePinnedDateChange = useCallback(
 		(nextDate: string | null) => {
 			setPinnedDate(nextDate);
-			onCompareSearchChange?.({ runs: compareIds, pinnedDate: nextDate });
+			if (!clock) onCompareSearchChange?.({ runs: compareIds, pinnedDate: nextDate });
 		},
-		[compareIds, onCompareSearchChange],
+		[clock, compareIds, onCompareSearchChange],
 	);
 
 	const handleDeleteRun = useCallback(
@@ -281,14 +288,16 @@ function BacktestDirectory({
 	const secondCompareId = compareIds[1];
 	const directCompareHref =
 		firstCompareId !== undefined && secondCompareId !== undefined
-			? buildBacktestCompareHref({
-					primaryRunId: firstCompareId,
-					tab: "compare",
-					runs: compareIds,
-					baseline: firstCompareId,
-					variant: secondCompareId,
-					pinnedDate,
-				})
+			? clock
+				? buildBacktestCompareHref({ primaryRunId: firstCompareId, tab: "compare" })
+				: buildBacktestCompareHref({
+						primaryRunId: firstCompareId,
+						tab: "compare",
+						runs: compareIds,
+						baseline: firstCompareId,
+						variant: secondCompareId,
+						pinnedDate,
+					})
 			: null;
 
 	return (
@@ -342,9 +351,9 @@ function BacktestDirectory({
 								to="/research/backtests/$id"
 								params={{ id: compareIds[0] }}
 								search={{
-									runs: compareIds.join(","),
+									...(!clock ? { runs: compareIds.join(",") } : {}),
 									tab: "compare",
-									...(pinnedDate ? { pinnedDate } : {}),
+									...(!clock && pinnedDate ? { pinnedDate } : {}),
 								}}
 								data-testid="enter-compare-tab-link"
 								onClick={() => {

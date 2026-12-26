@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import { BacktestPage } from "./backtest-page";
@@ -160,6 +161,22 @@ describe("BacktestPage governed workspace", () => {
 		useBacktestComparison.setState({ runIds: [], error: null });
 	});
 
+	it("ignores a live URL comparison and cursor in a historical report", async () => {
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		clock.enterHistorical("2026-09-18", "POST_CLOSE");
+		const view = render(
+			<BacktestPage routeSearch={{ tab: "compare", runs: "live-primary,live-other", pinnedDate: "2026-10-14" }} />,
+			{ wrapper },
+		);
+		try {
+			expect(await screen.findByTestId("backtest-compare-tab-panel")).toHaveTextContent("bt-live-001");
+			expect(view.container).not.toHaveTextContent("2026-10-14");
+		} finally {
+			view.unmount();
+			clock.reset();
+		}
+	});
 	it("adds the actual run to the shared comparison and removes it from the detail", async () => {
 		const user = userEvent.setup();
 		render(<BacktestPage />, { wrapper });

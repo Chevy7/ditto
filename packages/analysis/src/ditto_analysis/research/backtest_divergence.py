@@ -127,7 +127,7 @@ class BacktestDivergenceAnalysis:
     post_5d_window_dates: tuple[str, ...]
     post_5d_cumulative_diff_pp: float | None
     post_5d_impact_contributors: tuple[Post5dImpactContributor, ...]
-    cost_breakdown: BacktestCostComparison
+    cost_breakdown: BacktestCostComparison | None
     aligned_series: tuple[DivergencePointSeriesItem, ...]
     comparison_status: ComparisonStatus = "coincident"
     common_date_count: int = 0

@@ -58,6 +58,8 @@ describe("auditable account NAV and frozen benchmark", () => {
 	});
 	it("refuses to infer a return or an excess series from a summary, a gap or a different period", () => {
 		const bars = normalizedNavPoints(nav);
+		expect(benchmarkPath(nav, bench, [...days, "2026-06-08"])).toMatchObject({ status: "partial", periodPct: null });
+		expect(benchmarkPath(nav, bench, days).status).toBe("matched");
 		expect(benchmarkPath(nav, bench).periodPct).toBeCloseTo(9.2);
 		expect(benchmarkPath(nav, { ...bench, benchmarkReturn: 0 }).status).toBe("conflict");
 		expect(benchmarkPath(nav, { ...bench, navs: [1, 1, 1], benchmarkReturn: 0 }).periodPct).toBe(0);

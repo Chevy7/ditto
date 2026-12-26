@@ -61,7 +61,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 				: undefined,
 		);
 		const benchmark = benchmarkQuery.data;
-		const checked = benchmarkPath(rows, benchmark);
+		const checked = benchmarkPath(rows, benchmark, report?.coverage?.plannedSessions);
 		const allow =
 			report?.benchmarkStatus !== "unavailable" &&
 			report?.benchmarkStatus !== "not_configured" &&

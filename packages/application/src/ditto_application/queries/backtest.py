@@ -585,18 +585,12 @@ class BacktestQueryFacade:
         has_manifest = "report_files" in report.metadata
         if path is None or not self._artifact_reader.exists(str(path)):
             missing = (_REPORT_FILENAME,)
-            if has_manifest:
-                nav_check = backtest_report_file(report, _NAV_FILENAME)
-                if nav_check is None or not self._artifact_reader.exists(
-                    str(nav_check)
-                ):
-                    missing = (_REPORT_FILENAME, _NAV_FILENAME)
+            nav_check = backtest_report_file(report, _NAV_FILENAME)
+            if nav_check is None or not self._artifact_reader.exists(str(nav_check)):
+                missing = (_REPORT_FILENAME, _NAV_FILENAME)
             return "missing_nav_series", missing, False
-        if not has_manifest:
-            avail: ReportAvailability = (
-                "corrupted_artifact" if self._read_report(report) is None else "ready"
-            )
-            return avail, (), False
+        if not has_manifest and self._read_report(report) is None:
+            return "corrupted_artifact", (), False
         return self._classify_nav_availability(report, check_nav=check_nav)
 
     def _summarize(
@@ -910,7 +904,7 @@ class BacktestQueryFacade:
             None,
         )
         if inputs is not None:
-            for key in ("decision_dates", "financial_coverage"):
+            for key in ("decision_dates", "financial_coverage", "planned_sessions"):
                 if key in inputs.metadata:
                     report[key] = inputs.metadata[key]
         if report.get("run_id") not in (None, "", run_id):
@@ -922,7 +916,7 @@ class BacktestQueryFacade:
             config = _saved_run_config(run)
             report["run_id"] = run_id
             report["artifact_created_at"] = record.created_at or None
-            benchmark_id = config.get("benchmark_id")
+            benchmark_id = _saved_benchmark_id(report, config)
             report["benchmark_instrument_id"] = (
                 benchmark_id if type(benchmark_id) is int and benchmark_id > 0 else None
             )
@@ -1214,6 +1208,21 @@ class BacktestQueryFacade:
         return captured, indexed
 
 
+def _saved_benchmark_id(
+    report: Mapping[str, object], config: Mapping[str, object]
+) -> object:
+    # Track 2 records the resolved benchmark in the promotion, even for a default.
+    promotion = report.get("strategy_promotion")
+    captured = promotion.get("benchmark") if isinstance(promotion, Mapping) else None
+    requested = config.get("benchmark_id")
+    if captured is not None and requested is not None and captured != requested:
+        raise AppQueryError(
+            "stored benchmark identity differs from the request",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
+    return requested if captured is None else captured
+
+
 def _saved_report_coverage(
     run: StrategyRunRecord,
     artifact: StrategyArtifactRecord,
@@ -1238,6 +1247,7 @@ def _saved_report_coverage(
     first = min(nav_by_day, default=None)
     last = max(nav_by_day, default=None)
     empty_nav_proven = not nav_rows and "report_files" in artifact.metadata
+    sessions = report.get("planned_sessions", config.get("planned_sessions"))
     planned_decisions = inputs.get("decision_dates", config.get("decision_dates"))
     effective_decisions = report.get("strategy_decision_dates")
     saved_limitations = inputs.get("limitations")
@@ -1259,12 +1269,10 @@ def _saved_report_coverage(
         "effective_end_date": approved_end,
         "actual_start_date": first,
         "actual_end_date": last,
-        "planned_trading_days": inputs.get(
-            "planned_trading_days", config.get("planned_trading_days")
-        ),
-        "planned_sessions": inputs.get(
-            "planned_sessions", config.get("planned_sessions")
-        ),
+        "planned_trading_days": len(sessions)
+        if isinstance(sessions, list)
+        else inputs.get("planned_trading_days", config.get("planned_trading_days")),
+        "planned_sessions": sessions,
         "completed_trading_days": (
             len(nav_by_day) if nav_by_day or empty_nav_proven else None
         ),
@@ -1315,6 +1323,10 @@ def _archived_benchmark_status(
     run: StrategyRunRecord | None,
     captured: list[tuple[str, float]] | None,
 ) -> Literal["unavailable", "complete", "not_configured"]:
+    config = _saved_run_config(run) if run is not None else {}
+    sessions = report.get("planned_sessions", config.get("planned_sessions"))
+    if captured and sessions is not None and sessions != [day for day, _ in captured]:
+        return "unavailable"
     if _has_archived_benchmark_gap(report, rows, run):
         return "unavailable"
     if captured:

@@ -40,9 +40,16 @@ export function ReviewTcaTab({
 	onReturnToTag,
 	onSelectTrade5m,
 }: ReviewTcaTabProps) {
+	const matchedRows = useMemo(
+		() =>
+			activeDisciplineTag
+				? tca?.trades?.filter((tr) => tradeTagsById[tr.trade_id]?.includes(activeDisciplineTag))
+				: tca?.trades,
+		[activeDisciplineTag, tca?.trades, tradeTagsById],
+	);
 	const scatterPoints = useMemo<readonly MaeMfeScatterPoint[]>(() => {
-		const tcaRows = tca?.trades ?? [];
-		if (tcaRows.length > 0) {
+		const tcaRows = matchedRows ?? [];
+		if (activeDisciplineTag || tcaRows.length > 0) {
 			return tcaRows.flatMap((row) => {
 				if (row.t0_lockin_mae_rate == null || row.t0_lockin_mfe_rate == null) {
 					return [];
@@ -74,7 +81,7 @@ export function ReviewTcaTab({
 				},
 			];
 		});
-	}, [allTrades, tca?.trades]);
+	}, [allTrades, matchedRows, activeDisciplineTag]);
 
 	const leftPane = (
 		<div className="min-h-full bg-(--surface-panel-base) p-4">
@@ -111,11 +118,11 @@ export function ReviewTcaTab({
 
 			<section aria-label="极端滑点与追高个案" className="space-y-2 p-4 text-xs">
 				<h2 className="ditto-sec-title text-(--text-primary)">极端滑点个案（按偏离 VWAP 排序）</h2>
-				{(tca?.trades ?? []).length === 0 ? (
+				{(matchedRows ?? []).length === 0 ? (
 					<p className="text-(--text-tertiary)">暂无可排序的极端滑点记录。</p>
 				) : (
 					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
-						{[...(tca?.trades ?? [])]
+						{[...(matchedRows ?? [])]
 							.sort((a, b) => Math.abs(b.timing_vs_vwap_bps ?? 0) - Math.abs(a.timing_vs_vwap_bps ?? 0))
 							.slice(0, 6)
 							.map((tr) => (
@@ -232,7 +239,11 @@ export function ReviewTagsTab({
 			) : (
 				<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
 					{matchedTrades.map((tr) => (
-						<li key={tr.trade_id}>
+						<li
+							key={tr.trade_id}
+							data-highlighted={lastReadTcaTradeId === tr.trade_id}
+							className="data-[highlighted=true]:bg-(--interaction-selected-bg)"
+						>
 							<button
 								type="button"
 								onClick={(e) => onOpenTradeReplay(tr.trade_id, e.currentTarget)}

@@ -72,7 +72,8 @@ async def compare_backtest_divergence(
                     for c in a.post_5d_impact_contributors
                 ),
                 cost_breakdown=None
-                if a.comparison_status == "incomparable_no_overlap"
+                if a.cost_breakdown is None
+                or a.comparison_status == "incomparable_no_overlap"
                 else BacktestCostComparisonResponse(
                     baseline=BacktestCostBreakdownResponse.model_validate(
                         a.cost_breakdown.baseline

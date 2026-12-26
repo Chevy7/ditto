@@ -388,6 +388,11 @@ async def test_z3_async_backtest_runs_parity_idempotency_and_zero_legacy_sqlite(
         assert async_rep_res.status_code == 200, async_rep_res.text
         async_rep = async_rep_res.json()["data"]
         assert async_rep["rebalance_freq"] == "weekly"
+        assert async_rep["coverage"]["planned_sessions"] == [
+            day for day, _ in async_nav
+        ]
+        assert async_rep["coverage"]["planned_trading_days"] == len(async_nav)
+        assert async_rep["benchmark_instrument_id"] is not None
         assert async_rep["tearsheet_analytics"] is not None
 
         async_trades_res = await client.get(f"/api/v1/backtests/runs/{run_id}/trades")

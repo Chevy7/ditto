@@ -660,32 +660,43 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
         config_json: str = ""
 
     facade = MagicMock()
-    facade.get_run.side_effect = lambda rid: _FakeRun(strategy_id=f"s-{rid}")
+    facade.get_run.side_effect = lambda rid: _FakeRun(
+        strategy_id=f"s-{rid}", config_json='{"currency":"CNY"}'
+    )
     facade.get_nav_series.side_effect = lambda rid: [
         {"trade_date": "2026-06-01", "nav": 100.0},
         {"trade_date": "2026-06-02", "nav": 100.0 if rid == "b" else 120.0},
         {"trade_date": "2026-06-03", "nav": 100.0 if rid == "b" else 150.0},
     ]
-    facade.get_report.side_effect = lambda rid: (
-        {
-            "fee_statement": {
-                "fills": [
-                    {
-                        "trade_date": "2026-06-01",
-                        "instrument_id": 600519,
-                        "symbol": "600519.SH",
-                        "direction": "buy",
-                        "quantity": 10,
-                        "price": 10.0,
-                    }
-                ]
+    facade.get_report.side_effect = lambda rid: {
+        "final_nav": 100.0 if rid == "b" else 150.0,
+        "planned_sessions": ["2026-06-01", "2026-06-02", "2026-06-03"],
+        "lake_generation_id": 7,
+        **(
+            {
+                "fee_statement": {
+                    "fills": [
+                        {
+                            "trade_date": "2026-06-01",
+                            "instrument_id": 600519,
+                            "symbol": "600519.SH",
+                            "direction": "buy",
+                            "quantity": 10,
+                            "price": 10.0,
+                            "commission": 0.0,
+                            "stamp_duty": 0.0,
+                            "transfer_fee": 0.0,
+                            "slippage": 0.0,
+                        }
+                    ]
+                }
             }
-        }
-        if rid == "v"
-        else {}
-    )
-    facade.get_trades.return_value = []
+            if rid == "v"
+            else {"fee_statement": {"fills": []}}
+        ),
+    }
     lake = MagicMock()
+    lake.latest_generation_id.return_value = 7
     lake.query.side_effect = lambda ds, **_: (
         pl.DataFrame(
             {
@@ -722,6 +733,13 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
     result = svc.compare_runs(baseline_run_id="b", variant_run_id="v")
     assert result.analysis.first_divergence_date == "2026-06-02"
     assert len(result.analysis.post_5d_impact_contributors) == 1
+    lake.latest_generation_id.return_value = 8
+    changed = svc.compare_runs(baseline_run_id="b", variant_run_id="v")
+    assert changed.analysis.post_5d_impact_contributors == ()
+    assert changed.analysis.first_divergence_date == "2026-06-02"
+    lake.latest_generation_id.side_effect = [7, 8]
+    changed = svc.compare_runs(baseline_run_id="b", variant_run_id="v")
+    assert changed.analysis.post_5d_impact_contributors == ()
     assert result.analysis.post_5d_impact_contributors[0].symbol == "600519.SH"
     assert result.analysis.post_5d_impact_contributors[0].impact_pp == pytest.approx(
         25.0, abs=1e-6

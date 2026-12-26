@@ -118,9 +118,14 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.click(firstTagBtn);
 		expect(await screen.findByTestId("intraday-tca-active-tag-pill")).toHaveTextContent(tagName);
 
+		// The expense feed has no tag record for trade-600519-1.
+		expect(screen.queryByTestId("tca-trade-row-trade-600519-1")).not.toBeInTheDocument();
 		const backToTagBtn = await screen.findByTestId("tca-return-to-discipline-tag");
 		await user.click(backToTagBtn);
-		expect(screen.getByTestId("review-last-read-tag-badge")).toHaveTextContent(tagName);
+		const badge = screen.getByTestId("review-last-read-tag-badge");
+		expect(badge).toHaveTextContent(tagName);
+		expect(badge).not.toHaveTextContent("关联 TCA 成交");
+		expect(await screen.findByTestId(`review-tag-jump-tca-${tagName}`)).toHaveFocus();
 	});
 
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {

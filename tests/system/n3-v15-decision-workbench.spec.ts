@@ -1494,14 +1494,22 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(body).toContain("first_divergence=divergent");
 			expect(body).toContain("n3-bt-var − n3-bt-base");
 			expect(body).toContain("observed=5/5");
-			await test.info().attach(`comparison.${ext}`, { body, contentType: mime });
+            expect(body).toContain("3.3");
+            expect(body).toContain("3.4");
+            expect(body).not.toContain("n3-bt-history");
+            await test.info().attach(`comparison.${ext}`, { body, contentType: mime });
 		}
 		// Save comparison evidence -> reload -> reopen!
-		await cmpDialog.getByTestId("evidence-judgment-input").fill("变体在首分歧日显著降低滑点损耗");
+		await cmpDialog.getByTestId("evidence-judgment-input").fill("首个分歧日 05-11，两份账单滑点均为零");
 		await cmpDialog.getByTestId("evidence-save-btn").click();
 		const receipt = cmpDialog.getByTestId("saved-evidence-receipt");
-		await expect(receipt).toBeVisible();
-		const reopenBtn = cmpDialog.locator("[data-testid^='evidence-reopen-']").first();
+        await expect(receipt).toBeVisible();
+        await expect(receipt).toContainText("n3-bt-base 动量质量 v3.3");
+        await expect(receipt).toContainText("n3-bt-var 动量质量 v3.4");
+        await expect(receipt).not.toContainText("v2.1");
+        await expect(receipt).toContainText("2026-06-05");
+        await test.info().attach("comparison-receipt",{body:await receipt.innerText(),contentType:"text/plain"});
+        const reopenBtn = cmpDialog.locator("[data-testid^='evidence-reopen-']").first();
 		await expect(reopenBtn).toBeVisible();
 		await reopenBtn.click();
 		await expectNoSeriousA11yBothThemes(page);
@@ -1565,7 +1573,24 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(reviewBounds.ratio, JSON.stringify(reviewBounds)).toBeLessThanOrEqual(1.3);
 		if (reviewSize) await page.setViewportSize(reviewSize);
 
-		// Enter Full-Canvas Anti-Peeking Blind Replay and inspect real HTTP payload to prove ZERO future bar leakage!
+        // Return to the exact tagged trade rather than inferring the first item.
+        await page.getByTestId("review-tab-tags").click();
+        const jumpTag = page.getByTestId("review-tag-jump-tca-ICT_FVG");
+        await jumpTag.click();
+        const taggedRow = page.locator("[data-testid^='tca-trade-row-']").last();
+        await expect(taggedRow).toBeVisible();
+        const taggedTrade = (await taggedRow.getAttribute("data-testid"))?.slice("tca-trade-row-".length);
+        if(!taggedTrade)throw new Error("tagged execution lacks an identity");
+        await taggedRow.getByRole("button",{name:"#ICT_FVG"}).click();
+        await expect(jumpTag).toBeFocused();
+        await expect(page.getByTestId("review-last-read-tag-badge")).toContainText(taggedTrade);
+        await jumpTag.click();
+        await expect(page.getByTestId(`tca-trade-row-${taggedTrade}`)).toHaveAttribute("data-highlighted","true");
+        await page.getByTestId("tca-return-to-discipline-tag").click();
+        await expect(jumpTag).toBeFocused();
+        await test.info().attach("tca-tag-return",{body:await page.screenshot(),contentType:"image/png"});
+
+        // Enter Full-Canvas Anti-Peeking Blind Replay and inspect real HTTP payload to prove ZERO future bar leakage!
 		const createBlindRespPromise = page.waitForResponse(
 			(res) =>
 				res.url().includes("/api/v1/portfolio/reviews/blind-replay/sessions") && res.request().method() === "POST",

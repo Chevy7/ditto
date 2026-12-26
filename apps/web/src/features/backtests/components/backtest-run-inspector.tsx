@@ -4,6 +4,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import { useReportClock } from "../hooks/use-report-comparison";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -35,6 +36,7 @@ export function BacktestRunInspector({
 	directCompareHref,
 	pinnedDate,
 }: BacktestRunInspectorProps) {
+	const clock = useReportClock();
 	const router = useRouter({ warn: false });
 	const progress = selected ? runProgress(selected) : null;
 	const baseline = compareRuns[0] ?? null;
@@ -181,9 +183,9 @@ export function BacktestRunInspector({
 										to="/research/backtests/$id"
 										params={{ id: compareRuns[0].runId }}
 										search={{
-											runs: compareRuns.map((r) => r.runId).join(","),
+											...(!clock ? { runs: compareRuns.map((r) => r.runId).join(",") } : {}),
 											tab: "compare",
-											...(pinnedDate ? { pinnedDate } : {}),
+											...(!clock && pinnedDate ? { pinnedDate } : {}),
 										}}
 										onClick={() => {
 											useNavigationTrailStore.getState().pushFrame({
@@ -221,7 +223,8 @@ export function BacktestRunInspector({
 							{pinnedDate && <span className="font-data text-xs text-(--brand-accent)">锚点 {pinnedDate}</span>}
 						</div>
 						<p className="text-(--text-secondary)">
-							基线：{backtestDisplayTitle(baseline)} · 变体：{backtestDisplayTitle(variant)}
+							基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
+							{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
 						</p>
 						{divergenceQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在计算首次收益与持仓分歧日…</p>

@@ -9,6 +9,7 @@ import type { SavedComparisonEvidenceResponse } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import { useReportClock } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXIS_LABELS,
 	commonWindowReturns,
@@ -148,10 +149,12 @@ export function BacktestMultiRunCompare({
 	initialToDate = null,
 	initialPinnedDate = null,
 	activeSubTab = "compare",
-	suppressContinuePersist = false,
+	suppressContinuePersist: independent = false,
 	onContextChange,
 	onRestoreEvidenceTab,
 }: BacktestMultiRunCompareProps) {
+	const clock = useReportClock();
+	const suppressContinuePersist = independent || Boolean(clock);
 	const { resources, refetchAll } = useRunResources(runs);
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
 	const [commonStart, setCommonStart] = useState(initialFromDate ?? "");
@@ -300,15 +303,22 @@ export function BacktestMultiRunCompare({
 				: null,
 		[pairQuery.data, pairQuery.isError, effectiveBaselineId, effectiveVariantId],
 	);
+	const pairVerified = comparison !== null && comparison.analysis.comparison_status !== "incomparable_no_overlap";
 	const commonRequested = Boolean(commonStart && commonEnd);
 	const exportPending =
 		pairQuery.isFetching || resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
 	const verifiedCurve = useMemo(() => {
 		const path = benchmarkQuery.data;
 		if (!baselineHasBenchmark || !path || benchmarkQuery.isError) return undefined;
-		const basis = benchmarkPath(baselineResource?.nav ?? [], path);
+		const basis = benchmarkPath(baselineResource?.nav ?? [], path, baselineResource?.report?.coverage?.plannedSessions);
 		return basis.status === "matched" || basis.status === "series_only" ? path : undefined;
-	}, [baselineHasBenchmark, baselineResource?.nav, benchmarkQuery.data, benchmarkQuery.isError]);
+	}, [
+		baselineHasBenchmark,
+		baselineResource?.report?.coverage?.plannedSessions,
+		baselineResource?.nav,
+		benchmarkQuery.data,
+		benchmarkQuery.isError,
+	]);
 	const publishedReports = useMemo(
 		() => new Map(resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const)),
 		[resources],
@@ -344,13 +354,21 @@ export function BacktestMultiRunCompare({
 
 	const intervalComparison = useMemo(
 		() =>
-			computeIntervalComparison(
-				baselineResource?.nav ?? [],
-				variantResource?.nav ?? [],
-				effectiveFromDate,
-				effectiveToDate,
-			),
-		[baselineResource?.nav, effectiveFromDate, effectiveToDate, variantResource?.nav],
+			pairVerified
+				? computeIntervalComparison(
+						baselineResource?.nav ?? [],
+						variantResource?.nav ?? [],
+						effectiveFromDate,
+						effectiveToDate,
+					)
+				: {
+						baselineReturnPct: null,
+						variantReturnPct: null,
+						diffPp: null,
+						navPointDiff: null,
+						missingReason: comparison ? "全期不可比较，无法确认两轨口径与区间" : "配对结果待核，暂不计算差值",
+					},
+		[pairVerified, comparison, baselineResource?.nav, effectiveFromDate, effectiveToDate, variantResource?.nav],
 	);
 
 	const series = useMemo(() => {
@@ -388,8 +406,11 @@ export function BacktestMultiRunCompare({
 	}, [verifiedCurve, commonStart, hiddenRuns, partition.members, resources]);
 
 	const spreadBars = useMemo(
-		() => variantMinusBaselinePointSeries(baselineResource?.nav ?? [], variantResource?.nav ?? [], commonStart || null),
-		[baselineResource?.nav, commonStart, variantResource?.nav],
+		() =>
+			pairVerified
+				? variantMinusBaselinePointSeries(baselineResource?.nav ?? [], variantResource?.nav ?? [], commonStart || null)
+				: [],
+		[pairVerified, baselineResource?.nav, commonStart, variantResource?.nav],
 	);
 
 	const drawdownSubPaneSeries = useMemo(() => {
@@ -526,7 +547,7 @@ export function BacktestMultiRunCompare({
 			"|---|---|---|---|---|---|",
 			...rows.map(
 				(r, idx) =>
-					`| #${idx + 1} (${runLineStyle(idx)}) | ${r.runId} | ${r.period} | ${r.annualizedReturn} | ${r.maxDrawdown} | ${r.sharpe} |`,
+					`| #${idx + 1} (${runLineStyle(idx)}) | ${r.runId} ${r.strategyName ?? r.strategyId}（修订 ${r.strategyVersion || "—"}） | ${r.period} | ${r.annualizedReturn} | ${r.maxDrawdown} | ${r.sharpe} |`,
 			),
 			"",
 			`> PIT 脚注：${identity.dataSourceName}`,
@@ -544,19 +565,20 @@ export function BacktestMultiRunCompare({
 		rows,
 	]);
 
-	const compareTabHref = effectiveBaselineId
-		? buildBacktestCompareHref({
-				primaryRunId: effectiveBaselineId,
-				tab: "compare",
-				runs: runs.map((r) => r.runId),
-				baseline: effectiveBaselineId,
-				variant: effectiveVariantId,
-				from: commonStart || null,
-				to: commonEnd || null,
-				pinnedDate,
-				compareTab: true,
-			})
-		: null;
+	const compareTabHref =
+		!clock && effectiveBaselineId
+			? buildBacktestCompareHref({
+					primaryRunId: effectiveBaselineId,
+					tab: "compare",
+					runs: runs.map((r) => r.runId),
+					baseline: effectiveBaselineId,
+					variant: effectiveVariantId,
+					from: commonStart || null,
+					to: commonEnd || null,
+					pinnedDate,
+					compareTab: true,
+				})
+			: null;
 
 	return (
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
@@ -776,6 +798,16 @@ export function BacktestMultiRunCompare({
 							}
 						>
 							<LazyBacktestDivergencePanel
+								baselineLabel={
+									baselineResource
+										? `${baselineResource.run.strategyName ?? baselineResource.run.strategyId}（修订 ${baselineResource.run.strategyVersion || "—"}）`
+										: undefined
+								}
+								variantLabel={
+									variantResource
+										? `${variantResource.run.strategyName ?? variantResource.run.strategyId}（修订 ${variantResource.run.strategyVersion || "—"}）`
+										: undefined
+								}
 								key={JSON.stringify([effectiveBaselineId, effectiveVariantId])}
 								baselineRunId={effectiveBaselineId}
 								variantRunId={effectiveVariantId}

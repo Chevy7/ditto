@@ -710,10 +710,11 @@ def _seed_backtest_runs(
                     "direction": "buy",
                     "quantity": 500,
                     "price": 60.0 if not is_variant else 59.4,
-                    "commission": 30.0 if not is_variant else 24.0,
-                    "stamp_duty": 50.0 if not is_variant else 42.0,
-                    "transfer_fee": 1.2 if not is_variant else 1.0,
-                    "total_fee": 81.2 if not is_variant else 67.0,
+                    "commission": 7.50 if not is_variant else 7.425,
+                    "stamp_duty": 0.0,
+                    "transfer_fee": 0.30 if not is_variant else 0.297,
+                    "total_fee": 7.80 if not is_variant else 7.722,
+                    "slippage": 0.0,
                     "schedule": {
                         "instrument_id": MAOTAI_ID,
                         "as_of_date": div_date,
@@ -733,10 +734,11 @@ def _seed_backtest_runs(
                     "direction": "sell",
                     "quantity": 300,
                     "price": 95.0,
-                    "commission": 18.0,
-                    "stamp_duty": 28.5,
-                    "transfer_fee": 0.6,
-                    "total_fee": 47.1,
+                    "commission": 7.125,
+                    "stamp_duty": 14.25,
+                    "transfer_fee": 0.285,
+                    "total_fee": 21.66,
+                    "slippage": 0.0,
                     "schedule": {
                         "instrument_id": SMIC_ID,
                         "as_of_date": window_days[div_idx + 2].isoformat(),
@@ -802,11 +804,17 @@ def _seed_backtest_runs(
                 )
             )
 
+            # User-facing strategy names can carry dotted release labels. The
+            # workstation's strategy revision is a separate integer.
+            revision, title = {
+                "n3-bt-base": (33, "动量质量 v3.3"),
+                "n3-bt-var": (34, "动量质量 v3.4"),
+            }.get(run_id, (21, "动量质量 v2.1"))
             run_writer.save(
                 StrategyRunRecord(
                     run_id=run_id,
                     strategy_id="strat-n3-alpha",
-                    strategy_version="1",
+                    strategy_version=str(revision),
                     mode="backtest",
                     status="completed",
                     started_at="2026-06-05T09:00:00+00:00",
@@ -814,6 +822,7 @@ def _seed_backtest_runs(
                     config_json=json.dumps(
                         {
                             "strategy_id": "strat-n3-alpha",
+                            "strategy_name": title,
                             "currency": "CNY",
                             **(
                                 {"benchmark_id": 3000001}

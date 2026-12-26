@@ -97,7 +97,7 @@ export function BacktestCompareIntervalAside({
 					data-testid="compare-interval-diff-pp"
 					className="mt-1 font-data text-base font-semibold text-(--text-primary) tabular-nums"
 				>
-					{intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : "端点缺失"}
+					{intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : "不可比较"}
 				</div>
 				{intervalComparison.missingReason ? (
 					<p data-testid="compare-interval-missing" className="mt-1 text-xs text-(--status-warn-fg)">

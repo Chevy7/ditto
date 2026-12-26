@@ -4,8 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
+import { backtestReportNotice } from "../types";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestRunInspector } from "./backtest-run-inspector";
 
@@ -56,7 +58,7 @@ const LIVE_RUNS = [
 
 describe("BacktestListPage", () => {
 	it.each([
-		["completed", "available", "ready", 0, 0, "报告与净值可读"],
+		["completed", "available", "ready", 0, 0, "报告与净值已归档"],
 		["completed", "available", "missing_nav_series", 0, 0, "缺净值序列"],
 		["completed", "missing", null, 0, 0, "原报告缺失"],
 		["running", null, null, 8, 0, "已处理 8 个交易日"],
@@ -85,6 +87,19 @@ describe("BacktestListPage", () => {
 				reportState,
 				reportAvailability,
 			};
+			if (reportAvailability === "ready") {
+				const missing = { ...run, reportAvailability: "missing_nav_series" as const };
+				const onlyReport = backtestReportNotice({ ...missing, missingArtifacts: ["backtest_report.json"] });
+				expect(onlyReport).toContain("缺报告");
+				expect(onlyReport).not.toContain("缺净值");
+				const onlyNav = backtestReportNotice({
+					...missing,
+					reportState: "no_trades",
+					missingArtifacts: ["nav.parquet"],
+				});
+				expect(onlyNav).toContain("缺净值");
+				expect(onlyNav).not.toContain("报告完整");
+			}
 			render(<BacktestRunInspector selected={run} compareRuns={[]} directCompareHref={null} pinnedDate={null} />, {
 				wrapper,
 			});
@@ -110,6 +125,52 @@ describe("BacktestListPage", () => {
 				HttpResponse.json({ data: { ...LIVE_RUNS[0], run_id: params["runId"] } }),
 			),
 		);
+	});
+	it("never publishes the snapshot selection to live URL or a different phase", async () => {
+		const user = userEvent.setup();
+		server.use(http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: LIVE_RUNS })));
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		clock.enterHistorical("2026-09-09", "POST_CLOSE");
+		const updates: string[][] = [];
+		const view = render(<BacktestListPage onCompareSearchChange={({ runs }) => updates.push([...runs])} />, {
+			wrapper,
+		});
+		try {
+			const row = () => screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
+			await user.click(await row());
+			expect(await row()).toBeChecked();
+			act(() => clock.enterHistorical("2026-09-09", "PRE_OPEN"));
+			expect(await row()).not.toBeChecked();
+			act(() => clock.reset());
+			expect(await row()).not.toBeChecked();
+			expect(updates).toEqual([]);
+			await user.click(await row());
+			expect(updates).toEqual([["bt-live-001"]]);
+		} finally {
+			view.unmount();
+			clock.reset();
+		}
+	});
+	it("restores the original pair before showing a later page with a third version", async () => {
+		const selected = ["v3.3", "v3.4", "v2.1"];
+		const version = (id: string) => ({
+			...LIVE_RUNS[0],
+			run_id: id,
+			strategy_id: "rotation",
+			strategy_version: id.slice(1),
+		});
+		useBacktestComparison.setState({ runIds: selected });
+		server.use(
+			http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: selected.slice(1).map(version) })),
+			http.get("/api/v1/backtests/runs/:runId", ({ params }) =>
+				HttpResponse.json({ data: version(String(params["runId"])) }),
+			),
+		);
+		render(<BacktestListPage />, { wrapper });
+		const summary = await screen.findByTestId("backtest-inline-divergence");
+		expect(summary).toHaveTextContent(/3\.3.*3\.4/);
+		expect(summary).not.toHaveTextContent("2.1");
 	});
 	it("renders and filters only live governed run summaries", async () => {
 		const user = userEvent.setup();

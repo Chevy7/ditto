@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useRef } from "react";
 import type { DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
@@ -49,6 +49,10 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const rc = useReviewCockpit(props);
 	const cockpit = rc.cockpitQuery.data;
 	const cash = cockpit?.cash_identity;
+	const linkedTradeId =
+		rc.lastReadTcaTradeId && rc.lastReadTag && rc.tradeTagsById[rc.lastReadTcaTradeId]?.includes(rc.lastReadTag)
+			? rc.lastReadTcaTradeId
+			: null;
 
 	const isComparable = Boolean(cockpit?.comparability?.is_comparable && cockpit?.alpha_waterfall);
 	const vetoCoverageText =
@@ -65,6 +69,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			? rc.allTrades.filter((t) => activeWaterfallLeg.linked_trade_ids.includes(t.trade_id))
 			: [];
 
+	const pendingTagFocus = useRef<string | null>(null);
 	const tagColumns = useMemo<readonly DittoTableColumn<TagExpectancyRowResponse>[]>(
 		() => [
 			{
@@ -141,7 +146,14 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						type="button"
 						data-testid={`review-tag-jump-tca-${r.tag}`}
 						data-tag-name={r.tag}
+						ref={(el) => {
+							if (el && pendingTagFocus.current === r.tag) {
+								pendingTagFocus.current = null;
+								el.focus();
+							}
+						}}
 						onClick={() => {
+							if (rc.lastReadTag !== r.tag) rc.setLastReadTcaTradeId(null);
 							rc.setActiveDisciplineTag(r.tag);
 							rc.setLastReadTag(r.tag);
 							rc.setActiveTab("tca");
@@ -154,7 +166,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				),
 			},
 		],
-		[rc.setActiveDisciplineTag, rc.setActiveTab, rc.setLastReadTag],
+		[rc.setActiveDisciplineTag, rc.setActiveTab, rc.setLastReadTag, rc.lastReadTag, rc.setLastReadTcaTradeId],
 	);
 
 	const tradeColumns = useMemo<readonly DittoTableColumn<TradeReplayMetricsResponse>[]>(
@@ -353,12 +365,14 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						tca={rc.intradayTcaQuery.data}
 						allTrades={rc.allTrades}
 						activeDisciplineTag={rc.activeDisciplineTag}
-						lastReadTcaTradeId={rc.lastReadTcaTradeId}
+						lastReadTcaTradeId={linkedTradeId}
 						tradeTagsById={rc.tradeTagsById}
 						onClearTagFilter={() => rc.setActiveDisciplineTag(null)}
 						onReturnToTag={(tag, tradeId) => {
+							pendingTagFocus.current = tag;
+							rc.setActiveDisciplineTag(tag);
 							rc.setLastReadTag(tag);
-							if (tradeId) rc.setLastReadTcaTradeId(tradeId);
+							rc.setLastReadTcaTradeId(tradeId ?? null);
 							rc.setActiveTab("tags");
 						}}
 						onSelectTrade5m={(tradeId) => {
@@ -374,7 +388,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						tradeCount={cockpit.trade_count}
 						rSampleCount={cockpit.r_sample_count}
 						lastReadTag={rc.lastReadTag}
-						lastReadTcaTradeId={rc.lastReadTcaTradeId}
+						lastReadTcaTradeId={linkedTradeId}
 						activeDisciplineTag={rc.activeDisciplineTag}
 						allTrades={rc.allTrades}
 						onOpenTradeReplay={(tradeId, el) => {
