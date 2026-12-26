@@ -94,11 +94,9 @@ logs/
 !.env.template
 !.env.example
 
-# Agent 宿主配置（仅跟踪受管 hooks/config，忽略宿主本地会话状态）
-.codex/*
-!.codex/hooks.json
-.zcode/*
-!.zcode/config.json
+# Agent 本机设置与会话资料（含子目录）
+.codex/
+.zcode/
 .zcodeignore
 .impeccable/
 

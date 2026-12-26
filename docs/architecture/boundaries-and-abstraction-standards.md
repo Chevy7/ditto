@@ -346,7 +346,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 ### 6.4 Helper/Utils 分词级零白名单封口与微原语正向归口
 
-`tooling/quality/package_hygiene.py` 对目录名与模块 stem 按 `[_-]+` 分词，**零白名单拦截任何包含 `helper`、`helpers`、`util`、`utils`、`common` 或 `commons` 词元的生产模块**（彻底封死单数 `util/`、前导下划线 `_helpers.py` / `_utils.py` / `_common.py` 及复合后缀 `*_helpers.py` / `*_utils.py`）。封禁盲盒命名并非禁止代码复用：满 2 处重复的微原语严禁跨文件复制粘贴，应按具体职责沉入 `ditto_kernel.scalars`、`ditto_platform.foundation.primitives`、`ditto_platform.foundation.storage.row_codec` 或所属子域具名叶模块。
+`tooling/quality/package_hygiene.py` 对目录名与模块 stem 按 `[_-]+` 分词，**零白名单拦截任何包含 `helper`、`helpers`、`util`、`utils`、`common` 或 `commons` 词元的生产模块**（彻底封死单数 `util/`、前导下划线 `_helpers.py` / `_utils.py` / `_common.py` 及复合后缀 `*_helpers.py` / `*_utils.py`）。小函数可以共享。同一业务规则由一处解释，第二处相似实现先按[跨栈归口准则](naming-schema-and-api-standards.md#5-跨栈微观数据形态边界解析与微原语归口速查)核对语义与依赖方向，再决定复用或保留差异。
 
 | 禁止（静态门禁分词直接阻断） | 推荐（明确职责命名与归口） |
 |---|---|

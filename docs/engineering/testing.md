@@ -52,7 +52,7 @@ CI 失败先读取失败 job 日志，记录 SHA、命令和失败原因；确�
 权威饥饿诊断与有界补跑判定统一收敛在 `tooling/ci/platform_smoke_diagnosis.py`（供 `inspect-run` 与 `notify.yml` `notify-event` 直接调用），通过 GitHub Actions Jobs API 同时核验无运行器分配（`runner_id`/`runner_name` 为空）、`steps == 0` 及同 SHA 非跳过 `main` 实跑次数上限。
 
 同一未变化内容上，若送审前的 `task verify-push` 将执行所需完整验证，专项通过后交由该
-入口完成，避免先手动重复运行同套全量检查。明确所需范围仍须执行，hooks 不跳过；内容变化
+入口完成，避免先手动重复运行同套全量检查。明确所需范围仍须执行，不跳过 Git 检查；内容变化
 重新验证受影响范围，旧 SHA 结果不替代最终提交 CI。本机完整验收保持单套运行。
 
 ## 测试层次

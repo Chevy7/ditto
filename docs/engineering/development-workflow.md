@@ -32,7 +32,7 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 | 宿主 | 项目技能与调用 |
 |---|---|
 | Codex | 发现 `.agents/skills`；有技能工具则调用，否则按已解析路径读取 `SKILL.md` 与引用并执行 |
-| ZCode | 直接发现 `.agents/skills`；按实际可用调用能力执行，hooks 使用 `hooks.events` |
+| ZCode | 直接发现 `.agents/skills`；按实际可用调用能力执行，区分 Matt 审查技能与可能发布 PR 评论的同名命令 |
 
 静态 validator 成功只证明配置与内容结构。宿主是否实际发现、信任并触发必须分别记录；
 不可用或需要用户信任的入口标记未执行，保留原信任设置。
@@ -42,7 +42,7 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 | 通用步骤 | Ditto 执行约定 |
 |---|---|
 | 自动探测包管理器/测试命令 | 使用根 Task DAG、uv/Python 与 Node 24 + pnpm/Web；版本及准备见[工具链](toolchain.md) |
-| 安装 Husky、lint-staged 等 hooks | 先核对现有 pre-commit 和两个宿主（Codex、ZCode）hooks；当前任务未要求更换时继续使用现有入口 |
+| 安装 Husky、lint-staged 等 hooks | 沿用仓内 Git 三阶段与显式 Task，不注册 Agent 回调 |
 | to-spec 整理复杂规格 | 在同一张票写清代表性实例、边界差异和未决取舍，复用既有裁决与验收入口。按[任务记录约定](../agents/issue-tracker.md)判定可交接范围，关键语义未决的部分不标 `ready-for-agent` |
 | tdd 选择测试 seam | 复用票面已确认的测试边界，仅澄清新增边界。纯移动和文档通过真实消费者验收 |
 | 实施与审查 | 交付审查以实施分支的提交范围为准。仅审工作区时说明暂存、未暂存和未跟踪范围，不为审查擅自提交 |
@@ -55,14 +55,17 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
    方案设计与规范审查严守[根 AGENTS 反过度设计六不红线](../../AGENTS.md#简洁与必要性)（基于 `local-228` 单轨纯净基线交付，拒绝假想单实现抽象、多版本兼容队列与 `tooling/` 框架功能扩张）。
    大型迭代使用独立 worktree 和 `codex/` 分支；main 上有用户成果时保留原件，
    只迁入任务明确要求的材料。
-2. 按[测试指南](testing.md)实现并验证。`check-changed` 观察 pending/staged/untracked；
+   写受保护文件前在实际工作树按[单写者流程](agent-harness.md#integrator-单写者-lease)领取并核对有效身份。保留领取信息，覆盖生成、检查和最终复核。失效或冲突时停止写入，保护双方差异。重新核对身份后再释放。
+2. 按[测试指南](testing.md)实现并验证。提交前[定向整理](toolchain.md#提交前整理)并复核差异。工作区仍有变更时执行 `task check-changed`，变更后重验。
+   该入口核对 Git 可见的受保护差异与当前 lease，无法追溯历史写入。
    pre-push 只核对推送身份/范围并提示欠下的显式验证（#340），送审前用 `task verify-push`
    对实际提交范围显式执行阶梯（默认按模块级影响范围；根配置、harness、契约、跨栈四类
    改动用 `task verify-push -- --full` 跑完整阶梯）。只读检查无需为已有脏文件启动全库验证。
 3. 将本批实现提交在实施分支。固定比较基线和当前 HEAD，检查
    `git diff <base>...HEAD` 非空、`git log <base>..HEAD --oneline` 包含待交付实现；
    确认无遗漏的未提交实现后，按下文规则在相同范围完成需求、规范和正确性检查。
-   空差异不能证明未提交实现已被审查。
+   空差异不能证明未提交实现已被审查。工作区审查另列混合归属。插件只比较提交时补查漏项。只读审查不做修改、建票、提交或公开评论。
+   规范轴以项目和 ADR 为准，按风险核对结构、类型或两者。性能问题给出触发规模、调用链、放大项、后果和复测方式。已有预算违约、实测显著退化或已证明不可接受的资源增长按项目规则处理。纯速度猜测不阻断。
 4. 实施者整合发现，按根因集中修复、验证和提交；复审检查修复差异及受影响路径。
    验证记录绑定 SHA、路径范围、命令、结果和关键工具版本；CI/发布证明仍需当前提交身份。
 5. 创建 PR 时按台账关联 `local-NNN`，核对 PR HEAD 与成功 CI 的 SHA 一致。适用检查全部通过、
@@ -124,7 +127,7 @@ resolve，"修复→推送→resolve"因此自我续期。机器发现仍按上�
   照办，也不以门禁未选择某检查反推行为不可达。
 - 同一机制的启发式修复叠到第三层时停止叠加，改根因实现并优先复用既有已审计模式
   （单一权威优先于本地复制，如 collection 探针走 `scripts/test.py`、进程清理走
-  formatter/supervisor 同款）。#310 十轮样本中多数后续发现属于修复引入的新边角，
+  supervisor 同款）。#310 十轮样本中多数后续发现属于修复引入的新边角，
   根因化后循环才停；这不预设其他批次发现的引入归属，仍按上文逐条标注。
 - 合并前提是**最终推送 SHA 已触发的自动评审落单**——"未 resolve 线程为 0"在评审
   运行期间只是瞬时状态，抢在落单前合并会跳过该评审将报告的回归（#314 实例）。

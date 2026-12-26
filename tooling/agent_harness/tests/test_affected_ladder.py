@@ -846,6 +846,9 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
     check_pp(0, "task backend-static", "task verify-push")
+    monkeypatch.setenv("PRE_COMMIT_FROM_REF", "f" * 40)
+    check_pp(0, "full gate required", "task check", "task verify-push")
+    monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", base)
     check_pp(1, "checked out")
     monkeypatch.setenv("PRE_COMMIT_TO_REF", rm.ZERO_SHA)
@@ -964,10 +967,10 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     ):
         assert targets <= set(isc.select_affected_tests(g, [src]).selected)
     # Package edits do not pull unrelated tooling subprocess tests; tooling edits do.
-    hook_t = "tooling/agent_harness/tests/test_hook.py"
-    assert hook_t not in isc.select_affected_tests(g, [k_src]).tooling_selected
+    policy_test = "tooling/agent_harness/tests/test_policy.py"
+    assert policy_test not in isc.select_affected_tests(g, [k_src]).tooling_selected
     t_sel = isc.select_affected_tests(g, ["tooling/agent_harness/policy.py"])
-    assert hook_t in t_sel.tooling_selected
+    assert policy_test in t_sel.tooling_selected
     cmd = [
         "node",
         "scripts/related-unit-tests.mjs",

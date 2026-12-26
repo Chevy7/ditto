@@ -1,4 +1,4 @@
-"""Cross-worktree single-writer lease for protected repository paths (Py3.9+ stdlib)."""
+"""Cross-worktree single-writer lease for protected repository paths."""
 
 from __future__ import annotations
 
@@ -14,16 +14,9 @@ import time
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
-
-try:
-    from datetime import UTC as _UTC
-except ImportError:
-    from datetime import timezone
-
-    _UTC = timezone.utc  # noqa: UP017
 
 LEASE_SCHEMA_VERSION = 1
 DEFAULT_TTL, MAX_TTL = timedelta(minutes=30), timedelta(hours=4)
@@ -43,14 +36,6 @@ _GEN_PREF = (
     "apps/web/scripts/gen-api",
     "apps/web/scripts/export-tokens/",
     "apps/web/dist/tokens/",
-)
-_GEN_SPEC = (
-    "export_openapi|1|0|contracts/openapi/v1.json;"
-    "contract:codegen,gen:api,gen-api.sh,generate_web_schema|1|0|"
-    "apps/web/src/api/generated/operation-contracts.ts,"
-    "apps/web/src/api/generated/schema.d.ts;"
-    "routes:generate,generate-route-tree.mjs|0|1|apps/web/src/routeTree.gen.ts;"
-    "build:tokens,export-tokens.ts|0|1|apps/web/dist/tokens"
 )
 
 
@@ -86,8 +71,8 @@ class LeaseRecord(NamedTuple):
 
     def to_json(self) -> dict[str, Any]:
         d = self._asdict()
-        d["acquired_at"] = self.acquired_at.astimezone(_UTC).isoformat()
-        d["expires_at"] = self.expires_at.astimezone(_UTC).isoformat()
+        d["acquired_at"] = self.acquired_at.astimezone(UTC).isoformat()
+        d["expires_at"] = self.expires_at.astimezone(UTC).isoformat()
         return d
 
 
@@ -100,10 +85,10 @@ class LeaseDecision(NamedTuple):
 
 def _utc_now(now: datetime | None = None) -> datetime:
     if now is None:
-        return datetime.now(_UTC)
+        return datetime.now(UTC)
     if now.tzinfo is None:
         raise LeaseError("timestamp must be timezone-aware")
-    return now.astimezone(_UTC)
+    return now.astimezone(UTC)
 
 
 def _git_path(root: Path, flag: str) -> Path:
@@ -148,19 +133,6 @@ def protected_resources(paths: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted(classes))
 
 
-def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
-    tset = set(tokens)
-    has_w, has_ro = "--write" in tset, bool(tset & {"-h", "--help", "--check"})
-    targets: list[str] = []
-    for row in _GEN_SPEC.split(";"):
-        m_csv, rw, hr, o_csv = row.split("|")
-        marks = m_csv.split(",")
-        hit = any(any(m in t.replace("\\", "/") for m in marks) for t in tokens)
-        if (rw == "0" or has_w) and not (hr == "1" and has_ro) and hit:
-            targets.extend(o_csv.split(","))
-    return tuple(dict.fromkeys(targets))
-
-
 def _parse_record(path: Path) -> LeaseRecord | None:
     if not path.exists():
         return None
@@ -197,7 +169,7 @@ def _parse_record(path: Path) -> LeaseRecord | None:
         raw["task"],
         raw["worktree"],
     )
-    return LeaseRecord(*vals, acq.astimezone(_UTC), exp.astimezone(_UTC))
+    return LeaseRecord(*vals, acq.astimezone(UTC), exp.astimezone(UTC))
 
 
 def _atomic_write(path: Path, data: dict[str, Any]) -> None:
@@ -249,6 +221,8 @@ def _owns(
         local is not None
         and local.lease_id == shared.lease_id
         and local.scope == shared.scope
+        and local.owner == shared.owner
+        and local.task == shared.task
         and local.worktree == shared.worktree == str(worktree)
         and same_actor
     )

@@ -21,6 +21,16 @@ task verify-macos              # 本机切版候选 SHA 隔离执行四项 macOS
 
 常规检查始终以只读离线锁校验（`uv lock --check --offline`、`uv sync --check --locked --offline`、`uv run --no-sync`）运行：缺环境、锁漂移或缺包均直接失败，绝不在检查任务中暗自联网安装或改写锁文件。Web 依赖由根 `pnpm-lock.yaml` 与 `pnpm-workspace.yaml`（`onlyBuiltDependencies: []` 零 postinstall 脚本、严格隔离禁止幽灵依赖）锁定；Node 24 直接执行 Vite、Vitest、Playwright、契约 CLI 与 `apps/web/scripts/*`，禁止 `npx` / `pnpm dlx` 在线拉包回退。
 
+## 提交前整理
+
+先用 `git status --short`、`git diff`、`git diff --cached` 区分本批、混合与无关改动，另看未跟踪文件。编辑中按需运行测试。仅对本批独占文件定向处理，例如在根执行 `uv run --no-sync ruff check --fix -- <文件>` 和 `uv run --no-sync ruff format -- <文件>`，在 `apps/web` 执行 `./node_modules/.bin/biome format --write -- <文件>`。混合文件仅处理本批片段。复核实际差异后手动选择暂存范围，不默认全仓改写或追加暂存。
+
+沿用 `task pre-commit-install` 安装 Git 三阶段。提交时 pre-commit 暂存未入索引的补丁，并按暂存版本运行以下检查。
+
+- `ruff-lint` 运行 `ruff check --no-fix`，`ruff-format-check` 运行 `ruff format --check`，`biome-check` 保持只读。检查失败时定向修复并复查索引和工作区。基础文件、主干、ty、gitleaks 与 commit-msg 检查保留。
+- 末尾空白和文件末换行仍可改写文件。末换行整理继续排除 `docs/evidence/` 内 JSON。复核并重新暂存所需片段。
+- pre-push 的 `push-identity-scope` 核对 HEAD、干净工作树和范围，展示待执行计划。未知范围按原规则扩大。送审前显式运行 `task verify-push`，高风险范围按[交付约定](development-workflow.md)跑完整阶梯。
+
 ## Python 运行时与双架构容器构建
 
 - **受管解释器与三平台锁**：开发态统一使用 `uv` 托管的 CPython `3.13.x`（`requires-python = ">=3.13,<3.14"`）。`uv.lock` 锁定 **Linux x86_64**、**Linux ARM64 (`aarch64`)** 与 **macOS ARM64** 三平台且强制零跨平台版本分裂（由策略测试守卫），完整覆盖双架构容器与 macOS 原生 `ditto serve` 交付。

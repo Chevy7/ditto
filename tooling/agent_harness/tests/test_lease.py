@@ -1,4 +1,4 @@
-"""Tests for cross-worktree single-writer integrator leases and hook enforcement."""
+"""Tests for cross-worktree single-writer integrator leases and pending changes."""
 
 from __future__ import annotations
 
@@ -7,14 +7,13 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Never
 
 import pytest
 
-from tooling.agent_harness.interactive import pre_tool_decision
 from tooling.agent_harness.lease import (
     LeaseConflict,
     LeaseError,
@@ -22,22 +21,13 @@ from tooling.agent_harness.lease import (
     authorize_paths,
     lease_paths,
     protected_resources,
+    read_status,
     release_lease,
 )
-from tooling.agent_harness.policy import extract_edited_paths
-from tooling.agent_harness.runner import verification_decision
+from tooling.agent_harness.policy import changed_paths
+from tooling.agent_harness.runner import VerificationResult, verification_decision
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _NOW = datetime(2030, 1, 1, tzinfo=UTC)
-
-
-def _deny_reason(resp: dict[str, object]) -> str:
-    sp = resp.get("hookSpecificOutput")
-    assert isinstance(sp, dict)
-    assert sp.get("permissionDecision") == "deny"
-    r = sp.get("permissionDecisionReason")
-    assert isinstance(r, str)
-    return r
 
 
 def _git(root: Path, *args: str) -> None:
@@ -57,7 +47,7 @@ def _init_repo(root: Path) -> None:
     _git(root, "commit", "-qm", "fixture")
 
 
-def test_protected_resources_and_patch_extraction(tmp_path: Path) -> None:
+def test_protected_resources() -> None:
     cases = {
         "contracts/openapi/v1.json": ("contract",),
         "apps/web/src/api/generated/schema.d.ts": ("contract",),
@@ -73,22 +63,11 @@ def test_protected_resources_and_patch_extraction(tmp_path: Path) -> None:
         "apps/web/scripts/export-tokens.ts": ("generator-config",),
         "apps/web/src/routeTree.gen.ts": ("generator-config",),
         "apps/web/dist/tokens/base.json": ("generator-config",),
-        "tooling/agent_harness/interactive.py": (),
+        "tooling/agent_harness/runner.py": (),
         "docs/migrations/2026-09-04/README.md": (),
     }
     for path, exp in cases.items():
         assert protected_resources((path,)) == exp
-    cmd = (
-        "*** Begin Patch\n*** Update File: contracts/openapi/v1.json\n"
-        "*** Delete File: uv.lock\n*** Move to: migrations/0002.sql\n*** End Patch"
-    )
-    assert extract_edited_paths(
-        {"tool_name": "apply_patch", "tool_input": {"command": cmd}}, tmp_path.resolve()
-    ) == [
-        "contracts/openapi/v1.json",
-        "migrations/0002.sql",
-        "uv.lock",
-    ]
 
 
 def test_shared_lease_lifecycle_conflicts_expiry_concurrency_and_corrupt_fail_closed(
@@ -225,81 +204,90 @@ def test_lease_guard_survives_old_mtime_and_releases_after_crash(
     release_lease(root)
 
 
-def test_hooks_enforce_lease_for_structured_bash_env_chdir_and_stop_gate(
+@pytest.mark.parametrize(
+    ("path", "change"),
+    [
+        ("uv.lock", "unstaged"),
+        ("contracts/openapi/v1.json", "staged"),
+        ("migrations/0002.sql", "untracked"),
+        (".redocly.yaml", "delete"),
+        ("apps/web/src/api/generated/schema.d.ts", "rename"),
+    ],
+)
+def test_pending_protected_changes_require_current_worktree_lease(
     tmp_path: Path,
+    path: str,
+    change: str,
 ) -> None:
-    root, other = tmp_path / "main", tmp_path / "other"
-    _init_repo(root)
-    _init_repo(other)
-    w_pay = {
-        "tool_name": "Write",
-        "tool_input": {"file_path": "contracts/openapi/v1.json"},
-    }
-    assert (
-        "lease"
-        in _deny_reason(pre_tool_decision(w_pay, root, "feat", now=_NOW)).lower()
-    )
-    ok_edit = {
-        "tool_name": "Edit",
-        "tool_input": {"file_path": "tooling/agent_harness/interactive.py"},
-    }
-    assert pre_tool_decision(ok_edit, Path("/not/a/repo"), "feat") == {}
+    owner, peer = tmp_path / "owner", tmp_path / "peer"
+    _init_repo(owner)
+    if change != "untracked":
+        target = owner / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("original\n", "utf-8")
+        _git(owner, "add", path)
+        _git(owner, "commit", "-qm", "base")
+    _git(owner, "worktree", "add", "--detach", str(peer), "HEAD")
+    target = peer / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if change == "rename":
+        _git(peer, "mv", path, "ordinary.txt")
+    elif change == "delete":
+        target.unlink()
+    else:
+        target.write_text("pending\n", "utf-8")
+        if change == "staged":
+            _git(peer, "add", path)
 
-    def _bash(cmd: str) -> dict[str, object]:
-        pay = {"tool_name": "Bash", "tool_input": {"command": cmd}}
-        return pre_tool_decision(pay, root, "feat", now=_NOW)
+    paths = changed_paths(peer)
+    assert path in paths
+    verified: list[str] = []
 
-    for cmd in (
-        "uv run --no-sync python -m tooling.contracts.export_openapi --write",
-        "python3 -m tooling.contracts.generate_web_schema --write",
-        "pnpm run contract:codegen -- --write",
-        "pnpm run routes:generate",
-        "node apps/web/scripts/generate-route-tree.mjs",
-        "pnpm run build:tokens",
-        "node apps/web/scripts/export-tokens.ts",
-        "pnpm install",
-        "pnpm add react",
-        "uv lock",
-        "uv sync",
-        "uv add polars",
-        "printf x > pnpm-lock.yaml",
-    ):
-        assert "lease" in _deny_reason(_bash(cmd)).lower(), cmd
-    for ro in (
-        "task check-contract",
-        "node apps/web/scripts/export-tokens.ts --help",
-        "node apps/web/scripts/export-tokens.ts --check",
-        "node apps/web/scripts/generate-route-tree.mjs --check",
-        "pnpm run routes:check",
-        "pnpm run type:check",
-        "pnpm install --frozen-lockfile",
-    ):
-        assert _bash(ro) == {}, ro
+    def check(_root: Path, _level: str, pending: Sequence[str]) -> VerificationResult:
+        verified.extend(pending)
+        return VerificationResult(False, "quality failure")
 
-    acquire_lease(root, owner="int", task="t", ttl_seconds=300, now=_NOW)
-    assert pre_tool_decision(w_pay, root, "feat", now=_NOW) == {}
-    assert "lease" in _deny_reason(_bash(f"env -C {other} uv lock")).lower()
-
-    def no_run(_r: Path, _l: str, _p: object) -> Never:
-        raise AssertionError("verifier must not run")
-
-    blk = verification_decision(
-        other, ("contracts/openapi/v1.json",), verifier=no_run, now=_NOW
-    )
-    assert blk["decision"] == "block"
-    assert "lease" in blk["reason"].lower()
-
-    ptxt = "*** Begin Patch\n*** Update File: contracts/openapi/v1.json\n*** End Patch"
-    patch_p = json.dumps({"tool_name": "apply_patch", "tool_input": {"command": ptxt}})
-    hook_py = str(PROJECT_ROOT / "tooling/agent_harness/interactive.py")
-    cli = (sys.executable, hook_py, "--host", "codex", "--event", "pre-tool")
-
-    def run_cli() -> dict[str, object]:
-        r = subprocess.run(
-            cli, cwd=other, input=patch_p, capture_output=True, text=True, check=True
+    def check_peer() -> str:
+        result = verification_decision(
+            peer, changed_paths(peer), verifier=check, now=_NOW
         )
-        return json.loads(r.stdout)
+        assert result["decision"] == "block"
+        return result["reason"]
 
-    assert "lease" in _deny_reason(run_cli()).lower()
-    acquire_lease(other, owner="int", task="cli")
-    assert run_cli() == {}
+    assert "require lease" in check_peer()
+    acquire_lease(owner, owner="first", task="task", now=_NOW)
+    assert "lease held by first" in check_peer()
+    assert not verified
+    assert changed_paths(peer) == paths
+    release_lease(owner, now=_NOW)
+    acquire_lease(peer, owner="second", task="task", now=_NOW)
+    assert "quality failure" in check_peer()
+    assert verified == paths
+    _git(peer, "add", "-A")
+    _git(peer, "commit", "-qm", "fixture")
+    release_lease(peer, now=_NOW)
+    assert (
+        verification_decision(peer, changed_paths(peer), verifier=check, now=_NOW) == {}
+    )
+    assert verified == paths
+
+
+@pytest.mark.parametrize(
+    ("field", "other"), [("owner", "b"), ("task", "t2"), ("lease_id", "0" * 32)]
+)
+def test_expired_or_mismatched_lease_fails_closed(
+    tmp_path: Path, field: str, other: str
+) -> None:
+    root = tmp_path / "owner"
+    _init_repo(root)
+    rec = acquire_lease(root, owner="a", task="t", ttl_seconds=60, now=_NOW)
+    assert not authorize_paths(root, ["uv.lock"], now=rec.expires_at).allowed
+    local = lease_paths(root).identity_path
+    local.write_text(json.dumps({**rec.to_json(), field: other}), "utf-8")
+    status = read_status(root, now=_NOW)
+    assert status["active"]
+    assert not status["owned_by_this_worktree"]
+    with pytest.raises(LeaseConflict):
+        release_lease(root, now=_NOW)
+    assert not authorize_paths(root, ["uv.lock"], now=_NOW).allowed
+    assert authorize_paths(root, ["README.md"], now=_NOW).allowed

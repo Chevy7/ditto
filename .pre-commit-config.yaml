@@ -43,18 +43,17 @@ repos:
   # ==========================================================
   - repo: local
     hooks:
-      # Ruff Lint Fix（先修复）
-      - id: ruff-lint-fix
-        name: ruff lint (fix)
-        entry: uv run --no-sync ruff check --fix
+      # Ruff 与 Biome 只检查暂存版本。修复由作者显式发起。
+      - id: ruff-lint
+        name: ruff lint
+        entry: uv run --no-sync ruff check --no-fix
         language: system
         types: [python]
         require_serial: false
 
-      # Ruff Format（再格式化）
-      - id: ruff-format
-        name: ruff format
-        entry: uv run --no-sync ruff format
+      - id: ruff-format-check
+        name: ruff format check
+        entry: uv run --no-sync ruff format --check
         language: system
         types: [python]
         require_serial: false
@@ -95,7 +94,7 @@ repos:
       # verbose: 通过时也展示 hook 输出（pre-commit 默认吞掉成功 hook 的
       # stdout/stderr），欠下的显式验证计划必须每次推送可见。
       # --------------------------------------------------------
-      - id: pytest-fast
+      - id: push-identity-scope
         name: verify push identity and scope
         entry: uv run --no-sync python -m tooling.agent_harness.runner --event pre-push
         language: system
