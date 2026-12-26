@@ -10425,6 +10425,18 @@
             ],
             "title": "Expected Plan Version"
           },
+          "expected_stopped_shares": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Stopped Shares"
+          },
           "industry": {
             "anyOf": [
               {
@@ -10822,6 +10834,17 @@
             "title": "Industry Exposures",
             "type": "array"
           },
+          "is_valuation_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Valuation Complete"
+          },
           "lake_generation_id": {
             "minimum": 0.0,
             "title": "Lake Generation Id",
@@ -10921,6 +10944,7 @@
           "industry_exposures",
           "conflict_count",
           "same_origin_comparison",
+          "is_valuation_complete",
           "var_status",
           "stress_status",
           "var_value",
@@ -11021,16 +11045,16 @@
       },
       "BenchmarkBetaResponse": {
         "properties": {
-          "days": {
-            "title": "Days",
-            "type": "integer"
-          },
           "instrument_id": {
             "title": "Instrument Id",
             "type": "integer"
           },
           "min_days": {
             "title": "Min Days",
+            "type": "integer"
+          },
+          "overlap_days": {
+            "title": "Overlap Days",
             "type": "integer"
           },
           "reason": {
@@ -11049,6 +11073,17 @@
             ],
             "title": "Reason"
           },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
           "value": {
             "anyOf": [
               {
@@ -11063,7 +11098,8 @@
         },
         "required": [
           "instrument_id",
-          "days",
+          "overlap_days",
+          "ticker",
           "value",
           "reason",
           "min_days"
@@ -24544,6 +24580,17 @@
             ],
             "title": "Adv 20 Cny"
           },
+          "adv_sample_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adv Sample Days"
+          },
           "days_to_liquidate": {
             "anyOf": [
               {
@@ -24593,6 +24640,7 @@
           "industry",
           "position_value",
           "adv_20_cny",
+          "adv_sample_days",
           "days_to_liquidate",
           "status"
         ],
@@ -24637,6 +24685,16 @@
             "title": "Names",
             "type": "array"
           },
+          "overlap_days": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Overlap Days",
+            "type": "array"
+          },
           "sample_days": {
             "title": "Sample Days",
             "type": "integer"
@@ -24668,7 +24726,8 @@
           "names",
           "matrix",
           "top_pairs",
-          "min_overlap_days"
+          "min_overlap_days",
+          "overlap_days"
         ],
         "title": "HoldingsCorrelationMatrixResponse",
         "type": "object"
@@ -36923,6 +36982,10 @@
             "title": "Industry Exposures",
             "type": "array"
           },
+          "is_valuation_complete": {
+            "title": "Is Valuation Complete",
+            "type": "boolean"
+          },
           "lake_generation_id": {
             "minimum": 0.0,
             "title": "Lake Generation Id",
@@ -37034,6 +37097,7 @@
         },
         "required": [
           "account_id",
+          "is_valuation_complete",
           "account_state",
           "phase",
           "lake_generation_id",

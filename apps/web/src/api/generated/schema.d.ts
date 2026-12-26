@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: dbadee1f1264fb5e312cc92caa8abd100f1d4e7ec1d7b98427efa6a3fd60a844
+ * Schema SHA-256: d21c931b944596c970603f3ff9aa34db0debd4d335e5f5735417e3cdb93d2442
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7757,6 +7757,8 @@ export interface components {
             exclude_unconfirmed_remaining: boolean;
             /** Expected Plan Version */
             expected_plan_version?: number | null;
+            /** Expected Stopped Shares */
+            expected_stopped_shares?: number | null;
             /** Industry */
             industry?: string | null;
             /** Instrument Id */
@@ -7860,6 +7862,8 @@ export interface components {
             full_batch_shortfall_amount: number;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["IndustryExposureDeltaResponse"][];
+            /** Is Valuation Complete */
+            is_valuation_complete: boolean | null;
             /** Lake Generation Id */
             lake_generation_id: number;
             /** Leave One Out Cash Options */
@@ -7931,14 +7935,16 @@ export interface components {
         };
         /** BenchmarkBetaResponse */
         BenchmarkBetaResponse: {
-            /** Days */
-            days: number;
             /** Instrument Id */
             instrument_id: number;
             /** Min Days */
             min_days: number;
+            /** Overlap Days */
+            overlap_days: number;
             /** Reason */
             reason: ("missing_benchmark" | "insufficient_overlap" | "flat_benchmark") | null;
+            /** Ticker */
+            ticker: string | null;
             /** Value */
             value: number | null;
         };
@@ -13130,6 +13136,8 @@ export interface components {
         HoldingLiquidityItemResponse: {
             /** Adv 20 Cny */
             adv_20_cny: number | null;
+            /** Adv Sample Days */
+            adv_sample_days: number | null;
             /** Days To Liquidate */
             days_to_liquidate: number | null;
             /** Industry */
@@ -13161,6 +13169,8 @@ export interface components {
             min_overlap_days: number;
             /** Names */
             names: string[];
+            /** Overlap Days */
+            overlap_days: number[][];
             /** Sample Days */
             sample_days: number;
             /** Symbols */
@@ -17821,6 +17831,8 @@ export interface components {
             hhi: number;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["ExposureBarItemResponse"][];
+            /** Is Valuation Complete */
+            is_valuation_complete: boolean;
             /** Lake Generation Id */
             lake_generation_id: number;
             /**

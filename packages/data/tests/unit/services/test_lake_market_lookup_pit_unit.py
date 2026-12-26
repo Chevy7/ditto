@@ -180,12 +180,18 @@ def test_lake_market_lookup_preserves_pre_open_vs_post_close_monotonicity(
     assert load_market_cap_cny_map(lake, pre_d3)[101] == pytest.approx(2e11)
 
     # 3. ADV 20d: PRE_OPEN(d2) averages [100k]; POST_CLOSE(d2) averages [100k, 300k]
-    assert load_adv_20_cny_map(lake, pre_d2, instrument_ids=[101])[
+    first = load_adv_20_cny_map(lake, pre_d2, instrument_ids=[101], sessions=[d1])[101]
+    second = load_adv_20_cny_map(
+        lake, post_d2, instrument_ids=[101], sessions=[d1, d2]
+    )[101]
+    assert first.amount_cny == pytest.approx(100_000.0)
+    assert first.sample_days == 1
+    assert second.amount_cny == pytest.approx(200_000.0)
+    assert second.sample_days == 2
+    assert load_adv_20_cny_map(lake, post_d2, sessions=[]) == {}
+    assert load_adv_20_cny_map(lake, pre_d3, sessions=[d2])[
         101
-    ] == pytest.approx(100_000.0)
-    assert load_adv_20_cny_map(lake, post_d2, instrument_ids=[101])[
-        101
-    ] == pytest.approx(200_000.0)
+    ].amount_cny == pytest.approx(300_000.0)
 
     # 4. Raw & adjusted close series respect PRE_OPEN vs POST_CLOSE
     raw_pre = load_raw_close_series(

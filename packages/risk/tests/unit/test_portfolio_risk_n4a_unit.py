@@ -12,9 +12,10 @@ from ditto_risk.portfolio_risk import (
     ScenarioCovarianceRiskSummary,
     compute_holdings_correlation_matrix,
     compute_liquidity_days_to_liquidate,
+    compute_portfolio_tail_risk,
     compute_scenario_covariance_risk,
-    estimate_benchmark_betas,
 )
+from ditto_risk.return_observations import estimate_benchmark_betas
 
 
 def _trading_days(start: date, count: int) -> list[date]:
@@ -81,7 +82,7 @@ def test_holdings_correlation_matrix_120d_symmetry_top3_and_insufficient_overlap
     )
     assert len(res.matrix) == 5
     for i in range(5):
-        assert res.matrix[i][i] == pytest.approx(1.0)
+        assert res.matrix[i][i] == (pytest.approx(1.0) if i < 4 else None)
         for j in range(5):
             assert res.matrix[i][j] == res.matrix[j][i]
 
@@ -267,7 +268,7 @@ def test_benchmark_overlap_and_bounded_window(count: int) -> None:
         )
         assert sample.min_days == 10
         if not benchmark:
-            assert sample.days == 0
+            assert sample.overlap_days == 0
             assert sample.reason == "missing_benchmark"
             assert sample.value is None
         elif count < 10:
@@ -277,10 +278,63 @@ def test_benchmark_overlap_and_bounded_window(count: int) -> None:
             assert sample.reason == "flat_benchmark"
             assert sample.value is None
         else:
-            assert sample.days == min(20, count)
+            assert sample.overlap_days == min(20, count)
             assert sample.reason is None
             assert sample.value == pytest.approx(1.0)
 
     check([])
     check([(day, 42.0) for day in dates])
     check(series)
+
+
+@pytest.mark.parametrize(("gap", "n"), [(60, 118), (122, 119), (0, 120)])
+def test_session_window_does_not_bridge_a_missing_market_day(gap: int, n: int) -> None:
+    days = _trading_days(date(2026, 1, 1), 123)
+    prices = [(d, 100.0 + i % 5) for i, d in enumerate(days) if i != gap]
+    tail = compute_portfolio_tail_risk(
+        weights_by_instrument={1: 1.0},
+        adjusted_closes_by_instrument={1: prices},
+        window_days=120,
+        sessions=days,
+    )
+    assert tail.sample_days == n
+    corr = compute_holdings_correlation_matrix(
+        instruments=((1, "A", "A"), (2, "B", "B")),
+        adjusted_closes_by_instrument={1: prices, 2: prices},
+        window_days=120,
+        sessions=days,
+    )
+    assert corr.overlap_days[1][0] == n
+    assert corr.top_pairs[0].overlap_days == n
+    beta = estimate_benchmark_betas(
+        instrument_ids=[1],
+        closes={1: prices},
+        benchmark=prices,
+        window_days=120,
+        sessions=days,
+    )
+    assert beta[0].overlap_days == n
+
+
+def test_each_pair_reports_its_sample_even_if_flat_or_outside_top_three() -> None:
+    days = _trading_days(date(2026, 1, 1), 121)
+    price = [(d, 100.0 + i % 3) for i, d in enumerate(days)]
+    matrix = compute_holdings_correlation_matrix(
+        instruments=tuple((i, str(i), str(i)) for i in range(7)),
+        adjusted_closes_by_instrument={
+            0: price,
+            1: price,
+            2: price,
+            3: price,
+            4: price[-5:],
+            5: price[-6:],
+            6: [(d, 2.0) for d in days],
+        },
+        sessions=days,
+    )
+    assert matrix.overlap_days[0] == (120, 120, 120, 120, 4, 5, 120)
+    assert matrix.matrix[0][4] is None
+    assert matrix.matrix[0][5] == pytest.approx(1.0)
+    assert matrix.matrix[0][6] is None
+    assert matrix.matrix[6][6] is None
+    assert len(matrix.top_pairs) == 3

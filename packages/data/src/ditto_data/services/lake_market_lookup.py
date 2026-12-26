@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_data.lake.query_service import LakeQueryService
 
 __all__ = [
+    "AdvSample",
     "latest_series_value_on_or_before",
     "load_adjusted_close_series",
     "load_adv_20_cny_map",
@@ -405,20 +407,26 @@ def load_adjusted_close_series(
     return out
 
 
+@dataclass(frozen=True, slots=True)
+class AdvSample:
+    amount_cny: float
+    sample_days: int
+
+
 def load_adv_20_cny_map(
     lake_query: LakeQueryService,
     clock: QueryClock,
     *,
     instrument_ids: Sequence[int] | None = None,
-    window_sessions: int = 20,
-    lookback_calendar_days: int = 45,
-) -> dict[int, float]:
-    """Read PIT-visible trailing 20-session average daily traded amount (CNY)."""
-    if instrument_ids is not None and not instrument_ids:
+    sessions: Sequence[date],
+) -> dict[int, AdvSample]:
+    """Average positive PIT-visible amounts inside the trailing 20 exchange sessions."""
+    visible = sorted({d for d in sessions if d <= clock.as_of_date})[-20:]
+    if not visible or (instrument_ids is not None and not instrument_ids):
         return {}
     as_of_date = clock.as_of_date
-    start = _clamp_sub_days(as_of_date, lookback_calendar_days)
-    out: dict[int, float] = {}
+    start = visible[0]
+    out: dict[int, AdvSample] = {}
     for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
             dataset,
@@ -429,18 +437,14 @@ def load_adv_20_cny_map(
         )
         if df.is_empty() or "amount" not in df.columns:
             continue
-        ordered = (
-            df.filter(pl.col("amount").is_finite() & (pl.col("amount") > 0.0))
-            .select("instrument_id", "trade_date", "amount")
-            .sort(["instrument_id", "trade_date"])
-        )
-        if ordered.is_empty():
-            continue
         tail_avg = (
-            ordered.group_by("instrument_id", maintain_order=True)
-            .tail(max(1, window_sessions))
+            df.filter(
+                pl.col("trade_date").is_in(visible)
+                & pl.col("amount").is_finite()
+                & (pl.col("amount") > 0.0)
+            )
             .group_by("instrument_id")
-            .agg(pl.col("amount").mean().alias("_adv"))
+            .agg(pl.col("amount").mean().alias("_adv"), pl.len().alias("_n"))
         )
         for row in tail_avg.iter_rows(named=True):
             raw_adv = row["_adv"]
@@ -448,7 +452,7 @@ def load_adv_20_cny_map(
                 continue
             val = float(raw_adv)
             if math.isfinite(val) and val > 0.0:
-                out[int(row["instrument_id"])] = val
+                out[int(row["instrument_id"])] = AdvSample(val, int(row["_n"]))
     return out
 
 

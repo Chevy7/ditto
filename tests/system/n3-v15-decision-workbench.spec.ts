@@ -61,6 +61,12 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				await panel.getByTestId("plan-executed-at-input").fill("10:13:38");
 				await panel.getByTestId("plan-confirm-checkbox").click();
 				await expect(panel.getByTestId("plan-withdraw-confirm-btn")).toBeVisible();
+                await page.keyboard.press("Tab");
+                await expect(panel.getByTestId("plan-executed-at-input")).toBeFocused();
+                await expect(panel.getByTestId("plan-executed-at-input")).toHaveValue("10:13:38");
+                await page.keyboard.press("Tab");
+                await expect(panel.getByTestId("plan-book-leg-btn")).toBeFocused();
+                await snap("two-tabs");
 				if (book) {
 					const receipt = page.waitForResponse((r) => r.url().endsWith("/book"));
 					await panel.getByTestId("plan-book-leg-btn").click();
@@ -97,7 +103,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
 			else await expect(batch).toContainText(`暂不计入余 ${700 - qty} 股`);
-			if (qty === 300 && !book) await expect(batch).toContainText("32,070.00");
+			const whole = axis.getByTestId("shared-zero-row-focus-whole");
+            await expect(whole).toContainText("韦尔");
+            await expect(whole).toContainText("327,868.00");
+            await expect(axis.getByTestId("shared-zero-row-buys-first")).toContainText(fmt(first));
+            await expect(axis.getByTestId("shared-zero-row-full-batch")).toContainText("72,520.00");
+            if (qty === 300 && !book) {
+                await expect(batch).toContainText("32,070.00");
+                await expect(axis.getByTestId("shared-zero-row-focus-leg")).toContainText("285,108.00");
+            }
 			const zero = await axis
 				.locator("[data-zero-x]")
 				.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
@@ -280,6 +294,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 	});
 
 	test("signal receipt retains PRE_OPEN across risk requests and reload", async ({ page }, testInfo) => {
+ await page.setViewportSize({width:1366,height:768});
 		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
 		await page.getByTestId("query-clock-pill").click();
 		await page.getByTestId("query-clock-date-input").fill("2026-06-05");
@@ -313,6 +328,14 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(request).toMatchObject({ ...clock, focus_plan_id: "plan-n3-buy-smic", account_id: "manual-n3-primary" });
 			expect(response.data).toMatchObject({ ...clock, starting_cash: 208000, full_batch_cash: 188872 });
 			await expect(page.getByTestId("risk-scenario-this-leg")).toContainText("188,872");
+            await testInfo.attach(`risk-valued-${step}`,{body:JSON.stringify(response.data),contentType:"application/json"});
+            await testInfo.attach(`risk-valued-${step}`,{body:await page.screenshot(),contentType:"image/png"});
+            expect(response.data.is_valuation_complete).toBe(true);
+            await expect(page.getByTestId("risk-scenario-this-leg")).toContainText("电子拟占 7.7%");
+            await page.evaluate(async()=>{await document.fonts.ready;});
+            const heights=await page.locator('[data-slot="split-pane-left"]').evaluate(e=>[e.scrollHeight,e.clientHeight] as const);
+            await testInfo.attach(`risk-valued-metrics-${step}`,{body:JSON.stringify(heights),contentType:"application/json"});
+            expect(heights[0]/heights[1]).toBeLessThanOrEqual(1.25);
 			await expect(page.getByTestId("risk-basis-revaluation-banner")).toContainText(
 				"依据 2026-06-04 收盘 · 信号 2026-06-05 · 最早执行 2026-06-05",
 			);
@@ -424,6 +447,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
                 await page.evaluate(async()=>{await document.fonts.ready;});
                 await expect(page.getByTestId("risk-focus")).toContainText(/中芯国际.*买入 200 股/);
                 const metrics=await page.locator('[data-slot="split-pane-left"]').evaluate(e=>[e.scrollHeight,e.clientHeight] as const);
+                await expect(page.getByTestId("risk-scenario-this-leg")).toContainText("行业权重待核");
+                const limits=page.getByRole("region",{name:"组合硬约束核查表"});
+                await expect(limits).toContainText("估值待核");
+                await expect(limits).not.toContainText(/可控|均衡|常态/);
                 await testInfo.attach("risk-plan",{body:await page.screenshot(),contentType:"image/png"});
                 await testInfo.attach("risk-metrics",{body:JSON.stringify(metrics),contentType:"application/json"});
                 expect(metrics[0]/metrics[1]).toBeLessThanOrEqual(1.25);
@@ -525,7 +552,6 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(execPanel.getByTestId("plan-withdraw-confirm-btn")).toContainText("撤回本笔确认");
 
 		// Muscle-memory Tab flow: confirm checkbox -> 1x Tab executed_at -> 1x Tab primary book button
-		await confirmCb.focus();
 		await page.keyboard.press("Tab");
 		await expect(execPanel.getByTestId("plan-executed-at-input")).toBeFocused();
 		await page.keyboard.press("Tab");

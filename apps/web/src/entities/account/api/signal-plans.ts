@@ -311,7 +311,24 @@ export async function batchSimulateSignals(
 		(body.lake_generation_id != null && receipt.lake_generation_id !== body.lake_generation_id) ||
 		(body.expected_ledger_hash != null && receipt.ledger_hash !== body.expected_ledger_hash) ||
 		!Number.isFinite(receipt.starting_cash) ||
-		!Number.isFinite(receipt.full_batch_cash)
+		!Number.isFinite(receipt.full_batch_cash) ||
+		!Number.isFinite(receipt.baseline_confirmed_cash) ||
+		!Number.isFinite(receipt.buys_first_cash) ||
+		!Array.isArray(receipt.leave_one_out_cash_options) ||
+		receipt.leave_one_out_cash_options.length !== body.items.length ||
+		receipt.leave_one_out_cash_options.some((row, i) => {
+			const src = body.items[i];
+			return (
+				!src ||
+				row.instrument_id !== src.instrument_id ||
+				row.side !== src.side ||
+				(row.plan_id ?? null) !== (src.plan_id ?? null) ||
+				!Number.isFinite(row.fixed_cash_delta) ||
+				!Number.isFinite(row.cash_after_removing) ||
+				!Number.isSafeInteger(row.removable_shares) ||
+				row.removable_shares < 0
+			);
+		})
 	)
 		throw new Error("试算回执的账户、时点或余额与请求不符，请重新核对");
 	if (body.order_check) {
@@ -348,7 +365,9 @@ export async function batchSimulateSignals(
 					(item.ticker && row.ticker !== item.ticker && row.ticker.split(".")[0] !== item.ticker) ||
 					!Number.isSafeInteger(row.quantity) ||
 					row.quantity <= 0 ||
-					row.quantity !== (item.proposed_shares ?? item.remaining_unconfirmed_shares) ||
+					row.quantity !==
+						(item.proposed_shares ?? (item.remaining_unconfirmed_shares ?? 0) - (item.expected_stopped_shares ?? 0)) ||
+					row.quantity !== receipt.leave_one_out_cash_options[index]?.removable_shares ||
 					!isNonNegativeDecimal(row.price) ||
 					!isNonNegativeDecimal(row.estimated_fee) ||
 					!isNonNegativeDecimal(row.price_increment) ||

@@ -838,9 +838,10 @@ function SignalsPageSession({
 						isSimulating={wb.comparisonPending}
 						isHistoricalReadOnly={writesUnavailable}
 						batchItems={wb.selectedBatchItems}
+						batchLines={wb.batchLines}
 						onRunCompare={wb.runComparison}
-						onExcludeFromBatch={(instrumentId) => {
-							wb.toggleExcludeRemaining(instrumentId);
+						onExcludeFromBatch={(signalId) => {
+							wb.toggleExcludeRemaining(signalId);
 						}}
 						onFeedback={wb.setFeedback}
 					/>

@@ -1,6 +1,7 @@
 export interface ShareConservationScaleProps {
 	readonly plannedShares: number;
 	readonly bookedShares: number;
+	readonly stoppedShares?: number;
 	readonly confirmedPendingShares: number;
 	readonly draftShares?: number | undefined;
 	readonly lotUnit?: number | undefined;
@@ -9,7 +10,7 @@ export interface ShareConservationScaleProps {
 	readonly locked?: boolean;
 }
 
-type SegmentKind = "booked" | "confirmed_pending" | "draft" | "remaining";
+type SegmentKind = "booked" | "confirmed_pending" | "draft" | "remaining" | "stopped";
 
 interface ConservationSegment {
 	readonly index: number;
@@ -25,6 +26,7 @@ interface ConservationSegment {
 export function ShareConservationScale({
 	plannedShares,
 	bookedShares,
+	stoppedShares = 0,
 	confirmedPendingShares,
 	draftShares = 0,
 	lotUnit = 100,
@@ -47,7 +49,8 @@ export function ShareConservationScale({
 
 	const safeBooked = Math.min(safePlanned, Math.max(0, Math.round(bookedShares)));
 	const safeConfirmed = Math.min(safePlanned - safeBooked, Math.max(0, Math.round(confirmedPendingShares)));
-	const unconfirmed = Math.max(0, safePlanned - safeBooked - safeConfirmed);
+	const safeStopped = Math.min(safePlanned - safeBooked - safeConfirmed, Math.max(0, Math.round(stoppedShares)));
+	const unconfirmed = safePlanned - safeBooked - safeConfirmed - safeStopped;
 	const safeDraft = Math.min(unconfirmed, Math.max(0, Math.round(draftShares)));
 	const safeRemaining = Math.max(0, unconfirmed - safeDraft);
 
@@ -57,6 +60,7 @@ export function ShareConservationScale({
 		["confirmed_pending", safeConfirmed],
 		["draft", safeDraft],
 		["remaining", safeRemaining],
+		["stopped", safeStopped],
 	];
 	const discrete = safePlanned / unit <= 24 && amounts.every(([, amount]) => amount % unit === 0);
 	const segments: ConservationSegment[] = [];
@@ -76,7 +80,7 @@ export function ShareConservationScale({
 
 	const computedAria =
 		ariaLabel ??
-		`计划 ${safePlanned} 股：已登记 ${safeBooked} 股，待登记 ${safeConfirmed} 股${safeDraft > 0 ? `，拟填 ${safeDraft} 股` : ""}，余 ${safeRemaining} 股`;
+		`计划 ${safePlanned} 股：已登记 ${safeBooked} 股，待登记 ${safeConfirmed} 股${safeDraft > 0 ? `，拟填 ${safeDraft} 股` : ""}${safeStopped > 0 ? `，已停 ${safeStopped} 股` : ""}，余 ${safeRemaining} 股`;
 
 	return (
 		<div data-slot="share-conservation-scale" className="space-y-1">
@@ -118,6 +122,18 @@ export function ShareConservationScale({
 							/>
 						);
 					}
+					if (seg.kind === "stopped")
+						return (
+							<rect
+								key={seg.index}
+								data-segment-kind="stopped"
+								x={x + 0.5}
+								y={svgH / 2 - 1.5}
+								height={3}
+								width={Math.max(1, w - 1)}
+								fill="var(--text-tertiary)"
+							/>
+						);
 					if (seg.kind === "draft") {
 						return (
 							<rect
@@ -156,6 +172,7 @@ export function ShareConservationScale({
 					<span>计划 {safePlanned} 股</span>
 					<span>● 已登记 {safeBooked} 股</span>
 					<span className="font-semibold text-(--brand-accent)">◇ 待登记 {safeConfirmed} 股</span>
+					{safeStopped > 0 && <span>− 已停 {safeStopped} 股</span>}
 					{safeDraft > 0 && <span>○ 拟填 {safeDraft} 股</span>}
 					<span>
 						{locked ? "已锁定" : safeRemaining > 0 ? "仍可安排" : "未确认余量"} {safeRemaining} 股

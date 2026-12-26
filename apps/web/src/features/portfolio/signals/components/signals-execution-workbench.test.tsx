@@ -412,6 +412,12 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 300 股"));
 		expect(within(execPanel).getByLabelText("本笔成交股数")).toHaveValue(200);
 		expect(execPanel).toHaveTextContent("10:15:00");
+		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
+		await waitFor(() => expect(within(execPanel).getByTestId("plan-book-leg-btn")).toBeEnabled());
+		await user.click(within(execPanel).getByTestId("plan-book-leg-btn"));
+		await waitFor(() =>
+			expect(within(execPanel).getByTestId("plan-undo-last-leg-btn")).toHaveTextContent("撤销第 3 笔登记"),
+		);
 	});
 
 	it("runs batch what-if with fixed confirmed + remaining-only leave-one-out on SharedZeroCashAxis, 3-mode veto preview + undo restore, 4dp 1R & 3 layout presets", async () => {
@@ -511,6 +517,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("勾选范围 · 贵州茅台卖出");
 		expect(axis).toHaveTextContent("全选执行后");
 		expect(axis).toHaveTextContent("仅计待登记");
+		expect(screen.getByTestId("shared-zero-row-focus-leg")).toHaveTextContent(/贵州茅台.*卖出.*300 股/);
+		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("暂不计入余 400 股");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
@@ -725,7 +733,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					effectiveStartingCash: 250_000,
 					effectiveCapitalNum: 250_000,
 					riskPctStr: "1",
-					signals: [EXIT_SIGNAL as never],
+					signals: [EXIT_SIGNAL as never, { ...EXIT_SIGNAL, strategy_id: "peer", signal_id: "peer-row" } as never],
 					selectedSignal: EXIT_SIGNAL as never,
 					selectedPlan: stoppedPlan,
 					getPlanForSignal: () => stoppedPlan,
@@ -736,10 +744,21 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		);
 		expect(result.current.exportableBasketRows).toHaveLength(0);
 		expect(result.current.excludedBasketRows[0]?.reason).toContain("无可继续操作余量");
-		act(() => result.current.toggleExcludeRemaining(1000001));
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
 		expect(result.current.excludedBasketRows[0]?.reason).toContain("暂不执行");
-		act(() => result.current.toggleExcludeRemaining(1000001));
-		expect(result.current.excludeRemainingInstrumentIds).toEqual([]);
+		expect(result.current.excludedBasketRows[1]?.reason).toContain("无可继续操作余量");
+		act(() => {
+			result.current.toggleBatchSelection("peer-row");
+			result.current.toggleBatchSelection(EXIT_SIGNAL.signal_id);
+		});
+		expect(result.current.selectedBatchItems.map((row) => row.exclude_unconfirmed_remaining)).toEqual([false, true]);
+		expect(result.current.batchLines.map((line) => line.signalId)).toEqual(["peer-row", EXIT_SIGNAL.signal_id]);
+		act(() => result.current.setFeePercent("1e21"));
+		expect(result.current.exportableBasketRows).toHaveLength(0);
+
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
+		expect(result.current.excludeRemainingSignalIds).toEqual([]);
+		expect(result.current.selectedBatchItems.map((row) => row.exclude_unconfirmed_remaining)).toEqual([false, false]);
 	});
 
 	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {
@@ -1186,8 +1205,33 @@ it("adopts 349 shares from a 500-share plan and rechecks that exact quantity for
 	await user.click(copy);
 	await waitFor(async () => expect(await navigator.clipboard.readText()).toContain("349"));
 	expect(await navigator.clipboard.readText()).not.toContain(",500,");
+	await user.click(screen.getByTestId("signals-batch-compare-btn"));
+	await user.click(await screen.findByRole("button", { name: /暂不执行余量/ }));
+	const restore = await screen.findByRole("button", { name: /恢复.*未确认余量/ });
+	expect(restore).toHaveTextContent("已暂不计入 349 股");
+	await user.click(restore);
+	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("17572.15"));
 	await user.clear(screen.getByLabelText("指令预估费率百分比"));
 	await user.type(screen.getByLabelText("指令预估费率百分比"), "0.00001");
 	expect(copy).toBeDisabled();
 	expect(screen.getByTestId("signals-order-check")).toHaveTextContent("最多 4 位小数");
+});
+
+it("keeps the original stop when an alternative removes three yuan of risk", () => {
+	const result = buildPlanComparisonMatrix({
+		instrumentCode: "688981.SH",
+		side: "buy",
+		totalEquity: 250000,
+		planPrice: 95.64,
+		draftPrice: 95.64,
+		plannedShares: 200,
+		draftShares: 200,
+		stopPrice: 83.14,
+		originalStop: 83.125,
+	});
+	expect(result.rows[2]).toMatchObject({
+		vsOriginal: "−¥3",
+		original: "¥2,503 (1.0012%)",
+		currentTrial: "¥2,500 (1.0000%)",
+	});
 });

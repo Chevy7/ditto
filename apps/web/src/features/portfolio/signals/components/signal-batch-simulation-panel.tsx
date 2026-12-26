@@ -19,8 +19,13 @@ export interface SignalBatchSimulationPanelProps {
 	readonly isSimulating: boolean;
 	readonly isHistoricalReadOnly: boolean;
 	readonly batchItems: readonly BatchSignalItemRequest[];
+	readonly batchLines: readonly {
+		readonly signalId: string;
+		readonly strategy: string;
+		readonly availableShares: number;
+	}[];
 	readonly onRunCompare: () => void;
-	readonly onExcludeFromBatch?: ((instrumentId: number) => void) | undefined;
+	readonly onExcludeFromBatch?: ((signalId: string) => void) | undefined;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
 }
 
@@ -43,6 +48,7 @@ export function SignalBatchSimulationPanel({
 	isSimulating,
 	isHistoricalReadOnly,
 	batchItems,
+	batchLines,
 	onRunCompare,
 	onExcludeFromBatch,
 	onFeedback,
@@ -51,13 +57,37 @@ export function SignalBatchSimulationPanel({
 	const [compareExpanded, setCompareExpanded] = useState(false);
 	const sales = simulation?.leave_one_out_cash_options.filter((o) => o.side === "sell") ?? [];
 	const main = sales.length === 1 ? sales[0] : undefined;
-	const buys = batchItems.filter(
-		(i) =>
-			i.side === "buy" &&
-			((i.confirmed_pending_shares ?? 0) > 0 ||
-				(!i.exclude_unconfirmed_remaining && (i.remaining_unconfirmed_shares ?? 0) > 0)),
-	).length;
-	const removed = batchItems.filter((i) => i.exclude_unconfirmed_remaining && i.instrument_id != null);
+	const buys =
+		simulation?.leave_one_out_cash_options.filter(
+			(o) => o.side === "buy" && (o.fixed_confirmed_shares > 0 || o.removable_shares > 0),
+		).length ?? 0;
+	const removed = batchLines.flatMap((line, i) => {
+		const item = batchItems[i];
+		return item?.exclude_unconfirmed_remaining ? [{ line, item }] : [];
+	});
+	const comparison = simulation?.same_origin_comparison;
+	const options = simulation?.leave_one_out_cash_options ?? [];
+	const counts = new Map<number, number>();
+	for (const opt of options) counts.set(opt.instrument_id, (counts.get(opt.instrument_id) ?? 0) + 1);
+	const focus = options.find((o) =>
+		comparison?.plan_id ? o.plan_id === comparison.plan_id : o.instrument_id === comparison?.instrument_id,
+	);
+	const focusRows = () => {
+		if (!comparison || !focus) return [];
+		const leg = comparison.this_leg_scenario;
+		const whole = comparison.whole_plan_scenario;
+		const name = `${focus.name || focus.ticker}${(counts.get(focus.instrument_id) ?? 0) > 1 ? ` · ${batchLines[options.indexOf(focus)]?.strategy}` : ""} · ${focus.side === "sell" ? "卖出" : "买入"}`;
+		return [
+			...(leg.shares !== whole.shares
+				? [{ id: "focus-leg", label: `${name} · 仅本笔 ${leg.shares} 股`, cashAfter: leg.ending_cash }]
+				: []),
+			{
+				id: "focus-whole",
+				label: `${name} · ${whole.shares > 0 ? `仅此计划 ${whole.shares} 股` : "本次不再执行 · 0 股"}`,
+				cashAfter: whole.ending_cash,
+			},
+		];
+	};
 	const executionScope = removed.length ? "按当前范围执行后" : "全选执行后";
 	const after = main?.can_remove ? main.cash_after_removing : simulation?.full_batch_cash;
 	const scope = batchItems.map((i) => `${i.name || i.ticker}${i.side === "sell" ? "卖出" : "买入"}`).join("、");
@@ -148,18 +178,20 @@ export function SignalBatchSimulationPanel({
 			<p data-testid="batch-scope" className="text-sm text-(--text-secondary)">
 				{selectedCount > 0 ? `勾选范围 · ${scope}` : "请勾选要一起比较的信号"}
 			</p>
-			{removed.map((i) => (
-				<button
-					key={i.instrument_id}
-					type="button"
-					className="text-sm text-(--text-link) underline"
-					onClick={() => {
-						if (i.instrument_id != null) onExcludeFromBatch?.(i.instrument_id);
-					}}
-				>
-					{i.name}已暂不计入 {i.remaining_unconfirmed_shares} 股 · 恢复{i.name}未确认余量
-				</button>
-			))}
+			{removed.map(({ line, item: i }) => {
+				return (
+					<button
+						key={line.signalId}
+						type="button"
+						className="text-sm text-(--text-link) underline"
+						onClick={() => {
+							onExcludeFromBatch?.(line.signalId);
+						}}
+					>
+						{i.name}已暂不计入 {line.availableShares} 股 · 恢复{i.name}未确认余量 · {line.strategy}
+					</button>
+				);
+			})}
 			{simulation && after != null && compareExpanded && (
 				<div className="space-y-1.5 text-sm font-tabular">
 					<div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-(--border-subtle) pt-1.5">
@@ -187,6 +219,7 @@ export function SignalBatchSimulationPanel({
 					</p>
 					<SharedZeroCashAxis
 						rows={[
+							...focusRows(),
 							...(simulation.leave_one_out_cash_options.some((o) => o.fixed_confirmed_shares > 0)
 								? [
 										{
@@ -210,27 +243,35 @@ export function SignalBatchSimulationPanel({
 								label: `${executionScope} · ${selectedCount} 笔`,
 								cashAfter: simulation.full_batch_cash,
 							},
-							...simulation.leave_one_out_cash_options.map((opt) => ({
-								id: `${opt.plan_id ?? opt.instrument_id}`,
-								label: `${opt.name || opt.ticker || opt.instrument_id} · ${opt.side === "sell" ? "卖出" : "买入"}`,
-								cashAfter: opt.cash_after_removing,
-								canRemove: opt.can_remove,
-								fixedConfirmedShares: opt.fixed_confirmed_shares,
-								removableShares: opt.removable_shares,
-								actionLabel: opt.can_remove && onExcludeFromBatch ? "暂不执行余量" : undefined,
-								onAction:
-									opt.can_remove && onExcludeFromBatch ? () => onExcludeFromBatch(opt.instrument_id) : undefined,
-							})),
+							...simulation.leave_one_out_cash_options.map((opt, index) => {
+								const line = batchLines[index];
+								return {
+									id: line?.signalId ?? String(index),
+									label: `${opt.name || opt.ticker || opt.instrument_id} · ${opt.side === "sell" ? "卖出" : "买入"}${(counts.get(opt.instrument_id) ?? 0) > 1 ? ` · ${line?.strategy}` : ""}`,
+									cashAfter: opt.cash_after_removing,
+									canRemove: opt.can_remove,
+									fixedConfirmedShares: opt.fixed_confirmed_shares,
+									removableShares: opt.removable_shares,
+									actionLabel: opt.can_remove && onExcludeFromBatch ? "暂不执行余量" : undefined,
+									onAction:
+										opt.can_remove && onExcludeFromBatch && line ? () => onExcludeFromBatch(line.signalId) : undefined,
+								};
+							}),
 						]}
 					/>
 					<p className="text-(--text-secondary)">
-						各行独立比较 · 不含费用 · 现金与风险冲突 {simulation.conflict_count} 项
-						{simulation.industry_exposures
-							.filter((ind) => ind.exceeds_limit)
-							.map((ind) => ` · ${ind.industry}超限 ${(100 * ind.excess_weight).toFixed(2)} 个百分点`)}
-						{simulation.single_position_risks
-							.filter((i) => i.exceeds_1r_budget)
-							.map((i) => ` · ${i.ticker} 超 1R ¥${fmtCny(Number(i.risk_1r_excess_cny))}`)}
+						各行独立比较 · 不含费用 ·{" "}
+						{simulation.is_valuation_complete
+							? `现金与风险冲突 ${simulation.conflict_count} 项`
+							: "持仓估值不全，行业与风险比例待核"}
+						{simulation.is_valuation_complete &&
+							simulation.industry_exposures
+								.filter((ind) => ind.exceeds_limit)
+								.map((ind) => ` · ${ind.industry}超限 ${(100 * ind.excess_weight).toFixed(2)} 个百分点`)}
+						{simulation.is_valuation_complete &&
+							simulation.single_position_risks
+								.filter((i) => i.exceeds_1r_budget)
+								.map((i) => ` · ${i.ticker} 超 1R ¥${fmtCny(Number(i.risk_1r_excess_cny))}`)}
 					</p>
 				</div>
 			)}

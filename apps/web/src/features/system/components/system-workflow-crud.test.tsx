@@ -173,14 +173,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		);
 
 		render(
-			<RiskScenarioRecomputePanel
-				phase="POST_CLOSE"
-				generation={42}
-				accountId="manual-a"
-				asOfDate="2026-10-15"
-				result={null}
-				onResultChange={vi.fn()}
-			/>,
+			<RiskScenarioRecomputePanel phase="POST_CLOSE" generation={42} accountId="manual-a" asOfDate="2026-10-15" />,
 			{ wrapper: createWrapper() },
 		);
 

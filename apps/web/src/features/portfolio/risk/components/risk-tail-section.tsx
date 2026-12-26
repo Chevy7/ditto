@@ -23,7 +23,7 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 		<section
 			aria-label="现仓回推 120 日模拟尾险"
 			data-testid="risk-simulated-120d"
-			className="border-b border-(--border-subtle) px-4 py-3 text-xs"
+			className="border-b border-(--border-subtle) px-4 py-2 text-xs"
 		>
 			<div className="flex flex-wrap items-baseline justify-between gap-2">
 				<h2 className="ditto-sec-title text-(--text-primary)">
@@ -43,8 +43,8 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 					{sim.min_days != null && ` · 模拟回撤、波动与分位值至少 ${sim.min_days} 日`}
 				</p>
 			) : (
-				<div className="mt-2 space-y-3">
-					<div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--border-subtle)/60 pt-2 font-tabular sm:grid-cols-3 lg:grid-cols-6">
+				<div className="mt-1.5 space-y-2">
+					<div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--border-subtle)/60 pt-2 font-tabular sm:grid-cols-3">
 						<div>
 							<div className="font-sans text-(--text-tertiary)">模拟最大回撤</div>
 							<div className="font-semibold text-(--text-primary)">{fmtRatePctOrDash(sim.max_drawdown_rate, 2)}</div>
@@ -91,7 +91,7 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 							var95={sim.var_95_daily_rate ?? null}
 							cvar99={sim.cvar_99_daily_rate ?? null}
 							cornishFisherVar95={sim.cornish_fisher_var_95_rate ?? null}
-							height={160}
+							height={136}
 						/>
 					)}
 				</div>

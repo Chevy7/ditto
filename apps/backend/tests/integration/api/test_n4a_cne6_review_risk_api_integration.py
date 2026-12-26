@@ -201,6 +201,9 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             adv_base = (
                 2_000_000.0 if i == 1 else (100_000_000.0 if i == 3 else 20_000_000.0)
             )
+            # The rolling window must never reach further back for a missing day.
+            if (i == 2 and d == days[-1]) or (i == 3 and d in days[-20:-1]):
+                adv_base = 0.0
             vol = adv_base / px
             eq_rows.append(
                 {
@@ -484,6 +487,7 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     corr = risk_data["correlation_matrix_120d"]
     assert corr is not None
     assert len(corr["symbols"]) == 3
+    assert corr["overlap_days"][0][1] == 84
     assert len(corr["top_pairs"]) >= 1
     top_pair_ids = {
         corr["top_pairs"][0]["instrument_id_a"],
@@ -497,6 +501,9 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert liq["participation_rate"] == pytest.approx(0.10)
     assert liq["portfolio_max_days"] > 1.0  # stock 1 has ~400k+ / (0.10 * 2M) >= 1.5d
     assert len(liq["holdings"]) == 3
+    assert {
+        row["instrument_id"]: row["adv_sample_days"] for row in liq["holdings"]
+    } == {1: 20, 2: 19, 3: 1}
     assert len(liq["by_industry"]) == 3
 
     # 3. On-demand Scenario Covariance VaR Recompute (CNE6-Lite + Ledoit-Wolf)
@@ -519,7 +526,8 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert len(scen["beta_samples"]) == 3
     for sample in scen["beta_samples"]:
         assert sample["min_days"] == 10
-        assert sample["days"] == len(days) - 1
+        assert sample["ticker"]
+        assert sample["overlap_days"] == len(days) - 1
         assert sample["reason"] is None
     assert scen["status"] == "computed"
     assert scen["covariance_method_used"] == "cne6_lite"
@@ -542,7 +550,7 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert bounded.status_code == 200
     shorter = bounded.json()["data"]
     assert shorter["sample_days"] == 60
-    assert {s["days"] for s in shorter["beta_samples"]} == {60}
+    assert {s["overlap_days"] for s in shorter["beta_samples"]} == {60}
     # Explicit target_weights + ledoit_wolf method
     r_lw = client.post(
         "/api/v1/portfolio/risk/scenario-recompute",

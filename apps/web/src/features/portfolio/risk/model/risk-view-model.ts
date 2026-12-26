@@ -114,7 +114,7 @@ export function buildRiskConstraintRows(params: {
 
 	const cashPct = !missing && overview.cash_weight != null ? overview.cash_weight * 100 : null;
 	const scenCashPct = scenarioCashWeight != null ? scenarioCashWeight * 100 : null;
-	const cashEval = scenCashPct ?? cashPct;
+	const cashEval = params.focusSector !== undefined ? scenCashPct : cashPct;
 
 	const maxSector: ExposureBarItemResponse | undefined = [...overview.industry_exposures].sort(
 		(a, b) => b.weight - a.weight,
@@ -134,7 +134,7 @@ export function buildRiskConstraintRows(params: {
 	const sim = overview.current_holdings_simulated_120d_risk;
 	const var95 = sim.sample_days < sim.min_days ? null : sim.var_95_daily_rate;
 
-	return [
+	const rows: RiskConstraintRow[] = [
 		{
 			id: "cash_floor",
 			label: "现金安全垫下限",
@@ -142,7 +142,14 @@ export function buildRiskConstraintRows(params: {
 			scenarioText: scenCashPct !== null ? `${scenCashPct.toFixed(1)}%` : "—",
 			limitText: "≥ 15.0%",
 			status: cashEval === null ? "unknown" : cashEval < 15 ? "breach" : cashEval < 20 ? "warn" : "ok",
-			verdictText: cashEval === null ? "无样本" : cashEval < 15 ? "低于下限" : "合规",
+			verdictText:
+				cashEval === null
+					? params.focusSector !== undefined
+						? "估值待核"
+						: "无样本"
+					: cashEval < 15
+						? "低于下限"
+						: "合规",
 		},
 		{
 			id: "sector_cap",
@@ -193,4 +200,13 @@ export function buildRiskConstraintRows(params: {
 						: "常态",
 		},
 	];
+	if (!missing && overview.is_valuation_complete === false)
+		return rows.map((row) => ({
+			...row,
+			currentText: "—",
+			scenarioText: "—",
+			status: "unknown",
+			verdictText: "估值待核",
+		}));
+	return rows;
 }

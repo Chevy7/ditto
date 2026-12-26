@@ -356,14 +356,21 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		let fullBatchCash = startingCash;
 		let buysFirst = startingCash;
 
+		const remainingFor = (item: (typeof items)[number]) =>
+			item.exclude_unconfirmed_remaining
+				? 0
+				: (item.proposed_shares ??
+					(item.remaining_unconfirmed_shares ??
+						Math.max(
+							0,
+							(item.planned_shares ?? 0) - (item.booked_shares ?? 0) - (item.confirmed_pending_shares ?? 0),
+						)) - (item.expected_stopped_shares ?? 0));
 		for (const item of items) {
 			const side = item.side ?? "buy";
 			const price = item.plan_price ?? 10;
 			const confirmedShares = item.confirmed_pending_shares ?? 0;
 			const confirmedPrice = item.confirmed_pending_price ?? price;
-			const remainingShares =
-				item.remaining_unconfirmed_shares ??
-				Math.max(0, (item.planned_shares ?? 0) - (item.booked_shares ?? 0) - confirmedShares);
+			const remainingShares = remainingFor(item);
 			baselineConfirmedCash += itemDelta(side, confirmedShares, confirmedPrice);
 			const change = itemDelta(side, confirmedShares, confirmedPrice) + itemDelta(side, remainingShares, price);
 			fullBatchCash += change;
@@ -374,9 +381,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			const side = item.side ?? "buy";
 			const price = item.plan_price ?? 10;
 			const confirmedShares = item.confirmed_pending_shares ?? 0;
-			const removableShares =
-				item.remaining_unconfirmed_shares ??
-				Math.max(0, (item.planned_shares ?? 0) - (item.booked_shares ?? 0) - confirmedShares);
+			const removableShares = remainingFor(item);
 			const canRemove = removableShares > 0;
 			const removedCashDelta = canRemove ? -itemDelta(side, removableShares, price) : 0;
 			const cashAfter = fullBatchCash + removedCashDelta;
@@ -429,13 +434,9 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			};
 		});
 
-		const focusItem =
-			items.find(
-				(it) =>
-					(body.focus_plan_id && it.plan_id === body.focus_plan_id) ||
-					(body.focus_instrument_id && it.instrument_id === body.focus_instrument_id),
-			) ?? items[0];
-
+		const focusItem = items.find((it) =>
+			body.focus_plan_id ? it.plan_id === body.focus_plan_id : it.instrument_id === body.focus_instrument_id,
+		);
 		const hasBooked = body.starting_cash_includes_booked ?? (focusItem?.booked_shares ?? 0) > 0;
 		const cashBasis: "includes_booked" | "pre_booking" = hasBooked ? "includes_booked" : "pre_booking";
 		const sameOrigin = focusItem
@@ -544,6 +545,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			],
 			conflict_count: singleRisks.filter((r) => r.exceeds_1r_budget || r.exceeds_industry_limit).length,
 			same_origin_comparison: sameOrigin,
+			is_valuation_complete: true,
 			var_status: "uncomputed",
 			stress_status: "uncomputed",
 			var_value: null,

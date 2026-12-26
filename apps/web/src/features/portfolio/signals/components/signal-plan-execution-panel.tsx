@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
@@ -140,9 +140,11 @@ export function SignalPlanExecutionPanel({
 	const bookedShares = plan?.progress.booked_shares ?? 0;
 	const confirmedPending = plan?.confirmed_pending ?? null;
 	const confirmedPendingShares = plan?.progress.confirmed_pending_shares ?? 0;
-	const remainingBeforeConfirm = Math.max(0, plannedShares - bookedShares);
+
 	const remainingAfterConfirm =
-		plan?.progress.remaining_shares ?? Math.max(0, plannedShares - bookedShares - confirmedPendingShares);
+		plan?.progress.actionable_remaining_shares ??
+		Math.max(0, plannedShares - bookedShares - confirmedPendingShares - (plan?.stopped_remaining_shares ?? 0));
+	const remainingBeforeConfirm = remainingAfterConfirm + confirmedPendingShares;
 	const activeLegs = useMemo(() => (plan?.legs ?? []).filter((leg) => leg.status === "active"), [plan?.legs]);
 	const hasConfirmedPending = confirmedPending !== null;
 
@@ -178,6 +180,8 @@ export function SignalPlanExecutionPanel({
 				(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price),
 		);
 	});
+	const confirmAnchor = useRef<HTMLDivElement>(null);
+	const restoreConfirm = useRef<string | null>(null);
 	const timeInputRef = useRef<HTMLInputElement>(null);
 	const [timeInvalid, setTimeInvalid] = useState(false);
 	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
@@ -422,6 +426,14 @@ export function SignalPlanExecutionPanel({
 		},
 	});
 
+	useLayoutEffect(() => {
+		if (!restoreConfirm.current || awaitingFacts || confirmMutation.isPending) return;
+		if (restoreConfirm.current === signal.signal_id && document.activeElement === document.body) {
+			confirmAnchor.current?.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
+		}
+		restoreConfirm.current = null;
+	}, [signal.signal_id, awaitingFacts, confirmMutation.isPending]);
+
 	const withdrawMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
@@ -615,6 +627,7 @@ export function SignalPlanExecutionPanel({
 				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
 				draftPrice: draftPriceNum > 0 ? draftPriceNum : signal.reference_price,
 				stopPrice: stopPriceNum,
+				originalStop: theoreticalStop,
 				totalEquity,
 			}),
 		[
@@ -630,6 +643,7 @@ export function SignalPlanExecutionPanel({
 			side,
 			signal.reference_price,
 			stopPriceNum,
+			theoreticalStop,
 			totalEquity,
 		],
 	);
@@ -697,7 +711,7 @@ export function SignalPlanExecutionPanel({
 							? `已成交 ${confirmedPendingShares} 股，待登记`
 							: plan?.status === "vetoed" || signal.is_vetoed
 								? "已否决，暂停执行"
-								: plan?.stopped_remaining_shares
+								: plan?.stopped_remaining_shares && remainingBeforeConfirm === 0
 									? `已登记 ${bookedShares} 股，余量已停止`
 									: bookedShares > 0
 										? remainingBeforeConfirm === 0
@@ -787,7 +801,8 @@ export function SignalPlanExecutionPanel({
 				plannedShares={plannedShares}
 				bookedShares={bookedShares}
 				confirmedPendingShares={confirmedPendingShares}
-				locked={signal.is_vetoed || plan?.status === "vetoed" || !!plan?.stopped_remaining_shares}
+				locked={signal.is_vetoed || plan?.status === "vetoed"}
+				stoppedShares={plan?.stopped_remaining_shares ?? 0}
 			/>
 
 			{recordingWithoutAllocation && (
@@ -990,6 +1005,16 @@ export function SignalPlanExecutionPanel({
 						</tbody>
 					</table>
 				</div>
+				{(planPriceNum !== draftPriceNum || stopPriceNum !== theoreticalStop) && (
+					<details className="text-xs text-(--text-secondary)">
+						<summary>拆分成交价与数量影响</summary>
+						{comparisonMatrix.rows.map((row) => (
+							<p key={row.label}>
+								{row.label} · 现价与当前止损按原量 {row.sameQty} · 仅调数量 {row.thisAdjustment}
+							</p>
+						))}
+					</details>
+				)}
 				{!hasConfirmedPending && comparisonMatrix.shrink !== null && (
 					<div className="flex flex-wrap items-center justify-between gap-1 pt-1">
 						<span data-testid="plan-shrink-limit">
@@ -1029,7 +1054,7 @@ export function SignalPlanExecutionPanel({
 			    Zero stray focusable elements inserted between these three controls! */}
 			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 space-y-2">
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
-					<div className="inline-flex h-8 items-center font-medium text-(--text-primary)">
+					<div ref={confirmAnchor} className="inline-flex h-8 items-center font-medium text-(--text-primary)">
 						<DittoCheckbox
 							testId="plan-confirm-checkbox"
 							ariaLabel="已成交"
@@ -1043,6 +1068,7 @@ export function SignalPlanExecutionPanel({
 							onCheckedChange={(checked) => {
 								if (busy) return;
 								if (checked) {
+									restoreConfirm.current = signal.signal_id;
 									confirmMutation.mutate();
 								} else {
 									withdrawMutation.mutate();
@@ -1159,22 +1185,18 @@ export function SignalPlanExecutionPanel({
 							{plan.stopped_remaining_reason ? `（${plan.stopped_remaining_reason}）` : ""}
 						</span>
 					)}
-					{plan &&
-						bookedShares > 0 &&
-						remainingAfterConfirm > 0 &&
-						(plan.stopped_remaining_shares ?? 0) === 0 &&
-						!hasConfirmedPending && (
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								data-testid="plan-stop-remaining-btn"
-								disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
-								onClick={() => stopRemainingMutation.mutate()}
-							>
-								{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
-							</Button>
-						)}
+					{plan && bookedShares > 0 && remainingAfterConfirm > 0 && !hasConfirmedPending && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="plan-stop-remaining-btn"
+							disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
+							onClick={() => stopRemainingMutation.mutate()}
+						>
+							{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
+						</Button>
+					)}
 					{activeLegs.length > 0 && (
 						<Button
 							type="button"
@@ -1185,14 +1207,14 @@ export function SignalPlanExecutionPanel({
 							title={hasConfirmedPending ? "存在待登记确认腿，已锁定撤销旧笔" : undefined}
 							onClick={() => undoLastLegMutation.mutate()}
 						>
-							撤销第 {activeLegs.length} 笔登记 · 冲正{signal.name.slice(0, 2)}
+							撤销第 {activeLegs.at(-1)?.leg_seq} 笔登记 · 冲正{signal.name.slice(0, 2)}
 							{sideLabel} {activeLegs.at(-1)?.shares} 股
 						</Button>
 					)}
 				</div>
 				{hasConfirmedPending && activeLegs.length > 0 && (
 					<p className="text-xs text-(--status-warn-fg)">
-						当前存在待登记成交，已锁定「撤销第 {activeLegs.length}{" "}
+						当前存在待登记成交，已锁定「撤销第 {activeLegs.at(-1)?.leg_seq}{" "}
 						笔登记」以防误撤历史分笔；如需撤销旧笔请先「撤回本笔确认」。
 					</p>
 				)}

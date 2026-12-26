@@ -189,6 +189,7 @@ export function buildPlanComparisonMatrix(params: {
 	readonly planPrice: number;
 	readonly draftPrice: number;
 	readonly stopPrice: number | null;
+	readonly originalStop?: number | null;
 	readonly totalEquity: number;
 	readonly instrumentCode: string;
 	readonly side: "buy" | "sell";
@@ -205,7 +206,9 @@ export function buildPlanComparisonMatrix(params: {
 	const sameQtyNotional = currPriceD.mul(plannedShares).toNumber();
 	const currNotional = currPriceD.mul(draftShares).toNumber();
 
-	const origRisk = stopD ? origPriceD.sub(stopD).abs().mul(plannedShares).toNumber() : 0;
+	const originalStop = params.originalStop === undefined ? stopPrice : params.originalStop;
+	const originalStopD = originalStop != null && originalStop > 0 ? QuantDecimal.from(originalStop) : null;
+	const origRisk = originalStopD ? origPriceD.sub(originalStopD).abs().mul(plannedShares).toNumber() : 0;
 	const sameQtyRisk = stopD ? currPriceD.sub(stopD).abs().mul(plannedShares).toNumber() : 0;
 	const currRisk = stopD ? currPriceD.sub(stopD).abs().mul(draftShares).toNumber() : 0;
 
@@ -258,10 +261,10 @@ export function buildPlanComparisonMatrix(params: {
 		},
 		{
 			label: "单笔 1R",
-			original: stopD ? `${fmtYuan(origRisk)} (${fmtPct4(origRisk)})` : "—",
+			original: originalStopD ? `${fmtYuan(origRisk)} (${fmtPct4(origRisk)})` : "—",
 			sameQty: stopD ? `${fmtYuan(sameQtyRisk)} (${fmtPct4(sameQtyRisk)})` : "—",
 			currentTrial: stopD ? `${fmtYuan(currRisk)} (${fmtPct4(currRisk)})` : "—",
-			vsOriginal: stopD ? fmtDeltaYuan(currRisk - origRisk) : "—",
+			vsOriginal: originalStopD && stopD ? fmtDeltaYuan(currRisk - origRisk) : "—",
 			thisAdjustment: stopD ? fmtDeltaYuan(currRisk - sameQtyRisk) : "—",
 		},
 	];

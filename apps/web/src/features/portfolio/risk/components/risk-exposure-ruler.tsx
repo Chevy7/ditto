@@ -76,7 +76,12 @@ export function RiskExposureRuler({
 										{liq?.max_days != null && (
 											<>
 												<span className="mx-1.5 text-(--border-default)">·</span>
-												<span className="text-(--text-tertiary)">退清 {liq.max_days.toFixed(1)}d</span>
+												<span className="text-(--text-tertiary)">
+													{(sectorHoldings.length < liq.position_count ||
+														sectorHoldings.some((h) => h.days_to_liquidate == null || (h.adv_sample_days ?? 0) < 20)) &&
+														"已覆盖部分 · "}
+													退清 {liq.max_days > 0 && liq.max_days < 0.1 ? "<0.1" : liq.max_days.toFixed(1)} 天
+												</span>
 											</>
 										)}
 									</span>
@@ -109,7 +114,9 @@ export function RiskExposureRuler({
 												</span>
 												<span>
 													¥{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(h.position_value)} ·{" "}
-													{h.days_to_liquidate != null ? `${h.days_to_liquidate.toFixed(2)} 天` : "缺成交额"}
+													{h.days_to_liquidate != null
+														? `${h.days_to_liquidate > 0 && h.days_to_liquidate < 0.01 ? "<0.01" : h.days_to_liquidate.toFixed(2)} 天 · ${h.adv_sample_days ?? "—"}/20 日`
+														: "缺成交额"}
 												</span>
 											</div>
 										))}

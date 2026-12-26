@@ -14,7 +14,13 @@ import {
 	type OrderBasketFormat,
 	type OrderBasketRowInput,
 } from "../lib/order-basket-export";
-import { DEFAULT_FEE_PERCENT, type ReviewLine, readBasketReview, saveBasketReview } from "../model/basket-review";
+import {
+	DEFAULT_FEE_PERCENT,
+	isFeePercent,
+	type ReviewLine,
+	readBasketReview,
+	saveBasketReview,
+} from "../model/basket-review";
 import type { SignalReceipt } from "../model/signal-receipt";
 import {
 	type OrderProposal,
@@ -87,8 +93,8 @@ export function useSignalsBatchBasket({
 	const [feePercent, setFeePercent] = useState(() => savedReview?.feePercent ?? DEFAULT_FEE_PERCENT);
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>(initialSelection ?? []);
-	const [excludeRemainingInstrumentIds, setExcludeRemainingInstrumentIds] = useState<readonly number[]>(
-		() => restored?.filter((row) => row.excluded).map((row) => row.instrumentId) ?? [],
+	const [excludeRemainingSignalIds, setExcludeRemainingSignalIds] = useState<readonly string[]>(
+		() => restored?.filter((row) => row.excluded).map((row) => row.signalId) ?? [],
 	);
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [comparing, setComparing] = useState(false);
@@ -122,7 +128,7 @@ export function useSignalsBatchBasket({
 			if (plan) {
 				const proposed = proposals.get(row.signal_id);
 				const adopted = proposed?.planId === plan.plan_id && proposed?.version === plan.plan_version ? proposed : null;
-				const excludeRemaining = excludeRemainingInstrumentIds.includes(row.instrument_id);
+				const excludeRemaining = excludeRemainingSignalIds.includes(row.signal_id);
 				return {
 					plan_id: plan.plan_id,
 					expected_plan_version: plan.plan_version,
@@ -137,6 +143,7 @@ export function useSignalsBatchBasket({
 					confirmed_pending_shares: plan.progress.confirmed_pending_shares,
 					confirmed_pending_price: plan.confirmed_pending ? Number(plan.confirmed_pending.price) : null,
 					remaining_unconfirmed_shares: plan.progress.remaining_shares,
+					expected_stopped_shares: plan.progress.stopped_remaining_shares,
 					exclude_unconfirmed_remaining: excludeRemaining,
 					plan_price: Number(plan.plan_price),
 					stop_price: plan.stop_price != null ? Number(plan.stop_price) : null,
@@ -152,7 +159,7 @@ export function useSignalsBatchBasket({
 			});
 			// C1.5: Never pad 0-share/truncated sizing up to lotStep!
 			const plannedShares = local1r.valid && local1r.suggestedShares > 0 ? local1r.suggestedShares : 0;
-			const excludeRemaining = excludeRemainingInstrumentIds.includes(row.instrument_id);
+			const excludeRemaining = excludeRemainingSignalIds.includes(row.signal_id);
 			return {
 				instrument_id: row.instrument_id,
 				ticker: row.ticker,
@@ -168,7 +175,7 @@ export function useSignalsBatchBasket({
 				stop_price: stopNum,
 			};
 		},
-		[effectiveCapitalNum, excludeRemainingInstrumentIds, getPlanForRow, getPlanForSignal, riskPctStr, proposals],
+		[effectiveCapitalNum, excludeRemainingSignalIds, getPlanForRow, getPlanForSignal, riskPctStr, proposals],
 	);
 
 	const rowsById = useMemo(() => new Map(signals.map((row) => [row.signal_id, row])), [signals]);
@@ -180,6 +187,17 @@ export function useSignalsBatchBasket({
 		() => orderSignals.map(buildBatchItemForRow),
 		[orderSignals, buildBatchItemForRow],
 	);
+	const batchLines = orderSignals.map((row, i) => {
+		const item = selectedBatchItems[i];
+		const progress = getPlanForSignal(row)?.progress;
+		return {
+			signalId: row.signal_id,
+			strategy: row.strategy_name || row.strategy_id,
+			availableShares:
+				item?.proposed_shares ?? progress?.actionable_remaining_shares ?? item?.remaining_unconfirmed_shares ?? 0,
+		};
+	});
+	const focusItem = selectedBatchItems[orderSignals.findIndex((row) => row.signal_id === selectedSignal?.signal_id)];
 	const [removed, setRemoved] = useState<readonly string[]>([]);
 	const selectionBasis = JSON.stringify([signalDate, effectiveManualId, simPhase, simAsOfDate]);
 	const previousBasis = useRef(selectionBasis);
@@ -190,7 +208,7 @@ export function useSignalsBatchBasket({
 		setBatchSelectedIds([]);
 		setProposals(new Map());
 		setRemoved([]);
-		setExcludeRemainingInstrumentIds([]);
+		setExcludeRemainingSignalIds([]);
 		setComparing(false);
 	}, [selectionBasis]);
 	const toggleBatchSelection = useCallback(
@@ -231,7 +249,7 @@ export function useSignalsBatchBasket({
 			? "原勾选、计划版本或试算条件已变化，请重新核对整组选区"
 			: null;
 	const reviewKey =
-		batchSelectedIds.length || proposals.size || excludeRemainingInstrumentIds.length ? snapshotId : undefined;
+		batchSelectedIds.length || proposals.size || excludeRemainingSignalIds.length ? snapshotId : undefined;
 	const saveReview = useCallback(
 		(source: SignalReceipt) => {
 			if (!source.reviewKey) return;
@@ -239,7 +257,7 @@ export function useSignalsBatchBasket({
 			const lines: ReviewLine[] = [];
 			for (const row of signals) {
 				const proposal = proposals.get(row.signal_id) ?? null;
-				const excluded = excludeRemainingInstrumentIds.includes(row.instrument_id);
+				const excluded = excludeRemainingSignalIds.includes(row.signal_id);
 				if (!proposal && !excluded && !batchSelectedIds.includes(row.signal_id)) continue;
 				const plan = getPlanForSignal(row);
 				lines.push({
@@ -256,7 +274,7 @@ export function useSignalsBatchBasket({
 		},
 		[
 			batchSelectedIds,
-			excludeRemainingInstrumentIds,
+			excludeRemainingSignalIds,
 			feePercent,
 			factsFailed,
 			factsPending,
@@ -272,7 +290,7 @@ export function useSignalsBatchBasket({
 		setRestored([]);
 		setBatchSelectedIds([]);
 		setProposals(new Map());
-		setExcludeRemainingInstrumentIds([]);
+		setExcludeRemainingSignalIds([]);
 		setRemoved([]);
 		setComparing(false);
 	}, []);
@@ -292,12 +310,11 @@ export function useSignalsBatchBasket({
 				lake_generation_id: generation ?? null,
 				...(effectiveManualId ? {} : { starting_cash: effectiveStartingCash, total_equity: effectiveCapitalNum }),
 				items: selectedBatchItems,
-				focus_plan_id: selectedBatchItems.some((item) => item.plan_id === selectedPlan?.plan_id)
-					? (selectedPlan?.plan_id ?? null)
-					: null,
-				focus_instrument_id: selectedBatchItems.some((item) => item.instrument_id === selectedSignal?.instrument_id)
-					? (selectedSignal?.instrument_id ?? null)
-					: null,
+				focus_plan_id: focusItem?.plan_id ?? null,
+				focus_instrument_id:
+					focusItem && selectedBatchItems.filter((i) => i.instrument_id === focusItem.instrument_id).length === 1
+						? (focusItem.instrument_id ?? null)
+						: null,
 			},
 			ledgerHash,
 			ready,
@@ -326,17 +343,17 @@ export function useSignalsBatchBasket({
 			plan?.status === "blocked"
 		)
 			reason = "暂停执行";
-		else if (excludeRemainingInstrumentIds.includes(row.instrument_id)) reason = "已暂不执行未确认余量";
+		else if (excludeRemainingSignalIds.includes(row.signal_id)) reason = "已暂不执行未确认余量";
 		else if (plan && (plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares) <= 0)
 			reason = "无可继续操作余量";
 		else if (!plan && !(Number(getPlanForRow(row).entry) > 0)) reason = "缺少有效申报价";
 		if (reason) excludedBasketRows.push({ ticker: row.ticker, reason });
 	}
-	const feeRate = QuantDecimal.from(feePercent).div(100).toFixed(6);
+	const invalidFee = !isFeePercent(feePercent);
+	const feeRate = invalidFee ? "" : QuantDecimal.from(feePercent.trim()).div(100).toFixed(6);
 	const empty = !batchSelectedIds.length;
 	const missing = lost || staleReview;
 	const ineligible = !effectiveManualId || !ledgerHash || generation == null || readOnly;
-	const invalidFee = !/^\d+(?:\.\d{1,4})?$/.test(feePercent.trim()) || Number(feePercent) > 100;
 	const zero = selectedBatchItems.find((item) => !item.planned_shares);
 	const blocked = empty
 		? "请先勾选指令"
@@ -431,10 +448,10 @@ export function useSignalsBatchBasket({
 		}
 	};
 
-	const toggleExcludeRemaining = useCallback((instrumentId: number) => {
+	const toggleExcludeRemaining = useCallback((signalId: string) => {
 		setBatchRevision((rev) => rev + 1);
-		setExcludeRemainingInstrumentIds((prev) =>
-			prev.includes(instrumentId) ? prev.filter((id) => id !== instrumentId) : [...prev, instrumentId],
+		setExcludeRemainingSignalIds((prev) =>
+			prev.includes(signalId) ? prev.filter((id) => id !== signalId) : [...prev, signalId],
 		);
 	}, []);
 
@@ -449,11 +466,12 @@ export function useSignalsBatchBasket({
 		basketFormat,
 		setBasketFormat,
 		batchSelectedIds,
-		excludeRemainingInstrumentIds,
+		excludeRemainingSignalIds,
 		toggleExcludeRemaining,
 		excludedBasketRows,
 		batchRevision,
 		selectedBatchItems,
+		batchLines,
 		toggleBatchSelection,
 		removeFromBatch,
 		restoreToBatch,

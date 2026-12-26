@@ -581,7 +581,15 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			missingPlanAlertVisible: missingAlertVisible,
 		});
 		expect(identityCheck.passed, identityCheck.reason).toBe(true);
+		await expect(page.getByTestId("risk-liquidity-holdings")).toBeVisible();
+		await expect(page.getByTestId("fat-tail-histogram")).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
 		const riskAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		console.log("[C5-risk-missing]", JSON.stringify(riskAudit.scrollPanels));
+		await test.info().attach("risk-missing-plan", {
+			body: await page.screenshot({ animations: "disabled" }),
+			contentType: "image/png",
+		});
 		expect(
 			riskAudit.maxPrimaryPanelRatio,
 			`/portfolio/risk inner scroll ratio (${JSON.stringify(riskAudit.scrollPanels)})`,

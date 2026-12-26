@@ -76,6 +76,8 @@ export async function recomputeRiskScenario(
 		receipt.lake_generation_id < 0 ||
 		(body.lake_generation_id != null && receipt.lake_generation_id !== body.lake_generation_id) ||
 		(body.expected_ledger_hash && receipt.ledger_hash !== body.expected_ledger_hash) ||
+		(body.window_days != null && receipt.window_days !== body.window_days) ||
+		(body.covariance_method != null && receipt.covariance_method_requested !== body.covariance_method) ||
 		!["computed", "insufficient_history"].includes(receipt.status)
 	)
 		throw new Error("情景重算与风险总览不一致，请重新核对");

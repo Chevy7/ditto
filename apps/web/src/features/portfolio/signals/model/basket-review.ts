@@ -67,6 +67,11 @@ function scope(r: SignalReceipt) {
 	};
 }
 
+export function isFeePercent(value: string): boolean {
+	const trimmed = value.trim();
+	return /^\d{1,3}(?:\.\d{1,4})?$/.test(trimmed) && Number(trimmed) <= 100;
+}
+
 export const DEFAULT_FEE_PERCENT = "0.03";
 export function readBasketReview(receipt: SignalReceipt | undefined) {
 	if (!receipt?.reviewKey) return { lines: [], feePercent: DEFAULT_FEE_PERCENT };
@@ -77,7 +82,8 @@ export function readBasketReview(receipt: SignalReceipt | undefined) {
 		typeof data !== "object" ||
 		!("lines" in data) ||
 		!("feePercent" in data) ||
-		typeof data.feePercent !== "string"
+		typeof data.feePercent !== "string" ||
+		!isFeePercent(data.feePercent)
 	)
 		return null;
 	const rows = data.lines;

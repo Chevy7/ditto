@@ -217,11 +217,7 @@ def check_order_basket(
             reasons.append(
                 f"{label} 价格 {price} 不符合最小价位 {micro.price_increment} 元"
             )
-        qty = (
-            0
-            if item.exclude_unconfirmed_remaining
-            else item.remaining_unconfirmed_shares
-        )
+        qty = item.included_shares
         gross, fee = _amount(qty, price, fee_rate)
         buying = item.side == "buy"
         available = sellable.get(iid) or 0

@@ -214,3 +214,12 @@ describe("V15 Shared Visual Primitives", () => {
 		});
 	});
 });
+
+it("keeps stopped shares distinct from newly available shares after undo", () => {
+	const { container } = render(
+		<ShareConservationScale plannedShares={700} bookedShares={0} confirmedPendingShares={0} stoppedShares={400} />,
+	);
+	expect(container).toHaveTextContent("已停 400 股");
+	expect(container).toHaveTextContent("仍可安排 300 股");
+	expect(container.querySelectorAll('[data-segment-kind="stopped"]')).toHaveLength(4);
+});

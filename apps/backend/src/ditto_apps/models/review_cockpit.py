@@ -593,6 +593,7 @@ class HoldingsCorrelationMatrixResponse(BaseModel):
     matrix: tuple[tuple[float | None, ...], ...]
     top_pairs: tuple[CorrelatedPairResponse, ...]
     min_overlap_days: int
+    overlap_days: tuple[tuple[int, ...], ...]
 
 
 class HoldingLiquidityItemResponse(BaseModel):
@@ -606,6 +607,7 @@ class HoldingLiquidityItemResponse(BaseModel):
     industry: str
     position_value: float
     adv_20_cny: float | None
+    adv_sample_days: int | None
     days_to_liquidate: float | None
     status: Literal["ok", "elevated", "critical", "missing_adv"]
 
@@ -692,7 +694,8 @@ class BenchmarkBetaResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    days: int
+    overlap_days: int
+    ticker: str | None
     value: float | None
     reason: (
         Literal["missing_benchmark", "insufficient_overlap", "flat_benchmark"] | None
@@ -736,6 +739,7 @@ class PortfolioRiskOverviewResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    is_valuation_complete: bool
     account_state: Literal[
         "missing_account",
         "empty_positions",

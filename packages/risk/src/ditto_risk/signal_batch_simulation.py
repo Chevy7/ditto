@@ -86,6 +86,15 @@ class BatchSignalItemInput:
     draft_leg_shares: int | None = None
     draft_leg_price: float | None = None
     exclude_unconfirmed_remaining: bool = False
+    stopped_shares: int = 0
+
+    @property
+    def actionable_shares(self) -> int:
+        return self.remaining_unconfirmed_shares - self.stopped_shares
+
+    @property
+    def included_shares(self) -> int:
+        return 0 if self.exclude_unconfirmed_remaining else self.actionable_shares
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +211,7 @@ class BatchSimulateResult:
     industry_exposures: tuple[IndustryExposureDelta, ...]
     conflict_count: int
     same_origin_comparison: SameOriginComparison | None
+    is_valuation_complete: bool | None = None
     var_status: Literal["uncomputed"] = "uncomputed"
     stress_status: Literal["uncomputed"] = "uncomputed"
     var_value: None = None
@@ -274,7 +284,8 @@ def _validate_item_shares(item: BatchSignalItemInput) -> None:
     if (
         item.booked_shares < 0
         or item.confirmed_pending_shares < 0
-        or item.remaining_unconfirmed_shares < 0
+        or item.stopped_shares < 0
+        or item.actionable_shares < 0
     ):
         raise ValueError("share counts must be non-negative")
     if (
@@ -288,8 +299,7 @@ def _validate_item_shares(item: BatchSignalItemInput) -> None:
             f"!= planned_shares for instrument {item.instrument_id}"
         )
     if item.draft_leg_shares is not None and (
-        item.draft_leg_shares < 0
-        or item.draft_leg_shares > item.remaining_unconfirmed_shares
+        item.draft_leg_shares < 0 or item.draft_leg_shares > item.actionable_shares
     ):
         raise ValueError("draft_leg_shares out of bounds for remaining shares")
 
@@ -330,12 +340,6 @@ def _resolve_cash_basis(
     return "pre_booking"
 
 
-def _effective_remaining_shares(item: BatchSignalItemInput) -> int:
-    return (
-        0 if item.exclude_unconfirmed_remaining else item.remaining_unconfirmed_shares
-    )
-
-
 def _compute_industry_exposures(
     *,
     holdings: tuple[BatchHoldingInput, ...],
@@ -364,7 +368,7 @@ def _compute_industry_exposures(
             ) + _signed_market_value(
                 item.side, item.confirmed_pending_shares, confirmed_price
             )
-        eff_remaining = _effective_remaining_shares(item)
+        eff_remaining = item.included_shares
         if eff_remaining > 0:
             remaining_deltas[ind] = remaining_deltas.get(
                 ind, _ZERO
@@ -416,7 +420,7 @@ def _compute_leave_one_out_options(
     for item, (plan_price, confirmed_price, _stop) in zip(
         items, item_prices, strict=True
     ):
-        removable = _effective_remaining_shares(item)
+        removable = item.included_shares
         can_remove = removable > 0
         if can_remove:
             rem_cash = _signed_cash(item.side, removable, plan_price)
@@ -462,7 +466,7 @@ def _compute_single_position_risks(
     for item, (plan_price, confirmed_price, stop_price) in zip(
         items, item_prices, strict=True
     ):
-        eff_remaining = _effective_remaining_shares(item)
+        eff_remaining = item.included_shares
         unbooked = item.confirmed_pending_shares + eff_remaining
         eval_shares = unbooked
         if unbooked > 0:
@@ -574,7 +578,7 @@ def _build_same_origin_comparison(
             else plan_price
         )
     else:
-        leg_shares = _effective_remaining_shares(focus)
+        leg_shares = focus.included_shares
         leg_price = plan_price
     leg_label = f"本笔 {leg_shares} 股"
 
@@ -585,7 +589,7 @@ def _build_same_origin_comparison(
     )
 
     # Whole unbooked plan (confirmed_pending + remaining; never double-counts booked)
-    eff_remaining = _effective_remaining_shares(focus)
+    eff_remaining = focus.included_shares
     whole_shares = focus.confirmed_pending_shares + eff_remaining
     whole_cash_delta = _signed_cash(
         focus.side, focus.confirmed_pending_shares, confirmed_price
@@ -669,7 +673,7 @@ def simulate_signal_batch(request: BatchSimulateInput) -> BatchSimulateResult:
         request.items, item_prices, strict=True
     ):
         fixed = _signed_cash(item.side, item.confirmed_pending_shares, confirmed_price)
-        unconfirmed = _signed_cash(item.side, _effective_remaining_shares(item), price)
+        unconfirmed = _signed_cash(item.side, item.included_shares, price)
         baseline_confirmed_cash += fixed
         full_batch_cash += fixed + unconfirmed
         if item.side == "buy":

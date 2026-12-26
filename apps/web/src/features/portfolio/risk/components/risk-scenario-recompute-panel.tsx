@@ -7,7 +7,6 @@ import { describeApiError } from "@/lib/api-error-text";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
-	type PortfolioRiskScenarioRecomputeResponse,
 	recomputeRiskScenario,
 	type ScenarioTradeDraftRequest,
 } from "../../api/risk";
@@ -22,8 +21,6 @@ export interface RiskScenarioRecomputePanelProps {
 	readonly phase: PortfolioRiskScenarioRecomputeRequest["phase"];
 	readonly generation: number;
 	readonly defaultDraftTrade?: ScenarioTradeDraftRequest | null | undefined;
-	readonly result: PortfolioRiskScenarioRecomputeResponse | null;
-	readonly onResultChange: (next: PortfolioRiskScenarioRecomputeResponse | null) => void;
 }
 
 function fmtSignedRatePct(val: number | null | undefined, digits = 2): string {
@@ -55,8 +52,6 @@ export function RiskScenarioRecomputePanel({
 	generation,
 	ledgerHash,
 	defaultDraftTrade,
-	result,
-	onResultChange,
 }: RiskScenarioRecomputePanelProps) {
 	const [covarianceMethod, setCovarianceMethod] = useState<"cne6_lite" | "ledoit_wolf">("cne6_lite");
 	const [windowDays, setWindowDays] = useState<number>(120);
@@ -96,16 +91,12 @@ export function RiskScenarioRecomputePanel({
 
 	const mutation = useMutation({
 		mutationFn: (payload: PortfolioRiskScenarioRecomputeRequest) => recomputeRiskScenario(payload),
-		onSuccess: (data) => {
-			setErrorMsg(null);
-			onResultChange(data);
-		},
-		onError: (err) => {
-			setErrorMsg(describeApiError(err));
-			onResultChange(null);
-		},
 	});
-
+	const result = mutation.data;
+	function clearResult(): void {
+		mutation.reset();
+		setErrorMsg(null);
+	}
 	function handleAddBasketLeg(): void {
 		const parsedAmount = Number(amountCnyText.trim());
 		if (!selectedInstrument || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -124,7 +115,7 @@ export function RiskScenarioRecomputePanel({
 		]);
 		setSelectedInstrument(null);
 		setAmountCnyText("");
-		onResultChange(null);
+		clearResult();
 	}
 
 	function handleRecompute(): void {
@@ -206,7 +197,7 @@ export function RiskScenarioRecomputePanel({
 						value={covarianceMethod}
 						onChange={(e) => {
 							setCovarianceMethod(e.currentTarget.value as "cne6_lite" | "ledoit_wolf");
-							onResultChange(null);
+							clearResult();
 						}}
 						className={INPUT_CLASS}
 					>
@@ -221,7 +212,7 @@ export function RiskScenarioRecomputePanel({
 						value={windowDays}
 						onChange={(e) => {
 							setWindowDays(Number(e.currentTarget.value));
-							onResultChange(null);
+							clearResult();
 						}}
 						className={INPUT_CLASS}
 					>
@@ -240,7 +231,7 @@ export function RiskScenarioRecomputePanel({
 						onQueryChange={instrumentSearch.setQuery}
 						onSelect={(opt) => {
 							setSelectedInstrument(opt);
-							onResultChange(null);
+							clearResult();
 						}}
 						testId="risk-scenario-instrument-autocomplete"
 					/>
@@ -252,7 +243,7 @@ export function RiskScenarioRecomputePanel({
 						value={side}
 						onChange={(e) => {
 							setSide(e.currentTarget.value as "buy" | "sell");
-							onResultChange(null);
+							clearResult();
 						}}
 						className={INPUT_CLASS}
 					>
@@ -269,7 +260,7 @@ export function RiskScenarioRecomputePanel({
 						value={amountCnyText}
 						onChange={(e) => {
 							setAmountCnyText(e.currentTarget.value);
-							onResultChange(null);
+							clearResult();
 						}}
 						className={`${INPUT_CLASS} w-28`}
 					/>
@@ -313,7 +304,7 @@ export function RiskScenarioRecomputePanel({
 								aria-label={`移除 ${leg.instrument.tsCode}`}
 								onClick={() => {
 									setBasketLegs((prev) => prev.filter((item) => item.id !== leg.id));
-									onResultChange(null);
+									clearResult();
 								}}
 								className="ml-0.5 text-(--text-tertiary) hover:text-(--text-primary)"
 							>
@@ -324,12 +315,12 @@ export function RiskScenarioRecomputePanel({
 				</div>
 			)}
 
-			{errorMsg && (
+			{(errorMsg || mutation.error) && (
 				<p
 					role="alert"
 					className="rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) px-3 py-2 text-(--risk-critical-fg)"
 				>
-					情景重算失败：{errorMsg}
+					情景重算失败 · {errorMsg ?? describeApiError(mutation.error)}
 				</p>
 			)}
 
@@ -344,6 +335,23 @@ export function RiskScenarioRecomputePanel({
 				</p>
 			)}
 
+			{result && result.beta_samples?.length > 0 && (
+				<details className="text-sm text-(--text-secondary)">
+					<summary>沪深 300 配对 · 至少 {result.beta_samples[0]?.min_days} 日 · 估计 β 限于 0.2–2.5</summary>
+					{result.beta_samples.map((s) => (
+						<p key={s.instrument_id}>
+							{s.ticker ?? `证券 #${s.instrument_id}`} · {s.overlap_days} / {result.window_days} 日 ·{" "}
+							{s.reason === "missing_benchmark"
+								? "缺基准行情"
+								: s.reason === "flat_benchmark"
+									? "基准无波动"
+									: s.reason === "insufficient_overlap"
+										? "重叠样本不足"
+										: `β ${s.value?.toFixed(2) ?? "—"}`}
+						</p>
+					))}
+				</details>
+			)}
 			{isComputed && result.scenario && (
 				<div className="space-y-3">
 					<div
@@ -410,23 +418,6 @@ export function RiskScenarioRecomputePanel({
 						</div>
 					</div>
 
-					{result.beta_samples?.length > 0 && (
-						<details className="text-sm text-(--text-secondary)">
-							<summary>沪深 300 配对 · 至少 {result.beta_samples[0]?.min_days} 日 · 估计 β 限于 0.2–2.5</summary>
-							{result.beta_samples.map((s) => (
-								<p key={s.instrument_id}>
-									证券 #{s.instrument_id} · {s.days} / {result.window_days} 日 ·{" "}
-									{s.reason === "missing_benchmark"
-										? "缺基准行情"
-										: s.reason === "flat_benchmark"
-											? "基准无波动"
-											: s.reason === "insufficient_overlap"
-												? "重叠样本不足"
-												: `β ${s.value?.toFixed(2) ?? "—"}`}
-								</p>
-							))}
-						</details>
-					)}
 					{(result.scenario.portfolio_beta == null || result.baseline?.portfolio_beta == null) && (
 						<p role="status">
 							{result.scenario.portfolio_beta == null ? "情景" : ""}

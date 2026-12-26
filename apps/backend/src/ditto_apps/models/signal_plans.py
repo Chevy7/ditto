@@ -434,6 +434,7 @@ class BatchSignalItemRequest(BaseModel):
 
     signal_id: str | None = Field(default=None, min_length=1, max_length=256)
     strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_stopped_shares: int | None = Field(default=None, ge=0)
     proposed_shares: int | None = Field(default=None, ge=0)
     proposed_stop: Decimal | None = Field(
         default=None, gt=0, strict=False, decimal_places=3, max_digits=16
@@ -642,6 +643,7 @@ class BatchSimulateResponse(BaseModel):
     industry_exposures: tuple[IndustryExposureDeltaResponse, ...]
     conflict_count: int
     same_origin_comparison: SameOriginComparisonResponse | None
+    is_valuation_complete: bool | None
     var_status: Literal["uncomputed"]
     stress_status: Literal["uncomputed"]
     var_value: None

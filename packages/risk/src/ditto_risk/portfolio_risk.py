@@ -11,13 +11,14 @@ from typing import Final, Literal
 
 import numpy as np
 
+from ditto_risk.return_observations import aligned_holding_returns, return_maps
+
 __all__ = [
     "DEFAULT_MACRO_STRESS_TIERS",
     "MIN_CORNISH_FISHER_DAYS",
     "MIN_MOMENT_DAYS",
     "MIN_VOL_DAYS",
     "AccountEquityPoint",
-    "BenchmarkBeta",
     "CorrelatedPairItem",
     "FactorCrowdingAlert",
     "FactorIcDecayInput",
@@ -36,7 +37,6 @@ __all__ = [
     "PositionRiskInput",
     "RealizedAccountDrawdownSummary",
     "ScenarioCovarianceRiskSummary",
-    "aligned_holding_returns",
     "classify_market_cap_cny",
     "compute_exposure_bars",
     "compute_holdings_correlation_matrix",
@@ -45,7 +45,6 @@ __all__ = [
     "compute_portfolio_tail_risk",
     "compute_realized_account_max_drawdown",
     "compute_scenario_covariance_risk",
-    "estimate_benchmark_betas",
     "evaluate_factor_crowding_alerts",
 ]
 
@@ -73,8 +72,6 @@ _CORR_ZERO_TOL: Final[float] = 1e-12
 
 _EPS: Final[float] = 1e-6
 MIN_VOL_DAYS: Final[int] = 2
-_MIN_BETA_OBSERVATIONS: Final[int] = 10
-_BETA_VAR_TOL: Final[float] = 1e-12
 _MIN_EQUITY_POINTS: Final[int] = 20
 _DEFAULT_SIMULATED_WINDOW_DAYS: Final[int] = 120
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
@@ -278,86 +275,6 @@ def compute_exposure_bars(
     return industry_bars, cap_bars
 
 
-def _return_maps(
-    series: Sequence[Sequence[tuple[date, float]]], window_days: int
-) -> list[dict[date, float]]:
-    """Use a common date axis. A missing close invalidates both adjacent moves."""
-    if window_days < 1:
-        raise ValueError("window_days must be positive")
-    dates = sorted({d for rows in series for d, _ in rows})[-(window_days + 1) :]
-    result: list[dict[date, float]] = []
-    for rows in series:
-        prices = dict(rows)
-        returns: dict[date, float] = {}
-        for start, end in itertools.pairwise(dates):
-            prev, px = prices.get(start), prices.get(end)
-            if prev is None or px is None or min(prev, px) <= 0:
-                continue
-            if not math.isfinite(prev) or not math.isfinite(px):
-                continue
-            move = px / prev - 1.0
-            if math.isfinite(move):
-                returns[end] = move
-        result.append(returns)
-    return result
-
-
-def aligned_holding_returns(
-    instrument_ids: Sequence[int],
-    closes: Mapping[int, Sequence[tuple[date, float]]],
-    window_days: int,
-) -> dict[date, tuple[float, ...]]:
-    """Complete returns in instrument order, without backfilling missed dates."""
-    if not instrument_ids:
-        return {}
-    returns = _return_maps([closes.get(iid, ()) for iid in instrument_ids], window_days)
-    dates = set.intersection(*(set(row) for row in returns))
-    return {day: tuple(row[day] for row in returns) for day in sorted(dates)}
-
-
-@dataclass(frozen=True, slots=True)
-class BenchmarkBeta:
-    instrument_id: int
-    days: int
-    value: float | None
-    reason: (
-        Literal["missing_benchmark", "insufficient_overlap", "flat_benchmark"] | None
-    )
-    min_days: int = _MIN_BETA_OBSERVATIONS
-
-
-def estimate_benchmark_betas(
-    *,
-    instrument_ids: Sequence[int],
-    closes: Mapping[int, Sequence[tuple[date, float]]],
-    benchmark: Sequence[tuple[date, float]],
-    window_days: int,
-) -> tuple[BenchmarkBeta, ...]:
-    market, *assets = _return_maps(
-        [benchmark, *(closes.get(i, ()) for i in instrument_ids)], window_days
-    )
-    results: list[BenchmarkBeta] = []
-    for iid, asset in zip(instrument_ids, assets, strict=True):
-        dates = sorted(asset.keys() & market.keys())
-        n = len(dates)
-        if not market:
-            results.append(BenchmarkBeta(iid, n, None, "missing_benchmark"))
-        elif n < _MIN_BETA_OBSERVATIONS:
-            results.append(BenchmarkBeta(iid, n, None, "insufficient_overlap"))
-        else:
-            xs = np.array([market[d] for d in dates], dtype=np.float64)
-            ys = np.array([asset[d] for d in dates], dtype=np.float64)
-            xs -= xs.mean()
-            ys -= ys.mean()
-            variance = float(xs @ xs)
-            if variance <= _BETA_VAR_TOL:
-                results.append(BenchmarkBeta(iid, n, None, "flat_benchmark"))
-            else:
-                beta = max(0.2, min(2.5, float(xs @ ys) / variance))
-                results.append(BenchmarkBeta(iid, n, beta, None))
-    return tuple(results)
-
-
 def _compute_fat_tail_moments(
     series: Sequence[float],
     *,
@@ -396,6 +313,7 @@ def compute_portfolio_tail_risk(
     weights_by_instrument: Mapping[int, float],
     adjusted_closes_by_instrument: Mapping[int, Sequence[tuple[date, float]]],
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS,
+    sessions: Sequence[date] | None = None,
 ) -> PortfolioTailRiskSummary:
     """
     Compute holding-weighted max drawdown, annualized volatility & 95% daily VaR.
@@ -420,7 +338,7 @@ def compute_portfolio_tail_risk(
         if math.isfinite(w) and abs(w) > _EPS
     ]
     aligned = aligned_holding_returns(
-        [iid for iid, _ in held], adjusted_closes_by_instrument, window_days
+        [iid for iid, _ in held], adjusted_closes_by_instrument, window_days, sessions
     )
     series = [
         sum(w * v for (_, w), v in zip(held, row, strict=True))
@@ -750,6 +668,7 @@ class HoldingsCorrelationMatrix:
     matrix: tuple[tuple[float | None, ...], ...]
     top_pairs: tuple[CorrelatedPairItem, ...]
     min_overlap_days: int = _MIN_CORR_OVERLAP_DEFAULT
+    overlap_days: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -762,6 +681,7 @@ class PositionLiquidityInput:
     industry: str
     position_value: float
     adv_20_cny: float | None
+    adv_sample_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -776,6 +696,7 @@ class HoldingLiquidityItem:
     adv_20_cny: float | None
     days_to_liquidate: float | None
     status: LiquidityStatus
+    adv_sample_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -830,6 +751,7 @@ def compute_holdings_correlation_matrix(
     instruments: Sequence[tuple[int, str, str]],
     adjusted_closes_by_instrument: Mapping[int, Sequence[tuple[date, float]]],
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS,
+    sessions: Sequence[date] | None = None,
     top_pairs_limit: int = 3,
     min_overlap_days: int = _MIN_CORR_OVERLAP_DEFAULT,
 ) -> HoldingsCorrelationMatrix:
@@ -850,23 +772,25 @@ def compute_holdings_correlation_matrix(
             top_pairs=(),
         )
 
-    ret_maps = _return_maps(
-        [adjusted_closes_by_instrument.get(iid, ()) for iid in inst_ids], window_days
+    ret_maps = return_maps(
+        [adjusted_closes_by_instrument.get(iid, ()) for iid in inst_ids],
+        window_days,
+        sessions,
     )
     all_dates: set[date] = set()
     for rm in ret_maps:
         all_dates.update(rm.keys())
 
-    mat: list[list[float | None]] = [
-        [1.0 if i == j else None for j in range(n)] for i in range(n)
-    ]
+    mat: list[list[float | None]] = [[None] * n for _ in range(n)]
+    overlap = [[0] * n for _ in range(n)]
     pairs: list[CorrelatedPairItem] = []
 
     for i in range(n):
         map_i = ret_maps[i]
-        for j in range(i + 1, n):
+        for j in range(i, n):
             map_j = ret_maps[j]
             common = sorted(map_i.keys() & map_j.keys())
+            overlap[i][j] = overlap[j][i] = len(common)
             if len(common) < min_overlap_days:
                 continue
             arr_i = np.array([map_i[d] for d in common], dtype=np.float64)
@@ -880,6 +804,8 @@ def compute_holdings_correlation_matrix(
             rounded = round(corr, 4)
             mat[i][j] = rounded
             mat[j][i] = rounded
+            if i == j:
+                continue
             pairs.append(
                 CorrelatedPairItem(
                     instrument_id_a=inst_ids[i],
@@ -902,6 +828,7 @@ def compute_holdings_correlation_matrix(
         symbols=symbols,
         names=names,
         matrix=tuple(tuple(row) for row in mat),
+        overlap_days=tuple(tuple(row) for row in overlap),
         top_pairs=tuple(pairs[: max(0, top_pairs_limit)]),
     )
 
@@ -940,6 +867,7 @@ def _classify_holding_liquidity(
         industry=pos.industry,
         position_value=round(val, 2),
         adv_20_cny=clean_adv,
+        adv_sample_days=pos.adv_sample_days,
         days_to_liquidate=days,
         status=status,
     )

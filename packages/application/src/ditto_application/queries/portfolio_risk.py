@@ -68,7 +68,6 @@ from ditto_risk.portfolio_risk import (
     MIN_MOMENT_DAYS,
     MIN_VOL_DAYS,
     AccountEquityPoint,
-    BenchmarkBeta,
     FactorCrowdingAlert,
     FactorIcDecayInput,
     HoldingsCorrelationMatrix,
@@ -77,7 +76,6 @@ from ditto_risk.portfolio_risk import (
     PositionRiskInput,
     RealizedAccountDrawdownSummary,
     ScenarioCovarianceRiskSummary,
-    aligned_holding_returns,
     classify_market_cap_cny,
     compute_exposure_bars,
     compute_holdings_correlation_matrix,
@@ -86,8 +84,12 @@ from ditto_risk.portfolio_risk import (
     compute_portfolio_tail_risk,
     compute_realized_account_max_drawdown,
     compute_scenario_covariance_risk,
-    estimate_benchmark_betas,
     evaluate_factor_crowding_alerts,
+)
+from ditto_risk.return_observations import (
+    BenchmarkBeta,
+    aligned_holding_returns,
+    estimate_benchmark_betas,
 )
 from ditto_strategy.specs.store import StrategySpecStorePort
 
@@ -191,6 +193,7 @@ class PortfolioRiskOverviewView:
 
     account_id: str
     account_state: RiskAccountState
+    is_valuation_complete: bool
     phase: QueryPhase
     lake_generation_id: int
     as_of_date: date
@@ -478,6 +481,7 @@ class PortfolioRiskOverviewQueryService:
                 ),
                 account_id=resolved_id,
                 account_state="missing_account",
+                is_valuation_complete=False,
                 as_of_date=as_of_date,
                 total_equity=0.0,
                 cash_weight=None,
@@ -558,24 +562,32 @@ class PortfolioRiskOverviewQueryService:
                 clock=resolved_clock,
             )
         )
+        sessions = (
+            self._risk_sessions(resolved_clock, _SIMULATED_WINDOW_DAYS)
+            if weights_by_iid
+            else []
+        )
         adj_series = (
             load_adjusted_close_series(
                 self._lake_query,
                 instrument_ids=sorted(weights_by_iid),
-                start_date=shift_date_clamped(resolved_clock.as_of_date, -195),
+                start_date=sessions[0],
                 clock=resolved_clock,
             )
-            if weights_by_iid
+            if sessions
             else {}
         )
         tail = compute_portfolio_tail_risk(
             weights_by_instrument=weights_by_iid,
+            sessions=sessions,
             adjusted_closes_by_instrument=adj_series,
             window_days=_SIMULATED_WINDOW_DAYS,
         )
 
         corr_matrix, liquidity_summary = self._build_overview_corr_and_liquidity(
             risk_positions=risk_positions,
+            sessions=sessions,
+            adj_series=adj_series,
             clock=resolved_clock,
         )
 
@@ -646,6 +658,7 @@ class PortfolioRiskOverviewQueryService:
             ),
             account_id=resolved_id,
             account_state=account_state,
+            is_valuation_complete=snap.valuation_complete,
             as_of_date=as_of_date,
             total_equity=round(total_equity, 2),
             cash_weight=cash_weight,
@@ -864,15 +877,22 @@ class PortfolioRiskOverviewQueryService:
             note=final_note,
         )
 
+    def _risk_sessions(self, clock: QueryClock, window: int) -> list[date]:
+        cutoff = self._ledger_cutoff_date(clock)
+        start = shift_date_clamped(cutoff, -max(200, window * 2))
+        days = self._reference_store.list_trading_days(start, cutoff)
+        return sorted({day for day in days if start <= day <= cutoff})[-(window + 1) :]
+
     def _build_overview_corr_and_liquidity(
         self,
         *,
         risk_positions: Sequence[PositionRiskInput],
+        sessions: Sequence[date],
+        adj_series: Mapping[int, Sequence[tuple[date, float]]],
         clock: QueryClock,
     ) -> tuple[HoldingsCorrelationMatrix | None, PortfolioLiquiditySummary | None]:
         if not risk_positions:
             return None, None
-        as_of_date = clock.as_of_date
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
@@ -895,15 +915,10 @@ class PortfolioRiskOverviewQueryService:
             )
             for p in ordered_pos
         )
-        corr_series = load_adjusted_close_series(
-            self._lake_query,
-            instrument_ids=[p.instrument_id for p in ordered_pos],
-            start_date=shift_date_clamped(as_of_date, -190),
-            clock=clock,
-        )
         corr_matrix = compute_holdings_correlation_matrix(
             instruments=instruments_spec,
-            adjusted_closes_by_instrument=corr_series,
+            adjusted_closes_by_instrument=adj_series,
+            sessions=sessions,
             window_days=_SIMULATED_WINDOW_DAYS,
             top_pairs_limit=3,
         )
@@ -911,6 +926,7 @@ class PortfolioRiskOverviewQueryService:
             self._lake_query,
             clock,
             instrument_ids=[p.instrument_id for p in ordered_pos],
+            sessions=sessions,
         )
         liq_inputs = tuple(
             PositionLiquidityInput(
@@ -919,7 +935,12 @@ class PortfolioRiskOverviewQueryService:
                 name=nm,
                 industry=p.industry,
                 position_value=p.market_value,
-                adv_20_cny=adv_map.get(p.instrument_id),
+                adv_20_cny=adv_map[p.instrument_id].amount_cny
+                if p.instrument_id in adv_map
+                else None,
+                adv_sample_days=adv_map[p.instrument_id].sample_days
+                if p.instrument_id in adv_map
+                else 0,
             )
             for p, (_iid, sym, nm) in zip(ordered_pos, instruments_spec, strict=True)
         )
@@ -1033,7 +1054,12 @@ class PortfolioRiskOverviewQueryService:
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, clock)
-        adv_map = load_adv_20_cny_map(self._lake_query, clock, instrument_ids=iids)
+        adv_map = load_adv_20_cny_map(
+            self._lake_query,
+            clock,
+            instrument_ids=iids,
+            sessions=self._risk_sessions(clock, 20),
+        )
         liq_inputs = tuple(
             PositionLiquidityInput(
                 instrument_id=iid,
@@ -1043,7 +1069,8 @@ class PortfolioRiskOverviewQueryService:
                 name=(inst_meta[iid].name if iid in inst_meta else f"Instrument-{iid}"),
                 industry=ind_map.get(iid, "Unclassified"),
                 position_value=scenario_w[iid] * total_equity,
-                adv_20_cny=adv_map.get(iid),
+                adv_20_cny=adv_map[iid].amount_cny if iid in adv_map else None,
+                adv_sample_days=adv_map[iid].sample_days if iid in adv_map else 0,
             )
             for iid in iids
         )
@@ -1146,7 +1173,13 @@ class PortfolioRiskOverviewQueryService:
             start_date=shift_date_clamped(as_of_date, -cal_pad),
             clock=clock,
         )
+        sessions = self._risk_sessions(clock, window_days)
         betas = estimate_benchmark_betas(
+            sessions=sessions,
+            tickers={
+                r.instrument_id: r.vendor_code
+                for r in self._reference_store.list_instruments()
+            },
             instrument_ids=instrument_ids,
             closes=adj_series,
             window_days=window_days,
@@ -1165,7 +1198,9 @@ class PortfolioRiskOverviewQueryService:
                 return proj_cov, "cne6_lite", n_dates, shrinkage, min_eig, betas, None
             note = "cne6_lite_universe_incomplete_fallback_to_ledoit_wolf"
 
-        aligned = aligned_holding_returns(instrument_ids, adj_series, window_days)
+        aligned = aligned_holding_returns(
+            instrument_ids, adj_series, window_days, sessions
+        )
         if len(aligned) < _MIN_COV_OBSERVATIONS:
             return None, "insufficient_history", len(aligned), None, None, betas, note
         long_rows = self._build_asset_return_rows(instrument_ids, aligned)

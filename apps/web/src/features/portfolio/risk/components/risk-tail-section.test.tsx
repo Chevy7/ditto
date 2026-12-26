@@ -15,6 +15,7 @@ function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRis
 		as_of_date: "2026-06-05",
 		account_id: "manual-main",
 		account_state: "ready",
+		is_valuation_complete: true,
 		total_equity: 250_000,
 		cash_weight: 0.25,
 		position_count: 4,

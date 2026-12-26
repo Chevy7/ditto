@@ -1202,6 +1202,7 @@ class BatchSimulateItemRequest:
 
     signal_id: str | None = None
     strategy_id: str | None = None
+    expected_stopped_shares: int | None = None
     proposed_shares: int | None = None
     proposed_stop: Decimal | None = None
     plan_id: str | None = None
@@ -1679,6 +1680,13 @@ class SignalBatchSimulationService:
             if base.ledger is not None:
                 plan = base.ledger.project(plan)
             cutoff = compute_plan_progress(plan)
+            if (
+                item.expected_stopped_shares is not None
+                and item.expected_stopped_shares != cutoff.stopped_remaining_shares
+            ):
+                raise AppConflictError(
+                    "停执量已变化。请重新核对计划", code="ORDER_PLAN_CHANGED"
+                )
             eff_unbooked = cutoff.confirmed_pending_shares + (
                 0
                 if item.exclude_unconfirmed_remaining
@@ -1705,6 +1713,7 @@ class SignalBatchSimulationService:
                 if plan.confirmed_pending
                 else None,
                 remaining_unconfirmed_shares=cutoff.remaining_shares,
+                stopped_shares=cutoff.stopped_remaining_shares,
                 plan_price=(
                     item.plan_price
                     if item.plan_price is not None
@@ -1856,7 +1865,7 @@ class SignalBatchSimulationService:
         shares = (
             raw.proposed_shares
             if raw.proposed_shares is not None
-            else item.remaining_unconfirmed_shares
+            else item.actionable_shares
         )
         if (
             not item.plan_id
@@ -1864,7 +1873,7 @@ class SignalBatchSimulationService:
             or item.side != "buy"
             or item.confirmed_pending_shares
             or shares <= 0
-            or shares > item.remaining_unconfirmed_shares
+            or shares > item.actionable_shares
         ):
             raise AppConflictError(
                 "本笔可新报余量已变。请重读原计划", code="ORDER_PROPOSAL_CHANGED"
@@ -1885,8 +1894,8 @@ class SignalBatchSimulationService:
                 )
         return replace(
             item,
-            planned_shares=item.booked_shares + shares,
-            remaining_unconfirmed_shares=shares,
+            planned_shares=item.booked_shares + shares + item.stopped_shares,
+            remaining_unconfirmed_shares=shares + item.stopped_shares,
             stop_price=float(alt) if alt is not None else item.stop_price,
         )
 
@@ -2114,6 +2123,8 @@ class SignalBatchSimulationService:
             if request.order_check is not None
             else None
         )
+        if base.ledger is not None:
+            result = replace(result, is_valuation_complete=base.valuation_complete)
         return result, revision, order
 
     def preview_veto(self, request: VetoPreviewAppRequest) -> VetoPreviewResult:
