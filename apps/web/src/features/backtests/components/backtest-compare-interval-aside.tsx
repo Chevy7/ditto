@@ -62,6 +62,11 @@ export function BacktestCompareIntervalAside({
 						onChange={(e) => onBaselineChange(e.currentTarget.value)}
 						className="h-7 w-full rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 font-data text-xs"
 					>
+						{!effectiveBaselineId && (
+							<option value="" disabled>
+								请选择基线
+							</option>
+						)}
 						{memberRuns.map((run) => (
 							<option key={run.runId} value={run.runId}>
 								{run.runId}
@@ -78,6 +83,11 @@ export function BacktestCompareIntervalAside({
 						onChange={(e) => onVariantChange(e.currentTarget.value)}
 						className="h-7 w-full rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 font-data text-xs"
 					>
+						{!effectiveVariantId && (
+							<option value="" disabled>
+								请选择变体
+							</option>
+						)}
 						{memberRuns
 							.filter((run) => run.runId !== effectiveBaselineId)
 							.map((run) => (

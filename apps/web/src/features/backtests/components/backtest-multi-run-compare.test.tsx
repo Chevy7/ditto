@@ -161,6 +161,75 @@ describe("BacktestMultiRunCompare", () => {
 		await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("不可比较"));
 		expect(cockpitProps.at(-1)?.subPanes?.map((p) => p.id)).not.toContain("nav-point-spread");
 	});
+	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		const pairs: string[] = [];
+		server.use(
+			...["v3.3", "v3.4", "v2.1"].map((id) => navHandler(id, days)),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				params["runId"] === "v3.3"
+					? HttpResponse.json({ detail: "unavailable" }, { status })
+					: HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+			http.get("/api/v1/backtests/compare-divergence", ({ request }) => {
+				pairs.push(request.url);
+				return HttpResponse.json({ detail: "unexpected pair" }, { status: 500 });
+			}),
+		);
+		render(
+			<BacktestMultiRunCompare
+				runs={[run("v3.3"), run("v3.4"), run("v2.1")]}
+				initialBaselineId="v3.3"
+				initialVariantId="v3.4"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await waitFor(() => expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4"));
+		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
+		expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeDisabled();
+		expect(screen.getByText(/指定对照.*v3.3.*v3.4/)).toBeInTheDocument();
+		expect(pairs).toEqual([]);
+	});
+	it("keeps the exact pair while the pinned report is pending, then reads only the requested runs", async () => {
+		let release: () => void = () => {};
+		const received = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		server.use(
+			...["v3.3", "v3.4", "v2.1"].map((id) => navHandler(id, days)),
+			http.get("/api/v1/backtests/runs/:runId/report", async ({ params }) => {
+				const id = String(params["runId"]);
+				if (id === "v3.3") await received;
+				return HttpResponse.json({ data: reportDto(id) });
+			}),
+		);
+		render(
+			<BacktestMultiRunCompare
+				runs={[run("v3.3"), run("v3.4"), run("v2.1")]}
+				initialBaselineId="v3.3"
+				initialVariantId="v3.4"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		try {
+			await waitFor(() => expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4"));
+			expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
+			expect(screen.queryByTestId("evidence-save-btn")).not.toBeInTheDocument();
+		} finally {
+			release();
+		}
+		await waitFor(() => expect(screen.getByTestId("compare-baseline-select")).toHaveValue("v3.3"));
+		expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4");
+		expect(await screen.findByTestId("divergence-reading")).toBeInTheDocument();
+	});
+
 	it("an independent historical drawer preserves the live Today comparison", async () => {
 		const days = [
 			{ trade_date: "2026-01-05", nav: 100 },

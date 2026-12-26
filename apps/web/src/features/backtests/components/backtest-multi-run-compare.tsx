@@ -65,6 +65,7 @@ type RunResources = {
 };
 
 export interface BacktestCompareContextState {
+	readonly selectionBlocked: boolean;
 	readonly baselineRunId: string | null;
 	readonly variantRunId: string | null;
 	readonly fromDate: string;
@@ -181,19 +182,20 @@ export function BacktestMultiRunCompare({
 		[resources, partition.members],
 	);
 
-	const effectiveBaselineId = useMemo(() => {
-		const pool = memberResources;
-		if (baselineId && pool.some((item) => item.run.runId === baselineId)) return baselineId;
-		return pool[0]?.run.runId ?? null;
-	}, [baselineId, memberResources]);
-
-	const effectiveVariantId = useMemo(() => {
-		const pool = memberResources;
-		if (variantId && variantId !== effectiveBaselineId && pool.some((item) => item.run.runId === variantId)) {
-			return variantId;
-		}
-		return pool.find((item) => item.run.runId !== effectiveBaselineId)?.run.runId ?? null;
-	}, [effectiveBaselineId, memberResources, variantId]);
+	// Explicit choices keep their identity even if one report fails or lags.
+	// An unpinned comparison can default only after the member list settles.
+	const pendingSelection = resources.some((item) => item.reportPending);
+	const availableId = (requested: string | null, other: string | null) => {
+		if (requested !== null) return partition.members.includes(requested) ? requested : null;
+		if (pendingSelection) return null;
+		return partition.members.find((id) => id !== other) ?? null;
+	};
+	const effectiveBaselineId = availableId(baselineId, variantId);
+	const effectiveVariantId =
+		variantId !== null && variantId === effectiveBaselineId ? null : availableId(variantId, effectiveBaselineId);
+	const missingSelection =
+		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
+	const selectionBlocked = pendingSelection || missingSelection;
 
 	const baselineResource = resources.find((item) => item.run.runId === effectiveBaselineId) ?? null;
 	const variantResource = resources.find((item) => item.run.runId === effectiveVariantId) ?? null;
@@ -226,13 +228,14 @@ export function BacktestMultiRunCompare({
 
 	useEffect(() => {
 		onContextChange?.({
+			selectionBlocked,
 			baselineRunId: effectiveBaselineId,
 			variantRunId: effectiveVariantId,
 			fromDate: commonStart,
 			toDate: commonEnd,
 			pinnedDate,
 		});
-	}, [commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, onContextChange, pinnedDate]);
+	}, [commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, onContextChange, pinnedDate, selectionBlocked]);
 
 	useEffect(() => {
 		if (suppressContinuePersist || !effectiveBaselineId || !effectiveVariantId || memberResources.length < 2) return;
@@ -306,7 +309,7 @@ export function BacktestMultiRunCompare({
 	const pairVerified = comparison !== null && comparison.analysis.comparison_status !== "incomparable_no_overlap";
 	const commonRequested = Boolean(commonStart && commonEnd);
 	const exportPending =
-		pairQuery.isFetching || resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
+		selectionBlocked || pairQuery.isFetching || (commonRequested && resources.some((item) => item.navLoading));
 	const verifiedCurve = useMemo(() => {
 		const path = benchmarkQuery.data;
 		if (!baselineHasBenchmark || !path || benchmarkQuery.isError) return undefined;
@@ -566,7 +569,7 @@ export function BacktestMultiRunCompare({
 	]);
 
 	const compareTabHref =
-		!clock && effectiveBaselineId
+		!clock && !selectionBlocked && effectiveBaselineId
 			? buildBacktestCompareHref({
 					primaryRunId: effectiveBaselineId,
 					tab: "compare",
@@ -582,6 +585,12 @@ export function BacktestMultiRunCompare({
 
 	return (
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
+			{missingSelection && (
+				<p role="status" className="text-sm text-(--status-warn-fg)">
+					指定对照 {baselineId ?? "待选"} → {variantId ?? "待选"}{" "}
+					尚不可用。请核对下方报告，或重新选择。图中其他运行仅供查看。
+				</p>
+			)}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<p className="text-(--status-warn-fg)">
 					受限历史研究对比 · 所有差值统一采用「变体 − 基线」口径（区间差值单位 pp，净值差单位归一净值点）。
@@ -782,7 +791,10 @@ export function BacktestMultiRunCompare({
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
-							onBaselineChange={setBaselineId}
+							onBaselineChange={(next) => {
+								if (next === effectiveVariantId) setVariantId(effectiveBaselineId);
+								setBaselineId(next);
+							}}
 							onVariantChange={setVariantId}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}

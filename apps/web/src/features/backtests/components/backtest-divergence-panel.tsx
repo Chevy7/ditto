@@ -676,7 +676,7 @@ export function BacktestDivergencePanel({
 						type="button"
 						size="xs"
 						data-testid="evidence-save-btn"
-						disabled={saveEvidenceMutation.isPending}
+						disabled={saveEvidenceMutation.isPending || !divergenceQuery.isSuccess || divergenceQuery.isFetching}
 						onClick={() => saveEvidenceMutation.mutate()}
 					>
 						{saveEvidenceMutation.isPending ? "保存证据…" : "保存比较证据"}

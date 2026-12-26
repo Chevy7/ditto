@@ -98,6 +98,7 @@ export function BacktestOverlays({
 export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: () => void; readonly open: boolean }) {
 	const { runIds, error, setIncluded } = useReportComparison();
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
+		selectionBlocked: true,
 		baselineRunId: null,
 		variantRunId: null,
 		fromDate: "",
@@ -176,7 +177,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 					<BacktestMultiRunCompare runs={runs} onContextChange={setCtx} />
 				)}
 				<BacktestJudgmentSection
-					runIds={runIds}
+					runIds={ctx.selectionBlocked ? [] : runIds}
 					runs={runs}
 					baselineRunId={ctx.baselineRunId}
 					variantRunId={ctx.variantRunId}

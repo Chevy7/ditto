@@ -21,6 +21,27 @@ afterEach(() => {
 });
 
 describe("BacktestDivergencePanel error states & two-step delete confirmation (V-07)", () => {
+	it("cannot freeze empty readings when the comparison is still loading or failed", async () => {
+		server.use(
+			http.get("/api/v1/backtests/compare-divergence", () => HttpResponse.json({ detail: "bad" }, { status: 500 })),
+		);
+		renderWithQuery(
+			<BacktestDivergencePanel
+				baselineRunId="bt-base"
+				variantRunId="bt-var"
+				activeSubTab="compare"
+				cursorDate={null}
+				zoomStart=""
+				zoomEnd=""
+				onJumpToDate={vi.fn()}
+				onApplyEvidence={vi.fn()}
+			/>,
+		);
+		expect(screen.getByTestId("evidence-save-btn")).toBeDisabled();
+		await screen.findByTestId("divergence-query-error");
+		expect(screen.getByTestId("evidence-save-btn")).toBeDisabled();
+	});
+
 	it("shows role=alert with retry on query errors, surfaces mutation errors, and requires two-step confirm before deleting saved evidence", async () => {
 		const user = userEvent.setup();
 		let failEvidences = true;

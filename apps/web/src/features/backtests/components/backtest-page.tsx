@@ -138,6 +138,7 @@ function ReportWorkspace({
 	const [caliberOpen, setCaliberOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState(false);
 	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
+		selectionBlocked: true,
 		baselineRunId: routeSearch.baseline ?? null,
 		variantRunId: routeSearch.variant ?? null,
 		fromDate: routeSearch.from ?? "",
@@ -662,7 +663,7 @@ function ReportWorkspace({
 												/>
 											</Suspense>
 											<BacktestJudgmentSection
-												runIds={activeCompareIds}
+												runIds={compareCtx.selectionBlocked ? [] : activeCompareIds}
 												runs={compareRuns}
 												baselineRunId={compareCtx.baselineRunId}
 												variantRunId={compareCtx.variantRunId}
