@@ -2,18 +2,19 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：主工作区登记 **0 张待实施 `ready-for-agent` 工程票据**与 **1 张 `ready-for-human` 待自然日跟跑与真人首见终验票据**（`0` 张 `backlog`、`0` 张 `needs-triage`）：跟跑前终审闭环与深水区包袱清零票 `local-232`（`F1` PR #166 `8641f4811` / `F2` PR #167 `b120ea5ab` / `F3` PR #168 `040062d10`，含合并吸收的 `local-231` `S2` 剩余 4 文件尾项）已全部完成并按约定核销退出工作树；终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）已于 2026-12-26 完成全部 5 批工程交付、首轮常开 Mac mini `:8100` `releases/78caa5f52` `v8 → v9` 切版（68 屏双尺寸 Axe AA 与 1:1 Canvas 实字 7.76:1 / 7.32:1）及跟跑前终审封板热切版 `releases/040062d10`（`workstation v9 / reference v3 / lake_catalog v2`、契约摘要 `fd153830...`、`ditto data doctor` `ok: true` / 349 Parquet、17/17 权威路由 200 OK），正式进入 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验准入，全部通过后再决定是否签发 `v0.1.0` Tag。已完结的 `local-228`、`local-229`、`local-230`、`local-231` 与 `local-232` 均已按台账约定核销退出工作树（原文可通过 `git show` 精确回溯）。
-- **编号水位**：历史与现行编号已使用至 `local-232`；新建票面从 **`local-233`** 起递增，禁止复用已退役编号。
+- **本仓待验**　[local-235](tickets/local-235.md) 的两端新会话实测及 [local-227](tickets/local-227.md) 的跟跑和真人首见验收。
+- **编号水位**　已使用至 `local-235`，新建票面从 **`local-236`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（全部工程票已核销 · 仅余 `local-227` 自然日跟跑与真人首见终验）
+## 一、当前活跃主线
 
 终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）及跟跑前终审闭环票 `local-232`（`F1 → F3`，含吸收核销的 `local-231` `S2`）均已完成工程交付并退出工作树。已完结的 `local-228`（`git show 0c0ab13f9:docs/tasks/tickets/local-228.md`）、`local-229`（`git show 5d7eb1120:docs/tasks/tickets/local-229.md`）、`local-230`（`git show b05fcc908:docs/tasks/tickets/local-230.md`）、`local-231`（`git show b120ea5ab:docs/tasks/tickets/local-231.md`）与 `local-232`（`git show b120ea5ab:docs/tasks/tickets/local-232.md`）均已归档。本机 `:8100` 已完成 `releases/040062d10` 跟跑前热切版；`v0.1.0` Tag 按维护者指令暂缓签发，待通过 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验后裁决。
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
+| [local-235](tickets/local-235.md) | **全局技能、性能判断与 Ditto 零自建宿主回调** | `ready-for-human` · 个人配置已切换 | [实测与交接](tickets/local-235.md#本批实测)记录 Git 和宿主结果。ZCode、Antigravity 新会话行为未验。 |
 | [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。42 条故事、27 步、5 个串行 PR。按同票的 R01–R10、T01–T12、F01–F16 和三处测试入口验收。 | `ready-for-human` · `C1–C5` 及 `local-232` `F1–F3` 全部工程完结 | 已完成 `F3` 后 `:8100` `releases/040062d10` 跟跑前热切版；正式起算 `5 + 20` 交易日自然跟跑、跟跑期恢复演练与 5 人冷读首见测评；`v0.1.0` Tag 暂缓。 |
 | `local-232` | **Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-232.md`） | `F1`（PR #166 `8641f4811`）、`F2`（PR #167 `b120ea5ab`）、`F3`（PR #168 `040062d10`）完成并核销。 |
 | `local-231` | **Post-`Z6` 终审余项全量清零与 PIT 隔离闭合**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-231.md`） | `S1`（PR #157 `539480de1`）、模糊辅助模块正名（PR #159 `9508c5967`）与剩余 `S2` 4 文件（随 `local-232` `F3` PR #168 `040062d10`）全部完成核销。 |

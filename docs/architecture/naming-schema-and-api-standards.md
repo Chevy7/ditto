@@ -154,7 +154,7 @@
    - SQLite 行、JSON、第三方行情源与 OpenAPI Wire 响应必须在 Store / Adapter 边界一次性解码收窄为强类型结构；核心领域与组件计算层禁止传递 `Mapping[str, object]` / `Record<string, unknown>` 逐层重复清洗。
    - **自有接缝零蒙眼布**：自有包与模块间禁止使用 `object` + `getattr(x, "field", default)` 静默兜底、禁止在 `src/api/` 传输基座外使用 `as unknown as T` 双重强转（由 `tooling/quality/frontend_gates.mjs` SWC AST 硬门禁拦截）、禁止在前端生产源码使用 `x!` 非空强断（由 `apps/web/biome.json` `noNonNullAssertion: "error"` 硬门禁拦截）。
 4. **扁平控制流与微原语按职责归口**：
-   - 先标出规则、状态变化、失败出口和资源生命周期。卫语句和穷尽匹配能简化主干时使用。只在子职责可准确命名、少传状态并降低理解或验证成本时拆分。清晰的长函数可以保留。
+   - 先标出规则、状态变化、失败出口和资源生命周期。卫语句和穷尽匹配能简化主干时使用。只在子职责可准确命名、少传状态并降低理解或验证成本时拆分。清晰的长函数可以保留。不写仅复述函数签名的机械 Docstring。
    - `package_hygiene.py` 按词元禁止 `helper(s) / util(s) / common(s)` 等模糊模块名。小函数可以共享。第二次遇到相似转换时，核对知识、输入域、单位、失败语义、变更原因与依赖方向。同一业务判断必须由最窄的既有归属解释，禁止多个调用者分别复制。输入域和失败约定不同时保留差异，例如 `finite_float("3.5")` 返回缺失，`row_float("3.5")` 返回 `3.5`。公共表达式的语法、单位、解释与版本由所属领域负责。按职责选择现有落点。
      - **零 I/O 跨领域标量与时间校验** → `ditto_kernel.scalars`（如 `finite_float`、`require_unpadded_text`、`require_utc_datetime`、`require_calendar_date`）；
      - **平台编解码与 SQLite 严格行解码** → `ditto_platform.foundation.primitives`（`dates` / `io` / `json_codec`）与 `ditto_platform.foundation.storage.row_codec`（`row_int` / `row_opt_float` / `row_opt_str` / `row_str`），API DTO 校验归 `ditto_apps.models._iso_dates`；
