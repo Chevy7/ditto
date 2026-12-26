@@ -337,6 +337,26 @@ def _build_test_harness(
     bars_df = pl.DataFrame(
         [
             {
+                "bar_end": datetime(2026, 12, 10, 9, 35, tzinfo=SHANGHAI),
+                "trade_date": date(2026, 12, 10),
+                "open": 9.7,
+                "high": 9.9,
+                "low": 9.6,
+                "close": 9.8,
+                "volume": 10_000.0,
+                "amount": 98_000.0,
+            },
+            {
+                "bar_end": datetime(2026, 12, 10, 9, 40, tzinfo=SHANGHAI),
+                "trade_date": date(2026, 12, 10),
+                "open": 9.8,
+                "high": 10.3,
+                "low": 9.8,
+                "close": 9.9,
+                "volume": 20_000.0,
+                "amount": 198_000.0,
+            },
+            {
                 "bar_end": datetime(2026, 12, 10, 9, 45, tzinfo=SHANGHAI),
                 "trade_date": date(2026, 12, 10),
                 "open": 9.9,
@@ -345,6 +365,17 @@ def _build_test_harness(
                 "close": 10.0,
                 "volume": 50_000.0,
                 "amount": 500_000.0,
+            },
+            {
+                # A terminal atom without 09:50 and 09:55 is not a full bar.
+                "bar_end": datetime(2026, 12, 10, 10, 0, tzinfo=SHANGHAI),
+                "trade_date": date(2026, 12, 10),
+                "open": 10.0,
+                "high": 10.6,
+                "low": 10.0,
+                "close": 10.5,
+                "volume": 30_000.0,
+                "amount": 315_000.0,
             },
             {
                 "bar_end": datetime(2026, 12, 11, 9, 45, tzinfo=SHANGHAI),
@@ -701,8 +732,32 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
         bars_data = r_bars.json()["data"]
         assert bars_data["freshness_semantics"] == "intraday_cached_non_pit"
         assert len(bars_data["bars"]) == 1
-        assert bars_data["bars"][0]["trade_date"] == "2026-12-10"
+        assert bars_data["bars"][0] == {
+            "trade_date": "2026-12-10",
+            "bar_end": "2026-12-10T09:45:00+08:00",
+            "open": 9.7,
+            "high": 10.3,
+            "low": 9.6,
+            "close": 10.0,
+            "volume": 80_000.0,
+            "amount": 796_000.0,
+            "is_complete": True,
+        }
         assert len(bars_data["vwap_bands"]) == 1
+        before_open = client.get(
+            "/api/v1/instruments/101/intraday/bars",
+            params={
+                "period": "15m",
+                "adjustment": "none",
+                "as_of_date": "2026-12-10",
+                "clock_mode": "historical",
+                "phase": "PRE_OPEN",
+                "overlays": ["vwap"],
+            },
+        )
+        assert before_open.status_code == 200
+        assert before_open.json()["data"]["bars"] == []
+        assert before_open.json()["data"]["vwap_bands"] == []
 
         # 4. Volume profile (32-bin 70% VPOC + future trade_date rejected)
         r_vp = client.get(
