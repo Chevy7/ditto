@@ -292,14 +292,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
             "CREATE TABLE IF NOT EXISTS backtest_run_checkpoint ("
             "run_id TEXT PRIMARY KEY, payload TEXT)"
         )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS backtest_audit_batch ("
-            "batch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS execution_audit ("
-            "id INTEGER PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
         pool.commit()
         writer = SQLiteStrategyRunWriter(pool=pool)
         reader = SQLiteStrategyRunReader(pool=pool)
@@ -457,14 +449,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS backtest_run_checkpoint ("
             "run_id TEXT PRIMARY KEY, payload TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS backtest_audit_batch ("
-            "batch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS execution_audit ("
-            "id INTEGER PRIMARY KEY, run_id TEXT NOT NULL)"
         )
         pool.commit()
         writer = SQLiteStrategyRunWriter(pool=pool)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 import polars as pl
 from ditto_kernel.identity import InstrumentId
@@ -74,7 +75,7 @@ class TrendFilterStage:
     """Filter rows by directional signal threshold."""
 
     threshold: float = 0.0
-    direction: str = "long"
+    direction: Literal["long", "short", "both"] = "long"
     signal_column: str = "signal_value"
 
     def process(self, frame: pl.DataFrame, context: StrategyContext) -> pl.DataFrame:
@@ -85,8 +86,10 @@ class TrendFilterStage:
             mask = col >= self.threshold
         elif self.direction == "short":
             mask = col <= -self.threshold
-        else:
+        elif self.direction == "both":
             mask = col.abs() >= self.threshold
+        else:
+            raise ValueError(f"unsupported trend direction: {self.direction!r}")
         return frame.filter(mask)
 
 

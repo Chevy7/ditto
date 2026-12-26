@@ -543,11 +543,11 @@ async def test_z3_boundaries_missing_strategy_404_and_retired_endpoints(
 
 
 @pytest.mark.asyncio
-async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
+async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_retired_g2_cli(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cancel skips DSR trial recording; dispatch failure recovers; G2 purges legacy."""
+    """Cancel skips DSR trial recording; dispatch failure recovers; G2 CLI retired."""
     async with _open_z3_env(tmp_path, monkeypatch) as (client, days, state, pending):
         created = await client.post(
             "/api/v1/strategies",
@@ -634,14 +634,6 @@ async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
                 ).fetchone()[0]
                 == 0
             )
-            # Seed 2 legacy pre-5-block backtest_run rows (engine_track absent) for G2
-            conn.execute(
-                "INSERT INTO backtest_run "
-                "(run_id, strategy_id, strategy_version, mode, status, config_json) "
-                "VALUES ('leg-1', 'old-v1', 1, 'backtest', 'completed', '{}'), "
-                "('leg-2', 'old-v1', 1, 'backtest', 'failed', NULL)"
-            )
-            conn.commit()
         finally:
             pool.close_all()
 

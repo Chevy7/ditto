@@ -7,31 +7,48 @@ beforeEach(() => {
 	server.use(...homeHandlers);
 });
 
+function readEnvelopeData(body: unknown): Record<string, unknown> {
+	if (typeof body !== "object" || body === null || !("data" in body)) {
+		throw new Error("expected JSON envelope with data object");
+	}
+	const data = body.data;
+	if (typeof data !== "object" || data === null || Array.isArray(data)) {
+		throw new Error("expected JSON envelope data to be a plain object");
+	}
+	return Object.fromEntries(Object.entries(data));
+}
+
 describe("homeHandlers (/api/v1 live routes only)", () => {
 	it("serves /api/v1/system/close-readiness", async () => {
 		const res = await fetch("/api/v1/system/close-readiness?trade_date=2026-07-02");
-		const body = (await res.json()) as { data: { trade_date: string; calendar_status: string } };
+		const data = readEnvelopeData(await res.json());
 		expect(res.status).toBe(200);
-		expect(body.data.trade_date).toBe("2026-07-02");
-		expect(body.data.calendar_status).toBe("open");
+		expect(data["trade_date"]).toBe("2026-07-02");
+		expect(data["calendar_status"]).toBe("open");
 	});
 
 	it("serves /api/v1/today/summary", async () => {
 		const res = await fetch("/api/v1/today/summary?as_of_date=2026-12-11&phase=POST_CLOSE");
-		const body = (await res.json()) as { data: { clock: { as_of_date: string }; data_available: boolean } };
+		const data = readEnvelopeData(await res.json());
 		expect(res.status).toBe(200);
-		expect(body.data.clock.as_of_date).toBe("2026-12-11");
-		expect(body.data.data_available).toBe(true);
+		const clock = data["clock"];
+		expect(typeof clock === "object" && clock !== null && "as_of_date" in clock ? clock.as_of_date : null).toBe(
+			"2026-12-11",
+		);
+		expect(data["data_available"]).toBe(true);
 	});
 
-	it("registers no extinct pre-/api/v1/ handlers (E5)", () => {
-		const paths = handlers
-			.map((h) =>
-				"info" in h && typeof h.info === "object" && h.info !== null && "path" in h.info ? String(h.info.path) : "",
-			)
-			.filter(Boolean);
-		for (const forbidden of ["/api/ai/", "/api/trading/", "/api/home/"]) {
-			expect(paths.filter((p) => p.startsWith(forbidden))).toEqual([]);
+	it("registers only /api/v1/ handlers (plus fail-closed wildcard) (E5)", () => {
+		expect(handlers.length).toBeGreaterThan(0);
+		for (const h of handlers) {
+			if (!("info" in h) || typeof h.info !== "object" || h.info === null || !("path" in h.info)) {
+				throw new Error("every registered MSW handler must expose info.path");
+			}
+			const path = h.info.path;
+			expect(typeof path).toBe("string");
+			if (typeof path === "string") {
+				expect(path === "*" || path.startsWith("/api/v1/")).toBe(true);
+			}
 		}
 	});
 });
