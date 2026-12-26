@@ -14,26 +14,27 @@ from `deploy/docker/Dockerfile`.
 
 ## Agent session boundaries
 
-Development on this repository routinely happens through agent sessions
-(Codex, ZCode). Their boundaries are machine-enforced, not advisory:
+The host and its current permission mode determine actual file, command and
+network access. A sandbox may be absent. Ditto installs no agent event callbacks.
+No repository callback intercepts a dangerous command, a package manager change
+or a protected write before it happens.
 
-- Sessions run inside the host sandbox by default; bypass-permission and
-  full-access modes are not used on this repository. Dangerous commands and
-  protected writes are denied by the shared PreToolUse hook, and the
-  `main` branch merge gate is enforced server-side by the `ditto-main` ruleset
-  (`deletion`, `non_fast_forward`, `required_linear_history`, `pull_request`
-  with `required_approving_review_count: 0` and
-  `dismiss_stale_reviews_on_push: false`, and `required_status_checks`
-  requiring GitHub Actions `CI gate` and `Deep CI gate` with
-  `strict_required_status_checks_policy: true`; `bypass_actors: []`, with
-  emergency override strictly via audited GitHub Ruleset edit and immediate
-  restoration; see [agent harness](docs/engineering/agent-harness.md) and
-  [Actions governance](.github/workflows/README.md)).
-- Authorization boundaries for dependency upgrades, schema migrations, CI and
-  release configuration, production or real-data writes, and irreversible
-  deletions live in [AGENTS.md](AGENTS.md) as the single source of truth.
-- Secrets never enter the repository: gitleaks runs as pre-commit and over the
-  full history in CI; tests run against an isolated null keyring.
+- [AGENTS.md](AGENTS.md) defines which actions require authorization. Check the
+  target worktree, branch, originals and recovery path before acting. Neither Git
+  nor CI can undo a local deletion, disclosure or environment change.
+- For [protected paths](docs/engineering/agent-harness.md#integrator-单写者-lease),
+  confirm the active integrator lease **before** writing. While changes are
+  pending, `task check-changed` checks the current worktree identity and Git-visible
+  paths. It cannot establish who made a past edit or detect changes that have
+  already been committed, ignored or reverted.
+- Installed Git hooks check staged contents (including gitleaks), commit messages
+  and push identity/scope. CI also scans history. Verification subprocesses use a
+  null keyring. Keep secrets out of the repository.
+- GitHub enforces the `ditto-main` ruleset on the remote branch. It requires a PR,
+  linear history and current GitHub Actions checks (`CI gate` and `Deep CI gate`),
+  blocks force pushes and deletion, and has no standing bypass actors. See
+  [Actions governance](.github/workflows/README.md) for the audited emergency
+  procedure.
 
 ## Supply chain
 

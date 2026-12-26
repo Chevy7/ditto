@@ -63,7 +63,7 @@ Python 以单一根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端）�
 | `NOTICE` | 第三方开源归属声明（TradingView Lightweight Charts™） |
 | `.python-version` / `.node-version` / `.task-version` | 解释器与工具版本钉死 |
 | `ty.tests.toml` | 测试代码独立 Astral `ty` 类型检查配置（19 个字面目录，零 baseline） |
-| `.agents` / `.codex` / `.zcode` | 技能源与 Codex/ZCode 宿主 hook 适配 |
+| `.agents` | 仓内技能与注册表。Git 三阶段和显式检查见 [Harness](docs/engineering/agent-harness.md) |
 
 Web 依赖方向由 alias-aware dependency graph 强制：
 

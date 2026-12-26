@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate canonical multi-host agent harness, skills, hooks, and pnpm policy."""
+"""Validate project instructions, skills, policy paths and pnpm configuration."""
 
 from __future__ import annotations
 
@@ -32,19 +32,7 @@ _CAPS_S = (
     "kernel,platform,portfolio,risk,strategy"
 )
 EXPECTED_CAPABILITIES = frozenset(_CAPS_S.split(","))
-HOOK_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
-_EVENT_ARG = {"PreToolUse": "pre-tool", "PostToolUse": "post-tool", "Stop": "stop"}
-_EVENT_MATCHERS = {
-    "PreToolUse": {"Bash", "Edit", "Write", "apply_patch"},
-    "PostToolUse": {"Edit", "Write", "apply_patch"},
-    "Stop": set(),
-}
 _LOCAL_GUIDE_DIRS = ("apps/backend", "apps/web", "contracts")
-_IH = "tooling/agent_harness/interactive.py"
-_HOST_CMD_BASE = {
-    "codex": f'/usr/bin/env python3 "$(git rev-parse --show-toplevel)/{_IH}"',
-    "zcode": f'/usr/bin/env python3 "${{ZCODE_PROJECT_DIR}}/{_IH}"',
-}
 _SKILL_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
@@ -126,75 +114,7 @@ def _check_skill(src: Path, name: str, errors: list[str]) -> None:
             errors.append(f"{name}: invalid openai.yaml: {exc}")
 
 
-def _validate_host_event(
-    hooks: dict[object, object], host: str, event: str, errors: list[str]
-) -> None:
-    box = hooks.get("events") if host == "zcode" else hooks
-    entries = box.get(event) if isinstance(box, dict) else None
-    if not isinstance(entries, list) or not entries:
-        errors.append(f"{host} {event} requires an active shared hook")
-        return
-    exp_cmd = f"{_HOST_CMD_BASE[host]} --host {host} --event {_EVENT_ARG[event]}"
-    covered, active = set(), False
-    for entry in entries:
-        ok_e = (
-            isinstance(entry, dict)
-            and isinstance(m := entry.get("matcher", ""), str)
-            and isinstance(cmds := entry.get("hooks"), list)
-        )
-        if not ok_e:
-            errors.append(f"{host} {event} has invalid entry/matcher/hooks")
-            continue
-        for h in cmds:
-            if (
-                not isinstance(h, dict)
-                or h.get("type") != "command"
-                or h.get("command") != exp_cmd
-            ):
-                continue
-            t = h.get("timeout")
-            if not isinstance(t, (int, float)) or isinstance(t, bool) or t <= 0:
-                errors.append(f"{host} {event} shared hook needs positive timeout")
-                continue
-            dis = h.get("async") is True or (
-                host == "zcode"
-                and (h.get("enabled") is False or entry.get("enabled") is False)
-            )
-            if dis:
-                errors.append(
-                    f"{host} {event} shared hook must be synchronous and enabled"
-                )
-                continue
-            try:
-                rx = re.compile(m)
-            except re.error:
-                errors.append(f"{host} {event} has invalid matcher regex")
-                continue
-            active = True
-            covered.update(
-                tl for tl in _EVENT_MATCHERS[event] if not m or rx.search(tl)
-            )
-    if not active or not _EVENT_MATCHERS[event] <= covered:
-        errors.append(f"{host} {event} must invoke shared hook for required tools")
-
-
-def _validate_hosts(errors: list[str]) -> None:
-    for host, rel in (("codex", ".codex/hooks.json"), ("zcode", ".zcode/config.json")):
-        if (cfg := _load_json(ROOT / rel, errors)) is None:
-            continue
-        if not isinstance(hooks := cfg.get("hooks"), dict):
-            errors.append(f"{host} hooks must be an object")
-            continue
-        if host == "zcode" and hooks.get("enabled") is not True:
-            errors.append("zcode hooks must set enabled to true; file hooks are inert")
-        for ev in sorted(HOOK_EVENTS):
-            _validate_host_event(hooks, host, ev, errors)
-    if not (ROOT / _IH).is_file():
-        errors.append("shared hook target is missing")
-
-
 def _validate_configs(errors: list[str]) -> None:
-    _validate_hosts(errors)
     py_ver: object = None
     for p in (ROOT / "pyproject.toml", SKILL_REGISTRY):
         try:
@@ -266,7 +186,7 @@ def _validate_legacy(errors: list[str]) -> None:
         is_prose = (
             p.suffix in {".md", ".rst"}
             and p.name not in {"AGENTS.md", "SKILL.md"}
-            and parts[0] not in {".agents", ".codex", ".zcode"}
+            and parts[0] != ".agents"
             and not (p.stat().st_mode & 0o111)
         )
         if not is_prose:

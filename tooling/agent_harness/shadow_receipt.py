@@ -90,9 +90,7 @@ _LEGACY_PRESENCE_PATHS = (
     *sorted(pm.FORBIDDEN_PACKAGE_MANAGER_DIRECTORIES),
 )
 _SKILL_FIXED_FILES = (
-    ".codex/hooks.json",
     ".knowledge-policy.toml",
-    ".zcode/config.json",
     "AGENTS.md",
     "apps/backend/AGENTS.md",
     "apps/web/AGENTS.md",
@@ -540,9 +538,7 @@ def _hash_skills_inputs(root: Path, hasher: Any) -> bool:
             hasher, p.relative_to(root).as_posix(), p
         ):
             return False
-    return _feed_walk(
-        root, (".agents", ".codex", ".zcode", "docs", "tooling/agent_harness"), hasher
-    )
+    return _feed_walk(root, (".agents", "docs", "tooling/agent_harness"), hasher)
 
 
 def _hash_repo_inputs(root: Path, hasher: Any) -> bool:

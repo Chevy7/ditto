@@ -1,17 +1,12 @@
-"""Agent harness validation, pnpm-only policy, and Py3.9 hook compatibility tests."""
+"""Project guidance, skill registry, policy paths and package manager checks."""
 
 from __future__ import annotations
 
-import ast
-import json
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 from unittest.mock import patch
-
-import pytest
 
 import tooling.agent_harness.validate as vm
 from tooling.agent_harness.policy import forbidden_package_manager_paths
@@ -29,10 +24,7 @@ def _write_skill(d: Path, name: str, *, desc: str, lines: int = 3) -> None:
 
 
 def _copy_fixture(root: Path) -> None:
-    rel_s = (
-        "pyproject.toml pnpm-workspace.yaml package.json "
-        "apps/web/package.json .codex/hooks.json .zcode/config.json"
-    )
+    rel_s = "pyproject.toml pnpm-workspace.yaml package.json apps/web/package.json"
     for rel in rel_s.split():
         (t := root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, t)
@@ -86,7 +78,7 @@ def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
     assert pit_fm["name"] == "ditto-pit-safety"
 
 
-def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
+def test_repo_validate_cli_and_legacy_checks(tmp_path: Path) -> None:
     assert vm.validate() == []
     chk_cmd = ["git", "check-ignore", "--no-index", "package.json"]
     assert subprocess.run(chk_cmd, cwd=ROOT, check=False).returncode == 1
@@ -128,15 +120,11 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     assert_fails("versions must match")
     pyp_f.write_text(orig_pyp, "utf-8")
 
-    for rel in (".codex/hooks.json", ".zcode/config.json"):
-        cp = fx / rel
-        orig = cp.read_text("utf-8")
-        doc = json.loads(orig)
-        ev = doc["hooks"]["events"] if rel == ".zcode/config.json" else doc["hooks"]
-        ev["PreToolUse"][0]["hooks"][0]["async"] = True
-        cp.write_text(json.dumps(doc), "utf-8")
-        assert run_v().returncode != 0
-        cp.write_text(orig, "utf-8")
+    metadata = fx / ".agents/skills/ditto-pit-safety/agents/openai.yaml"
+    metadata.parent.mkdir()
+    metadata.write_text("[]\n", "utf-8")
+    assert_fails("openai.yaml must be a mapping")
+    metadata.unlink()
 
     for suffix, expected in (
         ("\nSee [dead](docs/missing-file.md)\n", "broken doc link in AGENTS.md"),
@@ -187,29 +175,7 @@ def test_validate_scans_context_and_engineering_docs(tmp_path: Path) -> None:
     assert run_v().returncode == 0
 
 
-def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:
-    zcfg = json.loads((ROOT / ".zcode/config.json").read_text("utf-8"))
-    zcfg["hooks"]["enabled"] = False
-    z_err: list[str] = []
-    with patch.object(
-        vm,
-        "_load_json",
-        side_effect=[json.loads((ROOT / ".codex/hooks.json").read_text("utf-8")), zcfg],
-    ):
-        vm._validate_hosts(z_err)
-    assert any("enabled" in e for e in z_err)
-
-    bad_h = {"type": "command", "command": "echo interactive.py", "timeout": 0}
-    inert: dict[object, object] = {
-        "PreToolUse": [],
-        "PostToolUse": [{"matcher": "Edit", "hooks": [bad_h]}],
-        "Stop": [],
-    }
-    i_err: list[str] = []
-    for ev_n in ("PreToolUse", "PostToolUse", "Stop"):
-        vm._validate_host_event(inert, "codex", ev_n, i_err)
-    assert len(i_err) >= 3
-
+def test_legacy_check_scans_git_visible_files(tmp_path: Path) -> None:
     gr = tmp_path / "gitscan"
     subprocess.run(["git", "init", "-q", str(gr)], check=True)
     (gr / ".gitignore").write_text("build/\n", "utf-8")
@@ -247,73 +213,3 @@ def test_pnpm_only_package_manager_policy(tmp_path: Path) -> None:
     assert forbidden_package_manager_paths(gr) == ("package-lock.json",)
     subprocess.run(["git", "add", "-u"], cwd=gr, check=True)
     assert forbidden_package_manager_paths(gr) == ()
-
-
-def _check_py39_node(rel: str, n: ast.AST, guarded: set[int]) -> None:
-    loc = f"{rel}:{getattr(n, 'lineno', 0)}"
-    if isinstance(n, ast.Call):
-        fn = (
-            n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", None)
-        )
-        if fn in {"isinstance", "issubclass"} and len(n.args) >= 2:
-            assert not any(
-                isinstance(c, ast.BinOp) and isinstance(c.op, ast.BitOr)
-                for c in ast.walk(n.args[1])
-            ), loc
-        if fn == "zip":
-            assert not any(kw.arg == "strict" for kw in n.keywords), loc
-    elif isinstance(n, (ast.Import, ast.ImportFrom)) and id(n) not in guarded:
-        if isinstance(n, ast.Import):
-            assert all(a.name != "tomllib" for a in n.names), loc
-        else:
-            assert n.module != "tomllib", loc
-            is_utc = n.module == "datetime" and any(a.name == "UTC" for a in n.names)
-            assert not is_utc, loc
-
-
-def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
-    mods = tuple(
-        f"tooling/agent_harness/{n}.py" for n in ("interactive", "policy", "lease")
-    )
-    exc_names = {"ImportError", "ModuleNotFoundError", "Exception"}
-    for rel in mods:
-        tree = ast.parse(
-            (ROOT / rel).read_text("utf-8"), filename=rel, feature_version=(3, 9)
-        )
-        has_future = any(
-            isinstance(n, ast.ImportFrom)
-            and n.module == "__future__"
-            and any(a.name == "annotations" for a in n.names)
-            for n in tree.body
-        )
-        assert has_future, rel
-        guarded: set[int] = set()
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Try) and any(
-                h.type is None
-                or any(
-                    isinstance(c, ast.Name) and c.id in exc_names
-                    for c in ast.walk(h.type)
-                )
-                for h in n.handlers
-            ):
-                guarded.update(
-                    id(st)
-                    for st in n.body
-                    if isinstance(st, (ast.Import, ast.ImportFrom))
-                )
-        for n in ast.walk(tree):
-            _check_py39_node(rel, n, guarded)
-
-    sys_py = Path("/usr/bin/python3")
-    if not sys_py.is_file():
-        pytest.skip("/usr/bin/python3 absent")
-    code = (
-        "import sys; sys.path.insert(0, sys.argv[1]); "
-        "import tooling.agent_harness.interactive, "
-        "tooling.agent_harness.policy, tooling.agent_harness.lease"
-    )
-    cmd = [str(sys_py), "-E", "-B", "-c", code, str(ROOT)]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert res.returncode == 0, res.stderr
-    assert tomllib.loads('[t]\nx = "1"\n')["t"]["x"] == "1"

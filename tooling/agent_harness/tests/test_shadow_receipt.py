@@ -15,11 +15,9 @@ from tooling.agent_harness import runner, shadow_receipt
 def _seed_mini_repo(root: Path) -> None:
     """Create a minimal multi-stack repository tree for closed-input tests."""
     files = {
-        ".codex/hooks.json": '{"hooks":{}}\n',
         ".github/workflows/deep-ci.yml": "name: Deep CI\n",
         ".knowledge-policy.toml": 'machine_inputs = ["contracts/openapi/v1.json"]\n',
         ".redocly.yaml": "extends: []\n",
-        ".zcode/config.json": '{"hooks":{"enabled":true}}\n',
         "AGENTS.md": "# Root\n",
         "CONTEXT.md": "# Context\n",
         "Taskfile.yml": "version: '3'\n",
@@ -181,15 +179,15 @@ def test_shadow_receipt_closed_inputs_across_all_domains_symlinks_and_env(
         lambda: (
             tmp_path / "packages/data/src/ditto_data/coverage/fixture.json"
         ).write_text('{"v":2}\n', encoding="utf-8"),
-        # Workflow, Redocly, hooks, docs, routeTree.gen.ts.
+        # Workflow, Redocly, skills, docs, routeTree.gen.ts.
         lambda: (tmp_path / ".github/workflows/deep-ci.yml").write_text(
             "name: Deep CI v2\n", encoding="utf-8"
         ),
         lambda: (tmp_path / ".redocly.yaml").write_text(
             "extends: [recommended]\n", encoding="utf-8"
         ),
-        lambda: (tmp_path / ".codex/hooks.json").write_text(
-            '{"hooks":{"Stop":[]}}\n', encoding="utf-8"
+        lambda: (tmp_path / ".agents/skills/ditto-pit-safety/SKILL.md").write_text(
+            "# Revised PIT instructions\n", encoding="utf-8"
         ),
         lambda: (tmp_path / "docs/engineering/testing.md").write_text(
             "# Testing v2\n", encoding="utf-8"

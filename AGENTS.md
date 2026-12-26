@@ -10,7 +10,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 - 涉及 HTTP DTO、OpenAPI 或 Web transport：读 [契约指南](contracts/AGENTS.md) 与 [兼容性](contracts/openapi/README.md)，按需加载 `ditto-contract-pipeline` 技能。
 - 涉及日志、关联 ID、运行指标、健康探针或异常脱敏：读 [可观测性规范](docs/architecture/observability-standards.md)。
 - 涉及 Bug、行为变化或验证安排：读 [测试指南](docs/engineering/testing.md)。
-- 涉及宿主 hooks、scope 或共享写入：读 [Harness 说明](docs/engineering/agent-harness.md)。
+- 涉及 Git 检查、验证范围或共享写入：读 [Harness 说明](docs/engineering/agent-harness.md)。
 - 涉及实现交付、PR/CR 审查与修复、通用 skill 适配或跨会话接手：读 [交付约定](docs/engineering/development-workflow.md)。
 - 处理 issue/spec/review 来源：使用[任务记录约定](docs/agents/issue-tracker.md)指定的当前 tracker；状态标签见 [triage 配置](docs/agents/triage-labels.md)。
 - 查询根级文件/目录作用、引用关系或清理边界：读 [仓库文件地图](docs/engineering/repository-map.md)。
@@ -25,7 +25,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 - 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。`package_hygiene.py` 对生产包模块与目录名按词元（`helper(s)`/`util(s)`/`common(s)`、`*_v2`/`*_v3`、冲刺代号前缀）、非 `DittoError` 异常及非 Tushare 目录 `ts_code` 实行零白名单豁免硬门禁。
 - 运行时 config/state/cache 显式定位；`workspace_root` 仅用于开发工具与测试。
 - PIT 查询 fail closed，统一以业务时间 `QueryClock(as_of_date, phase)` 与数据湖代际传播为准。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及五域存储（`workstation`/`reference`/`catalog`/`lake`/`runtime`）、三套单步纯净 `STRICT` SQLite 基线（`9 / 3 / 2`，全新库 `0 → 9/3/2`、跟跑期保留 `workstation v8 → v9` 单步热备升级，零 `_legacy_pre219_compat.sqlite`）、数据湖四波次摄取、嵌入式调度补跑、分级热备或三账户单事件账本时使用 `ditto-data-lake`。
-- 不通过 type ignore、宽泛 noqa、跳过 hooks 或 no-verify 规避有效质量门；只报告实际运行结果。
+- 不通过 type ignore、宽泛 noqa、跳过 Git hooks 或 no-verify 规避有效质量门；只报告实际运行结果。
 
 ## 简洁与必要性
 
@@ -43,7 +43,9 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 
 新增/升级生产依赖、schema/数据迁移、架构边界、CI 权限/发布配置、生产或真实数据写入、真实券商操作及难以恢复的数据删除需明确授权；当前任务已明确要求的同类操作视为已授权，执行前核对精确目标。
 
-日常调研、小修复和文档调整在当前目录处理；大型迭代用独立分支和 worktree。contract、lockfile、migration 和 generator 配置由 integrator 单写；各 worktree 隔离端口及 state/cache/log/browser 输出。
+日常调研、小修复和文档调整在当前目录处理；大型迭代用独立分支和 worktree。各 worktree 隔离端口及 state/cache/log/browser 输出。
+
+仓库不注册 Agent 事件回调。操作前核对授权、分支、目标与恢复依据。写契约、生成物、锁文件、迁移或生成配置前，按[单写者流程](docs/engineering/agent-harness.md#integrator-单写者-lease)核对实际工作树与 lease。提交前集中整理本批改动，复核差异并执行 `task check-changed`。
 
 不在 main 直接 commit/push，不 force push，不提交 secrets。PR 合并由用户手动确认执行：
 agent 默认只推进到可合并状态（评审落单、线程处理、适用门通过）并报告等待，仅当用户

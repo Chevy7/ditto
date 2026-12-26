@@ -1,1 +1,1 @@
-"""Ditto's shared Codex and ZCode harness."""
+"""Verification planning, execution and repository policy for Ditto."""

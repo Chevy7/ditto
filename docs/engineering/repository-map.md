@@ -19,9 +19,9 @@
 | `conftest.py` | 仓库根 pytest 层级钩子入口（注册 `tooling/quality/pytest_layering.py`） | 全仓/分片 pytest 收集；`impact_scope.py` |
 | `osv-scanner.toml` | OSV 锁文件已知漏洞限时豁免配置（过期或闲置均 fail-closed） | `security-quick.yml` `osv` 作业 |
 | `.trivyignore` | 容器镜像 Trivy 限时漏洞豁免清单（每条须附未过期 `# exp: YYYY-MM-DD`） | `tooling/release/artifact_gate.py` |
-| `Taskfile.yml` | 唯一跨栈任务 DAG；所有 `task` 入口 | CI workflows 全量调用；hook `_is_harness` |
+| `Taskfile.yml` | 唯一跨栈任务 DAG；所有 `task` 入口 | CI workflows 全量调用；`policy.ROOT_GATE_PATHS` |
 | `pyproject.toml` | 单包 Python 工程根（`name = "ditto"`，`hatchling` 装配 12 个逻辑能力目录，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `Linux ARM64 (aarch64)` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
-| `mise.toml` | 本地多工具声明式版本清单（与 `.python-version`/`.node-version`/`.task-version`/`package.json` 及 `uv` 范围对齐，供 `mise install` 一键拉齐） | hook `_ROOT_GATE_PATHS`；Renovate `mise` manager |
+| `mise.toml` | 本地多工具声明式版本清单（与 `.python-version`/`.node-version`/`.task-version`/`package.json` 及 `uv` 范围对齐，供 `mise install` 一键拉齐） | `policy.ROOT_GATE_PATHS`；Renovate `mise` manager |
 | `uv.lock` | Python 环境锁（uv） | `task python-install --locked`；Dockerfile 构建输入 |
 | `pnpm-lock.yaml` | Web 依赖唯一锁文件 | `task web-install`；`test_validation.py` pnpm-only 断言 |
 | `pnpm-workspace.yaml` | pnpm 10 workspace 与安全安装策略（`onlyBuiltDependencies: []`、严格隔离） | `pnpm install --frozen-lockfile`；`test_repository_policy.py` |
@@ -35,7 +35,7 @@
 | `.knowledge-policy.toml` | 机器输入位置哨兵 | `task harness-validate`（`tooling/agent_harness/validate`） |
 | `.redocly.yaml` | OpenAPI lint 配置 | `task contract-static`；integrator lease 单写路径 |
 | `.ignore` | ripgrep/fd 检索排除：历史材料对人开放、对 agent 检索隐藏 | 检索工具行为，无门禁 |
-| `.gitattributes` | 生成物标记：eol=lf + linguist-generated（契约、schema 等） | 契约配置测试；hook `_ROOT_GATE_PATHS` |
+| `.gitattributes` | 生成物标记：eol=lf + linguist-generated（契约、schema 等） | 契约配置测试；`policy.ROOT_GATE_PATHS` |
 | `.gitignore` | 忽略规则总表 | git 本身 |
 | `.dockerignore` | docker build context 过滤 | `tooling/release/artifact_gate.py`（context: `.`） |
 | `.node-version` / `.python-version` / `.task-version` | Node 24、Python、go-task 精确版本钉死 | `setup-toolchain` composite action；`toolchain.py`；renovate |
@@ -49,8 +49,7 @@
 | 目录 | 作用 | 关键引用 |
 |---|---|---|
 | `.agents/` | 宿主无关 skill 唯一编辑源：`skills/{ditto-pit-safety,ditto-contract-pipeline,ditto-data-lake}/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode/Antigravity 直读；CI `skill-validation` |
-| `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
-| `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
+| `.codex/`、`.zcode/` | 本机宿主设置与会话，仓库不分发 Agent 回调 | `.gitignore`，保留本机资料 |
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 唯一权威快照（单提交 `apiContractSha256` 精确身份匹配） | `task check-contract`；Web 构建内嵌单提交身份 |
@@ -92,7 +91,7 @@
 
 - **全栈验证、双层 CI 提效与完整性/macOS 调度收口（2026-12-25，`local-229` `V0 → V5` & `local-230` `B1 → B4`，PR #141–#149、#151–#152）**：退役前端单一全局测试初始化文件 `apps/web/src/test/setup.ts`（拆为 `setup-base.ts` / `setup-dom.ts` `asyncUtilTimeout=2500ms` 与受 `dependency-cruiser` 边界保护的按需 `setup-msw.ts`，纯逻辑单测分流至 `unit-node` 并接入 3 分片原生 V8 合并与 `summarize-web-shard-failures.mjs` 失败直出摘要）；将原串行于 `deep-ci.yml` `system-e2e` 末尾的 `backend-capacity` 与串行于 `backend-tests` 末尾的 `golden-snapshot` 分别拆回独立并行作业，并将 `system-e2e` 拆为 4 组并行 + `system-e2e-verify`（三套分片矩阵统一经 `attempt_artifacts.py` 实现 `-a<run_attempt>` 确定性隔离）；新增 `platform_manifest.py` 四项平台清单单源 + 本地 `verify_macos.py`（`task verify-macos`）+ 远端 `platform-macos.yml`/`macos_platform_proof.py`（`release.yml` 同精确 `GITHUB_SHA` 平台硬证明、取消普通 `main` push 默认托管 Mac 排队并统一 `platform_smoke_diagnosis.py`）、`playwright_linux_deps.py` 缓存校验、`.github/codeql/codeql-config.yml`、`concurrency_budget.py` + 三阶段 `full_check.py`、v3 内容与引用校验影响图缓存（含 macOS APFS 大小写别名归一化）与全成本净收益校准的只读影子收据观察器 `shadow_receipt.py`。
 
-- **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5；硬行号红线后由 ADR 0023 修订废除）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`）。随后 ADR 0023 正式废除 `tooling/ ≤ 15K LOC` 硬卡线，完整回补 11 处 PreToolUse 绕过防御与独立清晰回归测试。
+- **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5；硬行号红线后由 ADR 0023 修订废除）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`）。随后 ADR 0023 正式废除 `tooling/ ≤ 15K LOC` 硬卡线，完整回补 11 处 PreToolUse 绕过防御与独立清晰回归测试。2026-12-26 按 [ADR 0025](../adr/0025-retire-agent-event-hooks.md) 退役三类宿主事件与专属实现，保留 Git 三阶段、显式验证、lease 和验证遥测。
 
 - **双端同构交付与 CI 精准分层（2026-12-15，ADR 0022 / `local-185` Batch 4）**：新增单进程 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管、macOS `launchd` 模板与根 `mise.toml`；容器收口为双架构 `linux/amd64` + `linux/arm64` 单镜像（`ghcr.io/chevy7/ditto`）与单服务 Compose；移除死子命令（`ditto init dq`、`ditto ops factor-ic`）、`[tool.commitizen]`、Taskfile Windows 死分支、Codecov 上传与 `id-token: write`、独立 `backend-capacity` job（并入 `deep-ci.yml` `system-e2e`）、`ci.yml` 冗余 `web-dist-*` 上传与非阻断 `slow_test_gate --report`；拆分无写权限 `security-quick.yml` 并将 `.pre-commit-config.yaml` 外部钩子全面钉死 40 位 commit SHA。
 

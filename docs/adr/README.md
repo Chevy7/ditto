@@ -1,8 +1,8 @@
 # 架构决策记录 (Architecture Decision Records)
 
-**最后更新**: 2026-12-19
+**最后更新**: 2026-12-26
 
-本目录是 Ditto 架构决策记录（ADR）的唯一归档与检索入口（见 [Domain Docs](../agents/domain.md)）。已被后续重构取代或局部修订的早期 ADR 保留原始决策背景供追溯，并在状态列显式标注替代关系；**现行有效核心基线以 ADR 0007–0009、0011–0013、0015 及 0020–0024 为准**。
+本目录是 Ditto 架构决策记录（ADR）的唯一归档与检索入口（见 [Domain Docs](../agents/domain.md)）。已被后续重构取代或局部修订的早期 ADR 保留原始决策背景供追溯，并在状态列显式标注替代关系；**现行有效核心基线以 ADR 0007–0009、0011–0013、0015 及 0020–0025 为准**。
 
 ## ADR 索引
 
@@ -31,10 +31,11 @@
 | [0020](0020-point-in-time-by-business-time-only.md) | 时点只按业务时间，数据不做多版本 | Accepted (Extended by [0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)) | 2026-12-08 | 可见性只看记录自带业务时间，不看本机拉取时间；供应商历史修数覆盖写入并记入 `historical_drift_log` |
 | [0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) | 极简数据湖、双时相 PIT 与个人量化平台全栈瘦身架构 | Accepted (Amended by [0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md), [0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)) | 2026-12-10 | 确立 Parquet 黄金湖、`QueryClock(as_of_date, phase)`、4 波次摄取、分级 DQ、内存因子与双速回测、5 积木 `StrategySpecV3`、单事件账本、四腿复盘及单轨 Web 工作台（存储目录后由 0024 升级为五域三 SQLite，UI 演进至 V15 17 路由） |
 | [0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) | A+ 个人量化工程封板：单包原生 tach、单运行时 pnpm 10、嵌入式调度与轻量同构交付 | Accepted (Amended by [0023](0023-delivery-reliability-closure-and-merge-freeze-retirement.md), [0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)) | 2026-12-14 | 退役 Prefect/Bun/Grafana/12 子包配置，收敛为嵌入式 APScheduler 3.11 + `--workers 1`、单包 `pyproject.toml` + 原生 `tach`、`Node 24 + pnpm 10`、`ditto serve` 与双架构单镜像 GHCR（15K LOC 硬卡线由 0023 废除，SQLite 热备对象由 0024 升级） |
-| [0023](0023-delivery-reliability-closure-and-merge-freeze-retirement.md) | 交付可靠性收口、退役全局 Merge Freeze、服务端 Ruleset 加固与废除 15K 硬行号卡线 | Accepted | 2026-12-15 | 退役 `DEEP_LAYER_MERGE_FREEZE`，升级为 PR 并行 `CI gate` + `Deep CI gate` 与 GitHub 服务端 `ditto-main` Ruleset 硬门禁；废除 `tooling/ ≤15K` 卡线；加固灾备回滚、端口 8100 隔离与 SLSA 同 digest 双架构发布 |
+| [0023](0023-delivery-reliability-closure-and-merge-freeze-retirement.md) | 交付可靠性收口、退役全局 Merge Freeze、服务端 Ruleset 加固与废除 15K 硬行号卡线 | Amended by [0025](0025-retire-agent-event-hooks.md) | 2026-12-15 | 退役 `DEEP_LAYER_MERGE_FREEZE`，升级为 PR 并行 `CI gate` + `Deep CI gate` 与 GitHub 服务端 `ditto-main` Ruleset 硬门禁；废除 `tooling/ ≤15K` 卡线；加固灾备回滚、端口 8100 隔离与 SLSA 同 digest 双架构发布 |
 | [0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) | 五域存储布局、三纯净 SQLite 边界与 `metadata.sqlite` 彻底退役 | Accepted | 2026-12-18 | 退役 `data/state/`、`ditto.sqlite`、`trading.sqlite` 与 `metadata.sqlite`，确立 `workstation/` + `reference/`（两域 RPO=0 默认每日 `core` 热备）+ `catalog/` + `lake/` + `runtime/` 五域布局与三套纯净 SQLite，账本固化 `ts_code` |
+| [0025](0025-retire-agent-event-hooks.md) | 退役 Ditto 自建宿主事件钩子 | Accepted | 2026-12-26 | 修订 0023 第 2 节的 PreToolUse 度量，保留 Git、显式验证、单写者检查与远端双门 |
 
 ## 新增与修订规则
 
-- **格式**：`NNNN-kebab-case-title.md`（下一可用编号为 `0025`），包含背景、决策、后果与替代方案。
+- **格式**：`NNNN-kebab-case-title.md`（下一可用编号为 `0026`），包含背景、决策、后果与替代方案。
 - **演进原则**：已落盘 ADR 不篡改历史背景；若后续决策推翻或局部修订旧 ADR，新建高编号 ADR 记录新决策，并在旧 ADR 顶部状态行与本索引表同步标注 `Superseded by` 或 `Amended by`。

@@ -1,6 +1,6 @@
 # Ditto Agent Harness
 
-Ditto 通过仓库根 `AGENTS.md` 与 `.agents/skills/` 提供跨宿主通用底线策略（适配 Antigravity/Gemini、Codex、ZCode 及其他遵循开放规范的编码代理），并在仓库内维护 Codex 与 ZCode 两份显式同步 hook 适配配置（均通过纯 Python 3.9+ 标准库与 `/usr/bin/env python3` 启动，兼容无 `.venv` 的新 worktree；Claude Code 于 2026-09 退役，`.claude/` 与 `CLAUDE.md` wrapper 已移除）。Harness 将项目事实、可复用知识、宿主适配和机器门禁分层，避免把通用代理工作流重复包装成项目规则。
+根 `AGENTS.md`、近端指引与 `.agents/skills/` 提供跨宿主规则。自 2026-12-26 起 Ditto 不注册 Agent 事件回调。质量检查在 Git 三阶段、显式 Task 和 CI 执行。历史[调研](../research/agent-hooks-best-practices.md)与当前[决策](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)分别保留。
 
 ## 结构与事实源
 
@@ -8,17 +8,14 @@ Ditto 通过仓库根 `AGENTS.md` 与 `.agents/skills/` 提供跨宿主通用底
 AGENTS.md                    跨宿主共享根指令
 packages/*/AGENTS.md         包级约束
 .agents/skills/              Skills 唯一编辑源
-tooling/agent_harness/       验证、hooks 和测试
-  policy.py                  共享命令/路径策略、组合义务并集与本地 JSONL 遥测（Py3.9+ stdlib）
-  interactive.py             Codex/ZCode 同步 hook 入口（Py3.9+ stdlib）
+tooling/agent_harness/       验证、选测和测试
+  policy.py                  Git 变更分类、组合义务并集与本地 JSONL 遥测
   impact_scope.py            原生 tach Python 影响图（含 __init__.py 子模块闭包与内容校验图缓存）与 Web depcruise 影响范围
   full_check.py              三阶段本地全量编排（十秒纯静态屏障、统一并发预算测试池与精确 nodeid 差集去重）
   runner.py                  check-changed、pre-push 与 verify-push 阶梯执行器
   shadow_receipt.py          闭合输入影子验证收据记录器（只记录不跳步）
   lease.py                   common-dir 单写者 lease
 tooling/ci/                  双层 CI 选择器（ci.py）、主干证据（main_evidence.py）、跨 attempt 制品选片（attempt_artifacts.py）、macOS 发行证明与活跃日巡检（macos_platform_proof.py）、单源饥饿诊断（platform_smoke_diagnosis.py）、Linux 浏览器依赖校验（playwright_linux_deps.py）与系统 E2E 分组校验（system_e2e_groups.py）
-.codex/hooks.json            Codex 薄适配
-.zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
 
 `tach.toml` 是依赖边界机器事实源（由 `tooling/quality/tach_check.py` 与 `tooling/quality/package_hygiene.py` 协同执行）。Task tasks、Ruff、Astral `ty`、pytest 和 CI 执行质量规则；Markdown 只保留路由、风险和不变量。
@@ -44,34 +41,11 @@ task harness-check
 项目技能直接由宿主从 `.agents/skills` 发现，不维护镜像。每个宿主的发现与实际调用分开验证。
 validator 按 [Agent Skills 开放规范](https://agentskills.io/specification)核查名称与描述，仓库将正文精简建议落实为 `SKILL.md` 少于 500 行的校验。另核查根、应用、契约及能力包的 `AGENTS.md`、`CONTEXT.md`、`docs/engineering/{agent-harness,toolchain,testing}.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
 
-## Hook 矩阵
+## 编辑与显式验证
 
-| 事件 | 匹配 | 共享策略 |
-|---|---|---|
-| PreToolUse | Bash/Edit/Write/apply_patch（Codex 与 ZCode 均通过 `/usr/bin/env python3` 启动） | 阻止危险命令，并在结构化写工具执行前检查受保护路径 lease；拒绝统一输出标准协议 `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` |
-| PostToolUse | Edit/Write/apply_patch | 对能精确解析出的 Python 文件限时运行 Ruff format，对 `apps/web/` 下 Biome 管控文件（跳过生成目录）限时运行 Biome format；不安装环境、不执行 lint fix |
-| Stop | 全部 | 快速提示工作区仍有改动；不执行测试、查询工具版本或宣称验证通过 |
+从实际工作树核对根和近端指引，按任务读取技能。操作前确认目录、分支、授权、原件和恢复路径。执行命令前没有项目级危险命令或包管理器拦截。编辑之间不自动格式化。会话结束时没有项目脏树提醒或自动续跑。第三方插件、编辑器、上级工作树及受管策略分别核查来源，保留本机信任和会话设置。
 
-**跨宿主使用**。从仓库根打开项目时，显式核对根目录和改动路径上的 `AGENTS.md`，按任务读取 `.agents/skills/` 中的相关技能。宿主可能只加载根指令。未加载 Codex 或 ZCode hooks 的宿主按同一流程显式运行 `task check-changed` 和送审前的 `task verify-push`。加 `-- --format json` 可获取失败摘要和定向复现命令。Git hooks 与远端适用的 `CI gate`、`Deep CI gate` 继续生效。
-
-`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，记录时间戳、候选短 `HEAD` SHA/脏标记、事件类型、宿主/命中规则、分阶段耗时、首错阶段与 `first_actionable_ms`、选测比例与总耗时，零敏感信息与零外传）。
-
-同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
-PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
-Stop 3 秒。格式化使用已准备 `.venv` 中的 `ruff format <files>` 与 `apps/web/node_modules/.bin/biome format --write <files>`，仅消费已准备好的
-环境。环境缺失、超时或格式化失败会提供非阻断反馈，不掩盖问题，也不替换已完成工具
-的原始结果。命令策略和受保护写入仍在 PreToolUse 阻断。
-
-Stop 不把已有脏文件推断为本任务编辑，不返回 `decision: block` 续跑；遇到
-`stop_hook_active=true` 直接结束。它不读取或写入验证收据（该机制已退役），因此没有收据不等于失败，
-Stop 成功也不等于质量门通过。「维持仅提示」的再评估条件（#130 确认）：当效果度量
-出现完成声明与验证状态脱节的真实案例（如 Stop 通过但合并门拦截了未验证变更）时，
-先立条件阻断提案并附案例证据，再改实现；不按业界潮流直接升级。以下显式命令和根 CI
-仍负责验证：
-
-```bash
-task check-changed
-```
+按需显式运行测试。提交前[整理本批文件](toolchain.md#提交前整理)，复核混合归属并在有待提交差异时执行下方检查。验证失败可加 `-- --format json` 获取摘要和复现命令。`runner.py` 将阶段耗时、候选身份、首错及选测比例等允许字段写入本地限量日志 `.cache/ditto-agent-harness/telemetry.jsonl`。可用 `DITTO_HARNESS_TELEMETRY=0` 关闭。
 
 `task check-changed` 检查工作区。`task verify-push` 合并分支差异与工作区改动，送审前在干净工作树上执行。混合改动以[整体分类](../../tooling/agent_harness/policy.py)为准，用 `task verify-push -- --dry-run` 查看[验证计划](../../tooling/agent_harness/runner.py)。
 
@@ -107,7 +81,7 @@ task check-changed
   去够作者同提交改过的测试文件，够不到的逐个报告并以非零退出。
 
 显式验证失败返回非零退出码。最终答复必须报告实际执行的检查和失败；
-不能以 Stop 没有阻断作为通过证据。普通讨论和只读任务不应因已有改动自动运行全库门禁。
+没有提示不能证明通过。普通讨论和只读任务不应因已有改动自动运行全库门禁。
 
 **影子模式闭合输入验证收据（只读观察阶段）**：`tooling/agent_harness/shadow_receipt.py`
 在本地验证运行前后按实际执行步骤推导闭合输入集（全量受管/未跟踪源码、测试、`routeTree.gen.ts`、
@@ -121,10 +95,6 @@ task check-changed
 `EXECUTION_SKIP_ENABLED = False`，**绝不跳过任何实际测试执行**（`local-230` 工作树 7 次完整 `--full` 实测为 `0` 命中、`7` 未命中、`total_hashing_overhead_ms = 10,578ms`、`net_critical_path_saved_ms = -10,578ms`）；正常终止但出现任何一次
 “启动前预测命中而实跑失败”或持久化状态/日志损坏时，立即落盘独立不可压缩哨兵文件并永久标记
 `scheme_invalidated` fail-closed；是否开放本地同候选复核放行需在同时满足 `consecutive_passing_candidates >= 30`、`code_hits > 0`（非 `skills` 代码域确认命中 `> 0`）、`net_critical_path_saved_ms > 0`、零假阳性且未失效后，经维护者二次明确授权。
-
-hooks 定义或 timeout 修改后，Codex 会要求重新审阅相应定义。代码更新不改写用户的
-enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语义和设计依据见
-[Hooks 最佳实践调研](../research/agent-hooks-best-practices.md)。
 
 ## Integrator 单写者 Lease
 
@@ -149,17 +119,16 @@ task integrator-lease -- acquire \
 task integrator-lease -- status
 ```
 
-持有者应覆盖生成、验证和最终 diff 检查。释放前再次查询状态，确认 `active`、`owned_by_this_worktree` 均为真且 `lease_id`、`owner`、`task` 与本次领取记录一致，才执行 `task integrator-lease -- release`。PreToolUse
-在 Edit/Write/apply_patch 前阻断非持有者，也识别 OpenAPI `--write`、pnpm/uv lock
-更新和直接重定向到受保护文件等已知 Bash writer；任意 shell 语义无法被完全可靠解析，
-因此显式 `check-changed` 还会对完整 Git changed set 再做同一 lease 检查。validator 检查两个宿主必要事件的 matcher 覆盖与共享命令（ZCode 事件嵌套于 `hooks.events` 且要求 `enabled: true`，否则视为惰性配置）；允许合法附加配置。
+1. 先在实际目标工作树执行 `git rev-parse --show-toplevel` 与 `task integrator-lease -- status`。已有他人持有或身份存疑时，停止相关写入，保留双方差异，交实际持有人处理。
+2. 领取后记录 `owner`、`task`、`lease_id` 和期限。写入前、长操作后和释放前核对状态。须同时满足 `active`、`owned_by_this_worktree` 为真，共享记录与本地身份中的工作树、持有人、任务、ID、领取及到期时刻一致。命令退出码为零也可能表示没有持有人。
+3. 覆盖生成、检查和最终差异复核。中途失效时先停，确认并发改动与恢复依据，再按原规则重领、重验。有权属冲突或无原件恢复依据时保护现场。续期中断造成两份记录不同时，保留现场，不凭旧 ID 放行。原共享记录到期后再核对并重领。普通路径无需领取。
+4. 仍有变更时运行 `task check-changed`，变更后重新核验。最终核对身份后用 `task integrator-lease -- release` 释放。
+
+该检查对暂存、未暂存、未跟踪、删除和改名两端可见的受保护差异校验当前身份。没有写前拦截，不能证明历史写入者，也看不到仅在提交历史、被忽略或已经还原的操作。单独保留写入证据。pre-push、`verify-push` 与 CI 不追认本机 lease。
 
 ## Policy 回归
 
-adversarial case registry(`evals/v1/cases.json`)与 grader 已于 2026-09-13 退役:
-其路径→策略维度由 `tests/test_hook.py` 的 `classify_diff` 断言覆盖(含 cross-stack
-fail-closed、契约、PIT、unknown)，全部 11 处 PreToolUse 命令/跨工作树防绕过与误杀回归由独立的 `tests/test_hook_regressions.py` 守护。
-真实 agent 效果以实际任务结果、工具日志与按需触发的轨迹评测判断。
+`tests/test_policy.py` 覆盖 Git 差异、模式、分类、受管文档、验证命令、空密钥环与遥测。`test_affected_ladder.py` 验证选测与推送范围，`test_lease.py` 验证多工作树授权，`test_validation.py` 验证指引、技能和工具链。`test_shadow_receipt.py` 验证输入失效且不跳测。真实 Agent 效果仍需实际任务证据。
 
 ### 轨迹评测与增量回放定性（2026-12-16 冻结为按需工具）
 
@@ -171,7 +140,7 @@ fail-closed、契约、PIT、unknown)，全部 11 处 PreToolUse 命令/跨工�
 
 ## 分支保护
 
-`main` 由 GitHub 服务端 ruleset `ditto-main` 强制保护（[ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）：要求通过 PR 合入（单人维护 `required_approving_review_count: 0`、`dismiss_stale_reviews_on_push: false`）、必需状态检查 `CI gate` 与 `Deep CI gate`（`strict_required_status_checks_policy: true`，`integration_id: 15368` 钉死 GitHub Actions）、阻断 force push（`non_fast_forward`）与删除（`deletion`）并要求线性历史（`required_linear_history`）；`bypass_actors: []`（零常驻豁免）——「限制 direct push」由 require PR 加空 bypass 隐含覆盖。紧急故障时仅允许仓库管理员临时编辑 `ditto-main` ruleset（所有修改自动记入 GitHub Ruleset History 不可篡改审计日志）并在恢复后立即还原。「不在 main 直接 commit/push、不 force push」由该 ruleset 在服务端强制，本地 pre-commit 与共享 PreToolUse hook 只是第一道反馈。仓库级 rulesets API 没有 description 字段，留痕与预期变更要求以本节及 [Actions 治理](../../.github/workflows/README.md) 为事实源。
+`main` 由 GitHub 服务端 ruleset `ditto-main` 强制保护（[ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）：要求通过 PR 合入（单人维护 `required_approving_review_count: 0`、`dismiss_stale_reviews_on_push: false`）、必需状态检查 `CI gate` 与 `Deep CI gate`（`strict_required_status_checks_policy: true`，`integration_id: 15368` 钉死 GitHub Actions）、阻断 force push（`non_fast_forward`）与删除（`deletion`）并要求线性历史（`required_linear_history`）；`bypass_actors: []`（零常驻豁免）——「限制 direct push」由 require PR 加空 bypass 隐含覆盖。紧急故障时仅允许仓库管理员临时编辑 `ditto-main` ruleset（所有修改自动记入 GitHub Ruleset History 不可篡改审计日志）并在恢复后立即还原。「不在 main 直接 commit/push、不 force push」由该 ruleset 在服务端强制，本地 pre-commit 提供主干提交反馈。仓库级 rulesets API 没有 description 字段，留痕与预期变更要求以本节及 [Actions 治理](../../.github/workflows/README.md) 为事实源。
 
 对 live rulesets API 形状的机器断言（`branch_protection.py`）已随 2026-09 harness
 分层退役（#156）：GitHub 服务端强制已是唯一权威，CI 断言只增加 live API 脆性；
@@ -179,8 +148,7 @@ ruleset 的预期形状以上段文字为准。
 
 ## 本地与 CI 的验证分工
 
-普通提交只检查 staged 文件，Ruff 不展开到全库；部分暂存由 pre-commit 的 stash
-机制保护。重检查由显式 `check-changed` 和 CI 承担。
+提交时按[工具链](toolchain.md#提交前整理)检查暂存内容。重检查由显式 `check-changed`、`verify-push` 和 CI 承担。
 普通 Markdown/RST 走文档范围；根与包级 `AGENTS.md`（`**/AGENTS.md`）归入 `skills` 范围并在本地与 CI 执行 `task harness-validate`（含仓内链接与章节锚点保活）；可执行文件、符号链接、模式变化、
 schema、脚本和配置仍保守分类。产品与设计源 `apps/web/{DESIGN,PRODUCT}.md` 保留 Web 静态与单测检查。
 文档 freshness 审计已随 `web-manifest-check` 退役（2026-09-13 工程审计,#159）。
@@ -196,16 +164,8 @@ PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门�
 - **冻结 `tooling/` 功能边界（`local-228` `Z6` 封板）**：`tooling/{agent_harness,ci,contracts,dev,quality,release}` 自研工具链已达功能闭环，正式进入**维护冻结态（feature-frozen / maintenance-only）**——严禁扩建新的自研 Harness 子系统、跳步收据执行引擎、自定义测试运行器或元框架；仅允许随业务模块路径迁移同步路径映射、修复明确缺陷，以及在既有 `package_hygiene.py` / `frontend_gates.mjs` 内维护窄静态 AST 断言。
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
 - 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`，可选 metadata 不设仓库私有格式门。
-- Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。
-- 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 绝不修改仓库受控文件（仅可选向 gitignored `.cache/ditto-agent-harness/telemetry.jsonl` 追加本地非敏感遥测，可通过 `DITTO_HARNESS_TELEMETRY=0` 关闭）。
 - `docs/archive`、`docs/plans/archive` 等历史目录不参加活跃 workflow 依赖扫描。
-- hook 以 payload 的会话目录与工具目录解析目标；文件绝对路径按实际目标 worktree 授权。
-  `cd` 与 `git -C` 的明确目录调用可识别。shell 策略只覆盖已识别语法；宿主专用工具和
-  后续 `write_stdin` 可能不触发 PreToolUse，完整执行权限仍由宿主权限机制负责。
-  2026-09-15 当前 Codex 实测：`exec_command` 映射为 Bash 时 `tool_input` 仅包含
-  `command`，没有透传工具的 `workdir`；payload `cwd` 仍是会话目录。跨目录操作应在命令
-  中显式使用 `git -C`、支持的 `cd ... && ...` 或绝对目标；不能把未知工具目录当成已验证。
-- 实际状态分开记录：配置校验、宿主发现、信任、事件触发、行为验收。静态通过不证明已部署。
+- 分开记录配置校验、技能发现、规则注入与真实行为。没有项目事件不代表宿主没有其他来源的回调。
 
 ## 验收
 
@@ -218,16 +178,17 @@ task pre-commit-run
 ```
 
 `harness-check` 执行 validator、policy/Harness 回归、开发/契约/质量工具测试和类型检查。
-validator 检查可发现 skill 与 registry 一致性、本地指令文件存在性和必要 hook 覆盖，
-不锁死 skill 数量或合法 hook 组合。
+validator 检查技能与 registry 一致性、指引文件、链接锚点、依赖工具和策略路径。仓库构建与验证无需安装个人技能。
 
 从仓库根、`apps/web` 和目标 capability package 检查宿主发现：项目应发现三项注册技能（`ditto-pit-safety`、`ditto-contract-pipeline`、`ditto-data-lake`），
-用户全局技能和本地 hook trust 不由仓库脚本修改。宿主实际发现与 CLI 验证分别报告。
+用户全局技能和本机信任状态 不由仓库脚本修改。宿主实际发现与 CLI 验证分别报告。
 
 ### 推送范围验证
 
-pre-push 只承担推送身份与范围核对（#340）：待推送提交必须是当前 HEAD，工作区必须干净，
-不以未提交差异冒充推送内容；随后按同一 changed-scope 分类打印本范围送审前**欠下的显式
+推送前先确认 `git status --short` 为空。pre-commit 可能临时收起已跟踪文件的未暂存修改，在推送检查后原样恢复，单凭钩子通过无法证明工作区干净。
+
+pre-push 只承担推送身份与范围核对（#340）。它拒绝与当前 HEAD 不符的提交和检查时可见的脏树，
+随后按同一 changed-scope 分类打印本范围送审前**欠下的显式
 验证命令**，但不执行它们。pytest、全量类型、PIT 与 system 已退出同步 push 路径——普通
 小步推送快速通过，验证责任转移到送审前的 `task verify-push`（同一计划的显式执行入口，
 默认按模块级影响范围运行，`task verify-push -- --full` 运行完整阶梯。工作树为空时默认核对 HEAD 对

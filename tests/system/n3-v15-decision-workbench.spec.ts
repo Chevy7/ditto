@@ -10,6 +10,8 @@ const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
 const MAOTAI_ID = 100001;
 const HALT_ID = 100004;
 const QDII_ETF_ID = 200001;
+const PENDING_CLOSE = "观察中 · 待今日收盘确认 · 最早明日开盘";
+const CONFIRMED_CLOSE = "观察候选 · 已收盘确认 · 最早下一交易日开盘";
 
 /** Single-source 17 authoritative V15 production routes (shared with audit-route-coverage & Vitest). */
 const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] =
@@ -371,12 +373,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId(`watchlist-plan-progress-${MAOTAI_ID}`)).toBeVisible();
 
 		// 3. Screener RankCrossingPlot: dual-temporal banner, PF-4 legend, and locked K1/K2 Chromium pixel coords across filter switches
+		// The observation date does not set the live phase. Read the same response as the shell.
+		const liveHealth = page.waitForResponse(
+			(response) =>
+				response.request().method() === "GET" && new URL(response.url()).pathname === "/api/v1/system/data-health",
+		);
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		const health = await liveHealth;
+		expect(health.ok()).toBe(true);
+		const livePhase: unknown = (await health.json()).data.current_clock.phase;
+		expect(["PRE_OPEN", "POST_CLOSE"]).toContain(livePhase);
 		await page.getByLabel("选股观察日").fill("2026-06-05");
 		await page.getByLabel("选股观察日").blur();
 
 		const dualBanner = page.getByTestId("screener-dual-temporal-banner");
-		await expect(dualBanner).toContainText("观察中 · 待今日收盘确认 · 最早明日开盘");
+		await expect(dualBanner).toContainText(livePhase === "PRE_OPEN" ? PENDING_CLOSE : CONFIRMED_CLOSE);
 		await expect(dualBanner).toContainText("今日计划 · 依据昨日收盘");
 		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 昨日 → ● 今日 · 右移升名");
 		await expect(page.getByTestId(`screener-today-plan-progress-${MAOTAI_ID}`)).toContainText(
@@ -454,6 +465,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page).toHaveURL(new RegExp(`/instruments/${HALT_ID}`));
 
 		expect(browserErrors).toEqual([]);
+	});
+
+	test("Screener distinguishes both phases of one observation day regardless of the live clock", async ({ page }) => {
+		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		const clock = page.getByTestId("query-clock-pill");
+		const banner = page.getByTestId("screener-dual-temporal-banner");
+		await clock.click();
+		await page.getByTestId("query-clock-date-input").fill("2026-06-05");
+		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
+		await expect(clock).toContainText("历史 2026-06-05 · 盘前");
+		await expect(banner).toContainText(PENDING_CLOSE);
+		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+		await expect(clock).toContainText("历史 2026-06-05 · 盘后");
+		await expect(banner).toContainText(CONFIRMED_CLOSE);
+		await expect(banner).toContainText("最早可执行 2026-06-08");
 	});
 
 	test("4. Stage N3C (T06-T11): Factor Lab 3-axis/ablation/Cmd+K month search/Esc focus return, Strategy 3/3 vs 2/3, Backtest first-divergence & evidence reopen, Review waterfall & full-canvas anti-peeking Blind Replay 0px radio stability, Historical 3-layer & writable Private Notes", async ({
